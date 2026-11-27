@@ -484,12 +484,16 @@ func (b *Bridge) HandleChoiceOffer(ctx context.Context, sdpOffer, choiceID strin
 			if backendSession == nil {
 				return
 			}
-			if err := sess.activityLog.record(activitydata.SourceClient, msg.Data); err != nil {
-				b.log.ErrorContext(sessionCtx, "voicertc: activity log write failed", "session", sess.id, "err", err)
-				sess.sendGatewayError(sessionCtx, "activity log: "+err.Error())
-				return
+			err := checkClientMessage(msg.Data)
+			if err == nil {
+				if logErr := sess.activityLog.record(activitydata.SourceClient, msg.Data); logErr != nil {
+					b.log.ErrorContext(sessionCtx, "voicertc: activity log write failed", "session", sess.id, "err", logErr)
+					sess.sendGatewayError(sessionCtx, "activity log: "+logErr.Error())
+					return
+				}
+				err = sess.acceptClientMessage(sessionCtx, backendSession, msg.Data)
 			}
-			if err := sess.acceptClientMessage(sessionCtx, backendSession, msg.Data); err != nil {
+			if err != nil {
 				if errors.Is(err, errSessionClosed) {
 					cancel(err)
 					return

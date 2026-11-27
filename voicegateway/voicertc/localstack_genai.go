@@ -851,10 +851,13 @@ func (c *genaiConversation) toReplyLocked(msg *genai.Message) (llmReply, error) 
 				return llmReply{}, fmt.Errorf("duplicate tool call ID %q", id)
 			}
 			ids[id] = struct{}{}
-			if reply.ToolCall.Arguments == "" {
-				reply.ToolCall.Arguments = "{}"
+			args, err := toolArguments(reply.ToolCall.Name, reply.ToolCall.Arguments)
+			if err != nil {
+				return llmReply{}, err
 			}
-			calls = append(calls, llmToolCall{id: id, name: reply.ToolCall.Name, args: json.RawMessage(reply.ToolCall.Arguments)})
+			// The conversation history replays msg, so it carries the same args.
+			reply.ToolCall.Arguments = string(args)
+			calls = append(calls, llmToolCall{id: id, name: reply.ToolCall.Name, args: args})
 		}
 		text.WriteString(reply.Text)
 	}

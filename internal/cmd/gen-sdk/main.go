@@ -5,6 +5,9 @@
 // voice gateway (v2). Imports name their version: TypeScript exports
 // @gomodedev/gomode/sdk/<family>/<version>/*, Kotlin packages end in .sdk.v1 or .sdk.v2, and Swift
 // library products are GoModeSDKV1, MCPSDKV1, OAuthSDKV1, and VoiceGatewaySDKV2.
+//
+// It also writes schema.json in each persisted data/vN package from the
+// package's Storage specification.
 package main
 
 import (
@@ -14,10 +17,14 @@ import (
 	"os"
 
 	"github.com/gomodedev/gomode"
+	geoipv1 "github.com/gomodedev/gomode/httpserver/geoip/data/v1"
 	"github.com/gomodedev/gomode/mcp"
 	"github.com/gomodedev/gomode/oauth"
+	oauthv5 "github.com/gomodedev/gomode/oauth/oauthserver/data/v5"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	configv1 "github.com/gomodedev/gomode/voicegateway/data/v1"
 	"github.com/gomodedev/gomode/voicegateway/policy"
+	activityv1 "github.com/gomodedev/gomode/voicegateway/voicertc/data/v1"
 	"github.com/maruel/apisdkgen"
 )
 
@@ -29,7 +36,7 @@ func main() {
 }
 
 func run() error {
-	check := flag.Bool("check", false, "verify generated SDKs without writing them")
+	check := flag.Bool("check", false, "verify generated SDKs, storage schemas, and assets without writing them")
 	flag.Parse()
 	for _, api := range []apisdkgen.API{
 		apisdkgen.NewAPI("sdk/gomode", "GoModeSDK",
@@ -46,6 +53,22 @@ func run() error {
 			err = api.Verify()
 		} else {
 			err = api.Generate()
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for _, schema := range []apisdkgen.StorageSchema{
+		apisdkgen.NewStorageSchema("httpserver/geoip/data/v1/schema.json", geoipv1.Storage),
+		apisdkgen.NewStorageSchema("oauth/oauthserver/data/v5/schema.json", oauthv5.Storage),
+		apisdkgen.NewStorageSchema("voicegateway/data/v1/schema.json", configv1.Storage),
+		apisdkgen.NewStorageSchema("voicegateway/voicertc/data/v1/schema.json", activityv1.Storage),
+	} {
+		var err error
+		if *check {
+			err = schema.Verify()
+		} else {
+			err = schema.Generate()
 		}
 		if err != nil {
 			return err

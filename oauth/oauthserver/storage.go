@@ -3,7 +3,8 @@
 package oauthserver
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -190,7 +191,7 @@ func persistStore(s *Store, file *storeState) (committed bool, err error) {
 		return true, nil
 	}
 	disk := file.disk()
-	data, err := json.MarshalIndent(&disk, "", "  ")
+	data, err := json.Marshal(&disk, jsontext.WithIndent("  "))
 	if err != nil {
 		return false, fmt.Errorf("marshal oauth state: %w", err)
 	}

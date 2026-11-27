@@ -1,0 +1,376 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "ASR": {
+      "type": "object",
+      "description": "ASR is one [[asr]] entry.",
+      "properties": {
+        "context_size": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "remote": {
+          "type": "string"
+        },
+        "slots": {
+          "type": "integer",
+          "format": "int64"
+        }
+      }
+    },
+    "Choices": {
+      "type": "object",
+      "description": "Choices is voice-choices.toml, or the same tables in a host's configuration directory.",
+      "properties": {
+        "asr": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ASR"
+          }
+        },
+        "llm": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LLM"
+          }
+        },
+        "local_stack_runtime": {
+          "$ref": "#/$defs/Runtime"
+        },
+        "realtime": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Realtime"
+          }
+        },
+        "tts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TTS"
+          }
+        },
+        "voice": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Voice"
+          }
+        }
+      }
+    },
+    "Debug": {
+      "type": "object",
+      "description": "Debug is the config.toml [debug] table.",
+      "properties": {
+        "trace": {
+          "type": "string"
+        }
+      }
+    },
+    "File": {
+      "type": "object",
+      "description": "File is the standalone gateway config.toml. Voice declarations live in Choices.",
+      "properties": {
+        "auto_update": {
+          "type": "string"
+        },
+        "debug": {
+          "$ref": "#/$defs/Debug"
+        },
+        "server": {
+          "$ref": "#/$defs/Server"
+        },
+        "trusted_issuers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TrustedIssuer"
+          }
+        }
+      }
+    },
+    "LLM": {
+      "type": "object",
+      "description": "LLM is one [[llm]] entry.",
+      "properties": {
+        "api_key_name": {
+          "type": "string"
+        },
+        "auth": {
+          "type": "string"
+        },
+        "context_size": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "llamacppsrv": {
+          "type": "boolean"
+        },
+        "model": {
+          "type": "string"
+        },
+        "openrouter_sort": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "remote": {
+          "type": "string"
+        },
+        "slots": {
+          "type": "integer",
+          "format": "int64"
+        }
+      }
+    },
+    "Realtime": {
+      "type": "object",
+      "description": "Realtime is one [[realtime]] entry.",
+      "properties": {
+        "api_key_name": {
+          "type": "string"
+        },
+        "auth": {
+          "type": "string"
+        },
+        "cache_dir": {
+          "type": "string"
+        },
+        "context_size": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "llamacppsrv": {
+          "type": "boolean"
+        },
+        "max_output_tokens": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "model": {
+          "type": "string"
+        },
+        "openrouter_sort": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "remote": {
+          "type": "string"
+        },
+        "slots": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "staged": {
+          "type": "boolean"
+        },
+        "threads": {
+          "type": "integer",
+          "format": "int64"
+        }
+      }
+    },
+    "Runtime": {
+      "type": "object",
+      "description": "Runtime is the [local_stack_runtime] table.",
+      "properties": {
+        "idle_timeout_seconds": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "max_instances": {
+          "type": "integer",
+          "format": "int64"
+        }
+      }
+    },
+    "Server": {
+      "type": "object",
+      "description": "Server is the config.toml [server] table.",
+      "properties": {
+        "allow_origins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "debug_frontend": {
+          "type": "boolean"
+        },
+        "disable_upnp": {
+          "type": "boolean",
+          "description": "DisableUPnP skips the UPnP UDP mapping the gateway otherwise requests\nfrom the LAN router at startup, along with its SSDP search of up to two\nseconds. Disable it when clients reach the UDP port without it, or when\nthe router must not open ports on the gateway's behalf."
+        },
+        "external_url": {
+          "type": "string"
+        },
+        "geo_db": {
+          "type": "string"
+        },
+        "http": {
+          "type": "string"
+        },
+        "log_level": {
+          "type": "string",
+          "enum": [
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ]
+        },
+        "stun_servers": {
+          "type": "array",
+          "description": "STUNServers lists the stun: or stuns: URLs WebRTC clients use to learn\ntheir public address. The gateway advertises them in its voice choices\nand runs no STUN itself. Empty means clients gather host candidates only,\nwhich suffices when clients can reach the gateway's advertised UDP\nendpoint: the gateway learns each client's address from its checks.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "trusted_proxies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "webrtc_udp_port": {
+          "type": "integer",
+          "format": "int64",
+          "description": "UDPPort is the ICE UDP mux port; 0 selects an ephemeral port."
+        }
+      }
+    },
+    "TTS": {
+      "type": "object",
+      "description": "TTS is one [[tts]] entry.",
+      "properties": {
+        "context_size": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "remote": {
+          "type": "string"
+        },
+        "slots": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "voice": {
+          "type": "string"
+        }
+      }
+    },
+    "TrustedIssuer": {
+      "type": "object",
+      "description": "TrustedIssuer is one config.toml [[trusted_issuers]] entry.",
+      "properties": {
+        "issuer": {
+          "type": "string"
+        },
+        "oauth": {
+          "type": "boolean"
+        },
+        "public_key": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "service": {
+          "type": "string"
+        }
+      }
+    },
+    "Voice": {
+      "type": "object",
+      "description": "Voice is one [[voice]] preset entry.",
+      "properties": {
+        "asr": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "llm": {
+          "type": "string"
+        },
+        "tts": {
+          "type": "string"
+        }
+      }
+    },
+    "WebRTC": {
+      "type": "object",
+      "description": "WebRTC configures the gateway's WebRTC media listener and the STUN servers\nits clients use. The standalone gateway reads it from [server]; a host embeds\nit in its own TOML section, starting from voicegateway.NewWebRTCConfig so an\nomitted key keeps its default.",
+      "properties": {
+        "disable_upnp": {
+          "type": "boolean",
+          "description": "DisableUPnP skips the UPnP UDP mapping the gateway otherwise requests\nfrom the LAN router at startup, along with its SSDP search of up to two\nseconds. Disable it when clients reach the UDP port without it, or when\nthe router must not open ports on the gateway's behalf."
+        },
+        "stun_servers": {
+          "type": "array",
+          "description": "STUNServers lists the stun: or stuns: URLs WebRTC clients use to learn\ntheir public address. The gateway advertises them in its voice choices\nand runs no STUN itself. Empty means clients gather host candidates only,\nwhich suffices when clients can reach the gateway's advertised UDP\nendpoint: the gateway learns each client's address from its checks.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "webrtc_udp_port": {
+          "type": "integer",
+          "format": "int64",
+          "description": "UDPPort is the ICE UDP mux port; 0 selects an ephemeral port."
+        }
+      }
+    }
+  }
+}

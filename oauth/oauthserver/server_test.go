@@ -5270,6 +5270,26 @@ func TestOAuthInputBounds(t *testing.T) {
 		}
 	})
 
+	t.Run("invalid UTF-8 authorize parameter is rejected before consent storage", func(t *testing.T) {
+		t.Parallel()
+		user := testUser()
+		server, handler, _ := newTestFlowServer(t, "", []oauth.User{user})
+		registered := registerOAuthTestClient(t, handler, "Claude", []string{"https://claude.example.com/callback"})
+		for name, value := range map[string]string{"\xff": "x", "state": "\xff"} {
+			form := authorizationCodeForm(registered.ClientID, "https://claude.example.com/callback", "read")
+			form.Set(name, value)
+			req := newOAuthTestRequest(t, http.MethodGet, "/oauth/authorize?"+form.Encode(), http.NoBody, user)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_request") || !strings.Contains(w.Body.String(), "not valid UTF-8") {
+				t.Fatalf("%q=%q: status = %d, want invalid_request: %s", name, value, w.Code, w.Body.String())
+			}
+		}
+		if len(server.state.Consents) != 0 {
+			t.Fatalf("stored %d consents", len(server.state.Consents))
+		}
+	})
+
 	t.Run("oversized parameter is rejected", func(t *testing.T) {
 		t.Parallel()
 		_, handler, _ := newTestFlowServer(t, "", []oauth.User{testUser()})

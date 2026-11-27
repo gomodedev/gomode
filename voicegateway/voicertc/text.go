@@ -123,12 +123,16 @@ func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWrit
 		case <-sessionCtx.Done():
 			return nil
 		}
-		if err := activity.record(activitydata.SourceClient, data); err != nil {
-			log.ErrorContext(sessionCtx, "voicertc: activity log write failed", "session", sessionID, "err", err)
-			sink.sendGatewayError(sessionCtx, "activity log: "+err.Error())
-			return nil
+		err := checkClientMessage(data)
+		if err == nil {
+			if logErr := activity.record(activitydata.SourceClient, data); logErr != nil {
+				log.ErrorContext(sessionCtx, "voicertc: activity log write failed", "session", sessionID, "err", logErr)
+				sink.sendGatewayError(sessionCtx, "activity log: "+logErr.Error())
+				return nil
+			}
+			err = sess.acceptClientMessage(sessionCtx, data)
 		}
-		if err := sess.acceptClientMessage(sessionCtx, data); err != nil {
+		if err != nil {
 			if errors.Is(err, errSessionClosed) {
 				return nil
 			}

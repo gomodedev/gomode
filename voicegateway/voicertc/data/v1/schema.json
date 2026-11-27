@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Record": {
+      "type": "object",
+      "description": "Record is one JSONL activity entry. Message retains the complete opaque protocol message.\n\nProtocol names the gateway contract of Message; new rows hold a v2 message and record\n\"v2\". Records without Protocol predate this field and mix client messages in the\nsession's version with gateway messages in v2.\n\nReleased rows may hold a msg that encoding/json/v2 default options reject.",
+      "properties": {
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msg": {},
+        "protocol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "src": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ts": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "Source": {
+      "type": "string",
+      "enum": [
+        "client",
+        "gateway"
+      ],
+      "description": "Source identifies which side of the session emitted an activity message.\n\n- `client`: SourceClient identifies activity from the client.\n- `gateway`: SourceGateway identifies activity from the gateway."
+    }
+  }
+}

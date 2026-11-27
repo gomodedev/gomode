@@ -4,6 +4,8 @@ package voicertc
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -23,6 +25,30 @@ var errSessionClosed = errors.New("session closed")
 // or peer connection. The gateway closes neither before canceling the session,
 // and the first cause wins.
 var errClientClosed = errors.New("client closed the WebRTC connection")
+
+// checkClientMessage rejects a client message that encoding/json/v2 rejects by
+// default, including invalid UTF-8 and duplicate member names, before the
+// activity log or a session reads it.
+func checkClientMessage(data []byte) error {
+	if err := jsonv2.Unmarshal(data, new(jsontext.Value)); err != nil {
+		return fmt.Errorf("decode client message: %w", err)
+	}
+	return nil
+}
+
+// toolArguments returns the tool.call args for model tool-call arguments:
+// empty arguments become an empty object, and others must be what
+// encoding/json/v2 accepts by default, without invalid UTF-8 or duplicate
+// member names, because the activity log records tool.call with v2.
+func toolArguments(name, args string) (json.RawMessage, error) {
+	if args == "" {
+		return json.RawMessage(`{}`), nil
+	}
+	if err := jsonv2.Unmarshal([]byte(args), new(jsontext.Value)); err != nil {
+		return nil, fmt.Errorf("tool call %q arguments: %w", name, err)
+	}
+	return json.RawMessage(args), nil
+}
 
 func decodeGatewayMessage(data []byte, want voicev2.MessageKind, msg any) error {
 	if err := json.Unmarshal(data, msg); err != nil {

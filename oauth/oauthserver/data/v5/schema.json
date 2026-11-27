@@ -1,0 +1,624 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Client": {
+      "type": "object",
+      "description": "Client is an OAuth client established by dynamic registration or verified metadata.",
+      "properties": {
+        "createdAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grantTypes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provenance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClientProvenance"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "redirectURIs": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "tokenEndpointAuthMethod": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ClientProvenance": {
+      "type": "string",
+      "enum": [
+        "dynamic_registration",
+        "client_id_metadata_document"
+      ],
+      "description": "ClientProvenance records how the authorization server established a client identity.\n\n- `dynamic_registration`: ClientProvenanceDynamic identifies a locally persisted RFC 7591 registration.\n- `client_id_metadata_document`: ClientProvenanceMetadata identifies a remotely verified Client ID Metadata Document."
+    },
+    "Code": {
+      "type": "object",
+      "description": "Code is an issued authorization code with PKCE binding.",
+      "properties": {
+        "authority": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clientID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "codeChallenge": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "redirectURI": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resource": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "userID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ConsentParams": {
+      "type": "object",
+      "description": "ConsentParams holds in-progress OAuth authorization consent state.",
+      "properties": {
+        "authority": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "params": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "userID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "DeviceCode": {
+      "type": "object",
+      "description": "DeviceCode holds an in-progress device authorization flow (RFC 8628).",
+      "properties": {
+        "authority": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clientID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "issuedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "userCodeKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "userID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "Grant": {
+      "type": "object",
+      "description": "Grant ties a user authorization grant to a client and token.",
+      "properties": {
+        "authority": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clientID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clientName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastUsedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resource": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revokedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "userID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "RefreshToken": {
+      "type": "object",
+      "description": "RefreshToken is an opaque refresh token persisted by hash.",
+      "properties": {
+        "clientID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dpopJKT": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grantID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resource": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revokedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "usedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "userID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "SigningKey": {
+      "type": "object",
+      "description": "SigningKey is the persisted OAuth access-token signing key.",
+      "properties": {
+        "kid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "privateKeyPEM": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verifyUntil": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "Store": {
+      "type": "object",
+      "description": "Store is the persisted OAuth store.",
+      "properties": {
+        "accessTokenSigningKeys": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SigningKey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "clientAssertionJTIs": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "clients": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Client"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "codes": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Code"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "consents": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ConsentParams"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "currentSigningKID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deviceCodes": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DeviceCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "dpopNonces": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "dpopProofs": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "grants": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Grant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "refreshTokens": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RefreshToken"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "version": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      }
+    }
+  }
+}

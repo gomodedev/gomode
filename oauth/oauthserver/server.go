@@ -2251,12 +2251,20 @@ func validateOAuthParameters(values url.Values, repeatedParameters []string) err
 		if len(name) > maxOAuthParameterName {
 			return errors.New("parameter name is too long")
 		}
+		// RFC 6749 Appendix B encodes parameters as UTF-8. The store persists
+		// authorization parameters, and encoding/json/v2 rejects invalid UTF-8.
+		if !utf8.ValidString(name) {
+			return errors.New("parameter name is not valid UTF-8")
+		}
 		if len(entries) != 1 && !slices.Contains(repeatedParameters, name) {
 			return fmt.Errorf("parameter %q must occur exactly once", name)
 		}
 		for _, value := range entries {
 			if len(value) > maxOAuthParameterBytes {
 				return fmt.Errorf("parameter %q is too long", name)
+			}
+			if !utf8.ValidString(value) {
+				return fmt.Errorf("parameter %q is not valid UTF-8", name)
 			}
 		}
 	}

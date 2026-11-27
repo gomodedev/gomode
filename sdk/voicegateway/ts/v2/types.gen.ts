@@ -488,7 +488,12 @@ export interface ErrorResponse {
   details?: { [key: string]: any /* json.RawMessage */};
 }
 
-/** MessageEnvelope carries the kind used to dispatch data-channel messages. */
+/**
+ * MessageEnvelope carries the kind used to dispatch data-channel messages.
+ * Every message is I-JSON (RFC 7493): valid UTF-8 with unique member names.
+ * The gateway rejects a client message that is not, and reports an error
+ * instead of a tool.call whose model arguments are not.
+ */
 export interface MessageEnvelope {
   /** Kind is the message discriminator used to decode the concrete message type. */
   kind: MessageKind;

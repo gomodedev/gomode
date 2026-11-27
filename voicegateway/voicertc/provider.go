@@ -631,13 +631,19 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 			}
 		}
 	case genai.RealtimeEventContentToolCalls:
+		calls := make([][]byte, 0, len(event.Content.ToolCalls))
+		for i := range event.Content.ToolCalls {
+			call := &event.Content.ToolCalls[i]
+			args, err := toolArguments(call.Name, call.Arguments)
+			if err != nil {
+				return err
+			}
+			calls = append(calls, mustGatewayServerMessage(&voicev2.ToolCall{Kind: voicev2.MessageKindToolCall, ID: call.ID, Name: call.Name, Args: args}))
+		}
 		if err := s.tools.register(event.Content.ToolCalls); err != nil {
 			return err
 		}
-		for i := range event.Content.ToolCalls {
-			call := &event.Content.ToolCalls[i]
-			out = append(out, mustGatewayServerMessage(&voicev2.ToolCall{Kind: voicev2.MessageKindToolCall, ID: call.ID, Name: call.Name, Args: json.RawMessage(call.Arguments)}))
-		}
+		out = append(out, calls...)
 	case genai.RealtimeEventTurnDone:
 		s.assistantSpeaking = false
 		out = append(out, mustGatewayServerMessage(&voicev2.SpeechEnded{Kind: voicev2.MessageKindSpeechEnded, Speaker: voicev2.SpeakerAssistant}))

@@ -100,7 +100,7 @@ func loadTestOrigin(t *testing.T, dir, name string, fetch *prefixFetchSpy) *urlO
 
 func writeOriginCache(t *testing.T, dir, name string, updated time.Time, prefixes []string) {
 	path := filepath.Join(dir, "ip-origins.json")
-	raw, err := json.Marshal(map[string]geoipdata.Entry{name: {Updated: updated, Prefixes: prefixes}})
+	raw, err := json.Marshal(geoipdata.Cache{name: {Updated: updated, Prefixes: prefixes}})
 	if err != nil {
 		t.Fatalf("marshal origin cache: %v", err)
 	}
@@ -112,8 +112,17 @@ func writeOriginCache(t *testing.T, dir, name string, updated time.Time, prefixe
 func TestOriginCacheHistorical(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "ip-origins.json")
-	fixture := `{"github":{"updated":"2020-01-01T00:00:00.123456789Z","prefixes":["203.0.113.5/24"]},"empty":{"updated":"2020-01-01T00:00:00Z","prefixes":[]},"nil":{"updated":"2020-01-01T00:00:00Z","prefixes":null}}`
-	if err := os.WriteFile(path, []byte(fixture), 0o600); err != nil {
+	// Released binaries wrote the cache with this encoding/json v1 call.
+	updated := time.Date(2020, 1, 1, 0, 0, 0, 123456789, time.UTC)
+	fixture, err := json.MarshalIndent(geoipdata.Cache{
+		"github": {Updated: updated, Prefixes: []string{"203.0.113.5/24"}},
+		"empty":  {Updated: updated, Prefixes: []string{}},
+		"nil":    {Updated: updated},
+	}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, fixture, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := openOriginCache(t.Context(), testlog.New(t), path)
@@ -142,17 +151,14 @@ func TestOriginCacheHistorical(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var disk map[string]geoipdata.Entry
+	var disk geoipdata.Cache
 	if err := json.Unmarshal(raw, &disk); err != nil {
 		t.Fatal(err)
 	}
-	empty, ok := disk["empty"]
-	if !ok || empty.Prefixes == nil || len(empty.Prefixes) != 0 {
-		t.Errorf("empty entry=%#v, present=%t", empty, ok)
-	}
-	null, ok := disk["nil"]
-	if !ok || null.Prefixes != nil {
-		t.Errorf("nil entry=%#v, present=%t", null, ok)
+	for _, name := range []string{"empty", "nil"} {
+		if e, ok := disk[name]; !ok || !e.Updated.Equal(updated) || len(e.Prefixes) != 0 {
+			t.Errorf("%s entry=%#v, present=%t", name, e, ok)
+		}
 	}
 }
 

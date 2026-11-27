@@ -13,7 +13,9 @@ Document contracts and internals in comments beside the owning source. `docs/`
 holds implementation plans, unbuilt designs, and research notes.
 
 Use `make fix`, `make verify`, and `make test` after changes.
-`make fix` also regenerates SDKs after DTO or route changes. `make android-test` builds
+`make fix` also regenerates SDKs after DTO or route changes, and each data/vN
+`schema.json` after persisted type changes; it fails on a change that breaks
+data written by the previous release tag. `make android-test` builds
 the Android app and SDKs, compiles instrumented tests, and runs build-dependent
 lint, unit tests, and coverage.
 

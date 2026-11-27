@@ -97,6 +97,8 @@ func TestStore(t *testing.T) {
 			if err := json.Unmarshal(fixture, &want); err != nil {
 				t.Fatal(err)
 			}
+			// encoding/json/v2 writes a nil slice as [].
+			want.(map[string]any)["clients"].(map[string]any)["null"].(map[string]any)["redirectURIs"] = []any{}
 			if err := json.Unmarshal(encoded, &got); err != nil {
 				t.Fatal(err)
 			}
@@ -107,6 +109,65 @@ func TestStore(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+		}
+	})
+
+	t.Run("released encoder output", func(t *testing.T) {
+		t.Parallel()
+		at := time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)
+		future := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+		want := v5.Store{
+			Version: storeVersion,
+			Clients: map[string]v5.Client{
+				"client": {ID: "client", Name: "<Fixture> & client", RedirectURIs: []string{"https://client.example/callback"}, TokenEndpointAuthMethod: "none", GrantTypes: []string{"authorization_code"}, CreatedAt: at, Provenance: v5.ClientProvenanceDynamic},
+				"empty":  {ID: "empty", RedirectURIs: []string{}, TokenEndpointAuthMethod: "none", CreatedAt: at},
+				"nil":    {ID: "nil", TokenEndpointAuthMethod: "none", CreatedAt: at},
+			},
+			RefreshTokens: map[string]v5.RefreshToken{
+				"used": {GrantID: "grant", UserID: "user", ClientID: "client", Resource: "https://host.example/mcp", Scope: "read", DPoPJKT: "thumbprint", ExpiresAt: future, UsedAt: at, RevokedAt: at},
+				"live": {GrantID: "grant", UserID: "user", ClientID: "client", ExpiresAt: future},
+			},
+			Grants: map[string]v5.Grant{
+				"grant": {Authority: "generation", ID: "grant", UserID: "user", ClientID: "client", ClientName: "Fixture", Resource: "https://host.example/mcp", Scope: "read", CreatedAt: at, LastUsedAt: at, ExpiresAt: future},
+			},
+			Codes: map[string]v5.Code{
+				"code": {Authority: "generation", UserID: "user", ClientID: "client", RedirectURI: "https://client.example/callback", CodeChallenge: "challenge", Scope: "read", ExpiresAt: future},
+			},
+			Consents: map[string]v5.ConsentParams{
+				"params": {UserID: "user", Params: map[string]string{"client_id": "client", "state": "é"}, ExpiresAt: future},
+				"empty":  {UserID: "user", Params: map[string]string{}, ExpiresAt: future},
+				"nil":    {UserID: "user", ExpiresAt: future},
+			},
+			DeviceCodes: map[string]*v5.DeviceCode{
+				"device": {UserCodeKey: "user-code", ClientID: "client", Scope: "read", UserID: "user", Status: "approved", ExpiresAt: future, IssuedAt: at},
+				"null":   nil,
+			},
+			DPoPProofs:             map[string]time.Time{"proof": future},
+			DPoPNonces:             map[string]time.Time{},
+			ClientAssertionJTIs:    map[string]time.Time{"assertion": future},
+			AccessTokenSigningKeys: []v5.SigningKey{{KID: "current", PrivateKeyPEM: "test-only key"}, {KID: "retired", PrivateKeyPEM: "test-only key", VerifyUntil: future}},
+			CurrentSigningKID:      "current",
+		}
+		// Released binaries wrote the store with this encoding/json v1 call.
+		raw, err := json.MarshalIndent(&want, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "oauth.json")
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		store, err := LoadStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := store.snapshot()
+		// snapshot clones each nil Params as an empty map.
+		nilConsent := want.Consents["nil"]
+		nilConsent.Params = map[string]string{}
+		want.Consents["nil"] = nilConsent
+		if got := state.disk(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("LoadStore(v1 output) = %+v\nwant %+v", got, want)
 		}
 	})
 

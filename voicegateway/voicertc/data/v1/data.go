@@ -18,10 +18,11 @@ const (
 
 // Record is one JSONL activity entry. Message retains the complete opaque protocol message.
 //
-// Protocol names the gateway contract of Message, such as "v2", whatever version the
-// session negotiated: client messages are recorded after the published-version adapter
-// normalizes them. Records without Protocol predate this field and mix client messages
-// in the session's version with gateway messages in v2.
+// Protocol names the gateway contract of Message; new rows hold a v2 message and record
+// "v2". Records without Protocol predate this field and mix client messages in the
+// session's version with gateway messages in v2.
+//
+// Released rows may hold a msg that encoding/json/v2 default options reject.
 type Record struct {
 	Timestamp time.Time       `json:"ts"`
 	Source    Source          `json:"src"`

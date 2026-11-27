@@ -620,6 +620,46 @@ func TestLlamaRealtimeSession(t *testing.T) {
 		}
 	})
 
+	t.Run("empty tool call arguments reach the client as an empty object", func(t *testing.T) {
+		s, p, sink := newRealtimePolicySession(t, false)
+		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"start"}`)); err != nil {
+			t.Fatal(err)
+		}
+		p.next(t)
+		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventContentToolCalls, Content: genai.RealtimeContent{ToolCalls: []genai.ToolCall{{ID: "a", Name: "lookup"}}}})
+		sink.waitForKind(t, voicev2.MessageKindToolCall, 1)
+		sink.mu.Lock()
+		msgs := slices.Clone(sink.msgs)
+		sink.mu.Unlock()
+		for _, m := range msgs {
+			var call voicev2.ToolCall
+			if err := json.Unmarshal(m, &call); err == nil && call.Kind == voicev2.MessageKindToolCall && string(call.Args) != "{}" {
+				t.Fatalf("tool.call = %s, want args {}", m)
+			}
+		}
+	})
+
+	t.Run("tool call arguments with duplicate member names end the session", func(t *testing.T) {
+		s, p, sink := newRealtimePolicySession(t, false)
+		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"start"}`)); err != nil {
+			t.Fatal(err)
+		}
+		p.next(t)
+		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventContentToolCalls, Content: genai.RealtimeContent{ToolCalls: []genai.ToolCall{{ID: "a", Name: "lookup", Arguments: `{"q":1,"q":2}`}}}})
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		t.Cleanup(cancel)
+		for !sink.wasCanceled() {
+			select {
+			case <-sink.events:
+			case <-ctx.Done():
+				t.Fatalf("session kept running; kinds=%v", sink.kinds())
+			}
+		}
+		if kinds := sink.kinds(); !slices.Contains(kinds, voicev2.MessageKindError) || slices.Contains(kinds, voicev2.MessageKindToolCall) {
+			t.Fatalf("kinds=%v, want an error without tool.call", kinds)
+		}
+	})
+
 	t.Run("acceptMicPCM error", func(t *testing.T) {
 		s, p, sink := newRealtimePolicySession(t, false)
 		transport := errors.New("socket write failed")

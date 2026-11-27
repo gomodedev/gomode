@@ -414,6 +414,45 @@ func TestServeTextSessionReasoningAndUsage(t *testing.T) {
 	}
 }
 
+func TestServeTextSession(t *testing.T) {
+	t.Parallel()
+	for name, message := range map[string]string{
+		"rejects duplicate member names": `{"kind":"session.setup","kind":"user.message"}`,
+		"rejects invalid UTF-8":          "{\"kind\":\"session.setup\",\"context\":{\"text\":\"\xff\"}}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newTestTextBridge(t, fixedConversationLLM{conv: &fakeConversation{}})
+			conn := dialTextSession(t, b)
+			ctx := t.Context()
+			if err := conn.Write(ctx, websocket.MessageText, []byte(message)); err != nil {
+				t.Fatal(err)
+			}
+			kind, data := readMessage(t, ctx, conn)
+			var e voicev2.Error
+			if err := json.Unmarshal(data, &e); err != nil {
+				t.Fatal(err)
+			}
+			if kind != voicev2.MessageKindError || !strings.HasPrefix(e.Message, "session: decode client message: ") {
+				t.Fatalf("reply = %s, want a session error", data)
+			}
+			paths, err := filepath.Glob(filepath.Join(b.activityLogDir, "*.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range paths {
+				logged, err := os.ReadFile(path) //nolint:gosec // Test-owned path inside t.TempDir.
+				if err != nil {
+					t.Fatal(err)
+				}
+				if bytes.Contains(logged, []byte(`"src":"client"`)) {
+					t.Fatalf("rejected message recorded: %s", logged)
+				}
+			}
+		})
+	}
+}
+
 // recordedSetup returns the only session.setup record in dir's single activity log.
 func recordedSetup(t *testing.T, dir string) activitydata.Record {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))

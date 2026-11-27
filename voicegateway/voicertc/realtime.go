@@ -662,11 +662,20 @@ func (s *llamaRealtimeSession) eventLocked(event *genai.RealtimeEvent) error {
 		if len(s.tools) != 0 {
 			return errors.New("overlapping realtime tool batches")
 		}
+		calls := make([]voicev2.ToolCall, 0, len(event.Content.ToolCalls))
+		for i := range event.Content.ToolCalls {
+			call := &event.Content.ToolCalls[i]
+			args, err := toolArguments(call.Name, call.Arguments)
+			if err != nil {
+				return err
+			}
+			calls = append(calls, voicev2.ToolCall{Kind: voicev2.MessageKindToolCall, ID: call.ID, Name: call.Name, Args: args})
+		}
 		s.tools = event.Content.ToolCalls
-		for i := range s.tools {
-			call := &s.tools[i]
+		for i := range calls {
+			call := &calls[i]
 			s.backend.log.InfoContext(s.ctx, "llama.cpp realtime: tool call", "session", s.id, "id", call.ID, "name", call.Name)
-			if err := s.sendLocked(&voicev2.ToolCall{Kind: voicev2.MessageKindToolCall, ID: call.ID, Name: call.Name, Args: json.RawMessage(call.Arguments)}); err != nil {
+			if err := s.sendLocked(call); err != nil {
 				return err
 			}
 		}

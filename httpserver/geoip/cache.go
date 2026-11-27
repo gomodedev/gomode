@@ -4,7 +4,8 @@ package geoip
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"log/slog"
 	"net/netip"
@@ -20,13 +21,13 @@ const originCacheMaxAge = 24 * time.Hour
 type originCache struct {
 	mu   sync.Mutex
 	path string
-	data map[string]geoipdata.Entry
+	data geoipdata.Cache
 }
 
 // openOriginCache discards malformed files atomically so a refetch can rebuild
 // them. Missing files are empty; other filesystem errors are returned.
 func openOriginCache(ctx context.Context, log *slog.Logger, path string) (*originCache, error) {
-	c := &originCache{path: path, data: make(map[string]geoipdata.Entry)}
+	c := &originCache{path: path, data: make(geoipdata.Cache)}
 	f, err := os.Open(path) //nolint:gosec // Operator-owned cache path.
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -39,7 +40,7 @@ func openOriginCache(ctx context.Context, log *slog.Logger, path string) (*origi
 	if err != nil && !errors.Is(err, errDocumentTooLarge) {
 		return c, err
 	}
-	var disk map[string]geoipdata.Entry
+	var disk geoipdata.Cache
 	if err == nil {
 		err = json.Unmarshal(raw, &disk)
 	}
@@ -96,7 +97,7 @@ func (c *originCache) set(name string, prefixes []netip.Prefix) error {
 }
 
 func (c *originCache) flushLocked() error {
-	raw, err := json.MarshalIndent(c.data, "", "  ")
+	raw, err := json.Marshal(c.data, jsontext.WithIndent("  "))
 	if err != nil {
 		return err
 	}
