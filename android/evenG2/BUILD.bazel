@@ -1,0 +1,19 @@
+"""Build the Even G2 Android library."""
+
+load("@rules_kotlin//kotlin:android.bzl", "kt_android_library")
+
+kt_android_library(
+    name = "even_g2",
+    srcs = glob(["src/main/kotlin/**/*.kt"]),
+    custom_package = "com.fghbuild.eveng2",
+    kotlinc_opts = "//android/bazel:android_kotlinc",
+    manifest = "src/main/AndroidManifest.xml",
+    plugins = ["//android/bazel:serialization"],
+    resources = glob(["src/main/resources/**"]),
+    visibility = ["//visibility:public"],
+    deps = [
+        "@gomode_android_deps//:org_jetbrains_kotlinx_kotlinx_coroutines_core_jvm",
+        "@gomode_android_deps//:org_jetbrains_kotlinx_kotlinx_serialization_core_jvm",
+        "@gomode_android_deps//:org_jetbrains_kotlinx_kotlinx_serialization_json_jvm",
+    ],
+)

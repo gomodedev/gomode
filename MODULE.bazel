@@ -1,0 +1,42 @@
+"""Experimental Android build."""
+
+module(name = "gomode")
+
+bazel_dep(name = "rules_android", version = "0.8.1")
+bazel_dep(name = "rules_kotlin", version = "2.4.21")
+
+android_tools = use_extension(
+    "@rules_android//bzlmod_extensions:android_extensions.bzl",
+    "remote_android_tools_extensions",
+)
+use_repo(android_tools, "android_tools")
+
+android_sdk = use_extension(
+    "@rules_android//rules/android_sdk_repository:rule.bzl",
+    "android_sdk_repository_extension",
+)
+android_sdk.configure(build_tools_version = "37.0.0")
+use_repo(android_sdk, "androidsdk")
+
+register_toolchains("@androidsdk//:sdk-toolchain", "@androidsdk//:all")
+
+bazel_dep(name = "platforms", version = "1.0.0")
+
+app_deps = use_extension("//android/bazel:dependencies.bzl", "app_deps")
+use_repo(app_deps, "gomode_android_deps")
+
+bazel_dep(name = "rules_java", version = "9.3.0")
+
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+http_file(
+    name = "compose_compiler",
+    downloaded_file_path = "kotlin-compose-compiler-plugin-2.4.21.jar",
+    sha256 = "a53ea73d82469e29372f6eeaad3138b3cb45edd0ca400d0c6b91ceb26a08b3a9",
+    urls = ["https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-compose-compiler-plugin/2.4.21/kotlin-compose-compiler-plugin-2.4.21.jar"],
+)
+
+bazel_dep(name = "rules_android_ndk", version = "0.1.5")
+
+android_ndk = use_extension("@rules_android_ndk//:extension.bzl", "android_ndk_repository_extension")
+android_ndk.configure(api_level = 33)
+use_repo(android_ndk, "androidndk")

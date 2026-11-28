@@ -1,0 +1,5 @@
+"""Build the generated mcp Kotlin SDK."""
+
+load("//android/bazel:kotlin_sdk.bzl", "kotlin_sdk")
+
+kotlin_sdk(name = "mcp")

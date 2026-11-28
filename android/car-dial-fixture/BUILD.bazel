@@ -1,0 +1,26 @@
+"""Bazel build for the independent Telecom fixture APK."""
+
+load("@rules_android//android:rules.bzl", "android_binary")
+load("@rules_kotlin//kotlin:android.bzl", "kt_android_library")
+
+kt_android_library(
+    name = "fixture_sources",
+    srcs = glob(["src/main/java/**/*.kt"]),
+    custom_package = "com.fghbuild.gomode.cardialfixture",
+    kotlinc_opts = "//android/bazel:android_kotlinc",
+    manifest = "src/main/AndroidManifest.xml",
+    resource_files = glob(["src/main/res/**"]),
+)
+
+android_binary(
+    name = "fixture",
+    custom_package = "com.fghbuild.gomode.cardialfixture",
+    manifest = "src/main/AndroidManifest.xml",
+    manifest_values = {
+        "applicationId": "com.fghbuild.gomode.cardialfixture",
+        "minSdkVersion": "33",
+        "targetSdkVersion": "36",
+    },
+    nocompress_extensions = [".dex"],
+    deps = [":fixture_sources"],
+)

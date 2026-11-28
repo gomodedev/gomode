@@ -1,0 +1,134 @@
+// Export the Android debug and generated SDK dependencies selected by Gradle.
+// Regenerate bazel/app_deps.json from the android directory.
+// ./gradlew --no-configuration-cache -I bazel/export_dependencies.gradle :gomode:exportBazelDependencies
+import groovy.json.JsonOutput
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+import javax.xml.parsers.DocumentBuilderFactory
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+
+String targetName(ModuleComponentIdentifier component) {
+    return (component.group + '_' + component.module).replaceAll('[^A-Za-z0-9_]', '_')
+}
+
+Map readArtifact(ModuleComponentIdentifier component, File file, boolean compileOnly) {
+    def extension = file.name.substring(file.name.lastIndexOf('.') + 1)
+    if (!(extension in ['aar', 'jar'])) {
+        throw new GradleException("Unsupported external Android artifact: " + file)
+    }
+    def filenamePrefix = component.module + '-' + component.version
+    def filename = file.name.startsWith(filenamePrefix) ? file.name : filenamePrefix + '.' + extension
+    def groupPath = component.group.replace('.', '/')
+    def digest = MessageDigest.getInstance('SHA-256')
+    file.withInputStream { input ->
+        byte[] buffer = new byte[65536]
+        for (int read; (read = input.read(buffer)) != -1;) {
+            digest.update(buffer, 0, read)
+        }
+    }
+
+    def artifact = [
+        path: [groupPath, component.module, component.version, filename].join('/'),
+        sha256: digest.digest().encodeHex().toString(),
+    ]
+    if (extension == 'aar') {
+        new ZipFile(file).withCloseable { zip ->
+            zip.getInputStream(zip.getEntry('AndroidManifest.xml')).withCloseable { manifest ->
+                def parser = DocumentBuilderFactory.newInstance()
+                parser.setFeature('http://apache.org/xml/features/disallow-doctype-decl', true)
+                artifact['package'] = parser.newDocumentBuilder().parse(manifest).documentElement.getAttribute('package')
+            }
+        }
+    } else if (compileOnly) {
+        artifact['neverlink'] = true
+    }
+    return artifact
+}
+
+String nameForVariant(variant, Map artifactNames) {
+    def external = variant.externalVariant.orElse(null)
+    if (external != null) {
+        def name = nameForVariant(external, artifactNames)
+        if (name != null) {
+            return name
+        }
+    }
+    return artifactNames[variant.owner]
+}
+
+Set<String> dependencyNames(component, variant, Map artifactNames, Set seen) {
+    if (!seen.add(variant)) {
+        return [] as Set
+    }
+    def names = new TreeSet<String>()
+    for (def edge : component.getDependenciesForVariant(variant)) {
+        if (!(edge instanceof ResolvedDependencyResult) || edge.constraint) {
+            continue
+        }
+        def name = nameForVariant(edge.resolvedVariant, artifactNames)
+        if (name != null) {
+            names.add(name)
+        } else {
+            names.addAll(dependencyNames(edge.selected, edge.resolvedVariant, artifactNames, seen))
+        }
+    }
+    return names
+}
+
+List<String> exportConfiguration(configuration, Map lock, String prefix, boolean compileOnly) {
+    def artifactNames = [:]
+    configuration.incoming.artifactView {
+        componentFilter { it instanceof ModuleComponentIdentifier }
+    }.artifacts.artifacts.each { result ->
+        def component = result.id.componentIdentifier
+        def name = prefix + targetName(component)
+        artifactNames[component] = name
+        if (!lock.containsKey(name)) {
+            lock[name] = component.group == 'org.jetbrains.kotlin' && component.module == 'kotlin-stdlib' ?
+                [alias: '@rules_kotlin//kotlin/compiler:kotlin-stdlib'] :
+                readArtifact(component, result.file, compileOnly)
+        }
+    }
+
+    configuration.incoming.resolutionResult.allComponents.each { component ->
+        component.variants.each { variant ->
+            def name = artifactNames[variant.owner]
+            if (name != null && !lock[name].containsKey('deps') && !lock[name].containsKey('alias')) {
+                lock[name]['deps'] = dependencyNames(component, variant, artifactNames, new HashSet())
+                    .findAll { it != name }
+                    .toList()
+            }
+        }
+    }
+
+    return artifactNames.values().toSet().sort()
+}
+
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.project(':gomode')
+    def sdk = gradle.rootProject.project(':gomode-sdk')
+    def sdkArtifacts = new TreeMap()
+    def exportSdk = sdk.tasks.register('exportBazelSdkDependencies') {
+        doLast {
+            exportConfiguration(sdk.configurations.compileClasspath, sdkArtifacts, 'sdk_', true)
+        }
+    }
+    app.tasks.register('exportBazelDependencies') {
+        dependsOn(exportSdk)
+        doLast {
+            def artifacts = new TreeMap()
+            def runtime = exportConfiguration(app.configurations.debugRuntimeClasspath, artifacts, '', false)
+            def compile = exportConfiguration(app.configurations.debugCompileClasspath, artifacts, '', true)
+            artifacts.putAll(sdkArtifacts)
+            def explicitOutput = System.getProperty('gomode.bazelDependencyLock')
+            def output = explicitOutput == null ?
+                new File(gradle.rootProject.projectDir, 'bazel/app_deps.json') : new File(explicitOutput)
+            output.text = JsonOutput.prettyPrint(JsonOutput.toJson([
+                artifacts: artifacts,
+                compile: compile,
+                runtime: runtime,
+            ])).replaceAll(/(?m)[ \t]+$/, '') + '\n'
+        }
+    }
+}

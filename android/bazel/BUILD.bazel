@@ -1,0 +1,53 @@
+"""Compiler settings for the Android build experiment."""
+
+load("@rules_java//java:defs.bzl", "java_import")
+load("@rules_kotlin//kotlin:core.bzl", "kt_compiler_plugin", "kt_kotlinc_options")
+
+package(default_visibility = ["//visibility:public"])
+
+kt_kotlinc_options(
+    name = "android_kotlinc",
+    jvm_target = "17",
+    warn = "error",
+)
+
+kt_kotlinc_options(
+    name = "sdk_kotlinc",
+    jvm_target = "21",
+)
+
+kt_compiler_plugin(
+    name = "serialization",
+    id = "org.jetbrains.kotlin.serialization",
+    compile_phase = True,
+    stubs_phase = True,
+    deps = ["@rules_kotlin//kotlin/compiler:kotlinx-serialization-compiler-plugin"],
+)
+
+kt_compiler_plugin(
+    name = "compose",
+    id = "androidx.compose.compiler.plugins.kotlin",
+    compile_phase = True,
+    deps = [":compose_compiler_jar"],
+)
+
+platform(
+    name = "arm64-v8a",
+    constraint_values = [
+        "@platforms//cpu:arm64",
+        "@platforms//os:android",
+    ],
+)
+
+platform(
+    name = "x86_64",
+    constraint_values = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:android",
+    ],
+)
+
+java_import(
+    name = "compose_compiler_jar",
+    jars = ["@compose_compiler//file"],
+)

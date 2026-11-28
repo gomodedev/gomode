@@ -1,0 +1,21 @@
+"""Build the Halo Android library and its Lua assets."""
+
+load("@rules_kotlin//kotlin:android.bzl", "kt_android_library")
+
+kt_android_library(
+    name = "halo",
+    srcs = glob(["src/main/kotlin/**/*.kt"]),
+    assets = glob(["src/main/assets/**"]),
+    assets_dir = "src/main/assets",
+    custom_package = "com.fghbuild.halo.ble",
+    kotlinc_opts = "//android/bazel:android_kotlinc",
+    manifest = "src/main/AndroidManifest.xml",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@gomode_android_deps//:com_squareup_okhttp3_okhttp_android",
+        "@gomode_android_deps//:com_squareup_okio_okio_jvm",
+        "@gomode_android_deps//:org_jetbrains_kotlinx_kotlinx_coroutines_core_jvm",
+        "@gomode_android_deps//:org_jetbrains_kotlinx_kotlinx_serialization_core_jvm",
+        "@gomode_android_deps//:org_jetbrains_kotlinx_kotlinx_serialization_json_jvm",
+    ],
+)

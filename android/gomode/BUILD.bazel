@@ -1,0 +1,54 @@
+"""Build the Go Mode debug APK from the app and Kotlin SDK sources."""
+
+load("@rules_android//android:rules.bzl", "android_binary", "android_library")
+load("@rules_kotlin//kotlin:android.bzl", "kt_android_library")
+
+kt_android_library(
+    name = "app_sources",
+    srcs = glob(["src/debug/java/**/*.kt", "src/main/java/**/*.kt"]),
+    assets = glob(["src/main/assets/**"]),
+    assets_dir = "src/main/assets",
+    custom_package = "com.fghbuild.gomode",
+    kotlinc_opts = "//android/bazel:android_kotlinc",
+    manifest = "src/main/AndroidManifest.xml",
+    plugins = [
+        "//android/bazel:compose",
+        "//android/bazel:serialization",
+    ],
+    resource_files = glob(["src/debug/res/**", "src/main/res/**"]),
+    deps = [
+        "//android/evenG2:even_g2",
+        "//android/halo",
+        "//sdk/gomode/kotlin:gomode",
+        "//sdk/mcp/kotlin:mcp",
+        "//sdk/voicegateway/kotlin:voicegateway",
+        "@gomode_android_deps//:compile",
+    ],
+)
+
+android_library(
+    name = "debug_manifest",
+    custom_package = "com.fghbuild.gomode",
+    exports_manifest = 1,
+    manifest = "src/debug/AndroidManifest.xml",
+)
+
+android_binary(
+    name = "gomode",
+    custom_package = "com.fghbuild.gomode",
+    manifest = "src/main/AndroidManifest.xml",
+    manifest_values = {
+        "applicationId": "com.fghbuild.gomode",
+        "minSdkVersion": "33",
+        "targetSdkVersion": "36",
+        "versionCode": "1",
+        "versionName": "1.0",
+    },
+    nocompress_extensions = [".dex"],
+    deps = [
+        ":app_sources",
+        ":debug_manifest",
+        "//web/assets:thinking_score",
+        "@gomode_android_deps//:runtime",
+    ],
+)

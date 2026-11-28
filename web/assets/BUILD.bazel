@@ -1,0 +1,12 @@
+"""Package the shared timing score as an Android asset."""
+
+load("@rules_android//android:rules.bzl", "android_library")
+
+android_library(
+    name = "thinking_score",
+    assets = glob(["thinking-score.json*"]),
+    assets_dir = ".",
+    custom_package = "com.fghbuild.gomode.assets",
+    manifest = "AndroidManifest.xml",
+    visibility = ["//android/gomode:__pkg__"],
+)

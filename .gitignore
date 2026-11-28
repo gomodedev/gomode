@@ -20,3 +20,6 @@
 /android/halo/build/
 __pycache__/
 node_modules/
+
+# Bazel output symlinks.
+/bazel-*
