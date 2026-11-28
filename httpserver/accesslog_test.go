@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,6 +59,27 @@ func TestAccessLog(t *testing.T) {
 			}
 		})
 
+		t.Run("request ID", func(t *testing.T) {
+			t.Parallel()
+			var buf bytes.Buffer
+			h := AccessLog{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), Logger: slog.New(slog.NewJSONHandler(&buf, nil))}
+			for _, tc := range []struct{ sent, want string }{
+				{"", ""},
+				{"abc", "abc"},
+				{strings.Repeat("x", maxLoggedRequestID+1), strings.Repeat("x", maxLoggedRequestID)},
+			} {
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", http.NoBody)
+				if tc.sent != "" {
+					req.Header.Set("X-Request-ID", tc.sent)
+				}
+				h.ServeHTTP(httptest.NewRecorder(), req)
+				entry := decodeLogEntry(t, &buf)
+				if got, _ := entry["rid"].(string); got != tc.want {
+					t.Errorf("rid = %q, want %q", got, tc.want)
+				}
+				buf.Reset()
+			}
+		})
 		t.Run("valid flush", func(t *testing.T) {
 			t.Parallel()
 			var buf bytes.Buffer

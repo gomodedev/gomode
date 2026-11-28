@@ -133,6 +133,10 @@ func TestNewHandler(t *testing.T) {
 			if got := w.Header().Get("Access-Control-Allow-Origin"); got != wantOrigin {
 				t.Fatalf("origin %q allow-origin = %q, want %q", tc.origin, got, wantOrigin)
 			}
+			// Generated clients with request IDs send both headers.
+			if allowed := w.Header().Get("Access-Control-Allow-Headers"); wantOrigin != "" && (!strings.Contains(allowed, "Idempotency-Key") || !strings.Contains(allowed, "X-Request-ID")) {
+				t.Fatalf("allow-headers = %q, want the request ID headers", allowed)
+			}
 		}
 	})
 	t.Run("health", func(t *testing.T) {

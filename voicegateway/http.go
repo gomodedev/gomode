@@ -152,7 +152,7 @@ func allowTrustedIssuerOrigins(issuers []TrustedIssuerConfig, next http.Handler)
 			w.Header().Set("Vary", "Origin")
 			if r.Method == http.MethodOptions {
 				w.Header().Set("Access-Control-Allow-Methods", "GET, POST")
-				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Request-ID")
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
