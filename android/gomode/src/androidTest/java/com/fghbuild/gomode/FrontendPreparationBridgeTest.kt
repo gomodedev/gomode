@@ -55,8 +55,11 @@ class FrontendPreparationBridgeTest {
                         evaluate(view, navigation)
                     }
                     compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
-                        evaluate(view, "window.authAcknowledged === true") == "true" &&
-                            evaluate(view, "capturedDocument") != oldDocument &&
+                        // Read both values in the same document while navigation is in flight.
+                        evaluate(
+                            view,
+                            "window.authAcknowledged === true && capturedDocument !== $oldDocument",
+                        ) == "true" &&
                             entry.state.value.load == WebShellLoadState.Ready
                     }
                     assertTrue(entry.bearerStore.authReady.value)
