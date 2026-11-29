@@ -22,7 +22,8 @@
 // - Accelerometer: Even Hub command 19, branch 22, {1: 1 to start or 0 to stop, 2: report pace
 //   (start only)}, as faceclaw's buildImuControl writes it. faceclaw's accelerometer demo says the
 //   pace is a code from 100 to 1000 in steps of 100, not a rate, and that any other value streams
-//   all-zero samples; it uses 200, as Even's running-tracker app does. No source shows the reply:
+//   all-zero samples; it uses 200, as Even's running-tracker app does. The session sends 100 (see the
+//   TODO at IMU_PACE). No source shows the reply:
 //   G2Session takes any reply that echoes the magic and logs it. Samples arrive as system events of
 //   type 8 (G2InputEvent.IMU_DATA) whose field 3 is {1: x, 2: y, 3: z} as fixed32 floats in g:
 //   faceclaw reports captures with floats where the g2-kit proto declares doubles. faceclaw's
@@ -47,8 +48,8 @@
 // On a pair on 2.3.0.24 with Faceclaw/45, the right arm answered the wear query and sent each wear
 // change while Go Mode's page was open, once the session had turned the detector on.
 // TODO(hardware): Unverified on a pair: that stock firmware sends the wear event while Go Mode's
-// page is open, that the IMU start
-// streams samples at pace 200 and how often, and whether a closed page stops the stream. The
+// page is open, how often the IMU streams at pace 100 (about 5.5 samples a second at 200; see the
+// TODO at IMU_PACE), and whether a closed page stops the stream. The
 // session logs each wear event with its arm, each IMU start and stop with its reply and sample
 // count, the first sample of each start in hex, and the samples that arrived while it took the
 // stream for off. On a pair, take the glasses off and on with the input events screen open on

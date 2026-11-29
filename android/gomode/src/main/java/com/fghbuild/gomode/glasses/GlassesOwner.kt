@@ -318,17 +318,7 @@ internal class GlassesOwner(
                 Log.d(TAG, "Head reading pitch ${pitch?.roundToInt()}° heading ${sensors.heading}°")
                 val answer = detector.accept(SystemClock.elapsedRealtime(), pitch, sensors.heading) ?: return@collect
                 if (inspections.value == 0) mutableWearerInputs.tryEmit(headInput(answer))
-                record(
-                    GlassesEvent(
-                        if (answer ==
-                            HeadAnswer.YES
-                        ) {
-                            GlassesGesture.HEAD_NOD
-                        } else {
-                            GlassesGesture.HEAD_SHAKE
-                        },
-                    ),
-                )
+                record(GlassesEvent(answer.gesture))
             }
         } finally {
             Log.i(TAG, "Head gestures: motion sensors off")

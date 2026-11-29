@@ -42,10 +42,10 @@ private const val DEBOUNCE_MS = 1_000L
 
 /** What the wearer's head says: a nod is [YES], a shake [NO]. */
 internal enum class HeadAnswer(
-    val label: String,
+    val gesture: GlassesGesture,
 ) {
-    YES("yes"),
-    NO("no"),
+    YES(GlassesGesture.HEAD_NOD),
+    NO(GlassesGesture.HEAD_SHAKE),
 }
 
 /**
@@ -101,7 +101,7 @@ internal class HeadGestureDetector(
                 else -> return null
             }
         val axis = if (answer == HeadAnswer.NO) yaw else this.pitch
-        log("Head ${if (answer == HeadAnswer.YES) "nod" else "shake"} in ${axis.since(atMs)} ms")
+        log("${answer.gesture.label} in ${axis.since(atMs)} ms")
         quietUntilMs = atMs + DEBOUNCE_MS
         this.pitch.clear()
         yaw.clear()
