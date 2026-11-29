@@ -206,7 +206,7 @@ func TestNewHandler(t *testing.T) {
 			}
 		}
 		w := httptest.NewRecorder()
-		api.ServeHTTP(w, request("POST", "/api/voicegateway/v1/voice/rtc/offer", `{"sdp":"test","service":{"kind":"test","instanceID":"local","baseURL":"http://localhost:3480","token":"invalid"}}`))
+		api.ServeHTTP(w, request("POST", "/api/voicegateway/v2/voice/rtc/offer", `{"sdp":"test","service":{"kind":"test","instanceID":"local","baseURL":"http://localhost:3480","token":"invalid"}}`))
 		if w.Code != 401 {
 			t.Fatalf("unauthenticated API status=%d", w.Code)
 		}

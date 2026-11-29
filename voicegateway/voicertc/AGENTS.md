@@ -65,7 +65,7 @@ New capabilities that this adapter does not use yet, recorded for future work:
   scheduling. Adopting it per tool requires measuring voice tool-call duration
   first: a tool whose measured call exceeds one second should switch to
   NON_BLOCKING. It also requires carrying behavior and scheduling through the
-  provider-neutral `ToolDeclaration` in `voicegateway/api/v1` plus a
+  provider-neutral `ToolDeclaration` in the voice gateway API plus a
   `willContinue` tool flow.
 - `interactionStatus` (`IN_PROGRESS` or `IDLE`). It matters for
   `gemini-3.8-live-extended-thinking`, where `turnComplete` does not mean the

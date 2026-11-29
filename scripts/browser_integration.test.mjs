@@ -82,7 +82,7 @@ test("SDK exports require an explicit protocol version", () => {
     ["gomode", ["v1"]],
     ["mcp", ["v1"]],
     ["oauth", ["v1"]],
-    ["voicegateway", ["v1", "v2"]],
+    ["voicegateway", ["v2"]],
   ]) {
     for (const version of versions) {
       const resolved = import.meta.resolve(`@gomodedev/gomode/sdk/${family}/${version}/types.gen`);

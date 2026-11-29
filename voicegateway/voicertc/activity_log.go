@@ -57,11 +57,9 @@ func (l *activityLog) record(source activitydata.Source, data []byte) error {
 	record, err := json.Marshal(activitydata.Record{
 		Timestamp: time.Now().UTC().Round(time.Millisecond),
 		Source:    source,
-		// Every recorded message has the voicev2 shape decoded above: callers
-		// record client messages after clientProtocolMessage.
-		Protocol: voiceapi.ProtocolV2.String(),
-		Kind:     string(envelope.Kind),
-		Message:  data,
+		Protocol:  voiceapi.ProtocolV2.String(),
+		Kind:      string(envelope.Kind),
+		Message:   data,
 	})
 	if err != nil {
 		return fmt.Errorf("marshal voice activity record: %w", err)

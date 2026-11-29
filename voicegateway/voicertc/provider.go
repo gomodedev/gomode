@@ -588,8 +588,8 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 		// TODO: Each assistant output-transcript chunk is sent twice, as transcript.delta and as
 		// assistant.text.delta with identical text, doubling assistant text on the data channel.
 		// Check which clients consume each kind (web/src/VoiceSession.ts, Android VoiceSession.kt
-		// and DeviceVoiceSession.kt, the v1 projection in compat.go); if one kind suffices for
-		// transcript display and client-owned speech, drop the other from the v2 protocol.
+		// and DeviceVoiceSession.kt). If one kind suffices for transcript display and
+		// client-owned speech, retire the other in the next protocol version.
 		text := transcript.consume(event)
 		if text != "" {
 			out = append(out, mustGatewayServerMessage(&voicev2.TranscriptDelta{Kind: voicev2.MessageKindTranscriptDelta, Speaker: speaker, Text: text, ResponseID: responseID}))

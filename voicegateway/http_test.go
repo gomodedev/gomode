@@ -101,6 +101,11 @@ func TestNewHandler(t *testing.T) {
 				}
 			}
 		}
+		w = httptest.NewRecorder()
+		req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/session-1", http.NoBody)
+		req.Header.Set("Authorization", "Bearer "+service.Token)
+		handler.ServeHTTP(w, req)
+		assertErrorResponse(t, w, http.StatusNotFound, voiceapi.CodeNotFound, "voice session not found")
 	})
 	t.Run("browser preflight from trusted issuer", func(t *testing.T) {
 		t.Parallel()

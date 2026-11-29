@@ -35,6 +35,7 @@ import (
 	"github.com/gomodedev/gomode/voicegateway"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v1"
 )
 
 // newTestBridge returns a bridge on an ephemeral UDP port without UPnP. It
@@ -1706,8 +1707,20 @@ func TestSession(t *testing.T) {
 			s := &session{log: testlog.New(t), id: "client-recognition", backend: backend, activityLog: log}
 			// The loop returns before reading a track when the backend has no rate.
 			s.audioRxLoop(t.Context(), nil)
-			if want := "microphone: this session accepts no microphone audio"; s.lastError != want {
-				t.Fatalf("lastError = %q, want %q", s.lastError, want)
+			data, err := os.ReadFile(log.f.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var record activitydata.Record
+			if err := json.Unmarshal(data, &record); err != nil {
+				t.Fatal(err)
+			}
+			var msg voicev2.Error
+			if err := json.Unmarshal(record.Message, &msg); err != nil {
+				t.Fatal(err)
+			}
+			if msg.Kind != voicev2.MessageKindError || msg.Message != "microphone: this session accepts no microphone audio" {
+				t.Fatalf("recorded microphone rejection = %+v", msg)
 			}
 		})
 	})

@@ -4,7 +4,7 @@
     "../../e2e/voice-preview/entry.tsx",
     "../../sdk/mcp/ts/v1",
     "../../sdk/oauth/ts/v1",
-    "../../sdk/voicegateway/ts/v1",
+    "../../sdk/voicegateway/ts/v2",
     "../../web/src",
     "../../web/tests",
     "src"

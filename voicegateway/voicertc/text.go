@@ -33,12 +33,11 @@ const (
 // channel. websocket.Accept writes its own HTTP error response when the upgrade
 // fails, so a returned error is for logging only.
 func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWriter, r *http.Request, sessionID, activityLogDir string, backend *localStackBackend) error {
-	protocol := voiceapi.SessionProtocolFromContext(ctx)
-	if !protocol.Version.AcceptsTextSubprotocol(r.Header.Values("Sec-WebSocket-Protocol")) {
+	if !voiceapi.ProtocolV2.AcceptsTextSubprotocol(r.Header.Values("Sec-WebSocket-Protocol")) {
 		http.Error(w, "text subprotocol does not match route version", http.StatusBadRequest)
 		return errors.New("text subprotocol does not match route version")
 	}
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol.Version.TextSubprotocol()}})
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{voiceapi.ProtocolV2.TextSubprotocol()}})
 	if err != nil {
 		return fmt.Errorf("accept text session: %w", err)
 	}
@@ -56,7 +55,7 @@ func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWrit
 	conn.SetReadLimit(textReadLimit)
 	sessionCtx, cancel := context.WithTimeout(ctx, sessionLifetime)
 	defer cancel()
-	sink := &textSink{conn: conn, cancel: cancel, log: log, activityLog: activity, protocol: protocol}
+	sink := &textSink{conn: conn, cancel: cancel, log: log, activityLog: activity}
 	// Keep reading during cold startup so a disconnected client cancels model
 	// downloads and capacity waits. One queued message bounds client buffering.
 	incoming := make(chan []byte, 1)
@@ -124,16 +123,12 @@ func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWrit
 		case <-sessionCtx.Done():
 			return nil
 		}
-		normalized, err := clientProtocolMessage(protocol, data)
-		if err == nil {
-			if logErr := activity.record(activitydata.SourceClient, normalized); logErr != nil {
-				log.ErrorContext(sessionCtx, "voicertc: activity log write failed", "session", sessionID, "err", logErr)
-				sink.sendGatewayError(sessionCtx, "activity log: "+logErr.Error())
-				return nil
-			}
-			err = sess.acceptClientMessage(sessionCtx, normalized)
+		if err := activity.record(activitydata.SourceClient, data); err != nil {
+			log.ErrorContext(sessionCtx, "voicertc: activity log write failed", "session", sessionID, "err", err)
+			sink.sendGatewayError(sessionCtx, "activity log: "+err.Error())
+			return nil
 		}
-		if err != nil {
+		if err := sess.acceptClientMessage(sessionCtx, data); err != nil {
 			if errors.Is(err, errSessionClosed) {
 				return nil
 			}
@@ -153,8 +148,7 @@ func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWrit
 
 // textSink carries gateway messages from a text session to its WebSocket write.
 type textSink struct {
-	protocol voiceapi.SessionProtocol
-	cancel   context.CancelFunc
+	cancel context.CancelFunc
 	// log reports transport failures; activityLog records the conversation.
 	log         *slog.Logger
 	activityLog *activityLog
@@ -188,10 +182,6 @@ func (s *textSink) reportUnrecordedError(ctx context.Context, message string) {
 
 // deliverGatewayMessage writes one message to the client without recording it.
 func (s *textSink) deliverGatewayMessage(ctx context.Context, data []byte) error {
-	data, err := serverProtocolMessage(s.protocol, data)
-	if err != nil || len(data) == 0 {
-		return err
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	writeCtx, cancel := context.WithTimeout(ctx, textWriteTimeout)

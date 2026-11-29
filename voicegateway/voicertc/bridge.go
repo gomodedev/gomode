@@ -374,7 +374,6 @@ func (b *Bridge) HandleChoiceOffer(ctx context.Context, sdpOffer, choiceID strin
 	context.AfterFunc(sessionCtx, stopLifetime)
 	sess := &session{
 		log:                 b.log,
-		protocol:            voiceapi.SessionProtocolFromContext(ctx),
 		id:                  generateSessionID(),
 		pc:                  pc,
 		backend:             nil,
@@ -485,16 +484,12 @@ func (b *Bridge) HandleChoiceOffer(ctx context.Context, sdpOffer, choiceID strin
 			if backendSession == nil {
 				return
 			}
-			data, err := clientProtocolMessage(sess.protocol, msg.Data)
-			if err == nil {
-				if logErr := sess.activityLog.record(activitydata.SourceClient, data); logErr != nil {
-					b.log.ErrorContext(sessionCtx, "voicertc: activity log write failed", "session", sess.id, "err", logErr)
-					sess.sendGatewayError(sessionCtx, "activity log: "+logErr.Error())
-					return
-				}
-				err = sess.acceptClientMessage(sessionCtx, backendSession, data)
+			if err := sess.activityLog.record(activitydata.SourceClient, msg.Data); err != nil {
+				b.log.ErrorContext(sessionCtx, "voicertc: activity log write failed", "session", sess.id, "err", err)
+				sess.sendGatewayError(sessionCtx, "activity log: "+err.Error())
+				return
 			}
-			if err != nil {
+			if err := sess.acceptClientMessage(sessionCtx, backendSession, msg.Data); err != nil {
 				if errors.Is(err, errSessionClosed) {
 					cancel(err)
 					return
@@ -622,19 +617,6 @@ func (b *Bridge) DiagnoseVoiceRTC(_ context.Context, sessionID string, client *v
 	}
 	server := sess.diagnostics(udpEndpoints, udpMappingError)
 	return buildVoiceRTCDiagnostics(sessionID, &server, client)
-}
-
-// VoiceRTCError returns the latest gateway error retained for v1 diagnostics.
-func (b *Bridge) VoiceRTCError(sessionID string) string {
-	b.sessionsMu.Lock()
-	sess := b.sessions[sessionID]
-	b.sessionsMu.Unlock()
-	if sess == nil {
-		return ""
-	}
-	sess.mu.Lock()
-	defer sess.mu.Unlock()
-	return sess.lastError
 }
 
 // Close tears down a session by ID. No-op if not found.
@@ -903,9 +885,8 @@ func backendForConfig(log *slog.Logger, cfg voicegateway.Choice, pool *localStac
 
 // session holds all state for one bridge session.
 type session struct {
-	log      *slog.Logger
-	protocol voiceapi.SessionProtocol
-	id       string
+	log *slog.Logger
+	id  string
 
 	// stopping is protected by the bridge's sessionsMu.
 	stopping    bool
@@ -933,7 +914,6 @@ type session struct {
 	backendConnected     bool
 	sessionReadySent     bool
 	renegotiation        bool // the client's session.setup accepts rtc.offer
-	lastError            string
 	workers              sync.WaitGroup
 	workerActive         int
 	workersDone          chan struct{}
@@ -1107,14 +1087,12 @@ func (s *session) acceptClientMessage(ctx context.Context, backend backendSessio
 		s.renegotiation = setup.Renegotiation
 		s.mu.Unlock()
 	case voicev2.MessageKindToolResult:
-		if s.protocol.Version == voiceapi.ProtocolV2 {
-			var result voicev2.ToolResult
-			if err := json.Unmarshal(data, &result); err != nil {
-				return err
-			}
-			if result.IgnoreNextMicrophoneTurn {
-				s.ignoreNextMicrophoneTurn.Store(true)
-			}
+		var result voicev2.ToolResult
+		if err := json.Unmarshal(data, &result); err != nil {
+			return err
+		}
+		if result.IgnoreNextMicrophoneTurn {
+			s.ignoreNextMicrophoneTurn.Store(true)
 		}
 	}
 	return backend.acceptClientMessage(ctx, data)
@@ -1167,19 +1145,6 @@ func (s *session) sendGatewayMessage(ctx context.Context, data []byte) error {
 
 // deliverGatewayMessage writes one message to the client without recording it.
 func (s *session) deliverGatewayMessage(data []byte) error {
-	data, err := serverProtocolMessage(s.protocol, data)
-	if err != nil || len(data) == 0 {
-		return err
-	}
-	var msg voicev2.Error
-	if err := json.Unmarshal(data, &msg); err != nil {
-		return err
-	}
-	if msg.Kind == voicev2.MessageKindError {
-		s.mu.Lock()
-		s.lastError = msg.Message
-		s.mu.Unlock()
-	}
 	s.mu.Lock()
 	dc := s.dc
 	s.mu.Unlock()

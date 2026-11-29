@@ -1,4 +1,4 @@
-// Tests route-selected text subprotocol matching for published gateway versions.
+// Tests text subprotocol matching for the published gateway contract.
 
 package api
 
@@ -7,24 +7,16 @@ import "testing"
 func TestProtocolVersion(t *testing.T) {
 	t.Parallel()
 	t.Run("AcceptsTextSubprotocol", func(t *testing.T) {
-		for _, version := range []ProtocolVersion{ProtocolV1, ProtocolV2} {
-			t.Run(version.String(), func(t *testing.T) {
-				t.Parallel()
-				for _, headers := range [][]string{nil, {""}, {version.TextSubprotocol()}, {version.TextSubprotocol() + ", gomode.ticket.secret"}, {"gomode.text.future, " + version.TextSubprotocol()}} {
-					if !version.AcceptsTextSubprotocol(headers) {
-						t.Fatalf("matching/omitted protocol rejected: %v", headers)
-					}
-				}
-				other := ProtocolV1
-				if version == other {
-					other = ProtocolV2
-				}
-				for _, headers := range [][]string{{other.TextSubprotocol()}, {"unrelated"}} {
-					if version.AcceptsTextSubprotocol(headers) {
-						t.Fatalf("mismatched protocol accepted: %v", headers)
-					}
-				}
-			})
+		t.Parallel()
+		for _, headers := range [][]string{nil, {""}, {"gomode.text.v2"}, {"gomode.text.v2, gomode.ticket.secret"}, {"gomode.text.future, gomode.text.v2"}} {
+			if !ProtocolV2.AcceptsTextSubprotocol(headers) {
+				t.Errorf("matching or omitted protocol rejected: %v", headers)
+			}
+		}
+		for _, headers := range [][]string{{"gomode.text.future"}, {"unrelated"}} {
+			if ProtocolV2.AcceptsTextSubprotocol(headers) {
+				t.Errorf("mismatched protocol accepted: %v", headers)
+			}
 		}
 	})
 }

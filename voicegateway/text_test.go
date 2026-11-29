@@ -63,9 +63,7 @@ func TestTextSessionTickets(t *testing.T) {
 		if got := issue(origin, `{}`).Code; got != http.StatusBadRequest {
 			t.Fatalf("missing auth status = %d", got)
 		}
-		if got := issue("https://attacker.example", `{"service":`+serviceJSON+`}`).Code; got != http.StatusForbidden {
-			t.Fatalf("wrong origin status = %d", got)
-		}
+		assertErrorResponse(t, issue("https://wrong-origin.example", `{"service":`+serviceJSON+`}`), http.StatusForbidden, voiceapi.CodeForbidden, "voice origin does not match service")
 		w := issue(origin, `{"service":`+serviceJSON+`}`)
 		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("ticket response = %d %s", w.Code, w.Body.String())
@@ -98,6 +96,13 @@ func TestTextSessionTickets(t *testing.T) {
 		}
 		if got := redeem("https://attacker.example", "gomode.text.v2, gomode.ticket."+response.Ticket); got != http.StatusUnauthorized {
 			t.Fatalf("origin mismatch status = %d", got)
+		}
+		w = issue(origin, `{"service":`+serviceJSON+`}`)
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if got := redeem(origin, "gomode.text.future, gomode.ticket."+response.Ticket); got != http.StatusUnauthorized {
+			t.Fatalf("protocol mismatch status = %d", got)
 		}
 		if got := redeem(origin, "gomode.ticket."); got != http.StatusUnauthorized {
 			t.Fatalf("empty ticket status = %d", got)
@@ -198,35 +203,22 @@ func TestTextSessionTickets(t *testing.T) {
 	})
 	t.Run("a full ticket table rejects until the earliest ticket expires", func(t *testing.T) {
 		t.Parallel()
-		for _, version := range voiceapi.ProtocolVersions() {
-			h := NewEmbeddedHandler(testlog.New(t), nil, textSessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request) error { return nil }))
-			issue := func() *httptest.ResponseRecorder {
-				w := httptest.NewRecorder()
-				h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/"+version.String()+"/voice/text/ticket", strings.NewReader(`{}`)))
-				return w
+		h := NewEmbeddedHandler(testlog.New(t), nil, textSessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request) error { return nil }))
+		issue := func() *httptest.ResponseRecorder {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/text/ticket", strings.NewReader(`{}`)))
+			return w
+		}
+		for range 1024 {
+			if w := issue(); w.Code != http.StatusOK {
+				t.Fatalf("ticket status = %d %s", w.Code, w.Body)
 			}
-			for range 1024 {
-				if w := issue(); w.Code != http.StatusOK {
-					t.Fatalf("%s: ticket status = %d %s", version, w.Code, w.Body)
-				}
-			}
-			w := issue()
-			var body voiceapi.ErrorResponse
-			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-				t.Fatal(err)
-			}
-			// v1 predates RATE_LIMITED.
-			want := voiceapi.CodeRateLimited
-			if version == voiceapi.ProtocolV1 {
-				want = voiceapi.CodeBadRequest
-			}
-			if w.Code != http.StatusTooManyRequests || body.Error.Code != want {
-				t.Errorf("%s: got %d %s, want 429 %s", version, w.Code, body.Error.Code, want)
-			}
-			// Tickets live 30 s, so the earliest one frees its slot within that.
-			if s, err := strconv.Atoi(w.Header().Get("Retry-After")); err != nil || s < 1 || s > 30 {
-				t.Errorf("%s: Retry-After = %q, want 1 to 30", version, w.Header().Get("Retry-After"))
-			}
+		}
+		w := issue()
+		assertErrorResponse(t, w, http.StatusTooManyRequests, voiceapi.CodeRateLimited, "too many pending voice tickets")
+		// Tickets live 30 s, so the earliest one frees its slot within that.
+		if s, err := strconv.Atoi(w.Header().Get("Retry-After")); err != nil || s < 1 || s > 30 {
+			t.Errorf("Retry-After = %q, want 1 to 30", w.Header().Get("Retry-After"))
 		}
 	})
 	t.Run("unavailable backend does not issue tickets", func(t *testing.T) {

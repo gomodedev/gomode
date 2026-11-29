@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -25,7 +26,10 @@ import (
 
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/internal/voicetest"
+	"github.com/gomodedev/gomode/voicegateway"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v1"
+	"github.com/maruel/genai"
 )
 
 func TestServeTextSessionCloseLogging(t *testing.T) { //nolint:paralleltest // The cases replace the process logger.
@@ -294,6 +298,140 @@ func (textlessBackend) Close() error { return nil }
 
 func (textlessBackend) connect(context.Context, string, backendSink) (backendSession, error) {
 	return nil, errors.New("backend does not connect")
+}
+
+type protocolLLMSpy struct{ reasoning chan bool }
+
+func (s protocolLLMSpy) newConversation(_ string, _ []voicev2.ToolDeclaration, includeReasoning bool) llmConversation {
+	s.reasoning <- includeReasoning
+	return protocolConversation{}
+}
+
+type protocolConversation struct{ reasoningConversation }
+
+func (protocolConversation) user(context.Context, string) (llmStep, error) {
+	return llmStep{stream: slices.Values([]llmFragment{
+		{reasoning: "Thinking"}, {text: "Ready"},
+		{usage: &usageObservation{provider: "fixture", model: "synthetic", counts: genai.Usage{InputTokens: 5, OutputTokens: 2}}},
+	}), finish: func() (llmReply, error) { return llmReply{text: "Ready"}, nil }}, nil
+}
+
+func TestServeTextSessionReasoningAndUsage(t *testing.T) {
+	t.Parallel()
+	for _, transport := range []string{"browser", "native"} {
+		t.Run(transport, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			t.Cleanup(cancel)
+			llm := protocolLLMSpy{reasoning: make(chan bool, 1)}
+			bridge := newTestTextBridge(t, llm)
+			h := voicegateway.NewEmbeddedHandler(testlog.New(t), func() voicegateway.MediaBridge { return bridge }, bridge)
+			server := httptest.NewServer(h)
+			t.Cleanup(server.Close)
+			prefix := server.URL + "/api/voicegateway/v2/voice/text"
+			address := "ws" + strings.TrimPrefix(prefix, "http")
+			var options *websocket.DialOptions
+			if transport == "browser" {
+				request, err := http.NewRequestWithContext(ctx, "POST", prefix+"/ticket", strings.NewReader(`{}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				response, err := server.Client().Do(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var ticket voicev2.VoiceTextTicketResp
+				err = json.NewDecoder(response.Body).Decode(&ticket)
+				_ = response.Body.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				address += "/browser"
+				options = &websocket.DialOptions{Subprotocols: []string{"gomode.text.future", "gomode.text.v2", "gomode.ticket." + ticket.Ticket}}
+			}
+			conn, response, err := websocket.Dial(ctx, address, options)
+			if response != nil && response.Body != nil {
+				_ = response.Body.Close()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = conn.CloseNow() })
+			if transport == "browser" && conn.Subprotocol() != "gomode.text.v2" {
+				t.Fatalf("negotiated %q", conn.Subprotocol())
+			}
+			writeMessage(t, ctx, conn, map[string]any{"kind": "session.setup", "voice": map[string]any{"name": "", "language": "en-US"}, "includeReasoning": true})
+			expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
+			// The setup is recorded before the backend starts, so it is on disk once ready arrives.
+			setup := recordedSetup(t, bridge.activityLogDir)
+			var message voicev2.SessionSetup
+			if err := json.Unmarshal(setup.Message, &message); err != nil {
+				t.Fatal(err)
+			}
+			if setup.Protocol != "v2" || !message.IncludeReasoning {
+				t.Fatalf("recorded setup = %s %s, want v2 with reasoning enabled", setup.Protocol, setup.Message)
+			}
+			select {
+			case got := <-llm.reasoning:
+				if !got {
+					t.Fatalf("reasoning preference = %v", got)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "Hello"})
+			var kinds []voicev2.MessageKind
+			for {
+				_, data, err := conn.Read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var env voicev2.MessageEnvelope
+				if err := json.Unmarshal(data, &env); err != nil {
+					t.Fatal(err)
+				}
+				kinds = append(kinds, env.Kind)
+				if env.Kind == voicev2.MessageKindTurnStatus {
+					var status voicev2.TurnStatus
+					if err := json.Unmarshal(data, &status); err != nil {
+						t.Fatal(err)
+					}
+					if status.State == voicev2.TurnStateIdle {
+						break
+					}
+				}
+			}
+			if !slices.Contains(kinds, voicev2.MessageKindAssistantTextDelta) {
+				t.Fatalf("no answer in %v", kinds)
+			}
+			for _, kind := range []voicev2.MessageKind{voicev2.MessageKindReasoningDelta, voicev2.MessageKindSessionUsage} {
+				if !slices.Contains(kinds, kind) {
+					t.Fatalf("missing %s in %v", kind, kinds)
+				}
+			}
+			_ = conn.Close(websocket.StatusNormalClosure, "")
+		})
+	}
+}
+
+// recordedSetup returns the only session.setup record in dir's single activity log.
+func recordedSetup(t *testing.T, dir string) activitydata.Record {
+	paths, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("activity logs = %v, %v", paths, err)
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
+		var record activitydata.Record
+		if len(line) != 0 && json.Unmarshal(line, &record) == nil && record.Kind == string(voicev2.MessageKindSessionSetup) {
+			return record
+		}
+	}
+	t.Fatalf("no session.setup in %s", data)
+	return activitydata.Record{}
 }
 
 func TestTextSinkEscalatesLogFailure(t *testing.T) {

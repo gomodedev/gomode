@@ -115,22 +115,16 @@ func newHandler(log *slog.Logger, issuers []TrustedIssuerConfig, bridge MediaBri
 	mux := http.NewServeMux()
 	for _, version := range voiceapi.ProtocolVersions() {
 		prefix := "/api/voicegateway/" + version.String() + "/voice"
-		register := func(pattern string, handle http.HandlerFunc) {
-			mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-				p := voiceapi.SessionProtocol{Version: version}
-				handle(w, r.WithContext(voiceapi.WithSessionProtocol(r.Context(), p)))
-			})
-		}
 		if includeHealth {
-			register("GET "+prefix+"/health", h.handleHealth)
+			mux.HandleFunc("GET "+prefix+"/health", h.handleHealth)
 		}
-		register("GET "+prefix+"/choices", h.handleChoices)
-		register("POST "+prefix+"/rtc/offer", h.handleOffer)
-		register("POST "+prefix+"/rtc/{sessionID}/diagnostics", h.handleDiagnostics)
-		register("POST "+prefix+"/rtc/{sessionID}", h.handleClose)
-		register("GET "+prefix+"/text", h.handleTextSession)
-		register("GET "+prefix+"/text/browser", h.handleBrowserTextSession)
-		register("POST "+prefix+"/text/ticket", h.handleTextTicket)
+		mux.HandleFunc("GET "+prefix+"/choices", h.handleChoices)
+		mux.HandleFunc("POST "+prefix+"/rtc/offer", h.handleOffer)
+		mux.HandleFunc("POST "+prefix+"/rtc/{sessionID}/diagnostics", h.handleDiagnostics)
+		mux.HandleFunc("POST "+prefix+"/rtc/{sessionID}", h.handleClose)
+		mux.HandleFunc("GET "+prefix+"/text", h.handleTextSession)
+		mux.HandleFunc("GET "+prefix+"/text/browser", h.handleBrowserTextSession)
+		mux.HandleFunc("POST "+prefix+"/text/ticket", h.handleTextTicket)
 	}
 
 	if requireServiceAuth {
@@ -250,27 +244,19 @@ func speechModesForTransport(modes []voicev2.SpeechConfig, transport voicev2.Voi
 	})
 }
 
-func (h *handler) handleChoices(w http.ResponseWriter, r *http.Request) {
+func (h *handler) handleChoices(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if voiceapi.SessionProtocolFromContext(r.Context()).Version == voiceapi.ProtocolV1 {
-		voiceapi.WriteJSON(h.log, w, http.StatusOK, publishedChoices(h.voiceChoices()))
-		return
-	}
 	voiceapi.WriteJSON(h.log, w, http.StatusOK, h.voiceChoices())
 }
 
-func (h *handler) selectChoice(w http.ResponseWriter, r *http.Request, id string, transport voicev2.VoiceTransport) (string, bool) {
+func (h *handler) selectChoice(w http.ResponseWriter, id string, transport voicev2.VoiceTransport) (string, bool) {
 	choices := h.voiceChoices()
 	if len(choices.Choices) == 0 {
 		voiceapi.WriteError(h.log, w, http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "voice sessions unavailable")
 		return "", false
 	}
 	if id == "" {
-		if voiceapi.SessionProtocolFromContext(r.Context()).Version == voiceapi.ProtocolV1 {
-			id = publishedChoices(choices).DefaultChoiceID
-		} else {
-			id = choices.DefaultChoiceID(transport)
-		}
+		id = choices.DefaultChoiceID(transport)
 		if id == "" {
 			voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "no voice choice supports the requested transport")
 			return "", false
@@ -309,11 +295,10 @@ func (h *handler) handleOffer(w http.ResponseWriter, r *http.Request) {
 		voiceapi.WriteError(h.log, w, http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "voice bridge unavailable")
 		return
 	}
-	choiceID, ok := h.selectChoice(w, r, req.ChoiceID, voicev2.VoiceTransportWebRTC)
+	choiceID, ok := h.selectChoice(w, req.ChoiceID, voicev2.VoiceTransportWebRTC)
 	if !ok {
 		return
 	}
-	r = h.bindChoiceProtocol(r, choiceID)
 	var sdpAnswer, sessionID string
 	var err error
 	if choices, ok := bridge.(ChoiceMediaBridge); ok {
@@ -352,10 +337,10 @@ func (h *handler) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	bridge := h.mediaBridge()
 	diagnosticBridge, ok := bridge.(DiagnosticMediaBridge)
 	if bridge == nil || !ok {
-		h.writeDiagnostics(w, r, bridge, unavailableVoiceRTCDiagnostics(sessionID, &req.Client))
+		voiceapi.WriteJSON(h.log, w, http.StatusOK, unavailableVoiceRTCDiagnostics(sessionID, &req.Client))
 		return
 	}
-	h.writeDiagnostics(w, r, bridge, diagnosticBridge.DiagnoseVoiceRTC(r.Context(), sessionID, &req.Client))
+	voiceapi.WriteJSON(h.log, w, http.StatusOK, diagnosticBridge.DiagnoseVoiceRTC(r.Context(), sessionID, &req.Client))
 }
 
 func (h *handler) handleClose(w http.ResponseWriter, r *http.Request) {
@@ -392,7 +377,7 @@ func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 	if h.requireServiceAuth {
 		u, err := url.Parse(req.Service.BaseURL)
 		if err != nil || (origin != "" && origin != u.Scheme+"://"+u.Host) {
-			voiceapi.WriteError(h.log, w, http.StatusForbidden, publishedErrorCode(r, voiceapi.CodeForbidden), "voice origin does not match service")
+			voiceapi.WriteError(h.log, w, http.StatusForbidden, voiceapi.CodeForbidden, "voice origin does not match service")
 			return
 		}
 	}
@@ -400,7 +385,7 @@ func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 		voiceapi.WriteError(h.log, w, http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "text voice sessions unavailable")
 		return
 	}
-	choiceID, ok := h.selectChoice(w, r, req.ChoiceID, voicev2.VoiceTransportText)
+	choiceID, ok := h.selectChoice(w, req.ChoiceID, voicev2.VoiceTransportText)
 	if !ok {
 		return
 	}
@@ -418,11 +403,11 @@ func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 	if len(h.textTickets) >= 1024 {
 		h.textTicketMu.Unlock()
 		ratelimit.SetRetryAfter(w.Header(), wait)
-		voiceapi.WriteError(h.log, w, http.StatusTooManyRequests, publishedErrorCode(r, voiceapi.CodeRateLimited), "too many pending voice tickets")
+		voiceapi.WriteError(h.log, w, http.StatusTooManyRequests, voiceapi.CodeRateLimited, "too many pending voice tickets")
 		return
 	}
 	ticket := rand.Text()
-	h.textTickets[ticket] = textTicket{origin: origin, choiceID: choiceID, protocol: voiceapi.SessionProtocolFromContext(h.bindChoiceProtocol(r, choiceID).Context()), expires: now.Add(30 * time.Second)}
+	h.textTickets[ticket] = textTicket{origin: origin, choiceID: choiceID, expires: now.Add(30 * time.Second)}
 	h.textTicketMu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
 	voiceapi.WriteJSON(h.log, w, http.StatusOK, voicev2.VoiceTextTicketResp{Ticket: ticket})
@@ -433,11 +418,12 @@ func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 // text route from their existing authentication middleware.
 func (h *handler) handleBrowserTextSession(w http.ResponseWriter, r *http.Request) {
 	var ticket string
+	subprotocol := voiceapi.ProtocolV2.TextSubprotocol()
 	textProtocol := false
 	for _, header := range r.Header.Values("Sec-WebSocket-Protocol") {
 		for protocol := range strings.SplitSeq(header, ",") {
 			protocol = strings.TrimSpace(protocol)
-			if protocol == voiceapi.SessionProtocolFromContext(r.Context()).Version.TextSubprotocol() {
+			if protocol == subprotocol {
 				textProtocol = true
 			}
 			if value, ok := strings.CutPrefix(protocol, "gomode.ticket."); ok {
@@ -453,21 +439,21 @@ func (h *handler) handleBrowserTextSession(w http.ResponseWriter, r *http.Reques
 	entry, ok := h.textTickets[ticket]
 	delete(h.textTickets, ticket)
 	h.textTicketMu.Unlock()
-	if ticket == "" || !textProtocol || !ok || entry.protocol.Version != voiceapi.SessionProtocolFromContext(r.Context()).Version || !entry.protocol.Version.AcceptsTextSubprotocol(r.Header.Values("Sec-WebSocket-Protocol")) || !time.Now().Before(entry.expires) || entry.origin != r.Header.Get("Origin") {
+	if ticket == "" || !textProtocol || !ok || !time.Now().Before(entry.expires) || entry.origin != r.Header.Get("Origin") {
 		voiceapi.WriteError(h.log, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, "invalid or expired voice ticket")
 		return
 	}
 	// The issuing authenticated request binds the exact browser origin. The
 	// upgrade has matched it, so the transport's same-origin default check
 	// must not reject an authorized standalone cross-origin gateway.
-	r = r.Clone(voiceapi.WithSessionProtocol(r.Context(), entry.protocol))
+	r = r.Clone(r.Context())
 	r.Header.Del("Origin")
-	r.Header.Set("Sec-WebSocket-Protocol", entry.protocol.Version.TextSubprotocol())
+	r.Header.Set("Sec-WebSocket-Protocol", subprotocol)
 	h.serveTextSession(w, r, entry.choiceID)
 }
 
 func (h *handler) handleTextSession(w http.ResponseWriter, r *http.Request) {
-	if !voiceapi.SessionProtocolFromContext(r.Context()).Version.AcceptsTextSubprotocol(r.Header.Values("Sec-WebSocket-Protocol")) {
+	if !voiceapi.ProtocolV2.AcceptsTextSubprotocol(r.Header.Values("Sec-WebSocket-Protocol")) {
 		voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "text subprotocol does not match route version")
 		return
 	}
@@ -481,11 +467,11 @@ func (h *handler) handleTextSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	choiceID, ok := h.selectChoice(w, r, r.URL.Query().Get("choiceID"), voicev2.VoiceTransportText)
+	choiceID, ok := h.selectChoice(w, r.URL.Query().Get("choiceID"), voicev2.VoiceTransportText)
 	if !ok {
 		return
 	}
-	h.serveTextSession(w, h.bindChoiceProtocol(r, choiceID), choiceID)
+	h.serveTextSession(w, r, choiceID)
 }
 
 func (h *handler) serveTextSession(w http.ResponseWriter, r *http.Request, choiceID string) {
@@ -557,7 +543,7 @@ func (h *handler) authorizeSession(w http.ResponseWriter, r *http.Request, sessi
 	}
 	bound, ok := h.sessions.Load(sessionID)
 	if !ok {
-		voiceapi.WriteError(h.log, w, http.StatusNotFound, publishedErrorCode(r, voiceapi.CodeNotFound), "voice session not found")
+		voiceapi.WriteError(h.log, w, http.StatusNotFound, voiceapi.CodeNotFound, "voice session not found")
 		return false
 	}
 	token, ok := bearerToken(r)
@@ -694,7 +680,6 @@ func (h *handler) verifyOAuthToken(ctx context.Context, issuer *TrustedIssuerCon
 }
 
 type textTicket struct {
-	protocol voiceapi.SessionProtocol
 	choiceID string
 	origin   string
 	expires  time.Time

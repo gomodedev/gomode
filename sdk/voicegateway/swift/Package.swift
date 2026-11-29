@@ -6,11 +6,9 @@ let package = Package(
     name: "VoiceGatewaySDK",
     platforms: [.macOS(.v13), .iOS(.v16)],
     products: [
-        .library(name: "VoiceGatewaySDKV1", targets: ["VoiceGatewaySDKV1"]),
         .library(name: "VoiceGatewaySDKV2", targets: ["VoiceGatewaySDKV2"]),
     ],
     targets: [
-        .target(name: "VoiceGatewaySDKV1"),
         .target(name: "VoiceGatewaySDKV2"),
     ]
 )
