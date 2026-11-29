@@ -64,6 +64,7 @@ class G2FaceclawSessionTest {
                     "RIGHT settings",
                     "RIGHT lease acquire",
                     "LEFT lease acquire",
+                    "RIGHT wear detection on",
                     "RIGHT wear query",
                     "LEFT wear query",
                     "RIGHT create ",

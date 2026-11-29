@@ -10,8 +10,9 @@
 // [FakeG2Firmware.revision] adds settings field 100, the framebuffer lease, and the private stream
 // on SID 0xF0 that both lenses acknowledge through the receiving arm, as g2flash's
 // patches/message_transport.c does. The right arm sends wear events, and answers the wear query on
-// Faceclaw firmware; the accelerometer streams the test's samples from a start until a stop or the
-// page's close, and answers neither, since no source shows the reply. On Faceclaw firmware the lenses
+// Faceclaw firmware, "not worn" until a settings write turns the wear detector on; the accelerometer
+// streams the test's samples from a start until a stop or the page's close, and answers neither,
+// since no source shows the reply. On Faceclaw firmware the lenses
 // take the light sensor's and the compass's controls without the lease, as g2flash's zlib_glue.c
 // does, and the right arm sends the test's light reports and headings. Also holds a fake scan.
 
@@ -90,6 +91,13 @@ class FakeG2Firmware {
 
     /** Whether the glasses are on the head, which the wear query reports; null for no state yet. */
     @Volatile var worn: Boolean? = null
+
+    /**
+     * Whether the stock wear detector is on. Off, the wear query answers "not worn", as a pair on
+     * Faceclaw/45 did until the session's settings write turned it on.
+     */
+    @Volatile var wearDetection = false
+        private set
 
     /** The revision the settings read reports in field 100, such as "Faceclaw/45"; null for stock firmware. */
     @Volatile var revision: String? = null
@@ -498,6 +506,21 @@ class FakeG2Firmware {
             }
 
             1L -> {
+                root.bytes(3)?.let(::fields)?.bytes(5)?.let { detector ->
+                    wearDetection = fields(detector).scalar(1) == 1L
+                    record("wear detection", if (wearDetection) "on" else "off")
+                    // faceclaw awaits an ACK that echoes the magic; no source shows its other fields.
+                    link.notify(
+                        G2Protocol.SID_SETTINGS,
+                        sync,
+                        0,
+                        proto {
+                            scalar(1, 1)
+                            scalar(2, magic)
+                        },
+                    )
+                    return
+                }
                 val control = root.bytes(101)
                 // Stock firmware ignores the field.
                 if (revision == null || control == null || control.size != 6) return
@@ -513,7 +536,7 @@ class FakeG2Firmware {
 
                     7 -> {
                         record("wear query", null)
-                        if (link.side == G2Side.RIGHT) worn?.let(::wearEvent)
+                        if (link.side == G2Side.RIGHT) worn?.let { wearEvent(it && wearDetection) }
                         return
                     }
 
