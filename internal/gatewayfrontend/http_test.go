@@ -15,6 +15,7 @@ import (
 
 	"github.com/andybalholm/brotli"
 
+	"github.com/gomodedev/gomode"
 	"github.com/gomodedev/gomode/httpserver"
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/mcp"
@@ -300,6 +301,96 @@ func TestRegistry(t *testing.T) {
 			}
 			if !result.IsError {
 				t.Fatal("oversized Unicode text accepted")
+			}
+		})
+	})
+	t.Run("show_cards", func(t *testing.T) {
+		h := &mcp.Handler{Log: testlog.New(t), Registry: r}
+		// post sends method with params through h, declaring input when withInput holds.
+		post := func(t *testing.T, method mcp.Method, params map[string]any, withInput bool) (mcp.InputResult, *mcp.JSONRPCError) {
+			capabilities := map[string]any{}
+			if withInput {
+				capabilities["extensions"] = map[string]any{gomode.InputExtension: map[string]any{"inputs": []string{"down", "no", "up", "yes"}}}
+			}
+			params["_meta"] = map[string]any{"io.modelcontextprotocol/protocolVersion": mcp.ProtocolVersion, "io.modelcontextprotocol/clientInfo": map[string]string{"name": "test", "version": "1"}, "io.modelcontextprotocol/clientCapabilities": capabilities}
+			body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/mcp", bytes.NewReader(body))
+			req.Header.Set("Mcp-Protocol-Version", mcp.ProtocolVersion)
+			req.Header.Set("Mcp-Method", string(method))
+			if method == mcp.MethodToolsCall {
+				req.Header.Set("Mcp-Name", "show_cards")
+			}
+			w := httptest.NewRecorder()
+			h.HandleMCP(w, req)
+			// A tools/call result decodes as an input result: both carry content and _meta.
+			var rpc struct {
+				Result mcp.InputResult   `json:"result"`
+				Error  *mcp.JSONRPCError `json:"error"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &rpc); err != nil {
+				t.Fatalf("%s: %v: %s", method, err, w.Body)
+			}
+			return rpc.Result, rpc.Error
+		}
+		// shown returns the glasses text of res and the handle of its target, if any.
+		shown := func(t *testing.T, res mcp.InputResult) (text, handle string) {
+			for _, c := range res.Content {
+				if len(c.Annotations.Audience) == 1 && c.Annotations.Audience[0] == mcp.RoleUser {
+					text = c.Text
+				}
+			}
+			if raw, ok := res.Meta[gomode.InputExtension]; ok {
+				data, err := json.Marshal(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var target gomode.InputTarget
+				if err := json.Unmarshal(data, &target); err != nil || target.Validate() != nil {
+					t.Fatalf("target %s: %v", data, err)
+				}
+				handle = target.Handle
+			}
+			return text, handle
+		}
+		call := map[string]any{"name": "show_cards", "arguments": map[string]any{"count": 2}}
+		t.Run("valid", func(t *testing.T) {
+			res, rpcErr := post(t, mcp.MethodToolsCall, call, true)
+			text, handle := shown(t, res)
+			if rpcErr != nil || text != "Card 1/2" || handle == "" {
+				t.Fatalf("show_cards = %q, %q, %+v", text, handle, rpcErr)
+			}
+			for _, step := range []struct {
+				input, want string
+				more        bool
+			}{
+				{"up", "Card 1/2", true},
+				{"yes", "Card 2/2", true},
+				{"no", "Card 1/2", true},
+				{"down", "Card 2/2", true},
+				{"yes", "All 2 cards read.", false},
+			} {
+				res, rpcErr := post(t, mcp.MethodInput, map[string]any{"handle": handle, "input": step.input, "source": "head"}, true)
+				text, next := shown(t, res)
+				if rpcErr != nil || text != step.want || (next != "") != step.more {
+					t.Fatalf("%s = %q, %q, %+v; want %q", step.input, text, next, rpcErr, step.want)
+				}
+				handle = next
+			}
+			res, rpcErr = post(t, mcp.MethodToolsCall, call, false)
+			if text, handle := shown(t, res); rpcErr != nil || text != "Card 1/2" || handle != "" {
+				t.Fatalf("show_cards without input = %q, %q, %+v; want no target", text, handle, rpcErr)
+			}
+		})
+		t.Run("error", func(t *testing.T) {
+			res, _ := post(t, mcp.MethodToolsCall, call, true)
+			_, handle := shown(t, res)
+			for _, h := range []string{"2.2.forged", "2.2", strings.Replace(handle, "1.2", "2.2", 1)} {
+				if _, rpcErr := post(t, mcp.MethodInput, map[string]any{"handle": h, "input": "yes"}, true); rpcErr == nil || rpcErr.Code != mcp.InvalidParamsCode {
+					t.Fatalf("handle %q = %+v, want %d", h, rpcErr, mcp.InvalidParamsCode)
+				}
 			}
 		})
 	})

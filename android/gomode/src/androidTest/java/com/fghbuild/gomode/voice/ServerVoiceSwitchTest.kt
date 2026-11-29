@@ -114,7 +114,7 @@ class ServerVoiceSwitchTest {
                 }
                 val context = InstrumentationRegistry.getInstrumentation().targetContext
                 val owner = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
-                val shellOwner = ServiceShellOwner(context, repository, glassesDisplay = { null })
+                val shellOwner = ServiceShellOwner(context, repository, glassesExtensions = { null })
                 val mounted = mutableStateOf(true)
                 try {
                     composeRule.setContent {
@@ -188,7 +188,7 @@ class ServerVoiceSwitchTest {
                     }
                     val context = InstrumentationRegistry.getInstrumentation().targetContext
                     val owner = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
-                    val shellOwner = ServiceShellOwner(context, repository, glassesDisplay = { null })
+                    val shellOwner = ServiceShellOwner(context, repository, glassesExtensions = { null })
                     val mounted = mutableStateOf(true)
                     try {
                         composeRule.setContent {
@@ -702,7 +702,7 @@ class ServerVoiceSwitchTest {
                 repository.settings.first { it.activeServiceId == sourceID && !it.voiceSetup.deviceSpeech }
                 val context = InstrumentationRegistry.getInstrumentation().targetContext
                 val owner = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
-                val shellOwner = ServiceShellOwner(context, repository, glassesDisplay = { null })
+                val shellOwner = ServiceShellOwner(context, repository, glassesExtensions = { null })
                 val mounted = mutableStateOf(true)
                 try {
                     composeRule.setContent {
@@ -773,7 +773,7 @@ class ServerVoiceSwitchTest {
                     repository.addService("First", firstServer.url("/").toString())
                     val context = InstrumentationRegistry.getInstrumentation().targetContext
                     val owner = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
-                    val shellOwner = ServiceShellOwner(context, repository, glassesDisplay = { null })
+                    val shellOwner = ServiceShellOwner(context, repository, glassesExtensions = { null })
                     val mounted = mutableStateOf(true)
                     try {
                         composeRule.setContent {
@@ -916,6 +916,14 @@ class ServerVoiceSwitchTest {
 
         // The JSON content blocks that tools/call returns beside its structured result.
         @Volatile var toolContent = "[]"
+
+        // The _meta object that tools/call returns, such as an input target.
+        @Volatile var toolMeta = "{}"
+
+        // The result of each com.fghbuild.gomode/input request, whose params [inputs] records; the
+        // fixture advertises the Go Mode input extension.
+        @Volatile var inputResult = """{"resultType":"complete","content":[]}"""
+        val inputs = CopyOnWriteArrayList<JSONObject>()
         private val withdrawItems = CountDownLatch(1)
 
         fun withdrawServiceResources() {
@@ -990,7 +998,7 @@ class ServerVoiceSwitchTest {
                     val result =
                         when (rpc.getString("method")) {
                             "server/discover" -> {
-                                """{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{}${if (serviceItems != null || serviceContext != null) ",\"resources\":{\"subscribe\":true,\"listChanged\":true}" else ""}},"serverInfo":{"name":"fixture","version":"1"},"instructions":"Be brief.","ttlMs":60000,"cacheScope":"private"}"""
+                                """{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{}${if (serviceItems != null || serviceContext != null) ",\"resources\":{\"subscribe\":true,\"listChanged\":true}" else ""},"extensions":{"com.fghbuild.gomode/input":{}}},"serverInfo":{"name":"fixture","version":"1"},"instructions":"Be brief.","ttlMs":60000,"cacheScope":"private"}"""
                             }
 
                             "resources/list" -> {
@@ -1060,7 +1068,12 @@ class ServerVoiceSwitchTest {
                                 callMetadata += rpc.getJSONObject("params").getJSONObject("_meta")
                                 toolStarted.countDown()
                                 check(mcpToolGate?.await(30, TimeUnit.SECONDS) != false)
-                                """{"resultType":"complete","content":$toolContent,"structuredContent":{"source":"${if (bearer) "bearer" else "cookie"}"}}"""
+                                """{"resultType":"complete","_meta":$toolMeta,"content":$toolContent,"structuredContent":{"source":"${if (bearer) "bearer" else "cookie"}"}}"""
+                            }
+
+                            "com.fghbuild.gomode/input" -> {
+                                inputs += rpc.getJSONObject("params")
+                                inputResult
                             }
 
                             else -> {

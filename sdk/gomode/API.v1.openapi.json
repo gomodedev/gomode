@@ -40,6 +40,10 @@
           "com.fghbuild.gomode/display": {
             "$ref": "#/components/schemas/Display",
             "description": "Display is present while glasses are connected."
+          },
+          "com.fghbuild.gomode/input": {
+            "$ref": "#/components/schemas/InputDevice",
+            "description": "Input is present while connected glasses can produce input; see\nInputExtension."
           }
         }
       },
@@ -174,6 +178,76 @@
         },
         "required": [
           "error"
+        ]
+      },
+      "Input": {
+        "type": "string",
+        "enum": [
+          "down",
+          "no",
+          "up",
+          "yes"
+        ],
+        "description": "Input is one input of the wearer.\n\n- `down`: InputDown is a swipe down a temple or the ring: the next line.\n- `no`: InputNo is a shake of the head. Only glasses with a compass report it, such as Even Realities G2 on Faceclaw firmware.\n- `up`: InputUp is a swipe up a temple or the ring: the previous line.\n- `yes`: InputYes is a nod of the head."
+      },
+      "InputDevice": {
+        "type": "object",
+        "description": "InputDevice lists the inputs that the connected glasses produce. It is the\nsettings object of the com.fghbuild.gomode/input client capability\nextension, whose contract the Go constant InputExtension documents. Servers\nmust ignore fields they do not know.",
+        "properties": {
+          "inputs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Inputs is not empty. A server ignores values it does not know.",
+            "items": {
+              "$ref": "#/components/schemas/Input"
+            }
+          }
+        },
+        "required": [
+          "inputs"
+        ]
+      },
+      "InputSide": {
+        "type": "string",
+        "enum": [
+          "left",
+          "right"
+        ],
+        "description": "InputSide is the wearer's side of the [InputSource] that gave an [Input],\nwhen the client knows it and the wearer has one on each side, such as the\ntwo temples of a pair or one ring on each hand.\n\n- `left`: InputSideLeft is the wearer's left.\n- `right`: InputSideRight is the wearer's right."
+      },
+      "InputSource": {
+        "type": "string",
+        "enum": [
+          "head",
+          "ring",
+          "temple"
+        ],
+        "description": "InputSource is what the wearer moved or touched to give an [Input].\n\n- `head`: InputSourceHead is a head movement.\n- `ring`: InputSourceRing is a ring worn on a finger, such as Even Realities R1.\n- `temple`: InputSourceTemple is a touchpad on a temple of the glasses."
+      },
+      "InputTarget": {
+        "type": "object",
+        "description": "InputTarget routes the wearer's inputs on held glasses content to the\nserver that sent it. It is the value of _meta[\"com.fghbuild.gomode/input\"]\non a tool result or an input result, as InputExtension documents.",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "description": "Handle is opaque to the client, which returns it verbatim in the next\ninput request. It holds 1 to MaxInputHandleBytes bytes."
+          },
+          "inputs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Inputs lists the inputs the content takes; it is not empty. A client\nignores values it does not know.",
+            "items": {
+              "$ref": "#/components/schemas/Input"
+            }
+          }
+        },
+        "required": [
+          "handle",
+          "inputs"
         ]
       },
       "LocationActivation": {

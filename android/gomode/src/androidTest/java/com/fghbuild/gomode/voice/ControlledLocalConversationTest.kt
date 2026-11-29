@@ -148,7 +148,7 @@ class ControlledLocalConversationTest {
                             ControlledRunner(configurations)
                         })
                     }
-                val shellOwner = ServiceShellOwner(context, repository, glassesDisplay = { null })
+                val shellOwner = ServiceShellOwner(context, repository, glassesExtensions = { null })
                 val mounted = mutableStateOf(true)
                 try {
                     composeRule.setContent {
@@ -209,7 +209,7 @@ class ControlledLocalConversationTest {
                 lateinit var session: DeviceVoiceSession
                 composeRule.setContent {
                     val scope = rememberCoroutineScope()
-                    catalog = androidx.compose.runtime.remember { ServiceCatalog(scope, glassesDisplay = { null }) }
+                    catalog = androidx.compose.runtime.remember { ServiceCatalog(scope, glassesExtensions = { null }) }
                     catalog.reconcile(entries.associateBy { it.key }, emptyMap())
                     conversation =
                         androidx.compose.runtime.remember {
@@ -363,7 +363,7 @@ class ControlledLocalConversationTest {
                             androidx.compose.runtime.remember {
                                 ServiceCatalog(
                                     scope,
-                                    glassesDisplay = { null },
+                                    glassesExtensions = { null },
                                 )
                             }
                         catalog.reconcile(mapOf(entry.key to entry), emptyMap())

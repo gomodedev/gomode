@@ -1,9 +1,15 @@
-// Tests the transcript lines glasses show, held tool content and its scrolled screens, frame coalescing, and clearing.
+// Tests glasses transcript lines, held tool content, its scrolled screens and server inputs, frames, and clearing.
 package com.fghbuild.gomode.glasses
 
 import android.graphics.Bitmap
 import com.fghbuild.eveng2.G2Display
 import com.fghbuild.eveng2.G2TextPage
+import com.fghbuild.gomode.sdk.v1.Input
+import com.fghbuild.gomode.sdk.v1.InputSide
+import com.fghbuild.gomode.sdk.v1.InputSource
+import com.fghbuild.gomode.sdk.v1.InputTarget
+import com.fghbuild.gomode.voice.InputReply
+import com.fghbuild.gomode.voice.ServerInput
 import com.fghbuild.gomode.voice.TranscriptEntry
 import com.fghbuild.gomode.voice.TranscriptKind
 import com.fghbuild.gomode.voice.TranscriptSpeaker
@@ -17,7 +23,9 @@ import com.fghbuild.gomode.voice.withUserTurnStart
 import com.fghbuild.halo.msg.TextPageData
 import com.fghbuild.voicegateway.sdk.v2.MessageKind
 import com.fghbuild.voicegateway.sdk.v2.TranscriptDraft
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,9 +67,12 @@ private const val LINK_REPLY =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-end"
 
 private val G2_FIT = G2ScreenFit(G2TextPage())
-private val HALO = GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit)
-private val G2 = GlassesLink.Connected(G2_DISPLAY, G2_FIT)
-private val NO_SCROLLS = emptyFlow<GlassesScroll>()
+private val HALO = GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit, emptyList())
+private val G2 = GlassesLink.Connected(G2_DISPLAY, G2_FIT, listOf(Input.Down, Input.Up, Input.Yes))
+private val NO_INPUTS = emptyFlow<WearerInput>()
+private val NOD = WearerInput(Input.Yes, InputSource.Head, null)
+private val SWIPE_UP = WearerInput(Input.Up, InputSource.Temple, InputSide.Left)
+private val SWIPE_DOWN = WearerInput(Input.Down, InputSource.Ring, null)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -246,7 +257,7 @@ class GlassesTranscriptTest {
             val voice = MutableStateFlow(VoiceState(transcript = EARLIER))
             val job =
                 launch {
-                    showVoiceTranscript(voice, MutableStateFlow(true), MutableStateFlow(HALO), NO_SCROLLS) {
+                    showVoiceTranscript(voice, MutableStateFlow(true), MutableStateFlow(HALO), NO_INPUTS) {
                         error("Idle sent $it")
                     }
                 }
@@ -265,7 +276,7 @@ class GlassesTranscriptTest {
                         MutableStateFlow(active(EARLIER)),
                         MutableStateFlow(true),
                         MutableStateFlow(HALO),
-                        NO_SCROLLS,
+                        NO_INPUTS,
                     ) { frames += it.text() }
                 }
             runCurrent()
@@ -284,7 +295,7 @@ class GlassesTranscriptTest {
     @Test
     fun heldToolTextReplacesTheTranscriptUntilTheUsersNextTurnStarts() =
         runTest {
-            val held = active(EARLIER).withUserContent(listOf(UserContent.Text("Build green")))
+            val held = active(EARLIER).withUserContent(listOf(UserContent.Text("Build green")), null)
             val voice = MutableStateFlow(held)
             val frames = follow(voice)
             // The reply to the tool result keeps the content up.
@@ -322,7 +333,7 @@ class GlassesTranscriptTest {
         runTest {
             val image = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
             val content = listOf(UserContent.Text("2 running"), UserContent.Image(image))
-            val voice = MutableStateFlow(active(EARLIER).withUserContent(content))
+            val voice = MutableStateFlow(active(EARLIER).withUserContent(content, null))
             val screen = MutableStateFlow<GlassesLink.Connected?>(HALO)
             val frames = mutableListOf<GlassesFrame>()
             backgroundScope.launch {
@@ -330,7 +341,7 @@ class GlassesTranscriptTest {
                     voice,
                     MutableStateFlow(false),
                     screen,
-                    NO_SCROLLS,
+                    NO_INPUTS,
                     frames::add,
                 )
             }
@@ -353,11 +364,11 @@ class GlassesTranscriptTest {
             val first = glassesScreen(lines, 0, HaloScreenFit)
             val second = glassesScreen(lines, first.end, HaloScreenFit)
             assertEquals("${first.end}/${lines.size}", first.text.lines().last())
-            val scrolls = MutableSharedFlow<GlassesScroll>()
+            val inputs = MutableSharedFlow<WearerInput>()
             val frames =
                 follow(
-                    MutableStateFlow(active(EARLIER).withUserContent(listOf(UserContent.Text(REPLY)))),
-                    scrolls = scrolls,
+                    MutableStateFlow(active(EARLIER).withUserContent(listOf(UserContent.Text(REPLY)), null)),
+                    inputs = inputs,
                 )
             assertEquals(listOf(first.text), frames)
             advanceTimeBy(glassesPageMillis(first.text) + GLASSES_FRAME_INTERVAL_MS)
@@ -365,13 +376,13 @@ class GlassesTranscriptTest {
             assertEquals(listOf(first.text, second.text), frames)
 
             // From the first swipe, only swipes move the text, a line each, and stop at either end.
-            scrolls.emit(GlassesScroll.BACK)
+            inputs.emit(SWIPE_UP)
             advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
             runCurrent()
             assertEquals(glassesScreen(lines, second.top - 1, HaloScreenFit).text, frames.last())
             frames.clear()
             repeat(lines.size) {
-                scrolls.emit(GlassesScroll.BACK)
+                inputs.emit(SWIPE_UP)
                 advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
             }
             runCurrent()
@@ -381,7 +392,7 @@ class GlassesTranscriptTest {
             assertEquals(first.text, frames.last())
             frames.clear()
             repeat(lines.size) {
-                scrolls.emit(GlassesScroll.FORWARD)
+                inputs.emit(SWIPE_DOWN)
                 advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
             }
             runCurrent()
@@ -414,7 +425,11 @@ class GlassesTranscriptTest {
     fun aHeldTextThatOneScreenShowsShowsWholeWithoutAMarker() =
         runTest {
             val frames =
-                follow(MutableStateFlow(active(EARLIER).withUserContent(listOf(UserContent.Text("  Build green\n")))))
+                follow(
+                    MutableStateFlow(
+                        active(EARLIER).withUserContent(listOf(UserContent.Text("  Build green\n")), null),
+                    ),
+                )
             assertEquals(listOf("Build green"), frames)
         }
 
@@ -507,21 +522,182 @@ class GlassesTranscriptTest {
             assertEquals(listOf("Could not switch audio device"), shown)
         }
 
+    @Test
+    fun aHeldContentsServerTakesTheInputsItListsAndOtherSwipesScrollLocally() =
+        runTest {
+            val server = FakeServer()
+            val inputs = MutableSharedFlow<WearerInput>()
+            val lines = HaloScreenFit.lines(REPLY)
+            val held =
+                active(
+                    EARLIER,
+                ).withUserContent(listOf(UserContent.Text(REPLY)), server.target("c1", Input.Up, Input.Yes))
+            val frames = follow(MutableStateFlow(held), inputs = inputs)
+            inputs.emit(SWIPE_DOWN)
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            assertEquals(glassesScreen(lines, 1, HaloScreenFit).text, frames.last())
+            assertEquals(emptyList<Sent>(), server.sent)
+
+            inputs.emit(SWIPE_UP)
+            runCurrent()
+            assertEquals(listOf(Sent("c1", Input.Up, InputSource.Temple, InputSide.Left)), server.sent)
+            server.reply(InputReply(listOf(UserContent.Text("Card 2/2")), null))
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            assertEquals("Card 2/2", frames.last())
+            // A reply without a target ends input: a nod does nothing.
+            inputs.emit(NOD)
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            assertEquals(1, server.sent.size)
+            assertEquals("Card 2/2", frames.last())
+        }
+
+    @Test
+    fun inputsGoOneAtATimeWithTheNewestHandleAndAtMostTwoWait() =
+        runTest {
+            val server = FakeServer()
+            val inputs = MutableSharedFlow<WearerInput>()
+            val card = listOf(UserContent.Text("Card 1/5"))
+            val held = active(EARLIER).withUserContent(card, server.target("c1", Input.Yes))
+            val frames = follow(MutableStateFlow(held), inputs = inputs)
+            inputs.emit(NOD)
+            runCurrent()
+            repeat(GLASSES_INPUT_QUEUE + 1) { inputs.emit(NOD) }
+            runCurrent()
+            assertEquals(listOf("c1"), server.sent.map { it.handle })
+            for (card in 2..4) {
+                server.reply(InputReply(listOf(UserContent.Text("Card $card/5")), server.target("c$card", Input.Yes)))
+                runCurrent()
+            }
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            // The last nod found the queue full.
+            assertEquals(listOf("c1", "c2", "c3"), server.sent.map { it.handle })
+            assertEquals("Card 4/5", frames.last())
+        }
+
+    @Test
+    fun aNewToolResultCancelsTheInputInFlightAndDropsItsReply() =
+        runTest {
+            val server = FakeServer()
+            val inputs = MutableSharedFlow<WearerInput>()
+            val card = listOf(UserContent.Text("Card 1/2"))
+            val voice = MutableStateFlow(active(EARLIER).withUserContent(card, server.target("c1", Input.Yes)))
+            val frames = follow(voice, inputs = inputs)
+            inputs.emit(NOD)
+            runCurrent()
+            voice.value = voice.value.withUserContent(listOf(UserContent.Text("Build green")), null)
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            assertEquals(1, server.cancelled)
+            server.reply(InputReply(listOf(UserContent.Text("Card 2/2")), null))
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            assertEquals(listOf("Card 1/2", "Build green"), frames)
+        }
+
+    @Test
+    fun anErrorOrATimeoutEndsInputAndAnEmptyReplyEndsTheHeldContent() =
+        runTest {
+            val server = FakeServer()
+            val inputs = MutableSharedFlow<WearerInput>()
+            val lines = HaloScreenFit.lines(REPLY)
+            val voice =
+                MutableStateFlow(
+                    active(EARLIER).withUserContent(listOf(UserContent.Text(REPLY)), server.target("c1", Input.Down)),
+                )
+            val frames = follow(voice, inputs = inputs)
+            inputs.emit(SWIPE_DOWN)
+            runCurrent()
+            server.fail(IllegalStateException("unknown handle"))
+            runCurrent()
+            // The error keeps the screen and ends input, so the next swipe scrolls locally.
+            inputs.emit(SWIPE_DOWN)
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            assertEquals(1, server.sent.size)
+            assertEquals(glassesScreen(lines, 1, HaloScreenFit).text, frames.last())
+
+            voice.value =
+                voice.value.withUserContent(listOf(UserContent.Text("Card 1/2")), server.target("c2", Input.Yes))
+            runCurrent()
+            inputs.emit(NOD)
+            advanceTimeBy(GLASSES_INPUT_TIMEOUT_MS + 1)
+            runCurrent()
+            inputs.emit(NOD)
+            runCurrent()
+            assertEquals(listOf("c1", "c2"), server.sent.map { it.handle })
+            assertEquals("Card 1/2", frames.last())
+
+            voice.value =
+                voice.value.withUserContent(listOf(UserContent.Text("Card 1/2")), server.target("c3", Input.Yes))
+            runCurrent()
+            inputs.emit(NOD)
+            runCurrent()
+            server.reply(InputReply(emptyList(), server.target("c4", Input.Yes)))
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            assertEquals("You: What time is it?\nIt is noon.", frames.last())
+            inputs.emit(NOD)
+            runCurrent()
+            assertEquals(listOf("c1", "c2", "c3"), server.sent.map { it.handle })
+        }
+
     // Records the text a fake display is told to show until the test ends.
     private fun TestScope.follow(
         voice: MutableStateFlow<VoiceState>,
         enabled: MutableStateFlow<Boolean> = MutableStateFlow(true),
         screen: MutableStateFlow<GlassesLink.Connected?> = MutableStateFlow(HALO),
-        scrolls: Flow<GlassesScroll> = NO_SCROLLS,
+        inputs: Flow<WearerInput> = NO_INPUTS,
     ): MutableList<String> {
         val frames = mutableListOf<String>()
-        backgroundScope.launch { showVoiceTranscript(voice, enabled, screen, scrolls) { frames += it.text() } }
+        backgroundScope.launch { showVoiceTranscript(voice, enabled, screen, inputs) { frames += it.text() } }
         runCurrent()
         return frames
     }
 }
 
 private fun GlassesFrame.text(): String = (this as GlassesFrame.Text).text
+
+private data class Sent(
+    val handle: String,
+    val input: Input,
+    val source: InputSource?,
+    val side: InputSide?,
+)
+
+// A server that answers each input it is [sent] with the next [reply] or [fail], and counts inputs [cancelled] in flight.
+private class FakeServer {
+    val sent = mutableListOf<Sent>()
+    var cancelled = 0
+    private val replies = Channel<Result<InputReply>>(Channel.UNLIMITED)
+
+    fun target(
+        handle: String,
+        vararg inputs: Input,
+    ) = ServerInput(InputTarget(handle, inputs.toList()), ::send)
+
+    suspend fun reply(reply: InputReply) = replies.send(Result.success(reply))
+
+    suspend fun fail(e: Exception) = replies.send(Result.failure(e))
+
+    private suspend fun send(
+        handle: String,
+        input: Input,
+        source: InputSource?,
+        side: InputSide?,
+    ): InputReply {
+        sent += Sent(handle, input, source, side)
+        try {
+            return replies.receive().getOrThrow()
+        } catch (e: CancellationException) {
+            cancelled++
+            throw e
+        }
+    }
+}
 
 private fun active(transcript: List<TranscriptEntry>) = VoiceState(connected = true, transcript = transcript)
 

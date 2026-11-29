@@ -5,7 +5,12 @@ import android.graphics.Bitmap
 import android.util.Base64
 import com.fghbuild.gomode.glasses.G2_DISPLAY
 import com.fghbuild.gomode.glasses.HALO_DISPLAY
-import com.fghbuild.gomode.sdk.v1.Display
+import com.fghbuild.gomode.sdk.v1.ClientExtensions
+import com.fghbuild.gomode.sdk.v1.Input
+import com.fghbuild.gomode.sdk.v1.InputDevice
+import com.fghbuild.gomode.sdk.v1.InputSide
+import com.fghbuild.gomode.sdk.v1.InputSource
+import com.fghbuild.mcp.sdk.v1.ApiException
 import com.fghbuild.mcp.sdk.v1.NotificationMethod
 import com.fghbuild.mcp.sdk.v1.RequestMeta
 import com.fghbuild.mcp.sdk.v1.ResourcesReadParams
@@ -51,7 +56,7 @@ class McpClientTest {
             try {
                 MockWebServer().use { server ->
                     server.start()
-                    val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, display = { null })
+                    val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, glasses = { null })
                     TimeZone.setDefault(TimeZone.getTimeZone("America/Toronto"))
                     server.enqueue(
                         MockResponse().setBody(
@@ -98,7 +103,7 @@ class McpClientTest {
         runTest {
             MockWebServer().use { server ->
                 server.start()
-                val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, display = { null })
+                val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, glasses = { null })
                 val malformed =
                     listOf(
                         """{"uri":"fixture://context","epoch":"owner","version":"private-version-sentinel","dependencies":[]}""",
@@ -250,7 +255,7 @@ class McpClientTest {
         runTest {
             MockWebServer().use { server ->
                 server.start()
-                val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, display = { null })
+                val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, glasses = { null })
 
                 suspend fun call(content: String): McpToolResult {
                     server.enqueue(
@@ -311,12 +316,12 @@ class McpClientTest {
         }
 
     @Test
-    fun `each request declares the glasses display connected at that moment`() =
+    fun `each request declares the glasses connected at that moment`() =
         runTest {
             MockWebServer().use { server ->
                 server.start()
-                var display: Display? = null
-                val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, display = { display })
+                var glasses: ClientExtensions? = null
+                val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, glasses = { glasses })
 
                 suspend fun capabilities(request: suspend () -> Unit): JsonObject {
                     server.enqueue(
@@ -345,17 +350,121 @@ class McpClientTest {
                 val g2 =
                     Json.parseToJsonElement(
                         """{"com.fghbuild.gomode/display":
-                        {"width":576,"height":288,"shape":"rectangle","colorSpace":"luminance","bitsPerPixel":4}}""",
+                        {"width":576,"height":288,"shape":"rectangle","colorSpace":"luminance","bitsPerPixel":4},
+                        "com.fghbuild.gomode/input":{"inputs":["down","up","yes"]}}""",
                     )
 
                 assertEquals(JsonObject(emptyMap()), capabilities(::callTool))
-                display = HALO_DISPLAY
+                glasses = ClientExtensions(display = HALO_DISPLAY)
                 assertEquals(halo, capabilities(::callTool)["extensions"])
                 assertEquals(halo, capabilities { client.readResource("host://usage", null) }["extensions"])
-                display = G2_DISPLAY
+                glasses =
+                    ClientExtensions(display = G2_DISPLAY, input = InputDevice(listOf(Input.Down, Input.Up, Input.Yes)))
                 assertEquals(g2, capabilities(::callTool)["extensions"])
-                display = null
+                glasses = null
                 assertEquals(JsonObject(emptyMap()), capabilities(::callTool))
+            }
+        }
+
+    @Test
+    fun `a held result's input target sends inputs to its server`() =
+        runTest {
+            MockWebServer().use { server ->
+                server.start()
+                val g2 = ClientExtensions(display = G2_DISPLAY, input = InputDevice(listOf(Input.Down, Input.Yes)))
+                var glasses: ClientExtensions? = g2
+                val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, glasses = { glasses })
+                val card1 = """{"type":"text","text":"Card 1/2","annotations":{"audience":["user"]}}"""
+                val target1 = """{"com.fghbuild.gomode/input":{"handle":"c1","inputs":["down","yes","blink"]}}"""
+
+                suspend fun discover(extensions: String) {
+                    server.enqueue(
+                        MockResponse().setBody(
+                            """{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete",
+                            "supportedVersions":["2026-07-28"],"capabilities":{"tools":{},"extensions":$extensions},
+                            "serverInfo":{"name":"cards","version":"1"},"ttlMs":0,"cacheScope":"private"}}""",
+                        ),
+                    )
+                    client.serverDiscover(null)
+                    server.takeRequest()
+                }
+
+                suspend fun callTool(meta: String): McpToolResult {
+                    server.enqueue(
+                        MockResponse().setBody(
+                            """{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","_meta":$meta,
+                            "content":[{"type":"text","text":"shown"},$card1]}}""",
+                        ),
+                    )
+                    return client.callTool("show_cards", JsonObject(emptyMap()), sessionID = null, locale = null).also {
+                        server.takeRequest()
+                    }
+                }
+
+                // A server that does not advertise input sends no target that counts.
+                discover("{}")
+                assertEquals(null, callTool(target1).input)
+                discover("""{"com.fghbuild.gomode/input":{}}""")
+                val held = requireNotNull(callTool(target1).input)
+                assertEquals("c1", held.target.handle)
+                assertTrue(held.takes(Input.Yes) && !held.takes(Input.No))
+                assertEquals(listOf(UserContent.Text("Card 1/2")), callTool(target1).userContent)
+                // Malformed or oversized targets do not count.
+                assertEquals(null, callTool("""{"com.fghbuild.gomode/input":{"handle":"c1"}}""").input)
+                assertEquals(null, callTool("""{"com.fghbuild.gomode/input":{"handle":"","inputs":["yes"]}}""").input)
+                val long = "h".repeat(1025)
+                assertEquals(
+                    null,
+                    callTool("""{"com.fghbuild.gomode/input":{"handle":"$long","inputs":["yes"]}}""").input,
+                )
+                // A request that declared no input gets no target either.
+                glasses = ClientExtensions(display = G2_DISPLAY)
+                assertEquals(null, callTool(target1).input)
+                glasses = g2
+
+                server.enqueue(
+                    MockResponse().setBody(
+                        """{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete",
+                        "_meta":{"com.fghbuild.gomode/input":{"handle":"c2","inputs":["yes"]}},
+                        "content":[{"type":"text","text":"Card 2/2","annotations":{"audience":["user"]}}]}}""",
+                    ),
+                )
+                val reply = held.send(Input.Down, InputSource.Temple, InputSide.Left)
+                val request = server.takeRequest()
+                assertEquals("com.fghbuild.gomode/input", request.getHeader("Mcp-Method"))
+                assertEquals("2026-07-28", request.getHeader("Mcp-Protocol-Version"))
+                assertEquals(null, request.getHeader("Mcp-Name"))
+                val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+                assertEquals("com.fghbuild.gomode/input", body["method"]?.jsonPrimitive?.content)
+                val params = requireNotNull(body["params"]).jsonObject
+                assertEquals(
+                    mapOf("handle" to "c1", "input" to "down", "source" to "temple", "side" to "left"),
+                    params.filterKeys { it != "_meta" }.mapValues { it.value.jsonPrimitive.content },
+                )
+                val meta = requireNotNull(params["_meta"]).jsonObject
+                val extensions = meta.getValue("io.modelcontextprotocol/clientCapabilities").jsonObject["extensions"]
+                assertNotNull(extensions?.jsonObject?.get("com.fghbuild.gomode/input"))
+                assertEquals(listOf(UserContent.Text("Card 2/2")), reply.content)
+                assertEquals("c2", reply.input?.target?.handle)
+
+                // A reply without a target ends input; an error reaches the caller.
+                server.enqueue(
+                    MockResponse().setBody(
+                        """{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","content":[]}}""",
+                    ),
+                )
+                assertEquals(InputReply(emptyList(), null), held.send(Input.Down, null, null))
+                val sourceless = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+                val sourcelessParams = sourceless["params"]?.jsonObject
+                assertEquals(null, sourcelessParams?.get("source"))
+                assertEquals(null, sourcelessParams?.get("side"))
+                server.enqueue(
+                    MockResponse().setBody(
+                        """{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unknown handle"}}""",
+                    ),
+                )
+                val error = runCatching { held.send(Input.Yes, InputSource.Head, null) }.exceptionOrNull()
+                assertTrue("$error", error is ApiException && error.code == "-32602")
             }
         }
 
@@ -364,7 +473,7 @@ class McpClientTest {
         runTest {
             MockWebServer().use { server ->
                 server.start()
-                val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, display = { null })
+                val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, glasses = { null })
                 for (status in listOf(200, 401)) {
                     server.enqueue(
                         MockResponse().setResponseCode(status).setBody(
@@ -396,7 +505,7 @@ class McpClientTest {
         runTest {
             MockWebServer().use { server ->
                 server.start()
-                val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, display = { null })
+                val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, glasses = { null })
                 val meta =
                     Json
                         .parseToJsonElement(
@@ -461,7 +570,7 @@ class McpClientTest {
                         )}}}""",
                     ),
                 )
-                val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, display = { null })
+                val client = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, glasses = { null })
                 val validArgs = Json.parseToJsonElement("""{"item":6}""").jsonObject
                 assertEquals(
                     "waiting",
@@ -527,7 +636,7 @@ class McpClientTest {
                         endpointURL = service.url("/mcp").toString(),
                         protocolVersion = "2026-07-28",
                         cookieProvider = { "session=secret" },
-                        display = { null },
+                        glasses = { null },
                         bearerTokenProvider = { "scoped-token" },
                     )
 
@@ -562,7 +671,7 @@ class McpClientTest {
                         endpointURL = server.url("/mcp").toString(),
                         protocolVersion = "2026-07-28",
                         cookieProvider = { null },
-                        display = { null },
+                        glasses = { null },
                     )
 
                 assertEquals("Use the tools.", client.serverInstructions("conversation-one"))
@@ -611,7 +720,7 @@ class McpClientTest {
                         endpointURL = server.url("/mcp").toString(),
                         protocolVersion = "2026-07-28",
                         cookieProvider = { "session=abc" },
-                        display = { null },
+                        glasses = { null },
                     )
 
                 val resources = client.listResources()
@@ -652,7 +761,7 @@ class McpClientTest {
                         endpointURL = server.url("/mcp").toString(),
                         protocolVersion = "2026-07-28",
                         cookieProvider = { null },
-                        display = { null },
+                        glasses = { null },
                     )
 
                 val templates = client.listResourceTemplates(sessionID = null)
@@ -679,7 +788,7 @@ class McpClientTest {
                         endpointURL = server.url("/mcp").toString(),
                         protocolVersion = "2026-07-28",
                         cookieProvider = { null },
-                        display = { null },
+                        glasses = { null },
                     )
 
                 val result = client.readResource("service://items")
@@ -720,7 +829,7 @@ class McpClientTest {
                         endpointURL = server.url("/mcp").toString(),
                         protocolVersion = "2026-07-28",
                         cookieProvider = { null },
-                        display = { null },
+                        glasses = { null },
                     )
 
                 val events =

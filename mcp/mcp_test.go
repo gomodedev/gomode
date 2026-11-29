@@ -744,7 +744,99 @@ func TestHandler(t *testing.T) {
 				t.Fatalf("extension settings = %#v, want empty object", extensions[OAuthClientCredentialsExtension])
 			}
 		})
+		t.Run("input extension", func(t *testing.T) {
+			t.Parallel()
+			// post sends a native request and returns its HTTP status and decoded response.
+			post := func(t *testing.T, h *Handler, method Method, fields string) (int, JSONRPCResponse) {
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", strings.NewReader(nativeMCPRequestJSON(string(method), fields)))
+				req.Header.Set("Mcp-Protocol-Version", ProtocolVersion)
+				req.Header.Set("Mcp-Method", string(method))
+				w := httptest.NewRecorder()
+				h.HandleMCP(w, req)
+				var response JSONRPCResponse
+				if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+					t.Fatal(err)
+				}
+				return w.Code, response
+			}
+			extensions := func(t *testing.T, h *Handler) map[string]any {
+				_, response := post(t, h, MethodServerDiscover, "")
+				result, _ := response.Result.(map[string]any)
+				capabilities, _ := result["capabilities"].(map[string]any)
+				got, _ := capabilities["extensions"].(map[string]any)
+				return got
+			}
+			t.Run("valid", func(t *testing.T) {
+				t.Parallel()
+				r := &inputTestRegistry{Registry: &subscriptionTestRegistry{}}
+				h := &Handler{Log: testlog.New(t), Registry: r}
+				if settings, ok := extensions(t, h)[gomode.InputExtension].(map[string]any); !ok || len(settings) != 0 {
+					t.Fatalf("extensions = %#v, want an empty %s object", extensions(t, h), gomode.InputExtension)
+				}
+				status, response := post(t, h, MethodInput, `"handle":"card-1","input":"down","source":"temple","side":"left"`)
+				if status != http.StatusOK || response.Error != nil {
+					t.Fatalf("input = %d %+v", status, response.Error)
+				}
+				if want := (InputParams{Handle: "card-1", Input: gomode.InputDown, Source: gomode.InputSourceTemple, Side: gomode.InputSideLeft}); r.params.Handle != want.Handle || r.params.Input != want.Input || r.params.Source != want.Source || r.params.Side != want.Side || r.params.Meta.ClientInfo.Name != "example-test" {
+					t.Fatalf("registry params = %+v, want %+v", r.params, want)
+				}
+				var want any
+				if err := json.Unmarshal([]byte(`{"_meta":{"com.fghbuild.gomode/input":{"handle":"card-2","inputs":["down","yes"]}},"resultType":"complete","content":[{"type":"text","text":"Card 2/3","annotations":{"audience":["user"]}}]}`), &want); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(response.Result, want) {
+					t.Fatalf("result = %#v, want %#v", response.Result, want)
+				}
+			})
+			t.Run("error", func(t *testing.T) {
+				t.Parallel()
+				t.Run("without registry", func(t *testing.T) {
+					t.Parallel()
+					h := &Handler{Log: testlog.New(t), Registry: &subscriptionTestRegistry{}}
+					if got := extensions(t, h); got != nil {
+						t.Fatalf("extensions = %#v, want none", got)
+					}
+					status, response := post(t, h, MethodInput, `"handle":"card-1","input":"yes"`)
+					if status != http.StatusNotFound || response.Error == nil || response.Error.Code != MethodNotFoundCode {
+						t.Fatalf("input = %d %+v, want 404 %d", status, response.Error, MethodNotFoundCode)
+					}
+				})
+				for _, tc := range []struct{ name, fields string }{
+					{"missing handle", `"input":"yes"`},
+					{"long handle", `"handle":"` + strings.Repeat("h", gomode.MaxInputHandleBytes+1) + `","input":"yes"`},
+					{"missing input", `"handle":"card-1"`},
+					{"unknown field", `"handle":"card-1","input":"yes","extra":1`},
+					{"forged handle", `"handle":"forged","input":"yes"`},
+				} {
+					t.Run(tc.name, func(t *testing.T) {
+						t.Parallel()
+						h := &Handler{Log: testlog.New(t), Registry: &inputTestRegistry{Registry: &subscriptionTestRegistry{}}}
+						status, response := post(t, h, MethodInput, tc.fields)
+						if status != http.StatusOK || response.Error == nil || response.Error.Code != InvalidParamsCode {
+							t.Fatalf("input = %d %+v, want 200 %d", status, response.Error, InvalidParamsCode)
+						}
+					})
+				}
+			})
+		})
 	})
+}
+
+// inputTestRegistry accepts the handle "card-1" and answers with the next card.
+type inputTestRegistry struct {
+	Registry
+	params InputParams
+}
+
+func (r *inputTestRegistry) HandleInput(_ context.Context, p *InputParams) (InputResult, error) {
+	r.params = *p
+	if p.Handle != "card-1" {
+		return InputResult{}, ErrInvalidParams("unknown handle")
+	}
+	return InputResult{
+		Meta:    MetaObject{gomode.InputExtension: gomode.InputTarget{Handle: "card-2", Inputs: []gomode.Input{gomode.InputDown, gomode.InputYes}}},
+		Content: []ContentBlock{GlassesText("Card 2/3")},
+	}, nil
 }
 
 func (r *metadataRegistry) CallTool(_ context.Context, params *ToolsCallParams) (RawToolResult, error) {
@@ -1332,6 +1424,58 @@ func TestClientDisplay(t *testing.T) {
 				got, ok, err := ClientDisplay(meta)
 				if err == nil || !ok || !reflect.DeepEqual(got, gomode.Display{}) || !strings.Contains(err.Error(), tc.want) {
 					t.Fatalf("ClientDisplay = %+v, %t, %v; want error containing %q", got, ok, err, tc.want)
+				}
+			})
+		}
+	})
+}
+
+func TestClientInput(t *testing.T) {
+	t.Parallel()
+	meta := func(t *testing.T, capabilities string) *RequestMeta {
+		var m RequestMeta
+		if err := json.Unmarshal([]byte(`{"io.modelcontextprotocol/clientCapabilities":`+capabilities+`}`), &m); err != nil {
+			t.Fatal(err)
+		}
+		return &m
+	}
+	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name, input string
+			want        gomode.InputDevice
+		}{
+			{"faceclaw", `{"inputs":["down","no","up","yes"]}`, gomode.InputDevice{Inputs: []gomode.Input{gomode.InputDown, gomode.InputNo, gomode.InputUp, gomode.InputYes}}},
+			{"unknown value and field", `{"inputs":["yes","blink"],"rate":2}`, gomode.InputDevice{Inputs: []gomode.Input{gomode.InputYes, "blink"}}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				got, ok, err := ClientInput(meta(t, `{"extensions":{"com.fghbuild.gomode/input":`+tc.input+`}}`))
+				if err != nil || !ok || !reflect.DeepEqual(got, tc.want) {
+					t.Fatalf("ClientInput = %+v, %t, %v; want %+v", got, ok, err, tc.want)
+				}
+			})
+		}
+		t.Run("absent", func(t *testing.T) {
+			t.Parallel()
+			got, ok, err := ClientInput(meta(t, `{"extensions":{"com.fghbuild.gomode/display":{}}}`))
+			if err != nil || ok {
+				t.Fatalf("ClientInput = %+v, %t, %v; want absent", got, ok, err)
+			}
+		})
+	})
+	t.Run("error", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct{ name, input, want string }{
+			{"empty", `{"inputs":[]}`, "inputs must not be empty"},
+			{"null", `null`, "inputs must not be empty"},
+			{"wrong type", `{"inputs":"yes"}`, "cannot unmarshal string"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				got, ok, err := ClientInput(meta(t, `{"extensions":{"com.fghbuild.gomode/input":`+tc.input+`}}`))
+				if err == nil || !ok || got.Inputs != nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("ClientInput = %+v, %t, %v; want error containing %q", got, ok, err, tc.want)
 				}
 			})
 		}

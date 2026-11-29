@@ -197,7 +197,7 @@ internal class CarDialVoiceOwner(
                         voice.state,
                         settingsRepository.settings.map { it.showTranscriptOnGlasses },
                         glasses.screen,
-                        glasses.scrolls,
+                        glasses.wearerInputs,
                         glasses::show,
                     )
                 }
@@ -488,7 +488,7 @@ internal class CarDialVoiceOwner(
                             settingsRepository,
                             settingsClient,
                             bearer,
-                            pages.catalog.glassesDisplay,
+                            pages.catalog.glassesExtensions,
                         ),
                     languageTag = settings.voiceLanguageTag,
                     issues = VoiceIssues(),

@@ -20,6 +20,39 @@ export type DisplayShape =
 export const DisplayShapeCircle = "circle";
 export const DisplayShapeRectangle = "rectangle";
 
+export type Input =
+  | "down"
+  | "no"
+  | "up"
+  | "yes";
+/**
+ * Supported values.
+ */
+export const InputDown = "down";
+export const InputNo = "no";
+export const InputUp = "up";
+export const InputYes = "yes";
+
+export type InputSide =
+  | "left"
+  | "right";
+/**
+ * Supported values.
+ */
+export const InputSideLeft = "left";
+export const InputSideRight = "right";
+
+export type InputSource =
+  | "head"
+  | "ring"
+  | "temple";
+/**
+ * Supported values.
+ */
+export const InputSourceHead = "head";
+export const InputSourceRing = "ring";
+export const InputSourceTemple = "temple";
+
 /**
  * ToolGroup describes a bootstrap MCP tool group advertised by the manifest.
  *
@@ -111,6 +144,17 @@ export interface Display {
 }
 
 /**
+ * InputDevice lists the inputs that the connected glasses produce. It is the
+ * settings object of the com.fghbuild.gomode/input client capability
+ * extension, whose contract the Go constant InputExtension documents. Servers
+ * must ignore fields they do not know.
+ */
+export interface InputDevice {
+  /** Inputs is not empty. A server ignores values it does not know. */
+  inputs: Input[] | null;
+}
+
+/**
  * ClientExtensions holds the settings objects of the Go Mode client capability
  * extensions, keyed as in ClientCapabilities.extensions. Clients encode it to
  * build that map, so generated SDKs carry each extension identifier.
@@ -118,6 +162,11 @@ export interface Display {
 export interface ClientExtensions {
   /** Display is present while glasses are connected. */
   "com.fghbuild.gomode/display"?: Display;
+  /**
+   * Input is present while connected glasses can produce input; see
+   * InputExtension.
+   */
+  "com.fghbuild.gomode/input"?: InputDevice;
 }
 
 /**
@@ -160,6 +209,24 @@ export interface ErrorBody {
 export interface ErrorResponse {
   error: ErrorBody;
   details?: { [key: string]: any /* json.RawMessage */};
+}
+
+/**
+ * InputTarget routes the wearer's inputs on held glasses content to the
+ * server that sent it. It is the value of _meta["com.fghbuild.gomode/input"]
+ * on a tool result or an input result, as InputExtension documents.
+ */
+export interface InputTarget {
+  /**
+   * Handle is opaque to the client, which returns it verbatim in the next
+   * input request. It holds 1 to MaxInputHandleBytes bytes.
+   */
+  handle: string;
+  /**
+   * Inputs lists the inputs the content takes; it is not empty. A client
+   * ignores values it does not know.
+   */
+  inputs: Input[] | null;
 }
 
 /** LocationWiFi matches any one of the configured Wi-Fi SSIDs. */

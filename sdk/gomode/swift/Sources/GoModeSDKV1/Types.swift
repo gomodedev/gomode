@@ -100,6 +100,72 @@ public struct DisplayShape: Codable, Equatable, Hashable {
     }
 }
 
+public struct Input: Codable, Equatable, Hashable {
+    public let value: String
+
+    public init(_ value: String) { self.value = value }
+
+    public static let Down = Input("down")
+    public static let No = Input("no")
+    public static let Up = Input("up")
+    public static let Yes = Input("yes")
+
+    public static func other(_ value: String) -> Input { Input(value) }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        value = try c.decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(value)
+    }
+}
+
+public struct InputSide: Codable, Equatable, Hashable {
+    public let value: String
+
+    public init(_ value: String) { self.value = value }
+
+    public static let Left = InputSide("left")
+    public static let Right = InputSide("right")
+
+    public static func other(_ value: String) -> InputSide { InputSide(value) }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        value = try c.decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(value)
+    }
+}
+
+public struct InputSource: Codable, Equatable, Hashable {
+    public let value: String
+
+    public init(_ value: String) { self.value = value }
+
+    public static let Head = InputSource("head")
+    public static let Ring = InputSource("ring")
+    public static let Temple = InputSource("temple")
+
+    public static func other(_ value: String) -> InputSource { InputSource(value) }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        value = try c.decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(value)
+    }
+}
+
 public enum ErrorCodes {
 }
 
@@ -233,19 +299,51 @@ public struct Display: Codable {
     }
 }
 
+/// InputDevice lists the inputs that the connected glasses produce. It is the
+/// settings object of the com.fghbuild.gomode/input client capability
+/// extension, whose contract the Go constant InputExtension documents. Servers
+/// must ignore fields they do not know.
+public struct InputDevice: Codable {
+    /// Inputs is not empty. A server ignores values it does not know.
+    public let inputs: [Input]?
+
+    private enum CodingKeys: String, CodingKey {
+        case inputs
+    }
+
+    public init(inputs: [Input]?) {
+        self.inputs = inputs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Self.CodingKeys.self)
+        self.inputs = try c.decode([Input]?.self, forKey: .inputs)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Self.CodingKeys.self)
+        try c.encode(self.inputs, forKey: .inputs)
+    }
+}
+
 /// ClientExtensions holds the settings objects of the Go Mode client capability
 /// extensions, keyed as in ClientCapabilities.extensions. Clients encode it to
 /// build that map, so generated SDKs carry each extension identifier.
 public struct ClientExtensions: Codable {
     /// Display is present while glasses are connected.
     public let display: Display?
+    /// Input is present while connected glasses can produce input; see
+    /// InputExtension.
+    public let input: InputDevice?
 
     private enum CodingKeys: String, CodingKey {
         case display = "com.fghbuild.gomode/display"
+        case input = "com.fghbuild.gomode/input"
     }
 
-    public init(display: Display? = nil) {
+    public init(display: Display? = nil, input: InputDevice? = nil) {
         self.display = display
+        self.input = input
     }
 }
 
@@ -358,6 +456,40 @@ public struct ErrorResponse: Codable {
     public init(error: ErrorBody, details: [String: JSONValue]? = nil) {
         self.error = error
         self.details = details
+    }
+}
+
+/// InputTarget routes the wearer's inputs on held glasses content to the
+/// server that sent it. It is the value of _meta["com.fghbuild.gomode/input"]
+/// on a tool result or an input result, as InputExtension documents.
+public struct InputTarget: Codable {
+    /// Handle is opaque to the client, which returns it verbatim in the next
+    /// input request. It holds 1 to MaxInputHandleBytes bytes.
+    public let handle: String
+    /// Inputs lists the inputs the content takes; it is not empty. A client
+    /// ignores values it does not know.
+    public let inputs: [Input]?
+
+    private enum CodingKeys: String, CodingKey {
+        case handle
+        case inputs
+    }
+
+    public init(handle: String, inputs: [Input]?) {
+        self.handle = handle
+        self.inputs = inputs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Self.CodingKeys.self)
+        self.handle = try c.decode(String.self, forKey: .handle)
+        self.inputs = try c.decode([Input]?.self, forKey: .inputs)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Self.CodingKeys.self)
+        try c.encode(self.handle, forKey: .handle)
+        try c.encode(self.inputs, forKey: .inputs)
     }
 }
 

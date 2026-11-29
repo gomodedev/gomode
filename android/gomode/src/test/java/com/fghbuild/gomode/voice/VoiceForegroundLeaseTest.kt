@@ -53,7 +53,7 @@ class VoiceForegroundLeaseTest {
                         ServiceSettingsClient(),
                         ServiceCatalog(
                             CoroutineScope(SupervisorJob() + Dispatchers.Main),
-                            glassesDisplay = { null },
+                            glassesExtensions = { null },
                         ),
                     ) { emptyMap() },
                 languageTag = "en-US",

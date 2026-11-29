@@ -371,7 +371,7 @@ internal fun GoModeApp(
                             settingsRepository,
                             settingsClient,
                             bearerStore::tokenFor,
-                            serviceCatalog.glassesDisplay,
+                            serviceCatalog.glassesExtensions,
                         )
                     },
                     frontendTools = if (sharedConversation) FrontendVoiceTools() else serviceSession.frontendTools,
@@ -401,7 +401,7 @@ internal fun GoModeApp(
             manualVoiceSession.state,
             settingsRepository.settings.map { it.showTranscriptOnGlasses },
             glassesOwner.screen,
-            glassesOwner.scrolls,
+            glassesOwner.wearerInputs,
             glassesOwner::show,
         )
     }

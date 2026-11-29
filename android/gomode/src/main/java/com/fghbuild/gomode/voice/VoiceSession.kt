@@ -1997,7 +1997,7 @@ internal class VoiceSession(
                     ownsAttempt(attempt) && dataChannel === originChannel
                 }
             if (!ownsAttempt(attempt) || dataChannel !== originChannel) return
-            _state.update { it.copy(activeTool = null).withUserContent(result?.userContent) }
+            _state.update { it.copy(activeTool = null).withUserContent(result?.userContent, result?.input) }
             sendToolResult(
                 gatewayToolResult(id, name, result?.structuredContent ?: errorJson("Unknown catalog tool")),
                 attempt,
@@ -2306,23 +2306,32 @@ data class VoiceState(
         get() = connected || connectStatus != null
 }
 
-/** A tool result's [content] that arrived after the user's [userTurnStarts]th turn started; see [VoiceState.userTurnStarts]. */
+/**
+ * A tool result's [content] that arrived after the user's [userTurnStarts]th turn started, see
+ * [VoiceState.userTurnStarts], and where the wearer's inputs on it go, when its server takes [input].
+ */
 data class HeldUserContent(
     val content: List<UserContent>,
     val userTurnStarts: Int,
+    val input: ServerInput?,
 )
 
 /**
  * The user content that the glasses show instead of the transcript: [VoiceState.userContent] while
- * the user has started no turn since it arrived. The transcript resumes once the user's next turn
- * starts, as [VoiceState.userTurnStarts] counts it.
+ * the user has started no turn since it arrived, else null. The transcript resumes once the user's
+ * next turn starts, as [VoiceState.userTurnStarts] counts it.
  */
-internal val VoiceState.heldUserContent: List<UserContent>
-    get() = userContent?.takeIf { it.userTurnStarts == userTurnStarts }?.content.orEmpty()
+internal val VoiceState.heldUserContent: HeldUserContent?
+    get() = userContent?.takeIf { it.userTurnStarts == userTurnStarts }
 
-/** Holds [content], when a tool result has some, in place of earlier user content. */
-internal fun VoiceState.withUserContent(content: List<UserContent>?): VoiceState =
-    if (content.isNullOrEmpty()) this else copy(userContent = HeldUserContent(content, userTurnStarts))
+/**
+ * Holds [content], when a tool result has some, with its [input], in place of earlier user content.
+ */
+internal fun VoiceState.withUserContent(
+    content: List<UserContent>?,
+    input: ServerInput?,
+): VoiceState =
+    if (content.isNullOrEmpty()) this else copy(userContent = HeldUserContent(content, userTurnStarts, input))
 
 /** Counts the start of a user turn; see [VoiceState.userTurnStarts]. */
 internal fun VoiceState.withUserTurnStart(): VoiceState = copy(userTurnStarts = userTurnStarts + 1)

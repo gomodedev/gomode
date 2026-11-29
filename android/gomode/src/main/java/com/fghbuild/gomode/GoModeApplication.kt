@@ -12,7 +12,7 @@ import com.fghbuild.gomode.data.LocalLlmModel
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.followGlassesMicrophone
-import com.fghbuild.gomode.sdk.v1.Display
+import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.gomode.voice.CarDialVoiceOwner
 import com.fghbuild.gomode.voice.LocalModelDownloads
@@ -76,7 +76,7 @@ class GoModeApplication :
     }
 
     private val serviceShellOwnerDelegate =
-        lazy { ServiceShellOwner(this, settingsRepository, ::connectedGlassesDisplay) }
+        lazy { ServiceShellOwner(this, settingsRepository, ::connectedGlassesExtensions) }
     internal val serviceShellOwner by serviceShellOwnerDelegate
     private val carDialVoiceOwnerDelegate =
         lazy {
@@ -104,9 +104,9 @@ class GoModeApplication :
         }
     internal val glassesOwner by glassesOwnerDelegate
 
-    // An owner that does not exist yet has no glasses connected; reading the display must not create one.
-    private fun connectedGlassesDisplay(): Display? =
-        if (glassesOwnerDelegate.isInitialized()) glassesOwner.connectedDisplay else null
+    // An owner that does not exist yet has no glasses connected; reading the glasses must not create one.
+    private fun connectedGlassesExtensions(): ClientExtensions? =
+        if (glassesOwnerDelegate.isInitialized()) glassesOwner.connectedExtensions else null
 
     override fun onTerminate() {
         if (modelLoadDiagnosticsDelegate.isInitialized()) modelLoadDiagnostics.close()

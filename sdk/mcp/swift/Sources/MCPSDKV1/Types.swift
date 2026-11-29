@@ -117,6 +117,7 @@ public struct Method: Codable, Equatable, Hashable {
     public static let SkillsGet = Method("skills/get")
     public static let SkillsList = Method("skills/list")
     public static let SubscriptionsListen = Method("subscriptions/listen")
+    public static let Input = Method("com.fghbuild.gomode/input")
 
     public static func other(_ value: String) -> Method { Method(value) }
 
@@ -1168,6 +1169,67 @@ public struct SubscriptionsInitialStateParams: Codable {
         try c.encodeIfPresent(self._meta, forKey: ._meta)
         try c.encode(self.uri, forKey: .uri)
         try c.encode(self.contents, forKey: .contents)
+    }
+}
+
+/// InputParams is the request params payload for com.fghbuild.gomode/input;
+/// see [gomode.InputExtension].
+public struct InputParams: Codable {
+    public let _meta: RequestMeta
+    /// Handle is the handle of the newest [gomode.InputTarget], verbatim.
+    public let handle: String
+    /// Input is what the wearer did; the target lists it.
+    public let input: String
+    /// Source is what the wearer moved or touched, when the client knows it.
+    public let source: String?
+    /// Side is the wearer's side of Source, when the client knows it.
+    public let side: String?
+
+    public init(_meta: RequestMeta, handle: String, input: String, source: String? = nil, side: String? = nil) {
+        self._meta = _meta
+        self.handle = handle
+        self.input = input
+        self.source = source
+        self.side = side
+    }
+}
+
+/// InputResult is the response payload for com.fghbuild.gomode/input; see
+/// [gomode.InputExtension].
+public struct InputResult: Codable {
+    /// Meta holds the next [gomode.InputTarget] under
+    /// [gomode.InputExtension] when Content takes input.
+    public let _meta: MetaObject?
+    public let resultType: ResultType
+    /// Content holds the glasses blocks to show in place of the held ones,
+    /// such as [GlassesText] builds. Without one the display draws, the held
+    /// content ends.
+    public let content: [ContentBlock]?
+
+    private enum CodingKeys: String, CodingKey {
+        case _meta
+        case resultType
+        case content
+    }
+
+    public init(_meta: MetaObject? = nil, resultType: ResultType, content: [ContentBlock]?) {
+        self._meta = _meta
+        self.resultType = resultType
+        self.content = content
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Self.CodingKeys.self)
+        self._meta = try c.decodeIfPresent(MetaObject.self, forKey: ._meta)
+        self.resultType = try c.decode(ResultType.self, forKey: .resultType)
+        self.content = try c.decode([ContentBlock]?.self, forKey: .content)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Self.CodingKeys.self)
+        try c.encodeIfPresent(self._meta, forKey: ._meta)
+        try c.encode(self.resultType, forKey: .resultType)
+        try c.encode(self.content, forKey: .content)
     }
 }
 

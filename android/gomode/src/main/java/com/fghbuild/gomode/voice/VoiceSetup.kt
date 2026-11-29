@@ -19,7 +19,7 @@ import android.webkit.CookieManager
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.SpeechStage
-import com.fghbuild.gomode.sdk.v1.Display
+import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.service.VoiceTokenClient
 import com.fghbuild.gomode.service.readInitialServiceContext
@@ -71,7 +71,7 @@ internal fun standaloneVoiceSetup(): VoiceSetup =
         tokenEndpointURL = null,
         gatewayHeaders = emptyMap(),
         // Without an endpoint, no request reaches a server that could read a display.
-        mcpClient = McpClient("", "2024-11-05", { null }, display = { null }),
+        mcpClient = McpClient("", "2024-11-05", { null }, glasses = { null }),
         tools = emptyList(),
         systemInstruction = "",
         serviceContextText = "",
@@ -82,9 +82,9 @@ internal sealed interface VoiceSetupMcp {
     /** A shared ServiceCatalog owns every participant's MCP client, tools, and context streams. */
     data object Catalog : VoiceSetupMcp
 
-    /** Setup prepares the active service's MCP client, whose requests declare [glassesDisplay]. */
+    /** Setup prepares the active service's MCP client, whose requests declare [glassesExtensions]. */
     data class Service(
-        val glassesDisplay: () -> Display?,
+        val glassesExtensions: () -> ClientExtensions?,
     ) : VoiceSetupMcp
 }
 
@@ -188,7 +188,7 @@ internal suspend fun prepareVoiceSetup(
                     settings.activeServiceURL,
                     serviceSettings,
                     bearerTokenFor,
-                    mcp.glassesDisplay,
+                    mcp.glassesExtensions,
                     sessionID,
                 )
             }

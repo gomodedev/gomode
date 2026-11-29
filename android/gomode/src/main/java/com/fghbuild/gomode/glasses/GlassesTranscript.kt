@@ -19,29 +19,54 @@
 // GlassesScroll moves the run by one line and nothing else does, so the wearer reads at their own
 // pace. Text past GLASSES_MAX_TEXT_CHARS is not shown.
 //
+// The wearer's inputs on held content go to its server when the content takes them, through the Go
+// Mode input extension that input.go at the repository root documents: its HeldUserContent.input, then
+// the target of each reply, lists the inputs it takes. One input request runs at a time, with the
+// newest target's handle; at most GLASSES_INPUT_QUEUE more inputs wait, and later ones are dropped. A
+// reply shows its user content in place of the held content's, with its target; a reply without
+// user content that the display draws ends the held content, so the transcript shows again. An error,
+// or no reply within GLASSES_INPUT_TIMEOUT_MS, keeps what shows and ends its input. A new tool result,
+// the user's next turn, or the end of the session cancels the request in flight and drops its reply.
+// An input the shown content does not take scrolls held text, a swipe as GlassesScroll maps it, or
+// does nothing, a nod or shake.
+//
 // A voice owner calls showVoiceTranscript for the session it owns; the shell and car-dial owners never
 // run active sessions at once. An idle session sends nothing, so it cannot clear the glasses while the
 // other owner's session runs. GlassesOwner calls showVoiceIssues on the shell's problem list, so the
 // wearer reads each problem the phone lists, of a car call only its fixed messages.
 package com.fghbuild.gomode.glasses
 
+import android.util.Log
+import com.fghbuild.gomode.voice.HeldUserContent
+import com.fghbuild.gomode.voice.InputReply
+import com.fghbuild.gomode.voice.ServerInput
 import com.fghbuild.gomode.voice.TranscriptKind
 import com.fghbuild.gomode.voice.TranscriptSpeaker
 import com.fghbuild.gomode.voice.UserContent
 import com.fghbuild.gomode.voice.VoiceIssuesState
 import com.fghbuild.gomode.voice.VoiceState
 import com.fghbuild.gomode.voice.heldUserContent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 // A Halo page costs one 1-bpp image per line over BLE; recognition drafts change several times a second.
 internal const val GLASSES_FRAME_INTERVAL_MS = 500L
@@ -55,6 +80,17 @@ internal const val GLASSES_PAGE_MS_PER_CHAR = 60L
 
 // Tool text past this many characters is not shown; it bounds wrapping, which runs on the main thread.
 internal const val GLASSES_MAX_TEXT_CHARS = 64 * 1024
+
+// How long an input request to the server of held content may take before its input ends.
+internal const val GLASSES_INPUT_TIMEOUT_MS = 5_000L
+
+// How many inputs wait behind the input request in flight.
+internal const val GLASSES_INPUT_QUEUE = 2
+
+// Swipes that scroll held text: a few in a burst, which the screens take as they come.
+private const val SCROLL_BUFFER = 8
+
+private const val TAG = "GoModeGlasses"
 
 private const val USER_LABEL = "You: "
 private const val ELLIPSIS = "…"
@@ -189,19 +225,100 @@ private sealed interface GlassesView {
     ) : GlassesView
 }
 
+/**
+ * The user content that shows for [held]: its own [content], or that of the latest reply to an input
+ * on it, and the [input] target that takes the next inputs, if any.
+ */
+private data class Holding(
+    val held: HeldUserContent,
+    val content: List<UserContent>,
+    val input: ServerInput?,
+)
+
+// The holding that shows on [screen] for [state], after [answered] if it replied to the same held content.
+private fun shownHolding(
+    state: VoiceState,
+    screen: GlassesLink.Connected?,
+    answered: Holding?,
+): Holding? {
+    if (!state.active || screen == null) return null
+    val held = state.heldUserContent ?: return null
+    val holding = answered?.takeIf { it.held === held } ?: Holding(held, held.content, held.input)
+    return holding.takeIf { it.content.any { content -> content.drawnOn(screen) } }
+}
+
+private fun UserContent.drawnOn(screen: GlassesLink.Connected): Boolean =
+    this is UserContent.Text || screen.display.drawsImages
+
 private fun glassesView(
     state: VoiceState,
     transcriptOn: Boolean,
     screen: GlassesLink.Connected?,
+    answered: Holding?,
 ): GlassesView? {
     if (!state.active || screen == null) return null
-    val held = state.heldUserContent.lastOrNull { it is UserContent.Text || screen.display.drawsImages }
+    val held = shownHolding(state, screen, answered)?.content?.lastOrNull { it.drawnOn(screen) }
     return when {
         held != null -> GlassesView.Held(held, screen.screenFit)
         transcriptOn -> GlassesView.Transcript(glassesTranscriptText(state, screen.screenFit))
         else -> null
     }
 }
+
+/**
+ * Sends each of [inputs] that the content [shown] returns takes to that content's server, as the
+ * header says, and makes [answered] the reply; turns each other swipe into [scrolls]. [changes]
+ * emits each change of [shown]. Returns only when cancelled.
+ */
+private suspend fun routeInputs(
+    changes: Flow<Holding?>,
+    shown: () -> Holding?,
+    inputs: Flow<WearerInput>,
+    answered: MutableStateFlow<Holding?>,
+    scrolls: MutableSharedFlow<GlassesScroll>,
+) {
+    fun scrollLocally(input: WearerInput) {
+        input.scroll?.let(scrolls::tryEmit)
+    }
+    // A new held content cancels the requests of the previous one.
+    changes.map { it?.held }.distinctUntilChanged { a, b -> a === b }.collectLatest { held ->
+        fun target(): Holding? = shown()?.takeIf { it.held === held }
+        coroutineScope {
+            val queue = Channel<WearerInput>(GLASSES_INPUT_QUEUE, BufferOverflow.DROP_LATEST)
+            launch {
+                for (input in queue) {
+                    val holding = target()
+                    val server = holding?.input?.takeIf { it.takes(input.input) }
+                    if (holding == null || server == null) {
+                        scrollLocally(input)
+                        continue
+                    }
+                    val reply = sendInput(server, input)
+                    answered.value =
+                        reply?.let { Holding(holding.held, it.content, it.input) } ?: holding.copy(input = null)
+                }
+            }
+            inputs.collect { input ->
+                if (target()?.input?.takes(input.input) == true) queue.trySend(input) else scrollLocally(input)
+            }
+        }
+    }
+}
+
+// The reply to [input] from [server], or null after an error or GLASSES_INPUT_TIMEOUT_MS.
+private suspend fun sendInput(
+    server: ServerInput,
+    input: WearerInput,
+): InputReply? =
+    try {
+        withTimeoutOrNull(GLASSES_INPUT_TIMEOUT_MS) { server.send(input.input, input.source, input.side) }
+            .also { if (it == null) Log.w(TAG, "Glasses input ${input.input.value} timed out") }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Glasses input ${input.input.value} failed", e)
+        null
+    }
 
 // The frames of [view] in order: held text scrolls as the header says, following [scrolls].
 private fun frames(
@@ -273,36 +390,51 @@ private fun scrolled(
 /**
  * Shows what the glasses show for [voice] through [show] while the session is active and glasses
  * are connected, fitted to the connected [screen], null without glasses: the held user content of a
- * tool result, which [scrolls] scroll, or else the transcript while [transcriptOn] holds. Clears the display when the session
- * ends, nothing is left to show, the glasses disconnect, or the caller cancels. Frames follow the
- * state at most once per [GLASSES_FRAME_INTERVAL_MS], always ending on the newest; a state change
- * that leaves the frame as it was, such as the microphone level, sends nothing. Returns only when
- * cancelled.
+ * tool result, which the wearer's [inputs] answer or scroll as the header says, or else the
+ * transcript while [transcriptOn] holds. Clears the display when the session ends, nothing is left
+ * to show, the glasses disconnect, or the caller cancels. Frames follow the state at most once per
+ * [GLASSES_FRAME_INTERVAL_MS], always ending on the newest; a state change that leaves the frame as
+ * it was, such as the microphone level, sends nothing. Returns only when cancelled.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // flatMapLatest restarts a held text's screens on each change.
 internal suspend fun showVoiceTranscript(
     voice: Flow<VoiceState>,
     transcriptOn: Flow<Boolean>,
     screen: Flow<GlassesLink.Connected?>,
-    scrolls: Flow<GlassesScroll>,
+    inputs: Flow<WearerInput>,
     show: (GlassesFrame) -> Unit,
 ) {
+    val answered = MutableStateFlow<Holding?>(null)
+    val scrolls = MutableSharedFlow<GlassesScroll>(extraBufferCapacity = SCROLL_BUFFER)
     var showing = false
     try {
-        combine(voice, transcriptOn, screen, ::glassesView)
-            .distinctUntilChanged()
-            .flatMapLatest { frames(it, scrolls) }
-            .conflate()
-            .collect { frame ->
-                if (frame != null) {
-                    show(frame)
-                    showing = true
-                    delay(GLASSES_FRAME_INTERVAL_MS)
-                } else if (showing) {
-                    show(GlassesFrame.Text(""))
-                    showing = false
-                }
+        coroutineScope {
+            val state = voice.stateIn(this)
+            val glasses = screen.stateIn(this)
+            launch {
+                routeInputs(
+                    combine(state, glasses, answered, ::shownHolding),
+                    { shownHolding(state.value, glasses.value, answered.value) },
+                    inputs,
+                    answered,
+                    scrolls,
+                )
             }
+            combine(state, transcriptOn, glasses, answered, ::glassesView)
+                .distinctUntilChanged()
+                .flatMapLatest { frames(it, scrolls) }
+                .conflate()
+                .collect { frame ->
+                    if (frame != null) {
+                        show(frame)
+                        showing = true
+                        delay(GLASSES_FRAME_INTERVAL_MS)
+                    } else if (showing) {
+                        show(GlassesFrame.Text(""))
+                        showing = false
+                    }
+                }
+        }
     } finally {
         if (showing) show(GlassesFrame.Text(""))
     }

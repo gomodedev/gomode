@@ -17,7 +17,7 @@ import android.util.Log
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceLanguageModel
-import com.fghbuild.gomode.sdk.v1.Display
+import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.service.DefaultNetworkMonitor
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.service.isTransientHTTPStatus
@@ -121,18 +121,18 @@ internal sealed interface DeviceVoiceSetupSource {
     class SelectedService(
         val prepare: suspend (sessionID: String) -> VoiceSetup,
     ) : DeviceVoiceSetupSource {
-        /** Prepares the active service with an MCP client whose requests declare [glassesDisplay]. */
+        /** Prepares the active service with an MCP client whose requests declare [glassesExtensions]. */
         constructor(
             settingsRepository: SettingsRepository,
             settingsClient: ServiceSettingsClient,
             bearerTokenFor: (String) -> String?,
-            glassesDisplay: () -> Display?,
+            glassesExtensions: () -> ClientExtensions?,
         ) : this({ sessionID ->
             prepareVoiceSetup(
                 settingsRepository,
                 settingsClient,
                 bearerTokenFor,
-                VoiceSetupMcp.Service(glassesDisplay),
+                VoiceSetupMcp.Service(glassesExtensions),
                 sessionID = sessionID,
             )
         })
@@ -1175,7 +1175,7 @@ internal class DeviceVoiceSession(
             if (conversation != null) {
                 val result = conversation.execute(name, args, sessionID, languageTag) { currentTurn() }
                 if (!currentTurn()) return errorJson("Turn was interrupted")
-                _state.update { it.copy(activeTool = null).withUserContent(result?.userContent) }
+                _state.update { it.copy(activeTool = null).withUserContent(result?.userContent, result?.input) }
                 return result?.structuredContent ?: errorJson("Unknown catalog tool")
             }
             val frontendResult =
@@ -1195,7 +1195,7 @@ internal class DeviceVoiceSession(
             require(name !in frontendToolNames) { "Frontend voice tool is unavailable: $name" }
             val result = client.callTool(name, args, sessionID, locale = languageTag)
             if (!currentTurn()) return errorJson("Turn was interrupted")
-            _state.update { it.copy(activeTool = null).withUserContent(result.userContent) }
+            _state.update { it.copy(activeTool = null).withUserContent(result.userContent, result.input) }
             if (result.isError) {
                 val errMsg = result.structuredContent["error"]?.jsonPrimitive?.content ?: "Tool error"
                 Log.e(TAG, "Tool $name failed: $errMsg")
@@ -1287,7 +1287,7 @@ internal class DeviceVoiceSession(
                         ownsAttempt(attempt) && webSocket === origin
                     }
                 if (!ownsAttempt(attempt) || webSocket !== origin) return
-                _state.update { it.copy(activeTool = null).withUserContent(result?.userContent) }
+                _state.update { it.copy(activeTool = null).withUserContent(result?.userContent, result?.input) }
                 sendToolResult(id, name, result?.structuredContent ?: errorJson("Unknown catalog tool"))
                 return
             }
@@ -1311,7 +1311,7 @@ internal class DeviceVoiceSession(
             require(name !in frontendToolNames) { "Frontend voice tool is unavailable: $name" }
             val result = client.callTool(name, args, sessionID, locale = languageTag)
             if (!ownsAttempt(attempt) || webSocket !== origin) return
-            _state.update { it.copy(activeTool = null).withUserContent(result.userContent) }
+            _state.update { it.copy(activeTool = null).withUserContent(result.userContent, result.input) }
             if (result.isError) {
                 val errMsg = result.structuredContent["error"]?.jsonPrimitive?.content ?: "Tool error"
                 Log.e(TAG, "Tool $name failed: $errMsg")

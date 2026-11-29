@@ -7,15 +7,21 @@
 // menu on a long press, so only Faceclaw firmware, which forwards the long press instead, mutes.
 // Halo's one reported gesture, a single press of its button, starts or stops voice.
 //
-// A swipe of either temple or the ring scrolls held tool text by one line, as glassesScroll maps it,
-// apart from the actions: it acts on nothing else, so nothing needs to tell the wearer it did not act.
+// A swipe of either temple or the ring, as g2Swipe maps it, and a nod or shake of the head are the
+// wearer's inputs, apart from the actions. Each goes to the server whose held content takes it, through
+// the Go Mode input extension; otherwise a swipe scrolls held tool text by one line, and a nod or shake
+// acts on nothing. Neither acts on anything else, so nothing needs to tell the wearer it did not act.
 package com.fghbuild.gomode.glasses
 
 import android.content.Context
 import com.fghbuild.eveng2.G2Firmware
 import com.fghbuild.eveng2.G2Gesture
+import com.fghbuild.eveng2.G2GestureSource
 import com.fghbuild.eveng2.G2GestureType
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.sdk.v1.Input
+import com.fghbuild.gomode.sdk.v1.InputSide
+import com.fghbuild.gomode.sdk.v1.InputSource
 import com.fghbuild.gomode.voice.MicrophoneMode
 import com.fghbuild.gomode.voice.VoiceSessionController
 import com.fghbuild.halo.msg.ClickType
@@ -47,13 +53,51 @@ internal fun g2Action(
         G2GestureType.SCROLL_UP, G2GestureType.SCROLL_DOWN -> null
     }
 
-/** How Even G2 [gesture] scrolls held text, or null when it is no swipe: scroll down shows the next line. */
-internal fun g2Scroll(gesture: G2Gesture): GlassesScroll? =
-    when (gesture.type) {
-        G2GestureType.SCROLL_DOWN -> GlassesScroll.FORWARD
-        G2GestureType.SCROLL_UP -> GlassesScroll.BACK
-        G2GestureType.CLICK, G2GestureType.DOUBLE_CLICK, G2GestureType.LONG_PRESS -> null
+/**
+ * One input of the wearer as the Go Mode input extension names it, the [source] the wearer moved or
+ * touched, and the wearer's [side] of it, each when the glasses report it.
+ */
+internal data class WearerInput(
+    val input: Input,
+    val source: InputSource?,
+    val side: InputSide?,
+) {
+    /** How this input scrolls held text that no server takes it for: down shows the next line. */
+    val scroll: GlassesScroll?
+        get() =
+            when (input) {
+                Input.Down -> GlassesScroll.FORWARD
+                Input.Up -> GlassesScroll.BACK
+                else -> null
+            }
+}
+
+/** The wearer's input of Even G2 [gesture], or null when it is no swipe. */
+internal fun g2Swipe(gesture: G2Gesture): WearerInput? {
+    val input =
+        when (gesture.type) {
+            G2GestureType.SCROLL_DOWN -> Input.Down
+            G2GestureType.SCROLL_UP -> Input.Up
+            G2GestureType.CLICK, G2GestureType.DOUBLE_CLICK, G2GestureType.LONG_PRESS -> return null
+        }
+    return when (gesture.source) {
+        G2GestureSource.LEFT_TEMPLE -> WearerInput(input, InputSource.Temple, InputSide.Left)
+        G2GestureSource.RIGHT_TEMPLE -> WearerInput(input, InputSource.Temple, InputSide.Right)
+        G2GestureSource.RING -> WearerInput(input, InputSource.Ring, null)
+        null -> WearerInput(input, null, null)
     }
+}
+
+/** The wearer's input of a nod or shake. */
+internal fun headInput(answer: HeadAnswer): WearerInput =
+    WearerInput(
+        when (answer) {
+            HeadAnswer.YES -> Input.Yes
+            HeadAnswer.NO -> Input.No
+        },
+        InputSource.Head,
+        null,
+    )
 
 /** The action that a Halo button press of [click] triggers, or null when it acts on nothing. */
 internal fun haloAction(click: ClickType): GlassesAction? =

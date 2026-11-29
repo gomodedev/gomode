@@ -93,7 +93,7 @@ class GlassesPairingTest {
                     VoiceIssues(),
                 )
             val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
-            val shellOwner = ServiceShellOwner(context, repository, glasses::connectedDisplay)
+            val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
             try {
                 // Without a service, Go Mode opens on its settings.
                 composeRule.setContent { GoModeTheme { GoModeApp(shellOwner, models, glasses) } }
@@ -104,7 +104,7 @@ class GlassesPairingTest {
                 composeRule.onNodeWithTag("gomode-glasses-saved", useUnmergedTree = true).assertTextEquals(SERIAL)
 
                 composeRule.onNodeWithTag("gomode-glasses-connect").performClick()
-                composeRule.waitUntil(TIMEOUT_MS) { glasses.connectedDisplay == G2_DISPLAY }
+                composeRule.waitUntil(TIMEOUT_MS) { glasses.connectedExtensions?.display == G2_DISPLAY }
                 composeRule
                     .onNodeWithTag("gomode-glasses-link-state", useUnmergedTree = true)
                     .assertContentDescriptionEquals("Connected")
@@ -157,7 +157,7 @@ class GlassesPairingTest {
                 composeRule
                     .onNode(hasText("Connect") and hasAnyAncestor(hasTestTag("gomode-glasses-found")))
                     .performClick()
-                composeRule.waitUntil(TIMEOUT_MS) { glasses.connectedDisplay == HALO_DISPLAY }
+                composeRule.waitUntil(TIMEOUT_MS) { glasses.connectedExtensions?.display == HALO_DISPLAY }
                 composeRule.waitUntil(TIMEOUT_MS) {
                     repository.settings.value.glasses ==
                         GlassesDevice.Halo(HALO_ADDRESS)

@@ -296,6 +296,63 @@
           "version"
         ]
       },
+      "InputParams": {
+        "type": "object",
+        "description": "InputParams is the request params payload for com.fghbuild.gomode/input;\nsee [gomode.InputExtension].",
+        "properties": {
+          "_meta": {
+            "description": "RequestMeta"
+          },
+          "handle": {
+            "type": "string",
+            "description": "Handle is the handle of the newest [gomode.InputTarget], verbatim."
+          },
+          "input": {
+            "type": "string",
+            "description": "Input is what the wearer did; the target lists it."
+          },
+          "side": {
+            "type": "string",
+            "description": "Side is the wearer's side of Source, when the client knows it."
+          },
+          "source": {
+            "type": "string",
+            "description": "Source is what the wearer moved or touched, when the client knows it."
+          }
+        },
+        "required": [
+          "_meta",
+          "handle",
+          "input"
+        ]
+      },
+      "InputResult": {
+        "type": "object",
+        "description": "InputResult is the response payload for com.fghbuild.gomode/input; see\n[gomode.InputExtension].",
+        "properties": {
+          "_meta": {
+            "$ref": "#/components/schemas/MetaObject",
+            "description": "Meta holds the next [gomode.InputTarget] under\n[gomode.InputExtension] when Content takes input."
+          },
+          "content": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Content holds the glasses blocks to show in place of the held ones,\nsuch as [GlassesText] builds. Without one the display draws, the held\ncontent ends.",
+            "items": {
+              "$ref": "#/components/schemas/ContentBlock"
+            }
+          },
+          "resultType": {
+            "$ref": "#/components/schemas/ResultType"
+          }
+        },
+        "required": [
+          "resultType",
+          "content"
+        ]
+      },
       "JSONRPCError": {
         "type": "object",
         "description": "JSONRPCError is a JSON-RPC error object.",
@@ -403,9 +460,10 @@
           "resources/templates/list",
           "skills/get",
           "skills/list",
-          "subscriptions/listen"
+          "subscriptions/listen",
+          "com.fghbuild.gomode/input"
         ],
-        "description": "Method is an MCP JSON-RPC method name."
+        "description": "Method is an MCP JSON-RPC method name.\n\n- `com.fghbuild.gomode/input`: MethodInput is the Go Mode input request; see [gomode.InputExtension]."
       },
       "NotificationMethod": {
         "type": "string",

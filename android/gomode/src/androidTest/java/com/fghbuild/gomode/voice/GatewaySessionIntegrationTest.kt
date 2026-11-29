@@ -80,7 +80,7 @@ class GatewaySessionIntegrationTest {
                 }
                 awaitSettings(repository) { it.activeServiceURL == baseUrl && !it.voiceSetup.deviceSpeech }
                 val activity = ActivityScenario.launch(MainActivity::class.java)
-                val pages = ServiceShellOwner(context, repository, glassesDisplay = { null })
+                val pages = ServiceShellOwner(context, repository, glassesExtensions = { null })
                 val conversation =
                     VoiceConversation(repository, ServiceSettingsClient(), pages.catalog) { pages.entries }
                 val calls = TelecomCallController(context, onTelecomEnded = {})

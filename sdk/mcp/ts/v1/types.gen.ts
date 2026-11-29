@@ -37,7 +37,8 @@ export type Method =
   | "resources/templates/list"
   | "skills/get"
   | "skills/list"
-  | "subscriptions/listen";
+  | "subscriptions/listen"
+  | "com.fghbuild.gomode/input";
 /**
  * Supported values.
  */
@@ -50,6 +51,7 @@ export const MethodResourceTemplatesList = "resources/templates/list";
 export const MethodSkillsGet = "skills/get";
 export const MethodSkillsList = "skills/list";
 export const MethodSubscriptionsListen = "subscriptions/listen";
+export const MethodInput = "com.fghbuild.gomode/input";
 
 export type NotificationMethod =
   | "notifications/subscriptions/acknowledged"
@@ -472,6 +474,41 @@ export interface SubscriptionsInitialStateParams {
    * second read.
    */
   contents: ResourceContent[] | null;
+}
+
+/**
+ * InputParams is the request params payload for com.fghbuild.gomode/input;
+ * see [gomode.InputExtension].
+ */
+export interface InputParams {
+  _meta: RequestMeta;
+  /** Handle is the handle of the newest [gomode.InputTarget], verbatim. */
+  handle: string;
+  /** Input is what the wearer did; the target lists it. */
+  input: string;
+  /** Source is what the wearer moved or touched, when the client knows it. */
+  source?: string;
+  /** Side is the wearer's side of Source, when the client knows it. */
+  side?: string;
+}
+
+/**
+ * InputResult is the response payload for com.fghbuild.gomode/input; see
+ * [gomode.InputExtension].
+ */
+export interface InputResult {
+  /**
+   * Meta holds the next [gomode.InputTarget] under
+   * [gomode.InputExtension] when Content takes input.
+   */
+  _meta?: MetaObject;
+  resultType: ResultType;
+  /**
+   * Content holds the glasses blocks to show in place of the held ones,
+   * such as [GlassesText] builds. Without one the display draws, the held
+   * content ends.
+   */
+  content: ContentBlock[] | null;
 }
 
 /** SamplingCapability describes deprecated client sampling support. */

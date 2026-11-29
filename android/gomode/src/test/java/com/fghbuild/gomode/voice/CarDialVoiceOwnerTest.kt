@@ -106,7 +106,7 @@ class CarDialVoiceOwnerTest {
         ShadowRoleManager.addRoleHolder(RoleManager.ROLE_CALL_REDIRECTION, context.packageName, Process.myUserHandle())
         model = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
         repository = SettingsRepository(MemoryPreferences())
-        pages = ServiceShellOwner(context, repository, glassesDisplay = { null })
+        pages = ServiceShellOwner(context, repository, glassesExtensions = { null })
         glasses =
             GlassesOwner(
                 glassesScope,
@@ -312,7 +312,7 @@ class CarDialVoiceOwnerTest {
                             ServiceSettingsClient(),
                             ServiceCatalog(
                                 CoroutineScope(SupervisorJob() + Dispatchers.Main),
-                                glassesDisplay = { null },
+                                glassesExtensions = { null },
                             ),
                         ) { emptyMap() },
                     languageTag = "en-US",

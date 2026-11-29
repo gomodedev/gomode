@@ -247,7 +247,7 @@ class VoiceAudioSourceSessionTest {
                 it.activeServiceURL == baseUrl && it.voiceSetup.effectiveRecognition == recognition
             }
             val activity = ActivityScenario.launch(MainActivity::class.java)
-            val pages = ServiceShellOwner(context, repository, glassesDisplay = { null })
+            val pages = ServiceShellOwner(context, repository, glassesExtensions = { null })
             val conversation =
                 VoiceConversation(repository, ServiceSettingsClient(), pages.catalog) { pages.entries }
             val session =

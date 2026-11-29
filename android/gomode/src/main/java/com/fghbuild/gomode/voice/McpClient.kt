@@ -6,8 +6,10 @@
 // notifications/resources/updated re-reads the resource, and notifications/resources/list_changed
 // re-reads the list.
 //
-// Every request reads the display provider and declares a present display through the Go Mode
-// display client capability extension, so glasses connected mid-session reach the next request.
+// Every request reads the glasses provider and declares the connected glasses through the Go Mode
+// display and input client capability extensions, so glasses connected mid-session reach the next
+// request. A tool result's input target counts only when server/discover advertised the input
+// extension and the tools/call request declared input; sendInput sends the wearer's input to it.
 package com.fghbuild.gomode.voice
 
 import android.graphics.Bitmap
@@ -15,7 +17,10 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.Log
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
-import com.fghbuild.gomode.sdk.v1.Display
+import com.fghbuild.gomode.sdk.v1.Input
+import com.fghbuild.gomode.sdk.v1.InputSide
+import com.fghbuild.gomode.sdk.v1.InputSource
+import com.fghbuild.gomode.sdk.v1.InputTarget
 import com.fghbuild.gomode.service.ServiceResourceClient
 import com.fghbuild.gomode.service.ServiceResourceRead
 import com.fghbuild.gomode.service.credentialedHTTPClient
@@ -25,9 +30,12 @@ import com.fghbuild.mcp.sdk.v1.ClientCapabilities
 import com.fghbuild.mcp.sdk.v1.ContentBlock
 import com.fghbuild.mcp.sdk.v1.ContentType
 import com.fghbuild.mcp.sdk.v1.Implementation
+import com.fghbuild.mcp.sdk.v1.InputParams
+import com.fghbuild.mcp.sdk.v1.InputResult
 import com.fghbuild.mcp.sdk.v1.JSONPresence
 import com.fghbuild.mcp.sdk.v1.JSONRPCNotification
 import com.fghbuild.mcp.sdk.v1.JSONRPCRequest
+import com.fghbuild.mcp.sdk.v1.MetaObject
 import com.fghbuild.mcp.sdk.v1.Method
 import com.fghbuild.mcp.sdk.v1.OpenAIUserLocation
 import com.fghbuild.mcp.sdk.v1.PaginatedRequestParams
@@ -66,6 +74,12 @@ import java.util.concurrent.atomic.AtomicInteger
 
 private const val SUBSCRIPTION_READ_TIMEOUT_MILLIS = 45_000L
 
+/** Identifies the Go Mode input extension, its method, and its _meta key; see input.go. */
+internal const val INPUT_EXTENSION = "com.fghbuild.gomode/input"
+
+// An input target's handle holds 1 to this many bytes of UTF-8.
+private const val MAX_INPUT_HANDLE_BYTES = 1024
+
 private val idCounter = AtomicInteger(0)
 
 internal class InvalidMcpResponse(
@@ -79,12 +93,43 @@ internal class InvalidMcpResponse(
 /**
  * A tool result as the shell uses it. [structuredContent] is what the model receives. [userContent]
  * holds, in order, the content blocks whose audience is the user alone, which the connected glasses
- * show and the model never receives; see [userOnlyContent].
+ * show and the model never receives; see [userOnlyContent]. [input] takes the wearer's inputs on
+ * that content, when its server takes any.
  */
 data class McpToolResult(
     val structuredContent: JsonObject,
     val isError: Boolean = false,
     val userContent: List<UserContent> = emptyList(),
+    val input: ServerInput? = null,
+)
+
+/**
+ * Where the wearer's inputs on held user content go: the [target] that a server sent with it, which
+ * [sendInput] sends inputs to, as [McpClient.sendInput] does. Equal only to itself, as each result's
+ * target is its own.
+ */
+class ServerInput(
+    val target: InputTarget,
+    private val sendInput: suspend (handle: String, input: Input, source: InputSource?, side: InputSide?) -> InputReply,
+) {
+    /** Whether the content takes [input]. */
+    fun takes(input: Input): Boolean = target.inputs.orEmpty().contains(input)
+
+    /**
+     * Sends [input] from the wearer's [side] of [source] with the target's handle and returns what the
+     * glasses show next.
+     */
+    suspend fun send(
+        input: Input,
+        source: InputSource?,
+        side: InputSide?,
+    ): InputReply = sendInput(target.handle, input, source, side)
+}
+
+/** What an input's result shows: its [content] for the user, and the next [input] target, if any. */
+data class InputReply(
+    val content: List<UserContent>,
+    val input: ServerInput?,
 )
 
 /**
@@ -111,12 +156,15 @@ internal const val MAX_USER_IMAGE_PX = 1024
 /** The MIME type of the image blocks the shell draws on glasses that declare it. */
 internal const val PNG_MIME_TYPE = "image/png"
 
-/** [display] returns the display to declare on the next request, or null to declare none. */
+/**
+ * [glasses] returns the client capability extensions of the connected glasses to declare on the next
+ * request, or null to declare none.
+ */
 class McpClient(
     endpointURL: String,
     private val protocolVersion: String,
     private val cookieProvider: () -> String?,
-    private val display: () -> Display?,
+    private val glasses: () -> ClientExtensions?,
     private val bearerTokenProvider: () -> String? = { null },
 ) : ServiceResourceClient {
     private val endpointURL = endpointURL.trimEnd('/')
@@ -126,23 +174,27 @@ class McpClient(
     private var toolsByName: Map<String, ToolDescriptor> = emptyMap()
     private val clientInfo = Implementation(name = "gomode-android", version = "1.0.0")
 
+    // Whether the latest server/discover advertised the input extension.
+    @Volatile private var serverTakesInput = false
+
     private fun requestMeta(
         sessionID: String? = null,
         locale: String? = null,
+        extensions: ClientExtensions? = glasses(),
     ): RequestMeta =
         RequestMeta(
             protocolVersion = protocolVersion,
             clientInfo = clientInfo,
-            clientCapabilities = clientCapabilities(),
+            clientCapabilities = clientCapabilities(extensions),
             locale = locale,
             session = sessionID,
             userAgent = "${clientInfo.name}/${clientInfo.version}",
             userLocation = OpenAIUserLocation(timezone = ZoneId.systemDefault().id),
         )
 
-    private fun clientCapabilities(): ClientCapabilities {
-        val display = display() ?: return ClientCapabilities()
-        return ClientCapabilities(extensions = json.encodeToJsonElement(ClientExtensions(display = display)).jsonObject)
+    private fun clientCapabilities(extensions: ClientExtensions?): ClientCapabilities {
+        if (extensions == null) return ClientCapabilities()
+        return ClientCapabilities(extensions = json.encodeToJsonElement(extensions).jsonObject)
     }
 
     private fun cookieHeaders(): Map<String, String> =
@@ -189,11 +241,15 @@ class McpClient(
         }
     }
 
-    override suspend fun serverDiscover(sessionID: String?): ServerDiscoverResult =
-        request(
-            method = Method.ServerDiscover,
-            params = buildJsonObject { put("_meta", json.encodeToJsonElement(requestMeta(sessionID))) },
-        )
+    override suspend fun serverDiscover(sessionID: String?): ServerDiscoverResult {
+        val result =
+            request<ServerDiscoverResult>(
+                method = Method.ServerDiscover,
+                params = buildJsonObject { put("_meta", json.encodeToJsonElement(requestMeta(sessionID))) },
+            )
+        serverTakesInput = result.capabilities.extensions?.containsKey(INPUT_EXTENSION) == true
+        return result
+    }
 
     suspend fun serverInstructions(sessionID: String?): String = serverDiscover(sessionID).instructions.orEmpty()
 
@@ -225,6 +281,7 @@ class McpClient(
         sessionID: String?,
         locale: String?,
     ): McpToolResult {
+        val extensions = glasses()
         val result =
             request<ToolCallResult>(
                 method = Method.ToolsCall,
@@ -235,6 +292,7 @@ class McpClient(
                                 requestMeta(
                                     sessionID = sessionID,
                                     locale = locale,
+                                    extensions = extensions,
                                 ),
                             name = name,
                             arguments = JSONPresence.Value(args),
@@ -251,7 +309,55 @@ class McpClient(
             structuredContent = structuredContent,
             isError = result.isError ?: false,
             userContent = userOnlyContent(content),
+            input = serverInput(result._meta).takeIf { extensions?.input != null },
         )
+    }
+
+    /**
+     * Sends the wearer's [input] from their [side] of [source] to the content that [handle] names and
+     * returns what the glasses show next. Its target, like a tool result's, counts only while the server
+     * takes input.
+     */
+    suspend fun sendInput(
+        handle: String,
+        input: Input,
+        source: InputSource?,
+        side: InputSide?,
+    ): InputReply {
+        val result =
+            request<InputResult>(
+                method = Method.Input,
+                params =
+                    json.encodeToJsonElement(
+                        InputParams(
+                            _meta = requestMeta(),
+                            handle = handle,
+                            input = input.value,
+                            source = source?.value,
+                            side = side?.value,
+                        ),
+                    ),
+            )
+        return InputReply(userOnlyContent(result.content.orEmpty()), serverInput(result._meta))
+    }
+
+    // The well-formed input target in [meta], when the server takes input.
+    private fun serverInput(meta: MetaObject?): ServerInput? {
+        if (!serverTakesInput) return null
+        val value = meta?.get(INPUT_EXTENSION) ?: return null
+        val target =
+            try {
+                json.decodeFromJsonElement<InputTarget>(value)
+            } catch (e: SerializationException) {
+                Log.w("GoModeMcp", "Malformed input target", e)
+                return null
+            }
+        val handleBytes = target.handle.toByteArray(Charsets.UTF_8).size
+        if (handleBytes !in 1..MAX_INPUT_HANDLE_BYTES || target.inputs.isNullOrEmpty()) {
+            Log.w("GoModeMcp", "Input target out of bounds")
+            return null
+        }
+        return ServerInput(target, ::sendInput)
     }
 
     override suspend fun listResources(sessionID: String?): List<ResourceDescriptor> {

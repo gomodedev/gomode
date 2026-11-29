@@ -46,6 +46,38 @@ DisplayShape is the visible area of a display.
 | `circle` | DisplayShapeCircle shows the circle inscribed in the Width by Height pixels; pixels outside it are not visible. |
 | `rectangle` | DisplayShapeRectangle shows every pixel. |
 
+### Input
+
+Input is one input of the wearer.
+
+| Value | Description |
+|-------|-------------|
+| `down` | InputDown is a swipe down a temple or the ring: the next line. |
+| `no` | InputNo is a shake of the head. Only glasses with a compass report it, such as Even Realities G2 on Faceclaw firmware. |
+| `up` | InputUp is a swipe up a temple or the ring: the previous line. |
+| `yes` | InputYes is a nod of the head. |
+
+### InputSide
+
+InputSide is the wearer's side of the [InputSource] that gave an [Input],
+when the client knows it and the wearer has one on each side, such as the
+two temples of a pair or one ring on each hand.
+
+| Value | Description |
+|-------|-------------|
+| `left` | InputSideLeft is the wearer's left. |
+| `right` | InputSideRight is the wearer's right. |
+
+### InputSource
+
+InputSource is what the wearer moved or touched to give an [Input].
+
+| Value | Description |
+|-------|-------------|
+| `head` | InputSourceHead is a head movement. |
+| `ring` | InputSourceRing is a ring worn on a finger, such as Even Realities R1. |
+| `temple` | InputSourceTemple is a touchpad on a temple of the glasses. |
+
 ### ToolGroup
 
 ToolGroup describes a bootstrap MCP tool group advertised by the manifest.
@@ -112,6 +144,17 @@ documents. Servers must ignore fields they do not know.
 | `bitsPerPixel` | `int` | BitsPerPixel is the pixel depth, from 1 to 24: a pixel shows one of 2^BitsPerPixel luminance levels or colours, as ColorSpace defines. | yes |
 | `imageTypes` | `string[]` | ImageTypes lists the MIME types of the glasses image blocks the client draws on this display, such as "image/png". It is empty when the client draws glasses text alone, as on Even Realities G2 with stock firmware. |  |
 
+### InputDevice
+
+InputDevice lists the inputs that the connected glasses produce. It is the
+settings object of the com.fghbuild.gomode/input client capability
+extension, whose contract the Go constant InputExtension documents. Servers
+must ignore fields they do not know.
+
+| Field | Type | Description | Required |
+|-------|------|-------------|----------|
+| `inputs` | `Input[] \| null` | Inputs is not empty. A server ignores values it does not know. | yes |
+
 ### ClientExtensions
 
 ClientExtensions holds the settings objects of the Go Mode client capability
@@ -121,6 +164,7 @@ build that map, so generated SDKs carry each extension identifier.
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `com.fghbuild.gomode/display` | `Display` | Display is present while glasses are connected. |  |
+| `com.fghbuild.gomode/input` | `InputDevice` | Input is present while connected glasses can produce input; see InputExtension. |  |
 
 ### ResourceDependency
 
@@ -174,6 +218,17 @@ ErrorResponse is the standard JSON error envelope for Go Mode SDK clients.
 |-------|------|-------------|----------|
 | `error` | `ErrorBody` |  | yes |
 | `details` | `Record<string, JSONValue>` |  |  |
+
+### InputTarget
+
+InputTarget routes the wearer's inputs on held glasses content to the
+server that sent it. It is the value of _meta["com.fghbuild.gomode/input"]
+on a tool result or an input result, as InputExtension documents.
+
+| Field | Type | Description | Required |
+|-------|------|-------------|----------|
+| `handle` | `string` | Handle is opaque to the client, which returns it verbatim in the next input request. It holds 1 to MaxInputHandleBytes bytes. | yes |
+| `inputs` | `Input[] \| null` | Inputs lists the inputs the content takes; it is not empty. A client ignores values it does not know. | yes |
 
 ### LocationWiFi
 

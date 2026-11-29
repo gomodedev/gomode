@@ -110,6 +110,105 @@ object DisplayShapeSerializer : KSerializer<DisplayShape> {
     }
 }
 
+@Serializable(with = InputSerializer::class)
+sealed interface Input {
+    val value: String
+    @Serializable
+    data object Down : Input {
+        override val value = "down"
+    }
+    @Serializable
+    data object No : Input {
+        override val value = "no"
+    }
+    @Serializable
+    data object Up : Input {
+        override val value = "up"
+    }
+    @Serializable
+    data object Yes : Input {
+        override val value = "yes"
+    }
+    @Serializable
+    data class Other(override val value: String) : Input
+}
+
+object InputSerializer : KSerializer<Input> {
+    override val descriptor = PrimitiveSerialDescriptor("Input", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: Input) = encoder.encodeString(value.value)
+    override fun deserialize(decoder: Decoder): Input {
+        val v = decoder.decodeString()
+        return when (v) {
+            "down" -> Input.Down
+            "no" -> Input.No
+            "up" -> Input.Up
+            "yes" -> Input.Yes
+            else -> Input.Other(v)
+        }
+    }
+}
+
+@Serializable(with = InputSideSerializer::class)
+sealed interface InputSide {
+    val value: String
+    @Serializable
+    data object Left : InputSide {
+        override val value = "left"
+    }
+    @Serializable
+    data object Right : InputSide {
+        override val value = "right"
+    }
+    @Serializable
+    data class Other(override val value: String) : InputSide
+}
+
+object InputSideSerializer : KSerializer<InputSide> {
+    override val descriptor = PrimitiveSerialDescriptor("InputSide", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: InputSide) = encoder.encodeString(value.value)
+    override fun deserialize(decoder: Decoder): InputSide {
+        val v = decoder.decodeString()
+        return when (v) {
+            "left" -> InputSide.Left
+            "right" -> InputSide.Right
+            else -> InputSide.Other(v)
+        }
+    }
+}
+
+@Serializable(with = InputSourceSerializer::class)
+sealed interface InputSource {
+    val value: String
+    @Serializable
+    data object Head : InputSource {
+        override val value = "head"
+    }
+    @Serializable
+    data object Ring : InputSource {
+        override val value = "ring"
+    }
+    @Serializable
+    data object Temple : InputSource {
+        override val value = "temple"
+    }
+    @Serializable
+    data class Other(override val value: String) : InputSource
+}
+
+object InputSourceSerializer : KSerializer<InputSource> {
+    override val descriptor = PrimitiveSerialDescriptor("InputSource", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: InputSource) = encoder.encodeString(value.value)
+    override fun deserialize(decoder: Decoder): InputSource {
+        val v = decoder.decodeString()
+        return when (v) {
+            "head" -> InputSource.Head
+            "ring" -> InputSource.Ring
+            "temple" -> InputSource.Temple
+            else -> InputSource.Other(v)
+        }
+    }
+}
+
 object ErrorCodes {
 }
 
@@ -209,6 +308,18 @@ data class Display(
 )
 
 /**
+ * InputDevice lists the inputs that the connected glasses produce. It is the
+ * settings object of the com.fghbuild.gomode/input client capability
+ * extension, whose contract the Go constant InputExtension documents. Servers
+ * must ignore fields they do not know.
+ */
+@Serializable
+data class InputDevice(
+    /** Inputs is not empty. A server ignores values it does not know. */
+    val inputs: List<Input>?,
+)
+
+/**
  * ClientExtensions holds the settings objects of the Go Mode client capability
  * extensions, keyed as in ClientCapabilities.extensions. Clients encode it to
  * build that map, so generated SDKs carry each extension identifier.
@@ -217,6 +328,11 @@ data class Display(
 data class ClientExtensions(
     /** Display is present while glasses are connected. */
     @SerialName("com.fghbuild.gomode/display") @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val display: Display? = null,
+    /**
+     * Input is present while connected glasses can produce input; see
+     * InputExtension.
+     */
+    @SerialName("com.fghbuild.gomode/input") @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val input: InputDevice? = null,
 )
 
 /**
@@ -256,6 +372,25 @@ data class ErrorBody(val code: String, val message: String)
 /** ErrorResponse is the standard JSON error envelope for Go Mode SDK clients. */
 @Serializable
 data class ErrorResponse(val error: ErrorBody, @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val details: Map<String, JsonElement>? = null)
+
+/**
+ * InputTarget routes the wearer's inputs on held glasses content to the
+ * server that sent it. It is the value of _meta["com.fghbuild.gomode/input"]
+ * on a tool result or an input result, as InputExtension documents.
+ */
+@Serializable
+data class InputTarget(
+    /**
+     * Handle is opaque to the client, which returns it verbatim in the next
+     * input request. It holds 1 to MaxInputHandleBytes bytes.
+     */
+    val handle: String,
+    /**
+     * Inputs lists the inputs the content takes; it is not empty. A client
+     * ignores values it does not know.
+     */
+    val inputs: List<Input>?,
+)
 
 /** LocationWiFi matches any one of the configured Wi-Fi SSIDs. */
 @Serializable

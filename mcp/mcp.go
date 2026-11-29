@@ -119,6 +119,8 @@ const (
 	MethodSkillsGet             Method = "skills/get"
 	MethodSkillsList            Method = "skills/list"
 	MethodSubscriptionsListen   Method = "subscriptions/listen"
+	// MethodInput is the Go Mode input request; see [gomode.InputExtension].
+	MethodInput Method = "com.fghbuild.gomode/input"
 )
 
 // NotificationMethod is an MCP JSON-RPC notification method name.
@@ -372,6 +374,32 @@ func (h *Handler) dispatch(ctx context.Context, method Method, params json.RawMe
 			return nil, registryError(err)
 		}
 		return res, nil
+	case MethodInput:
+		registry, ok := h.Registry.(InputRegistry)
+		if !ok {
+			return nil, rpcError(MethodNotFoundCode, "Method not found")
+		}
+		var p InputParams
+		if err := decodeParams(params, &p); err != nil {
+			return nil, rpcError(InvalidParamsCode, "Invalid params")
+		}
+		if err := p.Validate(); err != nil {
+			return nil, rpcError(InvalidParamsCode, "Invalid params: "+err.Error())
+		}
+		res, err := registry.HandleInput(ctx, &p)
+		if err != nil {
+			return nil, registryError(err)
+		}
+		res.ResultType = ResultTypeComplete
+		if res.Content == nil {
+			res.Content = []ContentBlock{}
+		}
+		for i := range res.Content {
+			if err := res.Content[i].Validate(); err != nil {
+				return nil, rpcError(InternalErrorCode, fmt.Sprintf("invalid input content %d: %v", i, err))
+			}
+		}
+		return res, nil
 	case MethodResourcesList:
 		var p PaginatedRequestParams
 		if err := decodeParams(params, &p); err != nil {
@@ -435,11 +463,15 @@ func (h *Handler) capabilities() Capabilities {
 		capabilities.Resources.ListChanged = true
 	}
 	_, skills := h.Registry.(SkillsRegistry)
-	if skills || h.OAuthClientCredentials {
+	_, input := h.Registry.(InputRegistry)
+	if skills || input || h.OAuthClientCredentials {
 		capabilities.Extensions = Extensions{}
 	}
 	if skills {
 		capabilities.Extensions[SkillsExtension] = json.RawMessage(`{}`)
+	}
+	if input {
+		capabilities.Extensions[gomode.InputExtension] = json.RawMessage(`{}`)
 	}
 	if h.OAuthClientCredentials {
 		capabilities.Extensions[OAuthClientCredentialsExtension] = json.RawMessage(`{}`)
@@ -895,6 +927,20 @@ type SkillsRegistry interface {
 	GetSkill(ctx context.Context, uri string) (SkillsGetResult, error)
 }
 
+// InputRegistry supplies the optional Go Mode input extension; see
+// [gomode.InputExtension]. A Registry that implements it advertises the
+// extension. Its tools add a [gomode.InputTarget] to a result's Meta, under
+// [gomode.InputExtension], only when [ClientInput] reports that the request
+// declared input.
+type InputRegistry interface {
+	// HandleInput applies one input of the wearer to the content its handle
+	// identifies and returns the glasses content to show next, with the next
+	// target in Meta when that content takes input. Params must be non-nil and
+	// must not be modified during the call. Return [ErrInvalidParams] for a
+	// handle the server does not accept, as the handle comes from the client.
+	HandleInput(ctx context.Context, params *InputParams) (InputResult, error)
+}
+
 // RawToolResult is the transport-neutral output from a tool handler.
 type RawToolResult struct {
 	Meta       MetaObject
@@ -1142,6 +1188,67 @@ func ClientDisplay(m *RequestMeta) (d gomode.Display, ok bool, err error) {
 		return gomode.Display{}, true, fmt.Errorf("%s: %w", gomode.DisplayExtension, err)
 	}
 	return d, true, nil
+}
+
+// ClientInput decodes the inputs a Go Mode client declares in m through the
+// [gomode.InputExtension] client capability. ok is false when m declares none.
+// err reports a declared value that is not a valid [gomode.InputDevice]; the
+// server then sends no input target. Clients declare capabilities per
+// request, so decode it from each request's metadata.
+func ClientInput(m *RequestMeta) (d gomode.InputDevice, ok bool, err error) {
+	raw, ok := m.ClientCapabilities.Extensions[gomode.InputExtension]
+	if !ok {
+		return gomode.InputDevice{}, false, nil
+	}
+	// Unknown fields are optional additions from later clients.
+	if err = json.Unmarshal(raw, &d); err == nil {
+		err = d.Validate()
+	}
+	if err != nil {
+		return gomode.InputDevice{}, true, fmt.Errorf("%s: %w", gomode.InputExtension, err)
+	}
+	return d, true, nil
+}
+
+// InputParams is the request params payload for com.fghbuild.gomode/input;
+// see [gomode.InputExtension].
+type InputParams struct {
+	Meta RequestMeta `json:"_meta"`
+	// Handle is the handle of the newest [gomode.InputTarget], verbatim.
+	Handle string `json:"handle"`
+	// Input is what the wearer did; the target lists it.
+	Input gomode.Input `json:"input"`
+	// Source is what the wearer moved or touched, when the client knows it.
+	Source gomode.InputSource `json:"source,omitempty"`
+	// Side is the wearer's side of Source, when the client knows it.
+	Side gomode.InputSide `json:"side,omitempty"`
+}
+
+// Validate returns an error if p is malformed. It accepts any non-empty
+// Input, which the registry checks against the handle, and any Source and
+// Side.
+func (p *InputParams) Validate() error {
+	var errs []error
+	if err := gomode.ValidateInputHandle(p.Handle); err != nil {
+		errs = append(errs, err)
+	}
+	if p.Input == "" {
+		errs = append(errs, errors.New("input is required"))
+	}
+	return errors.Join(errs...)
+}
+
+// InputResult is the response payload for com.fghbuild.gomode/input; see
+// [gomode.InputExtension].
+type InputResult struct {
+	// Meta holds the next [gomode.InputTarget] under
+	// [gomode.InputExtension] when Content takes input.
+	Meta       MetaObject `json:"_meta,omitempty"`
+	ResultType ResultType `json:"resultType"`
+	// Content holds the glasses blocks to show in place of the held ones,
+	// such as [GlassesText] builds. Without one the display draws, the held
+	// content ends.
+	Content []ContentBlock `json:"content"`
 }
 
 // GlassesText returns a text content block that a Go Mode client shows on the

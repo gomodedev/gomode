@@ -219,7 +219,7 @@ class GlassesGestureNoticeTest {
                     (context.applicationContext as GoModeApplication).voiceIssues,
                 )
             val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
-            val shellOwner = ServiceShellOwner(context, repository, glasses::connectedDisplay)
+            val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
             try {
                 composeRule.runOnUiThread { glasses.connect(GlassesDevice.EvenG2(PAIR)) }
                 withTimeout(TIMEOUT_MS) { glasses.state.first { it.link is GlassesLink.Connected } }

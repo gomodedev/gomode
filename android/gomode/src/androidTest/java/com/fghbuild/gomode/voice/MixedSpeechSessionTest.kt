@@ -251,7 +251,7 @@ class MixedSpeechSessionTest {
                     it.voiceSetup.effectiveSpeech == speech
             }
             val activity = ActivityScenario.launch(MainActivity::class.java)
-            val pages = ServiceShellOwner(context, repository, glassesDisplay = { null })
+            val pages = ServiceShellOwner(context, repository, glassesExtensions = { null })
             val conversation =
                 VoiceConversation(repository, ServiceSettingsClient(), pages.catalog) { pages.entries }
             val deviceSpeech = ScriptedSpeech(holdPlayback)

@@ -4,7 +4,8 @@
 // draws: on stock firmware, one text container, created on connect and updated in place; on
 // Faceclaw firmware (G2Firmware.Faceclaw), text and images that the SDK draws on the whole panel.
 // The page's text container captures the touchpads and an R1 ring, whose gestures g2Action maps to
-// actions and g2Scroll to scrolls.
+// actions and g2Swipe to swipes. Both firmwares report the accelerometer that a nod needs; only
+// Faceclaw reports the compass that a shake needs, so only it declares the no input.
 // The session polls the glasses' battery and the case's; batteries are G2Glasses.battery. The
 // microphone is G2Glasses.microphone and the sensors G2Glasses.sensors, or G2Glasses.motion without the
 // light sensor, which run while collected; they outlive the connection, so a connection's flows complete when that connection ends. Head up
@@ -42,6 +43,7 @@ import com.fghbuild.eveng2.G2TextPage
 import com.fghbuild.gomode.sdk.v1.Display
 import com.fghbuild.gomode.sdk.v1.DisplayColorSpace
 import com.fghbuild.gomode.sdk.v1.DisplayShape
+import com.fghbuild.gomode.sdk.v1.Input
 import com.fghbuild.gomode.voice.PNG_MIME_TYPE
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -131,7 +133,9 @@ internal sealed class EvenG2Glasses(
 
     override val closeCause: StateFlow<Exception?> = ended.asStateFlow()
     override val actions: Flow<GlassesAction> = glasses.gestures.mapNotNull { g2Action(it, firmware) }
-    override val scrolls: Flow<GlassesScroll> = glasses.gestures.mapNotNull(::g2Scroll)
+    override val swipes: Flow<WearerInput> = glasses.gestures.mapNotNull(::g2Swipe)
+    override val inputs: List<Input> =
+        listOfNotNull(Input.Down, Input.No.takeIf { firmware is G2Firmware.Faceclaw }, Input.Up, Input.Yes)
     override val events: Flow<GlassesEvent> = glasses.events.map(::glassesEvent)
     override val batteries: Flow<List<GlassesBattery>> = glasses.battery.map(::glassesBatteries)
     override val microphone: Flow<ShortArray> = whileConnected(glasses.microphone).buffer(Channel.RENDEZVOUS)

@@ -1,4 +1,4 @@
-// Voice over WebRTC with fake Halo and Even G2 glasses: transcripts drawn on them, and gestures that act on voice.
+// Voice over WebRTC with fake Halo and Even G2 glasses: transcripts and tool content on them, and their gestures.
 package com.fghbuild.gomode.voice
 
 import android.Manifest
@@ -45,6 +45,7 @@ import com.fghbuild.gomode.glasses.HALO_DISPLAY
 import com.fghbuild.gomode.glasses.HaloScreenFit
 import com.fghbuild.gomode.glasses.haloImageMessages
 import com.fghbuild.gomode.glasses.haloTextMessages
+import com.fghbuild.gomode.sdk.v1.Input
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.GoModeApp
 import com.fghbuild.gomode.ui.theme.GoModeTheme
@@ -115,7 +116,7 @@ class GlassesVoiceTranscriptTest {
                         VoiceIssues(),
                     )
                 val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
-                val shellOwner = ServiceShellOwner(context, repository, glasses::connectedDisplay)
+                val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
                 try {
                     composeRule.runOnUiThread { glasses.connect(GlassesDevice.Halo(HALO_ADDRESS)) }
                     withTimeout(TIMEOUT_MS) { glasses.state.first { it.link is GlassesLink.Connected } }
@@ -150,7 +151,10 @@ class GlassesVoiceTranscriptTest {
 
                     composeRule.onNodeWithContentDescription("End voice").performClick()
                     composeRule.waitUntil(TIMEOUT_MS) { halo.lastSent(haloTextMessages("")) }
-                    assertEquals(GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit), glasses.state.value.link)
+                    assertEquals(
+                        GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit, emptyList()),
+                        glasses.state.value.link,
+                    )
                 } finally {
                     composeRule.runOnUiThread {
                         glassesScope.cancel()
@@ -192,7 +196,7 @@ class GlassesVoiceTranscriptTest {
                         VoiceIssues(),
                     )
                 val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
-                val shellOwner = ServiceShellOwner(context, repository, glasses::connectedDisplay)
+                val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
                 try {
                     composeRule.runOnUiThread { glasses.connect(GlassesDevice.Halo(HALO_ADDRESS)) }
                     withTimeout(TIMEOUT_MS) { glasses.state.first { it.link is GlassesLink.Connected } }
@@ -301,12 +305,16 @@ class GlassesVoiceTranscriptTest {
                         VoiceIssues(),
                     )
                 val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
-                val shellOwner = ServiceShellOwner(context, repository, glasses::connectedDisplay)
+                val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
                 try {
                     composeRule.runOnUiThread { glasses.connect(GlassesDevice.EvenG2(G2_PAIR)) }
                     withTimeout(TIMEOUT_MS) { glasses.state.first { it.link is GlassesLink.Connected } }
                     assertEquals(
-                        GlassesLink.Connected(G2_FACECLAW_DISPLAY, G2PanelFit),
+                        GlassesLink.Connected(
+                            G2_FACECLAW_DISPLAY,
+                            G2PanelFit,
+                            listOf(Input.Down, Input.No, Input.Up, Input.Yes),
+                        ),
                         glasses.state.value.link,
                     )
                     composeRule.setContent { GoModeTheme { GoModeApp(shellOwner, models, glasses) } }
@@ -381,6 +389,42 @@ class GlassesVoiceTranscriptTest {
         {"kind":"tool.call","id":"$id","name":"dispatch_service_tool","args":{
         "kind":"mcp","tool":"echo","arguments":{"value":"test"}}}
         """.trimIndent()
+
+    // Held tool text whose target takes swipes sends a swipe to its server, which answers with the next
+    // card; every request declares the inputs that a stock Even G2 produces.
+    @Test
+    fun anEvenG2SwipeOnHeldToolTextReachesItsServerWhichShowsTheNextCard() =
+        withVoiceReady(GlassesDevice.EvenG2(G2_PAIR)) { ready ->
+            val firmware = ready.firmware
+            val fixture = ready.fixture
+            firmware.systemInput(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK, G2InputEvent.SOURCE_RIGHT_TEMPLE)
+            ready.awaitVoice(on = true)
+            val gateway = fixture.sessions.single()
+            gateway.send("""{"kind":"user.speech.started"}""")
+            fixture.toolContent = """[{"type":"text","text":"Card 1/2","annotations":{"audience":["user"]}}]"""
+            fixture.toolMeta = """{"com.fghbuild.gomode/input":{"handle":"card-1","inputs":["down"]}}"""
+            fixture.inputResult =
+                """{"resultType":"complete","content":[{"type":"text","text":"Card 2/2","annotations":{"audience":["user"]}}]}"""
+            gateway.send(serviceToolCall("card"))
+            composeRule.waitUntil(TIMEOUT_MS) { firmware.shownText() == "Card 1/2" }
+
+            firmware.systemInput(G2Side.RIGHT, G2InputEvent.SCROLL_DOWN, G2InputEvent.SOURCE_RING)
+            composeRule.waitUntil(TIMEOUT_MS) { firmware.shownText() == "Card 2/2" }
+            val input = fixture.inputs.single()
+            assertEquals(
+                listOf("card-1", "down", "ring"),
+                listOf("handle", "input", "source").map(input::getString),
+            )
+            val declared =
+                fixture.requestMetadata.map {
+                    it
+                        .optJSONObject("io.modelcontextprotocol/clientCapabilities")
+                        ?.optJSONObject("extensions")
+                        ?.optJSONObject("com.fghbuild.gomode/input")
+                        ?.toString()
+                }
+            assertTrue(declared.toString(), declared.all { it == """{"inputs":["down","up","yes"]}""" })
+        }
 
     @Test
     fun aHaloButtonPressStartsVoiceAndTheNextPressEndsIt() =
@@ -492,7 +536,7 @@ class GlassesVoiceTranscriptTest {
                     VoiceIssues(),
                 )
             val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
-            val shellOwner = ServiceShellOwner(context, repository, glasses::connectedDisplay)
+            val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
             try {
                 composeRule.runOnUiThread { glasses.connect(device) }
                 withTimeout(TIMEOUT_MS) { glasses.state.first { it.link is GlassesLink.Connected } }
@@ -552,7 +596,7 @@ class GlassesVoiceTranscriptTest {
             composeRule.runOnUiThread { call.carDial.cancel() }
             composeRule.waitUntil(TIMEOUT_MS) { call.firmware.shownText() == "" }
             assertEquals(
-                GlassesLink.Connected(G2_DISPLAY, G2ScreenFit(G2TextPage())),
+                GlassesLink.Connected(G2_DISPLAY, G2ScreenFit(G2TextPage()), listOf(Input.Down, Input.Up, Input.Yes)),
                 call.glasses.state.value.link,
             )
         }
@@ -638,7 +682,7 @@ class GlassesVoiceTranscriptTest {
                     VoiceIssues(),
                 )
             val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
-            val shellOwner = ServiceShellOwner(context, repository, glasses::connectedDisplay)
+            val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
             val carDial = CarDialVoiceOwner(context, repository, models, shellOwner, glasses, VoiceIssues())
             val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
             val role = RoleManager.ROLE_CALL_REDIRECTION

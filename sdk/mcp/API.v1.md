@@ -57,6 +57,7 @@ Method is an MCP JSON-RPC method name.
 | `skills/get` |  |
 | `skills/list` |  |
 | `subscriptions/listen` |  |
+| `com.fghbuild.gomode/input` | MethodInput is the Go Mode input request; see [gomode.InputExtension]. |
 
 ### NotificationMethod
 
@@ -449,6 +450,30 @@ notifications/subscriptions/initial_state notification.
 | `_meta` | `MetaObject` |  |  |
 | `uri` | `string` | URI is the subscribed target whose initial state was delivered. | yes |
 | `contents` | `ResourceContent[] \| null` | Contents is the resources/read result for the same target, so a client that applies the payload holds the post-subscription state without a second read. | yes |
+
+### InputParams
+
+InputParams is the request params payload for com.fghbuild.gomode/input;
+see [gomode.InputExtension].
+
+| Field | Type | Description | Required |
+|-------|------|-------------|----------|
+| `_meta` | `RequestMeta` |  | yes |
+| `handle` | `string` | Handle is the handle of the newest [gomode.InputTarget], verbatim. | yes |
+| `input` | `string` | Input is what the wearer did; the target lists it. | yes |
+| `source` | `string` | Source is what the wearer moved or touched, when the client knows it. |  |
+| `side` | `string` | Side is the wearer's side of Source, when the client knows it. |  |
+
+### InputResult
+
+InputResult is the response payload for com.fghbuild.gomode/input; see
+[gomode.InputExtension].
+
+| Field | Type | Description | Required |
+|-------|------|-------------|----------|
+| `_meta` | `MetaObject` | Meta holds the next [gomode.InputTarget] under [gomode.InputExtension] when Content takes input. |  |
+| `resultType` | `ResultType` |  | yes |
+| `content` | `ContentBlock[] \| null` | Content holds the glasses blocks to show in place of the held ones, such as [GlassesText] builds. Without one the display draws, the held content ends. | yes |
 
 ### SamplingCapability
 

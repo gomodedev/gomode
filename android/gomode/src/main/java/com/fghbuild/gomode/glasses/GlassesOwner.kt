@@ -22,7 +22,10 @@ import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.sdk.v1.Display
+import com.fghbuild.gomode.sdk.v1.Input
+import com.fghbuild.gomode.sdk.v1.InputDevice
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.ble.HaloConnection
 import com.fghbuild.halo.ble.HaloDeviceType
@@ -80,10 +83,14 @@ internal sealed interface GlassesLink {
 
     data object Connecting : GlassesLink
 
-    /** The glasses are up and show [display], one screen of which shows what [screenFit] fits. */
+    /**
+     * The glasses are up and show [display], one screen of which shows what [screenFit] fits, and
+     * produce [inputs], as [GlassesDisplay.inputs] lists them.
+     */
     data class Connected(
         val display: Display,
         val screenFit: ScreenFit,
+        val inputs: List<Input>,
     ) : GlassesLink
 
     /** The connection ended or failed with [problem]; the owner tries again on its own. */
@@ -129,12 +136,13 @@ internal data class GlassesState(
  * a permanent failure. This is the only reconnection policy for either model: each attempt is one
  * session of the model's SDK. Auto-connect starts that connection when [start] first sees the saved
  * settings, and when [updateAutoConnect] turns it on while no connection runs. Every connection
- * shows the latest [show] frame, or a [notify] notice over it, reports its [actions] and [scrolls], keeps its
+ * shows the latest [show] frame, or a [notify] notice over it, reports its [actions] and swipes, keeps its
  * battery readings in [state] for every screen that shows them, and offers its [microphone] and
- * [sensing], if it has them, and turns head movements into [headAnswers] while a voice owner asks for
- * them through [detectHeadGestures]. While that frame is blank, a connection first plays a short greeting
- * that confirms it on the glasses; content that is not blank, or a notice, ends it. Each problem that
- * the voiceIssues list gains becomes a notice (see showVoiceIssues). Callers hold
+ * [sensing], if it has them, and turns head movements into nods and shakes while a voice owner asks for
+ * them through [detectHeadGestures]; swipes, nods, and shakes are its [wearerInputs]. While that frame
+ * is blank, a connection first plays a short greeting that confirms it on the glasses; content that is
+ * not blank, or a notice, ends it. Each problem that the voiceIssues list gains becomes a notice (see
+ * showVoiceIssues). Callers hold
  * BLUETOOTH_SCAN before [startScan] and BLUETOOTH_CONNECT before [connect]; the owner checks
  * BLUETOOTH_CONNECT again before connecting on its own.
  *
@@ -187,8 +195,7 @@ internal class GlassesOwner(
     private val logoRequests =
         MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val mutableActions = MutableSharedFlow<GlassesAction>(extraBufferCapacity = ACTION_BUFFER)
-    private val mutableScrolls = MutableSharedFlow<GlassesScroll>(extraBufferCapacity = ACTION_BUFFER)
-    private val mutableHeadAnswers = MutableSharedFlow<HeadAnswer>(extraBufferCapacity = ACTION_BUFFER)
+    private val mutableWearerInputs = MutableSharedFlow<WearerInput>(extraBufferCapacity = ACTION_BUFFER)
     private var scanJob: Job? = null
     private var linkJob: Job? = null
     private var started = false
@@ -240,9 +247,15 @@ internal class GlassesOwner(
     /** The connected glasses' sensors, or null while no connected glasses report any. */
     val sensing: StateFlow<GlassesSensing?> = mutableSensing.asStateFlow()
 
-    /** The connected glasses' display, or null without a connection; any thread may read it. */
-    val connectedDisplay: Display?
-        get() = (state.value.link as? GlassesLink.Connected)?.display
+    /**
+     * The client capability extensions that MCP requests declare for the connected glasses: their
+     * display, and their inputs when they produce any. Null without a connection; any thread may read it.
+     */
+    val connectedExtensions: ClientExtensions?
+        get() =
+            (state.value.link as? GlassesLink.Connected)?.let { link ->
+                ClientExtensions(display = link.display, input = link.inputs.ifEmpty { null }?.let(::InputDevice))
+            }
 
     /** The connected glasses' display and [GlassesDisplay.screenFit], or null without a connection. */
     val screen: Flow<GlassesLink.Connected?> =
@@ -271,20 +284,15 @@ internal class GlassesOwner(
     val actions: SharedFlow<GlassesAction> = mutableActions.asSharedFlow()
 
     /**
-     * Each scroll of the connected glasses, see [GlassesDisplay.scrolls], while nobody [inspectInputs].
-     * A scroll that nothing collects, as when no held text shows, is lost.
+     * The wearer's inputs on the connected glasses while nobody [inspectInputs]: each swipe, see
+     * [GlassesDisplay.swipes], and each nod (yes) and shake (no) while [detectHeadGestures] runs, which
+     * [inputs] also lists. An input that nothing collects, as when no held content shows, is lost.
      */
-    val scrolls: SharedFlow<GlassesScroll> = mutableScrolls.asSharedFlow()
-
-    /**
-     * Each nod (yes) and shake (no) of the connected glasses while [detectHeadGestures] runs, which [inputs] also lists.
-     * No action is bound to one yet. An answer that nothing collects is lost.
-     */
-    val headAnswers: SharedFlow<HeadAnswer> = mutableHeadAnswers.asSharedFlow()
+    val wearerInputs: SharedFlow<WearerInput> = mutableWearerInputs.asSharedFlow()
 
     /**
      * Until cancelled, runs the motion sensors of the connected glasses while [active] holds, a voice
-     * session's, and reports each nod and shake that [HeadGestureDetector] finds in [headAnswers] and [inputs].
+     * session's, and reports each nod and shake that [HeadGestureDetector] finds in [wearerInputs] and [inputs].
      * [GlassesSensing.motion] leaves the light sensor off, so the glasses keep their auto-brightness; the
      * sensors stop when [active] turns false or the glasses disconnect. Readings while the glasses are
      * off the head reset the detector. Main thread only.
@@ -309,7 +317,7 @@ internal class GlassesOwner(
                 // thresholds; delete with that TODO.
                 Log.d(TAG, "Head reading pitch ${pitch?.roundToInt()}° heading ${sensors.heading}°")
                 val answer = detector.accept(SystemClock.elapsedRealtime(), pitch, sensors.heading) ?: return@collect
-                mutableHeadAnswers.tryEmit(answer)
+                if (inspections.value == 0) mutableWearerInputs.tryEmit(headInput(answer))
                 record(
                     GlassesEvent(
                         if (answer ==
@@ -577,7 +585,7 @@ internal class GlassesOwner(
                     val glasses = if (background) connectInBackground(connect) else connect(false)
                     retryDelayMs = RECONNECT_INITIAL_DELAY_MS
                     mutableState.update {
-                        it.copy(link = GlassesLink.Connected(glasses.description, glasses.screenFit))
+                        it.copy(link = GlassesLink.Connected(glasses.description, glasses.screenFit, glasses.inputs))
                     }
                     showUntilClosed(glasses)
                 } catch (e: GlassesException) {
@@ -673,7 +681,7 @@ internal class GlassesOwner(
                 val acting =
                     launch {
                         launch { glasses.actions.collect(::act) }
-                        glasses.scrolls.collect { if (inspections.value == 0) mutableScrolls.tryEmit(it) }
+                        glasses.swipes.collect { if (inspections.value == 0) mutableWearerInputs.tryEmit(it) }
                     }
                 val listening = launch { glasses.events.collect(::record) }
                 val metering =

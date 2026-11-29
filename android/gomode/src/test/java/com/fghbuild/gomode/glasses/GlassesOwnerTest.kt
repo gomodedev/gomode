@@ -27,6 +27,11 @@ import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.sdk.v1.ClientExtensions
+import com.fghbuild.gomode.sdk.v1.Input
+import com.fghbuild.gomode.sdk.v1.InputDevice
+import com.fghbuild.gomode.sdk.v1.InputSide
+import com.fghbuild.gomode.sdk.v1.InputSource
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.glasses.GlassesInputsScreen
 import com.fghbuild.gomode.ui.glasses.GlassesScreen
@@ -154,7 +159,7 @@ class GlassesOwnerTest {
             owner.show(GlassesFrame.Text("after\nreplacement"))
             runCurrent()
 
-            assertEquals(GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit), owner.state.value.link)
+            assertEquals(GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit, emptyList()), owner.state.value.link)
             assertEquals(0, transport.disconnects)
             assertEquals(
                 listOf(Shown.Clear, Shown.Page(lines = 1), Shown.Page(lines = 2)),
@@ -170,7 +175,7 @@ class GlassesOwnerTest {
     fun aDroppedHaloWaitsInOneBackgroundConnectionUntilItReturnsAndShowsTheTextAgain() =
         runOwnerTest {
             connectSavedGlasses()
-            assertEquals(HALO_DISPLAY, owner.connectedDisplay)
+            assertEquals(ClientExtensions(display = HALO_DISPLAY), owner.connectedExtensions)
             owner.show(GlassesFrame.Text("hello"))
             runCurrent()
             // Connecting to saved glasses is direct.
@@ -180,7 +185,7 @@ class GlassesOwnerTest {
             transport.halos.single().drop()
             runCurrent()
             assertEquals(GlassesLink.Reconnecting(GlassesProblem.UNREACHABLE), owner.state.value.link)
-            assertEquals(null, owner.connectedDisplay)
+            assertEquals(null, owner.connectedExtensions?.display)
             assertEquals(1, transport.connects)
 
             advanceTimeBy(RECONNECT_INITIAL_DELAY_MS)
@@ -200,7 +205,7 @@ class GlassesOwnerTest {
             runCurrent()
             assertEquals(0, transport.waiting.value)
             assertEquals(listOf(Shown.Page(lines = 1)), transport.halos.last().shown())
-            assertEquals(HALO_DISPLAY, owner.connectedDisplay)
+            assertEquals(HALO_DISPLAY, owner.connectedExtensions?.display)
         }
 
     @Test
@@ -297,7 +302,7 @@ class GlassesOwnerTest {
             owner.forget()
             runCurrent()
             assertEquals(GlassesLink.Disconnected, owner.state.value.link)
-            assertEquals(null, owner.connectedDisplay)
+            assertEquals(null, owner.connectedExtensions?.display)
             assertEquals(
                 listOf(Shown.Clear, Shown.Page(lines = 1), Shown.Clear),
                 transport.halos
@@ -386,9 +391,15 @@ class GlassesOwnerTest {
             owner.start()
             owner.connect(G2)
             owner.state.first { it.link is GlassesLink.Connected }
-            assertEquals(GlassesLink.Connected(G2_DISPLAY, G2ScreenFit(G2TextPage())), owner.state.value.link)
+            assertEquals(
+                GlassesLink.Connected(G2_DISPLAY, G2ScreenFit(G2TextPage()), listOf(Input.Down, Input.Up, Input.Yes)),
+                owner.state.value.link,
+            )
             // MCP requests declare a 576×288 rectangle of 16 grey levels.
-            assertEquals(G2_DISPLAY, owner.connectedDisplay)
+            assertEquals(
+                ClientExtensions(G2_DISPLAY, InputDevice(listOf(Input.Down, Input.Up, Input.Yes))),
+                owner.connectedExtensions,
+            )
             assertEquals(G2, repository.settings.first { it.glasses != null }.glasses)
 
             owner.show(GlassesFrame.Text("one\ntwo"))
@@ -502,9 +513,19 @@ class GlassesOwnerTest {
             owner.start()
             owner.connect(G2)
             owner.state.first { it.link is GlassesLink.Connected }
-            assertEquals(GlassesLink.Connected(G2_FACECLAW_DISPLAY, G2PanelFit), owner.state.value.link)
+            assertEquals(
+                GlassesLink.Connected(
+                    G2_FACECLAW_DISPLAY,
+                    G2PanelFit,
+                    listOf(Input.Down, Input.No, Input.Up, Input.Yes),
+                ),
+                owner.state.value.link,
+            )
             // MCP requests declare a 640×480 rectangle of 16 grey levels that takes PNG images.
-            assertEquals(G2_FACECLAW_DISPLAY, owner.connectedDisplay)
+            assertEquals(
+                ClientExtensions(G2_FACECLAW_DISPLAY, InputDevice(listOf(Input.Down, Input.No, Input.Up, Input.Yes))),
+                owner.connectedExtensions,
+            )
 
             owner.show(GlassesFrame.Text("one\ntwo"))
             runCurrent()
@@ -538,7 +559,7 @@ class GlassesOwnerTest {
             firmware.link(G2Side.RIGHT).drop(status = 8)
             runCurrent()
             assertEquals(GlassesLink.Reconnecting(GlassesProblem.UNREACHABLE), owner.state.value.link)
-            assertEquals(null, owner.connectedDisplay)
+            assertEquals(null, owner.connectedExtensions?.display)
 
             advanceTimeBy(RECONNECT_INITIAL_DELAY_MS)
             runCurrent()
@@ -554,7 +575,7 @@ class GlassesOwnerTest {
             runCurrent()
             assertEquals(0, firmware.waiting.value)
             assertEquals("RIGHT create hello", firmware.requests.last { it.kind == "create" }.toString())
-            assertEquals(G2_DISPLAY, owner.connectedDisplay)
+            assertEquals(G2_DISPLAY, owner.connectedExtensions?.display)
         }
 
     @Test
@@ -693,7 +714,7 @@ class GlassesOwnerTest {
                     .last(),
             )
             assertEquals("hello", firmware.shownText())
-            assertEquals(G2_DISPLAY, owner.connectedDisplay)
+            assertEquals(G2_DISPLAY, owner.connectedExtensions?.display)
             assertEquals(G2, repository.settings.first { it.glasses == G2 }.glasses)
 
             owner.connect(HALO)
@@ -704,7 +725,7 @@ class GlassesOwnerTest {
             assertEquals(listOf(true, true), g2ClosedAtHaloAttempts)
             assertEquals(2, transport.halos.size)
             assertTrue(transport.halos.last().lastSent(haloTextMessages("hello")))
-            assertEquals(HALO_DISPLAY, owner.connectedDisplay)
+            assertEquals(HALO_DISPLAY, owner.connectedExtensions?.display)
             assertEquals(HALO, repository.settings.first { it.glasses == HALO }.glasses)
             assertTrue("$links", links.none { it is GlassesLink.Reconnecting })
         }
@@ -780,7 +801,10 @@ class GlassesOwnerTest {
             runCurrent()
             assertEquals(List(5) { GlassesAction.TOGGLE_VOICE }, actions)
             // Nothing an action does reaches the glasses on its own.
-            assertEquals(GlassesLink.Connected(G2_DISPLAY, G2ScreenFit(G2TextPage())), owner.state.value.link)
+            assertEquals(
+                GlassesLink.Connected(G2_DISPLAY, G2ScreenFit(G2TextPage()), listOf(Input.Down, Input.Up, Input.Yes)),
+                owner.state.value.link,
+            )
             assertEquals("", firmware.shownText())
         }
 
@@ -806,19 +830,34 @@ class GlassesOwnerTest {
         }
 
     @Test
-    fun evenG2SwipesScrollAndActOnNothing() =
+    fun evenG2SwipesAreInputsAndActOnNothing() =
         runOwnerTest {
             val actions = mutableListOf<GlassesAction>()
-            val scrolls = mutableListOf<GlassesScroll>()
-            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { owner.actions.collect { actions += it } }
-            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { owner.scrolls.collect { scrolls += it } }
+            val inputs = mutableListOf<WearerInput>()
+            val unconfined = UnconfinedTestDispatcher(testScheduler)
+            backgroundScope.launch(unconfined) { owner.actions.collect { actions += it } }
+            backgroundScope.launch(unconfined) { owner.wearerInputs.collect { inputs += it } }
             owner.connect(G2)
             owner.state.first { it.link is GlassesLink.Connected }
             finishGreeting()
+            // Each arm has its own link, so each input arrives before the next goes out.
             firmware.touch(G2Side.RIGHT, type = G2InputEvent.SCROLL_DOWN)
+            runCurrent()
             firmware.systemInput(G2Side.LEFT, G2InputEvent.SCROLL_UP, G2InputEvent.SOURCE_RING)
             runCurrent()
-            assertEquals(listOf(GlassesScroll.FORWARD, GlassesScroll.BACK), scrolls)
+            firmware.systemInput(G2Side.LEFT, G2InputEvent.SCROLL_DOWN, G2InputEvent.SOURCE_LEFT_TEMPLE)
+            runCurrent()
+            firmware.systemInput(G2Side.RIGHT, G2InputEvent.SCROLL_UP, G2InputEvent.SOURCE_RIGHT_TEMPLE)
+            runCurrent()
+            assertEquals(
+                listOf(
+                    WearerInput(Input.Down, null, null),
+                    WearerInput(Input.Up, InputSource.Ring, null),
+                    WearerInput(Input.Down, InputSource.Temple, InputSide.Left),
+                    WearerInput(Input.Up, InputSource.Temple, InputSide.Right),
+                ),
+                inputs,
+            )
             assertEquals(emptyList<GlassesAction>(), actions)
         }
 

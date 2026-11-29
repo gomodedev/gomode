@@ -13,7 +13,7 @@
 // monitoring, so a switch has current context and their alerts still reach shared voice.
 package com.fghbuild.gomode.service
 
-import com.fghbuild.gomode.sdk.v1.Display
+import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import com.fghbuild.gomode.ui.web.FrontendVoiceTools
 import com.fghbuild.gomode.ui.web.ServiceShellKey
@@ -83,10 +83,10 @@ internal data class CatalogNotification(
 
 // Activity/Main-thread owner. Each participant has a cancellable discovery worker and resource monitor.
 // Selection is absent: shared gateway conversations use this catalog independently of visible-page focus.
-// glassesDisplay supplies the display that each participant's MCP requests declare.
+// glassesExtensions supplies the glasses extensions, display and input, that each participant's MCP requests declare.
 internal class ServiceCatalog(
     parentScope: CoroutineScope,
-    val glassesDisplay: () -> Display?,
+    val glassesExtensions: () -> ClientExtensions?,
 ) {
     private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
     private val members = linkedMapOf<ServiceShellKey, Participant>()
@@ -344,6 +344,7 @@ internal class ServiceCatalog(
             },
             result.isError,
             result.userContent,
+            result.input,
         )
     }
 
@@ -499,7 +500,7 @@ internal class ServiceCatalog(
                                 entry.key.url,
                                 ready.settings,
                                 entry.bearerStore::tokenFor,
-                                glassesDisplay,
+                                glassesExtensions,
                             )
                         }
                     prepared = PreparedService(identity, mcp, ToolCallValidator(mcp?.tools.orEmpty()))

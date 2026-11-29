@@ -54,6 +54,8 @@ var SDKAPI = apispec.Config[string]{
 		reflect.TypeFor[JSONRPCNotification](),
 		reflect.TypeFor[SubscriptionNotificationParams](),
 		reflect.TypeFor[SubscriptionsInitialStateParams](),
+		reflect.TypeFor[InputParams](),
+		reflect.TypeFor[InputResult](),
 	},
 	DocumentExtraSeeds: true,
 	KotlinPackage:      "com.fghbuild.mcp.sdk.v1",

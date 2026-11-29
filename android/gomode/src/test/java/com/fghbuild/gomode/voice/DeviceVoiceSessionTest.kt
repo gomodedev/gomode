@@ -1005,7 +1005,7 @@ class DeviceVoiceSessionTest {
                                 completeFrontendPreparation(entry)
                             }
                     }
-                val catalog = ServiceCatalog(backgroundScope, glassesDisplay = { null })
+                val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
                 val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { entries }
                 val speech = FakeSpeech(completeSpeechImmediately = false)
                 val call = FakeVoiceCallController()
@@ -1548,7 +1548,7 @@ class DeviceVoiceSessionTest {
 
     private fun toolSetup(server: MockWebServer): VoiceSetup =
         testSetup().copy(
-            mcpClient = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, display = { null }),
+            mcpClient = McpClient(server.url("/mcp").toString(), "2026-07-28", { null }, glasses = { null }),
         )
 
     private fun toolFailureResponse(): MockResponse =
@@ -3164,7 +3164,7 @@ class DeviceVoiceSessionTest {
             com.fghbuild.gomode.service
                 .ServiceSettingsClient(),
             com.fghbuild.gomode.service
-                .ServiceCatalog(kotlinx.coroutines.CoroutineScope(Dispatchers.Main), glassesDisplay = { null }),
+                .ServiceCatalog(kotlinx.coroutines.CoroutineScope(Dispatchers.Main), glassesExtensions = { null }),
         ) { emptyMap() }
 
     private fun createSession(
@@ -3427,7 +3427,7 @@ class DeviceVoiceSessionTest {
             service = null,
             tokenEndpointURL = null,
             gatewayHeaders = emptyMap(),
-            mcpClient = McpClient("https://gateway.example.com/mcp", "2024-11-05", { null }, display = { null }),
+            mcpClient = McpClient("https://gateway.example.com/mcp", "2024-11-05", { null }, glasses = { null }),
             tools = emptyList(),
             systemInstruction = "be terse",
             serviceContextText = "",
