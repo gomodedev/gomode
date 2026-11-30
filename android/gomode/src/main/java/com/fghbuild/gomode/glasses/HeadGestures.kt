@@ -17,15 +17,10 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
-// TODO(hardware): On 2.3.0.24 with Faceclaw/45, at about 10 accelerometer samples and 10 headings per
-// second, nods dipped 10° to 20° and came back within 0.2 s, and shakes turned 20° to 45° at about
-// 2.5 times a second. Keep the thresholds below deliberate swings and above still-head jitter (about
-// 5°). The current yaw timing limits and heading-range check need a physical retest after trace replay.
-// Capture labeled motions one at a time in Input Events with `adb logcat -s GoModeGlasses`. Deliberate
-// motions must appear once and ordinary head motion must have no event. Then delete the per-reading
-// log in GlassesOwner and this TODO.
-
-/** How far the pitch comes back from its latest extreme to end a leg, in degrees. */
+/**
+ * How far pitch comes back from its latest extreme to end a leg. At about 10 samples a second,
+ * deliberate nods dipped 10° to 20° in roughly 0.2 s and still-head jitter was about 5°.
+ */
 private const val PITCH_LEG_DEGREES = 12f
 
 /** How far the heading comes back from its latest extreme to end a leg, in degrees. */
@@ -34,8 +29,11 @@ private const val YAW_LEG_DEGREES = 15f
 /** The longest pitch leg between two consecutive extremes. */
 private const val PITCH_LEG_MAX_MS = 600L
 
-/** The longest time from the first pitch extreme to the end of the second reversal. */
-private const val PITCH_GESTURE_MAX_MS = 1_000L
+/** The longest pitch oscillation. Ordinary movement produced a false nod after 897 ms. */
+private const val PITCH_GESTURE_MAX_MS = 850L
+
+/** How far back a yaw reversal can suppress a pitch oscillation. */
+private const val NOD_YAW_REVERSAL_LOOKBACK_MS = 1_000L
 
 /** The longest yaw leg between two consecutive extremes. A comfortable Faceclaw/45 shake took 690 ms. */
 private const val YAW_LEG_MAX_MS = 1_000L
@@ -72,7 +70,7 @@ internal fun pitchDegrees(acceleration: GlassesAcceleration): Float =
  * feeds it. [log] receives each gesture with its swings and duration.
  */
 internal class HeadGestureDetector(
-    private val log: (String) -> Unit = {},
+    private val log: (String) -> Unit,
 ) {
     private val pitch = LegAxis(PITCH_LEG_DEGREES, PITCH_LEG_MAX_MS, PITCH_GESTURE_MAX_MS, wraps = false)
     private val yaw = LegAxis(YAW_LEG_DEGREES, YAW_LEG_MAX_MS, YAW_GESTURE_MAX_MS, wraps = true)
@@ -122,7 +120,7 @@ internal class HeadGestureDetector(
 
     private fun isNod(atMs: Long): Boolean =
         pitch.oscillates(atMs) &&
-            !yaw.reversedSince(atMs - PITCH_GESTURE_MAX_MS) &&
+            !yaw.reversedSince(atMs - NOD_YAW_REVERSAL_LOOKBACK_MS) &&
             !headingMovedSince(atMs - pitch.since(atMs))
 
     private fun rememberHeading(

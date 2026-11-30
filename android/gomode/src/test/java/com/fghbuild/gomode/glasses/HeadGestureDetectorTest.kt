@@ -7,7 +7,7 @@ import org.junit.Test
 class HeadGestureDetectorTest {
     // Feeds [readings] of (ms, pitch, heading) and returns the answers.
     private fun answers(readings: List<Triple<Long, Float?, Int?>>): List<HeadAnswer> {
-        val detector = HeadGestureDetector()
+        val detector = HeadGestureDetector {}
         return readings.mapNotNull { (ms, pitch, heading) -> detector.accept(ms, pitch, heading) }
     }
 
@@ -247,6 +247,60 @@ class HeadGestureDetectorTest {
                 Triple(1904L, -10f, 127),
             )
         assertEquals(listOf(HeadAnswer.NO), answers(readings))
+    }
+
+    @Test
+    fun recordedOrdinaryMotionWithASlowPitchOscillationIsNoAnswer() {
+        // The wearer confirmed this was ordinary movement on 2.3.0.24 with Faceclaw/45.
+        // The two pitch reversals took 897 ms from the first extreme to the second threshold crossing.
+        val readings =
+            listOf(
+                Triple(0L, -11f, 130),
+                Triple(106L, -13f, 130),
+                Triple(300L, -13f, 129),
+                Triple(300L, -15f, 129),
+                Triple(397L, -15f, 128),
+                Triple(409L, -29f, 128),
+                Triple(503L, -29f, 127),
+                Triple(503L, -16f, 127),
+                Triple(601L, -15f, 127),
+                Triple(703L, -16f, 127),
+                Triple(803L, -16f, 128),
+                Triple(804L, -18f, 128),
+                Triple(904L, -18f, 127),
+                Triple(904L, -8f, 127),
+                Triple(1003L, -15f, 127),
+                Triple(1112L, 6f, 127),
+                Triple(1200L, -14f, 127),
+                Triple(1304L, -16f, 127),
+                Triple(1402L, -16f, 128),
+                Triple(1404L, -19f, 128),
+                Triple(1500L, -19f, 127),
+                Triple(1500L, -11f, 127),
+                Triple(1604L, -10f, 127),
+                Triple(1703L, -10f, 128),
+                Triple(1703L, -16f, 128),
+                Triple(1814L, -12f, 128),
+                Triple(2009L, -5f, 128),
+                Triple(2099L, -5f, 129),
+                Triple(2109L, -14f, 129),
+                Triple(2214L, -11f, 129),
+                Triple(2414L, -8f, 129),
+                Triple(2506L, -11f, 129),
+                Triple(2609L, -12f, 129),
+                Triple(2711L, -14f, 129),
+                Triple(2806L, -12f, 129),
+                Triple(2903L, -13f, 129),
+                Triple(3008L, -16f, 129),
+                Triple(3106L, -14f, 129),
+                Triple(3209L, -14f, 130),
+                Triple(3209L, -9f, 130),
+                Triple(3301L, -9f, 129),
+                Triple(3309L, -13f, 129),
+                Triple(3409L, -9f, 129),
+                Triple(3510L, -14f, 129),
+            )
+        assertEquals(emptyList<HeadAnswer>(), answers(readings))
     }
 
     @Test

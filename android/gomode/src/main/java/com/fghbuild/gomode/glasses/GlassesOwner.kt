@@ -63,7 +63,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.roundToInt
 
 internal const val RECONNECT_INITIAL_DELAY_MS = 2_000L
 internal const val RECONNECT_MAX_DELAY_MS = 60_000L
@@ -324,14 +323,15 @@ internal class GlassesOwner(
                 val voiceActive = activeVoiceObservers.value.isNotEmpty()
                 val inspecting = inspections.value > 0
                 if (!voiceActive && !inspecting) return@collect
+                // TODO(hardware): Adjusting the frames and taking them off can both produce false nods.
+                // On Faceclaw/45, the wearer observed about four seconds before removal reports not worn.
+                // Temporarily log each pitch and heading reading alongside gesture and wear events to
+                // find a way to reject handling while keeping deliberate nods responsive.
                 if (sensors.worn == false) {
                     detector.reset()
                     return@collect
                 }
                 val pitch = sensors.acceleration?.let(::pitchDegrees)
-                // TODO(hardware): Logs every reading so that a recorded session can tune HeadGestures.kt's
-                // thresholds; delete with that TODO.
-                Log.d(TAG, "Head reading pitch ${pitch?.roundToInt()}° heading ${sensors.heading}°")
                 val answer = detector.accept(SystemClock.elapsedRealtime(), pitch, sensors.heading) ?: return@collect
                 if (voiceActive && !inspecting) {
                     mutableWearerInputs.tryEmit(headInput(answer))
