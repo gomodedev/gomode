@@ -58,6 +58,7 @@ jobs:
         run: uv run --locked python scripts/package_release.py "$VERSION" "$RELEASE_SHA" "$RUNNER_TEMP/archives"
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 1
           name: archives
           path: ${{ runner.temp }}/archives
           if-no-files-found: error
