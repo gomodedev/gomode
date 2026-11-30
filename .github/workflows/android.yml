@@ -2,7 +2,7 @@
 name: Android
 on:
   push:
-    branches: [main]
+    branches: ["**"]
     paths: &android_paths
       - .editorconfig
       - .github/workflows/android.yml

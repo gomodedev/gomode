@@ -12,6 +12,9 @@ on:
         description: Full reviewed commit SHA selected by release preview
         required: true
         type: string
+      branch:
+        description: Published branch containing the reviewed commit (defaults to the default branch)
+        type: string
 
 concurrency:
   group: release-start-${{ inputs.version }}
@@ -23,9 +26,11 @@ permissions:
 env:
   VERSION: ${{ inputs.version }}
   COMMIT: ${{ inputs.commit }}
+  RELEASE_BRANCH: ${{ inputs.branch || github.event.repository.default_branch }}
 
 jobs:
   build:
+    # Both jobs use the default-branch dispatch SHA to run the release tool.
     if: github.repository == 'gomodedev/gomode' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     permissions:
@@ -47,7 +52,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          release_sha=$(go tool release prepare "$VERSION" --commit "$COMMIT" --require-ci ci.yml)
+          release_sha=$(go tool release prepare "$VERSION" --branch "$RELEASE_BRANCH" --commit "$COMMIT" --require-ci ci.yml)
           echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
@@ -86,4 +91,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ needs.build.outputs.release_sha }}
-        run: go tool release publish-assets "$VERSION" --commit "$COMMIT" --release-commit "$RELEASE_SHA" --require-ci ci.yml --assets "$RUNNER_TEMP/archives"
+        run: go tool release publish-assets "$VERSION" --branch "$RELEASE_BRANCH" --commit "$COMMIT" --release-commit "$RELEASE_SHA" --require-ci ci.yml --assets "$RUNNER_TEMP/archives"

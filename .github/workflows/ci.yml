@@ -2,7 +2,8 @@
 name: CI
 on:
   push:
-    branches: [main]
+    # The publisher checks push CI on the selected release branch.
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
 permissions:
