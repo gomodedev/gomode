@@ -391,7 +391,7 @@ class GlassesVoiceTranscriptTest {
         """.trimIndent()
 
     // Held tool text whose target takes swipes sends a swipe to its server, which answers with the next
-    // card; every request declares the inputs that a stock Even G2 produces.
+    // card in the same conversation. Every request declares the inputs that a stock Even G2 produces.
     @Test
     fun anEvenG2SwipeOnHeldToolTextReachesItsServerWhichShowsTheNextCard() =
         withVoiceReady(GlassesDevice.EvenG2(G2_PAIR)) { ready ->
@@ -415,6 +415,9 @@ class GlassesVoiceTranscriptTest {
                 listOf("card-1", "down", "ring"),
                 listOf("handle", "input", "source").map(input::getString),
             )
+            val session = fixture.callMetadata.single().getString("openai/session")
+            assertTrue(session.isNotBlank())
+            assertEquals(session, input.getJSONObject("_meta").getString("openai/session"))
             val declared =
                 fixture.requestMetadata.map {
                     it

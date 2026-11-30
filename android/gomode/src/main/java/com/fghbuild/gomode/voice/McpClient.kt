@@ -105,7 +105,7 @@ data class McpToolResult(
 
 /**
  * Where the wearer's inputs on held user content go: the [target] that a server sent with it, which
- * [sendInput] sends inputs to, as [McpClient.sendInput] does. Equal only to itself, as each result's
+ * [sendInput] sends inputs to, as [McpClient] does. Equal only to itself, as each result's
  * target is its own.
  */
 class ServerInput(
@@ -309,20 +309,20 @@ class McpClient(
             structuredContent = structuredContent,
             isError = result.isError ?: false,
             userContent = userOnlyContent(content),
-            input = serverInput(result._meta).takeIf { extensions?.input != null },
+            input = serverInput(result._meta, sessionID).takeIf { extensions?.input != null },
         )
     }
 
     /**
      * Sends the wearer's [input] from their [side] of [source] to the content that [handle] names and
-     * returns what the glasses show next. Its target, like a tool result's, counts only while the server
-     * takes input.
+     * returns what the glasses show next. Successive targets use the originating tool's [sessionID].
      */
-    suspend fun sendInput(
+    private suspend fun sendInput(
         handle: String,
         input: Input,
         source: InputSource?,
         side: InputSide?,
+        sessionID: String?,
     ): InputReply {
         val result =
             request<InputResult>(
@@ -330,7 +330,7 @@ class McpClient(
                 params =
                     json.encodeToJsonElement(
                         InputParams(
-                            _meta = requestMeta(),
+                            _meta = requestMeta(sessionID = sessionID),
                             handle = handle,
                             input = input.value,
                             source = source?.value,
@@ -338,11 +338,14 @@ class McpClient(
                         ),
                     ),
             )
-        return InputReply(userOnlyContent(result.content.orEmpty()), serverInput(result._meta))
+        return InputReply(userOnlyContent(result.content.orEmpty()), serverInput(result._meta, sessionID))
     }
 
     // The well-formed input target in [meta], when the server takes input.
-    private fun serverInput(meta: MetaObject?): ServerInput? {
+    private fun serverInput(
+        meta: MetaObject?,
+        sessionID: String?,
+    ): ServerInput? {
         if (!serverTakesInput) return null
         val value = meta?.get(INPUT_EXTENSION) ?: return null
         val target =
@@ -357,7 +360,9 @@ class McpClient(
             Log.w("GoModeMcp", "Input target out of bounds")
             return null
         }
-        return ServerInput(target, ::sendInput)
+        return ServerInput(target) { handle, input, source, side ->
+            sendInput(handle, input, source, side, sessionID)
+        }
     }
 
     override suspend fun listResources(sessionID: String?): List<ResourceDescriptor> {

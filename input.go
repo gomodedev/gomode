@@ -51,8 +51,11 @@ import (
 // The request is a JSON-RPC request, not a notification, so its result can
 // update the glasses. Its params carry the required MCP request _meta, the
 // Handle of the newest target verbatim, the [Input], an optional
-// [InputSource], and an optional [InputSide]. Over Streamable HTTP, the
-// Mcp-Method header is the method; there is no Mcp-Name header.
+// [InputSource], and an optional [InputSide]. When the original tools/call
+// request carried a conversation ID in _meta["openai/session"], the client
+// sends the same ID with every input for that result and its follow-up targets.
+// Over Streamable HTTP, the Mcp-Method header is the method; there is no
+// Mcp-Name header.
 //
 //	{"jsonrpc": "2.0", "id": 7, "method": "com.fghbuild.gomode/input",
 //	 "params": {"_meta": {...}, "handle": "c1.Zm9v", "input": "down", "source": "temple", "side": "left"}}

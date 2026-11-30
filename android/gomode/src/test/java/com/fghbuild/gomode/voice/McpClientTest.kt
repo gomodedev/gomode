@@ -389,16 +389,19 @@ class McpClientTest {
                     server.takeRequest()
                 }
 
-                suspend fun callTool(meta: String): McpToolResult {
+                suspend fun callTool(
+                    meta: String,
+                    sessionID: String? = "conversation-one",
+                ): McpToolResult {
                     server.enqueue(
                         MockResponse().setBody(
                             """{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","_meta":$meta,
                             "content":[{"type":"text","text":"shown"},$card1]}}""",
                         ),
                     )
-                    return client.callTool("show_cards", JsonObject(emptyMap()), sessionID = null, locale = null).also {
-                        server.takeRequest()
-                    }
+                    val result = client.callTool("show_cards", JsonObject(emptyMap()), sessionID, locale = null)
+                    server.takeRequest()
+                    return result
                 }
 
                 // A server that does not advertise input sends no target that counts.
@@ -408,7 +411,6 @@ class McpClientTest {
                 val held = requireNotNull(callTool(target1).input)
                 assertEquals("c1", held.target.handle)
                 assertTrue(held.takes(Input.Yes) && !held.takes(Input.No))
-                assertEquals(listOf(UserContent.Text("Card 1/2")), callTool(target1).userContent)
                 // Malformed or oversized targets do not count.
                 assertEquals(null, callTool("""{"com.fghbuild.gomode/input":{"handle":"c1"}}""").input)
                 assertEquals(null, callTool("""{"com.fghbuild.gomode/input":{"handle":"","inputs":["yes"]}}""").input)
@@ -421,6 +423,7 @@ class McpClientTest {
                 glasses = ClientExtensions(display = G2_DISPLAY)
                 assertEquals(null, callTool(target1).input)
                 glasses = g2
+                assertEquals(listOf(UserContent.Text("Card 1/2")), callTool(target1, "conversation-two").userContent)
 
                 server.enqueue(
                     MockResponse().setBody(
@@ -442,10 +445,11 @@ class McpClientTest {
                     params.filterKeys { it != "_meta" }.mapValues { it.value.jsonPrimitive.content },
                 )
                 val meta = requireNotNull(params["_meta"]).jsonObject
+                assertEquals("conversation-one", meta["openai/session"]?.jsonPrimitive?.content)
                 val extensions = meta.getValue("io.modelcontextprotocol/clientCapabilities").jsonObject["extensions"]
                 assertNotNull(extensions?.jsonObject?.get("com.fghbuild.gomode/input"))
                 assertEquals(listOf(UserContent.Text("Card 2/2")), reply.content)
-                assertEquals("c2", reply.input?.target?.handle)
+                val next = requireNotNull(reply.input)
 
                 // A reply without a target ends input; an error reaches the caller.
                 server.enqueue(
@@ -453,18 +457,25 @@ class McpClientTest {
                         """{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","content":[]}}""",
                     ),
                 )
-                assertEquals(InputReply(emptyList(), null), held.send(Input.Down, null, null))
-                val sourceless = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
-                val sourcelessParams = sourceless["params"]?.jsonObject
-                assertEquals(null, sourcelessParams?.get("source"))
-                assertEquals(null, sourcelessParams?.get("side"))
+                assertEquals(InputReply(emptyList(), null), next.send(Input.Yes, null, null))
+                val nextBody = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+                val nextParams = nextBody.getValue("params").jsonObject
+                val nextMeta = nextParams.getValue("_meta").jsonObject
+                assertEquals("c2", nextParams["handle"]?.jsonPrimitive?.content)
+                assertEquals("conversation-one", nextMeta["openai/session"]?.jsonPrimitive?.content)
+                assertEquals(null, nextParams["source"])
+                assertEquals(null, nextParams["side"])
+                val sessionless = requireNotNull(callTool(target1, sessionID = null).input)
                 server.enqueue(
                     MockResponse().setBody(
                         """{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unknown handle"}}""",
                     ),
                 )
-                val error = runCatching { held.send(Input.Yes, InputSource.Head, null) }.exceptionOrNull()
+                val error = runCatching { sessionless.send(Input.Yes, InputSource.Head, null) }.exceptionOrNull()
                 assertTrue("$error", error is ApiException && error.code == "-32602")
+                val unscopedBody = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+                val unscopedParams = unscopedBody.getValue("params").jsonObject
+                assertEquals(null, unscopedParams.getValue("_meta").jsonObject["openai/session"])
             }
         }
 
