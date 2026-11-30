@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -274,7 +275,8 @@ func TestRemoteFrontend(t *testing.T) {
 
 func TestRegistry(t *testing.T) {
 	t.Parallel()
-	r := newRegistry()
+	var logs bytes.Buffer
+	r := newRegistry(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Run("CallTool", func(t *testing.T) {
 		t.Run("valid Unicode boundary", func(t *testing.T) {
 			text := strings.Repeat("😀", 2000)
@@ -362,20 +364,38 @@ func TestRegistry(t *testing.T) {
 			if rpcErr != nil || text != "Card 1/2" || handle == "" {
 				t.Fatalf("show_cards = %q, %q, %+v", text, handle, rpcErr)
 			}
+			dec := json.NewDecoder(&logs)
 			for _, step := range []struct {
-				input, want string
-				more        bool
+				input, source, side, want string
+				more                      bool
 			}{
-				{"up", "Card 1/2", true},
-				{"yes", "Card 2/2", true},
-				{"no", "Card 1/2", true},
-				{"down", "Card 2/2", true},
-				{"yes", "All 2 cards read.", false},
+				{"up", "temple", "left", "Card 1/2", true},
+				{"up", "temple", "right", "Card 1/2", true},
+				{"yes", "head", "", "Card 2/2", true},
+				{"no", "head", "", "Card 1/2", true},
+				{"down", "ring", "", "Card 2/2", true},
+				{"yes", "head", "", "All 2 cards read.", false},
 			} {
-				res, rpcErr := post(t, mcp.MethodInput, map[string]any{"handle": handle, "input": step.input, "source": "head"}, true)
+				p := map[string]any{"handle": handle, "input": step.input, "source": step.source}
+				if step.side != "" {
+					p["side"] = step.side
+				}
+				res, rpcErr := post(t, mcp.MethodInput, p, true)
 				text, next := shown(t, res)
 				if rpcErr != nil || text != step.want || (next != "") != step.more {
-					t.Fatalf("%s = %q, %q, %+v; want %q", step.input, text, next, rpcErr, step.want)
+					t.Fatalf("%s from %s %s = %q, %q, %+v; want %q", step.input, step.source, step.side, text, next, rpcErr, step.want)
+				}
+				var entry struct {
+					Msg    string `json:"msg"`
+					Input  string `json:"input"`
+					Source string `json:"source"`
+					Side   string `json:"side"`
+				}
+				if err := dec.Decode(&entry); err != nil {
+					t.Fatalf("decode input log: %v", err)
+				}
+				if entry.Msg != "glasses card input" || entry.Input != step.input || entry.Source != step.source || entry.Side != step.side {
+					t.Fatalf("input log = %+v; want %s from %s %q", entry, step.input, step.source, step.side)
 				}
 				handle = next
 			}

@@ -76,7 +76,7 @@ func NewHandler(log *slog.Logger, addr net.Addr, externalURL string, bridge voic
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /.well-known/gomode.json", discovery)
-	registry := newRegistry()
+	registry := newRegistry(log)
 	mh := &mcp.Handler{Log: log, Registry: registry, ServerInfo: mcp.Implementation{Name: "voice-gateway", Version: "1.0.0"}}
 	mux.HandleFunc("/api/mcp", mh.HandleMCP)
 	mux.Handle("/test/api/voicegateway/", http.StripPrefix("/test", voicegateway.NewEmbeddedHandler(log, func() voicegateway.MediaBridge { return bridge }, text)))
@@ -233,14 +233,16 @@ var cardInputs = []gomode.Input{gomode.InputDown, gomode.InputNo, gomode.InputUp
 // registry serves echo and show_cards, whose cards on the glasses take the
 // wearer's input through [gomode.InputExtension].
 type registry struct {
+	log   *slog.Logger
 	echo  mcp.ToolSpec
 	cards mcp.ToolSpec
 	// key signs card handles, which carry the card shown and the count.
 	key []byte
 }
 
-func newRegistry() *registry {
+func newRegistry(log *slog.Logger) *registry {
 	r := &registry{
+		log: log,
 		echo: mcp.NewToolSpec("echo", "Echo", "Echo a phrase through the server to verify MCP tool execution.", func(_ context.Context, req *mcp.ToolRequest[echoInput]) mcp.ToolResult[echoOutput] {
 			if utf8.RuneCountInString(req.Arguments.Text) > 2000 {
 				return mcp.ToolError[echoOutput]("Text must be at most 2000 characters.")
@@ -299,7 +301,7 @@ func (*registry) ReadResource(_ context.Context, params *mcp.ResourcesReadParams
 
 // HandleInput steps through the cards a show_cards handle names. Past the last
 // card, the cards end and take no more input.
-func (r *registry) HandleInput(_ context.Context, params *mcp.InputParams) (mcp.InputResult, error) {
+func (r *registry) HandleInput(ctx context.Context, params *mcp.InputParams) (mcp.InputResult, error) {
 	i, n, ok := r.parseCardHandle(params.Handle)
 	if !ok {
 		return mcp.InputResult{}, mcp.ErrInvalidParams("unknown handle")
@@ -312,6 +314,7 @@ func (r *registry) HandleInput(_ context.Context, params *mcp.InputParams) (mcp.
 	default:
 		return mcp.InputResult{}, mcp.ErrInvalidParams("cards take no %q input", params.Input)
 	}
+	r.log.DebugContext(ctx, "glasses card input", "input", params.Input, "source", params.Source, "side", params.Side)
 	if i > n {
 		return mcp.InputResult{Content: []mcp.ContentBlock{mcp.GlassesText(fmt.Sprintf("All %d cards read.", n))}}, nil
 	}
