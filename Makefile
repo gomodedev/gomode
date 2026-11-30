@@ -1,9 +1,6 @@
 # Build and verification targets for the standalone Go Mode contracts and shell.
 .DEFAULT_GOAL := help
-.PHONY: android-e2e android-e2e-ci android-lint android-push android-sdk android-start-emulator android-stop-emulator android-test benchmark build fix frontend-build git-hooks help release screenshots-update test test-smoke upgrade verify
-
-# Keep local and CI release tooling on the same version.
-GORELEASER ?= go run github.com/goreleaser/goreleaser/v2@v2.20.0
+.PHONY: android-e2e android-e2e-ci android-lint android-push android-sdk android-start-emulator android-stop-emulator android-test benchmark build fix frontend-build git-hooks help screenshots-update test test-smoke upgrade verify
 
 ANDROID_LINT_TASKS := \
 	:car-dial-fixture:ktlintCheck \
@@ -111,9 +108,6 @@ verify: node_modules/.modules.yaml
 
 git-hooks:
 	@./scripts/install-git-hooks.sh
-
-release:
-	@$(GORELEASER) release --clean
 
 test: node_modules/.modules.yaml
 	@./scripts/run-concurrently.sh go,browser-scripts,browser \

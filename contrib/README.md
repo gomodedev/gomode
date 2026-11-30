@@ -11,6 +11,5 @@ updates or configuration changes, starts at logon, and retries failures after
 one minute. An intentional stop leaves it stopped until requested again or the
 next logon.
 
-[.goreleaser.yaml](../.goreleaser.yaml) defines the Linux, macOS and Windows
-release archives for amd64 and arm64. Pushing a `v*` tag runs `make release`
-in CI, which publishes them.
+Build the archives with the [packaging script](../scripts/package_release.py)
+and publish them using the [release instructions](../AGENTS.md#release-notes-and-live-documentation).
