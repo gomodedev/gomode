@@ -93,9 +93,10 @@ fix: node_modules/.modules.yaml
 	@uv run --locked python scripts/update_agents_file_index.py
 
 verify: node_modules/.modules.yaml
-	@./scripts/run-concurrently.sh sdk,workflows,go,format,lint,ts,frontend,python,shell,misc,android \
+	@./scripts/run-concurrently.sh sdk,workflows,release-notes,go,format,lint,ts,frontend,python,shell,misc,android \
 		'go run ./internal/cmd/gen-sdk -check' \
 		'go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12' \
+		'go tool release check' \
 		'go mod tidy -diff && go tool golangci-lint run ./...' \
 		'pnpm exec prettier --check --log-level warn .github/workflows e2e/voice-preview eslint.config.js internal/gatewayfrontend/index.html internal/gatewayfrontend/src internal/gatewayfrontend/tsconfig.json package.json scripts/*.mjs web/src web/tests' \
 		'pnpm exec eslint --max-warnings 0 e2e/voice-preview/*.js e2e/voice-preview/*.tsx internal/gatewayfrontend/src scripts/*.mjs web/src web/tests' \
