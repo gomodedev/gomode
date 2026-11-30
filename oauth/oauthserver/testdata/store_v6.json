@@ -1,0 +1,94 @@
+{
+  "version": 6,
+  "clients": {
+    "client": {
+      "id": "client",
+      "name": "Fixture client",
+      "redirectURIs": ["https://client.example/callback"],
+      "tokenEndpointAuthMethod": "none",
+      "grantTypes": ["authorization_code", "refresh_token"],
+      "createdAt": 1767225600.000,
+      "provenance": "dynamic_registration"
+    },
+    "empty": {
+      "id": "empty",
+      "name": "",
+      "redirectURIs": [],
+      "tokenEndpointAuthMethod": "none",
+      "createdAt": 1767225600.000
+    },
+    "null": {
+      "id": "null",
+      "name": "",
+      "redirectURIs": [],
+      "tokenEndpointAuthMethod": "none",
+      "createdAt": 1767225600.000
+    }
+  },
+  "refreshTokens": {
+    "refresh-digest": {
+      "grantID": "grant",
+      "userID": "user",
+      "clientID": "client",
+      "resource": "https://host.example/mcp",
+      "scope": "read",
+      "dpopJKT": "thumbprint",
+      "expiresAt": 4102444800.000,
+      "usedAt": 1767312000.000,
+      "revokedAt": 1767398400.000
+    }
+  },
+  "grants": {
+    "grant": {
+      "id": "grant",
+      "userID": "user",
+      "clientID": "client",
+      "clientName": "Fixture client",
+      "resource": "https://host.example/mcp",
+      "scope": "read",
+      "createdAt": 1767225600.000,
+      "lastUsedAt": 1767312000.000,
+      "expiresAt": 4102444800.000,
+      "revokedAt": 1767398400.000
+    }
+  },
+  "codes": {
+    "code-digest": {
+      "userID": "user",
+      "clientID": "client",
+      "redirectURI": "https://client.example/callback",
+      "codeChallenge": "pkce-challenge",
+      "resource": "https://host.example/mcp",
+      "scope": "read",
+      "expiresAt": 4102444800.000
+    }
+  },
+  "consents": {
+    "consent-digest": {
+      "userID": "user",
+      "params": {"client_id": "client", "resource": "https://host.example/mcp"},
+      "expiresAt": 4102444800.000
+    },
+    "null": {"userID": "user", "params": {}, "expiresAt": 4102444800.000}
+  },
+  "deviceCodes": {
+    "device-digest": {
+      "userCodeKey": "user-code-digest",
+      "clientID": "client",
+      "scope": "read",
+      "userID": "user",
+      "status": "approved",
+      "expiresAt": 4102444800.000,
+      "issuedAt": 1767225600.000
+    },
+    "null": null
+  },
+  "dpopProofs": {"proof": 4102444800.000},
+  "dpopNonces": {"nonce": 4102444800.000},
+  "clientAssertionJTIs": {"assertion": 4102444800.000},
+  "accessTokenSigningKeys": [
+    {"kid": "current", "privateKeyPEM": "test-only current key material"},
+    {"kid": "retired", "privateKeyPEM": "test-only retired key material", "verifyUntil": 4102444800.000}
+  ],
+  "currentSigningKID": "current"
+}

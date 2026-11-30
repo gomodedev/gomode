@@ -6,7 +6,8 @@ package voicertc
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -67,7 +68,7 @@ func TestSmokeCodexSubscriptionTextSession(t *testing.T) {
 		Kind:    voicev2.MessageKindSessionSetup,
 		Voice:   voicev2.VoiceConfig{Language: "en-US"},
 		Context: voicev2.Context{SystemInstruction: "When asked to look up the code, call lookup_code. After its result, answer with exactly the returned code. Preserve the code for later questions. Do not call the tool again when asked to recall the earlier code."},
-		Tools:   []voicev2.ToolDeclaration{{Name: "lookup_code", Description: "Look up the secret code.", Parameters: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)}},
+		Tools:   []voicev2.ToolDeclaration{{Name: "lookup_code", Description: "Look up the secret code.", Parameters: jsontext.Value(`{"type":"object","properties":{},"additionalProperties":false}`)}},
 	})
 	expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
 	writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "Look up the code using lookup_code."})
@@ -127,7 +128,7 @@ func TestSmokeCodexSubscriptionTextSession(t *testing.T) {
 		}
 	}
 	const code = "luna-gomode-42"
-	writeMessage(t, ctx, conn, voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: json.RawMessage(`{"code":"luna-gomode-42"}`)})
+	writeMessage(t, ctx, conn, voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"code":"luna-gomode-42"}`)})
 	if answer := readAnswer(); answer != code {
 		t.Fatalf("tool result answer = %q, want %q", answer, code)
 	}

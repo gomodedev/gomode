@@ -4,7 +4,7 @@ package voicertc
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"testing"
 	"testing/synctest"
@@ -378,8 +378,8 @@ func waitLiveMessage(t *testing.T, sink *captureSink, kind voicev2.MessageKind, 
 		found := 0
 		for _, raw := range sink.msgs {
 			var msg struct {
-				Kind voicev2.MessageKind
-				Text string
+				Kind voicev2.MessageKind `json:"kind"`
+				Text string              `json:"text"`
 			}
 			if err := json.Unmarshal(raw, &msg); err != nil {
 				sink.mu.Unlock()

@@ -1,5 +1,5 @@
 [
-  {"from":"client","message":{"kind":"session.setup","voice":{"language":""},"tools":null,"context":{}}},
+  {"from":"client","message":{"kind":"session.setup","voice":{"language":""},"tools":[],"context":{}}},
   {"from":"gateway","message":{"kind":"session.ready"}},
   {"from":"client","message":{"kind":"user.message","text":"Hello"}},
   {"from":"gateway","message":{"kind":"turn.status","state":"thinking"}},

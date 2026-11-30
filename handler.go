@@ -5,7 +5,7 @@ package gomode
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -25,8 +25,8 @@ func NewHandler(settings *Settings) (http.Handler, error) {
 	}
 	// The manifest is static per process: marshal it once and derive a strong
 	// ETag from the body so requests serve precomputed bytes and revalidate
-	// without re-encoding.
-	body, err := json.Marshal(settings)
+	// without re-encoding. Sorted map keys keep the ETag stable across processes.
+	body, err := json.Marshal(settings, json.Deterministic(true))
 	if err != nil {
 		return nil, fmt.Errorf("marshal go mode settings: %w", err)
 	}

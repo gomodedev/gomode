@@ -3,7 +3,7 @@
 package gomode
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -59,7 +59,7 @@ func TestNewHandler(t *testing.T) {
 			t.Fatal("ETag header missing")
 		}
 		var resp Settings
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatal(err)
 		}
 		if resp.Service != "example" || resp.ServiceVersion != "v1.2.3" || resp.APIVersion != 1 {

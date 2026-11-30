@@ -3,9 +3,8 @@
 package voicertc
 
 import (
-	"encoding/json"
 	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -30,7 +29,7 @@ var errClientClosed = errors.New("client closed the WebRTC connection")
 // default, including invalid UTF-8 and duplicate member names, before the
 // activity log or a session reads it.
 func checkClientMessage(data []byte) error {
-	if err := jsonv2.Unmarshal(data, new(jsontext.Value)); err != nil {
+	if err := json.Unmarshal(data, new(jsontext.Value)); err != nil {
 		return fmt.Errorf("decode client message: %w", err)
 	}
 	return nil
@@ -40,14 +39,14 @@ func checkClientMessage(data []byte) error {
 // empty arguments become an empty object, and others must be what
 // encoding/json/v2 accepts by default, without invalid UTF-8 or duplicate
 // member names, because the activity log records tool.call with v2.
-func toolArguments(name, args string) (json.RawMessage, error) {
+func toolArguments(name, args string) (jsontext.Value, error) {
 	if args == "" {
-		return json.RawMessage(`{}`), nil
+		return jsontext.Value(`{}`), nil
 	}
-	if err := jsonv2.Unmarshal([]byte(args), new(jsontext.Value)); err != nil {
+	if err := json.Unmarshal([]byte(args), new(jsontext.Value)); err != nil {
 		return nil, fmt.Errorf("tool call %q arguments: %w", name, err)
 	}
-	return json.RawMessage(args), nil
+	return jsontext.Value(args), nil
 }
 
 func decodeGatewayMessage(data []byte, want voicev2.MessageKind, msg any) error {
@@ -163,7 +162,7 @@ func genaiToolDefs(tools []voicev2.ToolDeclaration) ([]genai.ToolDef, error) {
 	for i := range tools {
 		schema := genai.JSONSchema(`{"type":"object"}`)
 		if len(tools[i].Parameters) != 0 {
-			var schemaObject map[string]json.RawMessage
+			var schemaObject map[string]jsontext.Value
 			if err := json.Unmarshal(tools[i].Parameters, &schemaObject); err != nil {
 				errs = append(errs, fmt.Errorf("tool %q parameters: %w", tools[i].Name, err))
 			} else if schemaObject == nil {
@@ -178,7 +177,8 @@ func genaiToolDefs(tools []voicev2.ToolDeclaration) ([]genai.ToolDef, error) {
 						errs = append(errs, fmt.Errorf("tool %q parameters must have type object", tools[i].Name))
 					}
 				}
-				data, err := json.Marshal(schemaObject)
+				// Sorted members keep each declaration byte-stable for prompt caches.
+				data, err := json.Marshal(schemaObject, json.Deterministic(true))
 				if err != nil {
 					errs = append(errs, fmt.Errorf("tool %q parameters: %w", tools[i].Name, err))
 				} else {

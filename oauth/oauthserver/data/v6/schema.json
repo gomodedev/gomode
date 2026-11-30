@@ -6,15 +6,11 @@
       "description": "Client is an OAuth client established by dynamic registration or verified metadata.",
       "properties": {
         "createdAt": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "date-time"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds since the Unix epoch, with millisecond precision."
         },
         "grantTypes": {
           "type": [
@@ -101,15 +97,11 @@
           ]
         },
         "expiresAt": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "date-time"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds since the Unix epoch, with millisecond precision."
         },
         "redirectURI": {
           "type": [
@@ -148,15 +140,11 @@
           ]
         },
         "expiresAt": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "date-time"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds since the Unix epoch, with millisecond precision."
         },
         "params": {
           "type": [
@@ -195,26 +183,18 @@
           ]
         },
         "expiresAt": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "date-time"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds since the Unix epoch, with millisecond precision."
         },
         "issuedAt": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "date-time"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds since the Unix epoch, with millisecond precision."
         },
         "scope": {
           "type": [
@@ -265,26 +245,18 @@
           ]
         },
         "createdAt": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "date-time"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds since the Unix epoch, with millisecond precision."
         },
         "expiresAt": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "date-time"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds since the Unix epoch, with millisecond precision."
         },
         "id": {
           "type": [
@@ -293,15 +265,11 @@
           ]
         },
         "lastUsedAt": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "date-time"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds since the Unix epoch, with millisecond precision."
         },
         "resource": {
           "type": [
@@ -310,15 +278,11 @@
           ]
         },
         "revokedAt": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "date-time"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds since the Unix epoch, with millisecond precision."
         },
         "scope": {
           "type": [
@@ -351,15 +315,11 @@
           ]
         },
         "expiresAt": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "date-time"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds since the Unix epoch, with millisecond precision."
         },
         "grantID": {
           "type": [
@@ -374,15 +334,11 @@
           ]
         },
         "revokedAt": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "date-time"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds since the Unix epoch, with millisecond precision."
         },
         "scope": {
           "type": [
@@ -391,15 +347,11 @@
           ]
         },
         "usedAt": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "date-time"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds since the Unix epoch, with millisecond precision."
         },
         "userID": {
           "type": [
@@ -426,15 +378,11 @@
           ]
         },
         "verifyUntil": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "date-time"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds since the Unix epoch, with millisecond precision."
         }
       }
     },
@@ -464,15 +412,11 @@
             "null"
           ],
           "additionalProperties": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Seconds since the Unix epoch, with millisecond precision."
           }
         },
         "clients": {
@@ -551,15 +495,11 @@
             "null"
           ],
           "additionalProperties": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Seconds since the Unix epoch, with millisecond precision."
           }
         },
         "dpopProofs": {
@@ -568,15 +508,11 @@
             "null"
           ],
           "additionalProperties": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Seconds since the Unix epoch, with millisecond precision."
           }
         },
         "grants": {

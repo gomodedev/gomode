@@ -109,7 +109,7 @@ internal fun resourceText(
     uri: String,
 ): String {
     val content =
-        readResult.contents.orEmpty().firstOrNull { it.uri == uri }
+        readResult.contents.firstOrNull { it.uri == uri }
             ?: throw IllegalArgumentException("resource read result is missing $uri")
     return content.text ?: throw IllegalArgumentException("resource $uri is missing text content")
 }

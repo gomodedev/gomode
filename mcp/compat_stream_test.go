@@ -6,7 +6,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"iter"
@@ -27,6 +28,7 @@ type compatOwnerKey struct{}
 type compatPostResponse struct {
 	status int
 	header http.Header
+	result jsontext.Value
 }
 
 type compatStreamRegistry struct {
@@ -139,12 +141,22 @@ func TestReleasedResourceNotifications(t *testing.T) {
 				}
 				defer func() { _ = resp.Body.Close() }()
 				var out mcp.JSONRPCResponse
+				var wire struct {
+					Result jsontext.Value `json:"result"`
+				}
 				if resp.StatusCode == http.StatusOK {
-					if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+					body, err := io.ReadAll(resp.Body)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := json.Unmarshal(body, &out); err != nil {
+						t.Fatal(err)
+					}
+					if err := json.Unmarshal(body, &wire); err != nil {
 						t.Fatal(err)
 					}
 				}
-				return compatPostResponse{status: resp.StatusCode, header: resp.Header}, out
+				return compatPostResponse{status: resp.StatusCode, header: resp.Header, result: wire.Result}, out
 			}
 			resp, out := post("alice", "", "initialize", map[string]string{"protocolVersion": version})
 			if out.Error != nil {
@@ -165,6 +177,14 @@ func TestReleasedResourceNotifications(t *testing.T) {
 			})
 			if resp.status != http.StatusOK || out.Error != nil {
 				t.Fatalf("subscribe status %d: %#v", resp.status, out.Error)
+			}
+			// Released clients require the empty result object, not an absent result.
+			if string(resp.result) != "{}" {
+				t.Fatalf("subscribe result = %s, want {}", resp.result)
+			}
+			resp, out = post("alice", session, "ping", map[string]any{})
+			if resp.status != http.StatusOK || out.Error != nil || string(resp.result) != "{}" {
+				t.Fatalf("ping: %d %s %#v", resp.status, resp.result, out.Error)
 			}
 			registry.mu.Lock()
 			subscriptionSession := registry.subscriptionSession

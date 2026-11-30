@@ -11,7 +11,8 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -20,7 +21,8 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/oauth"
-	v5 "github.com/gomodedev/gomode/oauth/oauthserver/data/v5"
+	v6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
+	"github.com/maruel/apisdkgen/apitime"
 )
 
 const (
@@ -85,7 +87,7 @@ func configureAccessTokenService(state *Store, keyPEM []byte, kid string, ttl ti
 		if parseErr != nil {
 			return nil, fmt.Errorf("parse stored oauth signing key %q: %w", stored.KID, parseErr)
 		}
-		keys[stored.KID] = signingKey{key: key, alg: alg, verifyUntil: stored.VerifyUntil}
+		keys[stored.KID] = signingKey{key: key, alg: alg, verifyUntil: stored.VerifyUntil.AsTime()}
 	}
 	current := keys[state.currentSigningKID]
 	if !samePublicKey(current.key, configuredKey) || current.alg != configuredAlg {
@@ -131,7 +133,7 @@ func reconcileSigningKeys(file *storeState, keyPEM, kid string, ttl time.Duratio
 	changed := false
 	retained := file.AccessTokenSigningKeys[:0]
 	for _, key := range file.AccessTokenSigningKeys {
-		if !key.VerifyUntil.IsZero() && !now.Before(key.VerifyUntil) {
+		if !key.VerifyUntil.IsZero() && !now.Before(key.VerifyUntil.AsTime()) {
 			changed = true
 			continue
 		}
@@ -139,7 +141,7 @@ func reconcileSigningKeys(file *storeState, keyPEM, kid string, ttl time.Duratio
 	}
 	file.AccessTokenSigningKeys = retained
 	if len(retained) == 0 {
-		file.AccessTokenSigningKeys = []v5.SigningKey{{KID: kid, PrivateKeyPEM: keyPEM}}
+		file.AccessTokenSigningKeys = []v6.SigningKey{{KID: kid, PrivateKeyPEM: keyPEM}}
 		file.CurrentSigningKID = kid
 		return true, nil
 	}
@@ -162,10 +164,10 @@ func reconcileSigningKeys(file *storeState, keyPEM, kid string, ttl time.Duratio
 	}
 	for i := range retained {
 		if retained[i].KID == file.CurrentSigningKID && retained[i].VerifyUntil.IsZero() {
-			retained[i].VerifyUntil = now.Add(ttl + tokenClockSkew)
+			retained[i].VerifyUntil = apitime.FromTime(now.Add(ttl + tokenClockSkew))
 		}
 	}
-	file.AccessTokenSigningKeys = append(file.AccessTokenSigningKeys, v5.SigningKey{KID: kid, PrivateKeyPEM: keyPEM})
+	file.AccessTokenSigningKeys = append(file.AccessTokenSigningKeys, v6.SigningKey{KID: kid, PrivateKeyPEM: keyPEM})
 	file.CurrentSigningKID = kid
 	return true, nil
 }
@@ -178,8 +180,8 @@ func samePublicKey(a, b crypto.Signer) bool {
 
 // parsedToken holds the decoded header and payload of a verified JWT.
 type parsedToken struct {
-	header  json.RawMessage
-	payload json.RawMessage
+	header  jsontext.Value
+	payload jsontext.Value
 }
 
 // GrantTouchFunc marks or validates an OAuth grant during bearer-token verification.

@@ -7,13 +7,15 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"os"
 	"sync"
 	"time"
 
-	geoipdata "github.com/gomodedev/gomode/httpserver/geoip/data/v1"
+	geoipdata "github.com/gomodedev/gomode/httpserver/geoip/data/v2"
+	"github.com/maruel/apisdkgen/apitime"
 )
 
 const originCacheMaxAge = 24 * time.Hour
@@ -21,13 +23,13 @@ const originCacheMaxAge = 24 * time.Hour
 type originCache struct {
 	mu   sync.Mutex
 	path string
-	data geoipdata.Cache
+	data map[string]geoipdata.Entry
 }
 
 // openOriginCache discards malformed files atomically so a refetch can rebuild
 // them. Missing files are empty; other filesystem errors are returned.
 func openOriginCache(ctx context.Context, log *slog.Logger, path string) (*originCache, error) {
-	c := &originCache{path: path, data: make(geoipdata.Cache)}
+	c := &originCache{path: path, data: make(map[string]geoipdata.Entry)}
 	f, err := os.Open(path) //nolint:gosec // Operator-owned cache path.
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -44,11 +46,14 @@ func openOriginCache(ctx context.Context, log *slog.Logger, path string) (*origi
 	if err == nil {
 		err = json.Unmarshal(raw, &disk)
 	}
+	if err == nil && disk.Version != geoipdata.Version {
+		err = fmt.Errorf("version %d, want %d", disk.Version, geoipdata.Version)
+	}
 	if err != nil {
 		log.WarnContext(ctx, "discarding malformed IP origin cache", "path", path, "err", err)
 		return c, nil
 	}
-	for k, e := range disk {
+	for k, e := range disk.Origins {
 		c.data[k] = e
 	}
 	return c, nil
@@ -82,7 +87,7 @@ func (c *originCache) get(name string) ([]netip.Prefix, time.Time, bool) {
 		}
 		prefixes = append(prefixes, p.Masked())
 	}
-	return prefixes, e.Updated, true
+	return prefixes, e.Updated.AsTime(), true
 }
 
 func (c *originCache) set(name string, prefixes []netip.Prefix) error {
@@ -92,12 +97,12 @@ func (c *originCache) set(name string, prefixes []netip.Prefix) error {
 	for _, p := range prefixes {
 		prefixStrings = append(prefixStrings, p.Masked().String())
 	}
-	c.data[name] = geoipdata.Entry{Updated: time.Now(), Prefixes: prefixStrings}
+	c.data[name] = geoipdata.Entry{Updated: apitime.Now(), Prefixes: prefixStrings}
 	return c.flushLocked()
 }
 
 func (c *originCache) flushLocked() error {
-	raw, err := json.Marshal(c.data, jsontext.WithIndent("  "))
+	raw, err := json.Marshal(geoipdata.Cache{Version: geoipdata.Version, Origins: c.data}, jsontext.WithIndent("  "))
 	if err != nil {
 		return err
 	}

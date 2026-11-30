@@ -7,7 +7,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -393,7 +394,7 @@ func parseClientJWKS(body []byte) ([]oauth.JWK, error) {
 	if !ok {
 		return nil, errors.New("jwks is missing keys")
 	}
-	var keyDocuments []json.RawMessage
+	var keyDocuments []jsontext.Value
 	if err := json.Unmarshal(rawKeys, &keyDocuments); err != nil {
 		return nil, errors.New("jwks keys must be an array")
 	}
@@ -440,39 +441,16 @@ func parseClientJWKS(body []byte) ([]oauth.JWK, error) {
 	return keys, nil
 }
 
-func decodeUniqueJSONObject(body []byte) (map[string]json.RawMessage, error) {
-	if !json.Valid(body) || !validJSONSurrogates(body) {
-		return nil, errors.New("document is not valid JSON")
-	}
-	decoder := json.NewDecoder(strings.NewReader(string(body)))
-	token, err := decoder.Token()
-	if err != nil || token != json.Delim('{') {
-		return nil, errors.New("document must be a JSON object")
-	}
-	fields := map[string]json.RawMessage{}
-	for decoder.More() {
-		fieldToken, err := decoder.Token()
-		if err != nil {
-			return nil, err
-		}
-		field, ok := fieldToken.(string)
-		if !ok {
-			return nil, errors.New("document field name is invalid")
-		}
-		if _, duplicate := fields[field]; duplicate {
-			return nil, fmt.Errorf("duplicate document field %q", field)
-		}
-		var value json.RawMessage
-		if err := decoder.Decode(&value); err != nil {
-			return nil, err
-		}
-		fields[field] = value
-	}
-	if _, err := decoder.Token(); err != nil {
+// decodeUniqueJSONObject returns the members of the JSON object body.
+// encoding/json/v2 rejects duplicate member names, invalid UTF-8, unpaired
+// surrogate escapes, and trailing data.
+func decodeUniqueJSONObject(body []byte) (map[string]jsontext.Value, error) {
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(body, &fields); err != nil {
 		return nil, err
 	}
-	if token, err := decoder.Token(); err != io.EOF || token != nil {
-		return nil, errors.New("unexpected trailing JSON")
+	if fields == nil {
+		return nil, errors.New("document must be a JSON object")
 	}
 	return fields, nil
 }
@@ -489,7 +467,7 @@ type clientAssertionClaims struct {
 	Audience  string `json:"aud"`
 	JWTID     string `json:"jti"`
 	IssuedAt  int64  `json:"iat"`
-	NotBefore int64  `json:"nbf,omitempty"`
+	NotBefore int64  `json:"nbf,omitzero"`
 	Expiry    int64  `json:"exp"`
 }
 

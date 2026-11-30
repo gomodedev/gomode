@@ -21,7 +21,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -37,6 +38,7 @@ import (
 	"github.com/gomodedev/gomode/internal/testlog"
 	configdata "github.com/gomodedev/gomode/voicegateway/data/v1"
 
+	"github.com/maruel/apisdkgen/apitime"
 	"github.com/maruel/genai"
 	"github.com/maruel/genaipy/providers/kittentts"
 	"github.com/maruel/genaipy/providers/kittentts/kittenttssrv"
@@ -301,7 +303,7 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 		Subject:           "smoke-user",
 		Capabilities:      []string{voicegateway.DefaultVoiceScope},
 		Audience:          gomode.ScopedTokenAudience,
-		Expiry:            time.Now().Add(time.Hour),
+		Expiry:            apitime.FromTime(time.Now().Add(time.Hour)),
 	}, privateKey)
 	if err != nil {
 		t.Fatal(err)
@@ -354,7 +356,7 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 		Tools: []voicev2.ToolDeclaration{{
 			Name:        "set_timer",
 			Description: "Start a countdown timer.",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"minutes":{"type":"integer","minimum":1,"description":"Timer duration in minutes."}},"required":["minutes"],"additionalProperties":false}`),
+			Parameters:  jsontext.Value(`{"type":"object","properties":{"minutes":{"type":"integer","minimum":1,"description":"Timer duration in minutes."}},"required":["minutes"],"additionalProperties":false}`),
 		}},
 		Context: voicev2.Context{SystemInstruction: "You are a terse voice assistant. Call set_timer whenever the user asks for a timer. After the tool result, confirm in one short sentence."},
 	})
@@ -396,7 +398,7 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 		Kind:   voicev2.MessageKindToolResult,
 		ID:     call.ID,
 		Name:   call.Name,
-		Result: json.RawMessage(`{"status":"started","minutes":5}`),
+		Result: jsontext.Value(`{"status":"started","minutes":5}`),
 	})
 	data = s.waitMessage(ctx, t, voicev2.MessageKindAssistantTextDelta)
 	var assistant voicev2.AssistantTextDelta
@@ -543,7 +545,7 @@ func verifyManagedLLMToolCall(t *testing.T, provider genai.Provider) {
 		tools, err := genaiToolDefs([]voicev2.ToolDeclaration{{
 			Name:        "tasks_list",
 			Description: "List current tasks.",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":5}},"required":["limit"],"additionalProperties":false}`),
+			Parameters:  jsontext.Value(`{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":5}},"required":["limit"],"additionalProperties":false}`),
 		}})
 		if err != nil {
 			t.Fatal(err)
@@ -573,7 +575,7 @@ func verifyManagedLLMToolCall(t *testing.T, provider genai.Provider) {
 		if call.Arguments == "" {
 			call.Arguments = "{}"
 		}
-		var args map[string]json.RawMessage
+		var args map[string]jsontext.Value
 		if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil {
 			t.Fatalf("tool call arguments = %q: %v", call.Arguments, err)
 		}

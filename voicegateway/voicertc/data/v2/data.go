@@ -1,0 +1,30 @@
+// Package v2 defines version 2 of the persisted voice activity records, independent of the session protocol.
+// Each file, named <minute>-<session>.jsonl, holds the records of one session.
+package v2
+
+import (
+	"encoding/json/jsontext"
+
+	"github.com/maruel/apisdkgen/apitime"
+)
+
+// Source identifies which side of the session emitted an activity message.
+type Source string
+
+const (
+	// SourceClient identifies activity from the client.
+	SourceClient Source = "client"
+	// SourceGateway identifies activity from the gateway.
+	SourceGateway Source = "gateway"
+)
+
+// Record is one JSONL activity entry. Message retains the complete opaque protocol message.
+//
+// Protocol names the gateway contract of Message, such as "v2".
+type Record struct {
+	Timestamp apitime.Time   `json:"ts"`
+	Source    Source         `json:"src"`
+	Protocol  string         `json:"protocol"`
+	Kind      string         `json:"kind"`
+	Message   jsontext.Value `json:"msg"`
+}

@@ -5,8 +5,7 @@ package devicelogin
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
+	"encoding/json/v2"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/httpserver/ratelimit"
+	"github.com/maruel/apisdkgen/apitime"
 )
 
 // Host supplies host policy without sharing account or session types. Identity must be
@@ -83,12 +83,12 @@ type StartResponse struct {
 
 // LookupResponse describes the requesting browser and a short-lived subject-bound CSRF token.
 type LookupResponse struct {
-	UserCode  string    `json:"user_code"`
-	IP        string    `json:"ip"`
-	UserAgent string    `json:"user_agent"`
-	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
-	CSRFToken string    `json:"csrf_token"`
+	UserCode  string       `json:"user_code"`
+	IP        string       `json:"ip"`
+	UserAgent string       `json:"user_agent"`
+	CreatedAt apitime.Time `json:"created_at"`
+	ExpiresAt apitime.Time `json:"expires_at"`
+	CSRFToken string       `json:"csrf_token"`
 }
 
 // Server owns a bounded in-memory device login store. Use one Server per host process.
@@ -377,14 +377,8 @@ func (s *Server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 		s.fail(r.Context(), w, http.StatusUnsupportedMediaType, "invalid_request")
 		return false
 	}
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
-	d.DisallowUnknownFields()
-	if d.Decode(v) != nil {
-		s.fail(r.Context(), w, http.StatusBadRequest, "invalid_request")
-		return false
-	}
-	var extra any
-	if !errors.Is(d.Decode(&extra), io.EOF) {
+	// UnmarshalRead rejects trailing data after the object.
+	if json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 2048), v, json.RejectUnknownMembers(true)) != nil {
 		s.fail(r.Context(), w, http.StatusBadRequest, "invalid_request")
 		return false
 	}
@@ -396,7 +390,7 @@ func (s *Server) fail(ctx context.Context, w http.ResponseWriter, status int, co
 func (s *Server) write(ctx context.Context, w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(v); err != nil {
+	if err := json.MarshalWrite(w, v); err != nil {
 		s.log.ErrorContext(ctx, "Device login response failed", "err", err, "status", status)
 	}
 }

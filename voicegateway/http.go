@@ -5,7 +5,7 @@ package voicegateway
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -278,7 +278,7 @@ func (h *handler) selectChoice(w http.ResponseWriter, id string, transport voice
 
 func (h *handler) handleOffer(w http.ResponseWriter, r *http.Request) {
 	var req voicev2.VoiceRTCOfferReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "invalid request body")
 		return
 	}
@@ -330,7 +330,7 @@ func (h *handler) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req voicev2.VoiceRTCDiagnosticsReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "invalid request body")
 		return
 	}
@@ -366,7 +366,7 @@ func (h *handler) handleClose(w http.ResponseWriter, r *http.Request) {
 // request uses the same standalone service authorization as a WebRTC offer.
 func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 	var req voicev2.VoiceTextTicketReq
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 64<<10), &req); err != nil {
 		voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "invalid request body")
 		return
 	}

@@ -10,7 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -152,7 +152,7 @@ func newTestIssuer(t *testing.T, key signingKey) *testIssuer {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{
+		_ = json.MarshalWrite(w, map[string]string{
 			"issuer":   ti.issuer,
 			"jwks_uri": ti.issuer + "/jwks",
 		})
@@ -165,7 +165,7 @@ func newTestIssuer(t *testing.T, key signingKey) *testIssuer {
 			set.Keys = append(set.Keys, k.jwk(t))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(set)
+		_ = json.MarshalWrite(w, set)
 	})
 	ti.server = httptest.NewServer(mux)
 	t.Cleanup(ti.server.Close)
@@ -308,7 +308,7 @@ func TestVerifier(t *testing.T) {
 			key := newECKey(t, "key-1")
 			mux := http.NewServeMux()
 			mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
-				_ = json.NewEncoder(w).Encode(map[string]string{"issuer": "https://evil.example.com", "jwks_uri": ""})
+				_ = json.MarshalWrite(w, map[string]string{"issuer": "https://evil.example.com", "jwks_uri": ""})
 			})
 			server := httptest.NewServer(mux)
 			t.Cleanup(server.Close)

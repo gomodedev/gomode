@@ -4,7 +4,6 @@ package com.fghbuild.gomode.service
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.mcp.sdk.v1.ApiException
 import com.fghbuild.mcp.sdk.v1.CacheScope
-import com.fghbuild.mcp.sdk.v1.JSONPresence
 import com.fghbuild.mcp.sdk.v1.JSONRPCNotification
 import com.fghbuild.mcp.sdk.v1.NotificationMethod
 import com.fghbuild.mcp.sdk.v1.ResourceContent
@@ -131,7 +130,6 @@ class ServiceMonitor(
     ) {
         val group =
             settings.webShell.toolGroups
-                .orEmpty()
                 .firstOrNull() ?: run {
                 _state.value = ServiceMonitorState()
                 return
@@ -253,7 +251,7 @@ class ServiceMonitor(
                                 // announcing invalidation still owns a fresh read after that baseline.
                                 reads.remove(initialState.uri)?.cancel()
                                 val pending = dirty.remove(initialState.uri) == true
-                                applyDeliveredSnapshot(plan, initialState.contents.orEmpty())
+                                applyDeliveredSnapshot(plan, initialState.contents)
                                 if (pending) refresh(initialState.uri, publishEvents = true)
                             }
                         } else if (notification.invalidatesResource(plan)) {
@@ -405,7 +403,7 @@ private fun readServiceNotifications(
     val uri = plan.notificationResourceURI ?: return emptyList()
     val readResult = readResults[uri]?.result ?: throw IllegalArgumentException("resource read result is missing $uri")
     val content =
-        readResult.contents.orEmpty().firstOrNull { it.uri == uri }
+        readResult.contents.firstOrNull { it.uri == uri }
             ?: throw IllegalArgumentException("resource read result is missing $uri")
     val text = content.text ?: throw IllegalArgumentException("resource $uri is missing text content")
     val events =
@@ -507,11 +505,11 @@ private class InitialStateWindow {
 }
 
 private fun JSONRPCNotification.resourceUri(): String? =
-    ((params as? JSONPresence.Value)?.value as? JsonObject)?.get("uri")?.jsonPrimitive?.contentOrNull
+    (params as? JsonObject)?.get("uri")?.jsonPrimitive?.contentOrNull
 
 private fun JSONRPCNotification.initialStatePayload(): SubscriptionsInitialStateParams? {
     if (method != NotificationMethod.SubscriptionsInitialState) return null
-    val params = (this.params as? JSONPresence.Value)?.value as? JsonObject ?: return null
+    val params = this.params as? JsonObject ?: return null
     return try {
         mcpJson.decodeFromJsonElement(params)
     } catch (_: SerializationException) {

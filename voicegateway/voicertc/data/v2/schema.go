@@ -1,6 +1,6 @@
 // Storage schema specification for the activity log.
 
-package v1
+package v2
 
 import (
 	"reflect"

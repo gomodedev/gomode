@@ -8,7 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -68,7 +68,7 @@ func newOAuthTestIssuer(t *testing.T, key oauthTestKey) *oauthTestIssuer {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
 		ti.metaHits.Add(1)
-		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": ti.issuer, "jwks_uri": ti.issuer + "/jwks"})
+		_ = json.MarshalWrite(w, map[string]string{"issuer": ti.issuer, "jwks_uri": ti.issuer + "/jwks"})
 	})
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) {
 		ti.jwksHits.Add(1)
@@ -77,7 +77,7 @@ func newOAuthTestIssuer(t *testing.T, key oauthTestKey) *oauthTestIssuer {
 		for _, k := range keys {
 			set.Keys = append(set.Keys, k.jwk(t))
 		}
-		_ = json.NewEncoder(w).Encode(set)
+		_ = json.MarshalWrite(w, set)
 	})
 	ti.server = httptest.NewServer(mux)
 	t.Cleanup(ti.server.Close)
@@ -147,7 +147,7 @@ func assertUnauthorized(t *testing.T, w *httptest.ResponseRecorder) {
 		t.Fatalf("status = %d, want 401: %s", w.Code, w.Body.String())
 	}
 	var resp voiceapi.ErrorResponse
-	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+	if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 		t.Fatal(err)
 	}
 	if resp.Error.Code != voiceapi.CodeUnauthorized {

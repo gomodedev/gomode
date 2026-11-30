@@ -2,7 +2,7 @@
 
 package v2
 
-import "encoding/json"
+import "encoding/json/jsontext"
 
 // MessageKind identifies a voice gateway WebRTC data-channel message.
 type MessageKind string
@@ -144,9 +144,9 @@ type SessionSetup struct {
 	Context Context `json:"context"`
 	// IncludeReasoning requests optional provider reasoning output for this session.
 	// It does not enable thinking or change reasoning effort.
-	IncludeReasoning bool `json:"includeReasoning,omitempty"`
+	IncludeReasoning bool `json:"includeReasoning,omitzero"`
 	// Speech selects the owner of recognition and synthesis for this session.
-	Speech *SpeechConfig `json:"speech,omitempty"`
+	Speech *SpeechConfig `json:"speech,omitzero"`
 	// RecognitionModelID selects a recognitionModels entry for a composable LLM.
 	// Omitted uses the first available entry when input is gateway-owned.
 	// It must be omitted for client-owned recognition and indivisible choices.
@@ -160,7 +160,7 @@ type SessionSetup struct {
 	// below 48 kHz, capping the client's Opus encoder with RFC 7587
 	// maxplaybackrate so it stops spending uplink bits on audio the backend
 	// discards. It applies only to WebRTC sessions.
-	Renegotiation bool `json:"renegotiation,omitempty"`
+	Renegotiation bool `json:"renegotiation,omitzero"`
 }
 
 // SessionClose is a client message that closes the voice session.
@@ -242,14 +242,14 @@ type SessionUsage struct {
 	// Totals sums all reported responses, including tool continuations.
 	Totals TokenUsage `json:"totals"`
 	// LastResponse contains the latest reported response counts, when available.
-	LastResponse *TokenUsage `json:"lastResponse,omitempty"`
+	LastResponse *TokenUsage `json:"lastResponse,omitzero"`
 	// ResponseID identifies the response observed by this report. It is opaque
 	// and unique across gateway connections. Empty means the provider did not
 	// supply a reliable response association.
 	ResponseID string `json:"responseID,omitempty"`
 	// ResponseUsage contains counts for ResponseID in this report only. Unlike
 	// LastResponse, it is never carried forward into context-only reports.
-	ResponseUsage *TokenUsage `json:"responseUsage,omitempty"`
+	ResponseUsage *TokenUsage `json:"responseUsage,omitzero"`
 	// ContextTokens is the latest reported context size, never summed.
 	ContextTokens *int64 `json:"contextTokens,omitempty"`
 	// ContextWindow is the latest reported context capacity.
@@ -268,7 +268,7 @@ type Context struct {
 // Context is passive unless Generate explicitly requests an assistant response.
 type ContextUpdate struct {
 	// Generate requests a response to this service update, without recording user speech.
-	Generate bool `json:"generate,omitempty"`
+	Generate bool `json:"generate,omitzero"`
 	// Kind must be "context.update".
 	Kind MessageKind `json:"kind"`
 	// Context contains the instructions or text to append.
@@ -291,7 +291,7 @@ type ToolDeclaration struct {
 	Description string `json:"description"`
 	// Parameters is a JSON Schema object describing the tool arguments. When
 	// present, it must declare "type": "object".
-	Parameters json.RawMessage `json:"parameters"`
+	Parameters jsontext.Value `json:"parameters"`
 }
 
 // ToolCall is a gateway message that asks the client to execute a tool.
@@ -303,7 +303,7 @@ type ToolCall struct {
 	// Name is the requested tool name.
 	Name string `json:"name"`
 	// Args is the JSON argument object for the requested tool.
-	Args json.RawMessage `json:"args"`
+	Args jsontext.Value `json:"args"`
 }
 
 // ToolResult is a client message that returns a tool execution result.
@@ -315,11 +315,11 @@ type ToolResult struct {
 	// Name is the tool name that produced the result.
 	Name string `json:"name"`
 	// Result is the JSON result returned to the assistant.
-	Result json.RawMessage `json:"result"`
+	Result jsontext.Value `json:"result"`
 	// IgnoreNextMicrophoneTurn asks the RTC gateway to discard one detected
 	// microphone utterance before sending audio to the backend. The client
 	// keeps its microphone off while the assistant finishes the current reply.
-	IgnoreNextMicrophoneTurn bool `json:"ignoreNextMicrophoneTurn,omitempty"`
+	IgnoreNextMicrophoneTurn bool `json:"ignoreNextMicrophoneTurn,omitzero"`
 }
 
 // TurnCancel is a client message that cancels the current turn.

@@ -4,12 +4,13 @@ package voicertc
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"testing"
 
-	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v1"
+	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 )
@@ -71,7 +72,7 @@ func TestActivityLog(t *testing.T) {
 		if len(line) == 0 {
 			continue
 		}
-		var fields map[string]json.RawMessage
+		var fields map[string]jsontext.Value
 		if err := json.Unmarshal(line, &fields); err != nil {
 			t.Fatal(err)
 		}
@@ -82,8 +83,8 @@ func TestActivityLog(t *testing.T) {
 		if err := json.Unmarshal(line, &record); err != nil {
 			t.Fatal(err)
 		}
-		if record.Timestamp.IsZero() || record.Timestamp.Nanosecond()%1_000_000 != 0 {
-			t.Fatalf("timestamp = %s, want milliseconds", record.Timestamp)
+		if record.Timestamp.IsZero() {
+			t.Fatalf("record %s has no timestamp", line)
 		}
 		records = append(records, record)
 	}

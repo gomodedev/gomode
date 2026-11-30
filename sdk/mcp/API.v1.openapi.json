@@ -335,10 +335,7 @@
             "description": "Meta holds the next [gomode.InputTarget] under\n[gomode.InputExtension] when Content takes input."
           },
           "content": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "description": "Content holds the glasses blocks to show in place of the held ones,\nsuch as [GlassesText] builds. Without one the display draws, the held\ncontent ends.",
             "items": {
               "$ref": "#/components/schemas/ContentBlock"
@@ -644,10 +641,7 @@
             "type": "string"
           },
           "resourceTemplates": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "$ref": "#/components/schemas/ResourceTemplateDescriptor"
             }
@@ -695,10 +689,7 @@
             "type": "string"
           },
           "resources": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "$ref": "#/components/schemas/ResourceDescriptor"
             }
@@ -759,10 +750,7 @@
             "description": "CacheScope indicates whether the response may be cached publicly or privately."
           },
           "contents": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "description": "Contents contains text or blob resource contents.",
             "items": {
               "$ref": "#/components/schemas/ResourceContent"
@@ -837,10 +825,7 @@
             "description": "ServerInfo describes the server software implementation."
           },
           "supportedVersions": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "description": "SupportedVersions lists MCP protocol versions supported by this server.",
             "items": {
               "type": "string"
@@ -903,10 +888,7 @@
             "$ref": "#/components/schemas/MetaObject"
           },
           "contents": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "description": "Contents is the resources/read result for the same target, so a client\nthat applies the payload holds the post-subscription state without a\nsecond read.",
             "items": {
               "$ref": "#/components/schemas/ResourceContent"
@@ -973,10 +955,7 @@
             "$ref": "#/components/schemas/MetaObject"
           },
           "content": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "description": "Content is the unstructured result of the tool call.",
             "items": {
               "$ref": "#/components/schemas/ContentBlock"
@@ -1118,10 +1097,7 @@
             "$ref": "#/components/schemas/ResultType"
           },
           "tools": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "$ref": "#/components/schemas/ToolDescriptor"
             }

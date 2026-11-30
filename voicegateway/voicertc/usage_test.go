@@ -3,7 +3,7 @@
 package voicertc
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"reflect"
 	"strconv"
 	"testing"

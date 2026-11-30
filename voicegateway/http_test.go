@@ -6,7 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +20,7 @@ import (
 	"github.com/gomodedev/gomode/internal/testlog"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	"github.com/maruel/apisdkgen/apitime"
 )
 
 // fakeMediaBridge is a MediaBridge stub for handler tests.
@@ -158,7 +159,7 @@ func TestNewHandler(t *testing.T) {
 			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
 		}
 		var resp map[string]string
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatal(err)
 		}
 		if resp["status"] != "ok" {
@@ -205,7 +206,7 @@ func TestNewHandler(t *testing.T) {
 			Subject:           "user-1",
 			Capabilities:      []string{"voice.session"},
 			Audience:          gomode.ScopedTokenAudience,
-			Expiry:            time.Now().Add(time.Hour),
+			Expiry:            apitime.FromTime(time.Now().Add(time.Hour)),
 		}, privateKey)
 		if err != nil {
 			t.Fatal(err)
@@ -275,7 +276,7 @@ func TestNewHandler(t *testing.T) {
 			t.Fatalf("status = %d, want 200", w.Code)
 		}
 		var resp OfferResp
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatal(err)
 		}
 		if resp.SDP != "answer-sdp" || resp.SessionID != "session-1" {
@@ -335,7 +336,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 			t.Fatalf("status = %d, want 200", w.Code)
 		}
 		var resp OfferResp
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatal(err)
 		}
 		if resp.SDP != "answer-sdp" || resp.SessionID != "session-1" {
@@ -353,7 +354,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 			t.Fatalf("status = %d, want 200", w.Code)
 		}
 		var resp voicev2.VoiceRTCDiagnosticsResp
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatal(err)
 		}
 		if resp.SessionID != "session-1" || resp.Issue != voicev2.VoiceRTCConnectivityIssueUDPUnreachable {
@@ -374,7 +375,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 			t.Fatalf("status = %d, want 200", w.Code)
 		}
 		var resp voicev2.VoiceRTCDiagnosticsResp
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatal(err)
 		}
 		if resp.Issue != voicev2.VoiceRTCConnectivityIssueVoiceBridgeUnavailable || resp.Side != voicev2.VoiceRTCConnectivitySideServer {
@@ -421,7 +422,7 @@ func testServiceAuth(t *testing.T, capabilities ...string) (cfg configFile, serv
 		Subject:           "user-1",
 		Capabilities:      capabilities,
 		Audience:          gomode.ScopedTokenAudience,
-		Expiry:            time.Now().Add(time.Hour),
+		Expiry:            apitime.FromTime(time.Now().Add(time.Hour)),
 	}, privateKey)
 	if err != nil {
 		t.Fatal(err)
@@ -445,7 +446,7 @@ func assertErrorResponse(t *testing.T, w *httptest.ResponseRecorder, status int,
 		t.Fatalf("status = %d, want %d", w.Code, status)
 	}
 	var resp voiceapi.ErrorResponse
-	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+	if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 		t.Fatal(err)
 	}
 	if resp.Error.Code != code {

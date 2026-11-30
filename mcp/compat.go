@@ -20,7 +20,8 @@ package mcp
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 )
 
 // compatDefaultProtocolVersion is the version returned when a client requests
@@ -58,12 +59,12 @@ type compatServerCapabilities struct {
 }
 
 type compatToolsCapability struct {
-	ListChanged bool `json:"listChanged,omitempty"`
+	ListChanged bool `json:"listChanged,omitzero"`
 }
 
 type compatResourcesCapability struct {
-	Subscribe   bool `json:"subscribe,omitempty"`
-	ListChanged bool `json:"listChanged,omitempty"`
+	Subscribe   bool `json:"subscribe,omitzero"`
+	ListChanged bool `json:"listChanged,omitzero"`
 }
 
 // compatInitializeParams captures the released initialize fields. It is needed
@@ -88,8 +89,8 @@ type compatListToolsResult struct {
 type compatCallToolResult struct {
 	Meta              MetaObject     `json:"_meta,omitempty"`
 	Content           []ContentBlock `json:"content"`
-	StructuredContent any            `json:"structuredContent,omitempty"`
-	IsError           bool           `json:"isError,omitempty"`
+	StructuredContent any            `json:"structuredContent,omitzero"`
+	IsError           bool           `json:"isError,omitzero"`
 }
 
 // compatListResourcesResult is the 2025-06-18/2025-11-25 resources/list
@@ -127,7 +128,7 @@ func negotiateCompatVersion(requested string) string {
 
 // decodeCompatParams decodes released request params leniently: unknown fields
 // are tolerated so newer client revisions remain compatible.
-func decodeCompatParams(data json.RawMessage, out any) error {
+func decodeCompatParams(data jsontext.Value, out any) error {
 	if len(data) == 0 || bytes.Equal(data, []byte("null")) {
 		return nil
 	}

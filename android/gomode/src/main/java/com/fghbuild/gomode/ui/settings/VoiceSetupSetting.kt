@@ -591,7 +591,7 @@ private fun StagePicker(
     // Only a composable language model takes gateway speech models; another runs its own gateway speech.
     val fixed = languageModel?.takeIf { it.composable != true }
     val models = if (fixed == null) catalogModels else emptyList()
-    val ownSpeech = fixed?.takeIf { VoiceTransport.WebRTC in it.transports.orEmpty() }
+    val ownSpeech = fixed?.takeIf { VoiceTransport.WebRTC in it.transports }
     val modelID =
         when (stage) {
             SpeechStage.RECOGNITION -> resolved?.recognitionModelID

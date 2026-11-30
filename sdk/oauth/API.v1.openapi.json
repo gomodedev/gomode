@@ -22,10 +22,7 @@
             "type": "boolean"
           },
           "code_challenge_methods_supported": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -40,10 +37,7 @@
             "type": "string"
           },
           "grant_types_supported": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -73,10 +67,7 @@
             "type": "boolean"
           },
           "response_types_supported": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -100,10 +91,7 @@
             "type": "string"
           },
           "token_endpoint_auth_methods_supported": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -146,10 +134,7 @@
             "type": "string"
           },
           "redirect_uris": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -338,10 +323,7 @@
         "description": "JWKSet is a JSON Web Key Set response.",
         "properties": {
           "keys": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "$ref": "#/components/schemas/JWK"
             }
@@ -373,10 +355,7 @@
         "description": "ProtectedResourceMetadata is OAuth 2.0 Protected Resource Metadata.",
         "properties": {
           "authorization_servers": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -413,10 +392,7 @@
             }
           },
           "redirect_uris": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -452,10 +428,7 @@
             }
           },
           "redirect_uris": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -488,7 +461,8 @@
             "description": "zero means no expiry",
             "allOf": [
               {
-                "description": "RFC 3339 timestamp"
+                "type": "number",
+                "description": "Seconds since the Unix epoch, with millisecond precision."
               }
             ]
           },
@@ -554,19 +528,13 @@
             "type": "string"
           },
           "grant_types": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
           },
           "redirect_uris": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }

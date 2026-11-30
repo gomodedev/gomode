@@ -276,7 +276,7 @@ func (p PhysicalPosition) validate(prefix string) error {
 type VoiceGatewaySettings struct {
 	Required      bool   `json:"required"`
 	URL           string `json:"url,omitempty"`
-	AuthRequired  bool   `json:"authRequired,omitempty"`
+	AuthRequired  bool   `json:"authRequired,omitzero"`
 	TokenEndpoint string `json:"tokenEndpoint,omitempty"`
 }
 

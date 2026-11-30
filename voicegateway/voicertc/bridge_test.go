@@ -6,7 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -35,7 +36,7 @@ import (
 	"github.com/gomodedev/gomode/voicegateway"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
-	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v1"
+	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 )
 
 // newTestBridge returns a bridge on an ephemeral UDP port without UPnP. It
@@ -1184,7 +1185,7 @@ func TestBridge(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusBadRequest)
-				if err := json.NewEncoder(w).Encode(map[string]any{
+				if err := json.MarshalWrite(w, map[string]any{
 					"error": map[string]string{"type": "invalid_request_error", "message": "insufficient tool messages following tool_calls message"},
 				}); err != nil {
 					t.Error(err)
@@ -1252,7 +1253,7 @@ func TestBridge(t *testing.T) {
 				userStep: fakeLLMStep{reply: llmReply{toolCalls: []llmToolCall{{
 					id:   "call-1",
 					name: "tasks_list",
-					args: json.RawMessage(`{}`),
+					args: jsontext.Value(`{}`),
 				}}}},
 				toolResultStep: fakeLLMStep{deltas: []string{"Done"}, reply: llmReply{text: "Done"}},
 			}
@@ -1276,7 +1277,7 @@ func TestBridge(t *testing.T) {
 				Kind:   voicev2.MessageKindToolResult,
 				ID:     call.ID,
 				Name:   call.Name,
-				Result: json.RawMessage(`{"tasks":[]}`),
+				Result: jsontext.Value(`{"tasks":[]}`),
 			})
 			expectAssistantText(t, ctx, conn, "Done")
 			expectTurnStatus(t, ctx, conn, voicev2.TurnStateIdle)
@@ -1291,7 +1292,7 @@ func TestBridge(t *testing.T) {
 				userStep: fakeLLMStep{reply: llmReply{toolCalls: []llmToolCall{{
 					id:   "call-2",
 					name: "tasks_list",
-					args: json.RawMessage(`{}`),
+					args: jsontext.Value(`{}`),
 				}}}},
 				toolResultStep: fakeLLMStep{deltas: []string{"Done"}, reply: llmReply{text: "Done"}},
 			}
@@ -1314,13 +1315,13 @@ func TestBridge(t *testing.T) {
 				Kind:   voicev2.MessageKindToolResult,
 				ID:     "call-1",
 				Name:   "tasks_list",
-				Result: json.RawMessage(`{"stale":true}`),
+				Result: jsontext.Value(`{"stale":true}`),
 			})
 			writeMessage(t, ctx, conn, voicev2.ToolResult{
 				Kind:   voicev2.MessageKindToolResult,
 				ID:     call.ID,
 				Name:   call.Name,
-				Result: json.RawMessage(`{"tasks":[]}`),
+				Result: jsontext.Value(`{"tasks":[]}`),
 			})
 			expectKind(t, ctx, conn, voicev2.MessageKindError)
 			expectAssistantText(t, ctx, conn, "Done")
@@ -1816,7 +1817,7 @@ func TestBackendForConfigChat(t *testing.T) {
 		var body struct {
 			Model string `json:"model"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if err := json.UnmarshalRead(r.Body, &body); err != nil {
 			t.Error(err)
 		}
 		if body.Model != "custom-model" {

@@ -77,10 +77,10 @@ const DisplayExtension = "com.fghbuild.gomode/display"
 // build that map, so generated SDKs carry each extension identifier.
 type ClientExtensions struct {
 	// Display is present while glasses are connected.
-	Display *Display `json:"com.fghbuild.gomode/display,omitempty"`
+	Display *Display `json:"com.fghbuild.gomode/display,omitzero"`
 	// Input is present while connected glasses can produce input; see
 	// InputExtension.
-	Input *InputDevice `json:"com.fghbuild.gomode/input,omitempty"`
+	Input *InputDevice `json:"com.fghbuild.gomode/input,omitzero"`
 }
 
 // Display describes one connected display so a server can fit its content to

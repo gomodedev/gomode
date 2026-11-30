@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/internal/pairing"
+	"github.com/maruel/apisdkgen/apitime"
 )
 
 // UserAgent bounds browser metadata to 256 bytes while preserving valid UTF-8.
@@ -145,7 +146,7 @@ func (s *engine) lookup(ip netip.Addr, code, subject string) (LookupResponse, *p
 	if err != nil {
 		return LookupResponse{}, err
 	}
-	return LookupResponse{UserCode: p.code, IP: p.ip, UserAgent: p.agent, CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt, CSRFToken: s.csrf(p, subject)}, nil
+	return LookupResponse{UserCode: p.code, IP: p.ip, UserAgent: p.agent, CreatedAt: apitime.FromTime(p.CreatedAt), ExpiresAt: apitime.FromTime(p.ExpiresAt), CSRFToken: s.csrf(p, subject)}, nil
 }
 
 // reserveDecision prevents competing decisions while its audit is persisted outside mu.

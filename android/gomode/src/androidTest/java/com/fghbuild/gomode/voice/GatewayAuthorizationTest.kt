@@ -210,7 +210,7 @@ class GatewayAuthorizationTest {
                                     webShell =
                                         settings.webShell.copy(
                                             toolGroups =
-                                                settings.webShell.toolGroups.orEmpty().map {
+                                                settings.webShell.toolGroups.map {
                                                     it.copy(endpoint = "/api/other")
                                                 },
                                         ),

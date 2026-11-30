@@ -247,7 +247,7 @@ VoiceChoice describes a selectable backend without exposing its credentials.
 |-------|------|-------------|----------|
 | `id` | `string` | ID is the operator-configured id. It stays the same while the choice's settings change, so clients save it; a saved id the catalog no longer lists falls back to the default. | yes |
 | `label` | `string` |  | yes |
-| `transports` | `VoiceTransport[] \| null` |  | yes |
+| `transports` | `VoiceTransport[]` |  | yes |
 | `voices` | `Voice[]` | Voices lists the selectable voices. Omitted when the choice does not offer voice selection. |  |
 | `speechModes` | `SpeechConfig[]` | SpeechModes lists supported input/output ownership combinations. Missing metadata from older gateways means transport defaults only. |  |
 | `composable` | `boolean` | Composable allows independent recognition and synthesis model selections. |  |
@@ -291,8 +291,8 @@ offered family.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
-| `choices` | `VoiceChoice[] \| null` |  | yes |
-| `defaults` | `VoiceChoiceDefault[] \| null` | Defaults holds one entry per offered transport, ordered by transport name. | yes |
+| `choices` | `VoiceChoice[]` |  | yes |
+| `defaults` | `VoiceChoiceDefault[]` | Defaults holds one entry per offered transport, ordered by transport name. | yes |
 | `recognitionModels` | `RecognitionModel[]` | RecognitionModels lists gateway recognition stages in preference order. |  |
 | `synthesisModels` | `SynthesisModel[]` | SynthesisModels lists gateway synthesis stages in preference order. |  |
 | `stunServers` | `string[]` | STUNServers lists the stun: or stuns: URLs a WebRTC client configures as its ICE servers. Omitted means none: the client gathers host candidates only and contacts no STUN server. |  |
@@ -478,7 +478,7 @@ SessionSetup is the client message that initializes a voice session.
 |-------|------|-------------|----------|
 | `kind` | `MessageKind` | Kind must be "session.setup". | yes |
 | `voice` | `VoiceConfig` | Voice contains the requested voice and language. | yes |
-| `tools` | `ToolDeclaration[] \| null` | Tools declares the client-side tools the assistant may call. | yes |
+| `tools` | `ToolDeclaration[]` | Tools declares the client-side tools the assistant may call. | yes |
 | `context` | `Context` | Context provides initial instructions or text context for the session. | yes |
 | `includeReasoning` | `boolean` | IncludeReasoning requests optional provider reasoning output for this session. It does not enable thinking or change reasoning effort. |  |
 | `speech` | `SpeechConfig` | Speech selects the owner of recognition and synthesis for this session. |  |

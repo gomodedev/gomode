@@ -14,7 +14,8 @@ package voicetest
 
 import (
 	_ "embed"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
@@ -35,7 +36,7 @@ type Step struct {
 	// From is the side that sent Message.
 	From Sender `json:"from"`
 	// Message is the protocol message as sent on the WebSocket.
-	Message json.RawMessage `json:"message"`
+	Message jsontext.Value `json:"message"`
 	// Kind is Message's kind; TextSession sets it.
 	Kind voicev2.MessageKind `json:"-"`
 }
@@ -62,13 +63,13 @@ func TextSession() []Step {
 // GatewayReplies returns the gateway messages recorded after the first client
 // message of kind, up to the next client message. It returns nil when no
 // client message has that kind.
-func GatewayReplies(kind voicev2.MessageKind) []json.RawMessage {
+func GatewayReplies(kind voicev2.MessageKind) []jsontext.Value {
 	steps := TextSession()
 	for i, s := range steps {
 		if s.From != Client || s.Kind != kind {
 			continue
 		}
-		var replies []json.RawMessage
+		var replies []jsontext.Value
 		for _, r := range steps[i+1:] {
 			if r.From == Client {
 				break

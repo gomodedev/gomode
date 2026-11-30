@@ -4,7 +4,8 @@ package voicertc
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -493,7 +494,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 		if call.ID == "" || call.Name != "lookup" || string(call.Args) != `{"key":7}` {
 			t.Fatalf("tool call: %+v", call)
 		}
-		result, err := json.Marshal(&voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: json.RawMessage(`{"value":"done"}`)})
+		result, err := json.Marshal(&voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"value":"done"}`)})
 		if err != nil {
 			t.Fatal(err)
 		}

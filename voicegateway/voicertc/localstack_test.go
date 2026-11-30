@@ -6,7 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -229,7 +230,7 @@ func TestLocalStackSession(t *testing.T) {
 		setup := mustJSON(t, voicev2.SessionSetup{
 			Kind:  voicev2.MessageKindSessionSetup,
 			Voice: voicev2.VoiceConfig{Name: "local", Language: "en"},
-			Tools: []voicev2.ToolDeclaration{{Name: "tasks_list", Description: "List tasks", Parameters: json.RawMessage(`{"type":"object"}`)}},
+			Tools: []voicev2.ToolDeclaration{{Name: "tasks_list", Description: "List tasks", Parameters: jsontext.Value(`{"type":"object"}`)}},
 		})
 		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
 			t.Fatal(err)
@@ -254,7 +255,7 @@ func TestLocalStackSession(t *testing.T) {
 
 		// Return the tool result; the turn should then speak.
 		result := mustJSON(t, voicev2.ToolResult{
-			Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: json.RawMessage(`{"tasks":[]}`),
+			Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"tasks":[]}`),
 		})
 		if err := sess.acceptClientMessage(t.Context(), result); err != nil {
 			t.Fatal(err)
@@ -287,7 +288,7 @@ func TestLocalStackSession(t *testing.T) {
 		t.Cleanup(func() { _ = sess.close() })
 		setup := mustJSON(t, voicev2.SessionSetup{
 			Kind:  voicev2.MessageKindSessionSetup,
-			Tools: []voicev2.ToolDeclaration{{Name: "tasks_list", Description: "List tasks", Parameters: json.RawMessage(`{"type":"object"}`)}},
+			Tools: []voicev2.ToolDeclaration{{Name: "tasks_list", Description: "List tasks", Parameters: jsontext.Value(`{"type":"object"}`)}},
 		})
 		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
 			t.Fatal(err)
@@ -296,7 +297,7 @@ func TestLocalStackSession(t *testing.T) {
 		mustAcceptMic(t, sess, silencePCM(vadSilenceHangoverMS+vadFrameMS))
 		waitForKind(t, sink, voicev2.MessageKindToolCall)
 		call := decodeToolCall(t, sink)
-		result := mustJSON(t, voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: json.RawMessage(`{"type":"object"}`)})
+		result := mustJSON(t, voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"type":"object"}`)})
 		if err := sess.acceptClientMessage(t.Context(), result); err != nil {
 			t.Fatal(err)
 		}
@@ -419,7 +420,7 @@ func TestLocalStackSession(t *testing.T) {
 				reply: llmReply{toolCalls: []llmToolCall{{
 					id:   "call-1",
 					name: "tasks_list",
-					args: json.RawMessage(`{"type":"object"}`),
+					args: jsontext.Value(`{"type":"object"}`),
 				}}},
 			},
 		}
@@ -434,7 +435,7 @@ func TestLocalStackSession(t *testing.T) {
 
 		setup := mustJSON(t, voicev2.SessionSetup{
 			Kind:  voicev2.MessageKindSessionSetup,
-			Tools: []voicev2.ToolDeclaration{{Name: "tasks_list", Parameters: json.RawMessage(`{"type":"object"}`)}},
+			Tools: []voicev2.ToolDeclaration{{Name: "tasks_list", Parameters: jsontext.Value(`{"type":"object"}`)}},
 		})
 		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
 			t.Fatal(err)
@@ -464,13 +465,13 @@ func TestLocalStackSession(t *testing.T) {
 				reply: llmReply{toolCalls: []llmToolCall{{
 					id:   "call-1",
 					name: "tasks_list",
-					args: json.RawMessage(`{"type":"object"}`),
+					args: jsontext.Value(`{"type":"object"}`),
 				}}},
 			},
 			toolResultSteps: []fakeLLMStep{
 				{
 					deltas: []string{"Checking details. "},
-					reply:  llmReply{toolCalls: []llmToolCall{{id: "call-2", name: "tasks_get", args: json.RawMessage(`{"type":"object"}`)}}},
+					reply:  llmReply{toolCalls: []llmToolCall{{id: "call-2", name: "tasks_get", args: jsontext.Value(`{"type":"object"}`)}}},
 				},
 				{deltas: []string{"Done. Next"}, reply: llmReply{text: "Done. Next"}},
 			},
@@ -487,8 +488,8 @@ func TestLocalStackSession(t *testing.T) {
 		setup := mustJSON(t, voicev2.SessionSetup{
 			Kind: voicev2.MessageKindSessionSetup,
 			Tools: []voicev2.ToolDeclaration{
-				{Name: "tasks_list", Parameters: json.RawMessage(`{"type":"object"}`)},
-				{Name: "tasks_get", Parameters: json.RawMessage(`{"type":"object"}`)},
+				{Name: "tasks_list", Parameters: jsontext.Value(`{"type":"object"}`)},
+				{Name: "tasks_get", Parameters: jsontext.Value(`{"type":"object"}`)},
 			},
 		})
 		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
@@ -500,7 +501,7 @@ func TestLocalStackSession(t *testing.T) {
 		}
 		waitForKindCount(t, sink, voicev2.MessageKindToolCall, 1)
 		result := mustJSON(t, voicev2.ToolResult{
-			Kind: voicev2.MessageKindToolResult, ID: "call-1", Name: "tasks_list", Result: json.RawMessage(`{"tasks":[]}`),
+			Kind: voicev2.MessageKindToolResult, ID: "call-1", Name: "tasks_list", Result: jsontext.Value(`{"tasks":[]}`),
 		})
 		if err := sess.acceptClientMessage(t.Context(), result); err != nil {
 			t.Fatal(err)
@@ -508,7 +509,7 @@ func TestLocalStackSession(t *testing.T) {
 		waitForKindCount(t, sink, voicev2.MessageKindToolCall, 2)
 
 		result = mustJSON(t, voicev2.ToolResult{
-			Kind: voicev2.MessageKindToolResult, ID: "call-2", Name: "tasks_get", Result: json.RawMessage(`{"task":null}`),
+			Kind: voicev2.MessageKindToolResult, ID: "call-2", Name: "tasks_get", Result: jsontext.Value(`{"task":null}`),
 		})
 		if err := sess.acceptClientMessage(t.Context(), result); err != nil {
 			t.Fatal(err)
@@ -704,7 +705,7 @@ func TestLocalStackResponseCorrelation(t *testing.T) {
 			}
 		})
 		for _, message := range []any{
-			voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Tools: []voicev2.ToolDeclaration{{Name: "tasks_list", Parameters: json.RawMessage(`{"type":"object"}`)}}},
+			voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Tools: []voicev2.ToolDeclaration{{Name: "tasks_list", Parameters: jsontext.Value(`{"type":"object"}`)}}},
 			voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "List tasks"},
 		} {
 			if err := s.acceptClientMessage(t.Context(), mustJSON(t, message)); err != nil {
@@ -713,7 +714,7 @@ func TestLocalStackResponseCorrelation(t *testing.T) {
 		}
 		sink.waitKind(t, voicev2.MessageKindToolCall)
 		call := decodeToolCall(t, &sink.captureSink)
-		if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: json.RawMessage(`[]`)})); err != nil {
+		if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`[]`)})); err != nil {
 			t.Fatal(err)
 		}
 		sink.waitKindCount(t, voicev2.MessageKindSessionUsage, 2)
@@ -951,7 +952,7 @@ func (c *failingConversation) user(context.Context, string) (llmStep, error) {
 	return llmStep{}, c.userErr
 }
 
-func (c *failingConversation) toolResult(context.Context, string, string, json.RawMessage) (llmStep, error) {
+func (c *failingConversation) toolResult(context.Context, string, string, jsontext.Value) (llmStep, error) {
 	return llmStep{}, c.toolResultErr
 }
 
@@ -1081,7 +1082,7 @@ func TestGenaiToolDefs(t *testing.T) {
 		tools, err := genaiToolDefs([]voicev2.ToolDeclaration{{
 			Name:        "tasks_list",
 			Description: "List tasks",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer"}}}`),
+			Parameters:  jsontext.Value(`{"type":"object","properties":{"limit":{"type":"integer"}}}`),
 		}})
 		if err != nil {
 			t.Fatal(err)
@@ -1107,7 +1108,7 @@ func TestGenaiToolDefs(t *testing.T) {
 		t.Parallel()
 		tools, err := genaiToolDefs([]voicev2.ToolDeclaration{{
 			Name: "tasks_list", Description: "List tasks",
-			Parameters: json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer","minimum":1}},"required":["limit"],"additionalProperties":false}`),
+			Parameters: jsontext.Value(`{"type":"object","properties":{"limit":{"type":"integer","minimum":1}},"required":["limit"],"additionalProperties":false}`),
 		}})
 		if err != nil {
 			t.Fatal(err)
@@ -1134,7 +1135,7 @@ func TestGenaiToolDefs(t *testing.T) {
 		for _, raw := range []string{`null`, `[]`, `true`, `{}`, `{"type":null}`, `{"type":"string"}`, `{"type":1}`, `{"properties":{"limit":{"type":"integer"}}}`, `{"type":`} {
 			t.Run(raw, func(t *testing.T) {
 				t.Parallel()
-				_, err := genaiToolDefs([]voicev2.ToolDeclaration{{Name: "hang_up", Description: "End the call", Parameters: json.RawMessage(raw)}})
+				_, err := genaiToolDefs([]voicev2.ToolDeclaration{{Name: "hang_up", Description: "End the call", Parameters: jsontext.Value(raw)}})
 				if err == nil || !strings.Contains(err.Error(), "hang_up") {
 					t.Fatalf("error = %v, want named tool schema error", err)
 				}
@@ -1147,7 +1148,7 @@ func TestGenaiToolDefs(t *testing.T) {
 		_, err := genaiToolDefs([]voicev2.ToolDeclaration{{
 			Name:        "bad name",
 			Description: "Bad",
-			Parameters:  json.RawMessage(`{"type":`),
+			Parameters:  jsontext.Value(`{"type":`),
 		}})
 		if err == nil {
 			t.Fatal("expected error")
@@ -1179,7 +1180,7 @@ func TestGenaiConversation(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					var wire map[string]json.RawMessage
+					var wire map[string]jsontext.Value
 					if err := json.Unmarshal(data, &wire); err != nil {
 						t.Fatal(err)
 					}
@@ -1200,7 +1201,7 @@ func TestGenaiConversation(t *testing.T) {
 		conv := (&genaiLLMAdapter{provider: p, effort: genai.EffortOff}).newConversation("Answer briefly.", []voicev2.ToolDeclaration{{
 			Name:        "tasks_list",
 			Description: "List tasks",
-			Parameters:  json.RawMessage(`{"type":"object"}`),
+			Parameters:  jsontext.Value(`{"type":"object"}`),
 		}}, true)
 		conv.addContext("Project: example")
 
@@ -1226,7 +1227,7 @@ func TestGenaiConversation(t *testing.T) {
 		}
 		callID := reply.toolCalls[0].id
 
-		step, err = conv.toolResult(t.Context(), reply.toolCalls[0].id, reply.toolCalls[0].name, json.RawMessage(`{"tasks":[]}`))
+		step, err = conv.toolResult(t.Context(), reply.toolCalls[0].id, reply.toolCalls[0].name, jsontext.Value(`{"tasks":[]}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1349,7 +1350,7 @@ func TestLocalStackModelsForConfig(t *testing.T) {
 				Voice  string `json:"voice"`
 				Stream bool   `json:"stream"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			if err := json.UnmarshalRead(r.Body, &req); err != nil {
 				t.Error(err)
 				return
 			}
@@ -1499,12 +1500,14 @@ type geminiSpeechTestTransport struct{ t *testing.T }
 
 func (tr geminiSpeechTestTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	var request struct {
-		Model            string
+		Model            string `json:"model"`
 		GenerationConfig struct {
-			SpeechConfig []struct{ Voice string } `json:"speech_config"`
+			SpeechConfig []struct {
+				Voice string `json:"voice"`
+			} `json:"speech_config"`
 		} `json:"generation_config"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	if err := json.UnmarshalRead(r.Body, &request); err != nil {
 		return nil, err
 	}
 	if request.Model != "gemini-3.8-flash-lite-tts" || len(request.GenerationConfig.SpeechConfig) != 1 || request.GenerationConfig.SpeechConfig[0].Voice != "Kore" {
@@ -1744,7 +1747,7 @@ func TestLocalStackModelsForConfigOpenAICompatible(t *testing.T) {
 						} `json:"tool_calls"`
 					} `json:"messages"`
 				}
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				if err := json.UnmarshalRead(r.Body, &body); err != nil {
 					t.Error(err)
 				}
 				if body.Model != "qwen3-8-27b" || !body.Stream {
@@ -1811,7 +1814,7 @@ func TestLocalStackModelsForConfigOpenAICompatible(t *testing.T) {
 			if len(text) != 0 || len(reply.toolCalls) == 0 || reply.toolCalls[0].id != "call-1" || reply.toolCalls[0].name != "tasks_list" || string(reply.toolCalls[0].args) != `{"limit":1}` {
 				t.Fatalf("text = %v, tool reply = %+v", text, reply.toolCalls)
 			}
-			step, err = conv.toolResult(t.Context(), reply.toolCalls[0].id, reply.toolCalls[0].name, json.RawMessage(`{"tasks":["Task one"]}`))
+			step, err = conv.toolResult(t.Context(), reply.toolCalls[0].id, reply.toolCalls[0].name, jsontext.Value(`{"tasks":["Task one"]}`))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2077,7 +2080,7 @@ func (echoConv) user(_ context.Context, text string) (llmStep, error) {
 	return newLLMStep([]string{"echo: " + text}, llmReply{text: "echo: " + text}, nil), nil
 }
 
-func (echoConv) toolResult(context.Context, string, string, json.RawMessage) (llmStep, error) {
+func (echoConv) toolResult(context.Context, string, string, jsontext.Value) (llmStep, error) {
 	return newLLMStep([]string{"done"}, llmReply{text: "done"}, nil), nil
 }
 
@@ -2100,7 +2103,7 @@ func (l *blockingLLM) user(ctx context.Context, _ string) (llmStep, error) {
 	}, nil
 }
 
-func (l *blockingLLM) toolResult(ctx context.Context, _, _ string, _ json.RawMessage) (llmStep, error) {
+func (l *blockingLLM) toolResult(ctx context.Context, _, _ string, _ jsontext.Value) (llmStep, error) {
 	return l.user(ctx, "")
 }
 
@@ -2178,7 +2181,7 @@ func (reasoningConversation) user(context.Context, string) (llmStep, error) {
 	return reasoningStep(), nil
 }
 
-func (reasoningConversation) toolResult(context.Context, string, string, json.RawMessage) (llmStep, error) {
+func (reasoningConversation) toolResult(context.Context, string, string, jsontext.Value) (llmStep, error) {
 	return reasoningStep(), nil
 }
 
@@ -2228,7 +2231,7 @@ func (c *fakeConversation) user(context.Context, string) (llmStep, error) {
 	return newLLMStep(c.userStep.deltas, c.userStep.reply, c.userStep.err), nil
 }
 
-func (c *fakeConversation) toolResult(_ context.Context, id, _ string, _ json.RawMessage) (llmStep, error) {
+func (c *fakeConversation) toolResult(_ context.Context, id, _ string, _ jsontext.Value) (llmStep, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.toolResultCount++
@@ -2391,7 +2394,7 @@ func (c *smokeLLMConversation) user(context.Context, string) (llmStep, error) {
 	return newLLMStep([]string{c.text}, llmReply{text: c.text}, nil), nil
 }
 
-func (c *smokeLLMConversation) toolResult(context.Context, string, string, json.RawMessage) (llmStep, error) {
+func (c *smokeLLMConversation) toolResult(context.Context, string, string, jsontext.Value) (llmStep, error) {
 	return newLLMStep([]string{c.text}, llmReply{text: c.text}, nil), nil
 }
 
@@ -2602,7 +2605,7 @@ func newQwen3TTSFake(t *testing.T, model string) *llamaTTSAdapter {
 	const prefix = "<|codec_language_"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in llamacpp.TokenizeRequest
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || r.URL.Path != "/tokenize" || !in.WithPieces {
+		if err := json.UnmarshalRead(r.Body, &in); err != nil || r.URL.Path != "/tokenize" || !in.WithPieces {
 			t.Errorf("tokenize request %s %+v: %v", r.URL.Path, in, err)
 			return
 		}
@@ -2618,7 +2621,7 @@ func newQwen3TTSFake(t *testing.T, model string) *llamaTTSAdapter {
 				tokens = append(tokens, token{2, "<|"}, token{3, "codec_language_" + name})
 			}
 		}
-		if err := json.NewEncoder(w).Encode(map[string][]token{"tokens": tokens}); err != nil {
+		if err := json.MarshalWrite(w, map[string][]token{"tokens": tokens}); err != nil {
 			t.Error(err)
 		}
 	}))

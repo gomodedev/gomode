@@ -8,7 +8,6 @@ import com.fghbuild.mcp.sdk.v1.ApiException
 import com.fghbuild.mcp.sdk.v1.CacheScope
 import com.fghbuild.mcp.sdk.v1.Capabilities
 import com.fghbuild.mcp.sdk.v1.Implementation
-import com.fghbuild.mcp.sdk.v1.JSONPresence
 import com.fghbuild.mcp.sdk.v1.JSONRPCNotification
 import com.fghbuild.mcp.sdk.v1.NotificationMethod
 import com.fghbuild.mcp.sdk.v1.ResourceContent
@@ -668,12 +667,9 @@ class ServiceMonitorTest {
                             jsonrpc = "2.0",
                             method = NotificationMethod.ResourcesUpdated,
                             params =
-                                JSONPresence
-                                    .Value(
-                                        buildJsonObject {
-                                            put("uri", uri)
-                                        },
-                                    ),
+                                buildJsonObject {
+                                    put("uri", uri)
+                                },
                         ),
                     ),
             )
@@ -689,22 +685,20 @@ class ServiceMonitorTest {
                         jsonrpc = "2.0",
                         method = NotificationMethod.SubscriptionsInitialState,
                         params =
-                            JSONPresence.Value(
-                                buildJsonObject {
-                                    put("uri", uri)
-                                    put(
-                                        "contents",
-                                        kotlinx.serialization.json.buildJsonArray {
-                                            add(
-                                                buildJsonObject {
-                                                    put("uri", uri)
-                                                    put("text", text)
-                                                },
-                                            )
-                                        },
-                                    )
-                                },
-                            ),
+                            buildJsonObject {
+                                put("uri", uri)
+                                put(
+                                    "contents",
+                                    kotlinx.serialization.json.buildJsonArray {
+                                        add(
+                                            buildJsonObject {
+                                                put("uri", uri)
+                                                put("text", text)
+                                            },
+                                        )
+                                    },
+                                )
+                            },
                     ),
                 ),
             )

@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -70,7 +70,7 @@ func testNativeTTS(t *testing.T, provider string) {
 		a := nativeTTSClient(t, provider, func(w http.ResponseWriter, r *http.Request) {
 			if provider == "llama" {
 				var in llamacpp.SpeechRequest
-				if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				if err := json.UnmarshalRead(r.Body, &in); err != nil {
 					t.Error(err)
 					return
 				}
@@ -97,7 +97,7 @@ func testNativeTTS(t *testing.T, provider string) {
 					})
 					body = z
 				}
-				if err := json.NewDecoder(body).Decode(&in); err != nil {
+				if err := json.UnmarshalRead(body, &in); err != nil {
 					t.Error(err)
 					return
 				}

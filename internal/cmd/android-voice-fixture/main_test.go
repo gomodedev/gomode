@@ -9,7 +9,8 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"log/slog"
@@ -67,7 +68,7 @@ func TestFixtureFrontendPreparation(t *testing.T) {
 			t.Fatal(err)
 		}
 		var stats fixtureStats
-		err = json.NewDecoder(resp.Body).Decode(&stats)
+		err = json.UnmarshalRead(resp.Body, &stats)
 		if closeErr := resp.Body.Close(); err == nil {
 			err = closeErr
 		}
@@ -125,9 +126,9 @@ func TestFixtureSettingsValidate(t *testing.T) {
 // rpcResponse is a JSON-RPC response with its result and error left raw so a
 // test can inspect the fields the app's generated DTOs require.
 type rpcResponse struct {
-	ID     int             `json:"id"`
-	Result json.RawMessage `json:"result"`
-	Error  json.RawMessage `json:"error"`
+	ID     int            `json:"id"`
+	Result jsontext.Value `json:"result"`
+	Error  jsontext.Value `json:"error"`
 }
 
 func httpGet(t *testing.T, url string) (*http.Response, error) {
@@ -159,7 +160,7 @@ func TestFixtureServesSettings(t *testing.T) {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
 	var got gomode.Settings
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+	if err := json.UnmarshalRead(resp.Body, &got); err != nil {
 		t.Fatal(err)
 	}
 	if got.Service != "gomode-fixture" {
@@ -182,7 +183,7 @@ func TestFixtureVoiceChoices(t *testing.T) {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
 	var catalog voicev2.VoiceChoicesResp
-	if err := json.NewDecoder(resp.Body).Decode(&catalog); err != nil {
+	if err := json.UnmarshalRead(resp.Body, &catalog); err != nil {
 		t.Fatal(err)
 	}
 	if len(catalog.Choices) != 1 || catalog.Choices[0].ID != catalog.DefaultChoiceID(voicev2.VoiceTransportText) ||
@@ -221,7 +222,7 @@ func TestFixtureMCPResultsAreComplete(t *testing.T) {
 			}
 			defer func() { _ = resp.Body.Close() }()
 			var envelope rpcResponse
-			if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+			if err := json.UnmarshalRead(resp.Body, &envelope); err != nil {
 				t.Fatal(err)
 			}
 			if envelope.ID != 7 {
@@ -230,7 +231,7 @@ func TestFixtureMCPResultsAreComplete(t *testing.T) {
 			if len(envelope.Error) != 0 {
 				t.Fatalf("error = %s, want a result", envelope.Error)
 			}
-			var fields map[string]json.RawMessage
+			var fields map[string]jsontext.Value
 			if err := json.Unmarshal(envelope.Result, &fields); err != nil {
 				t.Fatal(err)
 			}
@@ -345,7 +346,7 @@ func TestFixtureSettingsGate(t *testing.T) {
 			t.Fatal(err)
 		}
 		var s fixtureStats
-		err = json.NewDecoder(resp.Body).Decode(&s)
+		err = json.UnmarshalRead(resp.Body, &s)
 		if closeErr := resp.Body.Close(); err == nil {
 			err = closeErr
 		}
@@ -445,7 +446,7 @@ func TestProductionGateway(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = resp.Body.Close() })
 		var catalog voicev2.VoiceChoicesResp
-		if err := json.NewDecoder(resp.Body).Decode(&catalog); err != nil {
+		if err := json.UnmarshalRead(resp.Body, &catalog); err != nil {
 			t.Fatal(err)
 		}
 		if len(catalog.Choices) != 1 || catalog.Choices[0].ID != "production" ||

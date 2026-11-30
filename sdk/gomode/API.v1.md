@@ -114,7 +114,7 @@ WebShellSettings describes the hosted frontend's native-shell contract.
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `bridgeVersion` | `int` | BridgeVersion is the hosted-frontend/native bridge contract version. A shell must reject manifests whose bridge version differs from the bridge version implemented by that shell. | yes |
-| `toolGroups` | `ToolGroup[] \| null` |  | yes |
+| `toolGroups` | `ToolGroup[]` |  | yes |
 | `voiceGateway` | `VoiceGatewaySettings` |  | yes |
 
 ### Settings
@@ -153,7 +153,7 @@ must ignore fields they do not know.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
-| `inputs` | `Input[] \| null` | Inputs is not empty. A server ignores values it does not know. | yes |
+| `inputs` | `Input[]` | Inputs is not empty. A server ignores values it does not know. | yes |
 
 ### ClientExtensions
 
@@ -173,7 +173,7 @@ content. Each group contains at most 50 URIs. Empty aspects match any change.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
-| `uris` | `string[] \| null` |  | yes |
+| `uris` | `string[]` |  | yes |
 | `aspects` | `string[]` |  |  |
 
 ### ConversationContext
@@ -190,7 +190,7 @@ omit it because their standard contents already carry the same text.
 | `uri` | `string` |  | yes |
 | `epoch` | `string` |  | yes |
 | `version` | `int64` |  | yes |
-| `dependencies` | `ResourceDependency[] \| null` |  | yes |
+| `dependencies` | `ResourceDependency[]` |  | yes |
 | `content` | `string` |  |  |
 
 ### ConversationResultMeta
@@ -228,7 +228,7 @@ on a tool result or an input result, as InputExtension documents.
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `handle` | `string` | Handle is opaque to the client, which returns it verbatim in the next input request. It holds 1 to MaxInputHandleBytes bytes. | yes |
-| `inputs` | `Input[] \| null` | Inputs lists the inputs the content takes; it is not empty. A client ignores values it does not know. | yes |
+| `inputs` | `Input[]` | Inputs lists the inputs the content takes; it is not empty. A client ignores values it does not know. | yes |
 
 ### LocationWiFi
 
@@ -278,7 +278,7 @@ SkillMCPServer declares which tools from an MCP endpoint belong to one skill.
 | `endpoint` | `string` |  | yes |
 | `protocolVersion` | `string` | ProtocolVersion is the MCP protocol version spoken by this endpoint. | yes |
 | `authRequired` | `boolean` |  | yes |
-| `tools` | `string[] \| null` | Tools is the explicit allowlist of MCP tool names activated by the skill. | yes |
+| `tools` | `string[]` | Tools is the explicit allowlist of MCP tool names activated by the skill. | yes |
 
 ### SkillGoMode
 
@@ -287,7 +287,7 @@ SkillGoMode contains Go Mode-specific SKILL.md frontmatter fields.
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `activation` | `SkillActivation` |  |  |
-| `mcpServers` | `SkillMCPServer[] \| null` |  | yes |
+| `mcpServers` | `SkillMCPServer[]` |  | yes |
 
 ### SkillFrontmatter
 

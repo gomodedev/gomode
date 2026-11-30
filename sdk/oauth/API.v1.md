@@ -36,10 +36,10 @@ AuthorizationServerMetadata is OAuth/OIDC discovery metadata.
 | `registration_endpoint` | `string` |  | yes |
 | `revocation_endpoint` | `string` |  |  |
 | `end_session_endpoint` | `string` |  |  |
-| `response_types_supported` | `string[] \| null` |  | yes |
-| `grant_types_supported` | `string[] \| null` |  | yes |
-| `code_challenge_methods_supported` | `string[] \| null` |  | yes |
-| `token_endpoint_auth_methods_supported` | `string[] \| null` |  | yes |
+| `response_types_supported` | `string[]` |  | yes |
+| `grant_types_supported` | `string[]` |  | yes |
+| `code_challenge_methods_supported` | `string[]` |  | yes |
+| `token_endpoint_auth_methods_supported` | `string[]` |  | yes |
 | `introspection_endpoint_auth_methods_supported` | `string[]` |  |  |
 | `revocation_endpoint_auth_methods_supported` | `string[]` |  |  |
 | `scopes_supported` | `string[]` |  |  |
@@ -56,7 +56,7 @@ ProtectedResourceMetadata is OAuth 2.0 Protected Resource Metadata.
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `resource` | `string` |  | yes |
-| `authorization_servers` | `string[] \| null` |  | yes |
+| `authorization_servers` | `string[]` |  | yes |
 | `scopes_supported` | `string[]` |  |  |
 | `resource_documentation` | `string` |  |  |
 
@@ -84,7 +84,7 @@ JWKSet is a JSON Web Key Set response.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
-| `keys` | `JWK[] \| null` |  | yes |
+| `keys` | `JWK[]` |  | yes |
 
 ### ClientIDMetadataDocument
 
@@ -94,7 +94,7 @@ ClientIDMetadataDocument describes an OAuth client identified by its HTTPS metad
 |-------|------|-------------|----------|
 | `client_id` | `string` |  | yes |
 | `client_name` | `string` |  | yes |
-| `redirect_uris` | `string[] \| null` |  | yes |
+| `redirect_uris` | `string[]` |  | yes |
 | `token_endpoint_auth_method` | `string` |  |  |
 | `grant_types` | `string[]` |  |  |
 | `response_types` | `string[]` |  |  |
@@ -108,7 +108,7 @@ RegisterRequest is a dynamic client registration request.
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `client_name` | `string` |  | yes |
-| `redirect_uris` | `string[] \| null` |  | yes |
+| `redirect_uris` | `string[]` |  | yes |
 | `token_endpoint_auth_method` | `string` |  | yes |
 | `grant_types` | `string[]` |  |  |
 
@@ -121,7 +121,7 @@ RegisterResponse is a dynamic client registration response (RFC 7592).
 | `client_id` | `string` |  | yes |
 | `client_id_issued_at` | `int64` |  | yes |
 | `client_name` | `string` |  |  |
-| `redirect_uris` | `string[] \| null` |  | yes |
+| `redirect_uris` | `string[]` |  | yes |
 | `token_endpoint_auth_method` | `string` |  | yes |
 | `grant_types` | `string[]` |  |  |
 | `registration_access_token` | `string` |  |  |
@@ -135,9 +135,9 @@ Nil pointer fields leave the corresponding client field unchanged.
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `client_name` | `string` |  |  |
-| `redirect_uris` | `string[] \| null` |  |  |
+| `redirect_uris` | `string[]` |  |  |
 | `token_endpoint_auth_method` | `string` |  |  |
-| `grant_types` | `string[] \| null` |  |  |
+| `grant_types` | `string[]` |  |  |
 
 ### Token
 
@@ -148,7 +148,7 @@ Token holds an OAuth 2.0 access token and associated metadata.
 | `AccessToken` | `string` |  | yes |
 | `TokenType` | `string` | e.g., "Bearer"; always set by the constructor | yes |
 | `RefreshToken` | `string` |  | yes |
-| `Expiry` | `RFC 3339 timestamp` | zero means no expiry | yes |
+| `Expiry` | `time (seconds)` | zero means no expiry | yes |
 
 ### TokenResponse
 

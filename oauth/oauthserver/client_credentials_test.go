@@ -5,7 +5,7 @@ package oauthserver
 
 import (
 	"crypto/rsa"
-	"encoding/json"
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -64,7 +64,7 @@ func TestClientCredentialsGrant(t *testing.T) {
 			t.Fatalf("client_credentials grant = %d %s", response.Code, response.Body.String())
 		}
 		var token oauth.TokenResponse
-		if err := json.NewDecoder(response.Body).Decode(&token); err != nil {
+		if err := json.UnmarshalRead(response.Body, &token); err != nil {
 			t.Fatalf("decode token response: %v", err)
 		}
 		if token.RefreshToken != "" {
@@ -183,7 +183,7 @@ func TestClientCredentialsGrant(t *testing.T) {
 			t.Fatalf("client_credentials grant = %d %s", issued.Code, issued.Body.String())
 		}
 		var token oauth.TokenResponse
-		if err := json.NewDecoder(issued.Body).Decode(&token); err != nil {
+		if err := json.UnmarshalRead(issued.Body, &token); err != nil {
 			t.Fatalf("decode token response: %v", err)
 		}
 		revokeAssertion := makeClientAssertionClaims(t, key, "client-signing-key", &clientAssertionClaims{

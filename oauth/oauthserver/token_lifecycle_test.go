@@ -9,7 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"encoding/pem"
 	"math/big"
 	"slices"
@@ -18,7 +18,8 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/oauth"
-	v5 "github.com/gomodedev/gomode/oauth/oauthserver/data/v5"
+	v6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
+	"github.com/maruel/apisdkgen/apitime"
 )
 
 func TestAccessTokenSigningKeyLifecycle(t *testing.T) {
@@ -112,15 +113,15 @@ func testAccessTokenSigningKeyLifecycleRejectsUnsafeState(t *testing.T) {
 
 	state = newEmptyStore("")
 	state.currentSigningKID = "key-0"
-	state.accessTokenSigningKeys = make([]v5.SigningKey, maxAccessTokenSigningKeys)
+	state.accessTokenSigningKeys = make([]v6.SigningKey, maxAccessTokenSigningKeys)
 	for i := range maxAccessTokenSigningKeys {
-		state.accessTokenSigningKeys[i] = v5.SigningKey{
+		state.accessTokenSigningKeys[i] = v6.SigningKey{
 			KID:           "key-" + big.NewInt(int64(i)).String(),
 			PrivateKeyPEM: string(key1),
-			VerifyUntil:   now.Add(time.Hour),
+			VerifyUntil:   apitime.FromTime(now.Add(time.Hour)),
 		}
 	}
-	state.accessTokenSigningKeys[0].VerifyUntil = time.Time{}
+	state.accessTokenSigningKeys[0].VerifyUntil = apitime.FromTime(time.Time{})
 	if _, err := configureAccessTokenService(state, key2, "overflow", time.Hour, now); err == nil || !strings.Contains(err.Error(), "20-key limit") {
 		t.Fatalf("capacity error = %v", err)
 	}

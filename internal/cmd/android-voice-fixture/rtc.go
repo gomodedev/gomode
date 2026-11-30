@@ -8,7 +8,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"math"
@@ -29,24 +30,24 @@ import (
 )
 
 type fixtureStats struct {
-	FrontendPreparations int               `json:"frontendPreparations"`
-	FrontendPublished    int               `json:"frontendPublished"`
-	MCPToolLists         int               `json:"mcpToolLists"`
-	SettingsRequests     int               `json:"settingsRequests"`
-	SettingsServed       int               `json:"settingsServed"`
-	SettingsAbandoned    int               `json:"settingsAbandoned"`
-	TextActive           int               `json:"textActive"`
-	TextSetups           int               `json:"textSetups"`
-	TextTurns            int               `json:"textTurns"`
-	RTCActive            int               `json:"rtcActive"`
-	RTCOffers            int               `json:"rtcOffers"`
-	RTCSetups            int               `json:"rtcSetups"`
-	MicFrames            int               `json:"micFrames"`
-	AssistantPackets     int               `json:"assistantPackets"`
-	ReceiverReports      int               `json:"receiverReports"`
-	ToolResults          []json.RawMessage `json:"toolResults"`
+	FrontendPreparations int              `json:"frontendPreparations"`
+	FrontendPublished    int              `json:"frontendPublished"`
+	MCPToolLists         int              `json:"mcpToolLists"`
+	SettingsRequests     int              `json:"settingsRequests"`
+	SettingsServed       int              `json:"settingsServed"`
+	SettingsAbandoned    int              `json:"settingsAbandoned"`
+	TextActive           int              `json:"textActive"`
+	TextSetups           int              `json:"textSetups"`
+	TextTurns            int              `json:"textTurns"`
+	RTCActive            int              `json:"rtcActive"`
+	RTCOffers            int              `json:"rtcOffers"`
+	RTCSetups            int              `json:"rtcSetups"`
+	MicFrames            int              `json:"micFrames"`
+	AssistantPackets     int              `json:"assistantPackets"`
+	ReceiverReports      int              `json:"receiverReports"`
+	ToolResults          []jsontext.Value `json:"toolResults"`
 	// RTCSetup is the most recent WebRTC session.setup frame.
-	RTCSetup json.RawMessage `json:"rtcSetup"`
+	RTCSetup jsontext.Value `json:"rtcSetup"`
 	// RTCUserMessages lists user.message texts received over WebRTC.
 	RTCUserMessages []string `json:"rtcUserMessages"`
 	RTCTurnCancels  int      `json:"rtcTurnCancels"`
@@ -100,7 +101,7 @@ type fixtureConfig struct {
 func (f *fixture) handleStats(w http.ResponseWriter, _ *http.Request) {
 	f.mu.Lock()
 	stats := f.stats
-	stats.ToolResults = append([]json.RawMessage(nil), f.stats.ToolResults...)
+	stats.ToolResults = append([]jsontext.Value(nil), f.stats.ToolResults...)
 	stats.MicFrameSamples = maps.Clone(f.stats.MicFrameSamples)
 	stats.MicTones = maps.Clone(f.stats.MicTones)
 	stats.RTCUserMessages = append([]string{}, f.stats.RTCUserMessages...)
@@ -112,7 +113,7 @@ func (f *fixture) handleStats(w http.ResponseWriter, _ *http.Request) {
 func (f *fixture) handleConfig(w http.ResponseWriter, r *http.Request) {
 	// Each request changes only the gates it names.
 	var cfg fixtureConfig
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&cfg); err != nil {
+	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 1024), &cfg); err != nil {
 		http.Error(w, "invalid fixture config", http.StatusBadRequest)
 		return
 	}
@@ -139,7 +140,7 @@ func (f *fixture) handleFrontend(w http.ResponseWriter, r *http.Request) {
 
 func (f *fixture) handleOffer(w http.ResponseWriter, r *http.Request) {
 	var req voicev2.VoiceRTCOfferReq
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 1<<20), &req); err != nil {
 		http.Error(w, "invalid offer", http.StatusBadRequest)
 		return
 	}
@@ -345,7 +346,7 @@ func (p *mediaPeer) handleSetup(dc *webrtc.DataChannel, data []byte) {
 	p.clientOutput.Store(speech != nil && speech.Output == voicev2.SpeechLocationClient)
 	p.fixture.mu.Lock()
 	p.fixture.stats.RTCSetups++
-	p.fixture.stats.RTCSetup = append(json.RawMessage(nil), data...)
+	p.fixture.stats.RTCSetup = append(jsontext.Value(nil), data...)
 	p.speech = speech
 	p.held = false
 	p.fixture.mu.Unlock()
@@ -538,12 +539,12 @@ func (f *fixture) recordToolResult(data []byte) {
 	if len(f.stats.ToolResults) == 20 {
 		f.stats.ToolResults = f.stats.ToolResults[1:]
 	}
-	f.stats.ToolResults = append(f.stats.ToolResults, append(json.RawMessage(nil), data...))
+	f.stats.ToolResults = append(f.stats.ToolResults, append(jsontext.Value(nil), data...))
 }
 
 func (f *fixture) handleTool(w http.ResponseWriter, r *http.Request) {
 	var call voicev2.ToolCall
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&call); err != nil {
+	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 8192), &call); err != nil {
 		http.Error(w, "invalid tool call", http.StatusBadRequest)
 		return
 	}

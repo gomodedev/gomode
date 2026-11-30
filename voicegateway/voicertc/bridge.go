@@ -9,7 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,7 +28,7 @@ import (
 	"github.com/maruel/genai/providers"
 	"github.com/maruel/genaipy/providers/kittentts"
 
-	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v1"
+	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"

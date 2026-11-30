@@ -126,7 +126,6 @@ internal suspend fun prepareVoiceSetup(
     // docs/PLAN_GOMODE.md phase progressive-skills.
     val group =
         serviceSettings.webShell.toolGroups
-            .orEmpty()
             .firstOrNull()
     if (group == null &&
         mcp is VoiceSetupMcp.Service

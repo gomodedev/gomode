@@ -9,7 +9,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -78,7 +78,7 @@ type AuthorizationServerMetadata struct {
 	AuthorizationResponseIssuerParameterSupported bool     `json:"authorization_response_iss_parameter_supported"`
 	PushedAuthorizationRequestEndpoint            string   `json:"pushed_authorization_request_endpoint,omitempty"`
 	RequirePushedAuthorizationRequests            bool     `json:"require_pushed_authorization_requests"`
-	ClientIDMetadataDocumentSupported             bool     `json:"client_id_metadata_document_supported,omitempty"`
+	ClientIDMetadataDocumentSupported             bool     `json:"client_id_metadata_document_supported,omitzero"`
 }
 
 // ClientIDMetadataDocument describes an OAuth client identified by its HTTPS metadata URL.
@@ -89,7 +89,7 @@ type ClientIDMetadataDocument struct {
 	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method,omitempty"`
 	GrantTypes              []string `json:"grant_types,omitempty"`
 	ResponseTypes           []string `json:"response_types,omitempty"`
-	JWKS                    *JWKSet  `json:"jwks,omitempty"`
+	JWKS                    *JWKSet  `json:"jwks,omitzero"`
 	JWKSURI                 string   `json:"jwks_uri,omitempty"`
 }
 
@@ -132,16 +132,16 @@ type DeviceAuthorizationResponse struct {
 	VerificationURI         string `json:"verification_uri"`
 	VerificationURIComplete string `json:"verification_uri_complete,omitempty"`
 	ExpiresIn               int64  `json:"expires_in"`
-	Interval                int64  `json:"interval,omitempty"`
+	Interval                int64  `json:"interval,omitzero"`
 }
 
 // UpdateClientRequest is an RFC 7592 client update request body.
 // Nil pointer fields leave the corresponding client field unchanged.
 type UpdateClientRequest struct {
-	ClientName              *string   `json:"client_name,omitempty"`
-	RedirectURIs            *[]string `json:"redirect_uris,omitempty"`
-	TokenEndpointAuthMethod *string   `json:"token_endpoint_auth_method,omitempty"`
-	GrantTypes              *[]string `json:"grant_types,omitempty"`
+	ClientName              *string   `json:"client_name,omitzero"`
+	RedirectURIs            *[]string `json:"redirect_uris,omitzero"`
+	TokenEndpointAuthMethod *string   `json:"token_endpoint_auth_method,omitzero"`
+	GrantTypes              *[]string `json:"grant_types,omitzero"`
 }
 
 // TokenResponse is an OAuth token endpoint response.
@@ -165,13 +165,13 @@ type IntrospectionResponse struct {
 	Scope        string             `json:"scope,omitempty"`
 	ClientID     string             `json:"client_id,omitempty"`
 	TokenType    string             `json:"token_type,omitempty"`
-	Exp          int64              `json:"exp,omitempty"`
+	Exp          int64              `json:"exp,omitzero"`
 	Sub          string             `json:"sub,omitempty"`
 	Username     string             `json:"username,omitempty"`
 	Iss          string             `json:"iss,omitempty"`
 	Aud          string             `json:"aud,omitempty"`
-	Iat          int64              `json:"iat,omitempty"`
-	Confirmation *TokenConfirmation `json:"cnf,omitempty"`
+	Iat          int64              `json:"iat,omitzero"`
+	Confirmation *TokenConfirmation `json:"cnf,omitzero"`
 }
 
 // ErrorResponse is an OAuth error response body.
@@ -222,7 +222,7 @@ type AccessTokenClaims struct {
 	NotBefore    int64              `json:"nbf"`
 	Expiry       int64              `json:"exp"`
 	Type         string             `json:"typ"`
-	Confirmation *TokenConfirmation `json:"cnf,omitempty"`
+	Confirmation *TokenConfirmation `json:"cnf,omitzero"`
 }
 
 // BearerToken extracts an OAuth bearer token from the Authorization header.
@@ -300,7 +300,7 @@ func ECJWK(kid string, pub *ecdsa.PublicKey) JWK {
 func WriteError(log *slog.Logger, w http.ResponseWriter, status int, code, description string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(ErrorResponse{Error: code, ErrorDescription: description}); err != nil {
+	if err := json.MarshalWrite(w, ErrorResponse{Error: code, ErrorDescription: description}); err != nil {
 		log.Warn("failed to encode OAuth error", "err", err)
 	}
 }

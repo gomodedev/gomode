@@ -10,7 +10,8 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"math/big"
@@ -54,7 +55,8 @@ func JWKThumbprint(jwk *oauth.JWK) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	canonical, err := json.Marshal(required)
+	// RFC 7638 orders the members lexicographically, without whitespace.
+	canonical, err := json.Marshal(required, json.Deterministic(true))
 	if err != nil {
 		return "", fmt.Errorf("marshal jwk thumbprint: %w", err)
 	}
@@ -83,7 +85,7 @@ func DPoPProof(r *http.Request) (*DPoPHeader, *DPoPClaims, error) {
 		return nil, nil, fmt.Errorf("parse dpop proof header: %w", err)
 	}
 	var rawHeader struct {
-		JWK map[string]json.RawMessage `json:"jwk"`
+		JWK map[string]jsontext.Value `json:"jwk"`
 	}
 	if err := json.Unmarshal(headerJSON, &rawHeader); err != nil {
 		return nil, nil, fmt.Errorf("inspect dpop proof jwk: %w", err)

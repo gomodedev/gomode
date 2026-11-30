@@ -4,7 +4,7 @@ package mcp
 
 import (
 	_ "embed"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"reflect"
 
 	"github.com/invopop/jsonschema"
@@ -70,7 +70,7 @@ var SDKAPI = apispec.Config[string]{
 			KotlinSymbols: []string{"RequestMetaSerializer"}, SwiftSymbols: []string{"RequestMetaKey"},
 		},
 		{
-			Type:       reflect.TypeFor[json.RawMessage](),
+			Type:       reflect.TypeFor[jsontext.Value](),
 			TSType:     "unknown /* json.RawMessage */",
 			KTType:     "JsonElement",
 			SwiftType:  "JSONValue",
@@ -105,5 +105,17 @@ var SDKAPI = apispec.Config[string]{
 		SwiftCodeExpr:    "String(errResp.error?.code ?? 0)",
 		SwiftMessageExpr: "errResp.error?.message ?? \"\"",
 		SwiftDetailsExpr: "nil",
+	},
+	AcceptBreaks: apispec.AcceptedBreaks{
+		Tag: "v0.6.0",
+		Breaks: []string{
+			`type ResourceTemplatesListResult: field "resourceTemplates" no longer accepts null`,
+			`type ResourcesListResult: field "resources" no longer accepts null`,
+			`type ResourcesReadResult: field "contents" no longer accepts null`,
+			`type ServerDiscoverResult: field "supportedVersions" no longer accepts null`,
+			`type SubscriptionsInitialStateParams: field "contents" no longer accepts null`,
+			`type ToolCallResult: field "content" no longer accepts null`,
+			`type ToolsListResult: field "tools" no longer accepts null`,
+		},
 	},
 }

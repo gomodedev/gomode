@@ -300,7 +300,7 @@ internal class ServiceCatalog(
                         val uri = args.getValue("uri").jsonPrimitive.content
                         val resource = checkNotNull(prepared.mcp).client.readResource(uri, sessionID).result
                         val contents =
-                            resource.contents.orEmpty().map { it.copy(_meta = null) }
+                            resource.contents.map { it.copy(_meta = null) }
 
                         // TODO: This is the last JSON envelope the model sees: the read result is
                         // wrapped as {"resource": contents} and an oversized one becomes
@@ -491,7 +491,6 @@ internal class ServiceCatalog(
                 try {
                     val mcp =
                         if (ready.settings.webShell.toolGroups
-                                .orEmpty()
                                 .isEmpty()
                         ) {
                             null

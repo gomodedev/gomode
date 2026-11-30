@@ -5,7 +5,7 @@ package voicertc
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -254,8 +254,8 @@ func liveTexts(t *testing.T, sink *captureSink, kind voicev2.MessageKind) []stri
 	var out []string
 	for _, raw := range sink.msgs {
 		var msg struct {
-			Kind voicev2.MessageKind
-			Text string
+			Kind voicev2.MessageKind `json:"kind"`
+			Text string              `json:"text"`
 		}
 		if err := json.Unmarshal(raw, &msg); err != nil {
 			t.Fatal(err)
@@ -727,8 +727,8 @@ func TestLiveASR(t *testing.T) {
 						return
 					}
 					var msg struct {
-						Type  string
-						Audio []byte
+						Type  string `json:"type"`
+						Audio []byte `json:"audio"`
 					}
 					if err := json.Unmarshal(data, &msg); err != nil {
 						t.Error(err)

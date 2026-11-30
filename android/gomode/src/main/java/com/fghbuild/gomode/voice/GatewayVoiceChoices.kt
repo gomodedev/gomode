@@ -155,7 +155,7 @@ internal data class GatewayVoiceChoices(
         validateVoiceChoices(catalog)
     }
 
-    private val choices: List<VoiceChoice> get() = catalog.choices.orEmpty()
+    private val choices: List<VoiceChoice> get() = catalog.choices
 
     /** Native audio models for all-in-one, or independently selectable language models. */
     fun setupChoices(kind: VoiceSetupKind): List<VoiceChoice> {
@@ -167,7 +167,7 @@ internal data class GatewayVoiceChoices(
                 }
 
                 VoiceSetupKind.SEPARATE_STAGES -> {
-                    it.composable == true || (!composable && VoiceTransport.Text in it.transports.orEmpty())
+                    it.composable == true || (!composable && VoiceTransport.Text in it.transports)
                 }
             }
         }
@@ -182,8 +182,8 @@ internal data class GatewayVoiceChoices(
         val transport = transportFor(recognition, speech)
         val composable = choices.any { it.composable == true }
         return setupChoices(kind).filter {
-            (!composable || it.composable == true || VoiceTransport.Text !in it.transports.orEmpty()) &&
-                transport in it.transports.orEmpty() &&
+            (!composable || it.composable == true || VoiceTransport.Text !in it.transports) &&
+                transport in it.transports &&
                 choiceSupportsSpeech(it, recognition, speech)
         }
     }
@@ -251,7 +251,7 @@ internal data class GatewayVoiceChoices(
         val choice =
             choices.firstOrNull {
                 it.id == pinned.choiceID &&
-                    pinned.transport in it.transports.orEmpty() &&
+                    pinned.transport in it.transports &&
                     choiceSupportsSpeech(it, pinned.recognition, pinned.speech)
             } ?: throw VoiceSetupException("Session voice choice is unavailable. Start a new voice session.")
         val removedModel =
@@ -402,14 +402,13 @@ internal data class GatewayVoiceChoices(
 
     private fun defaultChoiceID(transport: VoiceTransport): String? =
         catalog.defaults
-            .orEmpty()
             .firstOrNull { it.transport == transport }
             ?.id
 }
 
 /** Native audio models are indivisible and offer no text transport. */
 internal fun nativeVoiceChoice(choice: VoiceChoice): Boolean =
-    choice.composable != true && VoiceTransport.Text !in choice.transports.orEmpty()
+    choice.composable != true && VoiceTransport.Text !in choice.transports
 
 /** Text carries turns only when the device owns both recognition and speech. */
 internal fun transportFor(
@@ -428,7 +427,7 @@ internal fun choiceSupportsSpeech(
     speech: SpeechStageLocation,
 ): Boolean {
     val modes =
-        choice.speechModes ?: choice.transports.orEmpty().mapNotNull {
+        choice.speechModes ?: choice.transports.mapNotNull {
             when (it) {
                 VoiceTransport.Text -> SpeechConfig(SpeechLocation.Client, SpeechLocation.Client)
                 VoiceTransport.WebRTC -> SpeechConfig(SpeechLocation.Gateway, SpeechLocation.Gateway)
@@ -502,18 +501,17 @@ internal suspend fun discoverVoiceChoices(
 private fun validateVoiceChoices(catalog: VoiceChoicesResp) {
     // Each family advertises one default that must name a choice offering it.
     val invalidDefaults =
-        catalog.defaults.orEmpty().any { advertised ->
+        catalog.defaults.any { advertised ->
             advertised.id.isBlank() ||
-                catalog.choices.orEmpty().none {
-                    advertised.transport in it.transports.orEmpty() &&
+                catalog.choices.none {
+                    advertised.transport in it.transports &&
                         it.id == advertised.id
                 }
         } ||
             catalog.defaults
-                .orEmpty()
                 .map { it.transport }
                 .toSet()
-                .size != catalog.defaults.orEmpty().size
+                .size != catalog.defaults.size
     val models =
         listOf(
             catalog.recognitionModels.orEmpty().map { it.id to it.label },
@@ -526,7 +524,7 @@ private fun validateVoiceChoices(catalog: VoiceChoicesResp) {
         }
     // Defaults are either one language-free voice or at most one voice per language.
     val invalidVoices =
-        (catalog.choices.orEmpty().map { it.voices } + catalog.synthesisModels.orEmpty().map { it.voices }).any {
+        (catalog.choices.map { it.voices } + catalog.synthesisModels.orEmpty().map { it.voices }).any {
             val voices = it.orEmpty()
             val defaults = voices.filter { voice -> voice.default == true }.map { voice -> voice.language.orEmpty() }
             voices.any { voice -> voice.name.isBlank() || voice.language?.let(::baseLanguage)?.isEmpty() == true } ||
@@ -535,7 +533,7 @@ private fun validateVoiceChoices(catalog: VoiceChoicesResp) {
                 ("" in defaults && defaults.size > 1)
         }
     val invalidSpeechModes =
-        catalog.choices.orEmpty().any { choice ->
+        catalog.choices.any { choice ->
             val modes = choice.speechModes ?: return@any false
             modes.isEmpty() ||
                 modes.any { mode ->
@@ -545,12 +543,11 @@ private fun validateVoiceChoices(catalog: VoiceChoicesResp) {
                     ).any { it !is SpeechLocation.Client && it !is SpeechLocation.Gateway }
                 }
         }
-    if (catalog.choices.orEmpty().any { it.id.isBlank() || it.label.isBlank() } ||
+    if (catalog.choices.any { it.id.isBlank() || it.label.isBlank() } ||
         catalog.choices
-            .orEmpty()
             .map { it.id }
             .toSet()
-            .size != catalog.choices.orEmpty().size ||
+            .size != catalog.choices.size ||
         invalidDefaults ||
         invalidModels ||
         invalidVoices ||

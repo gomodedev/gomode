@@ -5,7 +5,8 @@ package voicertc
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -1002,7 +1003,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 			s.mu.Lock()
 			s.tools = []genai.ToolCall{{ID: "a", Name: "one"}, {ID: "b", Name: "two"}}
 			s.mu.Unlock()
-			value := json.RawMessage(`"` + strings.Repeat("x", 600000) + `"`)
+			value := jsontext.Value(`"` + strings.Repeat("x", 600000) + `"`)
 			if err := s.acceptClientMessage(t.Context(), mustGatewayServerMessage(&voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: "a", Name: "one", Result: value})); err != nil {
 				t.Fatal(err)
 			}
@@ -1284,7 +1285,7 @@ func TestLlamaRealtimeBackend(t *testing.T) {
 			switch r.URL.Path {
 			case "/chat/completions":
 				var req llamacpp.ChatRequest
-				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				if err := json.UnmarshalRead(r.Body, &req); err != nil {
 					t.Error(err)
 					return
 				}
@@ -1310,7 +1311,7 @@ func TestLlamaRealtimeBackend(t *testing.T) {
 				}
 			case "/v1/audio/speech":
 				var req llamacpp.SpeechRequest
-				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				if err := json.UnmarshalRead(r.Body, &req); err != nil {
 					t.Error(err)
 					return
 				}

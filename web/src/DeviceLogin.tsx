@@ -20,8 +20,10 @@ export interface DeviceLoginRequest {
   user_code: string;
   ip: string;
   user_agent: string;
-  created_at: string;
-  expires_at: string;
+  /** Seconds since the Unix epoch. */
+  created_at: number;
+  /** Seconds since the Unix epoch. */
+  expires_at: number;
   csrf_token: string;
 }
 export type DeviceLoginState = "idle" | "starting" | "pending" | "approved" | "denied" | "expired" | "error";
@@ -496,7 +498,7 @@ export function DeviceLoginApproval(props: {
   createEffect(() => {
     const d = details();
     if (!d) return;
-    const expires = Date.parse(d.expires_at);
+    const expires = d.expires_at * 1000;
     const timer = setInterval(() => {
       if (Date.now() >= expires) reject({ kind: "expired", retryAfter: null });
     }, 1000);
@@ -548,11 +550,11 @@ export function DeviceLoginApproval(props: {
         !d.csrf_token ||
         typeof d.ip !== "string" ||
         typeof d.user_agent !== "string" ||
-        !Number.isFinite(Date.parse(d.created_at)) ||
-        !Number.isFinite(Date.parse(d.expires_at))
+        !Number.isFinite(d.created_at) ||
+        !Number.isFinite(d.expires_at)
       )
         throw new Error("invalid_response");
-      if (Date.now() >= Date.parse(d.expires_at)) {
+      if (Date.now() >= d.expires_at * 1000) {
         reject({ kind: "expired", retryAfter: null });
         return;
       }
@@ -689,7 +691,7 @@ export function DeviceLoginApproval(props: {
                 <dt>{m().address}</dt>
                 <dd>{d().ip}</dd>
                 <dt>{m().requested}</dt>
-                <dd>{new Date(d().created_at).toLocaleString()}</dd>
+                <dd>{new Date(d().created_at * 1000).toLocaleString()}</dd>
               </dl>
               <details class={styles.browser}>
                 <summary>{m().device}</summary>

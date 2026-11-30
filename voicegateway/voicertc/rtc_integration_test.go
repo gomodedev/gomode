@@ -6,7 +6,8 @@ package voicertc
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"testing"
 	"time"
@@ -97,7 +98,7 @@ func TestIntegrationVoiceRTCLocalStackPlaceholders(t *testing.T) {
 		t.Cleanup(cancel)
 		conv := &fakeConversation{
 			userStep: fakeLLMStep{reply: llmReply{toolCalls: []llmToolCall{{
-				id: "mute-call", name: "mute", args: json.RawMessage(`{}`),
+				id: "mute-call", name: "mute", args: jsontext.Value(`{}`),
 			}}}},
 			toolResultStep: fakeLLMStep{reply: llmReply{text: "Okay."}},
 		}
@@ -106,7 +107,7 @@ func TestIntegrationVoiceRTCLocalStackPlaceholders(t *testing.T) {
 		s.writeMicAudio(ctx, t, 24)
 		s.waitMessage(ctx, t, voicev2.MessageKindToolCall)
 		s.send(ctx, t, &voicev2.ToolResult{
-			Kind: voicev2.MessageKindToolResult, ID: "mute-call", Name: "mute", Result: json.RawMessage(`{}`),
+			Kind: voicev2.MessageKindToolResult, ID: "mute-call", Name: "mute", Result: jsontext.Value(`{}`),
 			IgnoreNextMicrophoneTurn: true,
 		})
 		s.waitMessage(ctx, t, voicev2.MessageKindSpeechEnded)
@@ -163,11 +164,11 @@ func TestIntegrationVoiceRTCGeminiMute(t *testing.T) {
 	s := connectVoiceRTCClient(ctx, t, br.HandleOffer, &voicev2.SessionSetup{
 		Kind:  voicev2.MessageKindSessionSetup,
 		Voice: voicev2.VoiceConfig{Language: "en"},
-		Tools: []voicev2.ToolDeclaration{{Name: "mute", Parameters: json.RawMessage(`{"type":"object"}`)}},
+		Tools: []voicev2.ToolDeclaration{{Name: "mute", Parameters: jsontext.Value(`{"type":"object"}`)}},
 	})
 	s.waitMessage(ctx, t, voicev2.MessageKindToolCall)
 	s.send(ctx, t, &voicev2.ToolResult{
-		Kind: voicev2.MessageKindToolResult, ID: "mute-call", Name: "mute", Result: json.RawMessage(`{}`),
+		Kind: voicev2.MessageKindToolResult, ID: "mute-call", Name: "mute", Result: jsontext.Value(`{}`),
 		IgnoreNextMicrophoneTurn: true,
 	})
 	s.waitMessage(ctx, t, voicev2.MessageKindSpeechEnded)

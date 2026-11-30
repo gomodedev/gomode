@@ -9,7 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/oauth"
+	"github.com/maruel/apisdkgen/apitime"
 )
 
 // exchangeTimeout bounds a single token-exchange request so a hung provider
@@ -208,10 +209,10 @@ func parseFormEncodedToken(data []byte) (*oauth.Token, error) {
 	if tokenType == "" {
 		tokenType = "Bearer"
 	}
-	var exp time.Time
+	var exp apitime.Time
 	if expiresIn := vals.Get("expires_in"); expiresIn != "" {
 		if sec, convErr := strconv.Atoi(expiresIn); convErr == nil && sec > 0 {
-			exp = time.Now().Add(time.Duration(sec) * time.Second)
+			exp = apitime.FromTime(time.Now().Add(time.Duration(sec) * time.Second))
 		}
 	}
 	return &oauth.Token{
@@ -228,9 +229,9 @@ func tokenFromCodeResponse(tr *codeTokenResponse) *oauth.Token {
 	if tokenType == "" {
 		tokenType = "Bearer"
 	}
-	var exp time.Time
+	var exp apitime.Time
 	if tr.ExpiresIn > 0 {
-		exp = time.Now().Add(time.Duration(tr.ExpiresIn) * time.Second)
+		exp = apitime.FromTime(time.Now().Add(time.Duration(tr.ExpiresIn) * time.Second))
 	}
 	return &oauth.Token{
 		AccessToken:  tr.AccessToken,
@@ -243,7 +244,7 @@ func tokenFromCodeResponse(tr *codeTokenResponse) *oauth.Token {
 type codeTokenResponse struct {
 	AccessToken      string `json:"access_token"`
 	RefreshToken     string `json:"refresh_token,omitempty"`
-	ExpiresIn        int    `json:"expires_in,omitempty"`
+	ExpiresIn        int    `json:"expires_in,omitzero"`
 	TokenType        string `json:"token_type,omitempty"`
 	Error            string `json:"error,omitempty"`
 	ErrorDescription string `json:"error_description,omitempty"`

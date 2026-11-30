@@ -8,7 +8,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"flag"
 	"log/slog"
@@ -191,16 +192,16 @@ func (f *fixture) handleSettings(w http.ResponseWriter, r *http.Request) {
 
 // mcpRequest is the subset of a JSON-RPC 2.0 request the fixture answers.
 type mcpRequest struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Method  string          `json:"method"`
+	JSONRPC string         `json:"jsonrpc"`
+	ID      jsontext.Value `json:"id"`
+	Method  string         `json:"method"`
 }
 
 // handleMCP answers the MCP calls that voice setup makes. Resource calls return
 // an empty list: the app treats service context as advisory.
 func (f *fixture) handleMCP(w http.ResponseWriter, r *http.Request) {
 	var req mcpRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		http.Error(w, "invalid JSON-RPC request", http.StatusBadRequest)
 		return
 	}
@@ -358,7 +359,7 @@ func writeMessage(ctx context.Context, log *slog.Logger, conn *websocket.Conn, m
 
 func (f *fixture) writeJSON(w http.ResponseWriter, body any) {
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(body); err != nil {
+	if err := json.MarshalWrite(w, body); err != nil {
 		f.log.Error("write JSON response", "err", err)
 	}
 }

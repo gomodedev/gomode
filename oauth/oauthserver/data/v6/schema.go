@@ -1,6 +1,6 @@
 // Storage schema specification for the OAuth store file.
 
-package v5
+package v6
 
 import (
 	"reflect"

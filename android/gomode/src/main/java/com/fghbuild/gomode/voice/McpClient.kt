@@ -113,7 +113,7 @@ class ServerInput(
     private val sendInput: suspend (handle: String, input: Input, source: InputSource?, side: InputSide?) -> InputReply,
 ) {
     /** Whether the content takes [input]. */
-    fun takes(input: Input): Boolean = target.inputs.orEmpty().contains(input)
+    fun takes(input: Input): Boolean = target.inputs.contains(input)
 
     /**
      * Sends [input] from the wearer's [side] of [source] with the target's handle and returns what the
@@ -215,7 +215,7 @@ class McpClient(
                             jsonrpc = "2.0",
                             id = JSONPresence.Value(JsonPrimitive(idCounter.incrementAndGet())),
                             method = method,
-                            params = JSONPresence.Value(params),
+                            params = params,
                         ),
                     headers = headers,
                 )
@@ -268,7 +268,7 @@ class McpClient(
                             ),
                         ),
                 )
-            tools += result.tools.orEmpty()
+            tools += result.tools
             cursor = result.nextCursor
         } while (!cursor.isNullOrEmpty())
         toolsByName = tools.associateBy { it.name }
@@ -295,13 +295,13 @@ class McpClient(
                                     extensions = extensions,
                                 ),
                             name = name,
-                            arguments = JSONPresence.Value(args),
+                            arguments = args,
                         ),
                     ),
                 name = name,
                 paramHeaders = mcpParamHeaders(toolsByName[name], args),
             )
-        val content = result.content.orEmpty()
+        val content = result.content
         val structuredContent =
             (result.structuredContent as? JSONPresence.Value)?.value?.jsonObject
                 ?: textContentAsStructuredError(content)
@@ -338,7 +338,7 @@ class McpClient(
                         ),
                     ),
             )
-        return InputReply(userOnlyContent(result.content.orEmpty()), serverInput(result._meta, sessionID))
+        return InputReply(userOnlyContent(result.content), serverInput(result._meta, sessionID))
     }
 
     // The well-formed input target in [meta], when the server takes input.
@@ -380,7 +380,7 @@ class McpClient(
                             ),
                         ),
                 )
-            resources += result.resources.orEmpty()
+            resources += result.resources
             cursor = result.nextCursor
         } while (!cursor.isNullOrEmpty())
         return resources
@@ -401,7 +401,7 @@ class McpClient(
                             ),
                         ),
                 )
-            templates += result.resourceTemplates.orEmpty()
+            templates += result.resourceTemplates
             cursor = result.nextCursor
         } while (!cursor.isNullOrEmpty())
         return templates
@@ -440,12 +440,10 @@ class McpClient(
                         id = JSONPresence.Value(JsonPrimitive(idCounter.incrementAndGet())),
                         method = Method.SubscriptionsListen,
                         params =
-                            JSONPresence.Value(
-                                json.encodeToJsonElement(
-                                    SubscriptionsListenParams(
-                                        _meta = requestMeta(sessionID),
-                                        notifications = notifications,
-                                    ),
+                            json.encodeToJsonElement(
+                                SubscriptionsListenParams(
+                                    _meta = requestMeta(sessionID),
+                                    notifications = notifications,
                                 ),
                             ),
                     ),

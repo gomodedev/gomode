@@ -625,10 +625,7 @@
             "description": "SynthesisModelID selects a synthesisModels entry for a composable LLM.\nOmitted uses the first available entry when output is gateway-owned.\nIt must be omitted for client-owned synthesis and indivisible choices."
           },
           "tools": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "description": "Tools declares the client-side tools the assistant may call.",
             "items": {
               "$ref": "#/components/schemas/ToolDeclaration"
@@ -1111,10 +1108,7 @@
             }
           },
           "transports": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "$ref": "#/components/schemas/VoiceTransport"
             }
@@ -1156,19 +1150,13 @@
         "description": "VoiceChoicesResp advertises the available voice choices and one default per\noffered family.",
         "properties": {
           "choices": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "$ref": "#/components/schemas/VoiceChoice"
             }
           },
           "defaults": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "description": "Defaults holds one entry per offered transport, ordered by transport name.",
             "items": {
               "$ref": "#/components/schemas/VoiceChoiceDefault"

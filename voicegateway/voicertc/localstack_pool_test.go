@@ -5,7 +5,8 @@ package voicertc
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"log/slog"
@@ -98,12 +99,12 @@ func TestLocalStackPool(t *testing.T) {
 				t.Fatal("native runtime survived idle expiry")
 			}
 			var messages []string
-			dec := json.NewDecoder(&logs)
-			for dec.More() {
+			dec := jsontext.NewDecoder(&logs)
+			for dec.PeekKind() != 0 {
 				var record struct {
 					Message string `json:"msg"`
 				}
-				if err := dec.Decode(&record); err != nil {
+				if err := json.UnmarshalDecode(dec, &record); err != nil {
 					t.Fatal(err)
 				}
 				messages = append(messages, record.Message)
@@ -233,12 +234,12 @@ func TestLocalStackPool(t *testing.T) {
 				Message string `json:"msg"`
 				Err     string `json:"err"`
 			}
-			dec := json.NewDecoder(&logs)
-			if err := dec.Decode(&record); err != nil {
+			dec := jsontext.NewDecoder(&logs)
+			if err := json.UnmarshalDecode(dec, &record); err != nil {
 				t.Fatal(err)
 			}
-			if record.Message != "voicertc: local stack worker exited" || record.Err != "signal: killed" || dec.More() {
-				t.Fatalf("crash log = %+v, more=%v", record, dec.More())
+			if record.Message != "voicertc: local stack worker exited" || record.Err != "signal: killed" || dec.PeekKind() != 0 {
+				t.Fatalf("crash log = %+v, more=%v", record, dec.PeekKind() != 0)
 			}
 			var report voicev2.Error
 			first.mu.Lock()
@@ -1097,7 +1098,7 @@ func TestIndependentSpeechStages(t *testing.T) {
 				var body struct {
 					Model string `json:"model"`
 				}
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				if err := json.UnmarshalRead(r.Body, &body); err != nil {
 					t.Error(err)
 					return
 				}

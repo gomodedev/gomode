@@ -4,7 +4,6 @@ package oauth
 
 import (
 	"reflect"
-	"time"
 
 	"github.com/maruel/apisdkgen/apispec"
 )
@@ -20,9 +19,6 @@ var SDKAPI = apispec.Config[string]{
 	SDKPackagePaths: map[string]struct{}{
 		reflect.TypeFor[AuthorizationServerMetadata]().PkgPath(): {},
 	},
-	SpecialTypes: []apispec.SpecialType{{
-		Type: reflect.TypeFor[time.Time](), TSType: "string", KTType: "String", SwiftType: "String", DocType: "RFC 3339 timestamp",
-	}},
 	ExtraSeeds: []reflect.Type{
 		// Discovery
 		reflect.TypeFor[AuthorizationServerMetadata](),
@@ -63,6 +59,23 @@ var SDKAPI = apispec.Config[string]{
 		SwiftCodeExpr:    "err.error",
 		SwiftMessageExpr: "err.error_description ?? \"\"",
 		SwiftDetailsExpr: "nil",
+	},
+	AcceptBreaks: apispec.AcceptedBreaks{
+		Tag: "v0.6.0",
+		Breaks: []string{
+			`type AuthorizationServerMetadata: field "code_challenge_methods_supported" no longer accepts null`,
+			`type AuthorizationServerMetadata: field "grant_types_supported" no longer accepts null`,
+			`type AuthorizationServerMetadata: field "response_types_supported" no longer accepts null`,
+			`type AuthorizationServerMetadata: field "token_endpoint_auth_methods_supported" no longer accepts null`,
+			`type ClientIDMetadataDocument: field "redirect_uris" no longer accepts null`,
+			`type JWKSet: field "keys" no longer accepts null`,
+			`type ProtectedResourceMetadata: field "authorization_servers" no longer accepts null`,
+			`type RegisterRequest: field "redirect_uris" no longer accepts null`,
+			`type RegisterResponse: field "redirect_uris" no longer accepts null`,
+			`type Token: field "Expiry" type changed from "any" to "number"`,
+			`type UpdateClientRequest: field "grant_types" no longer accepts null`,
+			`type UpdateClientRequest: field "redirect_uris" no longer accepts null`,
+		},
 	},
 	DocumentExtraSeeds: true,
 	KotlinPackage:      "com.fghbuild.oauth.sdk.v1",

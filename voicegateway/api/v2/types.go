@@ -22,7 +22,7 @@ type VoiceRTCOfferReq struct {
 	// SDP is the browser/client WebRTC offer session description from RTCSessionDescription.sdp after createOffer and setLocalDescription.
 	SDP string `json:"sdp"`
 	// Service authorizes a session on a standalone gateway. Embedded gateways use host authentication.
-	Service *ServiceAuthorization `json:"service,omitempty"`
+	Service *ServiceAuthorization `json:"service,omitzero"`
 }
 
 // Validate checks that the SDP offer is provided.
@@ -39,7 +39,7 @@ type VoiceTextTicketReq struct {
 	// ChoiceID selects a text-capable choice, bound to the issued ticket.
 	ChoiceID string `json:"choiceID,omitempty"`
 	// Service authorizes a session on a standalone gateway.
-	Service *ServiceAuthorization `json:"service,omitempty"`
+	Service *ServiceAuthorization `json:"service,omitzero"`
 }
 
 // VoiceTextTicketResp carries a single-use ticket that expires after 30 seconds.
@@ -197,13 +197,13 @@ type VoiceRTCServerDiagnostics struct {
 	// DataChannelState is the gateway-observed voice data channel state.
 	DataChannelState VoiceRTCDataChannelState `json:"dataChannelState,omitempty"`
 	// DataChannelOpened reports whether the voice data channel reached open.
-	DataChannelOpened bool `json:"dataChannelOpened,omitempty"`
+	DataChannelOpened bool `json:"dataChannelOpened,omitzero"`
 	// AudioTrackReceived reports whether the gateway received the client's microphone track.
-	AudioTrackReceived bool `json:"audioTrackReceived,omitempty"`
+	AudioTrackReceived bool `json:"audioTrackReceived,omitzero"`
 	// BackendConnected reports whether the gateway connected to the configured voice backend.
-	BackendConnected bool `json:"backendConnected,omitempty"`
+	BackendConnected bool `json:"backendConnected,omitzero"`
 	// SessionReadySent reports whether the gateway sent session.ready to the client.
-	SessionReadySent bool `json:"sessionReadySent,omitempty"`
+	SessionReadySent bool `json:"sessionReadySent,omitzero"`
 }
 
 // VoiceRTCDiagnosticsReq is the request body for POST /api/voicegateway/v2/voice/rtc/{sessionID}/diagnostics.
@@ -253,7 +253,7 @@ type VoiceChoice struct {
 	// Missing metadata from older gateways means transport defaults only.
 	SpeechModes []SpeechConfig `json:"speechModes,omitempty"`
 	// Composable allows independent recognition and synthesis model selections.
-	Composable bool `json:"composable,omitempty"`
+	Composable bool `json:"composable,omitzero"`
 }
 
 // Voice is one selectable voice of a voice choice or synthesis model.
@@ -270,7 +270,7 @@ type Voice struct {
 	// either one default without a language or at most one default per
 	// language; clients reject a list that mixes both. A list without a
 	// default leaves the choice to the provider.
-	Default bool `json:"default,omitempty"`
+	Default bool `json:"default,omitzero"`
 }
 
 // RecognitionModel identifies one configured recognition stage without

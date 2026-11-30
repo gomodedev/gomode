@@ -52,4 +52,13 @@ var SDKAPI = apispec.Config[string]{
 			DocType:   "Record<string, JSONValue>",
 		},
 	},
+	AcceptBreaks: apispec.AcceptedBreaks{
+		Tag: "v0.6.0",
+		Breaks: []string{
+			`type ConversationContext: field "dependencies" no longer accepts null`,
+			`type ResourceDependency: field "uris" no longer accepts null`,
+			`type SkillGoMode: field "mcpServers" no longer accepts null`,
+			`type SkillMCPServer: field "tools" no longer accepts null`,
+		},
+	},
 }

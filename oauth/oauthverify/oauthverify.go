@@ -19,7 +19,8 @@ import (
 	_ "crypto/sha256" // registers SHA-256 for crypto.Hash.New
 	_ "crypto/sha512" // registers SHA-384/SHA-512 for crypto.Hash.New
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -378,15 +379,15 @@ func Issuer(token string) (string, error) {
 // tokenClaims are the access-token claims Verify checks. The audience stays
 // raw because RFC 7519 allows a string or an array.
 type tokenClaims struct {
-	Issuer    string          `json:"iss"`
-	Subject   string          `json:"sub"`
-	Username  string          `json:"username"`
-	Audience  json.RawMessage `json:"aud"`
-	ClientID  string          `json:"client_id"`
-	Scope     string          `json:"scope"`
-	IssuedAt  int64           `json:"iat"`
-	NotBefore int64           `json:"nbf"`
-	Expiry    int64           `json:"exp"`
+	Issuer    string         `json:"iss"`
+	Subject   string         `json:"sub"`
+	Username  string         `json:"username"`
+	Audience  jsontext.Value `json:"aud"`
+	ClientID  string         `json:"client_id"`
+	Scope     string         `json:"scope"`
+	IssuedAt  int64          `json:"iat"`
+	NotBefore int64          `json:"nbf"`
+	Expiry    int64          `json:"exp"`
 }
 
 // issuerClaim is the unverified "iss" claim Issuer reads before any network fetch.
@@ -435,7 +436,7 @@ func splitJWT(token string) (hdr jwtHeader, payload, signingInput, signature []b
 }
 
 func claimString(payload []byte, name string) (string, error) {
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(payload, &fields); err != nil {
 		return "", fmt.Errorf("oauthverify: parse token payload: %w", err)
 	}
@@ -450,7 +451,7 @@ func claimString(payload []byte, name string) (string, error) {
 	return value, nil
 }
 
-func audienceMatches(raw json.RawMessage, want string) bool {
+func audienceMatches(raw jsontext.Value, want string) bool {
 	if len(raw) == 0 {
 		return false
 	}

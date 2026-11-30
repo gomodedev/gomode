@@ -17,14 +17,14 @@ import (
 	"os"
 
 	"github.com/gomodedev/gomode"
-	geoipv1 "github.com/gomodedev/gomode/httpserver/geoip/data/v1"
+	geoipv2 "github.com/gomodedev/gomode/httpserver/geoip/data/v2"
 	"github.com/gomodedev/gomode/mcp"
 	"github.com/gomodedev/gomode/oauth"
-	oauthv5 "github.com/gomodedev/gomode/oauth/oauthserver/data/v5"
+	oauthv6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 	configv1 "github.com/gomodedev/gomode/voicegateway/data/v1"
 	"github.com/gomodedev/gomode/voicegateway/policy"
-	activityv1 "github.com/gomodedev/gomode/voicegateway/voicertc/data/v1"
+	activityv2 "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 	"github.com/maruel/apisdkgen"
 )
 
@@ -59,10 +59,10 @@ func run() error {
 		}
 	}
 	for _, schema := range []apisdkgen.StorageSchema{
-		apisdkgen.NewStorageSchema("httpserver/geoip/data/v1/schema.json", geoipv1.Storage),
-		apisdkgen.NewStorageSchema("oauth/oauthserver/data/v5/schema.json", oauthv5.Storage),
+		apisdkgen.NewStorageSchema("httpserver/geoip/data/v2/schema.json", geoipv2.Storage),
+		apisdkgen.NewStorageSchema("oauth/oauthserver/data/v6/schema.json", oauthv6.Storage),
 		apisdkgen.NewStorageSchema("voicegateway/data/v1/schema.json", configv1.Storage),
-		apisdkgen.NewStorageSchema("voicegateway/voicertc/data/v1/schema.json", activityv1.Storage),
+		apisdkgen.NewStorageSchema("voicegateway/voicertc/data/v2/schema.json", activityv2.Storage),
 	} {
 		var err error
 		if *check {

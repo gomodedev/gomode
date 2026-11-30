@@ -5,12 +5,14 @@ package gomode
 import (
 	"crypto/ed25519"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/maruel/apisdkgen/apitime"
 )
 
 // ScopedTokenAudience is the expected audience for service-issued gateway tokens.
@@ -18,13 +20,13 @@ const ScopedTokenAudience = "voice-gateway"
 
 // ScopedTokenClaims are the service-issued claims required to create a voice session.
 type ScopedTokenClaims struct {
-	ServiceKind       string    `json:"serviceKind"`
-	ServiceInstanceID string    `json:"serviceInstanceID"`
-	BackendOrigin     string    `json:"backendOrigin"`
-	Subject           string    `json:"sub"`
-	Capabilities      []string  `json:"capabilities"`
-	Audience          string    `json:"aud"`
-	Expiry            time.Time `json:"exp"`
+	ServiceKind       string       `json:"serviceKind"`
+	ServiceInstanceID string       `json:"serviceInstanceID"`
+	BackendOrigin     string       `json:"backendOrigin"`
+	Subject           string       `json:"sub"`
+	Capabilities      []string     `json:"capabilities"`
+	Audience          string       `json:"aud"`
+	Expiry            apitime.Time `json:"exp"`
 }
 
 // VerifyServiceScopedToken validates a service-scoped gateway token.
@@ -79,7 +81,7 @@ func (c *ScopedTokenClaims) Validate(audience string) error {
 	}
 	if c.Expiry.IsZero() {
 		errs = append(errs, errors.New("expiry is required"))
-	} else if time.Now().After(c.Expiry) {
+	} else if time.Now().After(c.Expiry.AsTime()) {
 		errs = append(errs, errors.New("scoped token expired"))
 	}
 	return errors.Join(errs...)

@@ -6,7 +6,8 @@ package voicertc
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -35,8 +36,10 @@ func TestIntegrationBrowserOpusDTX(t *testing.T) {
 			}
 			return
 		}
-		var req struct{ SDP string }
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		var req struct {
+			SDP string `json:"sdp"`
+		}
+		if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 1<<20), &req); err != nil {
 			t.Error(err)
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -54,7 +57,7 @@ func TestIntegrationBrowserOpusDTX(t *testing.T) {
 		if r.URL.Query().Get("dtx") == "0" {
 			sdp = strings.ReplaceAll(sdp, "usedtx=1", "usedtx=0")
 		}
-		if err := json.NewEncoder(w).Encode(map[string]string{"sdp": sdp}); err != nil {
+		if err := json.MarshalWrite(w, map[string]string{"sdp": sdp}); err != nil {
 			t.Error(err)
 		}
 	}))
@@ -63,8 +66,10 @@ func TestIntegrationBrowserOpusDTX(t *testing.T) {
 	c := newDTXBrowser(ctx, t)
 	c.navigate(srv.URL)
 	var res struct {
-		Result           struct{ Value []browserDTXResult }
-		ExceptionDetails json.RawMessage
+		Result struct {
+			Value []browserDTXResult `json:"value"`
+		} `json:"result"`
+		ExceptionDetails jsontext.Value `json:"exceptionDetails"`
 	}
 	c.call("Runtime.evaluate", map[string]any{
 		"expression": browserDTXMeasurement, "awaitPromise": true, "returnByValue": true,
@@ -97,8 +102,10 @@ func TestIntegrationBrowserOpusMaxPlaybackRate(t *testing.T) {
 			}
 			return
 		}
-		var req struct{ SDP string }
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		var req struct {
+			SDP string `json:"sdp"`
+		}
+		if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 1<<20), &req); err != nil {
 			t.Error(err)
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -109,7 +116,7 @@ func TestIntegrationBrowserOpusMaxPlaybackRate(t *testing.T) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if err := json.NewEncoder(w).Encode(map[string]string{"sdp": sdp}); err != nil {
+		if err := json.MarshalWrite(w, map[string]string{"sdp": sdp}); err != nil {
 			t.Error(err)
 		}
 	}))
@@ -118,8 +125,10 @@ func TestIntegrationBrowserOpusMaxPlaybackRate(t *testing.T) {
 	c := newDTXBrowser(ctx, t)
 	c.navigate(srv.URL)
 	var res struct {
-		Result           struct{ Value []uint64 }
-		ExceptionDetails json.RawMessage
+		Result struct {
+			Value []uint64 `json:"value"`
+		} `json:"result"`
+		ExceptionDetails jsontext.Value `json:"exceptionDetails"`
 	}
 	c.call("Runtime.evaluate", map[string]any{
 		"expression": browserMaxPlaybackRateMeasurement, "awaitPromise": true, "returnByValue": true,
@@ -201,7 +210,14 @@ const browserMaxPlaybackRateMeasurement = `(async () => {
 })()`
 
 type browserDTXResult struct {
-	Speech, Quiet, Resumed struct{ Packets, Bytes uint64 }
+	Speech  browserDTXCount `json:"speech"`
+	Quiet   browserDTXCount `json:"quiet"`
+	Resumed browserDTXCount `json:"resumed"`
+}
+
+type browserDTXCount struct {
+	Packets uint64 `json:"packets"`
+	Bytes   uint64 `json:"bytes"`
 }
 
 func TestIntegrationDTXBrowser(t *testing.T) {
@@ -281,9 +297,13 @@ func newDTXBrowser(ctx context.Context, t *testing.T) *dtxBrowser {
 	}
 	c.ws = ws
 	ws.SetReadLimit(1 << 20)
-	var dst struct{ TargetID string }
+	var dst struct {
+		TargetID string `json:"targetId"`
+	}
 	c.call("Target.createTarget", map[string]string{"url": "about:blank"}, "", &dst)
-	var att struct{ SessionID string }
+	var att struct {
+		SessionID string `json:"sessionId"`
+	}
 	c.call("Target.attachToTarget", map[string]any{"targetId": dst.TargetID, "flatten": true}, "", &att)
 	c.session = att.SessionID
 	return c
@@ -359,11 +379,11 @@ func (c *dtxBrowser) call(m string, p any, sid string, v any) {
 			c.t.Fatalf("DevTools %s response: %v", m, err)
 		}
 		var msg struct {
-			ID        int
-			Method    string
-			SessionID string
-			Result    json.RawMessage
-			Error     json.RawMessage
+			ID        int            `json:"id"`
+			Method    string         `json:"method"`
+			SessionID string         `json:"sessionId"`
+			Result    jsontext.Value `json:"result"`
+			Error     jsontext.Value `json:"error"`
 		}
 		if err := json.Unmarshal(data, &msg); err != nil {
 			c.t.Fatal(err)

@@ -7,7 +7,8 @@ package voicertc
 import (
 	"context"
 	"encoding/binary"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -71,7 +72,7 @@ func TestSmokeLlamaRealtimeGateway(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	setup := &voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Context: voicev2.Context{SystemInstruction: "List of tools:"}, Tools: []voicev2.ToolDeclaration{{Name: "set_volume", Description: "Set the device speaker volume.", Parameters: json.RawMessage(`{"type":"object","properties":{"volume":{"type":"integer","description":"Volume from 0 to 100."}},"required":["volume"]}`)}}}
+	setup := &voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Context: voicev2.Context{SystemInstruction: "List of tools:"}, Tools: []voicev2.ToolDeclaration{{Name: "set_volume", Description: "Set the device speaker volume.", Parameters: jsontext.Value(`{"type":"object","properties":{"volume":{"type":"integer","description":"Volume from 0 to 100."}},"required":["volume"]}`)}}}
 	if err := s.acceptClientMessage(ctx, mustGatewayServerMessage(setup)); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +124,7 @@ func TestSmokeLlamaRealtimeGateway(t *testing.T) {
 				}
 				firstTool = time.Since(start)
 				beforeResult = sink.pcmLen()
-				if err := s.acceptClientMessage(ctx, mustGatewayServerMessage(&voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: json.RawMessage(`{"volume":30}`)})); err != nil {
+				if err := s.acceptClientMessage(ctx, mustGatewayServerMessage(&voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"volume":30}`)})); err != nil {
 					t.Fatal(err)
 				}
 				resultSent = true

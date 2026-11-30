@@ -220,7 +220,7 @@ type echoOutput struct {
 }
 
 type cardsInput struct {
-	Count int `json:"count,omitempty" jsonschema:"minimum=1,maximum=20,description=How many cards to show; 3 when omitted"`
+	Count int `json:"count,omitzero" jsonschema:"minimum=1,maximum=20,description=How many cards to show; 3 when omitted"`
 }
 type cardsOutput struct {
 	Count int `json:"count"`

@@ -3,8 +3,7 @@
 package voicertc
 
 import (
-	"encoding/json"
-	jsonv2 "encoding/json/v2"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -12,10 +11,11 @@ import (
 	"sync"
 	"time"
 
-	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v1"
+	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	"github.com/maruel/apisdkgen/apitime"
 )
 
 // activityLog writes the transcript and tool activity for one voice session.
@@ -38,7 +38,6 @@ func openActivityLog(dir, sessionID string) (*activityLog, error) {
 
 func (l *activityLog) record(source activitydata.Source, data []byte) error {
 	var envelope voicev2.MessageEnvelope
-	// This decodes wire input like the session's encoding/json v1 client-message decoding.
 	if err := json.Unmarshal(data, &envelope); err != nil {
 		return fmt.Errorf("decode voice activity message: %w", err)
 	}
@@ -56,8 +55,8 @@ func (l *activityLog) record(source activitydata.Source, data []byte) error {
 	default:
 		return nil
 	}
-	record, err := jsonv2.Marshal(activitydata.Record{
-		Timestamp: time.Now().UTC().Round(time.Millisecond),
+	record, err := json.Marshal(activitydata.Record{
+		Timestamp: apitime.Now(),
 		Source:    source,
 		Protocol:  voiceapi.ProtocolV2.String(),
 		Kind:      string(envelope.Kind),

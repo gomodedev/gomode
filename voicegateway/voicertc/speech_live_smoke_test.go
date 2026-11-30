@@ -6,7 +6,7 @@ package voicertc
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"strings"
 	"testing"
 	"time"
@@ -168,9 +168,9 @@ func smokeLiveUtterance(t *testing.T, a *liveASR, lang string, pcm []byte) ([]st
 		sink.mu.Lock()
 		for _, raw := range sink.msgs {
 			var msg struct {
-				Kind    voicev2.MessageKind
-				Text    string
-				Message string
+				Kind    voicev2.MessageKind `json:"kind"`
+				Text    string              `json:"text"`
+				Message string              `json:"message"`
 			}
 			if err := json.Unmarshal(raw, &msg); err != nil {
 				t.Fatal(err)

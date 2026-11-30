@@ -4,7 +4,7 @@ package geoip
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"net/netip"
 	"os"
@@ -13,8 +13,9 @@ import (
 	"testing"
 	"time"
 
-	geoipdata "github.com/gomodedev/gomode/httpserver/geoip/data/v1"
+	geoipdata "github.com/gomodedev/gomode/httpserver/geoip/data/v2"
 	"github.com/gomodedev/gomode/internal/testlog"
+	"github.com/maruel/apisdkgen/apitime"
 )
 
 type prefixFetchSpy struct {
@@ -100,7 +101,7 @@ func loadTestOrigin(t *testing.T, dir, name string, fetch *prefixFetchSpy) *urlO
 
 func writeOriginCache(t *testing.T, dir, name string, updated time.Time, prefixes []string) {
 	path := filepath.Join(dir, "ip-origins.json")
-	raw, err := json.Marshal(geoipdata.Cache{name: {Updated: updated, Prefixes: prefixes}})
+	raw, err := json.Marshal(geoipdata.Cache{Version: geoipdata.Version, Origins: map[string]geoipdata.Entry{name: {Updated: apitime.FromTime(updated), Prefixes: prefixes}}})
 	if err != nil {
 		t.Fatalf("marshal origin cache: %v", err)
 	}
@@ -109,64 +110,15 @@ func writeOriginCache(t *testing.T, dir, name string, updated time.Time, prefixe
 	}
 }
 
-func TestOriginCacheHistorical(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "ip-origins.json")
-	// Released binaries wrote the cache with this encoding/json v1 call.
-	updated := time.Date(2020, 1, 1, 0, 0, 0, 123456789, time.UTC)
-	fixture, err := json.MarshalIndent(geoipdata.Cache{
-		"github": {Updated: updated, Prefixes: []string{"203.0.113.5/24"}},
-		"empty":  {Updated: updated, Prefixes: []string{}},
-		"nil":    {Updated: updated},
-	}, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, fixture, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	c, err := openOriginCache(t.Context(), testlog.New(t), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := c.fresh("github"); ok {
-		t.Fatal("historical entry unexpectedly fresh")
-	}
-	prefixes, ok := c.stale("github")
-	if !ok || len(prefixes) != 1 || prefixes[0].String() != "203.0.113.0/24" {
-		t.Fatalf("stale prefixes: %v, hit=%t", prefixes, ok)
-	}
-	if err := c.set("github", prefixes); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := openOriginCache(t.Context(), testlog.New(t), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, ok := reopened.fresh("github")
-	if !ok || !reflect.DeepEqual(got, prefixes) {
-		t.Fatalf("fresh reload: %v, hit=%t", got, ok)
-	}
-	raw, err := os.ReadFile(path) //nolint:gosec // Test-owned path inside t.TempDir.
-	if err != nil {
-		t.Fatal(err)
-	}
-	var disk geoipdata.Cache
-	if err := json.Unmarshal(raw, &disk); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"empty", "nil"} {
-		if e, ok := disk[name]; !ok || !e.Updated.Equal(updated) || len(e.Prefixes) != 0 {
-			t.Errorf("%s entry=%#v, present=%t", name, e, ok)
-		}
-	}
-}
-
 func TestOriginCacheRecovery(t *testing.T) {
 	t.Parallel()
 	for name, fixture := range map[string]string{
-		"partial decode": `{"github":{"updated":"2099-01-01T00:00:00Z","prefixes":["198.51.100.0/24"]},"bad":{"prefixes":42}}`,
+		"partial decode": `{"version":2,"origins":{"github":{"updated":4070908800,"prefixes":["198.51.100.0/24"]},"bad":{"prefixes":42}}}`,
+		"no version":     `{"origins":{"github":{"updated":4070908800,"prefixes":["198.51.100.0/24"]}}}`,
 		"null":           `null`,
+		// v0.6.0 wrote version 1 with no version field.
+		"version 1":     `{"github":{"updated":"2099-01-01T00:00:00.123456789Z","prefixes":["198.51.100.0/24"]}}`,
+		"other version": `{"version":3,"origins":{"github":{"updated":4070908800,"prefixes":["198.51.100.0/24"]}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

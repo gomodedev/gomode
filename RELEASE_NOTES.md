@@ -6,10 +6,17 @@
 - The standalone gateway logs the input, source, and side received by `show_cards` at debug level for hardware testing.
 - Generated clients send an `X-Request-ID` on each request. Operators can look up that value as `rid` in the access log.
 - OAuth endpoints refuse parameters that are not valid UTF-8, and the voice gateway refuses client messages and model tool-call arguments that are not I-JSON (RFC 7493). Empty tool-call arguments reach clients as `{}`.
+- Every JSON API, SDK, MCP and OAuth endpoint, voice protocol message, and stored file uses `encoding/json/v2`. Go Mode now refuses JSON input whose member names differ in case from the contract, that repeats a member name, that holds invalid UTF-8, or that has data after the value. Empty lists and maps are sent as `[]` and `{}` instead of `null`; the generated TypeScript, Kotlin, and Swift types no longer accept `null` for them.
+- Times in Go Mode's own contracts are a number of seconds with millisecond precision, such as `1700000000.123`: the voice service token's `exp`, the device login lookup's `created_at` and `expires_at`, and the generated OAuth SDK's `Token.Expiry`. OAuth and MCP fields keep the form their specifications define.
+- The OAuth server reads its version 5 state file and saves it as version 6 with times as seconds. The IP-origin cache `ip-origins.json` now has a `version` field and stores times as seconds; the first start discards a cache from an earlier release and refetches the IP ranges. Voice activity logs keep their `<minute>-<session>.jsonl` name; their `ts` is now a number of seconds, and files of both forms share that name.
 
 ## Upgrading
 
 - If the standalone voice gateway is on a different origin from your web app, upgrade the gateway to this release before deploying the new browser client. The client sends `X-Request-ID` and `Idempotency-Key`. Gateway v0.6.0 omits them from its CORS response, so the browser blocks voice requests.
+- Upgrade hosts that issue voice service tokens and the gateways that verify them together: a token's `exp` is now a number, so a gateway of one version rejects tokens of the other.
+- Once the OAuth server saves its state as version 6, an earlier release cannot read it. Keep a copy of the state file if you might roll back.
+- Go API changes: `oauth.Token.Expiry`, `gomode.ScopedTokenClaims.Expiry`, and `devicelogin.LookupResponse` times are `apitime.Time`, and `oauthserver.Store` holds `oauthserver/data/v6` records. Convert with `apitime.FromTime` and `AsTime`. MCP tool argument and result types reach `encoding/json/v2`: replace `time.Duration` fields, which it cannot encode, with `apitime.Duration`, and match JSON member names exactly.
+- Deploy the `@gomodedev/gomode` web package and the Go module of the same release: the device login approval reads times as numbers.
 
 ## Documentation updates
 
@@ -17,3 +24,4 @@
 - In `guide/sdk.md`, document the request ID and the `Idempotency-Key` generated for writes. Callers still need to handle ambiguous write outcomes because the servers do not deduplicate these keys.
 - In `docs.gomode.dev/guide/voice.md`, document the gateway-first upgrade for cross-origin browser voice. At release time, name the first published Go Mode gateway tag containing `8344f4c` in the guide and release body.
 - In `docs.gomode.dev/guide/voice.md`, state that every voice protocol message is I-JSON (valid UTF-8, unique member names): the gateway refuses client messages that are not and never sends tool-call arguments that are not.
+- In `docs.gomode.dev`, show times in Go Mode's own JSON contracts, such as the voice service token's `exp`, as a number of seconds with millisecond precision, and state that every Go Mode JSON endpoint refuses member names that differ in case or repeat.

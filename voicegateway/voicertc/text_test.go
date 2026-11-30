@@ -5,7 +5,8 @@ package voicertc
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,7 +29,7 @@ import (
 	"github.com/gomodedev/gomode/internal/voicetest"
 	"github.com/gomodedev/gomode/voicegateway"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
-	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v1"
+	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 	"github.com/maruel/genai"
 )
 
@@ -220,7 +221,7 @@ func (c *blockingTurnConversation) user(ctx context.Context, _ string) (llmStep,
 	return llmStep{}, ctx.Err()
 }
 
-func (c *blockingTurnConversation) toolResult(context.Context, string, string, json.RawMessage) (llmStep, error) {
+func (c *blockingTurnConversation) toolResult(context.Context, string, string, jsontext.Value) (llmStep, error) {
 	return llmStep{}, nil
 }
 
@@ -259,7 +260,7 @@ func (c *blockingFirstConversation) user(ctx context.Context, _ string) (llmStep
 	return newLLMStep([]string{"second"}, llmReply{text: "second"}, nil), nil
 }
 
-func (c *blockingFirstConversation) toolResult(context.Context, string, string, json.RawMessage) (llmStep, error) {
+func (c *blockingFirstConversation) toolResult(context.Context, string, string, jsontext.Value) (llmStep, error) {
 	return llmStep{}, nil
 }
 
@@ -341,7 +342,7 @@ func TestServeTextSessionReasoningAndUsage(t *testing.T) {
 					t.Fatal(err)
 				}
 				var ticket voicev2.VoiceTextTicketResp
-				err = json.NewDecoder(response.Body).Decode(&ticket)
+				err = json.UnmarshalRead(response.Body, &ticket)
 				_ = response.Body.Close()
 				if err != nil {
 					t.Fatal(err)

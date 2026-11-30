@@ -4,7 +4,8 @@ package gatewayfrontend
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"log/slog"
 	"net"
@@ -108,7 +109,7 @@ func TestNewHandler(t *testing.T) {
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, r)
 			var rpc struct {
-				Result json.RawMessage   `json:"result"`
+				Result jsontext.Value    `json:"result"`
 				Error  *mcp.JSONRPCError `json:"error"`
 			}
 			if err := json.Unmarshal(w.Body.Bytes(), &rpc); err != nil {
@@ -119,10 +120,10 @@ func TestNewHandler(t *testing.T) {
 			}
 			if method == "resources/list" {
 				var result struct {
-					ResultType string            `json:"resultType"`
-					TTLMS      int               `json:"ttlMs"`
-					CacheScope string            `json:"cacheScope"`
-					Resources  []json.RawMessage `json:"resources"`
+					ResultType string           `json:"resultType"`
+					TTLMS      int              `json:"ttlMs"`
+					CacheScope string           `json:"cacheScope"`
+					Resources  []jsontext.Value `json:"resources"`
 				}
 				if err := json.Unmarshal(rpc.Result, &result); err != nil {
 					t.Fatal(err)
@@ -364,7 +365,6 @@ func TestRegistry(t *testing.T) {
 			if rpcErr != nil || text != "Card 1/2" || handle == "" {
 				t.Fatalf("show_cards = %q, %q, %+v", text, handle, rpcErr)
 			}
-			dec := json.NewDecoder(&logs)
 			for _, step := range []struct {
 				input, source, side, want string
 				more                      bool
@@ -391,7 +391,11 @@ func TestRegistry(t *testing.T) {
 					Source string `json:"source"`
 					Side   string `json:"side"`
 				}
-				if err := dec.Decode(&entry); err != nil {
+				line, err := logs.ReadBytes('\n')
+				if err != nil {
+					t.Fatalf("read input log: %v", err)
+				}
+				if err := json.Unmarshal(line, &entry); err != nil {
 					t.Fatalf("decode input log: %v", err)
 				}
 				if entry.Msg != "glasses card input" || entry.Input != step.input || entry.Source != step.source || entry.Side != step.side {

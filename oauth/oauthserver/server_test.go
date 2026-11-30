@@ -13,7 +13,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -35,8 +35,9 @@ import (
 	"github.com/gomodedev/gomode/internal/rsatest"
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/oauth"
-	v5 "github.com/gomodedev/gomode/oauth/oauthserver/data/v5"
+	v6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
 	"github.com/gomodedev/gomode/oauth/oauthverify"
+	"github.com/maruel/apisdkgen/apitime"
 )
 
 const (
@@ -53,15 +54,15 @@ func TestServer(t *testing.T) {
 		server, _, _ := newTestFlowServer(t, "", nil)
 		now := time.Now()
 		const clientID = "https://client.example/client.json"
-		server.state.ClientAssertionJTIs = make(map[string]time.Time, clientAssertionJTILimit)
+		server.state.ClientAssertionJTIs = make(map[string]apitime.Time, clientAssertionJTILimit)
 		expires := now.Add(time.Minute)
 		for i := range clientAssertionJTILimit {
-			server.state.ClientAssertionJTIs[strconv.Itoa(i)] = expires
+			server.state.ClientAssertionJTIs[strconv.Itoa(i)] = apitime.FromTime(expires)
 		}
 		if err := server.reserveClientAssertion(clientID, "over-capacity", now.Add(time.Minute)); err == nil || len(server.state.ClientAssertionJTIs) != clientAssertionJTILimit {
 			t.Fatalf("capacity reservation error = %v, entries = %d", err, len(server.state.ClientAssertionJTIs))
 		}
-		server.state.ClientAssertionJTIs["0"] = now.Add(-time.Minute)
+		server.state.ClientAssertionJTIs["0"] = apitime.FromTime(now.Add(-time.Minute))
 		if err := server.reserveClientAssertion(clientID, "after-prune", now.Add(time.Minute)); err != nil || len(server.state.ClientAssertionJTIs) != clientAssertionJTILimit {
 			t.Fatalf("pruned reservation error = %v, entries = %d", err, len(server.state.ClientAssertionJTIs))
 		}
@@ -204,7 +205,7 @@ func TestServer(t *testing.T) {
 							t.Fatalf("device authorization status %d: %s", response.Code, response.Body.String())
 						}
 						var device oauth.DeviceAuthorizationResponse
-						if err := json.NewDecoder(response.Body).Decode(&device); err != nil {
+						if err := json.UnmarshalRead(response.Body, &device); err != nil {
 							t.Fatal(err)
 						}
 						if device.DeviceCode == "" || device.UserCode == "" {
@@ -289,7 +290,7 @@ func TestServer(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		var metadata oauth.AuthorizationServerMetadata
-		if err := json.NewDecoder(w.Body).Decode(&metadata); err != nil {
+		if err := json.UnmarshalRead(w.Body, &metadata); err != nil {
 			t.Fatalf("decode metadata: %v", err)
 		}
 		if metadata.Issuer != testBaseURL || metadata.TokenEndpoint != testBaseURL+"/oauth/token" {
@@ -362,12 +363,12 @@ func TestServer(t *testing.T) {
 		}
 		err = legacy.transact(func(next *storeState) bool {
 			next.Clients[clientID] = Client{ID: clientID, RedirectURIs: []string{"https://client.example/callback"}}
-			next.Codes[oauth.RefreshTokenKey(code)] = v5.Code{UserID: user.ID, ClientID: clientID, RedirectURI: "https://client.example/callback", CodeChallenge: testCodeChallenge(), Resource: foreignURL, Scope: "read", ExpiresAt: now.Add(time.Hour)}
-			next.Consents[oauth.RefreshTokenKey("legacy-consent")] = v5.ConsentParams{UserID: user.ID, Params: map[string]string{"client_id": clientID, "resource": foreignURL}, ExpiresAt: now.Add(time.Hour)}
-			next.Grants[foreignGrant] = v5.Grant{ID: foreignGrant, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
-			next.RefreshTokens[oauth.RefreshTokenKey(foreignToken)] = v5.RefreshToken{GrantID: foreignGrant, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", ExpiresAt: now.Add(time.Hour)}
-			next.Grants[mixedGrant] = v5.Grant{ID: mixedGrant, UserID: user.ID, ClientID: clientID, Resource: testResourceURL, Scope: "read", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
-			next.RefreshTokens[oauth.RefreshTokenKey(mixedRefresh)] = v5.RefreshToken{GrantID: mixedGrant, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", ExpiresAt: now.Add(time.Hour)}
+			next.Codes[oauth.RefreshTokenKey(code)] = v6.Code{UserID: user.ID, ClientID: clientID, RedirectURI: "https://client.example/callback", CodeChallenge: testCodeChallenge(), Resource: foreignURL, Scope: "read", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.Consents[oauth.RefreshTokenKey("legacy-consent")] = v6.ConsentParams{UserID: user.ID, Params: map[string]string{"client_id": clientID, "resource": foreignURL}, ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.Grants[foreignGrant] = v6.Grant{ID: foreignGrant, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.RefreshTokens[oauth.RefreshTokenKey(foreignToken)] = v6.RefreshToken{GrantID: foreignGrant, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.Grants[mixedGrant] = v6.Grant{ID: mixedGrant, UserID: user.ID, ClientID: clientID, Resource: testResourceURL, Scope: "read", CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.RefreshTokens[oauth.RefreshTokenKey(mixedRefresh)] = v6.RefreshToken{GrantID: mixedGrant, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
 			return true
 		})
 		if err != nil {
@@ -443,8 +444,8 @@ func TestServer(t *testing.T) {
 		}
 		err = legacy.transact(func(next *storeState) bool {
 			next.Clients[clientID] = Client{ID: clientID}
-			next.Grants[grantID] = v5.Grant{ID: grantID, UserID: user.ID, ClientID: clientID, Resource: resource, Scope: "read", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
-			next.RefreshTokens[oauth.RefreshTokenKey(refresh)] = v5.RefreshToken{GrantID: grantID, UserID: user.ID, ClientID: clientID, Resource: resource, Scope: "read", ExpiresAt: now.Add(time.Hour)}
+			next.Grants[grantID] = v6.Grant{ID: grantID, UserID: user.ID, ClientID: clientID, Resource: resource, Scope: "read", CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.RefreshTokens[oauth.RefreshTokenKey(refresh)] = v6.RefreshToken{GrantID: grantID, UserID: user.ID, ClientID: clientID, Resource: resource, Scope: "read", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
 			return true
 		})
 		if err != nil {
@@ -519,9 +520,9 @@ func TestServer(t *testing.T) {
 		s.mu.Lock()
 		err := s.state.transact(func(next *storeState) bool {
 			next.Clients[clientID] = Client{ID: clientID}
-			next.Grants[accessGrantID] = v5.Grant{ID: accessGrantID, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
-			next.Grants[grantID] = v5.Grant{ID: grantID, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
-			next.RefreshTokens[oauth.RefreshTokenKey(refresh)] = v5.RefreshToken{GrantID: grantID, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", ExpiresAt: now.Add(time.Hour)}
+			next.Grants[accessGrantID] = v6.Grant{ID: accessGrantID, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.Grants[grantID] = v6.Grant{ID: grantID, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.RefreshTokens[oauth.RefreshTokenKey(refresh)] = v6.RefreshToken{GrantID: grantID, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
 			return true
 		})
 		s.mu.Unlock()
@@ -611,7 +612,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("metadata status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var metadata oauth.AuthorizationServerMetadata
-		if err := json.NewDecoder(w.Body).Decode(&metadata); err != nil {
+		if err := json.UnmarshalRead(w.Body, &metadata); err != nil {
 			t.Fatalf("decode metadata: %v", err)
 		}
 		if metadata.Issuer != testBaseURL || metadata.AuthorizationEndpoint != testBaseURL+"/oauth/authorize" || metadata.RegistrationEndpoint != testBaseURL+"/oauth/register" {
@@ -639,7 +640,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("jwks status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var jwks oauth.JWKSet
-		if err := json.NewDecoder(w.Body).Decode(&jwks); err != nil {
+		if err := json.UnmarshalRead(w.Body, &jwks); err != nil {
 			t.Fatalf("decode jwks: %v", err)
 		}
 		if len(jwks.Keys) != 1 || jwks.Keys[0].Kid == "" {
@@ -653,7 +654,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("protected resource status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var resource oauth.ProtectedResourceMetadata
-		if err := json.NewDecoder(w.Body).Decode(&resource); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resource); err != nil {
 			t.Fatalf("decode protected resource metadata: %v", err)
 		}
 		if resource.Resource != testResourceURL || len(resource.AuthorizationServers) != 1 || resource.AuthorizationServers[0] != testBaseURL {
@@ -710,7 +711,7 @@ func TestServer(t *testing.T) {
 		s.mu.Lock()
 		err := s.state.transact(func(next *storeState) bool {
 			next.Clients[clientID] = Client{ID: clientID, Name: "Concurrent client", RedirectURIs: []string{"https://client.example/callback"}}
-			next.Codes[oauth.RefreshTokenKey(code)] = v5.Code{UserID: user.ID, ClientID: clientID, RedirectURI: "https://client.example/callback", CodeChallenge: testCodeChallenge(), Resource: testResourceURL, Scope: "read", ExpiresAt: now.Add(time.Minute)}
+			next.Codes[oauth.RefreshTokenKey(code)] = v6.Code{UserID: user.ID, ClientID: clientID, RedirectURI: "https://client.example/callback", CodeChallenge: testCodeChallenge(), Resource: testResourceURL, Scope: "read", ExpiresAt: apitime.FromTime(now.Add(time.Minute))}
 			return true
 		})
 		s.mu.Unlock()
@@ -909,7 +910,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("token status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var tokenResp oauth.TokenResponse
-		if err := json.NewDecoder(w.Body).Decode(&tokenResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &tokenResp); err != nil {
 			t.Fatalf("decode token response: %v", err)
 		}
 		if tokenResp.AccessToken == "" || tokenResp.RefreshToken == "" {
@@ -1003,7 +1004,7 @@ func TestServer(t *testing.T) {
 		if err != nil {
 			t.Fatalf("LoadStore: %v", err)
 		}
-		store.RefreshTokens[oauth.RefreshTokenKey(opaque)] = v5.RefreshToken{UserID: user.ID, ClientID: registered.ClientID, Resource: testResourceURL, Scope: "read", ExpiresAt: time.Now().Add(-time.Minute)}
+		store.RefreshTokens[oauth.RefreshTokenKey(opaque)] = v6.RefreshToken{UserID: user.ID, ClientID: registered.ClientID, Resource: testResourceURL, Scope: "read", ExpiresAt: apitime.FromTime(time.Now().Add(-time.Minute))}
 		if err := store.Save(); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
@@ -1027,8 +1028,8 @@ func TestServer(t *testing.T) {
 			t.Fatalf("LoadStore: %v", err)
 		}
 		expiresAt := time.Now().Add(time.Hour)
-		store.Grants[grantID] = v5.Grant{ID: grantID, UserID: "usr_missing", ClientID: registered.ClientID, ClientName: "Claude", Resource: testResourceURL, Scope: "read", CreatedAt: time.Now(), ExpiresAt: expiresAt}
-		store.RefreshTokens[oauth.RefreshTokenKey(opaque)] = v5.RefreshToken{GrantID: grantID, UserID: "usr_missing", ClientID: registered.ClientID, Resource: testResourceURL, Scope: "read", ExpiresAt: expiresAt}
+		store.Grants[grantID] = v6.Grant{ID: grantID, UserID: "usr_missing", ClientID: registered.ClientID, ClientName: "Claude", Resource: testResourceURL, Scope: "read", CreatedAt: apitime.FromTime(time.Now()), ExpiresAt: apitime.FromTime(expiresAt)}
+		store.RefreshTokens[oauth.RefreshTokenKey(opaque)] = v6.RefreshToken{GrantID: grantID, UserID: "usr_missing", ClientID: registered.ClientID, Resource: testResourceURL, Scope: "read", ExpiresAt: apitime.FromTime(expiresAt)}
 		if err := store.Save(); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
@@ -1191,7 +1192,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("introspect status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var resp oauth.IntrospectionResponse
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatalf("decode introspection response: %v", err)
 		}
 		if !resp.Active {
@@ -1220,7 +1221,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("introspect status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var resp oauth.IntrospectionResponse
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatalf("decode introspection response: %v", err)
 		}
 		if resp.Active {
@@ -1243,7 +1244,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("introspect status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var resp oauth.IntrospectionResponse
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatalf("decode introspection response: %v", err)
 		}
 		if resp.Active {
@@ -1266,7 +1267,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("introspect status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var resp oauth.IntrospectionResponse
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatalf("decode introspection response: %v", err)
 		}
 		if resp.Active {
@@ -1304,7 +1305,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("introspect status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var resp oauth.IntrospectionResponse
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatalf("decode introspection response: %v", err)
 		}
 		if resp.Active {
@@ -1333,7 +1334,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("introspect status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var resp oauth.IntrospectionResponse
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatalf("decode introspection response: %v", err)
 		}
 		if !resp.Active {
@@ -1365,7 +1366,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("introspect status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var resp oauth.IntrospectionResponse
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatalf("decode introspection response: %v", err)
 		}
 		if resp.Active {
@@ -1393,7 +1394,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("introspect status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var resp oauth.IntrospectionResponse
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatalf("decode introspection response: %v", err)
 		}
 		if !resp.Active {
@@ -1421,7 +1422,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("introspect status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var resp oauth.IntrospectionResponse
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatalf("decode introspection response: %v", err)
 		}
 		if resp.Active {
@@ -1461,7 +1462,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("introspect status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var introResp oauth.IntrospectionResponse
-		if err := json.NewDecoder(w.Body).Decode(&introResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &introResp); err != nil {
 			t.Fatalf("decode introspection response: %v", err)
 		}
 		if introResp.Active {
@@ -1607,7 +1608,7 @@ func TestServer(t *testing.T) {
 			t.Fatalf("jwks status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var jwks oauth.JWKSet
-		if err := json.NewDecoder(w.Body).Decode(&jwks); err != nil {
+		if err := json.UnmarshalRead(w.Body, &jwks); err != nil {
 			t.Fatalf("decode jwks: %v", err)
 		}
 		if len(jwks.Keys) != 2 {
@@ -1877,7 +1878,7 @@ func TestTransactionalOAuthMutations(t *testing.T) {
 		s.mu.Lock()
 		err := s.state.transact(func(next *storeState) bool {
 			next.Clients[clientID] = Client{ID: clientID, RedirectURIs: []string{"https://client.example/callback"}}
-			next.Codes[oauth.RefreshTokenKey(code)] = v5.Code{UserID: user.ID, ClientID: clientID, RedirectURI: "https://client.example/callback", CodeChallenge: testCodeChallenge(), Resource: testResourceURL, Scope: "read", ExpiresAt: time.Now().Add(time.Hour)}
+			next.Codes[oauth.RefreshTokenKey(code)] = v6.Code{UserID: user.ID, ClientID: clientID, RedirectURI: "https://client.example/callback", CodeChallenge: testCodeChallenge(), Resource: testResourceURL, Scope: "read", ExpiresAt: apitime.FromTime(time.Now().Add(time.Hour))}
 			return true
 		})
 		restore := blockStorePublication(t, s.state.path)
@@ -1929,8 +1930,8 @@ func TestTransactionalOAuthMutations(t *testing.T) {
 		}
 		now := time.Now()
 		store.Clients["client"] = Client{ID: "client", RedirectURIs: []string{"https://client.example/callback"}}
-		store.Grants["grant"] = v5.Grant{ID: "grant", UserID: "user", ClientID: "client", ExpiresAt: now.Add(time.Hour)}
-		store.RefreshTokens[oauth.RefreshTokenKey("refresh")] = v5.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", ExpiresAt: now.Add(time.Hour)}
+		store.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+		store.RefreshTokens[oauth.RefreshTokenKey("refresh")] = v6.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
 		if err := store.Save(); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
@@ -1957,8 +1958,8 @@ func TestTransactionalOAuthMutations(t *testing.T) {
 			t.Fatalf("LoadStore: %v", err)
 		}
 		now := time.Now()
-		store.Grants["grant"] = v5.Grant{ID: "grant", UserID: "user", ClientID: "client", ExpiresAt: now.Add(time.Hour)}
-		store.RefreshTokens["refresh-digest"] = v5.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", ExpiresAt: now.Add(time.Hour)}
+		store.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+		store.RefreshTokens["refresh-digest"] = v6.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
 		if err := store.Save(); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
@@ -1994,7 +1995,7 @@ func TestTransactionalOAuthMutations(t *testing.T) {
 		registered := registerOAuthTestClient(t, h, "Fault client", []string{"https://client.example/callback"})
 		s.mu.Lock()
 		err := s.state.transact(func(next *storeState) bool {
-			next.Grants["grant"] = v5.Grant{ID: "grant", ClientID: registered.ClientID, ExpiresAt: time.Now().Add(time.Hour)}
+			next.Grants["grant"] = v6.Grant{ID: "grant", ClientID: registered.ClientID, ExpiresAt: apitime.FromTime(time.Now().Add(time.Hour))}
 			return true
 		})
 		restore := blockStorePublication(t, s.state.path)
@@ -2041,7 +2042,7 @@ func TestPAR(t *testing.T) {
 			t.Fatalf("par status = %d, want %d: %s", w.Code, http.StatusCreated, w.Body.String())
 		}
 		var parResp oauth.PARResponse
-		if err := json.NewDecoder(w.Body).Decode(&parResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &parResp); err != nil {
 			t.Fatalf("decode par response: %v", err)
 		}
 		if parResp.RequestURI == "" {
@@ -2099,7 +2100,7 @@ func TestPAR(t *testing.T) {
 			t.Fatalf("token status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var tokenResp oauth.TokenResponse
-		if err := json.NewDecoder(w.Body).Decode(&tokenResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &tokenResp); err != nil {
 			t.Fatalf("decode token response: %v", err)
 		}
 		if tokenResp.AccessToken == "" || tokenResp.RefreshToken == "" {
@@ -2128,7 +2129,7 @@ func TestPAR(t *testing.T) {
 			t.Fatalf("par status = %d, want %d: %s", w.Code, http.StatusCreated, w.Body.String())
 		}
 		var parResp oauth.PARResponse
-		if err := json.NewDecoder(w.Body).Decode(&parResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &parResp); err != nil {
 			t.Fatalf("decode par response: %v", err)
 		}
 
@@ -2150,7 +2151,7 @@ func TestPAR(t *testing.T) {
 		}
 		// Verify error response body.
 		var errResp oauth.ErrorResponse
-		if err := json.NewDecoder(w.Body).Decode(&errResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &errResp); err != nil {
 			t.Fatalf("decode error response: %v", err)
 		}
 		if errResp.Error != "invalid_request_uri" {
@@ -2175,14 +2176,14 @@ func TestPAR(t *testing.T) {
 			t.Fatalf("par status = %d, want %d: %s", w.Code, http.StatusCreated, w.Body.String())
 		}
 		var parResp oauth.PARResponse
-		if err := json.NewDecoder(w.Body).Decode(&parResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &parResp); err != nil {
 			t.Fatalf("decode par response: %v", err)
 		}
 
 		// Manually expire the request_uri.
 		s.mu.Lock()
 		entry := s.parRequests[parResp.RequestURI]
-		entry.ExpiresAt = time.Now().Add(-time.Minute)
+		entry.ExpiresAt = apitime.FromTime(time.Now().Add(-time.Minute))
 		s.parRequests[parResp.RequestURI] = entry
 		s.mu.Unlock()
 
@@ -2195,7 +2196,7 @@ func TestPAR(t *testing.T) {
 			t.Fatalf("authorize status = %d, want %d: %s", w.Code, http.StatusBadRequest, w.Body.String())
 		}
 		var errResp oauth.ErrorResponse
-		if err := json.NewDecoder(w.Body).Decode(&errResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &errResp); err != nil {
 			t.Fatalf("decode error response: %v", err)
 		}
 		if errResp.Error != "invalid_request_uri" {
@@ -2217,7 +2218,7 @@ func TestPAR(t *testing.T) {
 			t.Fatalf("par status = %d, want %d: %s", w.Code, http.StatusBadRequest, w.Body.String())
 		}
 		var errResp oauth.ErrorResponse
-		if err := json.NewDecoder(w.Body).Decode(&errResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &errResp); err != nil {
 			t.Fatalf("decode error response: %v", err)
 		}
 		if errResp.Error != "invalid_request" {
@@ -2242,7 +2243,7 @@ func TestPAR(t *testing.T) {
 			t.Fatalf("par status = %d, want %d: %s", w.Code, http.StatusCreated, w.Body.String())
 		}
 		var parResp oauth.PARResponse
-		if err := json.NewDecoder(w.Body).Decode(&parResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &parResp); err != nil {
 			t.Fatalf("decode par response: %v", err)
 		}
 
@@ -2294,7 +2295,7 @@ func TestPAR(t *testing.T) {
 			t.Fatalf("token status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var tokenResp oauth.TokenResponse
-		if err := json.NewDecoder(w.Body).Decode(&tokenResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &tokenResp); err != nil {
 			t.Fatalf("decode token response: %v", err)
 		}
 		if tokenResp.Scope != "read" {
@@ -2326,7 +2327,7 @@ func TestDeviceAuthorization(t *testing.T) {
 			t.Fatalf("device_authorization status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var devResp oauth.DeviceAuthorizationResponse
-		if err := json.NewDecoder(w.Body).Decode(&devResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &devResp); err != nil {
 			t.Fatalf("decode device_authorization response: %v", err)
 		}
 		if devResp.DeviceCode == "" || devResp.UserCode == "" {
@@ -2387,7 +2388,7 @@ func TestDeviceAuthorization(t *testing.T) {
 			t.Fatalf("device token status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var tokenResp oauth.TokenResponse
-		if err := json.NewDecoder(w.Body).Decode(&tokenResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &tokenResp); err != nil {
 			t.Fatalf("decode token response: %v", err)
 		}
 		if tokenResp.AccessToken == "" || tokenResp.RefreshToken == "" {
@@ -2426,7 +2427,7 @@ func TestDeviceAuthorization(t *testing.T) {
 			t.Fatalf("device_authorization status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var devResp oauth.DeviceAuthorizationResponse
-		if err := json.NewDecoder(w.Body).Decode(&devResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &devResp); err != nil {
 			t.Fatalf("decode device_authorization response: %v", err)
 		}
 
@@ -2444,7 +2445,7 @@ func TestDeviceAuthorization(t *testing.T) {
 			t.Fatalf("pending token status = %d, want %d: %s", w.Code, http.StatusBadRequest, w.Body.String())
 		}
 		var errResp oauth.ErrorResponse
-		if err := json.NewDecoder(w.Body).Decode(&errResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &errResp); err != nil {
 			t.Fatalf("decode error response: %v", err)
 		}
 		if errResp.Error != "authorization_pending" {
@@ -2465,7 +2466,7 @@ func TestDeviceAuthorization(t *testing.T) {
 			t.Fatalf("device authorization status = %d: %s", w.Code, w.Body.String())
 		}
 		var device oauth.DeviceAuthorizationResponse
-		if err := json.NewDecoder(w.Body).Decode(&device); err != nil {
+		if err := json.UnmarshalRead(w.Body, &device); err != nil {
 			t.Fatalf("decode device authorization: %v", err)
 		}
 		key, jwk := testDPoPRSAKeyPair(t)
@@ -2498,7 +2499,7 @@ func TestDeviceAuthorization(t *testing.T) {
 			t.Fatalf("approved dpop poll status = %d: %s", w.Code, w.Body.String())
 		}
 		var token oauth.TokenResponse
-		if err := json.NewDecoder(w.Body).Decode(&token); err != nil {
+		if err := json.UnmarshalRead(w.Body, &token); err != nil {
 			t.Fatalf("decode dpop device token: %v", err)
 		}
 		if token.TokenType != DPoPTokenType {
@@ -2525,7 +2526,7 @@ func TestDeviceAuthorization(t *testing.T) {
 			t.Fatalf("device_authorization status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var devResp oauth.DeviceAuthorizationResponse
-		if err := json.NewDecoder(w.Body).Decode(&devResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &devResp); err != nil {
 			t.Fatalf("decode device_authorization response: %v", err)
 		}
 
@@ -2551,7 +2552,7 @@ func TestDeviceAuthorization(t *testing.T) {
 			t.Fatalf("expired token status = %d, want %d: %s", w.Code, http.StatusBadRequest, w.Body.String())
 		}
 		var errResp oauth.ErrorResponse
-		if err := json.NewDecoder(w.Body).Decode(&errResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &errResp); err != nil {
 			t.Fatalf("decode error response: %v", err)
 		}
 		if errResp.Error != "expired_token" {
@@ -2651,7 +2652,7 @@ func TestDeviceAuthorization(t *testing.T) {
 			t.Fatalf("device approve invalid code status = %d, want %d: %s", w.Code, http.StatusBadRequest, w.Body.String())
 		}
 		var errResp oauth.ErrorResponse
-		if err := json.NewDecoder(w.Body).Decode(&errResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &errResp); err != nil {
 			t.Fatalf("decode error response: %v", err)
 		}
 		if errResp.Error != "invalid_request" {
@@ -2680,7 +2681,7 @@ func TestDeviceAuthorization(t *testing.T) {
 			t.Fatalf("device_authorization status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var devResp oauth.DeviceAuthorizationResponse
-		if err := json.NewDecoder(w.Body).Decode(&devResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &devResp); err != nil {
 			t.Fatalf("decode device_authorization response: %v", err)
 		}
 		original.Close()
@@ -2702,7 +2703,7 @@ func TestDeviceAuthorization(t *testing.T) {
 			t.Fatalf("token status after restart = %d, want %d: %s", w.Code, http.StatusBadRequest, w.Body.String())
 		}
 		var errResp oauth.ErrorResponse
-		if err := json.NewDecoder(w.Body).Decode(&errResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &errResp); err != nil {
 			t.Fatalf("decode error response: %v", err)
 		}
 		if errResp.Error != "authorization_pending" {
@@ -2740,7 +2741,7 @@ func TestDeviceAuthorization(t *testing.T) {
 			t.Fatalf("metadata status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var metadata oauth.AuthorizationServerMetadata
-		if err := json.NewDecoder(w.Body).Decode(&metadata); err != nil {
+		if err := json.UnmarshalRead(w.Body, &metadata); err != nil {
 			t.Fatalf("decode metadata: %v", err)
 		}
 		if !slices.Contains(metadata.GrantTypesSupported, "urn:ietf:params:oauth:grant-type:device_code") {
@@ -2802,7 +2803,7 @@ func TestOAuthSurfaceContainment(t *testing.T) {
 			t.Fatalf("Bearer token status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var token oauth.TokenResponse
-		if err := json.NewDecoder(w.Body).Decode(&token); err != nil {
+		if err := json.UnmarshalRead(w.Body, &token); err != nil {
 			t.Fatalf("decode token response: %v", err)
 		}
 		if token.TokenType != oauth.TokenTypeBearer || token.AccessToken == "" {
@@ -2885,7 +2886,7 @@ func TestDPoP(t *testing.T) {
 			t.Fatalf("token status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var tokenResp oauth.TokenResponse
-		if err := json.NewDecoder(w.Body).Decode(&tokenResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &tokenResp); err != nil {
 			t.Fatalf("decode token response: %v", err)
 		}
 		if tokenResp.TokenType != DPoPTokenType {
@@ -2953,7 +2954,7 @@ func TestDPoP(t *testing.T) {
 					t.Fatalf("token status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 				}
 				var token oauth.TokenResponse
-				if err := json.NewDecoder(w.Body).Decode(&token); err != nil {
+				if err := json.UnmarshalRead(w.Body, &token); err != nil {
 					t.Fatalf("decode token: %v", err)
 				}
 				claims, err := s.tokens.VerifyAccessToken(token.AccessToken, testBaseURL, testResourceURL, time.Now(), s.touchGrant, s.session)
@@ -2987,7 +2988,7 @@ func TestDPoP(t *testing.T) {
 					if w.Code != http.StatusOK {
 						t.Fatalf("refresh %d status = %d, want %d: %s", refreshNumber, w.Code, http.StatusOK, w.Body.String())
 					}
-					if err := json.NewDecoder(w.Body).Decode(&token); err != nil {
+					if err := json.UnmarshalRead(w.Body, &token); err != nil {
 						t.Fatalf("decode refresh %d: %v", refreshNumber, err)
 					}
 				}
@@ -3026,7 +3027,7 @@ func TestDPoP(t *testing.T) {
 			t.Fatalf("token status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var tokenResp oauth.TokenResponse
-		if err := json.NewDecoder(w.Body).Decode(&tokenResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &tokenResp); err != nil {
 			t.Fatalf("decode token response: %v", err)
 		}
 
@@ -3083,7 +3084,7 @@ func TestDPoP(t *testing.T) {
 			t.Fatalf("status = %d, want %d: %s", w.Code, http.StatusBadRequest, w.Body.String())
 		}
 		var errResp oauth.ErrorResponse
-		if err := json.NewDecoder(w.Body).Decode(&errResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &errResp); err != nil {
 			t.Fatalf("decode error: %v", err)
 		}
 		if !strings.Contains(errResp.Error, "invalid_dpop_proof") {
@@ -3215,7 +3216,7 @@ func TestDPoP(t *testing.T) {
 			t.Fatalf("token status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var tokenResp oauth.TokenResponse
-		if err := json.NewDecoder(w.Body).Decode(&tokenResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &tokenResp); err != nil {
 			t.Fatalf("decode token response: %v", err)
 		}
 
@@ -3265,7 +3266,7 @@ func TestDPoP(t *testing.T) {
 			t.Fatalf("token status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var tokenResp oauth.TokenResponse
-		if err := json.NewDecoder(w.Body).Decode(&tokenResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &tokenResp); err != nil {
 			t.Fatalf("decode token response: %v", err)
 		}
 
@@ -3279,7 +3280,7 @@ func TestDPoP(t *testing.T) {
 			t.Fatalf("introspect status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var introResp oauth.IntrospectionResponse
-		if err := json.NewDecoder(w.Body).Decode(&introResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &introResp); err != nil {
 			t.Fatalf("decode introspection response: %v", err)
 		}
 		if !introResp.Active {
@@ -3430,7 +3431,7 @@ func TestDPoP(t *testing.T) {
 			t.Fatalf("token status = %d: %s", w.Code, w.Body.String())
 		}
 		var token oauth.TokenResponse
-		if err := json.NewDecoder(w.Body).Decode(&token); err != nil {
+		if err := json.UnmarshalRead(w.Body, &token); err != nil {
 			t.Fatalf("decode token: %v", err)
 		}
 
@@ -3487,7 +3488,7 @@ func TestDPoP(t *testing.T) {
 			t.Fatalf("original-key refresh status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var token oauth.TokenResponse
-		if err := json.NewDecoder(w.Body).Decode(&token); err != nil {
+		if err := json.UnmarshalRead(w.Body, &token); err != nil {
 			t.Fatalf("decode refreshed token: %v", err)
 		}
 		if token.TokenType != DPoPTokenType {
@@ -3774,10 +3775,10 @@ func TestDPoPReplayState(t *testing.T) {
 		t.Parallel()
 		now := time.Now()
 		state := newEmptyStore("").snapshot()
-		state.DPoPProofs = make(map[string]time.Time, maxDPoPJTIEntries)
+		state.DPoPProofs = make(map[string]apitime.Time, maxDPoPJTIEntries)
 		expires := now.Add(time.Minute)
 		for i := range maxDPoPJTIEntries {
-			state.DPoPProofs[strconv.Itoa(i)] = expires
+			state.DPoPProofs[strconv.Itoa(i)] = apitime.FromTime(expires)
 		}
 		binding := dpopBinding{jkt: "key", jti: "overflow", iat: now.Unix()}
 		if reserveDPoPBinding(&state, binding, now) {
@@ -3792,10 +3793,10 @@ func TestDPoPReplayState(t *testing.T) {
 		t.Parallel()
 		now := time.Now()
 		state := newEmptyStore("").snapshot()
-		state.DPoPNonces = make(map[string]time.Time, maxDPoPJTIEntries)
+		state.DPoPNonces = make(map[string]apitime.Time, maxDPoPJTIEntries)
 		expires := now.Add(time.Minute)
 		for i := range maxDPoPJTIEntries {
-			state.DPoPNonces[strconv.Itoa(i)] = expires
+			state.DPoPNonces[strconv.Itoa(i)] = apitime.FromTime(expires)
 		}
 		binding := dpopBinding{jkt: "key", jti: "nonce-overflow", iat: now.Unix(), nonce: "nonce", nonceExpiresAt: now.Add(time.Minute)}
 		if reserveDPoPBinding(&state, binding, now) {
@@ -3971,7 +3972,7 @@ func setupDPoPBoundToken(t *testing.T) dpopTestResources {
 		t.Fatalf("token status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 	}
 	var tokenResp oauth.TokenResponse
-	if err := json.NewDecoder(w.Body).Decode(&tokenResp); err != nil {
+	if err := json.UnmarshalRead(w.Body, &tokenResp); err != nil {
 		t.Fatalf("decode token response: %v", err)
 	}
 	return dpopTestResources{server: s, handler: h, dpopKey: dpopKey, dpopJWK: dpopJWKObj, registered: registered, token: tokenResp}
@@ -4204,7 +4205,7 @@ func registerOAuthTestClientRequest(t *testing.T, h http.Handler, registration *
 	}
 	var registered oauth.RegisterResponse
 	if w.Code == http.StatusCreated {
-		if err := json.NewDecoder(w.Body).Decode(&registered); err != nil {
+		if err := json.UnmarshalRead(w.Body, &registered); err != nil {
 			t.Fatalf("decode register response: %v", err)
 		}
 	}
@@ -4230,7 +4231,7 @@ func authorizeOAuthTestClient(t *testing.T, h http.Handler, user oauth.User, reg
 		t.Fatalf("token status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 	}
 	var tokenResp oauth.TokenResponse
-	if err := json.NewDecoder(w.Body).Decode(&tokenResp); err != nil {
+	if err := json.UnmarshalRead(w.Body, &tokenResp); err != nil {
 		t.Fatalf("decode token response: %v", err)
 	}
 	return tokenResp
@@ -4345,7 +4346,7 @@ func refreshOAuthTestToken(t *testing.T, h http.Handler, clientID, refreshToken 
 	}
 	var tokenResp oauth.TokenResponse
 	if w.Code == http.StatusOK {
-		if err := json.NewDecoder(w.Body).Decode(&tokenResp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &tokenResp); err != nil {
 			t.Fatalf("decode refresh response: %v", err)
 		}
 	}
@@ -4476,7 +4477,7 @@ func TestRegistrationManagement(t *testing.T) {
 			t.Fatalf("update status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var updated oauth.RegisterResponse
-		if err := json.NewDecoder(w.Body).Decode(&updated); err != nil {
+		if err := json.UnmarshalRead(w.Body, &updated); err != nil {
 			t.Fatalf("decode update response: %v", err)
 		}
 		if updated.ClientName != newName {
@@ -4514,7 +4515,7 @@ func TestRegistrationManagement(t *testing.T) {
 			t.Fatalf("update status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var updated oauth.RegisterResponse
-		if err := json.NewDecoder(w.Body).Decode(&updated); err != nil {
+		if err := json.UnmarshalRead(w.Body, &updated); err != nil {
 			t.Fatalf("decode update response: %v", err)
 		}
 		if len(updated.RedirectURIs) != 1 || updated.RedirectURIs[0] != newURIs[0] {
@@ -4536,11 +4537,11 @@ func TestRegistrationManagement(t *testing.T) {
 		now := time.Now()
 		s.mu.Lock()
 		err := s.state.transact(func(next *storeState) bool {
-			next.Codes[oauth.RefreshTokenKey("client-code")] = v5.Code{ClientID: registered.ClientID, ExpiresAt: now.Add(time.Hour)}
-			next.Consents[oauth.RefreshTokenKey("client-consent")] = v5.ConsentParams{Params: map[string]string{"client_id": registered.ClientID}, ExpiresAt: now.Add(time.Hour)}
+			next.Codes[oauth.RefreshTokenKey("client-code")] = v6.Code{ClientID: registered.ClientID, ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.Consents[oauth.RefreshTokenKey("client-consent")] = v6.ConsentParams{Params: map[string]string{"client_id": registered.ClientID}, ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
 			next.DeviceCodes[oauth.RefreshTokenKey("client-device-code")] = &DeviceCode{ClientID: registered.ClientID, flow: pairing.New(now, 0)}
-			next.Grants["client-grant"] = v5.Grant{ID: "client-grant", ClientID: registered.ClientID, ExpiresAt: now.Add(time.Hour)}
-			next.RefreshTokens[oauth.RefreshTokenKey("client-refresh-token")] = v5.RefreshToken{GrantID: "client-grant", ClientID: registered.ClientID, ExpiresAt: now.Add(time.Hour)}
+			next.Grants["client-grant"] = v6.Grant{ID: "client-grant", ClientID: registered.ClientID, ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.RefreshTokens[oauth.RefreshTokenKey("client-refresh-token")] = v6.RefreshToken{GrantID: "client-grant", ClientID: registered.ClientID, ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
 			return true
 		})
 		s.mu.Unlock()
@@ -4720,7 +4721,7 @@ func TestClientLifecyclePolicy(t *testing.T) {
 			t.Fatalf("omitted defaults status = %d: %s", w.Code, w.Body.String())
 		}
 		var registered oauth.RegisterResponse
-		if err := json.NewDecoder(w.Body).Decode(&registered); err != nil {
+		if err := json.UnmarshalRead(w.Body, &registered); err != nil {
 			t.Fatalf("decode registration: %v", err)
 		}
 		if registered.ClientName != "" || registered.TokenEndpointAuthMethod != oauth.TokenEndpointAuthNone {
@@ -4770,8 +4771,8 @@ func TestClientLifecyclePolicy(t *testing.T) {
 		server := newTestServer(t, &ServerConfig{Log: testlog.New(t), Session: &testSessionManager{users: map[string]oauth.User{"user": {ID: "user"}}}})
 		now := time.Now()
 		server.state.Clients["client"] = Client{ID: "client", RedirectURIs: []string{"https://example.com/callback"}, GrantTypes: []string{oauth.GrantAuthorizationCode}}
-		server.state.Grants["grant"] = v5.Grant{ID: "grant", UserID: "user", ClientID: "client", Resource: testResourceURL, ExpiresAt: now.Add(time.Hour)}
-		server.state.RefreshTokens[oauth.RefreshTokenKey("refresh")] = v5.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", Resource: testResourceURL, ExpiresAt: now.Add(time.Hour)}
+		server.state.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ClientID: "client", Resource: testResourceURL, ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+		server.state.RefreshTokens[oauth.RefreshTokenKey("refresh")] = v6.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", Resource: testResourceURL, ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
 		result, _, err := server.exchangeRefreshToken("refresh", Client{ID: "client"}, "user", "next", dpopBinding{})
 		if err != nil || result != refreshExchangeUnknown {
 			t.Fatalf("refresh rotation = %v, %v; want ineligible", result, err)
@@ -5172,7 +5173,7 @@ func TestEndSession(t *testing.T) {
 			t.Fatalf("metadata status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}
 		var metadata oauth.AuthorizationServerMetadata
-		if err := json.NewDecoder(w.Body).Decode(&metadata); err != nil {
+		if err := json.UnmarshalRead(w.Body, &metadata); err != nil {
 			t.Fatalf("decode metadata: %v", err)
 		}
 		want := testBaseURL + "/oauth/end-session"
@@ -5200,7 +5201,7 @@ func readOAuthTestClient(t *testing.T, h http.Handler, token, clientID string, w
 	}
 	var resp oauth.RegisterResponse
 	if w.Code == http.StatusOK {
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatalf("decode read response: %v", err)
 		}
 	}
@@ -5310,7 +5311,7 @@ func TestOAuthInputBounds(t *testing.T) {
 		registered := registerOAuthTestClient(t, handler, "Claude", []string{"https://claude.example.com/callback"})
 		now := time.Now()
 		for i := range maxPendingPARRequests {
-			server.parRequests[strconv.Itoa(i)] = v5.ConsentParams{ExpiresAt: now.Add(time.Minute)}
+			server.parRequests[strconv.Itoa(i)] = v6.ConsentParams{ExpiresAt: apitime.FromTime(now.Add(time.Minute))}
 		}
 		form := authorizationCodeForm(registered.ClientID, "https://claude.example.com/callback", "read")
 		push := func() *httptest.ResponseRecorder {
@@ -5323,7 +5324,7 @@ func TestOAuthInputBounds(t *testing.T) {
 		if w := push(); w.Code != http.StatusServiceUnavailable {
 			t.Fatalf("full PAR status = %d, want %d: %s", w.Code, http.StatusServiceUnavailable, w.Body.String())
 		}
-		server.parRequests["0"] = v5.ConsentParams{ExpiresAt: now.Add(-time.Second)}
+		server.parRequests["0"] = v6.ConsentParams{ExpiresAt: apitime.FromTime(now.Add(-time.Second))}
 		if w := push(); w.Code != http.StatusCreated {
 			t.Fatalf("pruned PAR status = %d, want %d: %s", w.Code, http.StatusCreated, w.Body.String())
 		}
@@ -5339,7 +5340,7 @@ func TestOAuthInputBounds(t *testing.T) {
 		registered := registerOAuthTestClient(t, handler, "Claude", []string{"https://claude.example.com/callback"})
 		now := time.Now()
 		for i := range maxPendingConsents {
-			server.state.Consents[strconv.Itoa(i)] = v5.ConsentParams{ExpiresAt: now.Add(time.Minute)}
+			server.state.Consents[strconv.Itoa(i)] = v6.ConsentParams{ExpiresAt: apitime.FromTime(now.Add(time.Minute))}
 		}
 		form := authorizationCodeForm(registered.ClientID, "https://claude.example.com/callback", "read")
 		start := func() *httptest.ResponseRecorder {
@@ -5351,7 +5352,7 @@ func TestOAuthInputBounds(t *testing.T) {
 		if w := start(); w.Code != http.StatusServiceUnavailable {
 			t.Fatalf("full consent status = %d, want %d: %s", w.Code, http.StatusServiceUnavailable, w.Body.String())
 		}
-		server.state.Consents["0"] = v5.ConsentParams{ExpiresAt: now.Add(-time.Second)}
+		server.state.Consents["0"] = v6.ConsentParams{ExpiresAt: apitime.FromTime(now.Add(-time.Second))}
 		if w := start(); w.Code != http.StatusOK {
 			t.Fatalf("pruned consent status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}

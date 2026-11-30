@@ -3,7 +3,11 @@
 
 package oauth
 
-import "time"
+import (
+	"time"
+
+	"github.com/maruel/apisdkgen/apitime"
+)
 
 // ClientConfig holds OAuth 2.0 token endpoint configuration for one authorization-code client.
 type ClientConfig struct {
@@ -18,14 +22,14 @@ type Token struct {
 	AccessToken  string
 	TokenType    string // e.g., "Bearer"; always set by the constructor
 	RefreshToken string
-	Expiry       time.Time // zero means no expiry
+	Expiry       apitime.Time // zero means no expiry
 }
 
 // Expired reports whether t is expired, with a built-in early-expiry buffer
 // (10s). A zero Expiry means the token never expires.
-// Callers that need exact expiry can compare time.Now().After(t.Expiry).
+// Callers that need exact expiry can compare time.Now().After(t.Expiry.AsTime()).
 func (t *Token) Expired() bool {
-	return !t.Expiry.IsZero() && time.Now().After(t.Expiry.Add(-expiryDelta))
+	return !t.Expiry.IsZero() && time.Now().After(t.Expiry.AsTime().Add(-expiryDelta))
 }
 
 // expiryDelta is the early-expiry buffer applied by Token.Expired.

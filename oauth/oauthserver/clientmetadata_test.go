@@ -12,7 +12,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"math/big"
 	"net"
 	"net/http"
@@ -476,7 +476,7 @@ func TestClientMetadataRequiresDurableStore(t *testing.T) {
 	w := httptest.NewRecorder()
 	server.handleOAuthMetadata(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/.well-known/oauth-authorization-server", http.NoBody))
 	var metadata oauth.AuthorizationServerMetadata
-	if err := json.NewDecoder(w.Body).Decode(&metadata); err != nil {
+	if err := json.UnmarshalRead(w.Body, &metadata); err != nil {
 		t.Fatalf("decode discovery: %v", err)
 	}
 	if metadata.ClientIDMetadataDocumentSupported || slices.Contains(metadata.TokenEndpointAuthMethodsSupported, oauth.TokenEndpointAuthPrivateKeyJWT) || slices.Contains(metadata.RevocationEndpointAuthMethodsSupported, oauth.TokenEndpointAuthPrivateKeyJWT) {

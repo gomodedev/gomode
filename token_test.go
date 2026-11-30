@@ -8,6 +8,8 @@ import (
 	"crypto/rand"
 	"testing"
 	"time"
+
+	"github.com/maruel/apisdkgen/apitime"
 )
 
 func TestServiceScopedToken(t *testing.T) {
@@ -23,7 +25,7 @@ func TestServiceScopedToken(t *testing.T) {
 		Subject:           "user-1",
 		Capabilities:      []string{"voice.session"},
 		Audience:          ScopedTokenAudience,
-		Expiry:            time.Now().Add(time.Hour),
+		Expiry:            apitime.FromTime(time.Now().Add(time.Hour)),
 	}
 
 	t.Run("valid", func(t *testing.T) {
@@ -44,7 +46,7 @@ func TestServiceScopedToken(t *testing.T) {
 	t.Run("error", func(t *testing.T) {
 		t.Parallel()
 		expired := claims
-		expired.Expiry = time.Now().Add(-time.Minute)
+		expired.Expiry = apitime.FromTime(time.Now().Add(-time.Minute))
 		if _, err := IssueServiceScopedToken(&expired, privateKey); err == nil {
 			t.Fatal("expected expired token error")
 		}

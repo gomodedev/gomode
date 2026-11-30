@@ -1,6 +1,6 @@
 // Storage schema specification for the IP-origin cache file.
 
-package v1
+package v2
 
 import (
 	"reflect"

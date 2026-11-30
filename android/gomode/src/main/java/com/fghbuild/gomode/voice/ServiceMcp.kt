@@ -36,7 +36,6 @@ internal suspend fun prepareServiceMcp(
     // First-group activation is shared with voice setup; progressive skill activation is separate work.
     val group =
         settings.webShell.toolGroups
-            .orEmpty()
             .firstOrNull()
             ?: throw VoiceSetupException("Service does not provide MCP tools")
     val endpoint = resolveServiceURL(serviceURL, group.endpoint)

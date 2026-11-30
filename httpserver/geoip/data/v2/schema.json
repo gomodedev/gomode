@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Cache": {
+      "type": "object",
+      "description": "Cache is the cache file.",
+      "properties": {
+        "origins": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Origins holds the entry of each named IP origin.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Entry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "version": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "description": "Version identifies the format; a reader discards a cache whose Version\ndiffers and rebuilds it, with no migration."
+        }
+      }
+    },
+    "Entry": {
+      "type": "object",
+      "description": "Entry contains the origin CIDRs and their refresh timestamp.",
+      "properties": {
+        "prefixes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "updated": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Seconds since the Unix epoch, with millisecond precision."
+        }
+      }
+    }
+  }
+}

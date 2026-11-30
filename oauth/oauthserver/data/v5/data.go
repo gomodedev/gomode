@@ -1,4 +1,7 @@
 // Package v5 defines version 5 of the persisted OAuth store.
+//
+// TODO(2026-12-07): delete this package and its migration in oauthserver/storage.go once this
+// date has passed and two release tags contain v6.
 package v5
 
 import "time"

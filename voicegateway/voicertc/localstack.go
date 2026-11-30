@@ -5,7 +5,8 @@ package voicertc
 import (
 	"context"
 	"encoding/binary"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -95,7 +96,7 @@ func languageName(lang string) string {
 type llmToolCall struct {
 	id   string
 	name string
-	args json.RawMessage
+	args jsontext.Value
 }
 
 // llmReply is one completed generation: assistant text and its tool calls.
@@ -137,7 +138,7 @@ func newLLMStep(text []string, reply llmReply, err error) llmStep {
 // llmConversation is a stateful conversation with the local LLM.
 type llmConversation interface {
 	user(ctx context.Context, text string) (llmStep, error)
-	toolResult(ctx context.Context, id, name string, result json.RawMessage) (llmStep, error)
+	toolResult(ctx context.Context, id, name string, result jsontext.Value) (llmStep, error)
 	addContext(text string)
 	respond(ctx context.Context) (llmStep, error)
 }
@@ -286,7 +287,7 @@ func (b *localStackRuntime) newSession(ctx context.Context, sessionID string, si
 type toolResultMsg struct {
 	id     string
 	name   string
-	result json.RawMessage
+	result jsontext.Value
 }
 
 type sessionToolCall struct {
@@ -1089,13 +1090,13 @@ func (c *placeholderConversation) user(_ context.Context, text string) (llmStep,
 		return newLLMStep(nil, llmReply{toolCalls: []llmToolCall{{
 			id:   "local-call-1",
 			name: c.tools[0].Name,
-			args: json.RawMessage(`{}`),
+			args: jsontext.Value(`{}`),
 		}}}, nil), nil
 	}
 	return newLLMStep([]string{"You said: " + text}, llmReply{text: "You said: " + text}, nil), nil
 }
 
-func (c *placeholderConversation) toolResult(context.Context, string, string, json.RawMessage) (llmStep, error) {
+func (c *placeholderConversation) toolResult(context.Context, string, string, jsontext.Value) (llmStep, error) {
 	return newLLMStep([]string{"Done."}, llmReply{text: "Done."}, nil), nil
 }
 

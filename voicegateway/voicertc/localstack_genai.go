@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -687,7 +687,7 @@ func (c *genaiConversation) respond(ctx context.Context) (llmStep, error) {
 	return c.startGenerationLocked(ctx), nil
 }
 
-func (c *genaiConversation) toolResult(ctx context.Context, id, name string, result json.RawMessage) (llmStep, error) {
+func (c *genaiConversation) toolResult(ctx context.Context, id, name string, result jsontext.Value) (llmStep, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.initErr != nil {

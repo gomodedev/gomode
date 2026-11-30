@@ -3,7 +3,7 @@
 package geoip
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,7 +16,7 @@ func TestFetchOpenAICIDRsFrom(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			_ = json.MarshalWrite(w, map[string]any{
 				"creationTime": "2026-06-03T17:15:21.316989",
 				"prefixes": []map[string]string{
 					{"ipv4Prefix": "20.0.53.96/28"},
@@ -44,7 +44,7 @@ func TestFetchOpenAICIDRsFrom(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			_ = json.MarshalWrite(w, map[string]any{
 				"prefixes": []map[string]string{{"ipv4Prefix": "not-a-cidr"}},
 			})
 		}))

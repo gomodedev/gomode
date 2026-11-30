@@ -30,7 +30,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"image"
@@ -233,9 +234,7 @@ func (h *Handler) handleNative(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req JSONRPCRequest
-	d := json.NewDecoder(r.Body)
-	d.DisallowUnknownFields()
-	if err := d.Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req, json.RejectUnknownMembers(true)); err != nil {
 		rpcErr := rpcError(ParseErrorCode, "Parse error")
 		h.logMCPFailure(r, http.StatusBadRequest, nil, rpcErr, err)
 		h.writeResponse(w, http.StatusBadRequest, JSONRPCResponse{JSONRPC: jsonRPCVersion, Error: rpcErr})
@@ -277,7 +276,7 @@ func (h *Handler) handleNative(w http.ResponseWriter, r *http.Request) {
 // dispatch routes a validated MCP request to its handler. Returned rpcErr values
 // are JSON-RPC errors; handleMCP maps them to the transport status required by
 // the 2026-07-28 Streamable HTTP binding.
-func (h *Handler) dispatch(ctx context.Context, method Method, params json.RawMessage, header http.Header) (result any, rpcErr *JSONRPCError) {
+func (h *Handler) dispatch(ctx context.Context, method Method, params jsontext.Value, header http.Header) (result any, rpcErr *JSONRPCError) {
 	switch method {
 	case MethodServerDiscover:
 		var p RequestParams
@@ -451,7 +450,8 @@ func (h *Handler) writeResponse(w http.ResponseWriter, status int, resp JSONRPCR
 	// logical result measurements cannot include.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(resp); err != nil {
+	// Sorted map keys keep results byte-stable, as model prompt caches need.
+	if err := json.MarshalWrite(w, resp, json.Deterministic(true)); err != nil {
 		h.Log.Warn("write mcp response", "err", err)
 	}
 }
@@ -468,13 +468,13 @@ func (h *Handler) capabilities() Capabilities {
 		capabilities.Extensions = Extensions{}
 	}
 	if skills {
-		capabilities.Extensions[SkillsExtension] = json.RawMessage(`{}`)
+		capabilities.Extensions[SkillsExtension] = jsontext.Value(`{}`)
 	}
 	if input {
-		capabilities.Extensions[gomode.InputExtension] = json.RawMessage(`{}`)
+		capabilities.Extensions[gomode.InputExtension] = jsontext.Value(`{}`)
 	}
 	if h.OAuthClientCredentials {
-		capabilities.Extensions[OAuthClientCredentialsExtension] = json.RawMessage(`{}`)
+		capabilities.Extensions[OAuthClientCredentialsExtension] = jsontext.Value(`{}`)
 	}
 	return capabilities
 }
@@ -494,7 +494,7 @@ func (h *Handler) resourceTemplates(ctx context.Context) ([]ResourceTemplateDesc
 	return []ResourceTemplateDescriptor{}, nil
 }
 
-func (h *Handler) handleSubscription(ctx context.Context, w http.ResponseWriter, id, params json.RawMessage) *JSONRPCError {
+func (h *Handler) handleSubscription(ctx context.Context, w http.ResponseWriter, id, params jsontext.Value) *JSONRPCError {
 	registry, ok := h.Registry.(SubscriptionRegistry)
 	if !ok {
 		return rpcError(MethodNotFoundCode, "Method not found")
@@ -637,7 +637,7 @@ func (h *Handler) streamSubscriptionNotifications(ctx context.Context, stream *s
 	}
 }
 
-func mcpSubscriptionID(id json.RawMessage) string {
+func mcpSubscriptionID(id jsontext.Value) string {
 	var s string
 	if err := json.Unmarshal(id, &s); err == nil {
 		return s
@@ -676,14 +676,14 @@ func (h *Handler) logMCPFailure(r *http.Request, status int, req *JSONRPCRequest
 }
 
 func writeMCPNotification(stream *sse.Stream, msg JSONRPCNotification) error {
-	data, err := json.Marshal(msg)
+	data, err := json.Marshal(msg, json.Deterministic(true))
 	if err != nil {
 		return err
 	}
 	return stream.Data(data)
 }
 
-func (h *Handler) validateToolParamHeaders(ctx context.Context, header http.Header, name string, args json.RawMessage) error {
+func (h *Handler) validateToolParamHeaders(ctx context.Context, header http.Header, name string, args jsontext.Value) error {
 	tools, err := h.Registry.Tools(ctx)
 	if err != nil {
 		return err
@@ -712,7 +712,7 @@ func (h *Handler) validateToolParamHeaders(ctx context.Context, header http.Head
 	for _, hp := range headers {
 		bodyValue, ok := jsonValueAtPath(arguments, hp.Path)
 		gotRaw := header.Get("Mcp-Param-" + hp.Header)
-		if !ok || bodyValue == nil {
+		if !ok {
 			if gotRaw != "" {
 				return fmt.Errorf("header mismatch: Mcp-Param-%s header is present but parameter is absent", hp.Header)
 			}
@@ -744,7 +744,7 @@ func (h *Handler) handleCompat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req JSONRPCRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		h.writeResponse(w, http.StatusOK, JSONRPCResponse{JSONRPC: jsonRPCVersion, Error: rpcError(ParseErrorCode, "Parse error")})
 		return
 	}
@@ -793,7 +793,7 @@ func (h *Handler) handleCompat(w http.ResponseWriter, r *http.Request) {
 
 // dispatchCompat routes a released request to its handler and builds the
 // released result envelope.
-func (h *Handler) dispatchCompat(ctx context.Context, method Method, params json.RawMessage) (any, *JSONRPCError) {
+func (h *Handler) dispatchCompat(ctx context.Context, method Method, params jsontext.Value) (any, *JSONRPCError) {
 	switch method {
 	case "initialize":
 		var p compatInitializeParams
@@ -967,18 +967,18 @@ type ResourceUpdate struct {
 
 // JSONRPCRequest is a JSON-RPC request that expects a response.
 type JSONRPCRequest struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitzero"`
-	Method  Method          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
+	JSONRPC string         `json:"jsonrpc"`
+	ID      jsontext.Value `json:"id,omitzero"`
+	Method  Method         `json:"method"`
+	Params  jsontext.Value `json:"params,omitempty"`
 }
 
 // JSONRPCResponse is a JSON-RPC response containing either a result or an error.
 type JSONRPCResponse struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitzero"`
-	Result  any             `json:"result,omitempty"`
-	Error   *JSONRPCError   `json:"error,omitempty"`
+	JSONRPC string         `json:"jsonrpc"`
+	ID      jsontext.Value `json:"id,omitzero"`
+	Result  any            `json:"result,omitzero"`
+	Error   *JSONRPCError  `json:"error,omitzero"`
 }
 
 // JSONRPCError is a JSON-RPC error object.
@@ -988,7 +988,7 @@ type JSONRPCError struct {
 	// Message is a concise single-sentence description of the error.
 	Message string `json:"message"`
 	// Data carries sender-defined additional error information.
-	Data any `json:"data,omitempty"`
+	Data any `json:"data,omitzero"`
 }
 
 type unsupportedProtocolVersionData struct {
@@ -1052,7 +1052,7 @@ type RequestMeta struct {
 	// ClientCapabilities declares client capabilities for this request.
 	ClientCapabilities ClientCapabilities `json:"io.modelcontextprotocol/clientCapabilities"`
 	// ProgressToken requests out-of-band progress notifications for this request.
-	ProgressToken any `json:"progressToken,omitempty"`
+	ProgressToken any `json:"progressToken,omitzero"`
 	// DeprecatedLogLevel requests server log message notifications for this request.
 	//
 	// Deprecated as of protocol version 2026-07-28, but still present in that
@@ -1106,7 +1106,7 @@ func (m RequestMeta) MarshalJSON() ([]byte, error) {
 	if err != nil || len(m.Extra) == 0 {
 		return data, err
 	}
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return nil, err
 	}
@@ -1120,7 +1120,7 @@ func (m RequestMeta) MarshalJSON() ([]byte, error) {
 		}
 		fields[key] = encoded
 	}
-	return json.Marshal(fields)
+	return json.Marshal(fields, json.Deterministic(true))
 }
 
 // ClientCapabilities describes capabilities the client supports for a request.
@@ -1138,9 +1138,9 @@ type ClientCapabilities struct {
 	// Deprecated as of protocol version 2026-07-28, but still present in that
 	// schema. This is native 2026-07-28 compatibility, not released-version
 	// compat.go support; remove it only after the upstream 2026+ schema drops it.
-	DeprecatedSampling *SamplingCapability `json:"sampling,omitempty"`
+	DeprecatedSampling *SamplingCapability `json:"sampling,omitzero"`
 	// Elicitation is present if the client supports server-initiated user elicitation.
-	Elicitation *ElicitationCapability `json:"elicitation,omitempty"`
+	Elicitation *ElicitationCapability `json:"elicitation,omitzero"`
 	// Extensions contains optional MCP extensions supported by the client.
 	Extensions Extensions `json:"extensions,omitempty"`
 }
@@ -1165,7 +1165,7 @@ type ElicitationCapability struct {
 //
 // The draft schema constrains values to JSON objects. RawMessage keeps the DTO
 // forward-compatible; validate extension values before depending on object shape.
-type Extensions map[string]json.RawMessage
+type Extensions map[string]jsontext.Value
 
 // ClientDisplay decodes the display a Go Mode client declares in m through the
 // [gomode.DisplayExtension] client capability. ok is false when m declares no
@@ -1325,7 +1325,7 @@ type Capabilities struct {
 	// Completions is present if the server supports argument completion suggestions.
 	Completions MetaObject `json:"completions,omitempty"`
 	// Prompts is present if the server offers prompt templates.
-	Prompts *PromptsCapability `json:"prompts,omitempty"`
+	Prompts *PromptsCapability `json:"prompts,omitzero"`
 	// Resources is present if the server offers resources to read.
 	Resources ResourcesCapability `json:"resources,omitzero"`
 	// Tools is present if the server offers tools to call.
@@ -1337,21 +1337,21 @@ type Capabilities struct {
 // PromptsCapability describes prompt support advertised by the server.
 type PromptsCapability struct {
 	// ListChanged indicates support for prompt list change notifications.
-	ListChanged bool `json:"listChanged,omitempty"`
+	ListChanged bool `json:"listChanged,omitzero"`
 }
 
 // ToolsCapability describes tool support advertised by the server.
 type ToolsCapability struct {
 	// ListChanged indicates support for tool list change notifications.
-	ListChanged bool `json:"listChanged,omitempty"`
+	ListChanged bool `json:"listChanged,omitzero"`
 }
 
 // ResourcesCapability describes resource support advertised by the server.
 type ResourcesCapability struct {
 	// Subscribe indicates support for subscribing to individual resource updates.
-	Subscribe bool `json:"subscribe,omitempty"`
+	Subscribe bool `json:"subscribe,omitzero"`
 	// ListChanged indicates support for resource list change notifications.
-	ListChanged bool `json:"listChanged,omitempty"`
+	ListChanged bool `json:"listChanged,omitzero"`
 }
 
 // Implementation describes an MCP client or server implementation.
@@ -1412,9 +1412,9 @@ type ToolDescriptor struct {
 	// InputSchema defines the expected JSON object arguments for the tool.
 	InputSchema *jsonschema.Schema `json:"inputSchema"`
 	// OutputSchema defines the structuredContent shape for successful results.
-	OutputSchema *jsonschema.Schema `json:"outputSchema,omitempty"`
+	OutputSchema *jsonschema.Schema `json:"outputSchema,omitzero"`
 	// Annotations contains optional tool behavior hints.
-	Annotations *ToolAnnotations `json:"annotations,omitempty"`
+	Annotations *ToolAnnotations `json:"annotations,omitzero"`
 }
 
 // ToolAnnotations describe MCP tool behavior hints.
@@ -1422,26 +1422,26 @@ type ToolAnnotations struct {
 	// Title is a human-readable title for the tool.
 	Title string `json:"title,omitempty"`
 	// ReadOnlyHint indicates the tool does not modify its environment.
-	ReadOnlyHint bool `json:"readOnlyHint,omitempty"`
+	ReadOnlyHint bool `json:"readOnlyHint,omitzero"`
 	// DestructiveHint indicates the tool may perform destructive updates.
-	DestructiveHint bool `json:"destructiveHint,omitempty"`
+	DestructiveHint bool `json:"destructiveHint,omitzero"`
 	// IdempotentHint indicates repeated calls with the same arguments have no additional effect.
-	IdempotentHint bool `json:"idempotentHint,omitempty"`
+	IdempotentHint bool `json:"idempotentHint,omitzero"`
 	// OpenWorldHint indicates the tool may interact with external entities.
-	OpenWorldHint bool `json:"openWorldHint,omitempty"`
+	OpenWorldHint bool `json:"openWorldHint,omitzero"`
 }
 
 // ToolsCallParams is the request params payload for tools/call.
 type ToolsCallParams struct {
 	Meta RequestMeta `json:"_meta"`
 	// InputResponses carries responses to server-initiated requests from a prior input_required result.
-	InputResponses json.RawMessage `json:"inputResponses,omitempty"`
+	InputResponses jsontext.Value `json:"inputResponses,omitempty"`
 	// RequestState carries opaque state from a prior input_required result.
 	RequestState string `json:"requestState,omitempty"`
 	// Name identifies the tool to invoke.
 	Name string `json:"name"`
 	// Arguments contains tool arguments as a JSON object.
-	Arguments json.RawMessage `json:"arguments,omitempty"`
+	Arguments jsontext.Value `json:"arguments,omitempty"`
 }
 
 // ToolCallResult is the response payload for a tool call.
@@ -1451,9 +1451,9 @@ type ToolCallResult struct {
 	// Content is the unstructured result of the tool call.
 	Content []ContentBlock `json:"content"`
 	// StructuredContent is optional JSON matching the tool output schema on success.
-	StructuredContent any `json:"structuredContent,omitempty"`
+	StructuredContent any `json:"structuredContent,omitzero"`
 	// IsError indicates the tool call ended in an error visible to the model.
-	IsError bool `json:"isError,omitempty"`
+	IsError bool `json:"isError,omitzero"`
 }
 
 // ContentBlock is an MCP content item.
@@ -1659,7 +1659,7 @@ type ResourceDescriptor struct {
 	// MimeType is the resource MIME type, if known.
 	MimeType string `json:"mimeType,omitempty"`
 	// Annotations provide optional client metadata.
-	Annotations *Annotations `json:"annotations,omitempty"`
+	Annotations *Annotations `json:"annotations,omitzero"`
 	// Size is the raw resource size in bytes, if known.
 	Size int64 `json:"size,omitzero"`
 }
@@ -1689,14 +1689,14 @@ type ResourceTemplateDescriptor struct {
 	// MimeType is the MIME type for matching resources, if uniform.
 	MimeType string `json:"mimeType,omitempty"`
 	// Annotations provide optional client metadata.
-	Annotations *Annotations `json:"annotations,omitempty"`
+	Annotations *Annotations `json:"annotations,omitzero"`
 }
 
 // ResourcesReadParams is the request params payload for resources/read.
 type ResourcesReadParams struct {
 	Meta RequestMeta `json:"_meta"`
 	// InputResponses carries responses to server-initiated requests from a prior input_required result.
-	InputResponses json.RawMessage `json:"inputResponses,omitempty"`
+	InputResponses jsontext.Value `json:"inputResponses,omitempty"`
 	// RequestState carries opaque state from a prior input_required result.
 	RequestState string `json:"requestState,omitempty"`
 	// URI identifies the resource to read.
@@ -1756,7 +1756,7 @@ type SubscriptionsListenParams struct {
 // SubscriptionFilter describes MCP subscription notifications requested by a client.
 type SubscriptionFilter struct {
 	// ResourcesListChanged requests resource list change notifications.
-	ResourcesListChanged bool `json:"resourcesListChanged,omitempty"`
+	ResourcesListChanged bool `json:"resourcesListChanged,omitzero"`
 	// ResourceSubscriptions requests updates for individual resource URIs.
 	ResourceSubscriptions []string `json:"resourceSubscriptions,omitempty"`
 }
@@ -1772,7 +1772,7 @@ type JSONRPCNotification struct {
 type SubscriptionNotificationParams struct {
 	Meta MetaObject `json:"_meta,omitempty"`
 	// Notifications is the subset of requested notification types the server accepted.
-	Notifications *SubscriptionFilter `json:"notifications,omitempty"`
+	Notifications *SubscriptionFilter `json:"notifications,omitzero"`
 	// URI identifies an updated resource.
 	URI string `json:"uri,omitempty"`
 }
@@ -1971,32 +1971,36 @@ func validMCPHeaderToken(s string) bool {
 	return true
 }
 
-func decodeJSONObject(data json.RawMessage) (map[string]any, error) {
-	if len(data) == 0 || bytes.Equal(data, []byte("null")) {
-		return map[string]any{}, nil
+// decodeJSONObject returns the members of the JSON object data; empty data
+// and null are an empty object.
+func decodeJSONObject(data jsontext.Value) (map[string]jsontext.Value, error) {
+	v := map[string]jsontext.Value{}
+	if len(data) == 0 {
+		return v, nil
 	}
-	var v map[string]any
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.UseNumber()
-	if err := d.Decode(&v); err != nil {
+	if err := json.Unmarshal(data, &v); err != nil {
 		return nil, err
 	}
 	return v, nil
 }
 
-func jsonValueAtPath(v any, path []string) (any, bool) {
-	cur := v
-	for _, key := range path {
-		obj, ok := cur.(map[string]any)
-		if !ok {
+// jsonValueAtPath returns the value at path in obj; ok is false when a member
+// on path is absent or null, or its parent is not an object.
+func jsonValueAtPath(obj map[string]jsontext.Value, path []string) (jsontext.Value, bool) {
+	for i, key := range path {
+		v, ok := obj[key]
+		if !ok || v.Kind() == 'n' {
 			return nil, false
 		}
-		cur, ok = obj[key]
-		if !ok {
+		if i == len(path)-1 {
+			return v, true
+		}
+		obj = nil
+		if v.Kind() != '{' || json.Unmarshal(v, &obj) != nil {
 			return nil, false
 		}
 	}
-	return cur, true
+	return nil, false
 }
 
 func decodeMCPHeaderValue(s string) (string, error) {
@@ -2010,22 +2014,25 @@ func decodeMCPHeaderValue(s string) (string, error) {
 	return s, nil
 }
 
-func mcpPrimitiveHeaderValue(v any) (string, error) {
-	switch x := v.(type) {
-	case string:
-		return x, nil
-	case bool:
-		if x {
-			return "true", nil
-		}
+// mcpPrimitiveHeaderValue returns the header text of a JSON string, boolean,
+// or integer; an integer keeps its JSON text.
+func mcpPrimitiveHeaderValue(v jsontext.Value) (string, error) {
+	switch v.Kind() {
+	case '"':
+		var s string
+		err := json.Unmarshal(v, &s)
+		return s, err
+	case 't':
+		return "true", nil
+	case 'f':
 		return "false", nil
-	case json.Number:
-		if _, err := x.Int64(); err != nil {
+	case '0':
+		if _, err := strconv.ParseInt(string(v), 10, 64); err != nil {
 			return "", err
 		}
-		return x.String(), nil
+		return string(v), nil
 	default:
-		return "", fmt.Errorf("unsupported type %T", v)
+		return "", fmt.Errorf("unsupported JSON %s", v.Kind())
 	}
 }
 
@@ -2040,22 +2047,11 @@ func rpcHTTPStatus(err *JSONRPCError) int {
 	}
 }
 
-func validJSONRPCRequestID(id json.RawMessage) bool {
-	if len(id) == 0 || bytes.Equal(id, []byte("null")) {
-		return false
-	}
-	var v any
-	d := json.NewDecoder(bytes.NewReader(id))
-	d.UseNumber()
-	if err := d.Decode(&v); err != nil {
-		return false
-	}
-	switch v.(type) {
-	case string, json.Number:
-		return true
-	default:
-		return false
-	}
+// validJSONRPCRequestID reports whether id, valid JSON or empty, is a string
+// or a number.
+func validJSONRPCRequestID(id jsontext.Value) bool {
+	k := id.Kind()
+	return k == '"' || k == '0'
 }
 
 const mcpDefaultPageSize = 100
@@ -2125,7 +2121,7 @@ func validateMCPRequest(r *http.Request, req *JSONRPCRequest) (int, *JSONRPCErro
 	return http.StatusOK, nil
 }
 
-func mcpRequestName(method Method, params json.RawMessage) (name string, required bool, err error) {
+func mcpRequestName(method Method, params jsontext.Value) (name string, required bool, err error) {
 	switch method {
 	case MethodToolsCall:
 		var p ToolsCallParams
@@ -2150,13 +2146,11 @@ func mcpRequestName(method Method, params json.RawMessage) (name string, require
 	}
 }
 
-func decodeParams(data json.RawMessage, out any) error {
+func decodeParams(data jsontext.Value, out any) error {
 	if len(data) == 0 || bytes.Equal(data, []byte("null")) {
 		return nil
 	}
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	return d.Decode(out)
+	return json.Unmarshal(data, out, json.RejectUnknownMembers(true))
 }
 
 func rpcError(code ErrorCode, message string) *JSONRPCError {
@@ -2187,7 +2181,7 @@ func registryError(err error) *JSONRPCError {
 	return rpcError(InternalErrorCode, err.Error())
 }
 
-func jsonStringField(fields map[string]json.RawMessage, key string) (string, bool) {
+func jsonStringField(fields map[string]jsontext.Value, key string) (string, bool) {
 	data, ok := fields[key]
 	if !ok {
 		return "", false
@@ -2270,11 +2264,11 @@ func toolResultContent(r *RawToolResult) []ContentBlock {
 }
 
 func toolResultText(v any) string {
-	data, err := json.Marshal(v)
+	data, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
 		return fmt.Sprint(v)
 	}
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(data, &fields); err == nil {
 		if text, ok := jsonStringField(fields, "result"); ok {
 			return text
@@ -2340,22 +2334,18 @@ func AddHeaderToProperty(schema *jsonschema.Schema, property, header string) {
 }
 
 // DecodeToolArgument decodes strict JSON tool arguments into T.
-func DecodeToolArgument[T any](data json.RawMessage) (T, error) {
+func DecodeToolArgument[T any](data jsontext.Value) (T, error) {
 	var arg T
 	if len(data) == 0 || bytes.Equal(data, []byte("null")) {
 		return arg, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&arg); err != nil {
-		return arg, err
-	}
-	return arg, nil
+	err := json.Unmarshal(data, &arg, json.RejectUnknownMembers(true))
+	return arg, err
 }
 
 // ResourceJSON encodes value as a JSON MCP resource read result.
 func ResourceJSON(uri string, value any) (ResourcesReadResult, error) {
-	data, err := json.MarshalIndent(value, "", "  ")
+	data, err := json.Marshal(value, jsontext.WithIndent("  "), json.Deterministic(true))
 	if err != nil {
 		return ResourcesReadResult{}, err
 	}

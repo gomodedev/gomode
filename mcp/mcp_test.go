@@ -7,7 +7,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"image"
@@ -282,7 +283,7 @@ func TestHandler(t *testing.T) {
 				w := httptest.NewRecorder()
 				h.HandleMCP(w, req)
 				var response JSONRPCResponse
-				if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+				if err := json.UnmarshalRead(w.Body, &response); err != nil {
 					t.Fatal(err)
 				}
 				result, ok := response.Result.(map[string]any)
@@ -308,15 +309,35 @@ func TestHandler(t *testing.T) {
 				h.HandleMCP(w, req)
 				var response struct {
 					Result struct {
-						Content json.RawMessage `json:"content"`
+						Content jsontext.Value `json:"content"`
 					} `json:"result"`
 				}
-				if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+				if err := json.UnmarshalRead(w.Body, &response); err != nil {
 					t.Fatal(err)
 				}
 				want := `[{"type":"text","text":"2 tasks running"},{"type":"text","text":"caic\n2 running","annotations":{"audience":["user"]}}]`
 				if got := string(response.Result.Content); got != want {
 					t.Fatalf("content = %s\nwant %s", got, want)
+				}
+			})
+
+			t.Run("empty structured content survives", func(t *testing.T) {
+				registry := &subscriptionTestRegistry{callResult: RawToolResult{Structured: map[string]any{}}}
+				h := &Handler{Log: testlog.New(t), Registry: registry}
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/example/v1/mcp", strings.NewReader(nativeMCPRequestJSON("tools/call", `"name":"echo","arguments":{}`)))
+				req.Header.Set("Mcp-Protocol-Version", ProtocolVersion)
+				req.Header.Set("Mcp-Method", string(MethodToolsCall))
+				req.Header.Set("Mcp-Name", "echo")
+				w := httptest.NewRecorder()
+				h.HandleMCP(w, req)
+				var response struct {
+					Result map[string]jsontext.Value `json:"result"`
+				}
+				if err := json.UnmarshalRead(w.Body, &response); err != nil {
+					t.Fatal(err)
+				}
+				if got := string(response.Result["structuredContent"]); got != "{}" {
+					t.Fatalf("structuredContent = %q, want {}", got)
 				}
 			})
 
@@ -339,7 +360,7 @@ func TestHandler(t *testing.T) {
 					t.Fatalf("status = %d, want 200", w.Code)
 				}
 				var response JSONRPCResponse
-				if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+				if err := json.UnmarshalRead(w.Body, &response); err != nil {
 					t.Fatal(err)
 				}
 				toolResult, ok := response.Result.(map[string]any)
@@ -662,7 +683,7 @@ func TestHandler(t *testing.T) {
 				w := httptest.NewRecorder()
 				h.HandleMCP(w, req)
 				var response JSONRPCResponse
-				if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+				if err := json.UnmarshalRead(w.Body, &response); err != nil {
 					t.Fatal(err)
 				}
 				return response
@@ -718,7 +739,7 @@ func TestHandler(t *testing.T) {
 				w := httptest.NewRecorder()
 				h.HandleMCP(w, req)
 				var response JSONRPCResponse
-				if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+				if err := json.UnmarshalRead(w.Body, &response); err != nil {
 					t.Fatal(err)
 				}
 				result, ok := response.Result.(map[string]any)
@@ -1320,7 +1341,7 @@ func TestRequestMeta(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var fields map[string]json.RawMessage
+			var fields map[string]jsontext.Value
 			if err := json.Unmarshal(data, &fields); err != nil {
 				t.Fatal(err)
 			}
@@ -1411,8 +1432,8 @@ func TestClientDisplay(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct{ name, display, want string }{
 			{"null", `null`, "width 0 must be positive"},
-			{"not an object", `"circle"`, "cannot unmarshal string"},
-			{"wrong type", `{"width":"256","height":256,"shape":"circle","colorSpace":"rgb","bitsPerPixel":4}`, "cannot unmarshal string"},
+			{"not an object", `"circle"`, "cannot unmarshal JSON string"},
+			{"wrong type", `{"width":"256","height":256,"shape":"circle","colorSpace":"rgb","bitsPerPixel":4}`, "cannot unmarshal JSON string"},
 			{"missing height", `{"width":256,"shape":"circle","colorSpace":"rgb","bitsPerPixel":4}`, "height 0 must be positive"},
 			{"unknown shape", `{"width":256,"height":256,"shape":"hexagon","colorSpace":"rgb","bitsPerPixel":4}`, `unknown shape "hexagon"`},
 			{"unknown colour space", `{"width":256,"height":256,"shape":"circle","colorSpace":"cmyk","bitsPerPixel":4}`, `unknown colorSpace "cmyk"`},
@@ -1469,7 +1490,7 @@ func TestClientInput(t *testing.T) {
 		for _, tc := range []struct{ name, input, want string }{
 			{"empty", `{"inputs":[]}`, "inputs must not be empty"},
 			{"null", `null`, "inputs must not be empty"},
-			{"wrong type", `{"inputs":"yes"}`, "cannot unmarshal string"},
+			{"wrong type", `{"inputs":"yes"}`, "cannot unmarshal JSON string"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
@@ -1592,7 +1613,7 @@ func TestNewToolSpec(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := spec.Handler(t.Context(), &ToolsCallParams{Arguments: json.RawMessage(`{"task_number":"1"}`)})
+		result, err := spec.Handler(t.Context(), &ToolsCallParams{Arguments: jsontext.Value(`{"task_number":"1"}`)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1628,7 +1649,7 @@ func TestNewToolSpec(t *testing.T) {
 		}
 	}
 	params := ToolsCallParams{
-		Name: "echo", Arguments: json.RawMessage(`{"message":"hello"}`),
+		Name: "echo", Arguments: jsontext.Value(`{"message":"hello"}`),
 		Meta: RequestMeta{
 			OpenAIRequestMeta: OpenAIRequestMeta{UserLocation: OpenAIUserLocation{Timezone: "America/Toronto"}},
 			Extra:             MetaObject{"example/trace": "trace"},
@@ -1642,7 +1663,7 @@ func TestNewToolSpec(t *testing.T) {
 		t.Fatalf("tool result = %#v", result)
 	}
 	called = false
-	params.Arguments = json.RawMessage(`{"message":"hello","_meta":{}}`)
+	params.Arguments = jsontext.Value(`{"message":"hello","_meta":{}}`)
 	if _, err := spec.Handler(t.Context(), &params); err == nil || called {
 		t.Fatal("invalid tool arguments reached handler")
 	}

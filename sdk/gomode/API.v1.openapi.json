@@ -55,10 +55,7 @@
             "type": "string"
           },
           "dependencies": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "$ref": "#/components/schemas/ResourceDependency"
             }
@@ -195,10 +192,7 @@
         "description": "InputDevice lists the inputs that the connected glasses produce. It is the\nsettings object of the com.fghbuild.gomode/input client capability\nextension, whose contract the Go constant InputExtension documents. Servers\nmust ignore fields they do not know.",
         "properties": {
           "inputs": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "description": "Inputs is not empty. A server ignores values it does not know.",
             "items": {
               "$ref": "#/components/schemas/Input"
@@ -235,10 +229,7 @@
             "description": "Handle is opaque to the client, which returns it verbatim in the next\ninput request. It holds 1 to MaxInputHandleBytes bytes."
           },
           "inputs": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "description": "Inputs lists the inputs the content takes; it is not empty. A client\nignores values it does not know.",
             "items": {
               "$ref": "#/components/schemas/Input"
@@ -315,10 +306,7 @@
             }
           },
           "uris": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -395,10 +383,7 @@
             "$ref": "#/components/schemas/SkillActivation"
           },
           "mcpServers": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "$ref": "#/components/schemas/SkillMCPServer"
             }
@@ -426,10 +411,7 @@
             "description": "ProtocolVersion is the MCP protocol version spoken by this endpoint."
           },
           "tools": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "description": "Tools is the explicit allowlist of MCP tool names activated by the skill.",
             "items": {
               "type": "string"
@@ -507,10 +489,7 @@
             "description": "BridgeVersion is the hosted-frontend/native bridge contract version. A\nshell must reject manifests whose bridge version differs from the bridge\nversion implemented by that shell."
           },
           "toolGroups": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "$ref": "#/components/schemas/ToolGroup"
             }

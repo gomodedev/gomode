@@ -5,7 +5,8 @@ package voicertc
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -93,7 +94,7 @@ func (t *codexModelTransport) RoundTrip(r *http.Request) (*http.Response, error)
 				Effort string `json:"effort"`
 			} `json:"reasoning"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		if err := json.UnmarshalRead(r.Body, &request); err != nil {
 			t.test.Error(err)
 		}
 		if request.Model != "gpt-6-luna" || request.Store || !request.Stream || request.Instructions != "Be brief." || request.Reasoning.Effort != "low" {
@@ -255,7 +256,7 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 				var body struct {
 					Messages []chronologicalWireMessage `json:"messages"`
 				}
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				if err := json.UnmarshalRead(r.Body, &body); err != nil {
 					t.Error(err)
 					return
 				}
@@ -376,7 +377,7 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 				}
 				recognition.final(text, true)
 			}
-			send(voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Context: voicev2.Context{SystemInstruction: "Follow latest intent; do not replay tools."}, Tools: []voicev2.ToolDeclaration{{Name: "task_status", Description: "Read a task state", Parameters: json.RawMessage(`{"type":"object","properties":{"task_id":{"type":"integer"}}}`)}}})
+			send(voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Context: voicev2.Context{SystemInstruction: "Follow latest intent; do not replay tools."}, Tools: []voicev2.ToolDeclaration{{Name: "task_status", Description: "Read a task state", Parameters: jsontext.Value(`{"type":"object","properties":{"task_id":{"type":"integer"}}}`)}}})
 			readKind(voicev2.MessageKindSessionReady)
 			utterance("Check task 3.")
 			initial := nextRequest()
@@ -406,7 +407,7 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 				t.Fatalf("latest call = %+v", b)
 			}
 			result := func(id, name, state string) {
-				send(voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: id, Name: name, Result: json.RawMessage(fmt.Sprintf(`{"state":%q}`, state))})
+				send(voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: id, Name: name, Result: jsontext.Value(fmt.Sprintf(`{"state":%q}`, state))})
 			}
 			for _, invalid := range []struct{ id, name string }{{"unknown", "task_status"}, {"A", "wrong"}} {
 				result(invalid.id, invalid.name, "invalid")
@@ -626,18 +627,18 @@ func TestGenaiConversationConsecutiveResults(t *testing.T) {
 		t.Fatalf("calls = %+v", first.toolCalls)
 	}
 	for _, r := range []struct{ id, name string }{{"unknown", "task_status"}, {"A", "other"}} {
-		if _, err := conv.toolResult(t.Context(), r.id, r.name, json.RawMessage(`{}`)); err == nil {
+		if _, err := conv.toolResult(t.Context(), r.id, r.name, jsontext.Value(`{}`)); err == nil {
 			t.Fatal("invalid result admitted")
 		}
 	}
-	partial, err := conv.toolResult(t.Context(), "B", "task_status", json.RawMessage(`{"state":"waiting-violet"}`))
+	partial, err := conv.toolResult(t.Context(), "B", "task_status", jsontext.Value(`{"state":"waiting-violet"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Drain the request, then supersede it before its history commit.
 	for range partial.stream {
 	}
-	final, err := conv.toolResult(t.Context(), "A", "task_status", json.RawMessage(`{"state":"running-amber"}`))
+	final, err := conv.toolResult(t.Context(), "A", "task_status", jsontext.Value(`{"state":"running-amber"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -645,7 +646,7 @@ func TestGenaiConversationConsecutiveResults(t *testing.T) {
 		t.Fatal("superseded generation committed")
 	}
 	finishLLMStep(t, final)
-	if _, err := conv.toolResult(t.Context(), "B", "task_status", json.RawMessage(`{}`)); err == nil {
+	if _, err := conv.toolResult(t.Context(), "B", "task_status", jsontext.Value(`{}`)); err == nil {
 		t.Fatal("duplicate admitted")
 	}
 	calls := p.callsSnapshot()

@@ -439,7 +439,7 @@ class VoiceChoicesTest {
                 catalog =
                     composable.catalog.copy(
                         choices =
-                            composable.catalog.choices.orEmpty().map {
+                            composable.catalog.choices.map {
                                 it.copy(
                                     speechModes = listOf(SpeechConfig(SpeechLocation.Client, SpeechLocation.Client)),
                                 )
@@ -558,7 +558,7 @@ class VoiceChoicesTest {
                 catalog =
                     composable.catalog.copy(
                         choices =
-                            composable.catalog.choices.orEmpty().map {
+                            composable.catalog.choices.map {
                                 it.copy(speechModes = it.speechModes?.filter { mode -> mode.input == mode.output })
                             },
                     ),

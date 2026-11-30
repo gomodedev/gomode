@@ -3,7 +3,8 @@
 package mcp_test
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -28,7 +29,7 @@ func postCompat(t *testing.T, h *mcp.Handler, body string) (*httptest.ResponseRe
 	h.HandleMCP(w, req)
 	var resp mcp.JSONRPCResponse
 	if w.Body.Len() > 0 {
-		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 			t.Fatalf("decode response: %v (body %q)", err, w.Body.String())
 		}
 	}
@@ -143,6 +144,41 @@ func TestCompatHandler(t *testing.T) {
 		}
 		if _, ok := result["_meta"]; ok {
 			t.Fatalf("successful tools/call result has metadata: %#v", result)
+		}
+	})
+
+	t.Run("empty_results", func(t *testing.T) {
+		t.Parallel()
+		empty := mcp.RawToolResult{Structured: map[string]any{}}
+		h := &mcp.Handler{Log: testlog.New(t), Registry: mcptest.FakeRegistry{CallResult: &empty}, ServerInfo: mcp.Implementation{Name: "example", Version: "test"}}
+		for _, tc := range []struct {
+			name, body, field string
+		}{
+			{"ping", `{"jsonrpc":"2.0","id":3,"method":"ping"}`, ""},
+			{"tools/call", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{}}}`, "structuredContent"},
+		} {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/example/v1/mcp", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			w := httptest.NewRecorder()
+			h.HandleMCP(w, req)
+			var resp struct {
+				Result jsontext.Value `json:"result"`
+			}
+			if err := json.UnmarshalRead(w.Body, &resp); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			got := resp.Result
+			if tc.field != "" {
+				var fields map[string]jsontext.Value
+				if err := json.Unmarshal(got, &fields); err != nil {
+					t.Fatalf("%s: %v", tc.name, err)
+				}
+				got = fields[tc.field]
+			}
+			if string(got) != "{}" {
+				t.Fatalf("%s %s = %q, want {}", tc.name, tc.field, got)
+			}
 		}
 	})
 

@@ -96,7 +96,7 @@ JSONRPCRequest is a JSON-RPC request that expects a response.
 | `jsonrpc` | `string` |  | yes |
 | `id` | `JSONValue \| null` |  |  |
 | `method` | `Method` |  | yes |
-| `params` | `JSONValue \| null` |  |  |
+| `params` | `JSONValue` |  |  |
 
 ### JSONRPCError
 
@@ -106,7 +106,7 @@ JSONRPCError is a JSON-RPC error object.
 |-------|------|-------------|----------|
 | `code` | `int` | Code identifies the error type. | yes |
 | `message` | `string` | Message is a concise single-sentence description of the error. | yes |
-| `data` | `JSONValue` | Data carries sender-defined additional error information. |  |
+| `data` | `JSONValue \| null` | Data carries sender-defined additional error information. |  |
 
 ### JSONRPCResponse
 
@@ -116,7 +116,7 @@ JSONRPCResponse is a JSON-RPC response containing either a result or an error.
 |-------|------|-------------|----------|
 | `jsonrpc` | `string` |  | yes |
 | `id` | `JSONValue \| null` |  |  |
-| `result` | `JSONValue` |  |  |
+| `result` | `JSONValue \| null` |  |  |
 | `error` | `JSONRPCError` |  |  |
 
 ### Extensions
@@ -125,7 +125,7 @@ JSONRPCResponse is a JSON-RPC response containing either a result or an error.
 
 ### MetaObject
 
-`type MetaObject = Record<string, JSONValue>`
+`type MetaObject = Record<string, (JSONValue | null)>`
 
 ### PromptsCapability
 
@@ -197,7 +197,7 @@ ServerDiscoverResult is the result returned for a server/discover request.
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `resultType` | `ResultType` |  | yes |
-| `supportedVersions` | `string[] \| null` | SupportedVersions lists MCP protocol versions supported by this server. | yes |
+| `supportedVersions` | `string[]` | SupportedVersions lists MCP protocol versions supported by this server. | yes |
 | `capabilities` | `Capabilities` | Capabilities advertises server features. | yes |
 | `serverInfo` | `Implementation` | ServerInfo describes the server software implementation. | yes |
 | `instructions` | `string` | Instructions gives natural-language guidance for using the server effectively.<br><br>Clients may include it in an LLM system prompt. It should not duplicate tool descriptions. |  |
@@ -249,7 +249,7 @@ ToolsListResult is the response payload for tools/list.
 | `_meta` | `MetaObject` |  |  |
 | `resultType` | `ResultType` |  | yes |
 | `nextCursor` | `string` |  |  |
-| `tools` | `ToolDescriptor[] \| null` |  | yes |
+| `tools` | `ToolDescriptor[]` |  | yes |
 | `ttlMs` | `int` |  | yes |
 | `cacheScope` | `CacheScope` |  | yes |
 
@@ -260,10 +260,10 @@ ToolsCallParams is the request params payload for tools/call.
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `_meta` | `RequestMeta` |  | yes |
-| `inputResponses` | `JSONValue \| null` | InputResponses carries responses to server-initiated requests from a prior input_required result. |  |
+| `inputResponses` | `JSONValue` | InputResponses carries responses to server-initiated requests from a prior input_required result. |  |
 | `requestState` | `string` | RequestState carries opaque state from a prior input_required result. |  |
 | `name` | `string` | Name identifies the tool to invoke. | yes |
-| `arguments` | `JSONValue \| null` | Arguments contains tool arguments as a JSON object. |  |
+| `arguments` | `JSONValue` | Arguments contains tool arguments as a JSON object. |  |
 
 ### ResourceContent
 
@@ -318,8 +318,8 @@ ToolCallResult is the response payload for a tool call.
 |-------|------|-------------|----------|
 | `_meta` | `MetaObject` |  |  |
 | `resultType` | `ResultType` |  | yes |
-| `content` | `ContentBlock[] \| null` | Content is the unstructured result of the tool call. | yes |
-| `structuredContent` | `JSONValue` | StructuredContent is optional JSON matching the tool output schema on success. |  |
+| `content` | `ContentBlock[]` | Content is the unstructured result of the tool call. | yes |
+| `structuredContent` | `JSONValue \| null` | StructuredContent is optional JSON matching the tool output schema on success. |  |
 | `isError` | `boolean` | IsError indicates the tool call ended in an error visible to the model. |  |
 
 ### ResourceDescriptor
@@ -347,7 +347,7 @@ ResourcesListResult is the response payload for resources/list.
 | `_meta` | `MetaObject` |  |  |
 | `resultType` | `ResultType` |  | yes |
 | `nextCursor` | `string` |  |  |
-| `resources` | `ResourceDescriptor[] \| null` |  | yes |
+| `resources` | `ResourceDescriptor[]` |  | yes |
 | `ttlMs` | `int` |  | yes |
 | `cacheScope` | `CacheScope` |  | yes |
 
@@ -375,7 +375,7 @@ ResourceTemplatesListResult is the response payload for resources/templates/list
 | `_meta` | `MetaObject` |  |  |
 | `resultType` | `ResultType` |  | yes |
 | `nextCursor` | `string` |  |  |
-| `resourceTemplates` | `ResourceTemplateDescriptor[] \| null` |  | yes |
+| `resourceTemplates` | `ResourceTemplateDescriptor[]` |  | yes |
 | `ttlMs` | `int` |  | yes |
 | `cacheScope` | `CacheScope` |  | yes |
 
@@ -386,7 +386,7 @@ ResourcesReadParams is the request params payload for resources/read.
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `_meta` | `RequestMeta` |  | yes |
-| `inputResponses` | `JSONValue \| null` | InputResponses carries responses to server-initiated requests from a prior input_required result. |  |
+| `inputResponses` | `JSONValue` | InputResponses carries responses to server-initiated requests from a prior input_required result. |  |
 | `requestState` | `string` | RequestState carries opaque state from a prior input_required result. |  |
 | `uri` | `string` | URI identifies the resource to read. | yes |
 
@@ -398,7 +398,7 @@ ResourcesReadResult is the response payload for resources/read.
 |-------|------|-------------|----------|
 | `_meta` | `MetaObject` |  |  |
 | `resultType` | `ResultType` |  | yes |
-| `contents` | `ResourceContent[] \| null` | Contents contains text or blob resource contents. | yes |
+| `contents` | `ResourceContent[]` | Contents contains text or blob resource contents. | yes |
 | `ttlMs` | `int` | TTLMS hints how long clients may cache this response in milliseconds. | yes |
 | `cacheScope` | `CacheScope` | CacheScope indicates whether the response may be cached publicly or privately. | yes |
 
@@ -449,7 +449,7 @@ notifications/subscriptions/initial_state notification.
 |-------|------|-------------|----------|
 | `_meta` | `MetaObject` |  |  |
 | `uri` | `string` | URI is the subscribed target whose initial state was delivered. | yes |
-| `contents` | `ResourceContent[] \| null` | Contents is the resources/read result for the same target, so a client that applies the payload holds the post-subscription state without a second read. | yes |
+| `contents` | `ResourceContent[]` | Contents is the resources/read result for the same target, so a client that applies the payload holds the post-subscription state without a second read. | yes |
 
 ### InputParams
 
@@ -473,7 +473,7 @@ InputResult is the response payload for com.fghbuild.gomode/input; see
 |-------|------|-------------|----------|
 | `_meta` | `MetaObject` | Meta holds the next [gomode.InputTarget] under [gomode.InputExtension] when Content takes input. |  |
 | `resultType` | `ResultType` |  | yes |
-| `content` | `ContentBlock[] \| null` | Content holds the glasses blocks to show in place of the held ones, such as [GlassesText] builds. Without one the display draws, the held content ends. | yes |
+| `content` | `ContentBlock[]` | Content holds the glasses blocks to show in place of the held ones, such as [GlassesText] builds. Without one the display draws, the held content ends. | yes |
 
 ### SamplingCapability
 

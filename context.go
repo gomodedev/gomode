@@ -12,7 +12,7 @@ const ModelContextMetaKey = "com.fghbuild.gomode/modelContext"
 
 // ConversationResultMeta carries an authorized resource update after a tool.
 type ConversationResultMeta struct {
-	Context *ConversationContext `json:"com.fghbuild.gomode/context,omitempty"`
+	Context *ConversationContext `json:"com.fghbuild.gomode/context,omitzero"`
 }
 
 // ResourceDependency routes host change-feed events without interpreting domain
@@ -33,5 +33,5 @@ type ConversationContext struct {
 	Epoch        string               `json:"epoch"`
 	Version      int64                `json:"version"`
 	Dependencies []ResourceDependency `json:"dependencies"`
-	Content      *string              `json:"content,omitempty"`
+	Content      *string              `json:"content,omitzero"`
 }

@@ -3,7 +3,7 @@
 package v2
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
 	"reflect"
 
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
@@ -46,12 +46,16 @@ var SDKAPI = apispec.Config[voiceapi.ErrorCode]{
 		reflect.TypeFor[Error](),
 	},
 	DocumentExtraSeeds: true,
-	KotlinPackage:      "com.fghbuild.voicegateway.sdk.v2",
-	APIDocTitle:        "Voice Gateway v2 API Reference",
-	APIDocIntro:        "RESTful JSON signaling API served at `/api/voicegateway/v2/voice/`.",
+	AcceptBreaks: apispec.AcceptedBreaks{
+		Tag:    "v0.6.0",
+		Breaks: []string{`type SessionSetup: field "tools" no longer accepts null`},
+	},
+	KotlinPackage: "com.fghbuild.voicegateway.sdk.v2",
+	APIDocTitle:   "Voice Gateway v2 API Reference",
+	APIDocIntro:   "RESTful JSON signaling API served at `/api/voicegateway/v2/voice/`.",
 	SpecialTypes: []apispec.SpecialType{
 		{
-			Type:       reflect.TypeFor[json.RawMessage](),
+			Type:       reflect.TypeFor[jsontext.Value](),
 			TSType:     "any /* json.RawMessage */",
 			KTType:     "JsonElement",
 			SwiftType:  "JSONValue",

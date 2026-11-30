@@ -187,7 +187,6 @@ class McpClientTest {
                     assertTrue(ordinary.context == null)
                     assertTrue(
                         ordinary.result.contents
-                            .orEmpty()
                             .single()
                             .text
                             ?.contains("日本語") == true,

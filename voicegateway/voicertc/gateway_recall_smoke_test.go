@@ -6,7 +6,8 @@ package voicertc
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"os"
 	"strings"
 	"testing"
@@ -132,7 +133,7 @@ func TestSmokeGeminiBridgeSession(t *testing.T) {
 				t.Error(err)
 			}
 		})
-		for _, msg := range []any{&voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Context: voicev2.Context{SystemInstruction: "When asked for the code, call lookup_code then speak the returned code briefly. Never guess."}, Tools: []voicev2.ToolDeclaration{{Name: "lookup_code", Parameters: json.RawMessage(`{"type":"object","properties":{}}`)}}}, &voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "What is the code? Use lookup_code before answering."}} {
+		for _, msg := range []any{&voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Context: voicev2.Context{SystemInstruction: "When asked for the code, call lookup_code then speak the returned code briefly. Never guess."}, Tools: []voicev2.ToolDeclaration{{Name: "lookup_code", Parameters: jsontext.Value(`{"type":"object","properties":{}}`)}}}, &voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "What is the code? Use lookup_code before answering."}} {
 			data, err := json.Marshal(msg)
 			if err != nil {
 				t.Fatal(err)
@@ -165,7 +166,7 @@ func TestSmokeGeminiBridgeSession(t *testing.T) {
 					if call.Name != "lookup_code" || call.ID == "" {
 						t.Fatal("unexpected tool call")
 					}
-					result, err := json.Marshal(&voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: json.RawMessage(`{"code":"violet seven"}`)})
+					result, err := json.Marshal(&voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"code":"violet seven"}`)})
 					if err != nil {
 						t.Fatal(err)
 					}
