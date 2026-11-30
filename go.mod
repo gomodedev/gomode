@@ -10,7 +10,7 @@ require (
 	github.com/invopop/jsonschema v0.14.0
 	github.com/joho/godotenv v1.5.1
 	github.com/lmittmann/tint v1.2.1
-	github.com/maruel/apisdkgen v0.4.1-0.20261130164714-7ae1376e483f
+	github.com/maruel/apisdkgen v0.4.1-0.20261130213952-12741481e317
 	github.com/maruel/genai v0.11.6
 	github.com/maruel/genaipy v0.2.1
 	github.com/maruel/roundtrippers v0.5.1
