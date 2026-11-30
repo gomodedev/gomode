@@ -428,7 +428,7 @@ class McpClientTest {
                 server.enqueue(
                     MockResponse().setBody(
                         """{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete",
-                        "_meta":{"com.fghbuild.gomode/input":{"handle":"c2","inputs":["yes"]}},
+                        "_meta":{"com.fghbuild.gomode/input":{"handle":"c2","inputs":["down"]}},
                         "content":[{"type":"text","text":"Card 2/2","annotations":{"audience":["user"]}}]}}""",
                     ),
                 )
@@ -457,24 +457,27 @@ class McpClientTest {
                         """{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","content":[]}}""",
                     ),
                 )
-                assertEquals(InputReply(emptyList(), null), next.send(Input.Yes, null, null))
+                assertEquals(InputReply(emptyList(), null), next.send(Input.Down, InputSource.Temple, InputSide.Right))
                 val nextBody = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
                 val nextParams = nextBody.getValue("params").jsonObject
                 val nextMeta = nextParams.getValue("_meta").jsonObject
-                assertEquals("c2", nextParams["handle"]?.jsonPrimitive?.content)
+                assertEquals(
+                    mapOf("handle" to "c2", "input" to "down", "source" to "temple", "side" to "right"),
+                    nextParams.filterKeys { it != "_meta" }.mapValues { it.value.jsonPrimitive.content },
+                )
                 assertEquals("conversation-one", nextMeta["openai/session"]?.jsonPrimitive?.content)
-                assertEquals(null, nextParams["source"])
-                assertEquals(null, nextParams["side"])
                 val sessionless = requireNotNull(callTool(target1, sessionID = null).input)
                 server.enqueue(
                     MockResponse().setBody(
                         """{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unknown handle"}}""",
                     ),
                 )
-                val error = runCatching { sessionless.send(Input.Yes, InputSource.Head, null) }.exceptionOrNull()
+                val error = runCatching { sessionless.send(Input.Yes, null, null) }.exceptionOrNull()
                 assertTrue("$error", error is ApiException && error.code == "-32602")
                 val unscopedBody = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
                 val unscopedParams = unscopedBody.getValue("params").jsonObject
+                assertEquals(null, unscopedParams["source"])
+                assertEquals(null, unscopedParams["side"])
                 assertEquals(null, unscopedParams.getValue("_meta").jsonObject["openai/session"])
             }
         }

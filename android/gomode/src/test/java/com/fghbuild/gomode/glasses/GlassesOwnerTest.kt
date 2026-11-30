@@ -845,16 +845,17 @@ class GlassesOwnerTest {
             runCurrent()
             firmware.systemInput(G2Side.LEFT, G2InputEvent.SCROLL_UP, G2InputEvent.SOURCE_RING)
             runCurrent()
-            firmware.systemInput(G2Side.LEFT, G2InputEvent.SCROLL_DOWN, G2InputEvent.SOURCE_LEFT_TEMPLE)
+            // Send the same swipe through the opposite link so only the event source identifies the temple.
+            firmware.systemInput(G2Side.RIGHT, G2InputEvent.SCROLL_DOWN, G2InputEvent.SOURCE_LEFT_TEMPLE)
             runCurrent()
-            firmware.systemInput(G2Side.RIGHT, G2InputEvent.SCROLL_UP, G2InputEvent.SOURCE_RIGHT_TEMPLE)
+            firmware.systemInput(G2Side.LEFT, G2InputEvent.SCROLL_DOWN, G2InputEvent.SOURCE_RIGHT_TEMPLE)
             runCurrent()
             assertEquals(
                 listOf(
                     WearerInput(Input.Down, null, null),
                     WearerInput(Input.Up, InputSource.Ring, null),
                     WearerInput(Input.Down, InputSource.Temple, InputSide.Left),
-                    WearerInput(Input.Up, InputSource.Temple, InputSide.Right),
+                    WearerInput(Input.Down, InputSource.Temple, InputSide.Right),
                 ),
                 inputs,
             )

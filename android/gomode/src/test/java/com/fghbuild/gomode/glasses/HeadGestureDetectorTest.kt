@@ -142,6 +142,19 @@ class HeadGestureDetectorTest {
     }
 
     @Test
+    fun aLongShakeWithPitchSwingsIsOneNo() {
+        val turns = IntArray(24) { if (it / 2 % 2 == 0) 90 else 125 }
+        val readings =
+            headings(*turns).mapIndexed { i, (ms, _, heading) ->
+                // Pitch reverses before heading, so it could look like a nod during the shake.
+                val nextHeading = turns[minOf(i + 1, turns.lastIndex)]
+                val pitch = if (nextHeading == 90) -15f else 15f
+                Triple(ms, pitch, heading)
+            }
+        assertEquals(listOf(HeadAnswer.NO), answers(readings))
+    }
+
+    @Test
     fun theLevelReadingIsPitchZero() {
         assertEquals(0f, pitchDegrees(GlassesAcceleration(0f, 0f, 1f)), 0.01f)
         assertEquals(30f, pitchDegrees(GlassesAcceleration(0.5f, 0f, 0.866f)), 0.1f)
