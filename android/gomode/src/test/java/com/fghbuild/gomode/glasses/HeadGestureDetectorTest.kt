@@ -93,6 +93,78 @@ class HeadGestureDetectorTest {
             Triple(2446L, -5f, 147),
         )
 
+    // A deliberate wider shake on 2.3.0.24 with Faceclaw/45. The distinct readings retain their
+    // captured timings, including the return to rest. The first two heading extremes are 690 ms apart.
+    private val recordedWideShake =
+        listOf<Triple<Long, Float?, Int?>>(
+            Triple(0L, -4f, 159),
+            Triple(103L, -4f, 158),
+            Triple(202L, -3f, 158),
+            Triple(300L, -2f, 156),
+            Triple(395L, -2f, 152),
+            Triple(511L, -1f, 144),
+            Triple(598L, -1f, 134),
+            Triple(600L, 0f, 134),
+            Triple(703L, 0f, 122),
+            Triple(708L, -10f, 122),
+            Triple(810L, -8f, 117),
+            Triple(903L, -6f, 118),
+            Triple(998L, -6f, 122),
+            Triple(1009L, -9f, 122),
+            Triple(1101L, -9f, 134),
+            Triple(1103L, -5f, 134),
+            Triple(1199L, 3f, 156),
+            Triple(1304L, 5f, 179),
+            Triple(1401L, 5f, 196),
+            Triple(1404L, 6f, 196),
+            Triple(1500L, 0f, 204),
+            Triple(1603L, -3f, 204),
+            Triple(1702L, 0f, 202),
+            Triple(1798L, 0f, 197),
+            Triple(1814L, 2f, 197),
+            Triple(1904L, 0f, 183),
+            Triple(2008L, -5f, 166),
+            Triple(2099L, -5f, 152),
+            Triple(2107L, -4f, 152),
+            Triple(2206L, -3f, 141),
+            Triple(2302L, -9f, 131),
+            Triple(2399L, -9f, 125),
+            Triple(2506L, -6f, 126),
+            Triple(2609L, -9f, 128),
+            Triple(2699L, -9f, 134),
+            Triple(2706L, -5f, 134),
+            Triple(2805L, -4f, 145),
+            Triple(2903L, -2f, 158),
+            Triple(3002L, -2f, 170),
+            Triple(3105L, -1f, 180),
+            Triple(3210L, 3f, 189),
+            Triple(3313L, 3f, 193),
+            Triple(3317L, -1f, 193),
+            Triple(3405L, -1f, 192),
+            Triple(3502L, -2f, 187),
+            Triple(3599L, -2f, 182),
+            Triple(3606L, -1f, 182),
+            Triple(3710L, -1f, 175),
+            Triple(3804L, -5f, 166),
+            Triple(3900L, -5f, 158),
+            Triple(3907L, -3f, 158),
+            Triple(4004L, -9f, 150),
+            Triple(4104L, -9f, 145),
+            Triple(4107L, -4f, 145),
+            Triple(4207L, -6f, 141),
+            Triple(4303L, -6f, 138),
+            Triple(4305L, -9f, 138),
+            Triple(4402L, -9f, 141),
+            Triple(4410L, -5f, 141),
+            Triple(4514L, -3f, 147),
+            Triple(4604L, -3f, 152),
+            Triple(4709L, -3f, 155),
+            Triple(4807L, -4f, 157),
+            Triple(4903L, -4f, 158),
+            Triple(5013L, -5f, 158),
+            Triple(6111L, -4f, 158),
+        )
+
     @Test
     fun theRecordedNodIsYes() {
         assertEquals(listOf(HeadAnswer.YES), answers(recordedNod))
@@ -101,6 +173,158 @@ class HeadGestureDetectorTest {
     @Test
     fun theRecordedShakeIsNoThoughThePitchSwingsToo() {
         assertEquals(listOf(HeadAnswer.NO), answers(recordedShake))
+    }
+
+    @Test
+    fun theRecordedWideShakeIsOneNo() {
+        assertEquals(listOf(HeadAnswer.NO), answers(recordedWideShake))
+    }
+
+    @Test
+    fun theRecordedGlanceAsideAndBackIsNoAnswer() {
+        // A labeled single glance on 2.3.0.24 with Faceclaw/45. Keep the observed turning point and
+        // a sample about every 300 ms along the approach and return.
+        val readings =
+            listOf(
+                Triple(0L, -7f, 139),
+                Triple(696L, -7f, 142),
+                Triple(996L, -6f, 148),
+                Triple(1305L, -5f, 154),
+                Triple(1605L, -5f, 174),
+                Triple(1809L, -3f, 195),
+                Triple(2106L, -7f, 204),
+                Triple(2407L, -8f, 209),
+                Triple(2603L, -8f, 210),
+                Triple(2909L, -8f, 216),
+                Triple(3202L, -9f, 225),
+                Triple(3405L, -8f, 231),
+                Triple(3599L, -6f, 228),
+                Triple(3907L, -4f, 217),
+                Triple(4102L, -7f, 192),
+                Triple(4402L, -7f, 161),
+                Triple(4711L, -6f, 144),
+                Triple(5002L, -7f, 138),
+            )
+        assertEquals(emptyList<HeadAnswer>(), answers(readings))
+    }
+
+    @Test
+    fun theRecordedShakeWithAnEarlyPitchOscillationIsOneNo() {
+        // Faceclaw/45 reports large yaw motion before pitch completes a nod-like oscillation.
+        val readings =
+            listOf(
+                Triple(0L, -7f, 136),
+                Triple(101L, -8f, 136),
+                Triple(203L, -8f, 135),
+                Triple(204L, -10f, 135),
+                Triple(296L, -10f, 137),
+                Triple(297L, -7f, 137),
+                Triple(401L, 9f, 137),
+                Triple(509L, 9f, 115),
+                Triple(509L, -25f, 115),
+                Triple(598L, -25f, 106),
+                Triple(599L, -27f, 106),
+                Triple(698L, -27f, 120),
+                Triple(704L, -10f, 120),
+                Triple(810L, -10f, 142),
+                Triple(811L, 3f, 142),
+                Triple(900L, 3f, 157),
+                Triple(900L, 6f, 157),
+                Triple(996L, 6f, 156),
+                Triple(1003L, 5f, 156),
+                Triple(1099L, 5f, 142),
+                Triple(1099L, -5f, 142),
+                Triple(1198L, -5f, 127),
+                Triple(1198L, -18f, 127),
+                Triple(1296L, -18f, 123),
+                Triple(1305L, -13f, 123),
+                Triple(1405L, -13f, 125),
+                Triple(1405L, -9f, 125),
+                Triple(1498L, -9f, 126),
+                Triple(1603L, -9f, 127),
+                Triple(1700L, -10f, 127),
+                Triple(1813L, -11f, 127),
+                Triple(1904L, -10f, 127),
+            )
+        assertEquals(listOf(HeadAnswer.NO), answers(readings))
+    }
+
+    @Test
+    fun theRecordedNodsWithSmallHeadingChangesAreBothYes() {
+        // Two separate nods on Faceclaw/45. Include the pitch baseline and the quiet time between them.
+        val readings =
+            listOf(
+                Triple(0L, -13f, 135),
+                Triple(92L, -13f, 134),
+                Triple(92L, -14f, 134),
+                Triple(188L, -14f, 133),
+                Triple(188L, -12f, 133),
+                Triple(293L, -11f, 133),
+                Triple(591L, -12f, 133),
+                Triple(787L, -12f, 134),
+                Triple(787L, -10f, 134),
+                Triple(885L, -10f, 136),
+                Triple(900L, -7f, 136),
+                Triple(990L, -5f, 136),
+                Triple(1095L, -6f, 136),
+                Triple(1292L, -7f, 136),
+                Triple(1398L, -6f, 136),
+                Triple(1500L, -6f, 137),
+                Triple(1591L, -6f, 136),
+                Triple(1689L, -6f, 137),
+                Triple(1694L, -7f, 137),
+                Triple(1889L, -6f, 137),
+                Triple(1994L, -4f, 137),
+                Triple(2103L, -4f, 138),
+                Triple(2103L, -1f, 138),
+                Triple(2189L, -1f, 140),
+                Triple(2190L, -5f, 140),
+                Triple(2297L, -16f, 140),
+                Triple(2396L, -15f, 140),
+                Triple(2490L, -1f, 140),
+                Triple(2596L, 6f, 140),
+                Triple(2695L, 6f, 141),
+                Triple(2695L, 0f, 141),
+                Triple(2791L, 0f, 140),
+                Triple(2792L, -13f, 140),
+                Triple(2887L, -13f, 139),
+                Triple(2894L, -11f, 139),
+                Triple(3003L, -11f, 137),
+                Triple(3003L, -8f, 137),
+                Triple(3088L, -8f, 135),
+                Triple(3092L, -9f, 135),
+                Triple(3294L, -9f, 134),
+                Triple(3294L, -11f, 134),
+                Triple(3399L, -10f, 134),
+                Triple(3495L, -10f, 133),
+                Triple(3688L, -10f, 132),
+                Triple(3700L, -11f, 132),
+                Triple(3796L, -10f, 132),
+                Triple(3996L, -11f, 132),
+                Triple(4095L, -11f, 133),
+                Triple(4096L, -12f, 133),
+                Triple(4192L, -12f, 136),
+                Triple(4195L, -5f, 136),
+                Triple(4291L, -5f, 138),
+                Triple(4297L, -2f, 138),
+                Triple(4402L, -2f, 139),
+                Triple(4402L, -4f, 139),
+                Triple(4493L, -4f, 138),
+                Triple(4493L, -5f, 138),
+                Triple(4596L, -4f, 138),
+                Triple(4801L, -3f, 138),
+                Triple(4904L, -1f, 138),
+                Triple(4995L, -1f, 139),
+                Triple(4995L, 7f, 139),
+                Triple(5092L, 7f, 140),
+                Triple(5093L, 12f, 140),
+                Triple(5207L, 3f, 140),
+                Triple(5297L, -13f, 140),
+                Triple(5397L, -8f, 140),
+                Triple(5504L, 5f, 140),
+                Triple(5596L, 5f, 141),
+            )
+        assertEquals(listOf(HeadAnswer.YES, HeadAnswer.YES), answers(readings))
     }
 
     @Test
@@ -151,6 +375,12 @@ class HeadGestureDetectorTest {
                 val pitch = if (nextHeading == 90) -15f else 15f
                 Triple(ms, pitch, heading)
             }
+        assertEquals(listOf(HeadAnswer.NO), answers(readings))
+    }
+
+    @Test
+    fun aShakeDuringTheQuietPeriodIsNotReplayedAtRest() {
+        val readings = headings(90, 125, 90, 125, 125, 90, 125, 90) + Triple(1_700L, 0f, 90)
         assertEquals(listOf(HeadAnswer.NO), answers(readings))
     }
 

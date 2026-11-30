@@ -406,7 +406,7 @@ internal fun GoModeApp(
         )
     }
     LaunchedEffect(manualVoiceSession, glassesOwner) {
-        glassesOwner.detectHeadGestures(manualVoiceSession.state.map { it.started })
+        glassesOwner.trackVoiceHeadGestures(manualVoiceSession.state.map { it.started })
     }
     DisposableEffect(manualVoiceSession) {
         carVoiceOwner.registerManualSession(manualVoiceSession)

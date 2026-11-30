@@ -1,4 +1,4 @@
-// Records a fake Even G2's microphone from the input events screen into the WAV file that adb pulls, then plays it.
+// Exercises head gestures and microphone recording on Input Events with fake Even G2 glasses.
 package com.fghbuild.gomode.glasses
 
 import android.Manifest
@@ -42,7 +42,7 @@ private val G2_PAIR =
 
 private const val TIMEOUT_MS = 30_000L
 
-class GlassesMicrophoneRecordingTest {
+class GlassesInputEventsTest {
     @get:Rule(order = 0)
     val permissions: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.BLUETOOTH_CONNECT)
 
@@ -50,24 +50,11 @@ class GlassesMicrophoneRecordingTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun theInputEventsScreenRecordsFiveSecondsOfTheGlassesMicrophone() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val firmware = FakeG2Firmware()
-        val scope = MainScope()
-        val owner =
-            GlassesOwner(
-                scope,
-                context,
-                SettingsRepository(MemoryPreferences()),
-                FakeHaloTransport(context),
-                fakeG2Scanner(),
-                firmware.connector,
-                VoiceIssues(),
-            )
-        val file = File(context.getExternalFilesDir(null), "glasses-microphone.wav")
-        file.delete()
-        try {
-            composeRule.setContent { GoModeTheme { GlassesInputsScreen(owner, onNavigateBack = {}) } }
+    fun theInputEventsScreenRecordsFiveSecondsOfTheGlassesMicrophone() =
+        withInputEvents { owner, firmware ->
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val file = File(context.getExternalFilesDir(null), "glasses-microphone.wav")
+            file.delete()
             composeRule.onNodeWithTag("gomode-glasses-record").assertIsNotEnabled()
             composeRule.onNodeWithText("Connect glasses with a microphone to record it.").assertExists()
 
@@ -96,6 +83,39 @@ class GlassesMicrophoneRecordingTest {
                 composeRule.onAllNodesWithContentDescription("Play recording").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("gomode-glasses-playback-status").assertDoesNotExist()
+        }
+
+    @Test
+    fun inputEventsShowsANodWithoutStartingVoice() =
+        withInputEvents { owner, firmware ->
+            composeRule.runOnUiThread { owner.connect(GlassesDevice.EvenG2(G2_PAIR)) }
+            composeRule.waitUntil(TIMEOUT_MS) { firmware.imu }
+            for (x in listOf(0f, -0.5f, 0f, -0.5f)) {
+                firmware.accelerate(x, 0f, 1f)
+                composeRule.waitForIdle()
+            }
+            composeRule.waitUntil(TIMEOUT_MS) {
+                composeRule.onAllNodesWithText("Head nod").fetchSemanticsNodes().size == 1
+            }
+        }
+
+    private fun withInputEvents(body: (GlassesOwner, FakeG2Firmware) -> Unit) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val firmware = FakeG2Firmware()
+        val scope = MainScope()
+        val owner =
+            GlassesOwner(
+                scope,
+                context,
+                SettingsRepository(MemoryPreferences()),
+                FakeHaloTransport(context),
+                fakeG2Scanner(),
+                firmware.connector,
+                VoiceIssues(),
+            )
+        try {
+            composeRule.setContent { GoModeTheme { GlassesInputsScreen(owner, onNavigateBack = {}) } }
+            body(owner, firmware)
         } finally {
             composeRule.runOnUiThread { scope.cancel() }
         }

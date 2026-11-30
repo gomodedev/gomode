@@ -45,9 +45,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -70,6 +70,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 private const val ADDRESS = "00:11:22:33:44:55"
 private const val OTHER_ADDRESS = "00:11:22:33:44:66"
@@ -902,7 +904,8 @@ class GlassesOwnerTest {
             val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
             activity.get().setContent { GlassesInputsScreen(owner, onNavigateBack = {}) }
             shadowOf(Looper.getMainLooper()).idle()
-            runCurrent()
+            // The fake firmware changes IMU state immediately and lets the command's reply time out.
+            advanceTimeBy(G2Protocol.COMMAND_TIMEOUT_MS + 1)
             assertEquals("Input events\nTry a gesture.", firmware.shownText())
 
             firmware.touch(G2Side.RIGHT, type = G2InputEvent.DOUBLE_CLICK)
@@ -913,12 +916,61 @@ class GlassesOwnerTest {
 
             // A stopped screen, as when Go Mode goes to the background, gives the glasses and actions back.
             activity.pause().stop()
-            runCurrent()
+            advanceTimeBy(G2Protocol.COMMAND_TIMEOUT_MS + 1)
             assertEquals("transcript", firmware.shownText())
             firmware.touch(G2Side.RIGHT, type = G2InputEvent.DOUBLE_CLICK)
             runCurrent()
             assertEquals(1 to 1, offered to actions.size)
             activity.destroy()
+        }
+
+    @Test
+    fun headRecognitionContinuesAcrossInspectionAndVoiceAndOnlyVoiceForwardsIt() =
+        runOwnerTest {
+            firmware.revision = "Faceclaw/45"
+            firmware.worn = true
+            val forwarded = mutableListOf<WearerInput>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                owner.wearerInputs.collect { forwarded += it }
+            }
+            val voice = MutableStateFlow(false)
+            val observer = backgroundScope.launch { owner.trackVoiceHeadGestures(voice) }
+            owner.connect(G2)
+            owner.state.first { it.link is GlassesLink.Connected }
+            runCurrent()
+            assertFalse(firmware.imu)
+
+            val inspection = owner.inspectInputs()
+            advanceTimeBy(G2Protocol.COMMAND_TIMEOUT_MS + 1)
+            assertTrue(firmware.imu)
+            assertTrue(firmware.compass)
+            assertFalse(firmware.light)
+            for (x in listOf(0f, -0.5f, 0f)) {
+                firmware.accelerate(x, 0f, 1f)
+                runCurrent()
+            }
+            // Voice starting while the screen is open preserves the in-progress gesture.
+            voice.value = true
+            runCurrent()
+            firmware.accelerate(-0.5f, 0f, 1f)
+            runCurrent()
+            assertEquals(listOf(GlassesGesture.HEAD_NOD), owner.inputs.value.map { it.event.gesture })
+            assertTrue(forwarded.isEmpty())
+
+            inspection.close()
+            runCurrent()
+            assertTrue(firmware.imu)
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
+            for (x in listOf(0f, -0.5f, 0f, -0.5f)) {
+                firmware.accelerate(x, 0f, 1f)
+                runCurrent()
+            }
+            assertEquals(List(2) { GlassesGesture.HEAD_NOD }, owner.inputs.value.map { it.event.gesture })
+            assertEquals(listOf(WearerInput(Input.Yes, InputSource.Head, null)), forwarded)
+
+            observer.cancel()
+            runCurrent()
+            assertFalse(firmware.imu)
         }
 
     @Test
@@ -1083,7 +1135,7 @@ class GlassesOwnerTest {
             owner.state.first { it.link is GlassesLink.Connected }
             advanceTimeBy(GLASSES_PAGE_MIN_MS)
             // The stock firmware does not answer the motion sensor's start, so the link waits for it.
-            backgroundScope.launch { owner.detectHeadGestures(flowOf(true)) }
+            backgroundScope.launch { owner.trackVoiceHeadGestures(MutableStateFlow(true)) }
             runCurrent()
             owner.notify("Voice gateway unavailable")
             runCurrent()

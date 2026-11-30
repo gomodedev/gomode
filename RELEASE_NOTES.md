@@ -3,6 +3,7 @@
 ## Features
 
 - MCP tools can offer interactive cards on Even G2 glasses. Android forwards supported swipes and head answers to the server that supplied the current card, using the tool call's conversation ID. Stock firmware supports swipes and nods. Faceclaw also supports shakes.
+- Open Input Events to try Even G2 head gestures without starting voice. On Faceclaw, Go Mode recognizes slower shakes and uses sideways motion to distinguish them from nods.
 - The standalone gateway logs the input, source, and side received by `show_cards` at debug level for hardware testing.
 - Generated clients send an `X-Request-ID` on each request. Operators can look up that value as `rid` in the access log.
 - OAuth endpoints refuse parameters that are not valid UTF-8, and the voice gateway refuses client messages and model tool-call arguments that are not I-JSON (RFC 7493). Empty tool-call arguments reach clients as `{}`.

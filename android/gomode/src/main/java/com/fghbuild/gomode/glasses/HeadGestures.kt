@@ -2,40 +2,46 @@
 //
 // HeadGestureDetector follows two angles: pitch, from the accelerometer's gravity vector, and yaw, the
 // compass heading, which only Faceclaw firmware reports, so stock firmware only nods. Each angle is
-// traced as legs between its turning points: a leg ends when the angle comes back LEG_DEGREES (pitch) or
-// YAW_LEG_DEGREES (yaw) from its latest extreme. Two such reversals within GESTURE_MAX_MS of the
-// first's extreme, with at most LEG_MAX_MS between extremes, are an oscillation: down, up, and down again for a nod, which on a pair dips
-// below the head's rest and comes back to it rather than above it, or left, right, and left again for a
-// shake. A glance aside and back has one reversal and is no gesture. A shake also swings the pitch, so a
-// yaw reversal within GESTURE_MAX_MS makes the movement a shake, never a nod. After a gesture, neither
-// angle starts another until it has had no reversal for DEBOUNCE_MS, so a long shake is one answer.
+// traced as legs between its turning points: a leg ends when the angle comes back far enough from its
+// latest extreme. Two reversals within the axis's time limits form a gesture: down, up, and down again
+// for a nod, or left, right, and left again for a shake. The yaw limits allow slower deliberate shakes.
+// A glance aside and back has one reversal and is no gesture. A shake can swing the pitch before the
+// compass reports a reversal. A heading range of YAW_LEG_DEGREES during the pitch oscillation, or a
+// recent yaw reversal, suppresses a nod. After a gesture, both axes need DEBOUNCE_MS without a reversal
+// before another can start, so a long shake is one answer.
 //
-// GlassesOwner.detectHeadGestures runs the detector while a voice session runs; see there.
+// GlassesOwner runs the detector during voice or input inspection.
 package com.fghbuild.gomode.glasses
 
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
-// TODO(hardware): Tuned on one session of a pair on 2.3.0.24 with Faceclaw/45, at about 10 accelerometer
-// samples and 10 headings a second: a nod dipped 10° to 20° below rest and came back within 0.2 s; a
-// shake swung the heading 20° to 45° and the pitch as much, about 2.5 times a second. Nod and shake a
-// few times each during a voice session, look around, and read `adb logcat -s GoModeGlasses`: "Head
-// reading pitch P° heading H°" for every reading and "Head nod|shake in M ms" for each gesture. Set the
-// leg thresholds below the smallest deliberate swing and above a still head's jitter, about 5°; then
-// delete the per-reading log in GlassesOwner and this TODO.
+// TODO(hardware): On 2.3.0.24 with Faceclaw/45, at about 10 accelerometer samples and 10 headings per
+// second, nods dipped 10° to 20° and came back within 0.2 s, and shakes turned 20° to 45° at about
+// 2.5 times a second. Keep the thresholds below deliberate swings and above still-head jitter (about
+// 5°). The current yaw timing limits and heading-range check need a physical retest after trace replay.
+// Capture labeled motions one at a time in Input Events with `adb logcat -s GoModeGlasses`. Deliberate
+// motions must appear once and ordinary head motion must have no event. Then delete the per-reading
+// log in GlassesOwner and this TODO.
 
 /** How far the pitch comes back from its latest extreme to end a leg, in degrees. */
-internal const val LEG_DEGREES = 12f
+private const val PITCH_LEG_DEGREES = 12f
 
 /** How far the heading comes back from its latest extreme to end a leg, in degrees. */
-internal const val YAW_LEG_DEGREES = 15f
+private const val YAW_LEG_DEGREES = 15f
 
-/** The longest time from the extreme of a gesture's first reversal to the end of its second. */
-internal const val GESTURE_MAX_MS = 1_000L
+/** The longest pitch leg between two consecutive extremes. */
+private const val PITCH_LEG_MAX_MS = 600L
 
-/** The longest time from one extreme of a gesture to the next. */
-internal const val LEG_MAX_MS = 600L
+/** The longest time from the first pitch extreme to the end of the second reversal. */
+private const val PITCH_GESTURE_MAX_MS = 1_000L
+
+/** The longest yaw leg between two consecutive extremes. A comfortable Faceclaw/45 shake took 690 ms. */
+private const val YAW_LEG_MAX_MS = 1_000L
+
+/** The longest time from the first yaw extreme to the end of the second reversal, 1,094 ms in that shake. */
+private const val YAW_GESTURE_MAX_MS = 1_300L
 
 /** How long the head stays without a reversal after a gesture before the next can start. */
 private const val DEBOUNCE_MS = 1_000L
@@ -68,9 +74,15 @@ internal fun pitchDegrees(acceleration: GlassesAcceleration): Float =
 internal class HeadGestureDetector(
     private val log: (String) -> Unit = {},
 ) {
-    private val pitch = LegAxis(LEG_DEGREES, wraps = false)
-    private val yaw = LegAxis(YAW_LEG_DEGREES, wraps = true)
+    private val pitch = LegAxis(PITCH_LEG_DEGREES, PITCH_LEG_MAX_MS, PITCH_GESTURE_MAX_MS, wraps = false)
+    private val yaw = LegAxis(YAW_LEG_DEGREES, YAW_LEG_MAX_MS, YAW_GESTURE_MAX_MS, wraps = true)
+    private val recentHeadings = ArrayDeque<HeadingReading>()
     private var quietUntilMs = Long.MIN_VALUE
+
+    private data class HeadingReading(
+        val atMs: Long,
+        val degrees: Float,
+    )
 
     /**
      * Takes the readings at [atMs], monotonic time: the head's [pitch] in degrees, positive up, and the
@@ -82,7 +94,11 @@ internal class HeadGestureDetector(
         heading: Int?,
     ): HeadAnswer? {
         val tilted = pitch?.let { this.pitch.accept(atMs, it) } == true
-        val turned = heading?.let { yaw.accept(atMs, it.toFloat()) } == true
+        val turned =
+            heading?.toFloat()?.let { degrees ->
+                rememberHeading(atMs, degrees)
+                yaw.accept(atMs, degrees)
+            } == true
         if (atMs < quietUntilMs) {
             // The gesture goes on: wait until the head has been still for DEBOUNCE_MS.
             if (tilted || turned) quietUntilMs = atMs + DEBOUNCE_MS
@@ -90,28 +106,57 @@ internal class HeadGestureDetector(
         }
         val answer =
             when {
-                yaw.oscillates(atMs) -> HeadAnswer.NO
+                // A yaw sequence can outlast the quiet period. Only a fresh reversal can finish it.
+                turned && yaw.oscillates(atMs) -> HeadAnswer.NO
 
-                pitch != null &&
-                    this.pitch.oscillates(
-                        atMs,
-                    ) &&
-                    !yaw.reversedSince(atMs - GESTURE_MAX_MS) -> HeadAnswer.YES
+                pitch != null && isNod(atMs) -> HeadAnswer.YES
 
                 else -> return null
             }
         val axis = if (answer == HeadAnswer.NO) yaw else this.pitch
         log("${answer.gesture.label} in ${axis.since(atMs)} ms")
         quietUntilMs = atMs + DEBOUNCE_MS
-        this.pitch.clear()
-        yaw.clear()
+        reset()
         return answer
+    }
+
+    private fun isNod(atMs: Long): Boolean =
+        pitch.oscillates(atMs) &&
+            !yaw.reversedSince(atMs - PITCH_GESTURE_MAX_MS) &&
+            !headingMovedSince(atMs - pitch.since(atMs))
+
+    private fun rememberHeading(
+        atMs: Long,
+        degrees: Float,
+    ) {
+        recentHeadings.addLast(HeadingReading(atMs, degrees))
+        val cutoff = atMs - PITCH_GESTURE_MAX_MS
+        // Keep the latest reading at or before the cutoff as the window's starting heading.
+        while (recentHeadings.size > 1 && recentHeadings[1].atMs <= cutoff) recentHeadings.removeFirst()
+    }
+
+    private fun headingMovedSince(startMs: Long): Boolean {
+        var startingHeading = recentHeadings.firstOrNull()?.degrees ?: return false
+        var lowest = 0f
+        var highest = 0f
+        for ((atMs, degrees) in recentHeadings) {
+            if (atMs <= startMs) {
+                startingHeading = degrees
+                continue
+            }
+            val offset = wrapHeadingChange(degrees - startingHeading)
+            lowest = minOf(lowest, offset)
+            highest = maxOf(highest, offset)
+            if (highest - lowest >= YAW_LEG_DEGREES) return true
+        }
+        return false
     }
 
     /** Forgets both angles, as when the glasses come off the head. */
     fun reset() {
         pitch.clear()
         yaw.clear()
+        recentHeadings.clear()
     }
 }
 
@@ -119,6 +164,8 @@ internal class HeadGestureDetector(
 // takes 359 to 0 as one degree.
 private class LegAxis(
     private val legDegrees: Float,
+    private val legMaxMs: Long,
+    private val gestureMaxMs: Long,
     private val wraps: Boolean,
 ) {
     // The latest extreme and when it was reached; null before the first reading.
@@ -156,8 +203,8 @@ private class LegAxis(
             }
 
             abs(delta) >= legDegrees -> {
-                // A leg slower than LEG_MAX_MS, such as a pause at rest, starts the count again.
-                if (reversals.lastOrNull()?.let { extremeMs - it > LEG_MAX_MS } == true) reversals.clear()
+                // A slow leg, such as a pause at rest, starts the count again.
+                if (reversals.lastOrNull()?.let { extremeMs - it > legMaxMs } == true) reversals.clear()
                 reversals.addLast(extremeMs)
                 while (reversals.size > 2) reversals.removeFirst()
                 trend = -trend
@@ -168,8 +215,8 @@ private class LegAxis(
         return false
     }
 
-    // Whether two reversals came at most GESTURE_MAX_MS before [atMs], counted from the first's extreme.
-    fun oscillates(atMs: Long) = reversals.size == 2 && since(atMs) <= GESTURE_MAX_MS
+    // Count the total duration from the first reversal's extreme to the end of the second.
+    fun oscillates(atMs: Long) = reversals.size == 2 && since(atMs) <= gestureMaxMs
 
     fun reversedSince(ms: Long) = reversals.lastOrNull()?.let { it >= ms } == true
 
@@ -195,6 +242,9 @@ private class LegAxis(
         base: Float,
     ): Float {
         val away = value - base
-        return if (wraps) ((away % 360f + 540f) % 360f) - 180f else away
+        return if (wraps) wrapHeadingChange(away) else away
     }
 }
+
+// A signed change in degrees, positive clockwise, taking the shorter way around the compass.
+private fun wrapHeadingChange(degrees: Float): Float = ((degrees % 360f + 540f) % 360f) - 180f

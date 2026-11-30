@@ -138,8 +138,8 @@ internal data class GlassesState(
  * settings, and when [updateAutoConnect] turns it on while no connection runs. Every connection
  * shows the latest [show] frame, or a [notify] notice over it, reports its [actions] and swipes, keeps its
  * battery readings in [state] for every screen that shows them, and offers its [microphone] and
- * [sensing], if it has them, and turns head movements into nods and shakes while a voice owner asks for
- * them through [detectHeadGestures]; swipes, nods, and shakes are its [wearerInputs]. While that frame
+ * [sensing], if it has them, and recognizes nods and shakes during input inspection or active voice.
+ * Swipes, nods, and shakes are its [wearerInputs]. While that frame
  * is blank, a connection first plays a short greeting that confirms it on the glasses; content that is
  * not blank, or a notice, ends it. Each problem that the voiceIssues list gains becomes a notice (see
  * showVoiceIssues). Callers hold
@@ -234,6 +234,9 @@ internal class GlassesOwner(
     // Open inspectInputs handles; main thread only.
     private val inspections = MutableStateFlow(0)
 
+    // A manual or car voice observer can be replaced independently of the others.
+    private val activeVoiceObservers = MutableStateFlow(emptySet<Any>())
+
     private val mutableState = MutableStateFlow(GlassesState())
     val state: StateFlow<GlassesState> = mutableState.asStateFlow()
 
@@ -285,29 +288,42 @@ internal class GlassesOwner(
 
     /**
      * The wearer's inputs on the connected glasses while nobody [inspectInputs]: each swipe, see
-     * [GlassesDisplay.swipes], and each nod (yes) and shake (no) while [detectHeadGestures] runs, which
-     * [inputs] also lists. An input that nothing collects, as when no held content shows, is lost.
+     * [GlassesDisplay.swipes], and each nod (yes) and shake (no) while voice is active. [inputs] also
+     * lists these gestures. An input that nothing collects, as when no held content shows, is lost.
      */
     val wearerInputs: SharedFlow<WearerInput> = mutableWearerInputs.asSharedFlow()
 
     /**
-     * Until cancelled, runs the motion sensors of the connected glasses while [active] holds, a voice
-     * session's, and reports each nod and shake that [HeadGestureDetector] finds in [wearerInputs] and [inputs].
-     * [GlassesSensing.motion] leaves the light sensor off, so the glasses keep their auto-brightness; the
-     * sensors stop when [active] turns false or the glasses disconnect. Readings while the glasses are
-     * off the head reset the detector. Main thread only.
+     * Until [active] completes or the observer is cancelled, follows one voice session's activity
+     * and asks the connection's shared detector to recognize and forward head gestures while it runs.
+     * Main thread only.
      */
-    suspend fun detectHeadGestures(active: Flow<Boolean>) {
-        combine(active, sensing) { on, glasses -> glasses.takeIf { on } }
-            .distinctUntilChanged()
-            .collectLatest { glasses -> if (glasses != null) detectHeadGestures(glasses) }
+    suspend fun trackVoiceHeadGestures(active: Flow<Boolean>) {
+        val observer = Any()
+        try {
+            active
+                .distinctUntilChanged()
+                .collect { on -> activeVoiceObservers.update { if (on) it + observer else it - observer } }
+        } finally {
+            activeVoiceObservers.update { it - observer }
+        }
     }
 
+    private suspend fun recognizeHeadGestures(glasses: GlassesSensing) {
+        combine(activeVoiceObservers, inspections) { voice, count -> voice.isNotEmpty() || count > 0 }
+            .distinctUntilChanged()
+            .collectLatest { enabled -> if (enabled) detectHeadGestures(glasses) }
+    }
+
+    // The motion reader leaves the light sensor to the diagnostic panel, which can poll it on demand.
     private suspend fun detectHeadGestures(glasses: GlassesSensing) {
         Log.i(TAG, "Head gestures: motion sensors on")
         val detector = HeadGestureDetector { Log.i(TAG, it) }
         try {
             glasses.motion.collect { sensors ->
+                val voiceActive = activeVoiceObservers.value.isNotEmpty()
+                val inspecting = inspections.value > 0
+                if (!voiceActive && !inspecting) return@collect
                 if (sensors.worn == false) {
                     detector.reset()
                     return@collect
@@ -317,7 +333,9 @@ internal class GlassesOwner(
                 // thresholds; delete with that TODO.
                 Log.d(TAG, "Head reading pitch ${pitch?.roundToInt()}° heading ${sensors.heading}°")
                 val answer = detector.accept(SystemClock.elapsedRealtime(), pitch, sensors.heading) ?: return@collect
-                if (inspections.value == 0) mutableWearerInputs.tryEmit(headInput(answer))
+                if (voiceActive && !inspecting) {
+                    mutableWearerInputs.tryEmit(headInput(answer))
+                }
                 record(GlassesEvent(answer.gesture))
             }
         } finally {
@@ -329,9 +347,9 @@ internal class GlassesOwner(
     private var firstActionHandler: ((GlassesAction) -> Boolean)? = null
 
     /**
-     * Until the returned handle closes, the wearer tries gestures: no handler, collector, or notice
-     * acts on an action, and the connected glasses show the latest
-     * [inputs] over everything else. Handles nest; closing one twice releases it once. Main thread only.
+     * Until the returned handle closes, recognizes head gestures even without voice and shows the
+     * latest [inputs] on the glasses. Gestures act only when all inspection handles are closed.
+     * Handles nest; closing one twice releases it once. Main thread only.
      */
     fun inspectInputs(): AutoCloseable {
         inspections.update { it + 1 }
@@ -674,6 +692,7 @@ internal class GlassesOwner(
                         glasses.swipes.collect { if (inspections.value == 0) mutableWearerInputs.tryEmit(it) }
                     }
                 val listening = launch { glasses.events.collect(::record) }
+                val recognizing = (glasses as? GlassesSensing)?.let { launch { recognizeHeadGestures(it) } }
                 val metering =
                     launch {
                         glasses.batteries.collect { batteries ->
@@ -684,6 +703,7 @@ internal class GlassesOwner(
                 drawing.cancel()
                 acting.cancel()
                 listening.cancel()
+                recognizing?.cancel()
                 metering.cancel()
                 greetings.cancel()
                 Log.w(TAG, "Glasses connection ended: ${cause.message}")
