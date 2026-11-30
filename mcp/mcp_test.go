@@ -1432,8 +1432,8 @@ func TestClientDisplay(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct{ name, display, want string }{
 			{"null", `null`, "width 0 must be positive"},
-			{"not an object", `"circle"`, "cannot unmarshal JSON string"},
-			{"wrong type", `{"width":"256","height":256,"shape":"circle","colorSpace":"rgb","bitsPerPixel":4}`, "cannot unmarshal JSON string"},
+			{"not an object", `"circle"`, "unmarshal JSON string"},
+			{"wrong type", `{"width":"256","height":256,"shape":"circle","colorSpace":"rgb","bitsPerPixel":4}`, "unmarshal JSON string"},
 			{"missing height", `{"width":256,"shape":"circle","colorSpace":"rgb","bitsPerPixel":4}`, "height 0 must be positive"},
 			{"unknown shape", `{"width":256,"height":256,"shape":"hexagon","colorSpace":"rgb","bitsPerPixel":4}`, `unknown shape "hexagon"`},
 			{"unknown colour space", `{"width":256,"height":256,"shape":"circle","colorSpace":"cmyk","bitsPerPixel":4}`, `unknown colorSpace "cmyk"`},
@@ -1490,7 +1490,7 @@ func TestClientInput(t *testing.T) {
 		for _, tc := range []struct{ name, input, want string }{
 			{"empty", `{"inputs":[]}`, "inputs must not be empty"},
 			{"null", `null`, "inputs must not be empty"},
-			{"wrong type", `{"inputs":"yes"}`, "cannot unmarshal JSON string"},
+			{"wrong type", `{"inputs":"yes"}`, "unmarshal JSON string"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
