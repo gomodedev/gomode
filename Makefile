@@ -102,7 +102,7 @@ verify: node_modules/.modules.yaml
 		'pnpm exec eslint --max-warnings 0 e2e/voice-preview/*.js e2e/voice-preview/*.tsx internal/gatewayfrontend/src scripts/*.mjs web/src web/tests' \
 		'pnpm exec node scripts/css_module_types.mjs --source-path web/src && pnpm exec node scripts/css_module_types.mjs --source-path internal/gatewayfrontend/src && pnpm exec tsc --noEmit -p internal/gatewayfrontend/tsconfig.json' \
 		'pnpm exec node scripts/build_frontend.mjs' \
-		'uv run --locked ruff check --quiet scripts && uv run --locked ruff format --check --quiet scripts && uv run --locked python scripts/android_paths.py >/dev/null && uv run --locked python scripts/generate_thinking_score.py --check' \
+		'uv run --locked ruff check --quiet scripts && uv run --locked ruff format --check --quiet scripts && uv run --locked python scripts/generate_thinking_score.py --check' \
 		'files=$$(git ls-files "*.sh" "scripts/hooks/*"); [ -z "$$files" ] || go tool shfmt -d $$files' \
 		'uv run --locked python scripts/lint_binaries.py && uv run --locked python scripts/lint_android_tests.py && uv run --locked python scripts/update_agents_file_index.py --check && git diff --check' \
 		'./scripts/android-checks.sh $(ANDROID_LINT_TASKS) $(GRADLE_LOG_ARGS)'

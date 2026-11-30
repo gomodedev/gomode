@@ -1,30 +1,33 @@
 #!/usr/bin/env python3
-"""Read local Android Git pathspecs from the workflow's shared trigger filters."""
+"""Define the Android input pathspecs shared by local checks and CI."""
 
-import pathlib
 import sys
 
-import yaml
+PATHSPECS = tuple(
+    f":(glob){pattern}"
+    for pattern in (
+        ".editorconfig",
+        ".github/workflows/android.yml",
+        ".github/workflows/ci.yml",
+        "Makefile",
+        "android/**",
+        "e2e/**",
+        "internal/cmd/android-voice-fixture/**",
+        "internal/voicetest/**",
+        "pyproject.toml",
+        "scripts/android*",
+        "scripts/halo_emulator_bridge.py*",
+        "scripts/run-concurrently.sh",
+        "sdk/**",
+        "uv.lock",
+        "web/assets/**",
+        "web/testdata/**",
+    )
+)
 
 
 def main() -> int:
-    workflow = pathlib.Path(__file__).resolve().parent.parent / ".github/workflows/android.yml"
-    # BaseLoader preserves the Actions key `on` as a string and resolves aliases.
-    document = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    paths = document["on"]["push"]["paths"]
-    if paths != document["on"]["pull_request"]["paths"]:
-        raise ValueError("Android push and pull-request path filters must match")
-    if (
-        not isinstance(paths, list)
-        or not paths
-        or any(
-            not isinstance(pattern, str) or not pattern or pattern.startswith("!") or "\n" in pattern
-            for pattern in paths
-        )
-    ):
-        raise ValueError("Android path filters must be a nonempty list of positive glob patterns")
-    for pattern in paths:
-        print(f":(glob){pattern}")
+    print(*PATHSPECS, sep="\n")
     return 0
 
 

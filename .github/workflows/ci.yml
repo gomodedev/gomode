@@ -10,11 +10,35 @@ permissions:
   contents: read
 
 jobs:
+  android-changes:
+    name: Check Android inputs
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ steps.changes.outputs.required }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - name: Check for Android changes
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: uv run --locked python scripts/android_ci.py
+
+  android:
+    name: Android
+    needs: android-changes
+    if: needs.android-changes.outputs.required != 'false'
+    uses: ./.github/workflows/android.yml
+
   test:
     name: Verify and test
     runs-on: ubuntu-latest
     env:
-      # The Android workflow owns the full platform validation.
+      # The Android job owns platform validation in this CI run.
       ANDROID_CHECKS: "false"
     steps:
       - uses: actions/checkout@v7

@@ -32,7 +32,9 @@ The Chromium cases use `CHROME_BIN` or `chromium` on PATH.
 Automatic Android checks in `fix`, `verify`, and `test` compare against upstream
 locally or `ANDROID_CHECK_BASE` when supplied. Without a usable base they run
 unconditionally. The platform-neutral CI job sets `ANDROID_CHECKS=false` because
-the dedicated Android job runs the explicit checks.
+CI calls the Android workflow when Android inputs change. Push CI compares with
+the prior published release reachable from the tested commit, and PR CI compares
+with the PR base. Use the Android workflow's manual dispatch to run it on demand.
 Gradle runs with `--quiet`. `ANDROID_VERBOSE=true` makes Gradle in `fix`,
 `verify`, `test`, `build`, and the `android-*` targets log each task and its
 outcome; set it for logs kept as gate evidence.

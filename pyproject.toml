@@ -7,10 +7,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [dependency-groups]
-dev = [
-  "pyyaml==6.0.3",
-  "ruff==0.16.8",
-]
+dev = ["ruff==0.16.8"]
 
 [tool.uv]
 package = false

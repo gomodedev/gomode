@@ -1,26 +1,7 @@
 # Build the Android shell and run model-free app, gateway, and Telecom tests.
 name: Android
 on:
-  push:
-    branches: ["**"]
-    paths: &android_paths
-      - .editorconfig
-      - .github/workflows/android.yml
-      - Makefile
-      - android/**
-      - e2e/**
-      - internal/cmd/android-voice-fixture/**
-      - internal/voicetest/**
-      - pyproject.toml
-      - scripts/android*
-      - scripts/halo_emulator_bridge.py*
-      - scripts/run-concurrently.sh
-      - sdk/**
-      - uv.lock
-      - web/assets/**
-      - web/testdata/**
-  pull_request:
-    paths: *android_paths
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
