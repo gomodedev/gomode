@@ -46,6 +46,7 @@ import (
 	"strings"
 
 	"github.com/invopop/jsonschema"
+	"github.com/maruel/apisdkgen/apitime"
 
 	"github.com/gomodedev/gomode"
 	"github.com/gomodedev/gomode/sse"
@@ -2292,7 +2293,7 @@ func NewToolSpec[In, Out any](name, title, description string, handler func(cont
 	AddHeaderToProperty(inputSchema, "task_number", "Task-Number")
 	// Output values can contain recursive structures such as compound table
 	// filters. Keep their definitions instead of infinitely inlining them.
-	r := jsonschema.Reflector{Anonymous: true}
+	r := jsonschema.Reflector{Anonymous: true, Mapper: toolTypeSchema}
 	outputSchema := r.ReflectFromType(reflect.TypeFor[Out]())
 	// MCP exposes an object at the schema root. Keep its definition as well:
 	// recursive properties may still reference that root through $defs.
@@ -2354,8 +2355,23 @@ func ResourceJSON(uri string, value any) (ResourcesReadResult, error) {
 
 // SchemaFor reflects T into a JSON schema suitable for MCP descriptors.
 func SchemaFor[T any]() *jsonschema.Schema {
-	r := jsonschema.Reflector{Anonymous: true, DoNotReference: true}
+	r := jsonschema.Reflector{Anonymous: true, DoNotReference: true, Mapper: toolTypeSchema}
 	return r.ReflectFromType(reflect.TypeFor[T]())
+}
+
+// toolTypeSchema maps the apitime types in tool schemas. Tool arguments and
+// results reach the model, which reads an instant best as RFC 3339 text, the
+// form encoding/json/v2 gives time.Time, so apitime.Time is refused. An
+// apitime.Duration is a number of seconds, which the model reads directly;
+// reflection would otherwise describe its opaque struct as an empty object.
+func toolTypeSchema(t reflect.Type) *jsonschema.Schema {
+	switch t {
+	case reflect.TypeFor[apitime.Time]():
+		panic("mcp: tool schema holds apitime.Time; the model reads times as RFC 3339, so use time.Time")
+	case reflect.TypeFor[apitime.Duration]():
+		return &jsonschema.Schema{Type: "number", Description: "Seconds, with millisecond precision"}
+	}
+	return nil
 }
 
 // TextOutput is the standard human-readable successful tool payload.

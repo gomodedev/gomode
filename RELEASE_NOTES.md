@@ -17,6 +17,7 @@
 - Upgrade hosts that issue voice service tokens and the gateways that verify them together: a token's `exp` is now a number, so a gateway of one version rejects tokens of the other.
 - Once the OAuth server saves its state as version 6, an earlier release cannot read it. Keep a copy of the state file if you might roll back.
 - Go API changes: `oauth.Token.Expiry`, `gomode.ScopedTokenClaims.Expiry`, and `devicelogin.LookupResponse` times are `apitime.Time`, and `oauthserver.Store` holds `oauthserver/data/v6` records. Convert with `apitime.FromTime` and `AsTime`. MCP tool argument and result types reach `encoding/json/v2`: replace `time.Duration` fields, which it cannot encode, with `apitime.Duration`, and match JSON member names exactly.
+- MCP tool argument and result types reach the model, which reads times as RFC 3339 text: use `time.Time` there, not `apitime.Time` or a number of seconds. `mcp.NewToolSpec` and `mcp.SchemaFor` panic on an `apitime.Time` field and describe an `apitime.Duration` as a number of seconds.
 - Deploy the `@gomodedev/gomode` web package and the Go module of the same release: the device login approval reads times as numbers.
 
 ## Documentation updates

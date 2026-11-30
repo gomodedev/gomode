@@ -29,6 +29,7 @@ import (
 	"github.com/gomodedev/gomode"
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/invopop/jsonschema"
+	"github.com/maruel/apisdkgen/apitime"
 	schemavalidator "github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -1631,6 +1632,38 @@ func TestNewToolSpec(t *testing.T) {
 		if err := schema.Validate(map[string]any{"title": 10, "children": []any{}}); err == nil {
 			t.Fatal("output schema accepted a non-string title")
 		}
+	})
+	t.Run("APITime", func(t *testing.T) {
+		t.Run("Duration", func(t *testing.T) {
+			type timed struct {
+				Every apitime.Duration `json:"every"`
+			}
+			spec := NewToolSpec("timed", "Timed", "Echo a duration", func(_ context.Context, req *ToolRequest[timed]) ToolResult[timed] {
+				return TypedToolResult(req.Arguments)
+			})
+			for name, schema := range map[string]*jsonschema.Schema{"input": spec.InputSchema, "output": spec.OutputSchema} {
+				prop, ok := schema.Properties.Get("every")
+				if !ok {
+					t.Fatalf("%s schema lacks every", name)
+				}
+				if prop.Type != "number" {
+					t.Fatalf("%s schema every type = %q; want number", name, prop.Type)
+				}
+			}
+		})
+		t.Run("Time", func(t *testing.T) {
+			type stamped struct {
+				At apitime.Time `json:"at"`
+			}
+			defer func() {
+				if recover() == nil {
+					t.Fatal("NewToolSpec accepted an apitime.Time field")
+				}
+			}()
+			NewToolSpec("stamp", "Stamp", "Read a stamp", func(context.Context, *ToolRequest[struct{}]) ToolResult[stamped] {
+				return TypedToolResult(stamped{})
+			})
+		})
 	})
 	type arguments struct {
 		Message string `json:"message"`
