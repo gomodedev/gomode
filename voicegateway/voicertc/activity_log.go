@@ -6,8 +6,10 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"time"
 
@@ -15,8 +17,40 @@ import (
 
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	"github.com/klauspost/compress/zstd"
 	"github.com/maruel/apisdkgen/apitime"
 )
+
+const activityLogRetention = 90 * 24 * time.Hour
+
+// Match only gateway-owned files, including raw logs and partial archives left by a crash.
+var activityLogName = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-[0-9a-f]{16}\.jsonl(?:\.zst(?:\.tmp)?)?$`)
+
+func pruneActivityLogs(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// Both session transports cap session lifetime well below the retention period.
+	cutoff := time.Now().Add(-activityLogRetention)
+	var errs []error
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !activityLogName.MatchString(entry.Name()) {
+			continue
+		}
+		info, err := entry.Info()
+		if err == nil && info.ModTime().Before(cutoff) {
+			err = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
 
 // activityLog writes the transcript and tool activity for one voice session.
 type activityLog struct {
@@ -29,7 +63,7 @@ func openActivityLog(dir, sessionID string) (*activityLog, error) {
 		return nil, fmt.Errorf("create voice activity log directory: %w", err)
 	}
 	path := filepath.Join(dir, time.Now().Format("2006-01-02-15-04")+"-"+sessionID+".jsonl")
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) //nolint:gosec // dir and session ID are gateway-controlled.
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // dir and session ID are gateway-controlled.
 	if err != nil {
 		return nil, fmt.Errorf("open voice activity log: %w", err)
 	}
@@ -82,7 +116,35 @@ func (l *activityLog) close() error {
 	if l.f == nil {
 		return nil
 	}
-	err := l.f.Close()
+	f := l.f
 	l.f = nil
-	return err
+	path := f.Name()
+	_, err := f.Seek(0, io.SeekStart)
+	if err == nil {
+		err = compressActivityLog(f, path+".zst")
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
+		return fmt.Errorf("archive voice activity log: %w", err)
+	}
+	return os.Remove(path)
+}
+
+// Publish the archive only after the encoder and destination have closed.
+// The original remains available if compression or publication fails.
+func compressActivityLog(src io.Reader, path string) error {
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // path derives from the gateway-owned session file.
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp) }()
+	zw, err := zstd.NewWriter(f, zstd.WithEncoderConcurrency(1), zstd.WithZeroFrames(true))
+	if err != nil {
+		return errors.Join(err, f.Close())
+	}
+	_, err = io.Copy(zw, src)
+	if err := errors.Join(err, zw.Close(), f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }

@@ -118,6 +118,9 @@ type Bridge struct {
 	onSessionClosed func(string)
 	closing         bool
 
+	auditMaintenance sync.WaitGroup
+
+	// The shutdown context owns text sessions and the audit maintenance worker.
 	textCtx    context.Context
 	textCancel context.CancelFunc
 	textMu     sync.Mutex
@@ -139,6 +142,9 @@ type Bridge struct {
 // pool. A construction failure closes all backends already initialized.
 //
 // log receives the diagnostics of the bridge, its sessions and its backends.
+// activityLogDir holds session audit logs. Closing a session archives its log
+// as Zstandard-compressed JSON Lines. The bridge prunes logs older than 90 days
+// at startup and daily.
 func NewBridge(ctx context.Context, log *slog.Logger, cfg *voicegateway.ResolvedConfig, webrtc configdata.WebRTC, activityLogDir string) (*Bridge, error) {
 	if activityLogDir == "" {
 		return nil, errors.New("voice activity log directory is required")
@@ -214,7 +220,28 @@ func NewBridge(ctx context.Context, log *slog.Logger, cfg *voicegateway.Resolved
 		b.CloseAll(ctx)
 		return nil, fmt.Errorf("initialize WebRTC API: %w", err)
 	}
+	b.pruneActivityLogs(ctx)
+	b.auditMaintenance.Go(b.maintainActivityLogs)
 	return b, nil
+}
+
+func (b *Bridge) maintainActivityLogs() {
+	ticker := time.NewTicker(24 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-b.textCtx.Done():
+			return
+		case <-ticker.C:
+			b.pruneActivityLogs(b.textCtx)
+		}
+	}
+}
+
+func (b *Bridge) pruneActivityLogs(ctx context.Context) {
+	if err := pruneActivityLogs(b.activityLogDir); err != nil {
+		b.log.WarnContext(ctx, "voicertc: prune activity logs", "err", err)
+	}
 }
 
 func newBridgeWithBackend(ctx context.Context, log *slog.Logger, backend backendConnector, webrtc configdata.WebRTC, activityLogDir string) (*Bridge, error) {
@@ -665,12 +692,13 @@ func (b *Bridge) CloseAll(ctx context.Context) {
 	}
 	waitCancel()
 
-	// Cancel text sessions before closing the backend they share. Holding textMu
+	// Stop audit maintenance and cancel text sessions before closing their backend. Holding textMu
 	// prevents a new session from registering after cancellation.
 	b.textMu.Lock()
 	b.textCancel()
 	waited := b.textDone
 	b.textMu.Unlock()
+	b.auditMaintenance.Wait()
 	waitCtx, waitCancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	if waited != nil {
 		select {

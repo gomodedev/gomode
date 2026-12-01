@@ -150,6 +150,18 @@ func TestApplySessionLanguage(t *testing.T) {
 	})
 }
 
+func writeExpiredActivityLog(t *testing.T, dir string) string {
+	path := filepath.Join(dir, "2026-08-01-11-00-fedcba0987654321.jsonl.zst")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stale := time.Now().Add(-91 * 24 * time.Hour)
+	if err := os.Chtimes(path, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestNewBridge(t *testing.T) {
 	t.Setenv("GEMINI_API_KEY", "test-key")
 	t.Setenv("OPENAI_API_KEY", "test-key")
@@ -158,11 +170,16 @@ func TestNewBridge(t *testing.T) {
 	t.Run("NewBridge", func(t *testing.T) {
 		t.Parallel()
 		stun := []string{"stun:stun.example:3478"}
-		b, err := NewBridge(t.Context(), testlog.New(t), cfg, configdata.WebRTC{STUNServers: stun, DisableUPnP: true}, t.TempDir())
+		dir := t.TempDir()
+		path := writeExpiredActivityLog(t, dir)
+		b, err := NewBridge(t.Context(), testlog.New(t), cfg, configdata.WebRTC{STUNServers: stun, DisableUPnP: true}, dir)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer b.CloseAll(t.Context())
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expired activity log after startup: %v", err)
+		}
 		if got := b.VoiceChoices().STUNServers; !slices.Equal(got, stun) {
 			t.Fatalf("advertised STUN servers = %q, want %q", got, stun)
 		}
@@ -966,6 +983,22 @@ func (s *voiceRTCTestSession) writeMicAudio(ctx context.Context, t *testing.T, n
 
 func TestBridge(t *testing.T) {
 	t.Parallel()
+
+	t.Run("maintainActivityLogs", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			b := buildTestTextBridge(t, fixedConversationLLM{conv: &fakeConversation{}})
+			b.auditMaintenance.Go(b.maintainActivityLogs)
+			path := writeExpiredActivityLog(t, b.activityLogDir)
+			synctest.Wait()
+			time.Sleep(24 * time.Hour)
+			synctest.Wait()
+			b.CloseAll(t.Context())
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("expired activity log after daily cleanup: %v", err)
+			}
+		})
+	})
 	t.Run("VoiceChoices", func(t *testing.T) {
 		t.Parallel()
 		t.Run("existing audio default", func(t *testing.T) {
@@ -1435,7 +1468,7 @@ func TestBridge(t *testing.T) {
 			if err := bridge.ServeTextSession(t.Context(), rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)); err == nil {
 				t.Fatal("ServeTextSession() error = nil, want upgrade failure")
 			}
-			matches, err := filepath.Glob(filepath.Join(bridge.activityLogDir, "*.jsonl"))
+			matches, err := os.ReadDir(bridge.activityLogDir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1463,17 +1496,14 @@ func TestBridge(t *testing.T) {
 
 			bridge.CloseAll(ctx)
 
-			matches, err := filepath.Glob(filepath.Join(bridge.activityLogDir, "*.jsonl"))
+			matches, err := filepath.Glob(filepath.Join(bridge.activityLogDir, "*.jsonl.zst"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			if len(matches) != 1 {
 				t.Fatalf("activity log files = %v, want 1", matches)
 			}
-			data, err := os.ReadFile(matches[0])
-			if err != nil {
-				t.Fatal(err)
-			}
+			data := readActivityArchive(t, matches[0])
 			for _, want := range []string{"session.setup", "user.message", "assistant.text.delta"} {
 				if !bytes.Contains(data, []byte(want)) {
 					t.Errorf("activity log missing %q:\n%s", want, data)

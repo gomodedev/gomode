@@ -10,10 +10,13 @@
 - OAuth endpoints refuse parameters that are not valid UTF-8, and the voice gateway refuses client messages and model tool-call arguments that are not I-JSON (RFC 7493). Empty tool-call arguments reach clients as `{}`.
 - Every JSON API, SDK, MCP and OAuth endpoint, voice protocol message, and stored file uses `encoding/json/v2`. Go Mode now refuses JSON input whose member names differ in case from the contract, that repeats a member name, that holds invalid UTF-8, or that has data after the value. Empty lists and maps are sent as `[]` and `{}` instead of `null`; the generated TypeScript, Kotlin, and Swift types no longer accept `null` for them.
 - Times in Go Mode's own contracts are a number of seconds with millisecond precision, such as `1700000000.123`: the voice service token's `exp`, the device login lookup's `created_at` and `expires_at`, and the generated OAuth SDK's `Token.Expiry`. OAuth and MCP fields keep the form their specifications define.
-- The OAuth server reads its version 5 state file and saves it as version 6 with times as seconds. The IP-origin cache `ip-origins.json` now has a `version` field and stores times as seconds; the first start discards a cache from an earlier release and refetches the IP ranges. Voice activity logs keep their `<minute>-<session>.jsonl` name; their `ts` is now a number of seconds, and files of both forms share that name.
+- The OAuth server reads its version 5 state file and saves it as version 6 with times as seconds. The IP-origin cache `ip-origins.json` now has a `version` field and stores times as seconds; the first start discards a cache from an earlier release and refetches the IP ranges. Voice activity log timestamps are now numbers of seconds.
+- The standalone voice gateway writes new session audit logs to the `voice-gateway/audit` subdirectory of the user cache directory. Completed sessions produce `.jsonl.zst` archives. The gateway prunes audit files older than 90 days at startup and daily.
 
 ## Upgrading
 
+- Existing standalone audit logs stay in the cache root. Use a Zstandard decoder before reading completed new logs as JSON Lines.
+- Hosts that embed `voicertc.NewBridge` now get `.jsonl.zst` archives for completed sessions. The bridge removes recognized audit files older than 90 days from the supplied `activityLogDir`, including older uncompressed logs.
 - If the standalone voice gateway is on a different origin from your web app, upgrade the gateway to this release before deploying the new browser client. The client sends `X-Request-ID` and `Idempotency-Key`. Gateway v0.6.0 omits them from its CORS response, so the browser blocks voice requests.
 - Upgrade hosts that issue voice service tokens and the gateways that verify them together: a token's `exp` is now a number, so a gateway of one version rejects tokens of the other.
 - Once the OAuth server saves its state as version 6, an earlier release cannot read it. Keep a copy of the state file if you might roll back.
@@ -23,6 +26,7 @@
 
 ## Documentation updates
 
+- In `docs.gomode.dev/guide/voice.md`, document the standalone gateway's audit directory, Zstandard archives, and 90-day retention.
 - In `docs.gomode.dev/guide/host.md`, show how a server advertises `com.fghbuild.gomode/input`, checks the glasses' declared inputs, and returns a target with its tool result. Explain that input requests carry the originating tool call's `openai/session` when present. Use the gateway's `show_cards` tool as the example and show how to check its debug log for the received source and side. Confirm the gesture flow on hardware before illustrating it.
 - In `guide/sdk.md`, document the request ID and the `Idempotency-Key` generated for writes. Callers still need to handle ambiguous write outcomes because the servers do not deduplicate these keys.
 - In `docs.gomode.dev/guide/voice.md`, document the gateway-first upgrade for cross-origin browser voice. At release time, name the first published Go Mode gateway tag containing `8344f4c` in the guide and release body.

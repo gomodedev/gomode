@@ -423,7 +423,7 @@ func TestServeTextSession(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			b := newTestTextBridge(t, fixedConversationLLM{conv: &fakeConversation{}})
+			b := buildTestTextBridge(t, fixedConversationLLM{conv: &fakeConversation{}})
 			conn := dialTextSession(t, b)
 			ctx := t.Context()
 			if err := conn.Write(ctx, websocket.MessageText, []byte(message)); err != nil {
@@ -437,18 +437,13 @@ func TestServeTextSession(t *testing.T) {
 			if kind != voicev2.MessageKindError || !strings.HasPrefix(e.Message, "session: decode client message: ") {
 				t.Fatalf("reply = %s, want a session error", data)
 			}
-			paths, err := filepath.Glob(filepath.Join(b.activityLogDir, "*.jsonl"))
-			if err != nil {
-				t.Fatal(err)
+			b.CloseAll(ctx)
+			paths, err := filepath.Glob(filepath.Join(b.activityLogDir, "*.jsonl.zst"))
+			if err != nil || len(paths) != 1 {
+				t.Fatalf("activity archives = %v, %v", paths, err)
 			}
-			for _, path := range paths {
-				logged, err := os.ReadFile(path) //nolint:gosec // Test-owned path inside t.TempDir.
-				if err != nil {
-					t.Fatal(err)
-				}
-				if bytes.Contains(logged, []byte(`"src":"client"`)) {
-					t.Fatalf("rejected message recorded: %s", logged)
-				}
+			if logged := readActivityArchive(t, paths[0]); bytes.Contains(logged, []byte(`"src":"client"`)) {
+				t.Fatalf("rejected message recorded: %s", logged)
 			}
 		})
 	}

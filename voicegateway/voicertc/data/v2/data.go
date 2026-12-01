@@ -1,5 +1,6 @@
 // Package v2 defines version 2 of the persisted voice activity records, independent of the session protocol.
-// Each file, named <minute>-<session>.jsonl, holds the records of one session.
+// Each file holds the records of one session in <minute>-<session>.jsonl.
+// A completed session's file is archived as <minute>-<session>.jsonl.zst.
 package v2
 
 import (
