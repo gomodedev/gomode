@@ -20,7 +20,7 @@ import (
 	"github.com/gomodedev/gomode/oauth"
 	v5 "github.com/gomodedev/gomode/oauth/oauthserver/data/v5"
 	v6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 // storeVersion is the on-disk schema version. Codes and Consents are keyed by
@@ -115,9 +115,9 @@ type Store struct {
 	Codes               map[string]v6.Code
 	Consents            map[string]v6.ConsentParams
 	DeviceCodes         map[string]*DeviceCode
-	DPoPProofs          map[string]apitime.Time
-	DPoPNonces          map[string]apitime.Time
-	ClientAssertionJTIs map[string]apitime.Time
+	DPoPProofs          map[string]apidto.Time
+	DPoPNonces          map[string]apidto.Time
+	ClientAssertionJTIs map[string]apidto.Time
 
 	accessTokenSigningKeys []v6.SigningKey
 	currentSigningKID      string
@@ -215,29 +215,29 @@ func migrateV5(old *v5.Store) v6.Store {
 		CurrentSigningKID:      old.CurrentSigningKID,
 	}
 	for k, c := range old.Clients { //nolint:gocritic // map values are not addressable
-		file.Clients[k] = v6.Client{ID: c.ID, Name: c.Name, RedirectURIs: c.RedirectURIs, TokenEndpointAuthMethod: c.TokenEndpointAuthMethod, GrantTypes: c.GrantTypes, CreatedAt: apitime.FromTime(c.CreatedAt), Provenance: v6.ClientProvenance(c.Provenance)}
+		file.Clients[k] = v6.Client{ID: c.ID, Name: c.Name, RedirectURIs: c.RedirectURIs, TokenEndpointAuthMethod: c.TokenEndpointAuthMethod, GrantTypes: c.GrantTypes, CreatedAt: apidto.FromTime(c.CreatedAt), Provenance: v6.ClientProvenance(c.Provenance)}
 	}
 	for k, r := range old.RefreshTokens { //nolint:gocritic // map values are not addressable
-		file.RefreshTokens[k] = v6.RefreshToken{GrantID: r.GrantID, UserID: r.UserID, ClientID: r.ClientID, Resource: r.Resource, Scope: r.Scope, DPoPJKT: r.DPoPJKT, ExpiresAt: apitime.FromTime(r.ExpiresAt), UsedAt: apitime.FromTime(r.UsedAt), RevokedAt: apitime.FromTime(r.RevokedAt)}
+		file.RefreshTokens[k] = v6.RefreshToken{GrantID: r.GrantID, UserID: r.UserID, ClientID: r.ClientID, Resource: r.Resource, Scope: r.Scope, DPoPJKT: r.DPoPJKT, ExpiresAt: apidto.FromTime(r.ExpiresAt), UsedAt: apidto.FromTime(r.UsedAt), RevokedAt: apidto.FromTime(r.RevokedAt)}
 	}
 	for k, g := range old.Grants { //nolint:gocritic // map values are not addressable
-		file.Grants[k] = v6.Grant{Authority: g.Authority, ID: g.ID, UserID: g.UserID, ClientID: g.ClientID, ClientName: g.ClientName, Resource: g.Resource, Scope: g.Scope, CreatedAt: apitime.FromTime(g.CreatedAt), LastUsedAt: apitime.FromTime(g.LastUsedAt), ExpiresAt: apitime.FromTime(g.ExpiresAt), RevokedAt: apitime.FromTime(g.RevokedAt)}
+		file.Grants[k] = v6.Grant{Authority: g.Authority, ID: g.ID, UserID: g.UserID, ClientID: g.ClientID, ClientName: g.ClientName, Resource: g.Resource, Scope: g.Scope, CreatedAt: apidto.FromTime(g.CreatedAt), LastUsedAt: apidto.FromTime(g.LastUsedAt), ExpiresAt: apidto.FromTime(g.ExpiresAt), RevokedAt: apidto.FromTime(g.RevokedAt)}
 	}
 	for k, c := range old.Codes { //nolint:gocritic // map values are not addressable
-		file.Codes[k] = v6.Code{Authority: c.Authority, UserID: c.UserID, ClientID: c.ClientID, RedirectURI: c.RedirectURI, CodeChallenge: c.CodeChallenge, Resource: c.Resource, Scope: c.Scope, ExpiresAt: apitime.FromTime(c.ExpiresAt)}
+		file.Codes[k] = v6.Code{Authority: c.Authority, UserID: c.UserID, ClientID: c.ClientID, RedirectURI: c.RedirectURI, CodeChallenge: c.CodeChallenge, Resource: c.Resource, Scope: c.Scope, ExpiresAt: apidto.FromTime(c.ExpiresAt)}
 	}
 	for k, c := range old.Consents {
-		file.Consents[k] = v6.ConsentParams{Authority: c.Authority, UserID: c.UserID, Params: c.Params, ExpiresAt: apitime.FromTime(c.ExpiresAt)}
+		file.Consents[k] = v6.ConsentParams{Authority: c.Authority, UserID: c.UserID, Params: c.Params, ExpiresAt: apidto.FromTime(c.ExpiresAt)}
 	}
 	for k, d := range old.DeviceCodes {
 		if d == nil {
 			file.DeviceCodes[k] = nil
 			continue
 		}
-		file.DeviceCodes[k] = &v6.DeviceCode{Authority: d.Authority, UserCodeKey: d.UserCodeKey, ClientID: d.ClientID, Scope: d.Scope, UserID: d.UserID, Status: d.Status, ExpiresAt: apitime.FromTime(d.ExpiresAt), IssuedAt: apitime.FromTime(d.IssuedAt)}
+		file.DeviceCodes[k] = &v6.DeviceCode{Authority: d.Authority, UserCodeKey: d.UserCodeKey, ClientID: d.ClientID, Scope: d.Scope, UserID: d.UserID, Status: d.Status, ExpiresAt: apidto.FromTime(d.ExpiresAt), IssuedAt: apidto.FromTime(d.IssuedAt)}
 	}
 	for _, k := range old.AccessTokenSigningKeys {
-		file.AccessTokenSigningKeys = append(file.AccessTokenSigningKeys, v6.SigningKey{KID: k.KID, PrivateKeyPEM: k.PrivateKeyPEM, VerifyUntil: apitime.FromTime(k.VerifyUntil)})
+		file.AccessTokenSigningKeys = append(file.AccessTokenSigningKeys, v6.SigningKey{KID: k.KID, PrivateKeyPEM: k.PrivateKeyPEM, VerifyUntil: apidto.FromTime(k.VerifyUntil)})
 	}
 	return file
 }
@@ -245,10 +245,10 @@ func migrateV5(old *v5.Store) v6.Store {
 // migrateV5Times converts a version 5 map of times to version 6.
 //
 // TODO(2026-12-07): delete this function with migrateV5.
-func migrateV5Times(old map[string]time.Time) map[string]apitime.Time {
-	m := make(map[string]apitime.Time, len(old))
+func migrateV5Times(old map[string]time.Time) map[string]apidto.Time {
+	m := make(map[string]apidto.Time, len(old))
 	for k, t := range old {
-		m[k] = apitime.FromTime(t)
+		m[k] = apidto.FromTime(t)
 	}
 	return m
 }
@@ -365,7 +365,7 @@ func containResourceState(file *storeState, resourceURL string, now time.Time) b
 			continue
 		}
 		if entry.RevokedAt.IsZero() {
-			entry.RevokedAt = apitime.FromTime(now)
+			entry.RevokedAt = apidto.FromTime(now)
 			file.RefreshTokens[tokenHash] = entry
 			changed = true
 		}
@@ -386,14 +386,14 @@ func revokeGrant(file *storeState, grantID string, now time.Time) bool {
 	changed := false
 	grant, ok := file.Grants[grantID]
 	if ok && grant.RevokedAt.IsZero() {
-		grant.RevokedAt = apitime.FromTime(now)
+		grant.RevokedAt = apidto.FromTime(now)
 		file.Grants[grantID] = grant
 		changed = true
 	}
 	for tokenHash := range file.RefreshTokens {
 		entry := file.RefreshTokens[tokenHash]
 		if entry.GrantID == grantID && entry.RevokedAt.IsZero() {
-			entry.RevokedAt = apitime.FromTime(now)
+			entry.RevokedAt = apidto.FromTime(now)
 			file.RefreshTokens[tokenHash] = entry
 			changed = true
 		}
@@ -430,14 +430,14 @@ func revokeAllUserGrants(file *storeState, userID string, now time.Time) bool {
 	}
 	for id, grant := range file.Grants {
 		if grant.UserID == userID && grant.RevokedAt.IsZero() {
-			grant.RevokedAt = apitime.FromTime(now)
+			grant.RevokedAt = apidto.FromTime(now)
 			file.Grants[id] = grant
 			changed = true
 		}
 	}
 	for key, token := range file.RefreshTokens {
 		if token.UserID == userID && token.RevokedAt.IsZero() {
-			token.RevokedAt = apitime.FromTime(now)
+			token.RevokedAt = apidto.FromTime(now)
 			file.RefreshTokens[key] = token
 			changed = true
 		}
@@ -540,13 +540,13 @@ func (s *Store) ensureMaps() {
 		s.DeviceCodes = map[string]*DeviceCode{}
 	}
 	if s.DPoPProofs == nil {
-		s.DPoPProofs = map[string]apitime.Time{}
+		s.DPoPProofs = map[string]apidto.Time{}
 	}
 	if s.DPoPNonces == nil {
-		s.DPoPNonces = map[string]apitime.Time{}
+		s.DPoPNonces = map[string]apidto.Time{}
 	}
 	if s.ClientAssertionJTIs == nil {
-		s.ClientAssertionJTIs = map[string]apitime.Time{}
+		s.ClientAssertionJTIs = map[string]apidto.Time{}
 	}
 }
 
@@ -562,9 +562,9 @@ type storeState struct {
 	Codes                  map[string]v6.Code
 	Consents               map[string]v6.ConsentParams
 	DeviceCodes            map[string]*DeviceCode
-	DPoPProofs             map[string]apitime.Time
-	DPoPNonces             map[string]apitime.Time
-	ClientAssertionJTIs    map[string]apitime.Time
+	DPoPProofs             map[string]apidto.Time
+	DPoPNonces             map[string]apidto.Time
+	ClientAssertionJTIs    map[string]apidto.Time
 	AccessTokenSigningKeys []v6.SigningKey
 	CurrentSigningKID      string
 }
@@ -572,7 +572,7 @@ type storeState struct {
 func (s *storeState) disk() v6.Store {
 	clients := make(map[string]v6.Client, len(s.Clients))
 	for id, c := range s.Clients { //nolint:gocritic // map values are not addressable
-		clients[id] = v6.Client{ID: c.ID, Name: c.Name, RedirectURIs: c.RedirectURIs, TokenEndpointAuthMethod: c.TokenEndpointAuthMethod, GrantTypes: c.GrantTypes, CreatedAt: apitime.FromTime(c.CreatedAt), Provenance: v6.ClientProvenance(c.Provenance)}
+		clients[id] = v6.Client{ID: c.ID, Name: c.Name, RedirectURIs: c.RedirectURIs, TokenEndpointAuthMethod: c.TokenEndpointAuthMethod, GrantTypes: c.GrantTypes, CreatedAt: apidto.FromTime(c.CreatedAt), Provenance: v6.ClientProvenance(c.Provenance)}
 	}
 	devices := make(map[string]*v6.DeviceCode, len(s.DeviceCodes))
 	for key, d := range s.DeviceCodes {
@@ -580,7 +580,7 @@ func (s *storeState) disk() v6.Store {
 			devices[key] = nil
 			continue
 		}
-		devices[key] = &v6.DeviceCode{Authority: d.Authority, UserCodeKey: d.UserCodeKey, ClientID: d.ClientID, Scope: d.Scope, UserID: d.flow.Subject, Status: string(d.flow.State), ExpiresAt: apitime.FromTime(d.flow.ExpiresAt), IssuedAt: apitime.FromTime(d.flow.CreatedAt)}
+		devices[key] = &v6.DeviceCode{Authority: d.Authority, UserCodeKey: d.UserCodeKey, ClientID: d.ClientID, Scope: d.Scope, UserID: d.flow.Subject, Status: string(d.flow.State), ExpiresAt: apidto.FromTime(d.flow.ExpiresAt), IssuedAt: apidto.FromTime(d.flow.CreatedAt)}
 	}
 	return v6.Store{Version: storeVersion, Clients: clients, RefreshTokens: s.RefreshTokens, Grants: s.Grants, Codes: s.Codes, Consents: s.Consents, DeviceCodes: devices, DPoPProofs: s.DPoPProofs, DPoPNonces: s.DPoPNonces, ClientAssertionJTIs: s.ClientAssertionJTIs, AccessTokenSigningKeys: s.AccessTokenSigningKeys, CurrentSigningKID: s.CurrentSigningKID}
 }

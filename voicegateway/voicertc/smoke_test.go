@@ -37,7 +37,7 @@ import (
 	"github.com/gomodedev/gomode/internal/testlog"
 	configdata "github.com/gomodedev/gomode/voicegateway/data/v1"
 
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 	"github.com/maruel/genai"
 	"github.com/maruel/genaipy/providers/kittentts"
 	"github.com/maruel/genaipy/providers/kittentts/kittenttssrv"
@@ -302,7 +302,7 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 		Subject:           "smoke-user",
 		Capabilities:      []string{voicegateway.DefaultVoiceScope},
 		Audience:          gomode.ScopedTokenAudience,
-		Expiry:            apitime.FromTime(time.Now().Add(time.Hour)),
+		Expiry:            apidto.FromTime(time.Now().Add(time.Hour)),
 	}, privateKey)
 	if err != nil {
 		t.Fatal(err)

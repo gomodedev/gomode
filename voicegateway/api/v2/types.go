@@ -3,10 +3,7 @@
 package v2
 
 import (
-	"net/http"
 	"slices"
-
-	"github.com/gomodedev/gomode/voicegateway/api"
 )
 
 // StatusResp is a common response for mutation endpoints.
@@ -23,14 +20,6 @@ type VoiceRTCOfferReq struct {
 	SDP string `json:"sdp"`
 	// Service authorizes a session on a standalone gateway. Embedded gateways use host authentication.
 	Service *ServiceAuthorization `json:"service,omitzero"`
-}
-
-// Validate checks that the SDP offer is provided.
-func (r *VoiceRTCOfferReq) Validate() error {
-	if r.SDP == "" {
-		return &api.Error{Status: http.StatusBadRequest, Code: api.CodeBadRequest, Message: "sdp is required"}
-	}
-	return nil
 }
 
 // VoiceTextTicketReq authorizes a browser text-session WebSocket upgrade.

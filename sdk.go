@@ -25,14 +25,12 @@ var SDKAPI = apispec.Config[string]{
 		},
 	},
 	SDKPackagePaths: map[string]struct{}{
-		reflect.TypeFor[Settings]().PkgPath():      {},
-		reflect.TypeFor[ErrorResponse]().PkgPath(): {},
+		reflect.TypeFor[Settings]().PkgPath(): {},
 	},
 	ExtraSeeds: []reflect.Type{
 		reflect.TypeFor[ClientExtensions](),
 		reflect.TypeFor[ConversationContext](),
 		reflect.TypeFor[ConversationResultMeta](),
-		reflect.TypeFor[ErrorResponse](),
 		reflect.TypeFor[InputSide](),
 		reflect.TypeFor[InputSource](),
 		reflect.TypeFor[InputTarget](),
@@ -43,21 +41,12 @@ var SDKAPI = apispec.Config[string]{
 	APIDocTitle:        "Go Mode Service Discovery API Reference",
 	APIDocIntro: "Service-neutral JSON discovery manifest served publicly at `/.well-known/gomode.json` for Go Mode Android bootstrap. " +
 		"Clients must only accept `apiVersion` values they explicitly support and must require `webShell.bridgeVersion` to match the native bridge they implement.",
-	// The map[string]any entry keeps ErrorResponse.details unconstrained in OpenAPI, as released
-	// in v0.6.0; the default mapping narrows it to an object, which the compatibility check rejects.
-	SpecialTypes: []apispec.SpecialType{
-		{
-			Type:      reflect.TypeFor[map[string]any](),
-			TSType:    "{ [key: string]: any /* json.RawMessage */}",
-			KTType:    "Map<String, JsonElement>",
-			SwiftType: "[String: JSONValue]",
-			DocType:   "Record<string, JSONValue>",
-		},
-	},
 	AcceptBreaks: apispec.AcceptedBreaks{
 		Tag: "v0.6.0",
 		Breaks: []string{
 			`type ConversationContext: field "dependencies" no longer accepts null`,
+			`type ErrorBody: removed`,
+			`type ErrorResponse: field "error" type changed from "ErrorBody" to "ErrorDetails"`,
 			`type ResourceDependency: field "uris" no longer accepts null`,
 			`type SkillGoMode: field "mcpServers" no longer accepts null`,
 			`type SkillMCPServer: field "tools" no longer accepts null`,

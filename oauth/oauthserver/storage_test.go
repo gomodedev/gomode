@@ -17,7 +17,7 @@ import (
 	"github.com/gomodedev/gomode/oauth"
 	v5 "github.com/gomodedev/gomode/oauth/oauthserver/data/v5"
 	v6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 func TestStore(t *testing.T) {
@@ -32,10 +32,10 @@ func TestStore(t *testing.T) {
 			t.Fatal(err)
 		}
 		expires := time.Now().Add(time.Hour)
-		store.Codes["code"] = v6.Code{UserID: "user", Authority: "generation", ExpiresAt: apitime.FromTime(expires)}
-		store.Consents["consent"] = v6.ConsentParams{UserID: "user", Authority: "generation", ExpiresAt: apitime.FromTime(expires)}
-		store.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", Authority: "generation", ExpiresAt: apitime.FromTime(expires)}
-		store.RefreshTokens["refresh"] = v6.RefreshToken{GrantID: "grant", UserID: "user", ExpiresAt: apitime.FromTime(expires)}
+		store.Codes["code"] = v6.Code{UserID: "user", Authority: "generation", ExpiresAt: apidto.FromTime(expires)}
+		store.Consents["consent"] = v6.ConsentParams{UserID: "user", Authority: "generation", ExpiresAt: apidto.FromTime(expires)}
+		store.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", Authority: "generation", ExpiresAt: apidto.FromTime(expires)}
+		store.RefreshTokens["refresh"] = v6.RefreshToken{GrantID: "grant", UserID: "user", ExpiresAt: apidto.FromTime(expires)}
 		if err := store.Save(); err != nil {
 			t.Fatal(err)
 		}
@@ -160,8 +160,8 @@ func TestStore(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Migration truncates each time to the millisecond.
-		atMS := apitime.UnixMilli(1767225600123)
-		futureMS := apitime.UnixMilli(4102444800000)
+		atMS := apidto.UnixMilli(1767225600123)
+		futureMS := apidto.UnixMilli(4102444800000)
 		want := v6.Store{
 			Version: storeVersion,
 			Clients: map[string]v6.Client{
@@ -188,9 +188,9 @@ func TestStore(t *testing.T) {
 				"device": {UserCodeKey: "user-code", ClientID: "client", Scope: "read", UserID: "user", Status: "approved", ExpiresAt: futureMS, IssuedAt: atMS},
 				"null":   nil,
 			},
-			DPoPProofs:             map[string]apitime.Time{"proof": futureMS},
-			DPoPNonces:             map[string]apitime.Time{},
-			ClientAssertionJTIs:    map[string]apitime.Time{"assertion": futureMS},
+			DPoPProofs:             map[string]apidto.Time{"proof": futureMS},
+			DPoPNonces:             map[string]apidto.Time{},
+			ClientAssertionJTIs:    map[string]apidto.Time{"assertion": futureMS},
 			AccessTokenSigningKeys: []v6.SigningKey{{KID: "current", PrivateKeyPEM: "test-only key"}, {KID: "retired", PrivateKeyPEM: "test-only key", VerifyUntil: futureMS}},
 			CurrentSigningKID:      "current",
 		}
@@ -234,8 +234,8 @@ func TestStore(t *testing.T) {
 			t.Fatalf("LoadStore: %v", err)
 		}
 		store.Clients["client-1"] = Client{ID: "client-1", Name: "Claude", RedirectURIs: []string{"https://example.com/callback"}, TokenEndpointAuthMethod: oauth.TokenEndpointAuthNone, CreatedAt: now}
-		store.RefreshTokens["refresh-hash"] = v6.RefreshToken{GrantID: "grant-1", UserID: "usr_1", ClientID: "client-1", Resource: "https://example.test/mcp", Scope: "example:mcp.read", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-		store.Grants["grant-1"] = v6.Grant{ID: "grant-1", UserID: "usr_1", ClientID: "client-1", ClientName: "Claude", Resource: "https://example.test/mcp", Scope: "example:mcp.read", CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+		store.RefreshTokens["refresh-hash"] = v6.RefreshToken{GrantID: "grant-1", UserID: "usr_1", ClientID: "client-1", Resource: "https://example.test/mcp", Scope: "example:mcp.read", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+		store.Grants["grant-1"] = v6.Grant{ID: "grant-1", UserID: "usr_1", ClientID: "client-1", ClientName: "Claude", Resource: "https://example.test/mcp", Scope: "example:mcp.read", CreatedAt: apidto.FromTime(now), ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
 		if err := store.Save(); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
@@ -265,9 +265,9 @@ func TestStore(t *testing.T) {
 			t.Fatalf("LoadStore: %v", err)
 		}
 		now := time.Now().UTC()
-		store.Grants["b"] = v6.Grant{ID: "b", UserID: "usr_1", CreatedAt: apitime.FromTime(now.Add(-time.Minute))}
-		store.Grants["a"] = v6.Grant{ID: "a", UserID: "usr_1", CreatedAt: apitime.FromTime(now)}
-		store.Grants["other"] = v6.Grant{ID: "other", UserID: "usr_2", CreatedAt: apitime.FromTime(now.Add(time.Minute))}
+		store.Grants["b"] = v6.Grant{ID: "b", UserID: "usr_1", CreatedAt: apidto.FromTime(now.Add(-time.Minute))}
+		store.Grants["a"] = v6.Grant{ID: "a", UserID: "usr_1", CreatedAt: apidto.FromTime(now)}
+		store.Grants["other"] = v6.Grant{ID: "other", UserID: "usr_2", CreatedAt: apidto.FromTime(now.Add(time.Minute))}
 		grants := store.ListUserGrants("usr_1")
 		if len(grants) != 2 || grants[0].ID != "a" || grants[1].ID != "b" {
 			t.Fatalf("grants = %+v", grants)
@@ -308,20 +308,20 @@ func TestStore(t *testing.T) {
 		file := storeState{
 			Clients: map[string]Client{"client-1": {ID: "client-1"}},
 			RefreshTokens: map[string]v6.RefreshToken{
-				"expired": {GrantID: "expired-grant", ExpiresAt: apitime.FromTime(now.Add(-time.Hour))},
-				"active":  {GrantID: "active-grant", ExpiresAt: apitime.FromTime(now.Add(time.Hour))},
+				"expired": {GrantID: "expired-grant", ExpiresAt: apidto.FromTime(now.Add(-time.Hour))},
+				"active":  {GrantID: "active-grant", ExpiresAt: apidto.FromTime(now.Add(time.Hour))},
 			},
 			Grants: map[string]v6.Grant{
-				"expired-grant": {ID: "expired-grant", ExpiresAt: apitime.FromTime(now.Add(-time.Hour))},
-				"active-grant":  {ID: "active-grant", ExpiresAt: apitime.FromTime(now.Add(time.Hour))},
+				"expired-grant": {ID: "expired-grant", ExpiresAt: apidto.FromTime(now.Add(-time.Hour))},
+				"active-grant":  {ID: "active-grant", ExpiresAt: apidto.FromTime(now.Add(time.Hour))},
 			},
 			Codes: map[string]v6.Code{
-				"expired-code": {ExpiresAt: apitime.FromTime(now.Add(-time.Hour))},
-				"active-code":  {ExpiresAt: apitime.FromTime(now.Add(time.Hour))},
+				"expired-code": {ExpiresAt: apidto.FromTime(now.Add(-time.Hour))},
+				"active-code":  {ExpiresAt: apidto.FromTime(now.Add(time.Hour))},
 			},
 			Consents: map[string]v6.ConsentParams{
-				"expired-consent": {ExpiresAt: apitime.FromTime(now.Add(-time.Hour))},
-				"active-consent":  {ExpiresAt: apitime.FromTime(now.Add(time.Hour))},
+				"expired-consent": {ExpiresAt: apidto.FromTime(now.Add(-time.Hour))},
+				"active-consent":  {ExpiresAt: apidto.FromTime(now.Add(time.Hour))},
 			},
 		}
 		data, err := json.Marshal(file.disk())
@@ -370,9 +370,9 @@ func TestStore(t *testing.T) {
 				t.Fatalf("LoadStore: %v", err)
 			}
 			store.Clients["client"] = Client{ID: "client"}
-			store.Codes["code-digest"] = v6.Code{ClientID: "client", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-			store.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-			store.RefreshTokens["refresh-digest"] = v6.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			store.Codes["code-digest"] = v6.Code{ClientID: "client", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+			store.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+			store.RefreshTokens["refresh-digest"] = v6.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
 			if err := store.Save(); err != nil {
 				t.Fatalf("Save: %v", err)
 			}
@@ -382,7 +382,7 @@ func TestStore(t *testing.T) {
 				delete(next.Clients, "client")
 				delete(next.Grants, "grant")
 				refresh := next.RefreshTokens["refresh-digest"]
-				refresh.UsedAt = apitime.FromTime(now)
+				refresh.UsedAt = apidto.FromTime(now)
 				next.RefreshTokens["refresh-digest"] = refresh
 				return true
 			})
@@ -420,8 +420,8 @@ func TestStore(t *testing.T) {
 			}
 			now := time.Now().UTC()
 			store.Clients["client"] = Client{ID: "client", RedirectURIs: []string{"https://client.example/callback"}}
-			store.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-			store.RefreshTokens[oauth.RefreshTokenKey("refresh-secret")] = v6.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			store.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+			store.RefreshTokens[oauth.RefreshTokenKey("refresh-secret")] = v6.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
 			if err := store.Save(); err != nil {
 				t.Fatalf("Save: %v", err)
 			}
@@ -500,7 +500,7 @@ func BenchmarkBearerGrantCheck(b *testing.B) {
 	now := time.Now()
 	for i := range 1_000 {
 		id := fmt.Sprintf("grant-%04d", i)
-		store.Grants[id] = v6.Grant{ID: id, ClientID: "client", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+		store.Grants[id] = v6.Grant{ID: id, ClientID: "client", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
 	}
 	if err := store.Save(); err != nil {
 		b.Fatalf("Save: %v", err)
@@ -520,7 +520,7 @@ func BenchmarkBearerGrantCheck(b *testing.B) {
 		for b.Loop() {
 			server.mu.Lock()
 			grant := server.state.Grants["grant-0500"]
-			grant.LastUsedAt = apitime.FromTime(now)
+			grant.LastUsedAt = apidto.FromTime(now)
 			server.state.Grants[grant.ID] = grant
 			err := server.state.Save()
 			server.mu.Unlock()

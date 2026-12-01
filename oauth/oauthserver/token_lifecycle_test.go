@@ -19,7 +19,7 @@ import (
 
 	"github.com/gomodedev/gomode/oauth"
 	v6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 func TestAccessTokenSigningKeyLifecycle(t *testing.T) {
@@ -118,10 +118,10 @@ func testAccessTokenSigningKeyLifecycleRejectsUnsafeState(t *testing.T) {
 		state.accessTokenSigningKeys[i] = v6.SigningKey{
 			KID:           "key-" + big.NewInt(int64(i)).String(),
 			PrivateKeyPEM: string(key1),
-			VerifyUntil:   apitime.FromTime(now.Add(time.Hour)),
+			VerifyUntil:   apidto.FromTime(now.Add(time.Hour)),
 		}
 	}
-	state.accessTokenSigningKeys[0].VerifyUntil = apitime.FromTime(time.Time{})
+	state.accessTokenSigningKeys[0].VerifyUntil = apidto.FromTime(time.Time{})
 	if _, err := configureAccessTokenService(state, key2, "overflow", time.Hour, now); err == nil || !strings.Contains(err.Error(), "20-key limit") {
 		t.Fatalf("capacity error = %v", err)
 	}

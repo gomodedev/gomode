@@ -6,7 +6,7 @@ package v2
 import (
 	"encoding/json/jsontext"
 
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 // Source identifies which side of the session emitted an activity message.
@@ -23,7 +23,7 @@ const (
 //
 // Protocol names the gateway contract of Message, such as "v2".
 type Record struct {
-	Timestamp apitime.Time   `json:"ts"`
+	Timestamp apidto.Time    `json:"ts"`
 	Source    Source         `json:"src"`
 	Protocol  string         `json:"protocol"`
 	Kind      string         `json:"kind"`

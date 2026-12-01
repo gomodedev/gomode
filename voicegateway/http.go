@@ -252,13 +252,13 @@ func (h *handler) handleChoices(w http.ResponseWriter, _ *http.Request) {
 func (h *handler) selectChoice(w http.ResponseWriter, id string, transport voicev2.VoiceTransport) (string, bool) {
 	choices := h.voiceChoices()
 	if len(choices.Choices) == 0 {
-		voiceapi.WriteError(h.log, w, http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "voice sessions unavailable")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "voice sessions unavailable"})
 		return "", false
 	}
 	if id == "" {
 		id = choices.DefaultChoiceID(transport)
 		if id == "" {
-			voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "no voice choice supports the requested transport")
+			voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "no voice choice supports the requested transport"})
 			return "", false
 		}
 	}
@@ -269,21 +269,21 @@ func (h *handler) selectChoice(w http.ResponseWriter, id string, transport voice
 		if slices.Contains(ch.Transports, transport) {
 			return id, true
 		}
-		voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "voice choice does not support the requested transport")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "voice choice does not support the requested transport"})
 		return "", false
 	}
-	voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "unknown voice choice")
+	voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "unknown voice choice"})
 	return "", false
 }
 
 func (h *handler) handleOffer(w http.ResponseWriter, r *http.Request) {
 	var req voicev2.VoiceRTCOfferReq
 	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "invalid request body")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "invalid request body"})
 		return
 	}
 	if req.SDP == "" {
-		voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "sdp is required")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "sdp is required"})
 		return
 	}
 	identity, ok := h.authorizeService(w, r, req.Service)
@@ -292,7 +292,7 @@ func (h *handler) handleOffer(w http.ResponseWriter, r *http.Request) {
 	}
 	bridge := h.mediaBridge()
 	if bridge == nil {
-		voiceapi.WriteError(h.log, w, http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "voice bridge unavailable")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "voice bridge unavailable"})
 		return
 	}
 	choiceID, ok := h.selectChoice(w, req.ChoiceID, voicev2.VoiceTransportWebRTC)
@@ -308,7 +308,7 @@ func (h *handler) handleOffer(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "offer failed", "err", err)
-		voiceapi.WriteError(h.log, w, http.StatusInternalServerError, voiceapi.CodeVoiceOfferFailed, "offer failed")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusInternalServerError, Code: voiceapi.CodeVoiceOfferFailed, Message: "offer failed"})
 		return
 	}
 	if h.requireServiceAuth {
@@ -323,7 +323,7 @@ func (h *handler) handleOffer(w http.ResponseWriter, r *http.Request) {
 func (h *handler) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("sessionID")
 	if sessionID == "" {
-		voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "sessionID is required")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "sessionID is required"})
 		return
 	}
 	if !h.authorizeSession(w, r, sessionID) {
@@ -331,7 +331,7 @@ func (h *handler) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	}
 	var req voicev2.VoiceRTCDiagnosticsReq
 	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "invalid request body")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "invalid request body"})
 		return
 	}
 	bridge := h.mediaBridge()
@@ -346,7 +346,7 @@ func (h *handler) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 func (h *handler) handleClose(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("sessionID")
 	if sessionID == "" {
-		voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "sessionID is required")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "sessionID is required"})
 		return
 	}
 	if !h.authorizeSession(w, r, sessionID) {
@@ -354,7 +354,7 @@ func (h *handler) handleClose(w http.ResponseWriter, r *http.Request) {
 	}
 	bridge := h.mediaBridge()
 	if bridge == nil {
-		voiceapi.WriteError(h.log, w, http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "voice bridge unavailable")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "voice bridge unavailable"})
 		return
 	}
 	bridge.Close(sessionID)
@@ -367,7 +367,7 @@ func (h *handler) handleClose(w http.ResponseWriter, r *http.Request) {
 func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 	var req voicev2.VoiceTextTicketReq
 	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 64<<10), &req); err != nil {
-		voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "invalid request body")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "invalid request body"})
 		return
 	}
 	if _, ok := h.authorizeService(w, r, req.Service); !ok {
@@ -377,12 +377,12 @@ func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 	if h.requireServiceAuth {
 		u, err := url.Parse(req.Service.BaseURL)
 		if err != nil || (origin != "" && origin != u.Scheme+"://"+u.Host) {
-			voiceapi.WriteError(h.log, w, http.StatusForbidden, voiceapi.CodeForbidden, "voice origin does not match service")
+			voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusForbidden, Code: voiceapi.CodeForbidden, Message: "voice origin does not match service"})
 			return
 		}
 	}
 	if h.textSessions == nil {
-		voiceapi.WriteError(h.log, w, http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "text voice sessions unavailable")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "text voice sessions unavailable"})
 		return
 	}
 	choiceID, ok := h.selectChoice(w, req.ChoiceID, voicev2.VoiceTransportText)
@@ -403,7 +403,7 @@ func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 	if len(h.textTickets) >= 1024 {
 		h.textTicketMu.Unlock()
 		ratelimit.SetRetryAfter(w.Header(), wait)
-		voiceapi.WriteError(h.log, w, http.StatusTooManyRequests, voiceapi.CodeRateLimited, "too many pending voice tickets")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusTooManyRequests, Code: voiceapi.CodeRateLimited, Message: "too many pending voice tickets"})
 		return
 	}
 	ticket := rand.Text()
@@ -428,7 +428,7 @@ func (h *handler) handleBrowserTextSession(w http.ResponseWriter, r *http.Reques
 			}
 			if value, ok := strings.CutPrefix(protocol, "gomode.ticket."); ok {
 				if ticket != "" || value == "" {
-					voiceapi.WriteError(h.log, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, "invalid voice ticket")
+					voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: "invalid voice ticket"})
 					return
 				}
 				ticket = value
@@ -440,7 +440,7 @@ func (h *handler) handleBrowserTextSession(w http.ResponseWriter, r *http.Reques
 	delete(h.textTickets, ticket)
 	h.textTicketMu.Unlock()
 	if ticket == "" || !textProtocol || !ok || !time.Now().Before(entry.expires) || entry.origin != r.Header.Get("Origin") {
-		voiceapi.WriteError(h.log, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, "invalid or expired voice ticket")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: "invalid or expired voice ticket"})
 		return
 	}
 	// The issuing authenticated request binds the exact browser origin. The
@@ -454,13 +454,13 @@ func (h *handler) handleBrowserTextSession(w http.ResponseWriter, r *http.Reques
 
 func (h *handler) handleTextSession(w http.ResponseWriter, r *http.Request) {
 	if !voiceapi.ProtocolV2.AcceptsTextSubprotocol(r.Header.Values("Sec-WebSocket-Protocol")) {
-		voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "text subprotocol does not match route version")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "text subprotocol does not match route version"})
 		return
 	}
 	if h.requireServiceAuth {
 		auth, err := serviceAuthorizationFromHeaders(r)
 		if err != nil {
-			voiceapi.WriteError(h.log, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, err.Error())
+			voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: err.Error()})
 			return
 		}
 		if _, ok := h.authorizeService(w, r, &auth); !ok {
@@ -476,7 +476,7 @@ func (h *handler) handleTextSession(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) serveTextSession(w http.ResponseWriter, r *http.Request, choiceID string) {
 	if h.textSessions == nil {
-		voiceapi.WriteError(h.log, w, http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "text voice sessions unavailable")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "text voice sessions unavailable"})
 		return
 	}
 	// ServeTextSession owns the response and writes its own errors; a returned
@@ -522,16 +522,16 @@ func (h *handler) authorizeService(w http.ResponseWriter, r *http.Request, servi
 		return serviceSessionIdentity{}, true
 	}
 	if service == nil {
-		voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "service.kind is required")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "service.kind is required"})
 		return serviceSessionIdentity{}, false
 	}
 	if err := validateServiceAuthorization(*service); err != nil {
-		voiceapi.WriteError(h.log, w, http.StatusBadRequest, voiceapi.CodeBadRequest, err.Error())
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: err.Error()})
 		return serviceSessionIdentity{}, false
 	}
 	identity, err := h.verifyServiceToken(r.Context(), *service)
 	if err != nil {
-		voiceapi.WriteError(h.log, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, err.Error())
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: err.Error()})
 		return serviceSessionIdentity{}, false
 	}
 	return identity, true
@@ -543,17 +543,17 @@ func (h *handler) authorizeSession(w http.ResponseWriter, r *http.Request, sessi
 	}
 	bound, ok := h.sessions.Load(sessionID)
 	if !ok {
-		voiceapi.WriteError(h.log, w, http.StatusNotFound, voiceapi.CodeNotFound, "voice session not found")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusNotFound, Code: voiceapi.CodeNotFound, Message: "voice session not found"})
 		return false
 	}
 	token, ok := bearerToken(r)
 	if !ok {
-		voiceapi.WriteError(h.log, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, "bearer token required")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: "bearer token required"})
 		return false
 	}
 	identity, ok := bound.(serviceSessionIdentity)
 	if !ok {
-		voiceapi.WriteError(h.log, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, "bearer token required")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: "bearer token required"})
 		return false
 	}
 	verified, err := h.verifyServiceToken(r.Context(), voicev2.ServiceAuthorization{
@@ -563,7 +563,7 @@ func (h *handler) authorizeSession(w http.ResponseWriter, r *http.Request, sessi
 		Token:      token,
 	})
 	if err != nil || verified != identity {
-		voiceapi.WriteError(h.log, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, "token does not authorize voice session")
+		voiceapi.WriteError(h.log, w, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: "token does not authorize voice session"})
 		return false
 	}
 	return true

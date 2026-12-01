@@ -37,7 +37,7 @@ import (
 	"github.com/gomodedev/gomode/internal/pairing"
 	"github.com/gomodedev/gomode/oauth"
 	v6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 const (
@@ -685,7 +685,7 @@ func (s *Server) renderConsent(w http.ResponseWriter, r *http.Request, user oaut
 			capacityExceeded = true
 			return changed
 		}
-		next.Consents[oauth.RefreshTokenKey(consentToken)] = v6.ConsentParams{Authority: user.Authority, UserID: user.ID, Params: params, ExpiresAt: apitime.FromTime(now.Add(s.authCodeTTL))}
+		next.Consents[oauth.RefreshTokenKey(consentToken)] = v6.ConsentParams{Authority: user.Authority, UserID: user.ID, Params: params, ExpiresAt: apidto.FromTime(now.Add(s.authCodeTTL))}
 		return true
 	})
 	if err != nil {
@@ -767,7 +767,7 @@ func (s *Server) handleOAuthPAR(w http.ResponseWriter, r *http.Request) {
 	}
 	s.parRequests[requestURI] = v6.ConsentParams{
 		Params:    params,
-		ExpiresAt: apitime.FromTime(time.Now().Add(90 * time.Second)),
+		ExpiresAt: apidto.FromTime(time.Now().Add(90 * time.Second)),
 	}
 	s.mu.Unlock()
 	resp := oauth.PARResponse{
@@ -843,7 +843,7 @@ func (s *Server) handleOAuthAuthorizePOST(w http.ResponseWriter, r *http.Request
 		oauth.WriteError(s.log, w, http.StatusBadRequest, "invalid_scope", err.Error())
 		return
 	}
-	entry := v6.Code{Authority: user.Authority, UserID: user.ID, ClientID: values.Get("client_id"), RedirectURI: values.Get("redirect_uri"), CodeChallenge: values.Get("code_challenge"), Resource: values.Get("resource"), Scope: scope, ExpiresAt: apitime.FromTime(time.Now().Add(s.authCodeTTL))}
+	entry := v6.Code{Authority: user.Authority, UserID: user.ID, ClientID: values.Get("client_id"), RedirectURI: values.Get("redirect_uri"), CodeChallenge: values.Get("code_challenge"), Resource: values.Get("resource"), Scope: scope, ExpiresAt: apidto.FromTime(time.Now().Add(s.authCodeTTL))}
 	published := false
 	err = s.transactUser(user, func(next *storeState) bool {
 		current, found := next.Consents[consentHash]
@@ -1005,7 +1005,7 @@ func (s *Server) handleOAuthAuthorizationCodeToken(w http.ResponseWriter, r *htt
 		return
 	}
 	now := time.Now()
-	grant := v6.Grant{Authority: entry.Authority, ID: grantID, UserID: entry.UserID, ClientID: entry.ClientID, Resource: entry.Resource, Scope: entry.Scope, CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(s.refreshTokenTTL))}
+	grant := v6.Grant{Authority: entry.Authority, ID: grantID, UserID: entry.UserID, ClientID: entry.ClientID, Resource: entry.Resource, Scope: entry.Scope, CreatedAt: apidto.FromTime(now), ExpiresAt: apidto.FromTime(now.Add(s.refreshTokenTTL))}
 	refreshToken := ""
 	refreshEntry := v6.RefreshToken{}
 	if clientSupportsGrant(&client, oauth.GrantRefreshToken) {
@@ -1314,12 +1314,12 @@ func (s *Server) revokeAccessToken(token, clientID string) (string, error) {
 		if !ok || grant.ClientID != clientID || !grant.RevokedAt.IsZero() {
 			return false
 		}
-		grant.RevokedAt = apitime.FromTime(now)
+		grant.RevokedAt = apidto.FromTime(now)
 		next.Grants[claims.GrantID] = grant
 		for tokenHash := range next.RefreshTokens {
 			entry := next.RefreshTokens[tokenHash]
 			if entry.GrantID == claims.GrantID && entry.RevokedAt.IsZero() {
-				entry.RevokedAt = apitime.FromTime(now)
+				entry.RevokedAt = apidto.FromTime(now)
 				next.RefreshTokens[tokenHash] = entry
 			}
 		}
@@ -1428,7 +1428,7 @@ func (s *Server) exchangeRefreshToken(token string, client Client, userID, nextT
 				return revokeGrant(state, entry.GrantID, now)
 			}
 			if entry.RevokedAt.IsZero() {
-				entry.RevokedAt = apitime.FromTime(now)
+				entry.RevokedAt = apidto.FromTime(now)
 				state.RefreshTokens[tokenHash] = entry
 				return true
 			}
@@ -1459,13 +1459,13 @@ func (s *Server) exchangeRefreshToken(token string, client Client, userID, nextT
 		if !grantFound || !grant.RevokedAt.IsZero() || now.After(grant.ExpiresAt.AsTime()) || now.After(entry.ExpiresAt.AsTime()) || userID == "" || entry.UserID != userID || nextToken == "" {
 			return false
 		}
-		entry.UsedAt = apitime.FromTime(now)
+		entry.UsedAt = apidto.FromTime(now)
 		state.RefreshTokens[tokenHash] = entry
 		nextExpiry := now.Add(s.refreshTokenTTL)
-		exchanged = v6.RefreshToken{GrantID: entry.GrantID, UserID: entry.UserID, ClientID: entry.ClientID, Resource: entry.Resource, Scope: entry.Scope, DPoPJKT: entry.DPoPJKT, ExpiresAt: apitime.FromTime(nextExpiry)}
+		exchanged = v6.RefreshToken{GrantID: entry.GrantID, UserID: entry.UserID, ClientID: entry.ClientID, Resource: entry.Resource, Scope: entry.Scope, DPoPJKT: entry.DPoPJKT, ExpiresAt: apidto.FromTime(nextExpiry)}
 		state.RefreshTokens[nextTokenHash] = exchanged
-		grant.LastUsedAt = apitime.FromTime(now)
-		grant.ExpiresAt = apitime.FromTime(nextExpiry)
+		grant.LastUsedAt = apidto.FromTime(now)
+		grant.ExpiresAt = apidto.FromTime(nextExpiry)
 		state.Grants[grant.ID] = grant
 		result = refreshExchangeRotated
 		return true
@@ -2277,13 +2277,13 @@ func reserveDPoPBinding(next *storeState, binding dpopBinding, now time.Time) bo
 		if _, used := next.DPoPNonces[nonceKey]; used || len(next.DPoPNonces) >= maxDPoPJTIEntries {
 			return false
 		}
-		next.DPoPNonces[nonceKey] = apitime.FromTime(binding.nonceExpiresAt)
+		next.DPoPNonces[nonceKey] = apidto.FromTime(binding.nonceExpiresAt)
 	}
 	deadline := time.Unix(binding.iat, 0).Add(defaultDPoPMaxAge + time.Second)
 	if !now.Before(deadline) {
 		return false
 	}
-	next.DPoPProofs[proofKey] = apitime.FromTime(deadline)
+	next.DPoPProofs[proofKey] = apidto.FromTime(deadline)
 	return true
 }
 
@@ -2599,7 +2599,7 @@ func (s *Server) handleOAuthDeviceCodeToken(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	now = time.Now()
-	grant := v6.Grant{Authority: dc.Authority, ID: grantID, UserID: dc.flow.Subject, ClientID: dc.ClientID, Resource: s.resourceURL, Scope: dc.Scope, CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(s.refreshTokenTTL))}
+	grant := v6.Grant{Authority: dc.Authority, ID: grantID, UserID: dc.flow.Subject, ClientID: dc.ClientID, Resource: s.resourceURL, Scope: dc.Scope, CreatedAt: apidto.FromTime(now), ExpiresAt: apidto.FromTime(now.Add(s.refreshTokenTTL))}
 	refreshToken := ""
 	refreshEntry := v6.RefreshToken{}
 	if clientSupportsGrant(&client, oauth.GrantRefreshToken) {
@@ -2690,7 +2690,7 @@ func (s *Server) handleOAuthClientCredentialsToken(w http.ResponseWriter, r *htt
 	now := time.Now()
 	// The grant outlives the access token it issued, giving the client a
 	// revocation handle for the token's whole lifetime.
-	grant := v6.Grant{ID: grantID, ClientID: client.ID, Resource: s.resourceURL, Scope: scope, CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(s.refreshTokenTTL))}
+	grant := v6.Grant{ID: grantID, ClientID: client.ID, Resource: s.resourceURL, Scope: scope, CreatedAt: apidto.FromTime(now), ExpiresAt: apidto.FromTime(now.Add(s.refreshTokenTTL))}
 	accessToken, err := s.tokens.IssueClientCredentialsAccessToken(s.issuer, client.ID, s.resourceURL, scope, grantID, dpopJKT)
 	if err != nil {
 		s.log.WarnContext(r.Context(), "sign client-credentials access token", "err", err)
@@ -2801,7 +2801,7 @@ func (s *Server) reserveClientAssertion(clientID, jti string, expiresAt time.Tim
 		if _, replay := next.ClientAssertionJTIs[key]; replay || len(next.ClientAssertionJTIs) >= clientAssertionJTILimit {
 			return changed
 		}
-		next.ClientAssertionJTIs[key] = apitime.FromTime(expiresAt)
+		next.ClientAssertionJTIs[key] = apidto.FromTime(expiresAt)
 		reserved = true
 		return true
 	})

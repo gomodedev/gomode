@@ -21,12 +21,13 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
 	"github.com/tphakala/go-opus/opus"
+
+	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
+	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 )
 
 type fixtureStats struct {
@@ -147,7 +148,7 @@ func (f *fixture) handleOffer(w http.ResponseWriter, r *http.Request) {
 	answer, id, err := f.answer(r.Context(), req.SDP)
 	if err != nil {
 		f.log.WarnContext(r.Context(), "offer failed", "err", err)
-		voiceapi.WriteError(f.log, w, http.StatusBadRequest, voiceapi.CodeVoiceOfferFailed, "invalid fixture offer")
+		voiceapi.WriteError(f.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeVoiceOfferFailed, Message: "invalid fixture offer"})
 		return
 	}
 	f.writeJSON(w, voicev2.VoiceRTCAnswerResp{SDP: answer, SessionID: id})

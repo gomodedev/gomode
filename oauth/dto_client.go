@@ -6,7 +6,7 @@ package oauth
 import (
 	"time"
 
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 // ClientConfig holds OAuth 2.0 token endpoint configuration for one authorization-code client.
@@ -22,7 +22,7 @@ type Token struct {
 	AccessToken  string
 	TokenType    string // e.g., "Bearer"; always set by the constructor
 	RefreshToken string
-	Expiry       apitime.Time // zero means no expiry
+	Expiry       apidto.Time // zero means no expiry
 }
 
 // Expired reports whether t is expired, with a built-in early-expiry buffer

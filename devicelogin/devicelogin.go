@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/httpserver/ratelimit"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 // Host supplies host policy without sharing account or session types. Identity must be
@@ -83,12 +83,12 @@ type StartResponse struct {
 
 // LookupResponse describes the requesting browser and a short-lived subject-bound CSRF token.
 type LookupResponse struct {
-	UserCode  string       `json:"user_code"`
-	IP        string       `json:"ip"`
-	UserAgent string       `json:"user_agent"`
-	CreatedAt apitime.Time `json:"created_at"`
-	ExpiresAt apitime.Time `json:"expires_at"`
-	CSRFToken string       `json:"csrf_token"`
+	UserCode  string      `json:"user_code"`
+	IP        string      `json:"ip"`
+	UserAgent string      `json:"user_agent"`
+	CreatedAt apidto.Time `json:"created_at"`
+	ExpiresAt apidto.Time `json:"expires_at"`
+	CSRFToken string      `json:"csrf_token"`
 }
 
 // Server owns a bounded in-memory device login store. Use one Server per host process.

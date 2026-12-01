@@ -365,12 +365,15 @@
       },
       "ErrorDetails": {
         "type": "object",
+        "description": "ErrorDetails holds the code and message of an API error.",
         "properties": {
           "code": {
-            "$ref": "#/components/schemas/ErrorCode"
+            "$ref": "#/components/schemas/ErrorCode",
+            "description": "Code is the machine-readable error identifier."
           },
           "message": {
-            "type": "string"
+            "type": "string",
+            "description": "Message is the human-readable error message."
           }
         },
         "required": [
@@ -380,12 +383,18 @@
       },
       "ErrorResponse": {
         "type": "object",
+        "description": "ErrorResponse is the JSON body of an API error response.",
         "properties": {
           "details": {
-            "description": "Record<string, JSONValue>"
+            "type": "object",
+            "description": "Details holds optional context of the failure.",
+            "additionalProperties": {
+              "description": "JSONValue"
+            }
           },
           "error": {
-            "$ref": "#/components/schemas/ErrorDetails"
+            "$ref": "#/components/schemas/ErrorDetails",
+            "description": "Error identifies the failure."
           }
         },
         "required": [

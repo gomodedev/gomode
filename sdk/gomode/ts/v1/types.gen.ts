@@ -214,18 +214,6 @@ export interface ConversationResultMeta {
   "com.fghbuild.gomode/context"?: ConversationContext;
 }
 
-/** ErrorBody describes a Go Mode API error. */
-export interface ErrorBody {
-  code: string;
-  message: string;
-}
-
-/** ErrorResponse is the standard JSON error envelope for Go Mode SDK clients. */
-export interface ErrorResponse {
-  error: ErrorBody;
-  details?: { [key: string]: any /* json.RawMessage */};
-}
-
 /**
  * InputTarget routes the wearer's inputs on held glasses content to the
  * server that sent it. It is the value of _meta["com.fghbuild.gomode/input"]
@@ -307,4 +295,20 @@ export interface SkillFrontmatter {
   name: string;
   description: string;
   gomode: SkillGoMode;
+}
+
+/** ErrorDetails holds the code and message of an API error. */
+export interface ErrorDetails {
+  /** Code is the machine-readable error identifier. */
+  code: string;
+  /** Message is the human-readable error message. */
+  message: string;
+}
+
+/** ErrorResponse is the JSON body of an API error response. */
+export interface ErrorResponse {
+  /** Error identifies the failure. */
+  error: ErrorDetails;
+  /** Details holds optional context of the failure. */
+  details?: { [key: string]: unknown};
 }

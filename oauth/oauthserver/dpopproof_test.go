@@ -11,7 +11,7 @@ import (
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/oauth"
 	v6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 func BenchmarkDPoPBearerAuth(b *testing.B) {
@@ -34,7 +34,7 @@ func BenchmarkDPoPBearerAuth(b *testing.B) {
 	b.Cleanup(server.Close)
 	const grantID = "benchmark-grant"
 	now := time.Now()
-	server.state.Grants[grantID] = v6.Grant{ID: grantID, UserID: user.ID, ClientID: "benchmark-client", Resource: testResourceURL, Scope: "read", CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+	server.state.Grants[grantID] = v6.Grant{ID: grantID, UserID: user.ID, ClientID: "benchmark-client", Resource: testResourceURL, Scope: "read", CreatedAt: apidto.FromTime(now), ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
 	if err := server.state.Save(); err != nil {
 		b.Fatal(err)
 	}

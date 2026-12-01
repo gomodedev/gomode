@@ -22,7 +22,7 @@ import (
 
 	"github.com/gomodedev/gomode/oauth"
 	v6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 const (
@@ -164,7 +164,7 @@ func reconcileSigningKeys(file *storeState, keyPEM, kid string, ttl time.Duratio
 	}
 	for i := range retained {
 		if retained[i].KID == file.CurrentSigningKID && retained[i].VerifyUntil.IsZero() {
-			retained[i].VerifyUntil = apitime.FromTime(now.Add(ttl + tokenClockSkew))
+			retained[i].VerifyUntil = apidto.FromTime(now.Add(ttl + tokenClockSkew))
 		}
 	}
 	file.AccessTokenSigningKeys = append(file.AccessTokenSigningKeys, v6.SigningKey{KID: kid, PrivateKeyPEM: keyPEM})

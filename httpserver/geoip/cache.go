@@ -15,7 +15,7 @@ import (
 	"time"
 
 	geoipdata "github.com/gomodedev/gomode/httpserver/geoip/data/v2"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 const originCacheMaxAge = 24 * time.Hour
@@ -97,7 +97,7 @@ func (c *originCache) set(name string, prefixes []netip.Prefix) error {
 	for _, p := range prefixes {
 		prefixStrings = append(prefixStrings, p.Masked().String())
 	}
-	c.data[name] = geoipdata.Entry{Updated: apitime.Now(), Prefixes: prefixStrings}
+	c.data[name] = geoipdata.Entry{Updated: apidto.Now(), Prefixes: prefixStrings}
 	return c.flushLocked()
 }
 

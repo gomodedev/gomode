@@ -18,7 +18,7 @@ import (
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 	"github.com/klauspost/compress/zstd"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 const activityLogRetention = 90 * 24 * time.Hour
@@ -90,7 +90,7 @@ func (l *activityLog) record(source activitydata.Source, data []byte) error {
 		return nil
 	}
 	record, err := json.Marshal(activitydata.Record{
-		Timestamp: apitime.Now(),
+		Timestamp: apidto.Now(),
 		Source:    source,
 		Protocol:  voiceapi.ProtocolV2.String(),
 		Kind:      string(envelope.Kind),

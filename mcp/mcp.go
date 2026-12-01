@@ -46,7 +46,7 @@ import (
 	"strings"
 
 	"github.com/invopop/jsonschema"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 
 	"github.com/gomodedev/gomode"
 	"github.com/gomodedev/gomode/sse"
@@ -2362,16 +2362,16 @@ func SchemaFor[T any]() *jsonschema.Schema {
 	return r.ReflectFromType(reflect.TypeFor[T]())
 }
 
-// toolTypeSchema maps the apitime types in tool schemas. Tool arguments and
+// toolTypeSchema maps the apidto types in tool schemas. Tool arguments and
 // results reach the model, which reads an instant best as RFC 3339 text, the
-// form encoding/json/v2 gives time.Time, so apitime.Time is refused. An
-// apitime.Duration is a number of seconds, which the model reads directly;
+// form encoding/json/v2 gives time.Time, so apidto.Time is refused. An
+// apidto.Duration is a number of seconds, which the model reads directly;
 // reflection would otherwise describe its opaque struct as an empty object.
 func toolTypeSchema(t reflect.Type) *jsonschema.Schema {
 	switch t {
-	case reflect.TypeFor[apitime.Time]():
-		panic("mcp: tool schema holds apitime.Time; the model reads times as RFC 3339, so use time.Time")
-	case reflect.TypeFor[apitime.Duration]():
+	case reflect.TypeFor[apidto.Time]():
+		panic("mcp: tool schema holds apidto.Time; the model reads times as RFC 3339, so use time.Time")
+	case reflect.TypeFor[apidto.Duration]():
 		return &jsonschema.Schema{Type: "number", Description: "Seconds, with millisecond precision"}
 	}
 	return nil

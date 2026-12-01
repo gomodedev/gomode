@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 // ScopedTokenAudience is the expected audience for service-issued gateway tokens.
@@ -20,13 +20,13 @@ const ScopedTokenAudience = "voice-gateway"
 
 // ScopedTokenClaims are the service-issued claims required to create a voice session.
 type ScopedTokenClaims struct {
-	ServiceKind       string       `json:"serviceKind"`
-	ServiceInstanceID string       `json:"serviceInstanceID"`
-	BackendOrigin     string       `json:"backendOrigin"`
-	Subject           string       `json:"sub"`
-	Capabilities      []string     `json:"capabilities"`
-	Audience          string       `json:"aud"`
-	Expiry            apitime.Time `json:"exp"`
+	ServiceKind       string      `json:"serviceKind"`
+	ServiceInstanceID string      `json:"serviceInstanceID"`
+	BackendOrigin     string      `json:"backendOrigin"`
+	Subject           string      `json:"sub"`
+	Capabilities      []string    `json:"capabilities"`
+	Audience          string      `json:"aud"`
+	Expiry            apidto.Time `json:"exp"`
 }
 
 // VerifyServiceScopedToken validates a service-scoped gateway token.

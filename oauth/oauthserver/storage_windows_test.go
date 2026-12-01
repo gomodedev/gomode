@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	v6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 func testStorePrivacy(t *testing.T) {
@@ -78,7 +78,7 @@ func testStorePrivacy(t *testing.T) {
 func testStorePublicationFailure(t *testing.T) {
 	t.Parallel()
 	store := newTestPrivateStore(t)
-	store.Codes["one-time"] = v6.Code{ClientID: "client", ExpiresAt: apitime.FromTime(time.Now().Add(time.Hour))}
+	store.Codes["one-time"] = v6.Code{ClientID: "client", ExpiresAt: apidto.FromTime(time.Now().Add(time.Hour))}
 	if err := store.Save(); err != nil {
 		t.Fatal(err)
 	}

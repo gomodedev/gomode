@@ -15,11 +15,10 @@ import (
 var SDKAPI = apispec.Config[voiceapi.ErrorCode]{
 	Routes: Routes,
 	SDKPackagePaths: map[string]struct{}{
-		reflect.TypeFor[StatusResp]().PkgPath():             {},
-		reflect.TypeFor[voiceapi.ErrorResponse]().PkgPath(): {},
+		reflect.TypeFor[StatusResp]().PkgPath():         {},
+		reflect.TypeFor[voiceapi.ErrorCode]().PkgPath(): {},
 	},
 	ExtraSeeds: []reflect.Type{
-		reflect.TypeFor[voiceapi.ErrorResponse](),
 		reflect.TypeFor[MessageEnvelope](),
 		reflect.TypeFor[SessionSetup](),
 		reflect.TypeFor[ContextUpdate](),
@@ -52,17 +51,6 @@ var SDKAPI = apispec.Config[voiceapi.ErrorCode]{
 	KotlinPackage: "com.fghbuild.voicegateway.sdk.v2",
 	APIDocTitle:   "Voice Gateway v2 API Reference",
 	APIDocIntro:   "RESTful JSON signaling API served at `/api/voicegateway/v2/voice/`.",
-	// The map[string]any entry keeps ErrorResponse.details unconstrained in OpenAPI, as released
-	// in v0.6.0; the default mapping narrows it to an object, which the compatibility check rejects.
-	SpecialTypes: []apispec.SpecialType{
-		{
-			Type:      reflect.TypeFor[map[string]any](),
-			TSType:    "{ [key: string]: any /* json.RawMessage */}",
-			KTType:    "Map<String, JsonElement>",
-			SwiftType: "[String: JSONValue]",
-			DocType:   "Record<string, JSONValue>",
-		},
-	},
 	ErrorCodes: []apispec.ErrorCodeSpec[voiceapi.ErrorCode]{
 		{Code: voiceapi.CodeBadRequest, Status: 400},
 		{Code: voiceapi.CodeVoiceBridgeUnavailable, Status: 503},

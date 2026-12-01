@@ -30,18 +30,6 @@ func (s *Settings) Validate() error {
 	)
 }
 
-// ErrorResponse is the standard JSON error envelope for Go Mode SDK clients.
-type ErrorResponse struct {
-	Error   ErrorBody      `json:"error"`
-	Details map[string]any `json:"details,omitempty"`
-}
-
-// ErrorBody describes a Go Mode API error.
-type ErrorBody struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
-
 // WebShellSettings describes the hosted frontend's native-shell contract.
 type WebShellSettings struct {
 	// BridgeVersion is the hosted-frontend/native bridge contract version. A

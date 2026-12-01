@@ -212,24 +212,6 @@ ConversationResultMeta carries an authorized resource update after a tool.
 |-------|------|-------------|----------|
 | `com.fghbuild.gomode/context` | `ConversationContext` |  |  |
 
-### ErrorBody
-
-ErrorBody describes a Go Mode API error.
-
-| Field | Type | Description | Required |
-|-------|------|-------------|----------|
-| `code` | `string` |  | yes |
-| `message` | `string` |  | yes |
-
-### ErrorResponse
-
-ErrorResponse is the standard JSON error envelope for Go Mode SDK clients.
-
-| Field | Type | Description | Required |
-|-------|------|-------------|----------|
-| `error` | `ErrorBody` |  | yes |
-| `details` | `Record<string, JSONValue>` |  |  |
-
 ### InputTarget
 
 InputTarget routes the wearer's inputs on held glasses content to the
@@ -313,3 +295,21 @@ shell can register when the skill becomes active.
 | `name` | `string` |  | yes |
 | `description` | `string` |  | yes |
 | `gomode` | `SkillGoMode` |  | yes |
+
+### ErrorDetails
+
+ErrorDetails holds the code and message of an API error.
+
+| Field | Type | Description | Required |
+|-------|------|-------------|----------|
+| `code` | `string` | Code is the machine-readable error identifier. | yes |
+| `message` | `string` | Message is the human-readable error message. | yes |
+
+### ErrorResponse
+
+ErrorResponse is the JSON body of an API error response.
+
+| Field | Type | Description | Required |
+|-------|------|-------------|----------|
+| `error` | `ErrorDetails` | Error identifies the failure. | yes |
+| `details` | `Record<string, JSONValue \| null>` | Details holds optional context of the failure. |  |

@@ -256,7 +256,7 @@ public final class ApiClient {
     private let baseURL: String
     private let tokenProvider: (() -> String?)?
     private let urlSession: URLSession
-    // A Date outside a struct, such as a root, is Go apitime.Time seconds.
+    // A Date outside a struct, such as a root, is Go apidto.Time seconds.
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .custom { date, encoder in
@@ -312,7 +312,7 @@ public final class ApiClient {
         guard (200..<300).contains(httpResponse.statusCode) else {
             if let errResp = try? decoder.decode(ErrorResponse.self, from: data) {
                 throw ApiError(statusCode: httpResponse.statusCode, code: errResp.error.code,
-                               message: errResp.error.message, details: nil,
+                               message: errResp.error.message, details: errResp.details,
                                retryAfter: httpResponse.value(forHTTPHeaderField: "Retry-After"))
             }
             throw ApiError(statusCode: httpResponse.statusCode, code: ErrorCode.other("UNKNOWN"),

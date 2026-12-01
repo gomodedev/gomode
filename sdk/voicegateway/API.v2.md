@@ -417,20 +417,6 @@ StatusResp is a common response for mutation endpoints.
 |-------|------|-------------|----------|
 | `status` | `string` | Status is a short human-readable result such as "closed". | yes |
 
-### ErrorDetails
-
-| Field | Type | Description | Required |
-|-------|------|-------------|----------|
-| `code` | `ErrorCode` |  | yes |
-| `message` | `string` |  | yes |
-
-### ErrorResponse
-
-| Field | Type | Description | Required |
-|-------|------|-------------|----------|
-| `error` | `ErrorDetails` |  | yes |
-| `details` | `Record<string, JSONValue>` |  |  |
-
 ### MessageEnvelope
 
 MessageEnvelope carries the kind used to dispatch data-channel messages.
@@ -743,3 +729,21 @@ Error is a gateway message that reports an error.
 | `kind` | `MessageKind` | Kind is "error". | yes |
 | `message` | `string` | Message is a human-readable error description. | yes |
 | `recoverable` | `boolean` | Recoverable reports whether the client may continue using the session. | yes |
+
+### ErrorDetails
+
+ErrorDetails holds the code and message of an API error.
+
+| Field | Type | Description | Required |
+|-------|------|-------------|----------|
+| `code` | `ErrorCode` | Code is the machine-readable error identifier. | yes |
+| `message` | `string` | Message is the human-readable error message. | yes |
+
+### ErrorResponse
+
+ErrorResponse is the JSON body of an API error response.
+
+| Field | Type | Description | Required |
+|-------|------|-------------|----------|
+| `error` | `ErrorDetails` | Error identifies the failure. | yes |
+| `details` | `Record<string, JSONValue \| null>` | Details holds optional context of the failure. |  |

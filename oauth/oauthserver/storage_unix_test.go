@@ -18,7 +18,7 @@ import (
 
 	"github.com/gomodedev/gomode/oauth"
 	v6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 func testStorePrivacy(t *testing.T) {
@@ -94,10 +94,10 @@ func testStorePublicationFailure(t *testing.T) {
 				dir := t.TempDir()
 				store := newEmptyStore(filepath.Join(dir, "oauth.json"))
 				expires := time.Now().Add(time.Hour)
-				store.Codes["code"] = v6.Code{UserID: "user", ExpiresAt: apitime.FromTime(expires)}
-				store.Consents["consent"] = v6.ConsentParams{UserID: "user", ExpiresAt: apitime.FromTime(expires)}
-				store.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ExpiresAt: apitime.FromTime(expires)}
-				store.RefreshTokens["refresh"] = v6.RefreshToken{GrantID: "grant", UserID: "user", ExpiresAt: apitime.FromTime(expires)}
+				store.Codes["code"] = v6.Code{UserID: "user", ExpiresAt: apidto.FromTime(expires)}
+				store.Consents["consent"] = v6.ConsentParams{UserID: "user", ExpiresAt: apidto.FromTime(expires)}
+				store.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ExpiresAt: apidto.FromTime(expires)}
+				store.RefreshTokens["refresh"] = v6.RefreshToken{GrantID: "grant", UserID: "user", ExpiresAt: apidto.FromTime(expires)}
 				if err := store.Save(); err != nil {
 					t.Fatal(err)
 				}
@@ -117,7 +117,7 @@ func testStorePublicationFailure(t *testing.T) {
 						delete(next.Codes, "code")
 						delete(next.Consents, "consent")
 						rt := next.RefreshTokens["refresh"]
-						rt.UsedAt = apitime.FromTime(time.Now())
+						rt.UsedAt = apidto.FromTime(time.Now())
 						next.RefreshTokens["refresh"] = rt
 						return true
 					})

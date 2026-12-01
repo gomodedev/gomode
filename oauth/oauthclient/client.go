@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/oauth"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 // exchangeTimeout bounds a single token-exchange request so a hung provider
@@ -209,10 +209,10 @@ func parseFormEncodedToken(data []byte) (*oauth.Token, error) {
 	if tokenType == "" {
 		tokenType = "Bearer"
 	}
-	var exp apitime.Time
+	var exp apidto.Time
 	if expiresIn := vals.Get("expires_in"); expiresIn != "" {
 		if sec, convErr := strconv.Atoi(expiresIn); convErr == nil && sec > 0 {
-			exp = apitime.FromTime(time.Now().Add(time.Duration(sec) * time.Second))
+			exp = apidto.FromTime(time.Now().Add(time.Duration(sec) * time.Second))
 		}
 	}
 	return &oauth.Token{
@@ -229,9 +229,9 @@ func tokenFromCodeResponse(tr *codeTokenResponse) *oauth.Token {
 	if tokenType == "" {
 		tokenType = "Bearer"
 	}
-	var exp apitime.Time
+	var exp apidto.Time
 	if tr.ExpiresIn > 0 {
-		exp = apitime.FromTime(time.Now().Add(time.Duration(tr.ExpiresIn) * time.Second))
+		exp = apidto.FromTime(time.Now().Add(time.Duration(tr.ExpiresIn) * time.Second))
 	}
 	return &oauth.Token{
 		AccessToken:  tr.AccessToken,

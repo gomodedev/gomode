@@ -15,7 +15,7 @@ import (
 
 	geoipdata "github.com/gomodedev/gomode/httpserver/geoip/data/v2"
 	"github.com/gomodedev/gomode/internal/testlog"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 type prefixFetchSpy struct {
@@ -101,7 +101,7 @@ func loadTestOrigin(t *testing.T, dir, name string, fetch *prefixFetchSpy) *urlO
 
 func writeOriginCache(t *testing.T, dir, name string, updated time.Time, prefixes []string) {
 	path := filepath.Join(dir, "ip-origins.json")
-	raw, err := json.Marshal(geoipdata.Cache{Version: geoipdata.Version, Origins: map[string]geoipdata.Entry{name: {Updated: apitime.FromTime(updated), Prefixes: prefixes}}})
+	raw, err := json.Marshal(geoipdata.Cache{Version: geoipdata.Version, Origins: map[string]geoipdata.Entry{name: {Updated: apidto.FromTime(updated), Prefixes: prefixes}}})
 	if err != nil {
 		t.Fatalf("marshal origin cache: %v", err)
 	}

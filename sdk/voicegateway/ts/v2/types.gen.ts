@@ -476,16 +476,6 @@ export interface StatusResp {
   status: string;
 }
 
-export interface ErrorDetails {
-  code: ErrorCode;
-  message: string;
-}
-
-export interface ErrorResponse {
-  error: ErrorDetails;
-  details?: { [key: string]: any /* json.RawMessage */};
-}
-
 /**
  * MessageEnvelope carries the kind used to dispatch data-channel messages.
  * Every message is I-JSON (RFC 7493): valid UTF-8 with unique member names.
@@ -882,4 +872,20 @@ export interface Error {
   message: string;
   /** Recoverable reports whether the client may continue using the session. */
   recoverable: boolean;
+}
+
+/** ErrorDetails holds the code and message of an API error. */
+export interface ErrorDetails {
+  /** Code is the machine-readable error identifier. */
+  code: ErrorCode;
+  /** Message is the human-readable error message. */
+  message: string;
+}
+
+/** ErrorResponse is the JSON body of an API error response. */
+export interface ErrorResponse {
+  /** Error identifies the failure. */
+  error: ErrorDetails;
+  /** Details holds optional context of the failure. */
+  details?: { [key: string]: unknown};
 }

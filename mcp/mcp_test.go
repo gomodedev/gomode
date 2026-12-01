@@ -29,7 +29,7 @@ import (
 	"github.com/gomodedev/gomode"
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/invopop/jsonschema"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 	schemavalidator "github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -1659,7 +1659,7 @@ func TestNewToolSpec(t *testing.T) {
 	t.Run("APITime", func(t *testing.T) {
 		t.Run("Duration", func(t *testing.T) {
 			type timed struct {
-				Every apitime.Duration `json:"every"`
+				Every apidto.Duration `json:"every"`
 			}
 			spec := NewToolSpec("timed", "Timed", "Echo a duration", func(_ context.Context, req *ToolRequest[timed]) ToolResult[timed] {
 				return TypedToolResult(req.Arguments)
@@ -1676,11 +1676,11 @@ func TestNewToolSpec(t *testing.T) {
 		})
 		t.Run("Time", func(t *testing.T) {
 			type stamped struct {
-				At apitime.Time `json:"at"`
+				At apidto.Time `json:"at"`
 			}
 			defer func() {
 				if recover() == nil {
-					t.Fatal("NewToolSpec accepted an apitime.Time field")
+					t.Fatal("NewToolSpec accepted an apidto.Time field")
 				}
 			}()
 			NewToolSpec("stamp", "Stamp", "Read a stamp", func(context.Context, *ToolRequest[struct{}]) ToolResult[stamped] {

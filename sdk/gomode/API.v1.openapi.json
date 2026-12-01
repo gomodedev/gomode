@@ -146,15 +146,17 @@
         ],
         "description": "DisplayShape is the visible area of a display.\n\n- `circle`: DisplayShapeCircle shows the circle inscribed in the Width by Height pixels; pixels outside it are not visible.\n- `rectangle`: DisplayShapeRectangle shows every pixel."
       },
-      "ErrorBody": {
+      "ErrorDetails": {
         "type": "object",
-        "description": "ErrorBody describes a Go Mode API error.",
+        "description": "ErrorDetails holds the code and message of an API error.",
         "properties": {
           "code": {
-            "type": "string"
+            "type": "string",
+            "description": "Code is the machine-readable error identifier."
           },
           "message": {
-            "type": "string"
+            "type": "string",
+            "description": "Message is the human-readable error message."
           }
         },
         "required": [
@@ -164,13 +166,18 @@
       },
       "ErrorResponse": {
         "type": "object",
-        "description": "ErrorResponse is the standard JSON error envelope for Go Mode SDK clients.",
+        "description": "ErrorResponse is the JSON body of an API error response.",
         "properties": {
           "details": {
-            "description": "Record<string, JSONValue>"
+            "type": "object",
+            "description": "Details holds optional context of the failure.",
+            "additionalProperties": {
+              "description": "JSONValue"
+            }
           },
           "error": {
-            "$ref": "#/components/schemas/ErrorBody"
+            "$ref": "#/components/schemas/ErrorDetails",
+            "description": "Error identifies the failure."
           }
         },
         "required": [

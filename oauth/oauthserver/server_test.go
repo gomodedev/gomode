@@ -37,7 +37,7 @@ import (
 	"github.com/gomodedev/gomode/oauth"
 	v6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
 	"github.com/gomodedev/gomode/oauth/oauthverify"
-	"github.com/maruel/apisdkgen/apitime"
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 const (
@@ -54,15 +54,15 @@ func TestServer(t *testing.T) {
 		server, _, _ := newTestFlowServer(t, "", nil)
 		now := time.Now()
 		const clientID = "https://client.example/client.json"
-		server.state.ClientAssertionJTIs = make(map[string]apitime.Time, clientAssertionJTILimit)
+		server.state.ClientAssertionJTIs = make(map[string]apidto.Time, clientAssertionJTILimit)
 		expires := now.Add(time.Minute)
 		for i := range clientAssertionJTILimit {
-			server.state.ClientAssertionJTIs[strconv.Itoa(i)] = apitime.FromTime(expires)
+			server.state.ClientAssertionJTIs[strconv.Itoa(i)] = apidto.FromTime(expires)
 		}
 		if err := server.reserveClientAssertion(clientID, "over-capacity", now.Add(time.Minute)); err == nil || len(server.state.ClientAssertionJTIs) != clientAssertionJTILimit {
 			t.Fatalf("capacity reservation error = %v, entries = %d", err, len(server.state.ClientAssertionJTIs))
 		}
-		server.state.ClientAssertionJTIs["0"] = apitime.FromTime(now.Add(-time.Minute))
+		server.state.ClientAssertionJTIs["0"] = apidto.FromTime(now.Add(-time.Minute))
 		if err := server.reserveClientAssertion(clientID, "after-prune", now.Add(time.Minute)); err != nil || len(server.state.ClientAssertionJTIs) != clientAssertionJTILimit {
 			t.Fatalf("pruned reservation error = %v, entries = %d", err, len(server.state.ClientAssertionJTIs))
 		}
@@ -363,12 +363,12 @@ func TestServer(t *testing.T) {
 		}
 		err = legacy.transact(func(next *storeState) bool {
 			next.Clients[clientID] = Client{ID: clientID, RedirectURIs: []string{"https://client.example/callback"}}
-			next.Codes[oauth.RefreshTokenKey(code)] = v6.Code{UserID: user.ID, ClientID: clientID, RedirectURI: "https://client.example/callback", CodeChallenge: testCodeChallenge(), Resource: foreignURL, Scope: "read", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-			next.Consents[oauth.RefreshTokenKey("legacy-consent")] = v6.ConsentParams{UserID: user.ID, Params: map[string]string{"client_id": clientID, "resource": foreignURL}, ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-			next.Grants[foreignGrant] = v6.Grant{ID: foreignGrant, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-			next.RefreshTokens[oauth.RefreshTokenKey(foreignToken)] = v6.RefreshToken{GrantID: foreignGrant, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-			next.Grants[mixedGrant] = v6.Grant{ID: mixedGrant, UserID: user.ID, ClientID: clientID, Resource: testResourceURL, Scope: "read", CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-			next.RefreshTokens[oauth.RefreshTokenKey(mixedRefresh)] = v6.RefreshToken{GrantID: mixedGrant, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.Codes[oauth.RefreshTokenKey(code)] = v6.Code{UserID: user.ID, ClientID: clientID, RedirectURI: "https://client.example/callback", CodeChallenge: testCodeChallenge(), Resource: foreignURL, Scope: "read", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+			next.Consents[oauth.RefreshTokenKey("legacy-consent")] = v6.ConsentParams{UserID: user.ID, Params: map[string]string{"client_id": clientID, "resource": foreignURL}, ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+			next.Grants[foreignGrant] = v6.Grant{ID: foreignGrant, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", CreatedAt: apidto.FromTime(now), ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+			next.RefreshTokens[oauth.RefreshTokenKey(foreignToken)] = v6.RefreshToken{GrantID: foreignGrant, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+			next.Grants[mixedGrant] = v6.Grant{ID: mixedGrant, UserID: user.ID, ClientID: clientID, Resource: testResourceURL, Scope: "read", CreatedAt: apidto.FromTime(now), ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+			next.RefreshTokens[oauth.RefreshTokenKey(mixedRefresh)] = v6.RefreshToken{GrantID: mixedGrant, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
 			return true
 		})
 		if err != nil {
@@ -444,8 +444,8 @@ func TestServer(t *testing.T) {
 		}
 		err = legacy.transact(func(next *storeState) bool {
 			next.Clients[clientID] = Client{ID: clientID}
-			next.Grants[grantID] = v6.Grant{ID: grantID, UserID: user.ID, ClientID: clientID, Resource: resource, Scope: "read", CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-			next.RefreshTokens[oauth.RefreshTokenKey(refresh)] = v6.RefreshToken{GrantID: grantID, UserID: user.ID, ClientID: clientID, Resource: resource, Scope: "read", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.Grants[grantID] = v6.Grant{ID: grantID, UserID: user.ID, ClientID: clientID, Resource: resource, Scope: "read", CreatedAt: apidto.FromTime(now), ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+			next.RefreshTokens[oauth.RefreshTokenKey(refresh)] = v6.RefreshToken{GrantID: grantID, UserID: user.ID, ClientID: clientID, Resource: resource, Scope: "read", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
 			return true
 		})
 		if err != nil {
@@ -520,9 +520,9 @@ func TestServer(t *testing.T) {
 		s.mu.Lock()
 		err := s.state.transact(func(next *storeState) bool {
 			next.Clients[clientID] = Client{ID: clientID}
-			next.Grants[accessGrantID] = v6.Grant{ID: accessGrantID, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-			next.Grants[grantID] = v6.Grant{ID: grantID, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", CreatedAt: apitime.FromTime(now), ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-			next.RefreshTokens[oauth.RefreshTokenKey(refresh)] = v6.RefreshToken{GrantID: grantID, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.Grants[accessGrantID] = v6.Grant{ID: accessGrantID, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", CreatedAt: apidto.FromTime(now), ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+			next.Grants[grantID] = v6.Grant{ID: grantID, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", CreatedAt: apidto.FromTime(now), ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+			next.RefreshTokens[oauth.RefreshTokenKey(refresh)] = v6.RefreshToken{GrantID: grantID, UserID: user.ID, ClientID: clientID, Resource: foreignURL, Scope: "read", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
 			return true
 		})
 		s.mu.Unlock()
@@ -711,7 +711,7 @@ func TestServer(t *testing.T) {
 		s.mu.Lock()
 		err := s.state.transact(func(next *storeState) bool {
 			next.Clients[clientID] = Client{ID: clientID, Name: "Concurrent client", RedirectURIs: []string{"https://client.example/callback"}}
-			next.Codes[oauth.RefreshTokenKey(code)] = v6.Code{UserID: user.ID, ClientID: clientID, RedirectURI: "https://client.example/callback", CodeChallenge: testCodeChallenge(), Resource: testResourceURL, Scope: "read", ExpiresAt: apitime.FromTime(now.Add(time.Minute))}
+			next.Codes[oauth.RefreshTokenKey(code)] = v6.Code{UserID: user.ID, ClientID: clientID, RedirectURI: "https://client.example/callback", CodeChallenge: testCodeChallenge(), Resource: testResourceURL, Scope: "read", ExpiresAt: apidto.FromTime(now.Add(time.Minute))}
 			return true
 		})
 		s.mu.Unlock()
@@ -1004,7 +1004,7 @@ func TestServer(t *testing.T) {
 		if err != nil {
 			t.Fatalf("LoadStore: %v", err)
 		}
-		store.RefreshTokens[oauth.RefreshTokenKey(opaque)] = v6.RefreshToken{UserID: user.ID, ClientID: registered.ClientID, Resource: testResourceURL, Scope: "read", ExpiresAt: apitime.FromTime(time.Now().Add(-time.Minute))}
+		store.RefreshTokens[oauth.RefreshTokenKey(opaque)] = v6.RefreshToken{UserID: user.ID, ClientID: registered.ClientID, Resource: testResourceURL, Scope: "read", ExpiresAt: apidto.FromTime(time.Now().Add(-time.Minute))}
 		if err := store.Save(); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
@@ -1028,8 +1028,8 @@ func TestServer(t *testing.T) {
 			t.Fatalf("LoadStore: %v", err)
 		}
 		expiresAt := time.Now().Add(time.Hour)
-		store.Grants[grantID] = v6.Grant{ID: grantID, UserID: "usr_missing", ClientID: registered.ClientID, ClientName: "Claude", Resource: testResourceURL, Scope: "read", CreatedAt: apitime.FromTime(time.Now()), ExpiresAt: apitime.FromTime(expiresAt)}
-		store.RefreshTokens[oauth.RefreshTokenKey(opaque)] = v6.RefreshToken{GrantID: grantID, UserID: "usr_missing", ClientID: registered.ClientID, Resource: testResourceURL, Scope: "read", ExpiresAt: apitime.FromTime(expiresAt)}
+		store.Grants[grantID] = v6.Grant{ID: grantID, UserID: "usr_missing", ClientID: registered.ClientID, ClientName: "Claude", Resource: testResourceURL, Scope: "read", CreatedAt: apidto.FromTime(time.Now()), ExpiresAt: apidto.FromTime(expiresAt)}
+		store.RefreshTokens[oauth.RefreshTokenKey(opaque)] = v6.RefreshToken{GrantID: grantID, UserID: "usr_missing", ClientID: registered.ClientID, Resource: testResourceURL, Scope: "read", ExpiresAt: apidto.FromTime(expiresAt)}
 		if err := store.Save(); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
@@ -1878,7 +1878,7 @@ func TestTransactionalOAuthMutations(t *testing.T) {
 		s.mu.Lock()
 		err := s.state.transact(func(next *storeState) bool {
 			next.Clients[clientID] = Client{ID: clientID, RedirectURIs: []string{"https://client.example/callback"}}
-			next.Codes[oauth.RefreshTokenKey(code)] = v6.Code{UserID: user.ID, ClientID: clientID, RedirectURI: "https://client.example/callback", CodeChallenge: testCodeChallenge(), Resource: testResourceURL, Scope: "read", ExpiresAt: apitime.FromTime(time.Now().Add(time.Hour))}
+			next.Codes[oauth.RefreshTokenKey(code)] = v6.Code{UserID: user.ID, ClientID: clientID, RedirectURI: "https://client.example/callback", CodeChallenge: testCodeChallenge(), Resource: testResourceURL, Scope: "read", ExpiresAt: apidto.FromTime(time.Now().Add(time.Hour))}
 			return true
 		})
 		restore := blockStorePublication(t, s.state.path)
@@ -1930,8 +1930,8 @@ func TestTransactionalOAuthMutations(t *testing.T) {
 		}
 		now := time.Now()
 		store.Clients["client"] = Client{ID: "client", RedirectURIs: []string{"https://client.example/callback"}}
-		store.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-		store.RefreshTokens[oauth.RefreshTokenKey("refresh")] = v6.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+		store.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+		store.RefreshTokens[oauth.RefreshTokenKey("refresh")] = v6.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
 		if err := store.Save(); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
@@ -1958,8 +1958,8 @@ func TestTransactionalOAuthMutations(t *testing.T) {
 			t.Fatalf("LoadStore: %v", err)
 		}
 		now := time.Now()
-		store.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-		store.RefreshTokens["refresh-digest"] = v6.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+		store.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+		store.RefreshTokens["refresh-digest"] = v6.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
 		if err := store.Save(); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
@@ -1995,7 +1995,7 @@ func TestTransactionalOAuthMutations(t *testing.T) {
 		registered := registerOAuthTestClient(t, h, "Fault client", []string{"https://client.example/callback"})
 		s.mu.Lock()
 		err := s.state.transact(func(next *storeState) bool {
-			next.Grants["grant"] = v6.Grant{ID: "grant", ClientID: registered.ClientID, ExpiresAt: apitime.FromTime(time.Now().Add(time.Hour))}
+			next.Grants["grant"] = v6.Grant{ID: "grant", ClientID: registered.ClientID, ExpiresAt: apidto.FromTime(time.Now().Add(time.Hour))}
 			return true
 		})
 		restore := blockStorePublication(t, s.state.path)
@@ -2183,7 +2183,7 @@ func TestPAR(t *testing.T) {
 		// Manually expire the request_uri.
 		s.mu.Lock()
 		entry := s.parRequests[parResp.RequestURI]
-		entry.ExpiresAt = apitime.FromTime(time.Now().Add(-time.Minute))
+		entry.ExpiresAt = apidto.FromTime(time.Now().Add(-time.Minute))
 		s.parRequests[parResp.RequestURI] = entry
 		s.mu.Unlock()
 
@@ -3775,10 +3775,10 @@ func TestDPoPReplayState(t *testing.T) {
 		t.Parallel()
 		now := time.Now()
 		state := newEmptyStore("").snapshot()
-		state.DPoPProofs = make(map[string]apitime.Time, maxDPoPJTIEntries)
+		state.DPoPProofs = make(map[string]apidto.Time, maxDPoPJTIEntries)
 		expires := now.Add(time.Minute)
 		for i := range maxDPoPJTIEntries {
-			state.DPoPProofs[strconv.Itoa(i)] = apitime.FromTime(expires)
+			state.DPoPProofs[strconv.Itoa(i)] = apidto.FromTime(expires)
 		}
 		binding := dpopBinding{jkt: "key", jti: "overflow", iat: now.Unix()}
 		if reserveDPoPBinding(&state, binding, now) {
@@ -3793,10 +3793,10 @@ func TestDPoPReplayState(t *testing.T) {
 		t.Parallel()
 		now := time.Now()
 		state := newEmptyStore("").snapshot()
-		state.DPoPNonces = make(map[string]apitime.Time, maxDPoPJTIEntries)
+		state.DPoPNonces = make(map[string]apidto.Time, maxDPoPJTIEntries)
 		expires := now.Add(time.Minute)
 		for i := range maxDPoPJTIEntries {
-			state.DPoPNonces[strconv.Itoa(i)] = apitime.FromTime(expires)
+			state.DPoPNonces[strconv.Itoa(i)] = apidto.FromTime(expires)
 		}
 		binding := dpopBinding{jkt: "key", jti: "nonce-overflow", iat: now.Unix(), nonce: "nonce", nonceExpiresAt: now.Add(time.Minute)}
 		if reserveDPoPBinding(&state, binding, now) {
@@ -4537,11 +4537,11 @@ func TestRegistrationManagement(t *testing.T) {
 		now := time.Now()
 		s.mu.Lock()
 		err := s.state.transact(func(next *storeState) bool {
-			next.Codes[oauth.RefreshTokenKey("client-code")] = v6.Code{ClientID: registered.ClientID, ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-			next.Consents[oauth.RefreshTokenKey("client-consent")] = v6.ConsentParams{Params: map[string]string{"client_id": registered.ClientID}, ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.Codes[oauth.RefreshTokenKey("client-code")] = v6.Code{ClientID: registered.ClientID, ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+			next.Consents[oauth.RefreshTokenKey("client-consent")] = v6.ConsentParams{Params: map[string]string{"client_id": registered.ClientID}, ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
 			next.DeviceCodes[oauth.RefreshTokenKey("client-device-code")] = &DeviceCode{ClientID: registered.ClientID, flow: pairing.New(now, 0)}
-			next.Grants["client-grant"] = v6.Grant{ID: "client-grant", ClientID: registered.ClientID, ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-			next.RefreshTokens[oauth.RefreshTokenKey("client-refresh-token")] = v6.RefreshToken{GrantID: "client-grant", ClientID: registered.ClientID, ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+			next.Grants["client-grant"] = v6.Grant{ID: "client-grant", ClientID: registered.ClientID, ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+			next.RefreshTokens[oauth.RefreshTokenKey("client-refresh-token")] = v6.RefreshToken{GrantID: "client-grant", ClientID: registered.ClientID, ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
 			return true
 		})
 		s.mu.Unlock()
@@ -4771,8 +4771,8 @@ func TestClientLifecyclePolicy(t *testing.T) {
 		server := newTestServer(t, &ServerConfig{Log: testlog.New(t), Session: &testSessionManager{users: map[string]oauth.User{"user": {ID: "user"}}}})
 		now := time.Now()
 		server.state.Clients["client"] = Client{ID: "client", RedirectURIs: []string{"https://example.com/callback"}, GrantTypes: []string{oauth.GrantAuthorizationCode}}
-		server.state.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ClientID: "client", Resource: testResourceURL, ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
-		server.state.RefreshTokens[oauth.RefreshTokenKey("refresh")] = v6.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", Resource: testResourceURL, ExpiresAt: apitime.FromTime(now.Add(time.Hour))}
+		server.state.Grants["grant"] = v6.Grant{ID: "grant", UserID: "user", ClientID: "client", Resource: testResourceURL, ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
+		server.state.RefreshTokens[oauth.RefreshTokenKey("refresh")] = v6.RefreshToken{GrantID: "grant", UserID: "user", ClientID: "client", Resource: testResourceURL, ExpiresAt: apidto.FromTime(now.Add(time.Hour))}
 		result, _, err := server.exchangeRefreshToken("refresh", Client{ID: "client"}, "user", "next", dpopBinding{})
 		if err != nil || result != refreshExchangeUnknown {
 			t.Fatalf("refresh rotation = %v, %v; want ineligible", result, err)
@@ -5311,7 +5311,7 @@ func TestOAuthInputBounds(t *testing.T) {
 		registered := registerOAuthTestClient(t, handler, "Claude", []string{"https://claude.example.com/callback"})
 		now := time.Now()
 		for i := range maxPendingPARRequests {
-			server.parRequests[strconv.Itoa(i)] = v6.ConsentParams{ExpiresAt: apitime.FromTime(now.Add(time.Minute))}
+			server.parRequests[strconv.Itoa(i)] = v6.ConsentParams{ExpiresAt: apidto.FromTime(now.Add(time.Minute))}
 		}
 		form := authorizationCodeForm(registered.ClientID, "https://claude.example.com/callback", "read")
 		push := func() *httptest.ResponseRecorder {
@@ -5324,7 +5324,7 @@ func TestOAuthInputBounds(t *testing.T) {
 		if w := push(); w.Code != http.StatusServiceUnavailable {
 			t.Fatalf("full PAR status = %d, want %d: %s", w.Code, http.StatusServiceUnavailable, w.Body.String())
 		}
-		server.parRequests["0"] = v6.ConsentParams{ExpiresAt: apitime.FromTime(now.Add(-time.Second))}
+		server.parRequests["0"] = v6.ConsentParams{ExpiresAt: apidto.FromTime(now.Add(-time.Second))}
 		if w := push(); w.Code != http.StatusCreated {
 			t.Fatalf("pruned PAR status = %d, want %d: %s", w.Code, http.StatusCreated, w.Body.String())
 		}
@@ -5340,7 +5340,7 @@ func TestOAuthInputBounds(t *testing.T) {
 		registered := registerOAuthTestClient(t, handler, "Claude", []string{"https://claude.example.com/callback"})
 		now := time.Now()
 		for i := range maxPendingConsents {
-			server.state.Consents[strconv.Itoa(i)] = v6.ConsentParams{ExpiresAt: apitime.FromTime(now.Add(time.Minute))}
+			server.state.Consents[strconv.Itoa(i)] = v6.ConsentParams{ExpiresAt: apidto.FromTime(now.Add(time.Minute))}
 		}
 		form := authorizationCodeForm(registered.ClientID, "https://claude.example.com/callback", "read")
 		start := func() *httptest.ResponseRecorder {
@@ -5352,7 +5352,7 @@ func TestOAuthInputBounds(t *testing.T) {
 		if w := start(); w.Code != http.StatusServiceUnavailable {
 			t.Fatalf("full consent status = %d, want %d: %s", w.Code, http.StatusServiceUnavailable, w.Body.String())
 		}
-		server.state.Consents["0"] = v6.ConsentParams{ExpiresAt: apitime.FromTime(now.Add(-time.Second))}
+		server.state.Consents["0"] = v6.ConsentParams{ExpiresAt: apidto.FromTime(now.Add(-time.Second))}
 		if w := start(); w.Code != http.StatusOK {
 			t.Fatalf("pruned consent status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
 		}

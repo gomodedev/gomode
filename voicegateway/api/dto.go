@@ -3,24 +3,20 @@ package api
 
 import (
 	"encoding/json/v2"
-	"fmt"
 	"log/slog"
 	"net/http"
+
+	"github.com/maruel/apisdkgen/apidto"
 )
-
-// Validatable is implemented by request types that can validate their fields.
-type Validatable interface {
-	Validate() error
-}
-
-// EmptyReq is used for endpoints that take no request body.
-type EmptyReq struct{}
-
-// Validate is a no-op for empty requests.
-func (EmptyReq) Validate() error { return nil }
 
 // ErrorCode is a machine-readable error identifier.
 type ErrorCode string
+
+// Error is a voice gateway API error; WriteError writes it.
+type Error = apidto.Error[ErrorCode]
+
+// ErrorResponse is the JSON body of a voice gateway error response.
+type ErrorResponse = apidto.ErrorResponse[ErrorCode]
 
 // Standard error codes.
 const (
@@ -37,50 +33,6 @@ const (
 	CodeRateLimited ErrorCode = "RATE_LIMITED"
 )
 
-// Error is a concrete error type with status code, error code, optional
-// details, and optional wrapped error.
-type Error struct {
-	// Status is the HTTP status code.
-	Status int
-	// Code is the machine-readable error code.
-	Code ErrorCode
-	// Message is the client-facing error message.
-	Message string
-	// Details holds optional unstructured diagnostics.
-	Details map[string]any
-	// Cause is the optional underlying error.
-	Cause error
-}
-
-// Error returns the error message, including any wrapped error.
-func (e *Error) Error() string {
-	if e.Cause != nil {
-		return fmt.Sprintf("%s: %v", e.Message, e.Cause)
-	}
-	return e.Message
-}
-
-// Unwrap returns the wrapped error.
-func (e *Error) Unwrap() error {
-	return e.Cause
-}
-
-// ErrorResponse is the JSON envelope for error responses.
-type ErrorResponse struct {
-	// Error contains the machine-readable code and human-readable message.
-	Error ErrorDetails `json:"error"`
-	// Details contains optional endpoint-specific structured error context.
-	Details map[string]any `json:"details,omitempty"`
-}
-
-// ErrorDetails holds the code and message within an error response.
-type ErrorDetails struct {
-	// Code is the machine-readable error code.
-	Code ErrorCode `json:"code"`
-	// Message is the human-readable error message.
-	Message string `json:"message"`
-}
-
 // WriteJSON writes v as a JSON response with the given HTTP status. log receives
 // encoding failures.
 func WriteJSON(log *slog.Logger, w http.ResponseWriter, status int, v any) {
@@ -91,12 +43,7 @@ func WriteJSON(log *slog.Logger, w http.ResponseWriter, status int, v any) {
 	}
 }
 
-// WriteError writes a JSON error response with the given HTTP status and code.
-func WriteError(log *slog.Logger, w http.ResponseWriter, status int, code ErrorCode, message string) {
-	WriteJSON(log, w, status, ErrorResponse{
-		Error: ErrorDetails{
-			Code:    code,
-			Message: message,
-		},
-	})
+// WriteError writes e as a JSON error response with its HTTP status.
+func WriteError(log *slog.Logger, w http.ResponseWriter, e *Error) {
+	WriteJSON(log, w, e.Status, e.Response())
 }

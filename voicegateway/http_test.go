@@ -16,11 +16,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maruel/apisdkgen/apidto"
+
 	"github.com/gomodedev/gomode"
 	"github.com/gomodedev/gomode/internal/testlog"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
-	"github.com/maruel/apisdkgen/apitime"
 )
 
 // fakeMediaBridge is a MediaBridge stub for handler tests.
@@ -206,7 +207,7 @@ func TestNewHandler(t *testing.T) {
 			Subject:           "user-1",
 			Capabilities:      []string{"voice.session"},
 			Audience:          gomode.ScopedTokenAudience,
-			Expiry:            apitime.FromTime(time.Now().Add(time.Hour)),
+			Expiry:            apidto.FromTime(time.Now().Add(time.Hour)),
 		}, privateKey)
 		if err != nil {
 			t.Fatal(err)
@@ -422,7 +423,7 @@ func testServiceAuth(t *testing.T, capabilities ...string) (cfg configFile, serv
 		Subject:           "user-1",
 		Capabilities:      capabilities,
 		Audience:          gomode.ScopedTokenAudience,
-		Expiry:            apitime.FromTime(time.Now().Add(time.Hour)),
+		Expiry:            apidto.FromTime(time.Now().Add(time.Hour)),
 	}, privateKey)
 	if err != nil {
 		t.Fatal(err)
