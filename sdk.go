@@ -43,6 +43,8 @@ var SDKAPI = apispec.Config[string]{
 	APIDocTitle:        "Go Mode Service Discovery API Reference",
 	APIDocIntro: "Service-neutral JSON discovery manifest served publicly at `/.well-known/gomode.json` for Go Mode Android bootstrap. " +
 		"Clients must only accept `apiVersion` values they explicitly support and must require `webShell.bridgeVersion` to match the native bridge they implement.",
+	// The map[string]any entry keeps ErrorResponse.details unconstrained in OpenAPI, as released
+	// in v0.6.0; the default mapping narrows it to an object, which the compatibility check rejects.
 	SpecialTypes: []apispec.SpecialType{
 		{
 			Type:      reflect.TypeFor[map[string]any](),

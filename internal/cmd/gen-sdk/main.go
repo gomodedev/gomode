@@ -38,7 +38,7 @@ func main() {
 func run() error {
 	check := flag.Bool("check", false, "verify generated SDKs, storage schemas, and assets without writing them")
 	flag.Parse()
-	for _, api := range []apisdkgen.API{
+	apis := []apisdkgen.API{
 		apisdkgen.NewAPI("sdk/gomode", "GoModeSDK",
 			apisdkgen.NewVersion("v1", ".", gomode.SDKAPI)),
 		apisdkgen.NewAPI("sdk/mcp", "MCPSDK",
@@ -47,35 +47,18 @@ func run() error {
 			apisdkgen.NewVersion("v1", "oauth", oauth.SDKAPI)),
 		apisdkgen.NewAPI("sdk/voicegateway", "VoiceGatewaySDK",
 			apisdkgen.NewVersion("v2", "voicegateway/api/v2", voicev2.SDKAPI)),
-	} {
-		var err error
-		if *check {
-			err = api.Verify()
-		} else {
-			err = api.Generate()
-		}
-		if err != nil {
-			return err
-		}
 	}
-	for _, schema := range []apisdkgen.StorageSchema{
+	schemas := []apisdkgen.StorageSchema{
 		apisdkgen.NewStorageSchema("httpserver/geoip/data/v2/schema.json", geoipv2.Storage),
 		apisdkgen.NewStorageSchema("oauth/oauthserver/data/v6/schema.json", oauthv6.Storage),
 		apisdkgen.NewStorageSchema("voicegateway/data/v1/schema.json", configv1.Storage),
 		apisdkgen.NewStorageSchema("voicegateway/voicertc/data/v2/schema.json", activityv2.Storage),
-	} {
-		var err error
-		if *check {
-			err = schema.Verify()
-		} else {
-			err = schema.Generate()
-		}
-		if err != nil {
-			return err
-		}
 	}
 	const destination = "android/gomode/src/main/assets/voice-policy.txt"
 	if *check {
+		if err := apisdkgen.Verify(apis, schemas); err != nil {
+			return err
+		}
 		data, err := os.ReadFile(destination)
 		if err != nil {
 			return err
@@ -84,6 +67,9 @@ func run() error {
 			return fmt.Errorf("%s is stale; run make fix", destination)
 		}
 		return nil
+	}
+	if err := apisdkgen.Generate(apis, schemas); err != nil {
+		return err
 	}
 	if err := os.MkdirAll("android/gomode/src/main/assets", 0o750); err != nil {
 		return err

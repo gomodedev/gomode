@@ -4,7 +4,6 @@ package mcp
 
 import (
 	_ "embed"
-	"encoding/json/jsontext"
 	"reflect"
 
 	"github.com/invopop/jsonschema"
@@ -68,22 +67,6 @@ var SDKAPI = apispec.Config[string]{
 			TSSource: requestMetaTS, KotlinSource: requestMetaKotlin, SwiftSource: requestMetaSwift,
 			Dependencies:  []reflect.Type{reflect.TypeFor[Implementation](), reflect.TypeFor[ClientCapabilities](), reflect.TypeFor[OpenAIUserLocation]()},
 			KotlinSymbols: []string{"RequestMetaSerializer"}, SwiftSymbols: []string{"RequestMetaKey"},
-		},
-		{
-			Type:       reflect.TypeFor[jsontext.Value](),
-			TSType:     "unknown /* json.RawMessage */",
-			KTType:     "JsonElement",
-			SwiftType:  "JSONValue",
-			DocType:    "JSONValue",
-			TSValidate: "%[1]s",
-		},
-		{
-			Type:       reflect.TypeFor[any](),
-			TSType:     "unknown",
-			KTType:     "JsonElement",
-			SwiftType:  "JSONValue",
-			DocType:    "JSONValue",
-			TSValidate: "%[1]s",
 		},
 		{
 			Type:       reflect.TypeFor[jsonschema.Schema](),
