@@ -1,3 +1,4 @@
+/.custom-gcl.sha
 /.ruff_cache/
 /.venv/
 /android-screenshots-failures/
@@ -9,6 +10,7 @@
 /android/local.properties
 /coverage.html
 /coverage.out
+/custom-gcl
 /dist/
 /e2e/screenshots/.android-publish-*/
 /e2e/screenshots/.android.capture.lock

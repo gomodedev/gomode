@@ -1379,7 +1379,7 @@ func TestLocalStackPoolSharedServers(t *testing.T) {
 			}
 		}
 		mu.Lock()
-		defer mu.Unlock()
+		defer mu.Unlock() //nolint:idiomcheck // Releases the lock taken above.
 		if starts["voxtral"] != 1 || starts["KittenML/kitten-tts-2-mini"] != 1 || starts["llm-a"] != 1 || starts["llm-b"] != 1 {
 			t.Fatalf("starts = %v, want one per model", starts)
 		}

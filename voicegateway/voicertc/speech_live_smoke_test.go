@@ -156,7 +156,7 @@ func smokeLiveUtterance(t *testing.T, a *liveASR, lang string, pcm []byte) ([]st
 				t.Fatal(err)
 			}
 			pcm = pcm[n:]
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(20 * time.Millisecond) //nolint:idiomcheck // Paces microphone frames in real time to a live provider.
 		}
 	}
 	speak(pcm)

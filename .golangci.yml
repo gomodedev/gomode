@@ -28,6 +28,7 @@ linters:
     - gosec
     - gosmopolitan
     - grouper
+    - idiomcheck
     - iface
     - importas
     - ineffassign
@@ -50,6 +51,11 @@ linters:
     - unused
     - whitespace
   settings:
+    custom:
+      idiomcheck:
+        type: module
+        description: Test and set idioms of the owner's Go rules.
+        settings: {}
     revive:
       rules:
         - name: exported

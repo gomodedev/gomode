@@ -189,7 +189,7 @@ func TestLocalStackSession(t *testing.T) {
 			t.Run(fmt.Sprintf("cancelled=%t", cancelled), func(t *testing.T) {
 				t.Parallel()
 				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
+				t.Cleanup(cancel)
 				if cancelled {
 					cancel()
 				}

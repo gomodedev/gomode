@@ -31,7 +31,6 @@ type signingKey struct {
 }
 
 func newECKey(t *testing.T, kid string) signingKey {
-	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +39,6 @@ func newECKey(t *testing.T, kid string) signingKey {
 }
 
 func (k signingKey) jwk(t *testing.T) oauth.JWK {
-	t.Helper()
 	switch pub := k.priv.Public().(type) {
 	case *ecdsa.PublicKey:
 		point, err := pub.Bytes() // 0x04 || X || Y
@@ -68,7 +66,6 @@ func (k signingKey) jwk(t *testing.T) oauth.JWK {
 }
 
 func (k signingKey) sign(t *testing.T, claims *oauth.AccessTokenClaims) string {
-	t.Helper()
 	header, err := json.Marshal(oauth.JWTHeader{Alg: k.alg, KID: k.kid, Typ: "at+jwt"})
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +80,6 @@ func (k signingKey) sign(t *testing.T, claims *oauth.AccessTokenClaims) string {
 }
 
 func signTestJWS(t *testing.T, alg string, key crypto.Signer, signingInput []byte) []byte {
-	t.Helper()
 	if ed, ok := key.(ed25519.PrivateKey); ok {
 		return ed25519.Sign(ed, signingInput)
 	}
@@ -142,7 +138,6 @@ type testIssuer struct {
 }
 
 func newTestIssuer(t *testing.T, key signingKey) *testIssuer {
-	t.Helper()
 	ti := &testIssuer{key: key}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
@@ -174,7 +169,6 @@ func newTestIssuer(t *testing.T, key signingKey) *testIssuer {
 }
 
 func (ti *testIssuer) token(t *testing.T, key signingKey, audience, scope string, exp time.Time) string {
-	t.Helper()
 	return key.sign(t, &oauth.AccessTokenClaims{
 		Issuer: ti.issuer, Subject: "user-1", Username: "alice", Audience: audience,
 		ClientID: "client-1", JWTID: "jti-1", Scope: scope,

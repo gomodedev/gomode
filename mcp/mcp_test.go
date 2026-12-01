@@ -707,7 +707,6 @@ func TestHandler(t *testing.T) {
 				t.Fatalf("unsupported subscription response = %#v", response)
 			}
 			templates := func(response JSONRPCResponse) []any {
-				t.Helper()
 				result, ok := response.Result.(map[string]any)
 				if !ok {
 					t.Fatalf("templates result = %T", response.Result)
@@ -978,7 +977,6 @@ func nativeMCPRequestJSON(method, paramsFields string) string {
 // openSubscriptionStream opens a subscriptions/listen SSE stream for one
 // resource target and returns the body reader.
 func openSubscriptionStream(t *testing.T, h *Handler, uri string, catalog bool) *bufio.Reader {
-	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(h.HandleMCP))
 	t.Cleanup(server.Close)
 

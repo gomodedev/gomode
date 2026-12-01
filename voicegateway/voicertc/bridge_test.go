@@ -176,7 +176,7 @@ func TestNewBridge(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer b.CloseAll(t.Context())
+		t.Cleanup(func() { b.CloseAll(t.Context()) })
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("expired activity log after startup: %v", err)
 		}
@@ -191,7 +191,7 @@ func TestNewBridge(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer b.CloseAll(t.Context())
+		t.Cleanup(func() { b.CloseAll(t.Context()) })
 
 		api, err := b.ensureWebRTCAPI(t.Context())
 		if err != nil {
@@ -201,7 +201,7 @@ func TestNewBridge(t *testing.T) {
 		if err != nil {
 			t.Fatal("create PeerConnection:", err)
 		}
-		defer func() { _ = pc.Close() }()
+		t.Cleanup(func() { _ = pc.Close() })
 
 		if _, err := pc.CreateDataChannel("test", nil); err != nil {
 			t.Fatal("create data channel:", err)
@@ -431,7 +431,7 @@ func TestBackendConnector(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer b.CloseAll(t.Context())
+		t.Cleanup(func() { b.CloseAll(t.Context()) })
 		if b.udpPort == 0 {
 			t.Fatal("udpPort = 0, want bound port")
 		}

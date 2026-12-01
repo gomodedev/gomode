@@ -106,17 +106,17 @@ func TestExchangeCode(t *testing.T) {
 			t.Parallel()
 			// A server that never responds; the caller's short deadline (smaller
 			// than exchangeTimeout) must win and ExchangeCode must return promptly.
-			// done is closed before srv.Close (defer LIFO) so the blocked handler
+			// done is closed before srv.Close (Cleanup LIFO) so the blocked handler
 			// returns and Close does not wait on it.
 			done := make(chan struct{})
 			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				<-done
 			}))
-			defer srv.Close()
-			defer close(done)
+			t.Cleanup(srv.Close)
+			t.Cleanup(func() { close(done) })
 
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-			defer cancel()
+			t.Cleanup(cancel)
 			start := time.Now()
 			_, err := ExchangeCode(ctx, oauth.ClientConfig{TokenURL: srv.URL}, "code", "")
 			if !errors.Is(err, context.DeadlineExceeded) {
@@ -398,11 +398,11 @@ func TestRefreshAccessToken(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 			<-done
 		}))
-		defer srv.Close()
-		defer close(done)
+		t.Cleanup(srv.Close)
+		t.Cleanup(func() { close(done) })
 
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-		defer cancel()
+		t.Cleanup(cancel)
 		start := time.Now()
 		_, err := RefreshAccessToken(ctx, oauth.ClientConfig{TokenURL: srv.URL}, "some-rt")
 		if !errors.Is(err, context.DeadlineExceeded) {

@@ -372,7 +372,7 @@ func TestGatewayRealtimeToolsCancelsDuringSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools.mu.Lock()
-	defer tools.mu.Unlock()
+	defer tools.mu.Unlock() //nolint:idiomcheck // Releases the lock taken above.
 	if name, ok := tools.cancelled["call"]; !ok || name != "lookup_code" {
 		t.Fatalf("cancelled = %+v", tools.cancelled)
 	}
@@ -381,33 +381,39 @@ func TestGatewayRealtimeToolsCancelsDuringSend(t *testing.T) {
 	}
 }
 
-func TestRealtimeBridgeBackendSetupOptions(t *testing.T) {
+func TestRealtimeBridgeBackend(t *testing.T) {
 	t.Parallel()
-	setup := &voicev2.SessionSetup{Voice: voicev2.VoiceConfig{Language: "fr-CA"}}
-	geminiOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "gemini"}).setupOptions(setup, "handle")
-	if o := geminiOpts[0].(*gemini.RealtimeOption); len(geminiOpts) != 1 || !o.SessionResumption || o.ResumeHandle != "handle" || o.Compression == nil {
-		t.Fatalf("Gemini options = %+v", geminiOpts)
-	}
-	openAIOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "openai"}).setupOptions(setup, "")
-	if o, ok := openAIOpts[0].(*openairesponses.RealtimeOption); len(openAIOpts) != 1 || !ok || *o.Truncation != (openaibase.Truncation{Strategy: openaibase.TruncationRetentionRatio, Ratio: 0.8}) {
-		t.Fatalf("OpenAI options = %+v", openAIOpts)
-	}
-	for _, provider := range []string{"gemini", "openai"} {
-		opts := (&realtimeBridgeBackend{log: testlog.New(t), provider: provider, effort: genai.EffortLow}).setupOptions(setup, "")
-		if opts[0] != genai.EffortLow {
-			t.Fatalf("%s effort option = %v", provider, opts[0])
+	t.Run("setupOptions", func(t *testing.T) {
+		t.Parallel()
+		setup := &voicev2.SessionSetup{Voice: voicev2.VoiceConfig{Language: "fr-CA"}}
+		geminiOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "gemini"}).setupOptions(setup, "handle")
+		if o := geminiOpts[0].(*gemini.RealtimeOption); len(geminiOpts) != 1 || !o.SessionResumption || o.ResumeHandle != "handle" || o.Compression == nil {
+			t.Fatalf("Gemini options = %+v", geminiOpts)
 		}
-	}
-	setup.IncludeReasoning = true
-	for _, provider := range []string{"gemini", "openai"} {
-		opts := (&realtimeBridgeBackend{log: testlog.New(t), provider: provider}).setupOptions(setup, "")
-		if opts[0] != genai.IncludeReasoning {
-			t.Fatalf("%s omitted requested reasoning output: %v", provider, opts)
+		openAIOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "openai"}).setupOptions(setup, "")
+		if o, ok := openAIOpts[0].(*openairesponses.RealtimeOption); len(openAIOpts) != 1 || !ok || *o.Truncation != (openaibase.Truncation{Strategy: openaibase.TruncationRetentionRatio, Ratio: 0.8}) {
+			t.Fatalf("OpenAI options = %+v", openAIOpts)
 		}
-	}
-	if !(&realtimeBridgeBackend{log: testlog.New(t), provider: "gemini"}).inputTranscription() || (&realtimeBridgeBackend{log: testlog.New(t), provider: "openai"}).inputTranscription() {
-		t.Fatal("input transcription policy differs from the provider contract")
-	}
+		for _, provider := range []string{"gemini", "openai"} {
+			opts := (&realtimeBridgeBackend{log: testlog.New(t), provider: provider, effort: genai.EffortLow}).setupOptions(setup, "")
+			if opts[0] != genai.EffortLow {
+				t.Fatalf("%s effort option = %v", provider, opts[0])
+			}
+		}
+		setup.IncludeReasoning = true
+		for _, provider := range []string{"gemini", "openai"} {
+			opts := (&realtimeBridgeBackend{log: testlog.New(t), provider: provider}).setupOptions(setup, "")
+			if opts[0] != genai.IncludeReasoning {
+				t.Fatalf("%s omitted requested reasoning output: %v", provider, opts)
+			}
+		}
+	})
+	t.Run("inputTranscription", func(t *testing.T) {
+		t.Parallel()
+		if !(&realtimeBridgeBackend{log: testlog.New(t), provider: "gemini"}).inputTranscription() || (&realtimeBridgeBackend{log: testlog.New(t), provider: "openai"}).inputTranscription() {
+			t.Fatal("input transcription policy differs from the provider contract")
+		}
+	})
 }
 
 func TestRealtimeBridgeSessionUsesNegotiatedMicrophoneRate(t *testing.T) {

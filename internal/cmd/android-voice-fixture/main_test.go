@@ -104,7 +104,6 @@ func TestFixtureFrontendPreparation(t *testing.T) {
 }
 
 func newFixture(t *testing.T) *httptest.Server {
-	t.Helper()
 	f := &fixture{log: testlog.New(t)}
 	srv := httptest.NewServer(f.routes())
 	t.Cleanup(srv.Close)
@@ -155,7 +154,7 @@ func TestFixtureServesSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	t.Cleanup(func() { _ = resp.Body.Close() })
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
@@ -220,7 +219,7 @@ func TestFixtureMCPResultsAreComplete(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = resp.Body.Close() }()
+			t.Cleanup(func() { _ = resp.Body.Close() })
 			var envelope rpcResponse
 			if err := json.UnmarshalRead(resp.Body, &envelope); err != nil {
 				t.Fatal(err)
@@ -252,7 +251,7 @@ func TestFixtureMCPUnknownMethod(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	t.Cleanup(func() { _ = resp.Body.Close() })
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -274,10 +273,9 @@ func TestFixtureTextSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = conn.CloseNow() }()
+	t.Cleanup(func() { _ = conn.CloseNow() })
 
 	write := func(msg any) {
-		t.Helper()
 		data, err := json.Marshal(msg)
 		if err != nil {
 			t.Fatal(err)
@@ -287,7 +285,6 @@ func TestFixtureTextSession(t *testing.T) {
 		}
 	}
 	read := func() voicev2.MessageEnvelope {
-		t.Helper()
 		_, data, err := conn.Read(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -324,7 +321,7 @@ func TestFixtureRejectsInvalidOffer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	t.Cleanup(func() { _ = resp.Body.Close() })
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusBadRequest)
 	}

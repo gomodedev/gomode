@@ -1,6 +1,6 @@
 # Build and verification targets for the standalone Go Mode contracts and shell.
 .DEFAULT_GOAL := help
-.PHONY: android-e2e android-e2e-ci android-lint android-push android-sdk android-start-emulator android-stop-emulator android-test benchmark build fix frontend-build git-hooks help screenshots-update test test-smoke upgrade verify
+.PHONY: android-e2e android-e2e-ci android-lint android-push android-sdk android-start-emulator android-stop-emulator android-test benchmark build custom-gcl fix frontend-build git-hooks help screenshots-update test test-smoke upgrade verify
 
 ANDROID_LINT_TASKS := \
 	:car-dial-fixture:ktlintCheck \
@@ -50,6 +50,18 @@ node_modules/.modules.yaml: package.json pnpm-lock.yaml
 	@pnpm install --frozen-lockfile --silent
 	@touch $@
 
+# The custom golangci-lint binary embeds the idiomcheck module plugin. Cache it
+# by build inputs rather than mtime: golangci-lint builds it in a fresh
+# temporary module each time.
+custom-gcl:
+	@set -eu; \
+	version=$$(go list -m -f '{{.Version}}' github.com/golangci/golangci-lint/v2); \
+	config=$$(sha256sum .custom-gcl.yml | cut -d' ' -f1); \
+	key=$$(printf '%s\n' "$$config" "$$version" "$$(go env GOVERSION)" | sha256sum | cut -d' ' -f1); \
+	if [ -x custom-gcl ] && [ -f .custom-gcl.sha ] && [ "$$key" = "$$(cat .custom-gcl.sha)" ]; then exit 0; fi; \
+	go tool golangci-lint custom --version "$$version"; \
+	printf '%s\n' "$$key" > .custom-gcl.sha
+
 help:
 	@echo 'Go Mode - standalone contracts and shell'
 	@echo ''
@@ -72,12 +84,12 @@ help:
 	@echo ''
 	@echo 'Set ANDROID_VERBOSE=true to log each Gradle task and its outcome.'
 
-fix: node_modules/.modules.yaml
+fix: custom-gcl node_modules/.modules.yaml
 	@go run ./internal/cmd/gen-sdk
 	@pnpm exec node scripts/css_module_types.mjs --source-path web/src --write
 	@pnpm exec node scripts/css_module_types.mjs --source-path internal/gatewayfrontend/src --write
 	@go tool golangci-lint fmt
-	@go tool golangci-lint run --show-stats=false --fix ./...
+	@./custom-gcl run --show-stats=false --fix ./...
 	@pnpm exec eslint e2e/voice-preview/*.js e2e/voice-preview/*.tsx internal/gatewayfrontend/src scripts/*.mjs web/src web/tests --fix
 	@pnpm exec prettier --write --log-level warn .github/workflows e2e/voice-preview eslint.config.js internal/gatewayfrontend/index.html internal/gatewayfrontend/src internal/gatewayfrontend/tsconfig.json package.json scripts/*.mjs web/src web/tests
 	@uv run --locked ruff check --quiet --fix scripts
@@ -92,12 +104,12 @@ fix: node_modules/.modules.yaml
 	@pnpm exec node scripts/build_frontend.mjs --write
 	@uv run --locked python scripts/update_agents_file_index.py
 
-verify: node_modules/.modules.yaml
+verify: custom-gcl node_modules/.modules.yaml
 	@./scripts/run-concurrently.sh sdk,workflows,release-notes,go,format,lint,ts,frontend,python,shell,misc,android \
 		'go run ./internal/cmd/gen-sdk -check' \
 		'go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12' \
 		'go tool release check' \
-		'go mod tidy -diff && go tool golangci-lint run ./...' \
+		'go mod tidy -diff && ./custom-gcl config verify && ./custom-gcl run ./...' \
 		'pnpm exec prettier --check --log-level warn .github/workflows e2e/voice-preview eslint.config.js internal/gatewayfrontend/index.html internal/gatewayfrontend/src internal/gatewayfrontend/tsconfig.json package.json scripts/*.mjs web/src web/tests' \
 		'pnpm exec eslint --max-warnings 0 e2e/voice-preview/*.js e2e/voice-preview/*.tsx internal/gatewayfrontend/src scripts/*.mjs web/src web/tests' \
 		'pnpm exec node scripts/css_module_types.mjs --source-path web/src && pnpm exec node scripts/css_module_types.mjs --source-path internal/gatewayfrontend/src && pnpm exec tsc --noEmit -p internal/gatewayfrontend/tsconfig.json' \

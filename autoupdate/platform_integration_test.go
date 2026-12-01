@@ -82,7 +82,7 @@ func TestIntegrationUpdaterProcess(t *testing.T) {
 		if !errors.Is(err, os.ErrNotExist) || time.Now().After(deadline) {
 			t.Fatalf("replacement did not run: %v", err)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) //nolint:idiomcheck // Polls a file that a detached replacement process writes; no event or virtual clock reaches it.
 	}
 	if _, err := os.Stat(live + ".autoupdate-old"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("old image remains: %v", err)

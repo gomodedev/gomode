@@ -1,0 +1,5 @@
+# Build the golangci-lint binary with the idiomcheck module plugin.
+version: "2"
+plugins:
+  - module: github.com/maruel/idiomcheck
+    version: v0.1.0

@@ -17,7 +17,6 @@ import (
 )
 
 func clientCredentialsTestClient(t *testing.T, grantTypes []string) (Client, *rsa.PrivateKey) {
-	t.Helper()
 	clientID := "https://client.example/client.json"
 	key, jwk := testDPoPRSAKeyPair(t)
 	jwk.Kid = "client-signing-key"
@@ -35,7 +34,6 @@ func clientCredentialsTestClient(t *testing.T, grantTypes []string) (Client, *rs
 }
 
 func postClientCredentialsForm(t *testing.T, h http.Handler, path string, form url.Values) *httptest.ResponseRecorder {
-	t.Helper()
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	response := httptest.NewRecorder()

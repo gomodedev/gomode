@@ -29,7 +29,6 @@ type oauthTestKey struct {
 }
 
 func newOAuthTestKey(t *testing.T, kid string) oauthTestKey {
-	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +62,6 @@ type oauthTestIssuer struct {
 }
 
 func newOAuthTestIssuer(t *testing.T, key oauthTestKey) *oauthTestIssuer {
-	t.Helper()
 	ti := &oauthTestIssuer{key: key}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
@@ -86,7 +84,6 @@ func newOAuthTestIssuer(t *testing.T, key oauthTestKey) *oauthTestIssuer {
 }
 
 func (ti *oauthTestIssuer) token(t *testing.T, key oauthTestKey, audience, scope string, expiry time.Time) string {
-	t.Helper()
 	header, err := json.Marshal(oauth.JWTHeader{Alg: "ES256", KID: key.kid, Typ: "at+jwt"})
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +116,6 @@ func sha256Sum(data []byte) []byte {
 }
 
 func (ti *oauthTestIssuer) authorization(t *testing.T, key oauthTestKey, scope string, expiry time.Time) string {
-	t.Helper()
 	token := ti.token(t, key, "voice-gateway", scope, expiry)
 	body, err := json.Marshal(voicev2.ServiceAuthorization{
 		Kind: "example", InstanceID: "home", BaseURL: ti.issuer, Token: token,
@@ -131,7 +127,6 @@ func (ti *oauthTestIssuer) authorization(t *testing.T, key oauthTestKey, scope s
 }
 
 func oauthConfig(t *testing.T, issuers ...*oauthTestIssuer) configFile {
-	t.Helper()
 	cfg := configFile{}
 	for _, ti := range issuers {
 		cfg.TrustedIssuers = append(cfg.TrustedIssuers, TrustedIssuerConfig{
@@ -142,7 +137,6 @@ func oauthConfig(t *testing.T, issuers ...*oauthTestIssuer) configFile {
 }
 
 func assertUnauthorized(t *testing.T, w *httptest.ResponseRecorder) {
-	t.Helper()
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401: %s", w.Code, w.Body.String())
 	}
@@ -156,7 +150,6 @@ func assertUnauthorized(t *testing.T, w *httptest.ResponseRecorder) {
 }
 
 func offerWithService(t *testing.T, handler http.Handler, service string) *httptest.ResponseRecorder {
-	t.Helper()
 	body := `{"sdp":"offer","service":` + service + `}`
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/offer", strings.NewReader(body))
 	w := httptest.NewRecorder()
