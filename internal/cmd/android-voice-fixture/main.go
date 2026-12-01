@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/maruel/apisdkgen/apidto"
 
 	"github.com/gomodedev/gomode"
 	"github.com/gomodedev/gomode/internal/voicetest"
@@ -149,7 +150,8 @@ binding.then(document => {
 		f.mu.Unlock()
 		f.writeJSON(w, map[string]bool{"ok": true})
 	})
-	return mux
+	// The offer route imitates the gateway, whose errors carry the request ID.
+	return apidto.RequestIDHandler(mux)
 }
 
 // settingsDocument is the manifest the app fetches. The voice gateway URL is a

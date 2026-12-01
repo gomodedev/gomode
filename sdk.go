@@ -24,8 +24,8 @@ var SDKAPI = apispec.Config[string]{
 			Resp:     reflect.TypeFor[Settings](),
 		},
 	},
-	SDKPackagePaths: map[string]struct{}{
-		reflect.TypeFor[Settings]().PkgPath(): {},
+	SDKPackagePaths: []string{
+		reflect.TypeFor[Settings]().PkgPath(),
 	},
 	ExtraSeeds: []reflect.Type{
 		reflect.TypeFor[ClientExtensions](),

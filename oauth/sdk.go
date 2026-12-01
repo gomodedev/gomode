@@ -16,8 +16,8 @@ import (
 var SDKAPI = apispec.Config[string]{
 	// No routes — the OAuth endpoints are RFC-defined and don't follow
 	// the REST route convention. This SDK is purely for DTO type generation.
-	SDKPackagePaths: map[string]struct{}{
-		reflect.TypeFor[AuthorizationServerMetadata]().PkgPath(): {},
+	SDKPackagePaths: []string{
+		reflect.TypeFor[AuthorizationServerMetadata]().PkgPath(),
 	},
 	ExtraSeeds: []reflect.Type{
 		// Discovery

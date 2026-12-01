@@ -12,16 +12,14 @@ import (
 	"time"
 )
 
-// maxLoggedRequestID bounds the client-chosen request ID in a log line; generated clients send 22 bytes.
-const maxLoggedRequestID = 64
-
 // AccessLog wraps an HTTP handler and logs each request after it completes.
 //
 // It records the response status, transmitted byte count, duration, and
 // hijack state. The ip field uses ClientIP from request context; origin is
-// included only when Origin is nonempty, and rid only when the client sent X-Request-ID, cut to
-// maxLoggedRequestID bytes. NewHandler populates this metadata. Responses below 300 use SuccessLevel; all other
-// responses are logged at info level.
+// included only when Origin is nonempty, and rid only when the request has an
+// X-Request-ID. NewHandler populates this metadata, and its
+// [apidto.RequestIDHandler] bounds the request ID. Responses below 300 use
+// SuccessLevel; all other responses are logged at info level.
 type AccessLog struct {
 	http.Handler
 
@@ -68,7 +66,7 @@ func (h AccessLog) log(ctx context.Context, r *http.Request, rw *recordingWriter
 		attrs = append(attrs, slog.String("origin", origin))
 	}
 	if rid := r.Header.Get("X-Request-ID"); rid != "" {
-		attrs = append(attrs, slog.String("rid", rid[:min(len(rid), maxLoggedRequestID)]))
+		attrs = append(attrs, slog.String("rid", rid))
 	}
 	h.Logger.LogAttrs(ctx, level, "http", attrs...)
 }

@@ -36,8 +36,8 @@ var SDKAPI = apispec.Config[string]{
 			HeadersArg: true,
 		},
 	},
-	SDKPackagePaths: map[string]struct{}{
-		reflect.TypeFor[JSONRPCRequest]().PkgPath(): {},
+	SDKPackagePaths: []string{
+		reflect.TypeFor[JSONRPCRequest]().PkgPath(),
 	},
 	ExtraSeeds: []reflect.Type{
 		reflect.TypeFor[ServerDiscoverResult](),

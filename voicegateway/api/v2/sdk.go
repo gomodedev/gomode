@@ -14,9 +14,9 @@ import (
 // Immutable
 var SDKAPI = apispec.Config[voiceapi.ErrorCode]{
 	Routes: Routes,
-	SDKPackagePaths: map[string]struct{}{
-		reflect.TypeFor[StatusResp]().PkgPath():         {},
-		reflect.TypeFor[voiceapi.ErrorCode]().PkgPath(): {},
+	SDKPackagePaths: []string{
+		reflect.TypeFor[StatusResp]().PkgPath(),
+		reflect.TypeFor[voiceapi.ErrorCode]().PkgPath(),
 	},
 	ExtraSeeds: []reflect.Type{
 		reflect.TypeFor[MessageEnvelope](),

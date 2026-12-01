@@ -147,8 +147,7 @@ func (f *fixture) handleOffer(w http.ResponseWriter, r *http.Request) {
 	}
 	answer, id, err := f.answer(r.Context(), req.SDP)
 	if err != nil {
-		f.log.WarnContext(r.Context(), "offer failed", "err", err)
-		voiceapi.WriteError(f.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeVoiceOfferFailed, Message: "invalid fixture offer"})
+		voiceapi.WriteError(f.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeVoiceOfferFailed, Message: "invalid fixture offer", Cause: err})
 		return
 	}
 	f.writeJSON(w, voicev2.VoiceRTCAnswerResp{SDP: answer, SessionID: id})

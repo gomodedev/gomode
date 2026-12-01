@@ -43,7 +43,17 @@ func WriteJSON(log *slog.Logger, w http.ResponseWriter, status int, v any) {
 	}
 }
 
-// WriteError writes e as a JSON error response with its HTTP status.
-func WriteError(log *slog.Logger, w http.ResponseWriter, e *Error) {
-	WriteJSON(log, w, e.Status, e.Response())
+// WriteError writes e as the JSON error response to r with its HTTP status and
+// the request ID that [apidto.RequestIDHandler] set on r. The body omits the
+// cause. Under the same rid, it logs a 5xx e as an error and another e with a
+// cause as a warning, both with the cause.
+func WriteError(log *slog.Logger, w http.ResponseWriter, r *http.Request, e *Error) {
+	rid := r.Header.Get("X-Request-ID")
+	switch {
+	case e.Status >= http.StatusInternalServerError:
+		log.ErrorContext(r.Context(), "api error", "rid", rid, "err", e)
+	case e.Cause != nil:
+		log.WarnContext(r.Context(), "api error", "rid", rid, "err", e)
+	}
+	WriteJSON(log, w, e.Status, e.Response(rid))
 }

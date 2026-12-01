@@ -738,18 +738,20 @@ func (b *Bridge) ServeTextSession(ctx context.Context, w http.ResponseWriter, r 
 	return b.ServeTextChoice(ctx, w, r, "")
 }
 
-// ServeTextChoice runs a text session bound to the selected backend.
+// ServeTextChoice runs a text session bound to the selected backend. Serve it
+// through the voice gateway handler, which matches the text subprotocol to the
+// route version before it calls this method.
 func (b *Bridge) ServeTextChoice(ctx context.Context, w http.ResponseWriter, r *http.Request, choiceID string) error {
 	connector, err := b.choiceBackend(choiceID, voicev2.VoiceTransportText)
 	if err != nil {
-		voiceapi.WriteError(b.log, w, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: err.Error()})
+		voiceapi.WriteError(b.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: err.Error()})
 		return err
 	}
 	backend, ok := connector.(*localStackBackend)
 	if !ok {
-		err := errors.New("configured voice backend does not serve text sessions")
-		voiceapi.WriteError(b.log, w, &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: err.Error()})
-		return err
+		e := &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "configured voice backend does not serve text sessions"}
+		voiceapi.WriteError(b.log, w, r, e)
+		return e
 	}
 	sessionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -759,8 +761,9 @@ func (b *Bridge) ServeTextChoice(ctx context.Context, w http.ResponseWriter, r *
 	b.textMu.Lock()
 	if b.textCtx.Err() != nil {
 		b.textMu.Unlock()
-		voiceapi.WriteError(b.log, w, &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "voice gateway is shutting down"})
-		return errors.New("voice gateway is shutting down")
+		e := &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "voice gateway is shutting down"}
+		voiceapi.WriteError(b.log, w, r, e)
+		return e
 	}
 	if b.textActive == 0 {
 		b.textDone = make(chan struct{})

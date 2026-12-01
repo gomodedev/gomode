@@ -3,11 +3,13 @@
 package voicegateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -50,7 +52,7 @@ func (f *fakeMediaBridge) DiagnoseVoiceRTC(_ context.Context, sessionID string, 
 type failingMediaBridge struct{ fakeMediaBridge }
 
 func (f *failingMediaBridge) HandleOffer(context.Context, string) (sdpAnswer, sessionID string, err error) {
-	return "", "", errors.New("offer failed")
+	return "", "", errors.New("ice gathering timed out")
 }
 
 func TestNewHandler(t *testing.T) {
@@ -65,7 +67,8 @@ func TestNewHandler(t *testing.T) {
 	t.Run("standalone session operations require bound authorization", func(t *testing.T) {
 		t.Parallel()
 		cfg, serviceJSON := testServiceAuth(t)
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, &fakeMediaBridge{}, nil)
+		var logs bytes.Buffer
+		handler, err := NewHandler(slog.New(slog.NewJSONHandler(&logs, nil)), cfg.TrustedIssuers, &fakeMediaBridge{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,6 +85,21 @@ func TestNewHandler(t *testing.T) {
 		handler.ServeHTTP(w, req)
 		if w.Code != http.StatusOK {
 			t.Fatalf("offer status = %d, want 200: %s", w.Code, w.Body.String())
+		}
+		// A token that fails verification is logged under the rid, not sent.
+		logs.Reset()
+		w = httptest.NewRecorder()
+		req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/session-1/diagnostics", strings.NewReader(`{"client":{}}`))
+		req.Header.Set("Authorization", "Bearer not-a-token")
+		req.Header.Set("X-Request-ID", "client-id-4")
+		handler.ServeHTTP(w, req)
+		assertErrorResponse(t, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, "token does not authorize voice session")
+		var entry struct{ Level, Msg, RID, Err string }
+		if err := json.Unmarshal(logs.Bytes(), &entry, json.MatchCaseInsensitiveNames(true)); err != nil {
+			t.Fatalf("log %q: %v", logs.String(), err)
+		}
+		if cause, ok := strings.CutPrefix(entry.Err, "token does not authorize voice session: "); entry.Level != "WARN" || entry.RID != "client-id-4" || !ok || cause == "" {
+			t.Fatalf("log entry = %+v", entry)
 		}
 		for _, path := range []string{
 			"/api/voicegateway/v2/voice/rtc/session-1/diagnostics",
@@ -143,6 +161,22 @@ func TestNewHandler(t *testing.T) {
 			// Generated clients with request IDs send both headers.
 			if allowed := w.Header().Get("Access-Control-Allow-Headers"); wantOrigin != "" && (!strings.Contains(allowed, "Idempotency-Key") || !strings.Contains(allowed, "X-Request-ID")) {
 				t.Fatalf("allow-headers = %q, want the request ID headers", allowed)
+			}
+		}
+		// A browser client reads the server's request ID only when exposed.
+		for _, tc := range []struct{ origin, want string }{
+			{"https://service.example.com", "Retry-After, X-Request-ID"},
+			{"https://attacker.example.com", ""},
+		} {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/offer", strings.NewReader(`{}`))
+			req.Header.Set("Origin", tc.origin)
+			handler.ServeHTTP(w, req)
+			if got := w.Header().Get("Access-Control-Expose-Headers"); got != tc.want {
+				t.Fatalf("origin %q expose-headers = %q, want %q", tc.origin, got, tc.want)
+			}
+			if tc.want != "" {
+				assertErrorResponse(t, w, http.StatusBadRequest, voiceapi.CodeBadRequest, "sdp is required")
 			}
 		}
 	})
@@ -288,28 +322,51 @@ func TestNewHandler(t *testing.T) {
 	t.Run("offer reports a semantic backend failure", func(t *testing.T) {
 		t.Parallel()
 		cfg, service := testServiceAuth(t)
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, &failingMediaBridge{}, nil)
+		var logs bytes.Buffer
+		handler, err := NewHandler(slog.New(slog.NewJSONHandler(&logs, nil)), cfg.TrustedIssuers, &failingMediaBridge{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/offer", strings.NewReader(`{"sdp":"offer","service":`+service+`}`))
+		req.Header.Set("X-Request-ID", "client-id-1")
 		handler.ServeHTTP(w, req)
+		// The body keeps the cause out; the log has it under the client's ID.
 		assertErrorResponse(t, w, http.StatusInternalServerError, voiceapi.CodeVoiceOfferFailed, "offer failed")
+		if got := w.Header().Get("X-Request-ID"); got != "client-id-1" {
+			t.Fatalf("%s = %q, want client-id-1", "X-Request-ID", got)
+		}
+		var entry struct{ Level, Msg, RID, Err string }
+		if err := json.Unmarshal(logs.Bytes(), &entry, json.MatchCaseInsensitiveNames(true)); err != nil {
+			t.Fatalf("log %q: %v", logs.String(), err)
+		}
+		if entry.Level != "ERROR" || entry.RID != "client-id-1" || entry.Err != "offer failed: ice gathering timed out" {
+			t.Fatalf("log entry = %+v", entry)
+		}
 	})
 
 	t.Run("offer rejects untrusted service", func(t *testing.T) {
 		t.Parallel()
 		cfg := configFile{}
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, &fakeMediaBridge{}, nil)
+		var logs bytes.Buffer
+		handler, err := NewHandler(slog.New(slog.NewJSONHandler(&logs, nil)), cfg.TrustedIssuers, &fakeMediaBridge{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		w := httptest.NewRecorder()
 		body := `{"sdp":"offer","service":{"kind":"example","instanceID":"home","baseURL":"https://service.example.com","token":"dummy"}}`
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/offer", strings.NewReader(body))
+		req.Header.Set("X-Request-ID", "client-id-3")
 		handler.ServeHTTP(w, req)
-		assertErrorResponse(t, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, "no trusted issuer configured for service")
+		// The verification error stays in the log, under the client's ID.
+		assertErrorResponse(t, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, "service token not accepted")
+		var entry struct{ Level, Msg, RID, Err string }
+		if err := json.Unmarshal(logs.Bytes(), &entry, json.MatchCaseInsensitiveNames(true)); err != nil {
+			t.Fatalf("log %q: %v", logs.String(), err)
+		}
+		if entry.Level != "WARN" || entry.RID != "client-id-3" || entry.Err != "service token not accepted: no trusted issuer configured for service" {
+			t.Fatalf("log entry = %+v", entry)
+		}
 	})
 	t.Run("offer rejects token without voice capability", func(t *testing.T) {
 		t.Parallel()
@@ -321,7 +378,7 @@ func TestNewHandler(t *testing.T) {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/offer", strings.NewReader(`{"sdp":"offer","service":`+service+`}`))
 		handler.ServeHTTP(w, req)
-		assertErrorResponse(t, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, "scoped token lacks voice.session capability")
+		assertErrorResponse(t, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, "service token not accepted")
 	})
 }
 
@@ -455,6 +512,9 @@ func assertErrorResponse(t *testing.T, w *httptest.ResponseRecorder, status int,
 	}
 	if resp.Error.Message != message {
 		t.Fatalf("error.message = %q, want %q", resp.Error.Message, message)
+	}
+	if rid := w.Header().Get("X-Request-ID"); rid == "" || resp.Error.RequestID != rid {
+		t.Fatalf("error.request_id = %q, want the %s response header %q", resp.Error.RequestID, "X-Request-ID", rid)
 	}
 }
 

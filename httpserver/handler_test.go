@@ -49,6 +49,39 @@ func TestNewHandler(t *testing.T) {
 			}
 		}
 	})
+	t.Run("request ID", func(t *testing.T) {
+		var buf bytes.Buffer
+		var seen string
+		h, err := httpserver.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			seen = r.Header.Get("X-Request-ID")
+			w.WriteHeader(http.StatusNoContent)
+		}), httpserver.Options{Logger: slog.New(slog.NewJSONHandler(&buf, nil))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, sent := range []string{"client-id", "", "not a token"} {
+			r := httptest.NewRequestWithContext(t.Context(), "GET", "http://voice.example/", http.NoBody)
+			if sent != "" {
+				r.Header.Set("X-Request-ID", sent)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			var entry struct {
+				RID string `json:"rid"`
+			}
+			if err := json.Unmarshal(buf.Bytes(), &entry); err != nil {
+				t.Fatalf("log %q: %v", buf.String(), err)
+			}
+			buf.Reset()
+			got := w.Header().Get("X-Request-ID")
+			if got == "" || (sent == "client-id" && got != sent) || (sent != "client-id" && got == sent) {
+				t.Errorf("sent %q: response %s = %q", sent, "X-Request-ID", got)
+			}
+			if seen != got || entry.RID != got {
+				t.Errorf("sent %q: handler saw %q, access log rid %q, response %q", sent, seen, entry.RID, got)
+			}
+		}
+	})
 	t.Run("invalid config", func(t *testing.T) {
 		if h, err := httpserver.NewHandler(http.NotFoundHandler(), httpserver.Options{}); err == nil || err.Error() != "logger is required" || h != nil {
 			t.Fatalf("nil logger: handler=%v, err=%v", h, err)

@@ -27,16 +27,13 @@ const (
 	textWriteTimeout = 10 * time.Second
 )
 
-// serveTextSession upgrades r to a WebSocket and runs one text session.
+// serveTextSession upgrades r to a WebSocket and runs one text session. The
+// voice gateway handler has matched r's text subprotocol to the route version.
 //
 // The WebSocket carries the same JSON messages as the RTC voice-gateway data
 // channel. websocket.Accept writes its own HTTP error response when the upgrade
 // fails, so a returned error is for logging only.
 func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWriter, r *http.Request, sessionID, activityLogDir string, backend *localStackBackend) error {
-	if !voiceapi.ProtocolV2.AcceptsTextSubprotocol(r.Header.Values("Sec-WebSocket-Protocol")) {
-		http.Error(w, "text subprotocol does not match route version", http.StatusBadRequest)
-		return errors.New("text subprotocol does not match route version")
-	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{voiceapi.ProtocolV2.TextSubprotocol()}})
 	if err != nil {
 		return fmt.Errorf("accept text session: %w", err)

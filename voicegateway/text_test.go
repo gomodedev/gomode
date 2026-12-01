@@ -3,8 +3,11 @@
 package voicegateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -277,6 +280,46 @@ func TestTextSessionRoute(t *testing.T) {
 		}
 		if rec.Code != http.StatusNoContent {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusNoContent)
+		}
+	})
+
+	t.Run("logs each failure once with its request ID", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name, want string
+			serve      func(*slog.Logger, http.ResponseWriter, *http.Request) error
+		}{
+			{"written 5xx", "api error", func(log *slog.Logger, w http.ResponseWriter, r *http.Request) error {
+				e := &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "voice gateway is shutting down"}
+				voiceapi.WriteError(log, w, r, e)
+				return e
+			}},
+			{"session failure", "text voice session failed", func(*slog.Logger, http.ResponseWriter, *http.Request) error {
+				return errors.New("session ended")
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				var logs bytes.Buffer
+				log := slog.New(slog.NewJSONHandler(&logs, nil))
+				handler := NewEmbeddedHandler(log, nil, textSessionServerFunc(func(_ context.Context, w http.ResponseWriter, r *http.Request) error {
+					return tc.serve(log, w, r)
+				}))
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text", http.NoBody)
+				req.Header.Set("X-Request-ID", "client-id-2")
+				handler.ServeHTTP(httptest.NewRecorder(), req)
+				lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+				if len(lines) != 1 {
+					t.Fatalf("logs = %q, want one line", logs.String())
+				}
+				var entry struct{ Msg, RID string }
+				if err := json.Unmarshal([]byte(lines[0]), &entry, json.MatchCaseInsensitiveNames(true)); err != nil {
+					t.Fatal(err)
+				}
+				if entry.Msg != tc.want || entry.RID != "client-id-2" {
+					t.Fatalf("log entry = %+v, want msg %q with rid client-id-2", entry, tc.want)
+				}
+			})
 		}
 	})
 

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/netip"
 	"runtime/trace"
+
+	"github.com/maruel/apisdkgen/apidto"
 )
 
 // OriginChecker resolves a client address and optionally restricts its origin.
@@ -39,8 +41,11 @@ type Options struct {
 	SuccessLevel slog.Level
 }
 
-// NewHandler wraps next with per-request execution trace tasks and trusted
-// metadata and access logging, then optional origin filtering and host checks.
+// NewHandler wraps next with request ID normalization, per-request execution
+// trace tasks, trusted metadata and access logging, then optional origin
+// filtering and host checks. [apidto.RequestIDHandler] runs first, so the
+// access log, rejections, and next see the same X-Request-ID that the response
+// echoes.
 // ClientIP, Origin and RequestOrigin expose the resolved metadata even for
 // rejected requests.
 // The request's RemoteAddr and Host are never rewritten. Routing, authentication,
@@ -66,7 +71,7 @@ func NewHandler(next http.Handler, opts Options) (http.Handler, error) {
 		inner.ServeHTTP(w, r)
 	})
 	next = AccessLog{Handler: next, Logger: opts.Logger, SuccessLevel: opts.SuccessLevel}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return apidto.RequestIDHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, task := trace.NewTask(r.Context(), "http."+r.Method)
 		defer task.End()
 		trace.Log(ctx, "path", r.URL.Path)
@@ -79,7 +84,7 @@ func NewHandler(next http.Handler, opts Options) (http.Handler, error) {
 			info.origin, info.allowed = opts.GeoIP.CheckOrigin(info.clientIP)
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, requestInfoKey{}, info)))
-	}), nil
+	})), nil
 }
 
 // ClientIP returns the trusted client address resolved by NewHandler, or empty

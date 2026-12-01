@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -66,7 +65,6 @@ func TestAccessLog(t *testing.T) {
 			for _, tc := range []struct{ sent, want string }{
 				{"", ""},
 				{"abc", "abc"},
-				{strings.Repeat("x", maxLoggedRequestID+1), strings.Repeat("x", maxLoggedRequestID)},
 			} {
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", http.NoBody)
 				if tc.sent != "" {

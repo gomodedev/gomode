@@ -732,12 +732,13 @@ Error is a gateway message that reports an error.
 
 ### ErrorDetails
 
-ErrorDetails holds the code and message of an API error.
+ErrorDetails holds the code, message, and request ID of an API error.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `code` | `ErrorCode` | Code is the machine-readable error identifier. | yes |
-| `message` | `string` | Message is the human-readable error message. | yes |
+| `message` | `string` | Message is the client-facing error message. It never holds the cause. | yes |
+| `request_id` | `string` | RequestID is the ID of the failed request, which the server logs with the cause. |  |
 
 ### ErrorResponse
 
