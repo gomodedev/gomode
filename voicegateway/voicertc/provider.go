@@ -80,6 +80,7 @@ func (b *realtimeBridgeBackend) voices(ctx context.Context) ([]voicev2.Voice, er
 	for i := range score.Realtime {
 		r := &score.Realtime[i]
 		if r.Realtime != nil && slices.Contains(r.Models, b.model) {
+			// TODO: Use the default voice from genai's scoreboard when it exposes one.
 			openai := b.provider == "openai" || b.provider == "openairesponses"
 			voices := make([]voicev2.Voice, len(r.Realtime.Voices))
 			for i, name := range r.Realtime.Voices {
@@ -645,6 +646,9 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 		}
 		out = append(out, calls...)
 	case genai.RealtimeEventTurnDone:
+		// TODO: For Gemini, schedule speech.ended after queued PCM drains through
+		// RTP. TurnComplete only marks provider completion. Cover queued audio,
+		// interruption races, and audible playback with mute-once.
 		s.assistantSpeaking = false
 		out = append(out, mustGatewayServerMessage(&voicev2.SpeechEnded{Kind: voicev2.MessageKindSpeechEnded, Speaker: voicev2.SpeakerAssistant}))
 	case genai.RealtimeEventError:

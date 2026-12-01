@@ -34,6 +34,9 @@ internal class MicrophoneAudioSource(
     private val scope: CoroutineScope,
     private val input: VoiceAudioInput,
 ) {
+    // TODO(hardware): Verify acoustic barge-in on the phone speaker, a headset, and the car.
+    // Check that playback alone leaves the assistant speaking and that the wearer's speech
+    // interrupts it. Use the Telecom route and gateway interruption logs to correlate failures.
     @Volatile
     var assistantSpeaking = false
     private val mutableRms = MutableStateFlow(0f)

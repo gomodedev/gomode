@@ -283,16 +283,35 @@ public struct Display: Codable {
     }
 }
 
-/// InputDevice lists the inputs that the connected glasses produce. It is the
-/// settings object of the com.fghbuild.gomode/input client capability
-/// extension, whose contract the Go constant InputExtension documents. Servers
-/// must ignore fields they do not know.
+/// InputSourceCapability describes one identifiable source of input on an
+/// [InputDevice].
+public struct InputSourceCapability: Codable {
+    /// Source is the kind of input source. A server ignores values it does not know.
+    public let source: InputSource
+    /// Sides lists the sides when the wearer has one of this source on each
+    /// side and the client can distinguish them. A server ignores values it
+    /// does not know.
+    public let sides: [InputSide]?
+
+    public init(source: InputSource, sides: [InputSide]? = nil) {
+        self.source = source
+        self.sides = sides
+    }
+}
+
+/// InputDevice lists the inputs that the connected glasses produce and the
+/// sources the client can identify. It is the settings object of the
+/// com.fghbuild.gomode/input client capability extension, whose contract
+/// [InputExtension] documents. Servers must ignore fields they do not know.
 public struct InputDevice: Codable {
     /// Inputs is not empty. A server ignores values it does not know.
     public let inputs: [Input]
+    /// Sources lists the identifiable input sources when the client knows them.
+    public let sources: [InputSourceCapability]?
 
-    public init(inputs: [Input]) {
+    public init(inputs: [Input], sources: [InputSourceCapability]? = nil) {
         self.inputs = inputs
+        self.sources = sources
     }
 }
 

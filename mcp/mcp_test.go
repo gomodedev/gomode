@@ -1468,6 +1468,28 @@ func TestClientInput(t *testing.T) {
 			want        gomode.InputDevice
 		}{
 			{"faceclaw", `{"inputs":["down","no","up","yes"]}`, gomode.InputDevice{Inputs: []gomode.Input{gomode.InputDown, gomode.InputNo, gomode.InputUp, gomode.InputYes}}},
+			{
+				"sources and sides",
+				`{"inputs":["yes","up"],"sources":[{"source":"head"},{"source":"temple","sides":["left","right"]}]}`,
+				gomode.InputDevice{
+					Inputs: []gomode.Input{gomode.InputYes, gomode.InputUp},
+					Sources: []gomode.InputSourceCapability{
+						{Source: gomode.InputSourceHead},
+						{Source: gomode.InputSourceTemple, Sides: []gomode.InputSide{gomode.InputSideLeft, gomode.InputSideRight}},
+					},
+				},
+			},
+			{
+				"unknown sources and sides",
+				`{"inputs":["yes"],"sources":[{"source":"head"},{"source":"remote","sides":["right","center"],"hint":"extra"}]}`,
+				gomode.InputDevice{
+					Inputs: []gomode.Input{gomode.InputYes},
+					Sources: []gomode.InputSourceCapability{
+						{Source: gomode.InputSourceHead},
+						{Source: "remote", Sides: []gomode.InputSide{gomode.InputSideRight, "center"}},
+					},
+				},
+			},
 			{"unknown value and field", `{"inputs":["yes","blink"],"rate":2}`, gomode.InputDevice{Inputs: []gomode.Input{gomode.InputYes, "blink"}}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1490,6 +1512,7 @@ func TestClientInput(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct{ name, input, want string }{
 			{"empty", `{"inputs":[]}`, "inputs must not be empty"},
+			{"sources without inputs", `{"sources":[{"source":"head"}]}`, "inputs must not be empty"},
 			{"null", `null`, "inputs must not be empty"},
 			{"wrong type", `{"inputs":"yes"}`, "unmarshal JSON string"},
 		} {

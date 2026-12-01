@@ -435,6 +435,7 @@ func startServer(ctx context.Context, log *slog.Logger, spec serverSpec) (manage
 	return nil, fmt.Errorf("unknown managed server engine %q", spec.engine)
 }
 
+// TODO: Expose a GPU backend setting for the managed NeMo-Speech.cpp server.
 func startNemoSpeechServer(ctx context.Context, log *slog.Logger, model nemospeech.Model) (managedServer, error) {
 	cacheBase, err := os.UserCacheDir()
 	if err != nil {

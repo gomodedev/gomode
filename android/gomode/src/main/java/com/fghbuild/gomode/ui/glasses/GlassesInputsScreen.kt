@@ -122,6 +122,7 @@ private fun InputList(
 // The latest reading of each sensor the connected glasses report, then their batteries. The sensors are
 // collected only while this screen is started, so those that cost power, such as the accelerometer's
 // stream, stop with it. Hidden while the glasses report neither.
+// TODO: Cover sensor and battery readings in the Input Events instrumentation tests.
 @Composable
 private fun SensorPanel(owner: GlassesOwner) {
     val sensing by owner.sensing.collectAsStateWithLifecycle()

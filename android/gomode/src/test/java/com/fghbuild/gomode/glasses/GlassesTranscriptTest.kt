@@ -5,8 +5,10 @@ import android.graphics.Bitmap
 import com.fghbuild.eveng2.G2Display
 import com.fghbuild.eveng2.G2TextPage
 import com.fghbuild.gomode.sdk.v1.Input
+import com.fghbuild.gomode.sdk.v1.InputDevice
 import com.fghbuild.gomode.sdk.v1.InputSide
 import com.fghbuild.gomode.sdk.v1.InputSource
+import com.fghbuild.gomode.sdk.v1.InputSourceCapability
 import com.fghbuild.gomode.sdk.v1.InputTarget
 import com.fghbuild.gomode.voice.InputReply
 import com.fghbuild.gomode.voice.ServerInput
@@ -67,8 +69,13 @@ private const val LINK_REPLY =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-end"
 
 private val G2_FIT = G2ScreenFit(G2TextPage())
-private val HALO = GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit, emptyList())
-private val G2 = GlassesLink.Connected(G2_DISPLAY, G2_FIT, listOf(Input.Down, Input.Up, Input.Yes))
+private val HALO = GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit, null)
+private val G2 =
+    GlassesLink.Connected(
+        G2_DISPLAY,
+        G2_FIT,
+        InputDevice(listOf(Input.Down, Input.Up, Input.Yes), listOf(InputSourceCapability(InputSource.Head))),
+    )
 private val NO_INPUTS = emptyFlow<WearerInput>()
 private val NOD = WearerInput(Input.Yes, InputSource.Head, null)
 private val SWIPE_UP = WearerInput(Input.Up, InputSource.Temple, InputSide.Left)

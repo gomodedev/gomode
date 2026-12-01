@@ -46,6 +46,9 @@ import com.fghbuild.gomode.glasses.HaloScreenFit
 import com.fghbuild.gomode.glasses.haloImageMessages
 import com.fghbuild.gomode.glasses.haloTextMessages
 import com.fghbuild.gomode.sdk.v1.Input
+import com.fghbuild.gomode.sdk.v1.InputDevice
+import com.fghbuild.gomode.sdk.v1.InputSource
+import com.fghbuild.gomode.sdk.v1.InputSourceCapability
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.GoModeApp
 import com.fghbuild.gomode.ui.theme.GoModeTheme
@@ -152,7 +155,7 @@ class GlassesVoiceTranscriptTest {
                     composeRule.onNodeWithContentDescription("End voice").performClick()
                     composeRule.waitUntil(TIMEOUT_MS) { halo.lastSent(haloTextMessages("")) }
                     assertEquals(
-                        GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit, emptyList()),
+                        GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit, null),
                         glasses.state.value.link,
                     )
                 } finally {
@@ -313,7 +316,10 @@ class GlassesVoiceTranscriptTest {
                         GlassesLink.Connected(
                             G2_FACECLAW_DISPLAY,
                             G2PanelFit,
-                            listOf(Input.Down, Input.No, Input.Up, Input.Yes),
+                            InputDevice(
+                                listOf(Input.Down, Input.No, Input.Up, Input.Yes),
+                                listOf(InputSourceCapability(InputSource.Head)),
+                            ),
                         ),
                         glasses.state.value.link,
                     )
@@ -424,9 +430,17 @@ class GlassesVoiceTranscriptTest {
                         .optJSONObject("io.modelcontextprotocol/clientCapabilities")
                         ?.optJSONObject("extensions")
                         ?.optJSONObject("com.fghbuild.gomode/input")
-                        ?.toString()
                 }
-            assertTrue(declared.toString(), declared.all { it == """{"inputs":["down","up","yes"]}""" })
+            assertTrue(declared.isNotEmpty())
+            for (capability in declared) {
+                val value = requireNotNull(capability)
+                assertEquals("""["down","up","yes"]""", value.getJSONArray("inputs").toString())
+                val sources = value.getJSONArray("sources")
+                assertEquals(1, sources.length())
+                val head = sources.getJSONObject(0)
+                assertEquals("head", head.getString("source"))
+                assertFalse(head.has("sides"))
+            }
         }
 
     @Test
@@ -599,7 +613,14 @@ class GlassesVoiceTranscriptTest {
             composeRule.runOnUiThread { call.carDial.cancel() }
             composeRule.waitUntil(TIMEOUT_MS) { call.firmware.shownText() == "" }
             assertEquals(
-                GlassesLink.Connected(G2_DISPLAY, G2ScreenFit(G2TextPage()), listOf(Input.Down, Input.Up, Input.Yes)),
+                GlassesLink.Connected(
+                    G2_DISPLAY,
+                    G2ScreenFit(G2TextPage()),
+                    InputDevice(
+                        listOf(Input.Down, Input.Up, Input.Yes),
+                        listOf(InputSourceCapability(InputSource.Head)),
+                    ),
+                ),
                 call.glasses.state.value.link,
             )
         }

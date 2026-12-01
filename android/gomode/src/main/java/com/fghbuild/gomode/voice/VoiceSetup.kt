@@ -121,9 +121,7 @@ internal suspend fun prepareVoiceSetup(
     if (voiceGatewayURL.isNullOrBlank()) {
         throw VoiceSetupException("Voice is not available for this service")
     }
-    // Single active skill today. SKILL.md frontmatter activation across the
-    // toolGroups catalog (progressive disclosure) is future work; see
-    // docs/PLAN_GOMODE.md phase progressive-skills.
+    // First-group selection matches prepareServiceMcp, which owns the progressive activation TODO.
     val group =
         serviceSettings.webShell.toolGroups
             .firstOrNull()

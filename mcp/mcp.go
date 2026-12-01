@@ -81,11 +81,14 @@ type ErrorCode int
 
 // JSON-RPC error codes returned by the MCP handler.
 const (
-	ParseErrorCode                      ErrorCode = -32700
-	InvalidRequestCode                  ErrorCode = -32600
-	MethodNotFoundCode                  ErrorCode = -32601
-	InvalidParamsCode                   ErrorCode = -32602
-	InternalErrorCode                   ErrorCode = -32603
+	ParseErrorCode     ErrorCode = -32700
+	InvalidRequestCode ErrorCode = -32600
+	MethodNotFoundCode ErrorCode = -32601
+	InvalidParamsCode  ErrorCode = -32602
+	InternalErrorCode  ErrorCode = -32603
+
+	// TODO: Reconcile these codes with the MCP draft (-32021 and -32022),
+	// preserving compatibility for the protocol versions that Go Mode serves.
 	MissingRequiredClientCapabilityCode ErrorCode = -32003
 	UnsupportedProtocolVersionCode      ErrorCode = -32004
 )

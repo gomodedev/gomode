@@ -24,7 +24,6 @@ import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.sdk.v1.Display
-import com.fghbuild.gomode.sdk.v1.Input
 import com.fghbuild.gomode.sdk.v1.InputDevice
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.ble.HaloConnection
@@ -83,13 +82,13 @@ internal sealed interface GlassesLink {
     data object Connecting : GlassesLink
 
     /**
-     * The glasses are up and show [display], one screen of which shows what [screenFit] fits, and
-     * produce [inputs], as [GlassesDisplay.inputs] lists them.
+     * The glasses are up and show [display], one screen of which shows what [screenFit] fits.
+     * [input] declares their inputs and identifiable sources for MCP.
      */
     data class Connected(
         val display: Display,
         val screenFit: ScreenFit,
-        val inputs: List<Input>,
+        val input: InputDevice?,
     ) : GlassesLink
 
     /** The connection ended or failed with [problem]; the owner tries again on its own. */
@@ -256,7 +255,7 @@ internal class GlassesOwner(
     val connectedExtensions: ClientExtensions?
         get() =
             (state.value.link as? GlassesLink.Connected)?.let { link ->
-                ClientExtensions(display = link.display, input = link.inputs.ifEmpty { null }?.let(::InputDevice))
+                ClientExtensions(display = link.display, input = link.input)
             }
 
     /** The connected glasses' display and [GlassesDisplay.screenFit], or null without a connection. */
@@ -593,7 +592,7 @@ internal class GlassesOwner(
                     val glasses = if (background) connectInBackground(connect) else connect(false)
                     retryDelayMs = RECONNECT_INITIAL_DELAY_MS
                     mutableState.update {
-                        it.copy(link = GlassesLink.Connected(glasses.description, glasses.screenFit, glasses.inputs))
+                        it.copy(link = GlassesLink.Connected(glasses.description, glasses.screenFit, glasses.input))
                     }
                     showUntilClosed(glasses)
                 } catch (e: GlassesException) {

@@ -240,6 +240,7 @@ internal fun GoModeApp(
     LaunchedEffect(glassesOwner) { glassesOwner.start() }
 
     val settings = shellSnapshot.settings
+    // TODO: Preserve uncommitted service URL drafts when a call or notification opens another screen.
     val settingsEdits = rememberSettingsEdits(settingsRepository, settings)
     val settingsClient = remember { ServiceSettingsClient() }
     var activeNativeScreen by remember { mutableStateOf<NativeScreen?>(null) }

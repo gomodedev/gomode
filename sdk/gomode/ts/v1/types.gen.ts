@@ -142,14 +142,31 @@ export interface Display {
 }
 
 /**
- * InputDevice lists the inputs that the connected glasses produce. It is the
- * settings object of the com.fghbuild.gomode/input client capability
- * extension, whose contract the Go constant InputExtension documents. Servers
- * must ignore fields they do not know.
+ * InputSourceCapability describes one identifiable source of input on an
+ * [InputDevice].
+ */
+export interface InputSourceCapability {
+  /** Source is the kind of input source. A server ignores values it does not know. */
+  source: InputSource;
+  /**
+   * Sides lists the sides when the wearer has one of this source on each
+   * side and the client can distinguish them. A server ignores values it
+   * does not know.
+   */
+  sides?: InputSide[];
+}
+
+/**
+ * InputDevice lists the inputs that the connected glasses produce and the
+ * sources the client can identify. It is the settings object of the
+ * com.fghbuild.gomode/input client capability extension, whose contract
+ * [InputExtension] documents. Servers must ignore fields they do not know.
  */
 export interface InputDevice {
   /** Inputs is not empty. A server ignores values it does not know. */
   inputs: Input[];
+  /** Sources lists the identifiable input sources when the client knows them. */
+  sources?: InputSourceCapability[];
 }
 
 /**

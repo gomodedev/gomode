@@ -189,13 +189,20 @@
       },
       "InputDevice": {
         "type": "object",
-        "description": "InputDevice lists the inputs that the connected glasses produce. It is the\nsettings object of the com.fghbuild.gomode/input client capability\nextension, whose contract the Go constant InputExtension documents. Servers\nmust ignore fields they do not know.",
+        "description": "InputDevice lists the inputs that the connected glasses produce and the\nsources the client can identify. It is the settings object of the\ncom.fghbuild.gomode/input client capability extension, whose contract\n[InputExtension] documents. Servers must ignore fields they do not know.",
         "properties": {
           "inputs": {
             "type": "array",
             "description": "Inputs is not empty. A server ignores values it does not know.",
             "items": {
               "$ref": "#/components/schemas/Input"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "description": "Sources lists the identifiable input sources when the client knows them.",
+            "items": {
+              "$ref": "#/components/schemas/InputSourceCapability"
             }
           }
         },
@@ -219,6 +226,26 @@
           "temple"
         ],
         "description": "InputSource is what the wearer moved or touched to give an [Input].\n\n- `head`: InputSourceHead is a head movement.\n- `ring`: InputSourceRing is a ring worn on a finger, such as Even Realities R1.\n- `temple`: InputSourceTemple is a touchpad on a temple of the glasses."
+      },
+      "InputSourceCapability": {
+        "type": "object",
+        "description": "InputSourceCapability describes one identifiable source of input on an\n[InputDevice].",
+        "properties": {
+          "sides": {
+            "type": "array",
+            "description": "Sides lists the sides when the wearer has one of this source on each\nside and the client can distinguish them. A server ignores values it\ndoes not know.",
+            "items": {
+              "$ref": "#/components/schemas/InputSide"
+            }
+          },
+          "source": {
+            "$ref": "#/components/schemas/InputSource",
+            "description": "Source is the kind of input source. A server ignores values it does not know."
+          }
+        },
+        "required": [
+          "source"
+        ]
       },
       "InputTarget": {
         "type": "object",

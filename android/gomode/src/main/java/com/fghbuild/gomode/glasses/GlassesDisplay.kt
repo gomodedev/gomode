@@ -4,7 +4,7 @@ package com.fghbuild.gomode.glasses
 import android.graphics.Bitmap
 import androidx.core.graphics.scale
 import com.fghbuild.gomode.sdk.v1.Display
-import com.fghbuild.gomode.sdk.v1.Input
+import com.fghbuild.gomode.sdk.v1.InputDevice
 import com.fghbuild.gomode.voice.PNG_MIME_TYPE
 import com.fghbuild.gomode.voice.VOICE_AUDIO_RATE_HZ
 import kotlinx.coroutines.flow.Flow
@@ -50,10 +50,10 @@ internal interface GlassesDisplay {
     val swipes: Flow<WearerInput>
 
     /**
-     * The inputs that MCP requests declare these glasses produce, in order: their [swipes], and the
-     * nods and shakes that [GlassesSensing.motion] lets HeadGestureDetector find. Empty without any.
+     * The input capability MCP requests declare for these glasses, including the sources they can
+     * identify. Null for glasses without inputs.
      */
-    val inputs: List<Input>
+    val input: InputDevice?
 
     /**
      * Each gesture and system event the glasses report while connected, for the wearer checking

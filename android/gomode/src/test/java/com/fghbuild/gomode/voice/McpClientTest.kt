@@ -10,6 +10,7 @@ import com.fghbuild.gomode.sdk.v1.Input
 import com.fghbuild.gomode.sdk.v1.InputDevice
 import com.fghbuild.gomode.sdk.v1.InputSide
 import com.fghbuild.gomode.sdk.v1.InputSource
+import com.fghbuild.gomode.sdk.v1.InputSourceCapability
 import com.fghbuild.mcp.sdk.v1.ApiException
 import com.fghbuild.mcp.sdk.v1.NotificationMethod
 import com.fghbuild.mcp.sdk.v1.RequestMeta
@@ -350,7 +351,7 @@ class McpClientTest {
                     Json.parseToJsonElement(
                         """{"com.fghbuild.gomode/display":
                         {"width":576,"height":288,"shape":"rectangle","colorSpace":"luminance","bitsPerPixel":4},
-                        "com.fghbuild.gomode/input":{"inputs":["down","up","yes"]}}""",
+                        "com.fghbuild.gomode/input":{"inputs":["down","up","yes"],"sources":[{"source":"head"}]}}""",
                     )
 
                 assertEquals(JsonObject(emptyMap()), capabilities(::callTool))
@@ -358,7 +359,14 @@ class McpClientTest {
                 assertEquals(halo, capabilities(::callTool)["extensions"])
                 assertEquals(halo, capabilities { client.readResource("host://usage", null) }["extensions"])
                 glasses =
-                    ClientExtensions(display = G2_DISPLAY, input = InputDevice(listOf(Input.Down, Input.Up, Input.Yes)))
+                    ClientExtensions(
+                        display = G2_DISPLAY,
+                        input =
+                            InputDevice(
+                                listOf(Input.Down, Input.Up, Input.Yes),
+                                listOf(InputSourceCapability(InputSource.Head)),
+                            ),
+                    )
                 assertEquals(g2, capabilities(::callTool)["extensions"])
                 glasses = null
                 assertEquals(JsonObject(emptyMap()), capabilities(::callTool))

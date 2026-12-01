@@ -144,16 +144,27 @@ documents. Servers must ignore fields they do not know.
 | `bitsPerPixel` | `int` | BitsPerPixel is the pixel depth, from 1 to 24: a pixel shows one of 2^BitsPerPixel luminance levels or colours, as ColorSpace defines. | yes |
 | `imageTypes` | `string[]` | ImageTypes lists the MIME types of the glasses image blocks the client draws on this display, such as "image/png". It is empty when the client draws glasses text alone, as on Even Realities G2 with stock firmware. |  |
 
+### InputSourceCapability
+
+InputSourceCapability describes one identifiable source of input on an
+[InputDevice].
+
+| Field | Type | Description | Required |
+|-------|------|-------------|----------|
+| `source` | `InputSource` | Source is the kind of input source. A server ignores values it does not know. | yes |
+| `sides` | `InputSide[]` | Sides lists the sides when the wearer has one of this source on each side and the client can distinguish them. A server ignores values it does not know. |  |
+
 ### InputDevice
 
-InputDevice lists the inputs that the connected glasses produce. It is the
-settings object of the com.fghbuild.gomode/input client capability
-extension, whose contract the Go constant InputExtension documents. Servers
-must ignore fields they do not know.
+InputDevice lists the inputs that the connected glasses produce and the
+sources the client can identify. It is the settings object of the
+com.fghbuild.gomode/input client capability extension, whose contract
+[InputExtension] documents. Servers must ignore fields they do not know.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `inputs` | `Input[]` | Inputs is not empty. A server ignores values it does not know. | yes |
+| `sources` | `InputSourceCapability[]` | Sources lists the identifiable input sources when the client knows them. |  |
 
 ### ClientExtensions
 

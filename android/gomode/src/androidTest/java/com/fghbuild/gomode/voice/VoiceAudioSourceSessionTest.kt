@@ -74,6 +74,8 @@ class VoiceAudioSourceSessionTest {
     @After
     fun selectPhoneMicrophone() = input.select(VoiceAudioSource.PhoneMicrophone)
 
+    // TODO: Diagnose recognizer startup. In 3 of 5 emulator runs the app never opened a
+    // session with the test recognizer, so the test could not exercise source switching.
     @Test
     @ModelFreeSpeech
     fun deviceRecognitionHearsEachSelectedStreamAndReturnsToThePhoneWhenOneEnds() =

@@ -44,6 +44,9 @@ import com.fghbuild.gomode.sdk.v1.Display
 import com.fghbuild.gomode.sdk.v1.DisplayColorSpace
 import com.fghbuild.gomode.sdk.v1.DisplayShape
 import com.fghbuild.gomode.sdk.v1.Input
+import com.fghbuild.gomode.sdk.v1.InputDevice
+import com.fghbuild.gomode.sdk.v1.InputSource
+import com.fghbuild.gomode.sdk.v1.InputSourceCapability
 import com.fghbuild.gomode.voice.PNG_MIME_TYPE
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -134,8 +137,19 @@ internal sealed class EvenG2Glasses(
     override val closeCause: StateFlow<Exception?> = ended.asStateFlow()
     override val actions: Flow<GlassesAction> = glasses.gestures.mapNotNull { g2Action(it, firmware) }
     override val swipes: Flow<WearerInput> = glasses.gestures.mapNotNull(::g2Swipe)
-    override val inputs: List<Input> =
-        listOfNotNull(Input.Down, Input.No.takeIf { firmware is G2Firmware.Faceclaw }, Input.Up, Input.Yes)
+
+    // Temple scrolls can arrive without their source, and ring input does not establish a paired ring.
+    override val input: InputDevice =
+        InputDevice(
+            inputs =
+                listOfNotNull(
+                    Input.Down,
+                    Input.No.takeIf { firmware is G2Firmware.Faceclaw },
+                    Input.Up,
+                    Input.Yes,
+                ),
+            sources = listOf(InputSourceCapability(InputSource.Head)),
+        )
     override val events: Flow<GlassesEvent> = glasses.events.map(::glassesEvent)
     override val batteries: Flow<List<GlassesBattery>> = glasses.battery.map(::glassesBatteries)
     override val microphone: Flow<ShortArray> = whileConnected(glasses.microphone).buffer(Channel.RENDEZVOUS)

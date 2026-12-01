@@ -279,6 +279,8 @@ internal class G2Session(
         }
     }
 
+    // TODO(hardware): With one arm silent, repeated timeouts drop and reconnect the
+    // responding arm, draining its battery. Verify retry behavior without keeping that arm busy.
     private suspend fun connectBoth() =
         coroutineScope {
             for (arm in listOf(pair.right, pair.left)) {
@@ -817,6 +819,8 @@ internal class G2Session(
      * Returns what is shown.
      */
     private suspend fun createPage(firmware: G2Firmware): G2Content {
+        // TODO(hardware): Try Faceclaw's private stream mode 34 to start its session in place
+        // of the stock create-page and heartbeat flow. Verify page lifecycle on the glasses.
         val target = shown(firmware, desired.value)
         val text =
             (target as? G2Content.Text)
@@ -826,6 +830,8 @@ internal class G2Session(
         val session = ids.session()
         // Set before the request is written: the page may open even when its ACK never arrives.
         pageSession = session
+        // TODO(hardware): Compare logs from the first create after connecting, which can go
+        // unanswered, and the next attempt, which has been observed to acknowledge immediately.
         log("Even G2 page $session requested")
         command(G2HubCommand.CREATE_PAGE) { magic, sync -> G2EvenHub.createPage(page, text, session, magic, sync) }
         log("Even G2 page $session acknowledged")

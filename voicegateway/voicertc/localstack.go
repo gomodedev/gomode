@@ -836,6 +836,8 @@ func (s *localStackSession) speakFragments(ctx, turnCtx context.Context, fragmen
 					return
 				}
 				end := min(off+ttsChunkBytes, len(pcm))
+				// TODO: Bound how far local TTS can queue PCM ahead of RTP
+				// playback and let interruption cancel a blocked enqueue.
 				s.sink.addAssistantPCM(pcm[off:end])
 				audioBytes += end - off
 			}

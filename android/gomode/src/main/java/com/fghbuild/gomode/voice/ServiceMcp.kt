@@ -1,7 +1,6 @@
 // Prepares a service's MCP tools independently of its voice gateway configuration.
 //
-// The shell uses the first webShell.toolGroups entry and registers every tool it lists. It does not
-// read skill files or activation hints; docs/PLAN_GOMODE.md owns progressive skill activation.
+// The shell uses the first webShell.toolGroups entry and registers every tool it lists.
 package com.fghbuild.gomode.voice
 
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
@@ -33,7 +32,14 @@ internal suspend fun prepareServiceMcp(
     glassesExtensions: () -> ClientExtensions?,
     sessionID: String? = null,
 ): ServiceMcp {
-    // First-group activation is shared with voice setup; progressive skill activation is separate work.
+    // TODO: Share progressive skill activation with voice setup. Load names and descriptions
+    // from the manifest and fetch SKILL.md from skillUrl when supplied (SkillFrontmatter in dto.go).
+    // Match activation hints such as location on-device and keep considered locations and activation
+    // state local. On activation, read server instructions and intersect tools/list with the
+    // gomode.mcpServers[].tools allowlist. Cap active skills, unregister tools when their skill
+    // stops matching, and resolve duplicate tool names deterministically. Keep a single tool group
+    // working without additional configuration. Expose active skills and tools in native voice state
+    // and verify activation, deactivation, and tool-name collisions with multi-skill fixtures.
     val group =
         settings.webShell.toolGroups
             .firstOrNull()

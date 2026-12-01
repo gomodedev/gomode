@@ -30,7 +30,13 @@ import (
 // request while connected glasses can produce input, beside the
 // [DisplayExtension] key, and omits it otherwise:
 //
-//	"com.fghbuild.gomode/input": {"inputs": ["down", "no", "up", "yes"]}
+//	"com.fghbuild.gomode/input": {"inputs": ["down", "no", "up", "yes"], "sources": [{"source": "head"}]}
+//
+// Sources are optional. Declare the sources the client can identify on input
+// events from the connected device, and list sides for a source the wearer
+// has on each side when the client can tell them apart. An omitted source or
+// side leaves its availability unspecified. Servers use the source and side
+// of each event to tell where that input came from.
 //
 // # Input target
 //
@@ -136,13 +142,26 @@ const (
 	InputSideRight InputSide = "right"
 )
 
-// InputDevice lists the inputs that the connected glasses produce. It is the
-// settings object of the com.fghbuild.gomode/input client capability
-// extension, whose contract the Go constant InputExtension documents. Servers
-// must ignore fields they do not know.
+// InputDevice lists the inputs that the connected glasses produce and the
+// sources the client can identify. It is the settings object of the
+// com.fghbuild.gomode/input client capability extension, whose contract
+// [InputExtension] documents. Servers must ignore fields they do not know.
 type InputDevice struct {
 	// Inputs is not empty. A server ignores values it does not know.
 	Inputs []Input `json:"inputs"`
+	// Sources lists the identifiable input sources when the client knows them.
+	Sources []InputSourceCapability `json:"sources,omitempty"`
+}
+
+// InputSourceCapability describes one identifiable source of input on an
+// [InputDevice].
+type InputSourceCapability struct {
+	// Source is the kind of input source. A server ignores values it does not know.
+	Source InputSource `json:"source"`
+	// Sides lists the sides when the wearer has one of this source on each
+	// side and the client can distinguish them. A server ignores values it
+	// does not know.
+	Sides []InputSide `json:"sides,omitempty"`
 }
 
 // Validate returns an error if d lists no input.

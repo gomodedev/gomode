@@ -7,7 +7,7 @@ import android.graphics.Bitmap
 import com.fghbuild.gomode.sdk.v1.Display
 import com.fghbuild.gomode.sdk.v1.DisplayColorSpace
 import com.fghbuild.gomode.sdk.v1.DisplayShape
-import com.fghbuild.gomode.sdk.v1.Input
+import com.fghbuild.gomode.sdk.v1.InputDevice
 import com.fghbuild.gomode.voice.PNG_MIME_TYPE
 import com.fghbuild.halo.ble.HaloConnection
 import com.fghbuild.halo.ble.HaloDeviceType
@@ -107,7 +107,7 @@ internal class HaloGlasses private constructor(
 
     // Halo has no swipe or motion sensor; its button starts and stops voice.
     override val swipes: Flow<WearerInput> = emptyFlow()
-    override val inputs: List<Input> = emptyList()
+    override val input: InputDevice? = null
 
     // Go Mode's Halo app reports no battery.
     override val batteries: Flow<List<GlassesBattery>> = flowOf(emptyList())

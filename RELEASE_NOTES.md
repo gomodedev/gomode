@@ -6,6 +6,7 @@
 - Open Input Events to try Even G2 head gestures without starting voice. On Faceclaw, Go Mode recognizes slower shakes and uses sideways motion to distinguish them from nods.
 - Go Mode uses a shorter nod window to avoid interpreting slower incidental head movement as yes.
 - The standalone gateway logs the input, source, and side received by `show_cards` at debug level for hardware testing.
+- The Go Mode input capability can declare identifiable input sources and their sides. Android declares `head` on stock and Faceclaw Even G2.
 - Generated clients send an `X-Request-ID` on each request. Operators can look up that value as `rid` in the access log.
 - OAuth endpoints refuse parameters that are not valid UTF-8, and the voice gateway refuses client messages and model tool-call arguments that are not I-JSON (RFC 7493). Empty tool-call arguments reach clients as `{}`.
 - Every JSON API, SDK, MCP and OAuth endpoint, voice protocol message, and stored file uses `encoding/json/v2`. Go Mode now refuses JSON input whose member names differ in case from the contract, that repeats a member name, that holds invalid UTF-8, or that has data after the value. Empty lists and maps are sent as `[]` and `{}` instead of `null`; the generated TypeScript, Kotlin, and Swift types no longer accept `null` for them.
@@ -26,8 +27,10 @@
 
 ## Documentation updates
 
+- In `docs.gomode.dev/guide/android.md`, document how to connect Even G2 glasses and open Input Events to check swipes and head gestures on stock firmware and Faceclaw.
 - In `docs.gomode.dev/guide/voice.md`, document the standalone gateway's audit directory, Zstandard archives, and 90-day retention.
-- In `docs.gomode.dev/guide/host.md`, show how a server advertises `com.fghbuild.gomode/input`, checks the glasses' declared inputs, and returns a target with its tool result. Explain that input requests carry the originating tool call's `openai/session` when present. Use the gateway's `show_cards` tool as the example and show how to check its debug log for the received source and side. Confirm the gesture flow on hardware before illustrating it.
+- In `docs.gomode.dev/guide/host.md`, show how a server advertises `com.fghbuild.gomode/input`, checks the glasses' declared inputs, and returns a target with its tool result. Explain that input requests carry the originating tool call's `openai/session` when present. Use the gateway's `show_cards` tool and its debug log to show that nods and shakes report `source=head` with no side. Swipes on either temple of an Even G2 running Faceclaw/45 omit both fields because the scroll report has no source. Servers should handle those swipes by direction.
+- In `docs.gomode.dev/guide/host.md`, document the optional `sources` array in the input capability. Each entry has a source kind and can list distinguishable sides. Android currently declares `head` without sides for Even G2. Explain that the capability describes identifiable sources and the input request carries the source and side of the actual gesture when available.
 - In `guide/sdk.md`, document the request ID and the `Idempotency-Key` generated for writes. Callers still need to handle ambiguous write outcomes because the servers do not deduplicate these keys.
 - In `docs.gomode.dev/guide/voice.md`, document the gateway-first upgrade for cross-origin browser voice. At release time, name the first published Go Mode gateway tag containing `8344f4c` in the guide and release body.
 - In `docs.gomode.dev/guide/voice.md`, state that every voice protocol message is I-JSON (valid UTF-8, unique member names): the gateway refuses client messages that are not and never sends tool-call arguments that are not.

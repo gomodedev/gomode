@@ -169,6 +169,8 @@ internal class TelecomCallController(
                         },
                         onSetActive = {},
                         onSetInactive = {
+                            // TODO: Support Telecom hold and resume once the gateway can pause
+                            // and preserve the conversation across those callbacks.
                             // Telecom yields to a cellular or VoIP call; voice disconnects.
                             Log.i(TAG, "Telecom set the voice call inactive")
                             if (activeCall == generation) {
