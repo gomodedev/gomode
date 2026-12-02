@@ -190,69 +190,6 @@ func LoadStore(path string) (store *Store, err error) {
 	return store, nil
 }
 
-// storeVersionProbe reads the version of a store file before its format.
-type storeVersionProbe struct {
-	Version int `json:"version"`
-}
-
-// migrateV5 converts version 5, which holds RFC 3339 times, to version 6,
-// truncating each time to the millisecond.
-//
-// TODO(2026-12-07): delete this function once this date has passed and two release tags contain v6.
-func migrateV5(old *v5.Store) v6.Store {
-	file := v6.Store{
-		Version:                storeVersion,
-		Clients:                make(map[string]v6.Client, len(old.Clients)),
-		RefreshTokens:          make(map[string]v6.RefreshToken, len(old.RefreshTokens)),
-		Grants:                 make(map[string]v6.Grant, len(old.Grants)),
-		Codes:                  make(map[string]v6.Code, len(old.Codes)),
-		Consents:               make(map[string]v6.ConsentParams, len(old.Consents)),
-		DeviceCodes:            make(map[string]*v6.DeviceCode, len(old.DeviceCodes)),
-		DPoPProofs:             migrateV5Times(old.DPoPProofs),
-		DPoPNonces:             migrateV5Times(old.DPoPNonces),
-		ClientAssertionJTIs:    migrateV5Times(old.ClientAssertionJTIs),
-		AccessTokenSigningKeys: make([]v6.SigningKey, 0, len(old.AccessTokenSigningKeys)),
-		CurrentSigningKID:      old.CurrentSigningKID,
-	}
-	for k, c := range old.Clients { //nolint:gocritic // map values are not addressable
-		file.Clients[k] = v6.Client{ID: c.ID, Name: c.Name, RedirectURIs: c.RedirectURIs, TokenEndpointAuthMethod: c.TokenEndpointAuthMethod, GrantTypes: c.GrantTypes, CreatedAt: apidto.FromTime(c.CreatedAt), Provenance: v6.ClientProvenance(c.Provenance)}
-	}
-	for k, r := range old.RefreshTokens { //nolint:gocritic // map values are not addressable
-		file.RefreshTokens[k] = v6.RefreshToken{GrantID: r.GrantID, UserID: r.UserID, ClientID: r.ClientID, Resource: r.Resource, Scope: r.Scope, DPoPJKT: r.DPoPJKT, ExpiresAt: apidto.FromTime(r.ExpiresAt), UsedAt: apidto.FromTime(r.UsedAt), RevokedAt: apidto.FromTime(r.RevokedAt)}
-	}
-	for k, g := range old.Grants { //nolint:gocritic // map values are not addressable
-		file.Grants[k] = v6.Grant{Authority: g.Authority, ID: g.ID, UserID: g.UserID, ClientID: g.ClientID, ClientName: g.ClientName, Resource: g.Resource, Scope: g.Scope, CreatedAt: apidto.FromTime(g.CreatedAt), LastUsedAt: apidto.FromTime(g.LastUsedAt), ExpiresAt: apidto.FromTime(g.ExpiresAt), RevokedAt: apidto.FromTime(g.RevokedAt)}
-	}
-	for k, c := range old.Codes { //nolint:gocritic // map values are not addressable
-		file.Codes[k] = v6.Code{Authority: c.Authority, UserID: c.UserID, ClientID: c.ClientID, RedirectURI: c.RedirectURI, CodeChallenge: c.CodeChallenge, Resource: c.Resource, Scope: c.Scope, ExpiresAt: apidto.FromTime(c.ExpiresAt)}
-	}
-	for k, c := range old.Consents {
-		file.Consents[k] = v6.ConsentParams{Authority: c.Authority, UserID: c.UserID, Params: c.Params, ExpiresAt: apidto.FromTime(c.ExpiresAt)}
-	}
-	for k, d := range old.DeviceCodes {
-		if d == nil {
-			file.DeviceCodes[k] = nil
-			continue
-		}
-		file.DeviceCodes[k] = &v6.DeviceCode{Authority: d.Authority, UserCodeKey: d.UserCodeKey, ClientID: d.ClientID, Scope: d.Scope, UserID: d.UserID, Status: d.Status, ExpiresAt: apidto.FromTime(d.ExpiresAt), IssuedAt: apidto.FromTime(d.IssuedAt)}
-	}
-	for _, k := range old.AccessTokenSigningKeys {
-		file.AccessTokenSigningKeys = append(file.AccessTokenSigningKeys, v6.SigningKey{KID: k.KID, PrivateKeyPEM: k.PrivateKeyPEM, VerifyUntil: apidto.FromTime(k.VerifyUntil)})
-	}
-	return file
-}
-
-// migrateV5Times converts a version 5 map of times to version 6.
-//
-// TODO(2026-12-07): delete this function with migrateV5.
-func migrateV5Times(old map[string]time.Time) map[string]apidto.Time {
-	m := make(map[string]apidto.Time, len(old))
-	for k, t := range old {
-		m[k] = apidto.FromTime(t)
-	}
-	return m
-}
-
 // Save writes the durable OAuth state to its configured path.
 func (s *Store) Save() error {
 	s.ensureMaps()
@@ -553,6 +490,69 @@ func (s *Store) ensureMaps() {
 func (s *Store) pruneExpired(now time.Time) bool {
 	file := storeState{RefreshTokens: s.RefreshTokens, Grants: s.Grants, Codes: s.Codes, Consents: s.Consents, DeviceCodes: s.DeviceCodes, DPoPProofs: s.DPoPProofs, DPoPNonces: s.DPoPNonces, ClientAssertionJTIs: s.ClientAssertionJTIs}
 	return pruneExpiredStore(&file, now)
+}
+
+// storeVersionProbe reads the version of a store file before its format.
+type storeVersionProbe struct {
+	Version int `json:"version"`
+}
+
+// migrateV5 converts version 5, which holds RFC 3339 times, to version 6,
+// truncating each time to the millisecond.
+//
+// TODO(2026-12-07): delete this function once this date has passed and two release tags contain v6.
+func migrateV5(old *v5.Store) v6.Store {
+	file := v6.Store{
+		Version:                storeVersion,
+		Clients:                make(map[string]v6.Client, len(old.Clients)),
+		RefreshTokens:          make(map[string]v6.RefreshToken, len(old.RefreshTokens)),
+		Grants:                 make(map[string]v6.Grant, len(old.Grants)),
+		Codes:                  make(map[string]v6.Code, len(old.Codes)),
+		Consents:               make(map[string]v6.ConsentParams, len(old.Consents)),
+		DeviceCodes:            make(map[string]*v6.DeviceCode, len(old.DeviceCodes)),
+		DPoPProofs:             migrateV5Times(old.DPoPProofs),
+		DPoPNonces:             migrateV5Times(old.DPoPNonces),
+		ClientAssertionJTIs:    migrateV5Times(old.ClientAssertionJTIs),
+		AccessTokenSigningKeys: make([]v6.SigningKey, 0, len(old.AccessTokenSigningKeys)),
+		CurrentSigningKID:      old.CurrentSigningKID,
+	}
+	for k, c := range old.Clients { //nolint:gocritic // map values are not addressable
+		file.Clients[k] = v6.Client{ID: c.ID, Name: c.Name, RedirectURIs: c.RedirectURIs, TokenEndpointAuthMethod: c.TokenEndpointAuthMethod, GrantTypes: c.GrantTypes, CreatedAt: apidto.FromTime(c.CreatedAt), Provenance: v6.ClientProvenance(c.Provenance)}
+	}
+	for k, r := range old.RefreshTokens { //nolint:gocritic // map values are not addressable
+		file.RefreshTokens[k] = v6.RefreshToken{GrantID: r.GrantID, UserID: r.UserID, ClientID: r.ClientID, Resource: r.Resource, Scope: r.Scope, DPoPJKT: r.DPoPJKT, ExpiresAt: apidto.FromTime(r.ExpiresAt), UsedAt: apidto.FromTime(r.UsedAt), RevokedAt: apidto.FromTime(r.RevokedAt)}
+	}
+	for k, g := range old.Grants { //nolint:gocritic // map values are not addressable
+		file.Grants[k] = v6.Grant{Authority: g.Authority, ID: g.ID, UserID: g.UserID, ClientID: g.ClientID, ClientName: g.ClientName, Resource: g.Resource, Scope: g.Scope, CreatedAt: apidto.FromTime(g.CreatedAt), LastUsedAt: apidto.FromTime(g.LastUsedAt), ExpiresAt: apidto.FromTime(g.ExpiresAt), RevokedAt: apidto.FromTime(g.RevokedAt)}
+	}
+	for k, c := range old.Codes { //nolint:gocritic // map values are not addressable
+		file.Codes[k] = v6.Code{Authority: c.Authority, UserID: c.UserID, ClientID: c.ClientID, RedirectURI: c.RedirectURI, CodeChallenge: c.CodeChallenge, Resource: c.Resource, Scope: c.Scope, ExpiresAt: apidto.FromTime(c.ExpiresAt)}
+	}
+	for k, c := range old.Consents {
+		file.Consents[k] = v6.ConsentParams{Authority: c.Authority, UserID: c.UserID, Params: c.Params, ExpiresAt: apidto.FromTime(c.ExpiresAt)}
+	}
+	for k, d := range old.DeviceCodes {
+		if d == nil {
+			file.DeviceCodes[k] = nil
+			continue
+		}
+		file.DeviceCodes[k] = &v6.DeviceCode{Authority: d.Authority, UserCodeKey: d.UserCodeKey, ClientID: d.ClientID, Scope: d.Scope, UserID: d.UserID, Status: d.Status, ExpiresAt: apidto.FromTime(d.ExpiresAt), IssuedAt: apidto.FromTime(d.IssuedAt)}
+	}
+	for _, k := range old.AccessTokenSigningKeys {
+		file.AccessTokenSigningKeys = append(file.AccessTokenSigningKeys, v6.SigningKey{KID: k.KID, PrivateKeyPEM: k.PrivateKeyPEM, VerifyUntil: apidto.FromTime(k.VerifyUntil)})
+	}
+	return file
+}
+
+// migrateV5Times converts a version 5 map of times to version 6.
+//
+// TODO(2026-12-07): delete this function with migrateV5.
+func migrateV5Times(old map[string]time.Time) map[string]apidto.Time {
+	m := make(map[string]apidto.Time, len(old))
+	for k, t := range old {
+		m[k] = apidto.FromTime(t)
+	}
+	return m
 }
 
 type storeState struct {

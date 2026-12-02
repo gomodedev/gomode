@@ -5,7 +5,6 @@ package voicertc
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -30,57 +29,6 @@ type localStackPool struct {
 	entries []*lazyLocalStack
 	changed chan struct{}
 }
-
-type lazyLocalStack struct {
-	pool *localStackPool
-	cfg  voicegateway.Choice
-	log  *slog.Logger
-
-	// workers joins the goroutines watching loaded stacks' managed workers.
-	workers sync.WaitGroup
-
-	// All mutable state belongs to pool.mu. Loading reserves capacity before
-	// releasing the lock so concurrent cold choices cannot exceed the limit.
-	loaded    backendConnector
-	loading   *stackLoad
-	stage     string // current startup step while loading
-	unloading chan struct{}
-	// cancel stops the loading or loaded runtime. Close, unload, and a choice
-	// preempting an unattended startup call it.
-	cancel context.CancelCauseFunc
-	// users counts unreleased acquisitions, including sessions waiting on a
-	// load and sessions of a stack unloaded after its worker exited, until they
-	// close. A waiting session pins the stack it is about to use.
-	users int
-	// leases are the sessions on loaded, which a worker exit ends.
-	leases     []*leasedLocalStackSession
-	idleSince  time.Time
-	timer      *time.Timer
-	closed     bool
-	owner      *localStackBackend
-	references int
-}
-
-// stackLoad is one runtime startup. Startup outlives the session that began it:
-// models take minutes to download and start, and a client that disconnects
-// early usually reconnects. Only closing the stack cancels it.
-type stackLoad struct {
-	done chan struct{}
-	err  error // set before done closes
-	// preempted marks a startup canceled for another choice while no session
-	// waited on it.
-	preempted bool
-}
-
-var (
-	errStackClosed = errors.New("local stack is closed")
-	// errStartupPreempted cancels an unattended startup when another choice
-	// needs its slot.
-	errStartupPreempted = errors.New("local stack startup canceled for another choice")
-)
-
-// errWorkerExited ends sessions whose stack lost a managed worker.
-var errWorkerExited = errors.New("local stack: model worker exited unexpectedly")
 
 func newLocalStackPool(log *slog.Logger, limits voicegateway.RuntimeConfig) *localStackPool {
 	return &localStackPool{log: log, limits: limits, servers: newSharedServers(log, startServer), changed: make(chan struct{})}
@@ -131,64 +79,45 @@ func (p *localStackPool) llmBackend(cfg voicegateway.LLMConfig) *localStackBacke
 	return b
 }
 
-type speechComposition struct {
-	pool *localStackPool
-	llm  voicegateway.LLMConfig
+func (p *localStackPool) realtimeBackend(cfg voicegateway.RealtimeConfig) *lazyLlamaRealtimeBackend {
+	l := &lazyLocalStack{pool: p, cfg: &cfg, log: p.log.With("provider", cfg.Provider, "model", cfg.Model)}
+	p.entries = append(p.entries, l)
+	return &lazyLlamaRealtimeBackend{lazy: l}
 }
 
-func (b *localStackBackend) selectStages(speech voicev2.SpeechConfig, setup *voicev2.SessionSetup) (*lazyLocalStack, error) {
-	c := b.composition
-	cfg := voicegateway.PipelineConfig{LLM: c.llm, TextOnly: speech == clientSpeechConfig()}
-	if setup.RecognitionModelID != "" && speech.Input != voicev2.SpeechLocationGateway {
-		return nil, errors.New("recognitionModelID requires gateway recognition")
-	}
-	if setup.SynthesisModelID != "" && speech.Output != voicev2.SpeechLocationGateway {
-		return nil, errors.New("synthesisModelID requires gateway synthesis")
-	}
-	if speech.Input == voicev2.SpeechLocationGateway {
-		found := false
-		for _, a := range c.pool.recognition {
-			if setup.RecognitionModelID == "" || setup.RecognitionModelID == a.ID {
-				cfg.ASR = a
-				found = true
-				break
-			}
-		}
-		if !found {
-			return nil, fmt.Errorf("recognition model %q is unavailable", setup.RecognitionModelID)
-		}
-	}
-	if speech.Output == voicev2.SpeechLocationGateway {
-		found := false
-		for _, a := range c.pool.synthesis {
-			if setup.SynthesisModelID == "" || setup.SynthesisModelID == a.ID {
-				cfg.TTS = a
-				found = true
-				break
-			}
-		}
-		if !found {
-			return nil, fmt.Errorf("synthesis model %q is unavailable", setup.SynthesisModelID)
-		}
-	}
-	if cfg.TextOnly {
-		return b.variants[0].lazy, nil
-	}
-	p := c.pool
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if b.closed {
-		return nil, errStackClosed
-	}
-	for _, l := range p.entries {
-		if l.owner == b && *l.cfg.(*voicegateway.PipelineConfig) == cfg {
-			l.references++
-			return l, nil
-		}
-	}
-	l := &lazyLocalStack{pool: p, cfg: &cfg, log: p.log.With("provider", cfg.LLM.Provider, "model", cfg.LLM.Model), owner: b, references: 1}
-	p.entries = append(p.entries, l)
-	return l, nil
+func (p *localStackPool) notifyLocked() {
+	close(p.changed)
+	p.changed = make(chan struct{})
+}
+
+type lazyLocalStack struct {
+	pool *localStackPool
+	cfg  voicegateway.Choice
+	log  *slog.Logger
+
+	// workers joins the goroutines watching loaded stacks' managed workers.
+	workers sync.WaitGroup
+
+	// All mutable state belongs to pool.mu. Loading reserves capacity before
+	// releasing the lock so concurrent cold choices cannot exceed the limit.
+	loaded    backendConnector
+	loading   *stackLoad
+	stage     string // current startup step while loading
+	unloading chan struct{}
+	// cancel stops the loading or loaded runtime. Close, unload, and a choice
+	// preempting an unattended startup call it.
+	cancel context.CancelCauseFunc
+	// users counts unreleased acquisitions, including sessions waiting on a
+	// load and sessions of a stack unloaded after its worker exited, until they
+	// close. A waiting session pins the stack it is about to use.
+	users int
+	// leases are the sessions on loaded, which a worker exit ends.
+	leases     []*leasedLocalStackSession
+	idleSince  time.Time
+	timer      *time.Timer
+	closed     bool
+	owner      *localStackBackend
+	references int
 }
 
 // Dynamic combinations survive only while referenced or resident. Loaded idle
@@ -208,153 +137,6 @@ func (l *lazyLocalStack) releaseReference() {
 	defer l.pool.mu.Unlock()
 	l.references--
 	l.pruneLocked()
-}
-
-type speechStackVariant struct {
-	speech voicev2.SpeechConfig
-	lazy   *lazyLocalStack
-}
-
-// negotiatedStackSession admits setup before acquiring any runtime. Each mode
-// has its own pool entry so a client-owned stage cannot pin or initialize an
-// unused worker, even when another session selected gateway speech.
-type negotiatedStackSession struct {
-	backend *localStackBackend
-	native  *lazyLocalStack
-	ctx     context.Context //nolint:containedctx // Negotiation and the loaded lease share this cancellable session lifetime.
-	cancel  context.CancelFunc
-	id      string
-	sink    backendSink
-	text    bool
-
-	op      sync.Mutex
-	session backendSession
-	dynamic *lazyLocalStack
-	closed  bool
-}
-
-func newNegotiatedStackSession(ctx context.Context, backend *localStackBackend, native *lazyLocalStack, id string, sink backendSink, text bool) *negotiatedStackSession {
-	ctx, cancel := context.WithCancel(ctx)
-	return &negotiatedStackSession{backend: backend, native: native, ctx: ctx, cancel: cancel, id: id, sink: sink, text: text}
-}
-
-func (s *negotiatedStackSession) acceptClientMessage(_ context.Context, data []byte) error {
-	s.op.Lock()
-	defer s.op.Unlock()
-	if s.closed {
-		return errSessionClosed
-	}
-	if s.session != nil {
-		return s.session.acceptClientMessage(s.ctx, data)
-	}
-	var setup voicev2.SessionSetup
-	if err := decodeGatewayMessage(data, voicev2.MessageKindSessionSetup, &setup); err != nil {
-		return err
-	}
-	defaults := gatewaySpeechConfig()
-	if s.backend != nil {
-		defaults = s.backend.defaults
-	}
-	if s.text {
-		defaults = clientSpeechConfig()
-	}
-	speech, err := resolveSpeech(setup.Speech, defaults)
-	if err != nil {
-		return err
-	}
-	if s.text && speech != clientSpeechConfig() {
-		return errors.New("text transport requires client recognition and synthesis")
-	}
-	selected := s.native
-	if s.backend == nil || s.backend.composition == nil {
-		if setup.RecognitionModelID != "" || setup.SynthesisModelID != "" {
-			return errors.New("independent speech models require a composable LLM choice")
-		}
-	}
-	switch {
-	case s.backend != nil && s.backend.composition != nil:
-		selected, err = s.backend.selectStages(speech, &setup)
-		if err != nil {
-			return err
-		}
-	case s.backend != nil:
-		for _, v := range s.backend.variants {
-			if v.speech == speech {
-				selected = v.lazy
-				break
-			}
-		}
-	case speech != gatewaySpeechConfig():
-		return errors.New("native audio requires gateway recognition and synthesis")
-	}
-	if selected == nil {
-		return errors.New("selected speech combination is unavailable for this choice")
-	}
-	if err := applySessionPolicy(&setup); err != nil {
-		selected.releaseReference()
-		return err
-	}
-	// Validation used a copy. The backend applies session policy once to the original setup.
-	active, err := selected.connect(s.ctx, s.id, s.sink, s.text)
-	if err != nil {
-		selected.releaseReference()
-		return err
-	}
-	if selected.owner != nil {
-		s.dynamic = selected
-	}
-	s.session = active
-	return active.acceptClientMessage(s.ctx, data)
-}
-
-func (s *negotiatedStackSession) inputSampleRate() int {
-	s.op.Lock()
-	defer s.op.Unlock()
-	if s.session == nil {
-		return 0
-	}
-	return s.session.inputSampleRate()
-}
-
-func (s *negotiatedStackSession) microphoneAudioMode() realtimeAudioMode {
-	s.op.Lock()
-	defer s.op.Unlock()
-	return s.session.microphoneAudioMode()
-}
-
-func (s *negotiatedStackSession) acceptMicPCM(_ context.Context, pcm []byte) error {
-	s.op.Lock()
-	defer s.op.Unlock()
-	if s.session == nil || s.closed {
-		return errors.New("session.setup is required before microphone audio")
-	}
-	return s.session.acceptMicPCM(s.ctx, pcm)
-}
-
-func (s *negotiatedStackSession) close() error {
-	s.cancel()
-	s.op.Lock()
-	defer s.op.Unlock()
-	s.closed = true
-	if s.session != nil {
-		err := s.session.close()
-		if s.dynamic != nil {
-			s.dynamic.releaseReference()
-		}
-		return err
-	}
-	return nil
-}
-
-func (p *localStackPool) realtimeBackend(cfg voicegateway.RealtimeConfig) *lazyLlamaRealtimeBackend {
-	l := &lazyLocalStack{pool: p, cfg: &cfg, log: p.log.With("provider", cfg.Provider, "model", cfg.Model)}
-	p.entries = append(p.entries, l)
-	return &lazyLlamaRealtimeBackend{lazy: l}
-}
-
-func (p *localStackPool) notifyLocked() {
-	close(p.changed)
-	p.changed = make(chan struct{})
 }
 
 // unloadLocked closes clients before their managed processes and only then
@@ -780,6 +562,168 @@ func (l *lazyLocalStack) setStage(message string) {
 		l.stage = message
 		l.pool.notifyLocked()
 	}
+}
+
+// stackLoad is one runtime startup. Startup outlives the session that began it:
+// models take minutes to download and start, and a client that disconnects
+// early usually reconnects. Only closing the stack cancels it.
+type stackLoad struct {
+	done chan struct{}
+	err  error // set before done closes
+	// preempted marks a startup canceled for another choice while no session
+	// waited on it.
+	preempted bool
+}
+
+var (
+	errStackClosed = errors.New("local stack is closed")
+	// errStartupPreempted cancels an unattended startup when another choice
+	// needs its slot.
+	errStartupPreempted = errors.New("local stack startup canceled for another choice")
+)
+
+// errWorkerExited ends sessions whose stack lost a managed worker.
+var errWorkerExited = errors.New("local stack: model worker exited unexpectedly")
+
+type speechComposition struct {
+	pool *localStackPool
+	llm  voicegateway.LLMConfig
+}
+
+type speechStackVariant struct {
+	speech voicev2.SpeechConfig
+	lazy   *lazyLocalStack
+}
+
+// negotiatedStackSession admits setup before acquiring any runtime. Each mode
+// has its own pool entry so a client-owned stage cannot pin or initialize an
+// unused worker, even when another session selected gateway speech.
+type negotiatedStackSession struct {
+	backend *localStackBackend
+	native  *lazyLocalStack
+	ctx     context.Context //nolint:containedctx // Negotiation and the loaded lease share this cancellable session lifetime.
+	cancel  context.CancelFunc
+	id      string
+	sink    backendSink
+	text    bool
+
+	op      sync.Mutex
+	session backendSession
+	dynamic *lazyLocalStack
+	closed  bool
+}
+
+func newNegotiatedStackSession(ctx context.Context, backend *localStackBackend, native *lazyLocalStack, id string, sink backendSink, text bool) *negotiatedStackSession {
+	ctx, cancel := context.WithCancel(ctx)
+	return &negotiatedStackSession{backend: backend, native: native, ctx: ctx, cancel: cancel, id: id, sink: sink, text: text}
+}
+
+func (s *negotiatedStackSession) acceptClientMessage(_ context.Context, data []byte) error {
+	s.op.Lock()
+	defer s.op.Unlock()
+	if s.closed {
+		return errSessionClosed
+	}
+	if s.session != nil {
+		return s.session.acceptClientMessage(s.ctx, data)
+	}
+	var setup voicev2.SessionSetup
+	if err := decodeGatewayMessage(data, voicev2.MessageKindSessionSetup, &setup); err != nil {
+		return err
+	}
+	defaults := gatewaySpeechConfig()
+	if s.backend != nil {
+		defaults = s.backend.defaults
+	}
+	if s.text {
+		defaults = clientSpeechConfig()
+	}
+	speech, err := resolveSpeech(setup.Speech, defaults)
+	if err != nil {
+		return err
+	}
+	if s.text && speech != clientSpeechConfig() {
+		return errors.New("text transport requires client recognition and synthesis")
+	}
+	selected := s.native
+	if s.backend == nil || s.backend.composition == nil {
+		if setup.RecognitionModelID != "" || setup.SynthesisModelID != "" {
+			return errors.New("independent speech models require a composable LLM choice")
+		}
+	}
+	switch {
+	case s.backend != nil && s.backend.composition != nil:
+		selected, err = s.backend.selectStages(speech, &setup)
+		if err != nil {
+			return err
+		}
+	case s.backend != nil:
+		for _, v := range s.backend.variants {
+			if v.speech == speech {
+				selected = v.lazy
+				break
+			}
+		}
+	case speech != gatewaySpeechConfig():
+		return errors.New("native audio requires gateway recognition and synthesis")
+	}
+	if selected == nil {
+		return errors.New("selected speech combination is unavailable for this choice")
+	}
+	if err := applySessionPolicy(&setup); err != nil {
+		selected.releaseReference()
+		return err
+	}
+	// Validation used a copy. The backend applies session policy once to the original setup.
+	active, err := selected.connect(s.ctx, s.id, s.sink, s.text)
+	if err != nil {
+		selected.releaseReference()
+		return err
+	}
+	if selected.owner != nil {
+		s.dynamic = selected
+	}
+	s.session = active
+	return active.acceptClientMessage(s.ctx, data)
+}
+
+func (s *negotiatedStackSession) inputSampleRate() int {
+	s.op.Lock()
+	defer s.op.Unlock()
+	if s.session == nil {
+		return 0
+	}
+	return s.session.inputSampleRate()
+}
+
+func (s *negotiatedStackSession) microphoneAudioMode() realtimeAudioMode {
+	s.op.Lock()
+	defer s.op.Unlock()
+	return s.session.microphoneAudioMode()
+}
+
+func (s *negotiatedStackSession) acceptMicPCM(_ context.Context, pcm []byte) error {
+	s.op.Lock()
+	defer s.op.Unlock()
+	if s.session == nil || s.closed {
+		return errors.New("session.setup is required before microphone audio")
+	}
+	return s.session.acceptMicPCM(s.ctx, pcm)
+}
+
+func (s *negotiatedStackSession) close() error {
+	s.cancel()
+	s.op.Lock()
+	defer s.op.Unlock()
+	s.closed = true
+	if s.session != nil {
+		err := s.session.close()
+		if s.dynamic != nil {
+			s.dynamic.releaseReference()
+		}
+		return err
+	}
+	return nil
 }
 
 type leasedLocalStackSession struct {

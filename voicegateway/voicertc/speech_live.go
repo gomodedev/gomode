@@ -94,35 +94,6 @@ func newLiveASR(p genai.Provider, model string) *liveASR {
 	return &liveASR{provider: p, model: model, languages: liveASRLanguages(p, model), inputLanguage: !declined, rate: rate}
 }
 
-// liveASRLanguages declares the session languages of model on p. Whistle,
-// NeMo-Speech and Vosk export theirs. llama.cpp models, which receive none, are declared
-// by Hugging Face repository. nil accepts any language: an unlisted llama.cpp
-// model is treated as detecting every language, and other providers reject an
-// unsupported one at connect.
-//
-// Voxtral Realtime detects the 13 languages its model card lists
-// (https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602).
-// LFM3-Audio translates non-English speech into English on this path, as
-// measured on liveASR, so it supports English only.
-func liveASRLanguages(p genai.Provider, model string) []string {
-	switch c := p.(type) {
-	case *whistle.Client:
-		return whistle.Languages
-	case *nemospeech.Client:
-		return nemospeech.Model(c.ModelID()).Languages()
-	case *vosk.Client:
-		return vosk.Model(c.ModelID()).Languages()
-	}
-	switch modelRepository(model) {
-	case "ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF":
-		return []string{"ar", "de", "en", "es", "fr", "hi", "it", "ja", "ko", "nl", "pt", "ru", "zh"}
-	case "LiquidAI/LFM3-Audio-2B-GGUF":
-		return []string{"en"}
-	default:
-		return nil
-	}
-}
-
 func (a *liveASR) checkLanguage(lang string) error {
 	if a.languages != nil && !slices.Contains(a.languages, lang) {
 		return newUnsupportedLanguageError(a.model, lang)
@@ -214,4 +185,33 @@ func (a *liveASR) receive(ctx context.Context, s *localStackSession, u *liveUtte
 		}
 	}
 	return "", io.ErrUnexpectedEOF
+}
+
+// liveASRLanguages declares the session languages of model on p. Whistle,
+// NeMo-Speech and Vosk export theirs. llama.cpp models, which receive none, are declared
+// by Hugging Face repository. nil accepts any language: an unlisted llama.cpp
+// model is treated as detecting every language, and other providers reject an
+// unsupported one at connect.
+//
+// Voxtral Realtime detects the 13 languages its model card lists
+// (https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602).
+// LFM3-Audio translates non-English speech into English on this path, as
+// measured on liveASR, so it supports English only.
+func liveASRLanguages(p genai.Provider, model string) []string {
+	switch c := p.(type) {
+	case *whistle.Client:
+		return whistle.Languages
+	case *nemospeech.Client:
+		return nemospeech.Model(c.ModelID()).Languages()
+	case *vosk.Client:
+		return vosk.Model(c.ModelID()).Languages()
+	}
+	switch modelRepository(model) {
+	case "ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF":
+		return []string{"ar", "de", "en", "es", "fr", "hi", "it", "ja", "ko", "nl", "pt", "ru", "zh"}
+	case "LiquidAI/LFM3-Audio-2B-GGUF":
+		return []string{"en"}
+	default:
+		return nil
+	}
 }

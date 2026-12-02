@@ -25,18 +25,6 @@ type sharedServers struct {
 	entries map[serverSpec]*sharedServer
 }
 
-// sharedServer is one server and its startup. Fields after ready closes are
-// immutable except refs and cancel, which belong to sharedServers.mu.
-type sharedServer struct {
-	spec   serverSpec
-	ready  chan struct{}
-	srv    managedServer // set before ready closes unless err is
-	err    error
-	cancel context.CancelFunc
-	// refs counts leases and acquisitions waiting on startup.
-	refs int
-}
-
 func newSharedServers(log *slog.Logger, launch serverStarter) *sharedServers {
 	return &sharedServers{log: log, launch: launch, entries: map[serverSpec]*sharedServer{}}
 }
@@ -92,28 +80,6 @@ func (s *sharedServers) acquire(ctx context.Context, spec serverSpec) (managedSe
 	return l, nil
 }
 
-// exitedLocked reports whether the process exited; such a server is replaced.
-func (e *sharedServer) exitedLocked() bool {
-	select {
-	case <-e.ready:
-	default:
-		return false
-	}
-	if e.err != nil {
-		return true
-	}
-	g, ok := e.srv.(genai.Server)
-	if !ok {
-		return false
-	}
-	select {
-	case <-g.Done():
-		return true
-	default:
-		return false
-	}
-}
-
 // release drops one reference. An exited server stops with its last lease and
 // a startup nobody awaits is canceled; a healthy idle server waits for sweep.
 func (s *sharedServers) release(e *sharedServer) {
@@ -164,6 +130,40 @@ func (s *sharedServers) stop(servers ...*sharedServer) {
 		if err != nil {
 			s.log.Error("voicertc: stop shared server", "engine", e.spec.engine, "model", e.spec.model, "err", err)
 		}
+	}
+}
+
+// sharedServer is one server and its startup. Fields after ready closes are
+// immutable except refs and cancel, which belong to sharedServers.mu.
+type sharedServer struct {
+	spec   serverSpec
+	ready  chan struct{}
+	srv    managedServer // set before ready closes unless err is
+	err    error
+	cancel context.CancelFunc
+	// refs counts leases and acquisitions waiting on startup.
+	refs int
+}
+
+// exitedLocked reports whether the process exited; such a server is replaced.
+func (e *sharedServer) exitedLocked() bool {
+	select {
+	case <-e.ready:
+	default:
+		return false
+	}
+	if e.err != nil {
+		return true
+	}
+	g, ok := e.srv.(genai.Server)
+	if !ok {
+		return false
+	}
+	select {
+	case <-g.Done():
+		return true
+	default:
+		return false
 	}
 }
 

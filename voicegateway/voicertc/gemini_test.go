@@ -48,16 +48,6 @@ type geminiFixtureBackend struct {
 	endpoint *url.URL
 }
 
-func (b *geminiFixtureBackend) connect(ctx context.Context, id string, sink backendSink) (backendSession, error) {
-	s, err := b.realtimeBridgeBackend.connect(ctx, id, sink)
-	if err != nil {
-		return nil, err
-	}
-	hc := s.(*realtimeBridgeSession).provider.HTTPClient()
-	hc.Transport = &geminiTestTransport{base: hc.Transport, endpoint: b.endpoint}
-	return s, nil
-}
-
 func newGeminiFixtureBackend(t *testing.T, script func(context.Context, *websocket.Conn)) *geminiFixtureBackend {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("x-goog-api-key") != "test-key" || r.URL.RawQuery != "" {
@@ -82,6 +72,16 @@ func newGeminiFixtureBackend(t *testing.T, script func(context.Context, *websock
 		realtimeBridgeBackend: realtimeBridgeBackend{log: testlog.New(t), provider: "gemini", apiKey: "test-key", model: "gemini-3.8-live"},
 		endpoint:              endpoint,
 	}
+}
+
+func (b *geminiFixtureBackend) connect(ctx context.Context, id string, sink backendSink) (backendSession, error) {
+	s, err := b.realtimeBridgeBackend.connect(ctx, id, sink)
+	if err != nil {
+		return nil, err
+	}
+	hc := s.(*realtimeBridgeSession).provider.HTTPClient()
+	hc.Transport = &geminiTestTransport{base: hc.Transport, endpoint: b.endpoint}
+	return s, nil
 }
 
 func newGeminiGateway(t *testing.T, script func(context.Context, *websocket.Conn)) (*realtimeBridgeSession, *realtimeEventSink) {
@@ -421,7 +421,13 @@ func TestGeminiBridgeSession(t *testing.T) {
 			go func() {
 				result <- s.acceptClientMessage(t.Context(), []byte(`{"kind":"tool.result","id":"call-1","name":"lookup","result":{}}`))
 			}()
-			for !s.tools.isSending("call-1") {
+			for {
+				s.tools.mu.Lock()
+				_, sending := s.tools.sending["call-1"]
+				s.tools.mu.Unlock()
+				if sending {
+					break
+				}
 				runtime.Gosched()
 			}
 			close(barrier.release)
@@ -637,13 +643,6 @@ func (s *geminiSwapBarrier) clearAssistantAudio() {
 	close(s.reached)
 	<-s.release
 	s.realtimeEventSink.clearAssistantAudio()
-}
-
-func (t *gatewayRealtimeTools) isSending(id string) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	_, ok := t.sending[id]
-	return ok
 }
 
 type geminiTranscriptBarrier struct {

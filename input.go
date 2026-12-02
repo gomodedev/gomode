@@ -153,6 +153,14 @@ type InputDevice struct {
 	Sources []InputSourceCapability `json:"sources,omitempty"`
 }
 
+// Validate returns an error if d lists no input.
+func (d *InputDevice) Validate() error {
+	if len(d.Inputs) == 0 {
+		return errors.New("inputs must not be empty")
+	}
+	return nil
+}
+
 // InputSourceCapability describes one identifiable source of input on an
 // [InputDevice].
 type InputSourceCapability struct {
@@ -162,14 +170,6 @@ type InputSourceCapability struct {
 	// side and the client can distinguish them. A server ignores values it
 	// does not know.
 	Sides []InputSide `json:"sides,omitempty"`
-}
-
-// Validate returns an error if d lists no input.
-func (d *InputDevice) Validate() error {
-	if len(d.Inputs) == 0 {
-		return errors.New("inputs must not be empty")
-	}
-	return nil
 }
 
 // InputTarget routes the wearer's inputs on held glasses content to the

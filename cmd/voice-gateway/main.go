@@ -345,12 +345,6 @@ type restartWatcher struct {
 	wg      sync.WaitGroup
 }
 
-func (w *restartWatcher) Close() error {
-	err := w.watcher.Close()
-	w.wg.Wait()
-	return err
-}
-
 // explicitEnv is the -env-file path or empty.
 func startRestartWatch(ctx context.Context, log *slog.Logger, path, explicitEnv string, cancel context.CancelCauseFunc) (*restartWatcher, error) {
 	absPath, err := filepath.Abs(path)
@@ -460,6 +454,12 @@ func startRestartWatch(ctx context.Context, log *slog.Logger, path, explicitEnv 
 		}
 	})
 	return watcher, nil
+}
+
+func (w *restartWatcher) Close() error {
+	err := w.watcher.Close()
+	w.wg.Wait()
+	return err
 }
 
 // isNormalShutdown accepts intentional cancellation and restart requests only

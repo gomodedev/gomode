@@ -2086,6 +2086,8 @@ func (echoConv) toolResult(context.Context, string, string, jsontext.Value) (llm
 
 func (echoConv) addContext(string) {}
 
+func (c echoConv) respond(ctx context.Context) (llmStep, error) { return c.user(ctx, "") }
+
 // blockingLLM generates until its turn is cancelled and reports each end.
 type blockingLLM struct{ finished chan struct{} }
 
@@ -2108,6 +2110,8 @@ func (l *blockingLLM) toolResult(ctx context.Context, _, _ string, _ jsontext.Va
 }
 
 func (l *blockingLLM) addContext(string) {}
+
+func (l *blockingLLM) respond(ctx context.Context) (llmStep, error) { return l.user(ctx, "") }
 
 type longTTS struct {
 	anyLanguage
@@ -2186,6 +2190,8 @@ func (reasoningConversation) toolResult(context.Context, string, string, jsontex
 }
 
 func (reasoningConversation) addContext(string) {}
+
+func (c reasoningConversation) respond(ctx context.Context) (llmStep, error) { return c.user(ctx, "") }
 
 func reasoningStep() llmStep {
 	const answer = "The first date is earlier."
@@ -2272,6 +2278,8 @@ func (c *fakeConversation) toolResultIDsSnapshot() []string {
 	defer c.mu.Unlock()
 	return slices.Clone(c.toolResultIDs)
 }
+
+func (c *fakeConversation) respond(ctx context.Context) (llmStep, error) { return c.user(ctx, "") }
 
 type fakeGenAICall struct {
 	messages genai.Messages
@@ -2399,14 +2407,6 @@ func (c *smokeLLMConversation) toolResult(context.Context, string, string, jsont
 }
 
 func (c *smokeLLMConversation) addContext(string) {}
-
-func (c echoConv) respond(ctx context.Context) (llmStep, error) { return c.user(ctx, "") }
-
-func (l *blockingLLM) respond(ctx context.Context) (llmStep, error) { return l.user(ctx, "") }
-
-func (c reasoningConversation) respond(ctx context.Context) (llmStep, error) { return c.user(ctx, "") }
-
-func (c *fakeConversation) respond(ctx context.Context) (llmStep, error) { return c.user(ctx, "") }
 
 func (c *smokeLLMConversation) respond(ctx context.Context) (llmStep, error) { return c.user(ctx, "") }
 

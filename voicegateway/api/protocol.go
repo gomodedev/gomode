@@ -7,15 +7,6 @@ import "strings"
 // ProtocolVersion identifies a published voice gateway wire contract.
 type ProtocolVersion uint8
 
-// ProtocolV2 is the current gateway contract.
-const ProtocolV2 ProtocolVersion = 0
-
-// ProtocolVersions returns the published gateway contracts, oldest first. Hosts
-// mount one route prefix per entry, so retiring a version needs no host edit.
-func ProtocolVersions() []ProtocolVersion {
-	return []ProtocolVersion{ProtocolV2}
-}
-
 // String returns the route version name.
 func (v ProtocolVersion) String() string {
 	if v == ProtocolV2 {
@@ -44,4 +35,13 @@ func (v ProtocolVersion) AcceptsTextSubprotocol(headers []string) bool {
 		}
 	}
 	return !offered
+}
+
+// ProtocolV2 is the current gateway contract.
+const ProtocolV2 ProtocolVersion = 0
+
+// ProtocolVersions returns the published gateway contracts, oldest first. Hosts
+// mount one route prefix per entry, so retiring a version needs no host edit.
+func ProtocolVersions() []ProtocolVersion {
+	return []ProtocolVersion{ProtocolV2}
 }

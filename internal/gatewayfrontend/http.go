@@ -120,12 +120,6 @@ type assetHandler struct {
 	cache sync.Map // name to *asset
 }
 
-type asset struct {
-	once sync.Once
-	body []byte
-	err  error
-}
-
 func (h *assetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/")
 	if name == "" {
@@ -168,6 +162,12 @@ func (h *assetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sum := sha256.Sum256(body)
 	w.Header().Set("ETag", fmt.Sprintf("\"%x\"", sum[:16]))
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))
+}
+
+type asset struct {
+	once sync.Once
+	body []byte
+	err  error
 }
 
 // encodingQualities handles explicit exclusions before wildcard defaults.

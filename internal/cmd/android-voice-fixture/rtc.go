@@ -10,23 +10,17 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"fmt"
-	"maps"
 	"math"
-	"net/http"
-	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
 	"github.com/tphakala/go-opus/opus"
 
-	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 )
 
@@ -91,176 +85,6 @@ type mediaPeer struct {
 	held bool
 	// clientOutput silences gateway audio while the client owns speech.
 	clientOutput atomic.Bool
-}
-
-// fixtureConfig closes or opens the fixture's request gates.
-type fixtureConfig struct {
-	SettingsBlocked *bool `json:"settingsBlocked"`
-	FrontendBlocked *bool `json:"frontendBlocked"`
-}
-
-func (f *fixture) handleStats(w http.ResponseWriter, _ *http.Request) {
-	f.mu.Lock()
-	stats := f.stats
-	stats.ToolResults = append([]jsontext.Value(nil), f.stats.ToolResults...)
-	stats.MicFrameSamples = maps.Clone(f.stats.MicFrameSamples)
-	stats.MicTones = maps.Clone(f.stats.MicTones)
-	stats.RTCUserMessages = append([]string{}, f.stats.RTCUserMessages...)
-	stats.ProductionCleanups = append([]string{}, f.stats.ProductionCleanups...)
-	f.mu.Unlock()
-	f.writeJSON(w, stats)
-}
-
-func (f *fixture) handleConfig(w http.ResponseWriter, r *http.Request) {
-	// Each request changes only the gates it names.
-	var cfg fixtureConfig
-	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 1024), &cfg); err != nil {
-		http.Error(w, "invalid fixture config", http.StatusBadRequest)
-		return
-	}
-	f.mu.Lock()
-	if cfg.SettingsBlocked != nil {
-		f.settings.setLocked(*cfg.SettingsBlocked)
-	}
-	if cfg.FrontendBlocked != nil {
-		f.frontend.setLocked(*cfg.FrontendBlocked)
-	}
-	f.mu.Unlock()
-	f.writeJSON(w, map[string]bool{"ok": true})
-}
-
-func (f *fixture) handleFrontend(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	f.stats.FrontendPreparations++
-	released := f.waitLocked(r, &f.frontend)
-	f.mu.Unlock()
-	if released {
-		f.writeJSON(w, []any{})
-	}
-}
-
-func (f *fixture) handleOffer(w http.ResponseWriter, r *http.Request) {
-	var req voicev2.VoiceRTCOfferReq
-	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 1<<20), &req); err != nil {
-		http.Error(w, "invalid offer", http.StatusBadRequest)
-		return
-	}
-	answer, id, err := f.answer(r.Context(), req.SDP)
-	if err != nil {
-		voiceapi.WriteError(f.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeVoiceOfferFailed, Message: "invalid fixture offer", Cause: err})
-		return
-	}
-	f.writeJSON(w, voicev2.VoiceRTCAnswerResp{SDP: answer, SessionID: id})
-}
-
-func (f *fixture) handleClose(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	peer := f.peers[r.PathValue("sessionID")]
-	f.mu.Unlock()
-	if peer != nil {
-		peer.close()
-	}
-	f.writeJSON(w, map[string]string{"status": "ok"})
-}
-
-func (f *fixture) answer(ctx context.Context, offer string) (string, string, error) {
-	var settings webrtc.SettingEngine
-	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
-	settings.SetIncludeLoopbackCandidate(true)
-	if f.rtcIP != "" {
-		// The stock emulator reaches host loopback through its documented 10.0.2.2 alias.
-		// Unlike HTTP, adb reverse cannot forward ICE's bidirectional UDP traffic.
-		if err := settings.SetICEAddressRewriteRules(webrtc.ICEAddressRewriteRule{
-			External: []string{f.rtcIP}, AsCandidateType: webrtc.ICECandidateTypeHost,
-			Mode: webrtc.ICEAddressRewriteReplace,
-		}); err != nil {
-			return "", "", err
-		}
-	}
-	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{})
-	if err != nil {
-		return "", "", err
-	}
-	// A WebRTC session outlives its HTTP offer exchange; close/call teardown owns cancellation.
-	mediaCtx, cancel := context.WithCancel(context.WithoutCancel(ctx)) //nolint:gosec // The peer owns cancellation beyond the offer request.
-	f.mu.Lock()
-	f.stats.RTCOffers++
-	id := fmt.Sprintf("fixture-%d", f.stats.RTCOffers)
-	peer := &mediaPeer{fixture: f, id: id, pc: pc, ctx: mediaCtx, cancel: cancel, done: make(chan struct{})}
-	peer.lifecycle.Go(func() {
-		<-mediaCtx.Done()
-		peer.mu.Lock()
-		peer.closing = true
-		peer.mu.Unlock()
-		if err := pc.Close(); err != nil {
-			f.log.Warn("close fixture peer", "err", err)
-		}
-		peer.workers.Wait()
-		f.mu.Lock()
-		delete(f.peers, id)
-		f.stats.RTCActive--
-		f.mu.Unlock()
-		close(peer.done)
-	})
-	if f.peers == nil {
-		f.peers = make(map[string]*mediaPeer)
-	}
-	f.peers[id] = peer
-	f.stats.RTCActive++
-	f.mu.Unlock()
-	failed := true
-	defer func() {
-		if failed {
-			peer.close()
-		}
-	}()
-	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
-		if state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateClosed {
-			// PeerConnection.Close can wait for its callbacks. Finish closure outside that callback.
-			peer.requestClose()
-		}
-	})
-	pc.OnTrack(peer.receiveMic)
-	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
-		if state == webrtc.ICEConnectionStateDisconnected {
-			peer.requestClose()
-		}
-	})
-	pc.OnDataChannel(peer.handleMessages)
-	track, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{
-		MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2,
-	}, "fixture-assistant", "fixture")
-	if err != nil {
-		return "", "", err
-	}
-	sender, err := pc.AddTrack(track)
-	if err != nil {
-		return "", "", err
-	}
-	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer}); err != nil {
-		return "", "", err
-	}
-	answer, err := pc.CreateAnswer(nil)
-	if err != nil {
-		return "", "", err
-	}
-	gathered := webrtc.GatheringCompletePromise(pc)
-	if err := pc.SetLocalDescription(answer); err != nil {
-		return "", "", err
-	}
-	select {
-	case <-gathered:
-	case <-ctx.Done():
-		return "", "", ctx.Err()
-	}
-	peer.mu.Lock()
-	if !peer.closing {
-		peer.workers.Go(func() { peer.receiveReports(sender) })
-		peer.workers.Go(func() { peer.sendTone(track) })
-	}
-	peer.mu.Unlock()
-	failed = false
-	return pc.LocalDescription().SDP, id, nil
 }
 
 func (p *mediaPeer) close() {
@@ -533,91 +357,8 @@ func (p *mediaPeer) sendTone(track *webrtc.TrackLocalStaticSample) {
 	}
 }
 
-func (f *fixture) recordToolResult(data []byte) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.stats.ToolResults) == 20 {
-		f.stats.ToolResults = f.stats.ToolResults[1:]
-	}
-	f.stats.ToolResults = append(f.stats.ToolResults, append(jsontext.Value(nil), data...))
-}
-
-func (f *fixture) handleTool(w http.ResponseWriter, r *http.Request) {
-	var call voicev2.ToolCall
-	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 8192), &call); err != nil {
-		http.Error(w, "invalid tool call", http.StatusBadRequest)
-		return
-	}
-	call.Kind = voicev2.MessageKindToolCall
-	data, err := json.Marshal(call)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	f.mu.Lock()
-	text := f.textPeer
-	channel := f.rtcChannelLocked()
-	f.mu.Unlock()
-	switch {
-	case channel != nil:
-		err = channel.SendText(string(data))
-	case text != nil:
-		err = text.Write(r.Context(), websocket.MessageText, data)
-	default:
-		http.Error(w, "no connected transport", http.StatusConflict)
-		return
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	f.writeJSON(w, map[string]bool{"ok": true})
-}
-
-// rtcChannelLocked returns a connected WebRTC data channel, or nil. f.mu must be held.
-func (f *fixture) rtcChannelLocked() *webrtc.DataChannel {
-	for _, peer := range f.peers {
-		if peer.dataChannel != nil {
-			return peer.dataChannel
-		}
-	}
-	return nil
-}
-
-// handleInterrupt reports user speech interrupting the current WebRTC turn,
-// as gateway recognition does on barge-in.
-func (f *fixture) handleInterrupt(w http.ResponseWriter, _ *http.Request) {
-	f.mu.Lock()
-	channel := f.rtcChannelLocked()
-	f.mu.Unlock()
-	if channel == nil {
-		http.Error(w, "no connected WebRTC session", http.StatusConflict)
-		return
-	}
-	data, err := json.Marshal(voicev2.Interrupted{Kind: voicev2.MessageKindInterrupted, Source: voicev2.InterruptSourceUser})
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err := channel.SendText(string(data)); err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	f.writeJSON(w, map[string]bool{"ok": true})
-}
-
-// handleDrop closes every WebRTC peer without the client's close request, as a
-// lost gateway does. The client sees ICE disconnect and recovers.
-func (f *fixture) handleDrop(w http.ResponseWriter, _ *http.Request) {
-	f.mu.Lock()
-	peers := slices.Collect(maps.Values(f.peers))
-	f.mu.Unlock()
-	if len(peers) == 0 {
-		http.Error(w, "no WebRTC session", http.StatusConflict)
-		return
-	}
-	for _, peer := range peers {
-		peer.close()
-	}
-	f.writeJSON(w, map[string]bool{"ok": true})
+// fixtureConfig closes or opens the fixture's request gates.
+type fixtureConfig struct {
+	SettingsBlocked *bool `json:"settingsBlocked"`
+	FrontendBlocked *bool `json:"frontendBlocked"`
 }

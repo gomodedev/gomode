@@ -227,6 +227,10 @@ func (c *blockingTurnConversation) toolResult(context.Context, string, string, j
 
 func (c *blockingTurnConversation) addContext(string) {}
 
+func (c *blockingTurnConversation) respond(ctx context.Context) (llmStep, error) {
+	return c.user(ctx, "")
+}
+
 // blockingFirstConversation blocks its first turn until that turn's context is
 // cancelled, then answers later turns with text.
 type blockingFirstConversation struct {
@@ -265,6 +269,10 @@ func (c *blockingFirstConversation) toolResult(context.Context, string, string, 
 }
 
 func (c *blockingFirstConversation) addContext(string) {}
+
+func (c *blockingFirstConversation) respond(ctx context.Context) (llmStep, error) {
+	return c.user(ctx, "")
+}
 
 // newTestTextBridge closes the bridge at cleanup, which waits for its text
 // sessions: httptest does not wait for hijacked WebSocket handlers. Tests that
@@ -699,12 +707,4 @@ func expectToolCall(t *testing.T, ctx context.Context, conn *websocket.Conn) voi
 		t.Fatal(err)
 	}
 	return msg
-}
-
-func (c *blockingTurnConversation) respond(ctx context.Context) (llmStep, error) {
-	return c.user(ctx, "")
-}
-
-func (c *blockingFirstConversation) respond(ctx context.Context) (llmStep, error) {
-	return c.user(ctx, "")
 }

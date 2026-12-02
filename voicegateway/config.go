@@ -71,6 +71,132 @@ type Config struct {
 	Voice []VoiceConfig
 }
 
+// ReadConfig reads dir/ConfigFileName, or the declarations embedded in this
+// module when that file does not exist. A present file replaces the defaults
+// entirely. Unknown keys are errors that name the file and position.
+func ReadConfig(dir string) (Config, error) {
+	path := filepath.Join(dir, ConfigFileName)
+	data, err := os.ReadFile(path) //nolint:gosec // config directory is selected by the operator.
+	if errors.Is(err, fs.ErrNotExist) {
+		return parseConfig(defaultConfig, "embedded "+ConfigFileName)
+	}
+	if err != nil {
+		return Config{}, fmt.Errorf("read voice config: %w", err)
+	}
+	return parseConfig(data, path)
+}
+
+// parseConfig decodes declarations from data; name identifies its source in errors.
+func parseConfig(data []byte, name string) (Config, error) {
+	var choices configdata.Choices
+	dec := toml.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&choices); err != nil {
+		if e, ok := errors.AsType[*toml.DecodeError](err); ok {
+			line, column := e.Position()
+			return Config{}, fmt.Errorf("parse %s:%d:%d: %w", name, line, column, err)
+		}
+		return Config{}, fmt.Errorf("parse %s: %w", name, err)
+	}
+	return configFromTOML(&choices), nil
+}
+
+// configFromTOML converts voice declarations, keeping absent tables nil.
+func configFromTOML(c *configdata.Choices) Config {
+	return Config{
+		Runtime: RuntimeConfig{IdleTimeoutSeconds: c.Runtime.IdleTimeoutSeconds, MaxInstances: c.Runtime.MaxInstances},
+		Realtime: convertSlice(c.Realtime, func(r *configdata.Realtime) RealtimeConfig {
+			return RealtimeConfig{
+				ID: r.ID, Label: r.Label, ModelConfig: modelFromTOML(&r.ModelSettings), Staged: r.Staged, CacheDir: r.CacheDir,
+				Threads: r.Threads, Slots: r.Slots, ContextSize: r.ContextSize, MaxOutputTokens: r.MaxOutputTokens,
+			}
+		}),
+		ASR: convertSlice(c.ASR, func(a *configdata.ASR) ASRConfig {
+			return ASRConfig{ID: a.ID, Label: a.Label, Engine: ASREngine(a.Engine), Provider: a.Provider, Remote: a.Remote, Model: a.Model, ContextSize: a.ContextSize, Slots: a.Slots}
+		}),
+		LLM: convertSlice(c.LLM, func(l *configdata.LLM) LLMConfig {
+			return LLMConfig{ID: l.ID, Label: l.Label, ModelConfig: modelFromTOML(&l.ModelSettings), ContextSize: l.ContextSize, Slots: l.Slots}
+		}),
+		TTS: convertSlice(c.TTS, func(t *configdata.TTS) TTSConfig {
+			return TTSConfig{ID: t.ID, Label: t.Label, Engine: TTSEngine(t.Engine), Provider: t.Provider, Remote: t.Remote, Model: t.Model, Voice: t.Voice, ContextSize: t.ContextSize, Slots: t.Slots}
+		}),
+		Voice: convertSlice(c.Voice, func(v *configdata.Voice) VoiceConfig {
+			return VoiceConfig{ID: v.ID, Label: v.Label, ASR: v.ASR, LLM: v.LLM, TTS: v.TTS}
+		}),
+	}
+}
+
+// Resolve validates declarations, selects omitted defaults, and expands preset
+// references into effective runtime settings. A [[voice]] entry resolves each
+// stage id in its own table; an entry without an id resolves no reference.
+// Reference errors join ResolvedConfig.Validate errors, so a missing id is
+// reported beside the reference that fails because of it.
+// It owns its result slices and leaves declarations unchanged.
+// Recognition, language, and synthesis choices retain declaration order in standalone
+// and embedded host configurations.
+func (c *Config) Resolve() (ResolvedConfig, error) {
+	out := ResolvedConfig{Runtime: c.Runtime, Realtime: slices.Clone(c.Realtime)}
+	out.Runtime.IdleTimeoutSeconds = cmp.Or(out.Runtime.IdleTimeoutSeconds, 3600)
+	out.Runtime.MaxInstances = cmp.Or(out.Runtime.MaxInstances, 2)
+	for i := range out.Realtime {
+		if r := &out.Realtime[i]; r.Provider == "llamacpp" {
+			r.Slots = cmp.Or(r.Slots, DefaultSlots)
+			if r.Staged {
+				r.Effort = cmp.Or(r.Effort, "medium")
+			}
+		}
+	}
+	var errs []error
+	asr := make(map[string]ASRConfig, len(c.ASR))
+	for _, a := range c.ASR {
+		if a.Engine == "" && a.Provider != "" {
+			a.Engine = ASREngineGenAI
+		}
+		a.Label = cmp.Or(a.Label, a.Model, a.ID)
+		if a.ID != "" {
+			asr[a.ID] = a
+		}
+		out.Recognition = append(out.Recognition, a)
+	}
+	tts := make(map[string]TTSConfig, len(c.TTS))
+	for _, t := range c.TTS {
+		if t.Engine == "" && t.Provider != "" {
+			t.Engine = TTSEngineGenAI
+		}
+		t.Label = cmp.Or(t.Label, t.Model, t.ID)
+		if t.ID != "" {
+			tts[t.ID] = t
+		}
+		out.Synthesis = append(out.Synthesis, t)
+	}
+	llms := make(map[string]LLMConfig, len(c.LLM))
+	for _, l := range c.LLM {
+		if l.ID != "" {
+			llms[l.ID] = l
+		}
+		out.LLM = append(out.LLM, l)
+	}
+	for _, v := range c.Voice {
+		a, asrOK := asr[v.ASR]
+		llm, llmOK := llms[v.LLM]
+		t, ttsOK := tts[v.TTS]
+		if v.ASR != "" && !asrOK {
+			errs = append(errs, fmt.Errorf("voice %q: unknown asr %q", v.Label, v.ASR))
+		}
+		if !llmOK {
+			errs = append(errs, fmt.Errorf("voice %q: unknown llm %q", v.Label, v.LLM))
+		}
+		if v.TTS != "" && !ttsOK {
+			errs = append(errs, fmt.Errorf("voice %q: unknown tts %q", v.Label, v.TTS))
+		}
+		out.Pipelines = append(out.Pipelines, PipelineConfig{ID: v.ID, Label: v.Label, ASR: a, LLM: llm, TTS: t})
+	}
+	if err := errors.Join(append(errs, out.Validate())...); err != nil {
+		return ResolvedConfig{}, err
+	}
+	return out, nil
+}
+
 // VoiceConfig names the stages composed into one preset by their ids. ASR and
 // TTS are optional; an omitted stage requires client-owned speech.
 type VoiceConfig struct {
@@ -91,24 +217,6 @@ type ResolvedConfig struct {
 	Pipelines   []PipelineConfig
 	Recognition []ASRConfig
 	Synthesis   []TTSConfig
-}
-
-type providerProbeKey struct {
-	provider string
-	auth     openairesponses.Auth
-}
-
-// Choice is a typed pipeline configuration: *RealtimeConfig, *LLMConfig, or
-// *PipelineConfig. Resolve selects their defaults; each validates itself.
-type Choice interface {
-	validate() error
-}
-
-// ChoiceName is the advertised identity of one choice.
-type ChoiceName struct {
-	// ID is the configured id clients save and select.
-	ID    string
-	Label string
 }
 
 // Choices iterates names and pipeline configurations in client preference order,
@@ -266,58 +374,64 @@ func (c *ResolvedConfig) Available(ctx context.Context, log *slog.Logger) Resolv
 	return out
 }
 
-func (c *ASRConfig) modelConfig() ModelConfig {
-	return ModelConfig{
-		Provider:       c.Provider,
-		Remote:         c.Remote,
-		Model:          c.Model,
-		LlamaCPPServer: c.Provider == "llamacpp" && c.Remote == "",
-	}
-}
-
-func (c *ASRConfig) managedLlama() bool {
-	return c.Engine == ASREngineGenAI && c.modelConfig().LlamaCPPServer
-}
-
-func (c *TTSConfig) managedLlama() bool {
-	return c.Engine == TTSEngineGenAI && c.modelConfig().LlamaCPPServer
-}
-
-// validateManagedServer checks context_size and slots, which size a managed
-// llama.cpp server and nothing else.
-func validateManagedServer(prefix string, size, slots int, managed bool) error {
+// Validate returns an error if c is not a usable runtime configuration.
+func (c *ResolvedConfig) Validate() error {
 	var errs []error
-	switch {
-	case !managed:
-		if size != 0 {
-			errs = append(errs, fmt.Errorf("%s.context_size requires a managed llama.cpp server", prefix))
-		}
-		if slots != 0 {
-			errs = append(errs, fmt.Errorf("%s.slots requires a managed llama.cpp server", prefix))
-		}
-	case size == 0:
-		errs = append(errs, fmt.Errorf("%s.context_size is required for a managed llama.cpp server", prefix))
-	case size < 512 || size > 262144:
-		errs = append(errs, fmt.Errorf("%s.context_size must be between 512 and 262144", prefix))
+	if c.Runtime.IdleTimeoutSeconds < 1 || c.Runtime.IdleTimeoutSeconds > 31536000 || c.Runtime.MaxInstances < 1 {
+		errs = append(errs, errors.New("local_stack_runtime requires idle_timeout_seconds in 1..31536000 and max_instances >= 1"))
 	}
-	if managed && (slots < 0 || slots > 16) {
-		errs = append(errs, fmt.Errorf("%s.slots must be between 1 and 16", prefix))
+	if len(c.Realtime)+len(c.LLM)+len(c.Pipelines) == 0 {
+		errs = append(errs, errors.New("at least one realtime, llm, or voice entry is required"))
+	}
+	for _, a := range c.Recognition {
+		errs = append(errs, validateASR(a))
+	}
+	for _, a := range c.Synthesis {
+		errs = append(errs, validateTTS(a))
+	}
+	choices, recognition, synthesis := ids{}, ids{}, ids{}
+	for i := range c.Realtime {
+		errs = append(errs, choices.add(fmt.Sprintf("realtime entry %d", i+1), c.Realtime[i].Label, c.Realtime[i].ID))
+	}
+	for i := range c.LLM {
+		errs = append(errs, choices.add(fmt.Sprintf("llm entry %d", i+1), c.LLM[i].Label, c.LLM[i].ID))
+	}
+	for i := range c.Pipelines {
+		errs = append(errs, choices.add(fmt.Sprintf("voice entry %d", i+1), c.Pipelines[i].Label, c.Pipelines[i].ID))
+	}
+	for i := range c.Recognition {
+		errs = append(errs, recognition.add(fmt.Sprintf("asr entry %d", i+1), c.Recognition[i].Label, c.Recognition[i].ID))
+	}
+	for i := range c.Synthesis {
+		errs = append(errs, synthesis.add(fmt.Sprintf("tts entry %d", i+1), c.Synthesis[i].Label, c.Synthesis[i].ID))
+	}
+	for name, ch := range c.Choices() {
+		if strings.TrimSpace(name.Label) == "" {
+			errs = append(errs, fmt.Errorf("choice %q: label is required", name.ID))
+		}
+		if err := ch.validate(); err != nil {
+			errs = append(errs, fmt.Errorf("choice %q: %w", name.ID, err))
+		}
 	}
 	return errors.Join(errs...)
 }
 
-func (c *TTSConfig) modelConfig() ModelConfig {
-	return ModelConfig{
-		Provider:       c.Provider,
-		Remote:         c.Remote,
-		Model:          c.Model,
-		LlamaCPPServer: c.Provider == "llamacpp" && c.Remote == "",
-	}
+type providerProbeKey struct {
+	provider string
+	auth     openairesponses.Auth
 }
 
-func (c *ModelConfig) usesDefaultProviderEndpoint() bool {
-	e := providers.All[c.Provider]
-	return !c.LlamaCPPServer && (c.Remote == "" || e.APIKeyEnvVar != "" && !e.APIKeyOptional)
+// Choice is a typed pipeline configuration: *RealtimeConfig, *LLMConfig, or
+// *PipelineConfig. Resolve selects their defaults; each validates itself.
+type Choice interface {
+	validate() error
+}
+
+// ChoiceName is the advertised identity of one choice.
+type ChoiceName struct {
+	// ID is the configured id clients save and select.
+	ID    string
+	Label string
 }
 
 // ModelConfig selects a provider, model, and managed or remote endpoint.
@@ -348,6 +462,18 @@ type ModelConfig struct {
 	// A named variable must be nonempty in the gateway process environment.
 	// Authenticated requests, including redirects, are confined to Remote.
 	APIKeyName string
+}
+
+func modelFromTOML(m *configdata.ModelSettings) ModelConfig {
+	return ModelConfig{
+		LlamaCPPServer: m.LlamaCPPServer, Provider: m.Provider, Auth: openairesponses.Auth(m.Auth), Remote: m.Remote, Model: m.Model,
+		Effort: genai.EffortLevel(m.Effort), OpenRouterSort: openrouter.ProviderSort(m.OpenRouterSort), APIKeyName: m.APIKeyName,
+	}
+}
+
+func (c *ModelConfig) usesDefaultProviderEndpoint() bool {
+	e := providers.All[c.Provider]
+	return !c.LlamaCPPServer && (c.Remote == "" || e.APIKeyEnvVar != "" && !e.APIKeyOptional)
 }
 
 // NewProvider constructs the configured client and identifies subscription
@@ -410,23 +536,6 @@ func (c *ModelConfig) validateAuthentication(prefix string) error {
 	return errors.Join(errs...)
 }
 
-// modelBearerTransport confines the credential to the complete configured URL,
-// including when the HTTP client follows a redirect.
-type modelBearerTransport struct {
-	remote    string
-	key       string
-	transport http.RoundTripper
-}
-
-func (t *modelBearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.String() != t.remote {
-		return nil, errors.New("refusing to send LLM bearer token to a different endpoint")
-	}
-	r := req.Clone(req.Context())
-	r.Header.Set("Authorization", "Bearer "+t.key)
-	return t.transport.RoundTrip(r)
-}
-
 func (c *ModelConfig) validate(prefix string) error {
 	var errs []error
 	errs = append(errs, c.validateAuthentication(prefix))
@@ -458,6 +567,23 @@ func (c *ModelConfig) validate(prefix string) error {
 		errs = append(errs, fmt.Errorf("%s.remote is required for openaicompatible", prefix))
 	}
 	return errors.Join(errs...)
+}
+
+// modelBearerTransport confines the credential to the complete configured URL,
+// including when the HTTP client follows a redirect.
+type modelBearerTransport struct {
+	remote    string
+	key       string
+	transport http.RoundTripper
+}
+
+func (t *modelBearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.String() != t.remote {
+		return nil, errors.New("refusing to send LLM bearer token to a different endpoint")
+	}
+	r := req.Clone(req.Context())
+	r.Header.Set("Authorization", "Bearer "+t.key)
+	return t.transport.RoundTrip(r)
 }
 
 // LLMConfig selects an LLM with independently chosen speech stages.
@@ -494,97 +620,6 @@ type configFile struct {
 	Server         ServerConfig
 	TrustedIssuers []TrustedIssuerConfig
 	Debug          DebugConfig
-}
-
-// Resolve validates the standalone settings and resolves shared voice declarations.
-func (c *configFile) Resolve() (ResolvedConfig, error) {
-	out, err := c.Config.Resolve()
-	var errs []error
-	errs = append(errs, err)
-	if c.Server.HTTP == "" {
-		errs = append(errs, errors.New("server.http is required"))
-	}
-	if err := c.Server.Validate(); err != nil {
-		errs = append(errs, err)
-	}
-	for i := range c.TrustedIssuers {
-		errs = append(errs, validateTrustedIssuer(i, &c.TrustedIssuers[i]))
-	}
-	if err := errors.Join(errs...); err != nil {
-		return ResolvedConfig{}, err
-	}
-	return out, nil
-}
-
-// Resolve validates declarations, selects omitted defaults, and expands preset
-// references into effective runtime settings. A [[voice]] entry resolves each
-// stage id in its own table; an entry without an id resolves no reference.
-// Reference errors join ResolvedConfig.Validate errors, so a missing id is
-// reported beside the reference that fails because of it.
-// It owns its result slices and leaves declarations unchanged.
-// Recognition, language, and synthesis choices retain declaration order in standalone
-// and embedded host configurations.
-func (c *Config) Resolve() (ResolvedConfig, error) {
-	out := ResolvedConfig{Runtime: c.Runtime, Realtime: slices.Clone(c.Realtime)}
-	out.Runtime.IdleTimeoutSeconds = cmp.Or(out.Runtime.IdleTimeoutSeconds, 3600)
-	out.Runtime.MaxInstances = cmp.Or(out.Runtime.MaxInstances, 2)
-	for i := range out.Realtime {
-		if r := &out.Realtime[i]; r.Provider == "llamacpp" {
-			r.Slots = cmp.Or(r.Slots, DefaultSlots)
-			if r.Staged {
-				r.Effort = cmp.Or(r.Effort, "medium")
-			}
-		}
-	}
-	var errs []error
-	asr := make(map[string]ASRConfig, len(c.ASR))
-	for _, a := range c.ASR {
-		if a.Engine == "" && a.Provider != "" {
-			a.Engine = ASREngineGenAI
-		}
-		a.Label = cmp.Or(a.Label, a.Model, a.ID)
-		if a.ID != "" {
-			asr[a.ID] = a
-		}
-		out.Recognition = append(out.Recognition, a)
-	}
-	tts := make(map[string]TTSConfig, len(c.TTS))
-	for _, t := range c.TTS {
-		if t.Engine == "" && t.Provider != "" {
-			t.Engine = TTSEngineGenAI
-		}
-		t.Label = cmp.Or(t.Label, t.Model, t.ID)
-		if t.ID != "" {
-			tts[t.ID] = t
-		}
-		out.Synthesis = append(out.Synthesis, t)
-	}
-	llms := make(map[string]LLMConfig, len(c.LLM))
-	for _, l := range c.LLM {
-		if l.ID != "" {
-			llms[l.ID] = l
-		}
-		out.LLM = append(out.LLM, l)
-	}
-	for _, v := range c.Voice {
-		a, asrOK := asr[v.ASR]
-		llm, llmOK := llms[v.LLM]
-		t, ttsOK := tts[v.TTS]
-		if v.ASR != "" && !asrOK {
-			errs = append(errs, fmt.Errorf("voice %q: unknown asr %q", v.Label, v.ASR))
-		}
-		if !llmOK {
-			errs = append(errs, fmt.Errorf("voice %q: unknown llm %q", v.Label, v.LLM))
-		}
-		if v.TTS != "" && !ttsOK {
-			errs = append(errs, fmt.Errorf("voice %q: unknown tts %q", v.Label, v.TTS))
-		}
-		out.Pipelines = append(out.Pipelines, PipelineConfig{ID: v.ID, Label: v.Label, ASR: a, LLM: llm, TTS: t})
-	}
-	if err := errors.Join(append(errs, out.Validate())...); err != nil {
-		return ResolvedConfig{}, err
-	}
-	return out, nil
 }
 
 // LoadConfig reads standalone gateway settings with listener defaults, and the
@@ -641,45 +676,6 @@ func LoadConfig(path string) (configFile, error) {
 	return cfg, nil
 }
 
-// ConfigFileName is the name of the voice declarations file in a gateway or
-// host configuration directory.
-const ConfigFileName = "voice-choices.toml"
-
-// ReadConfig reads dir/ConfigFileName, or the declarations embedded in this
-// module when that file does not exist. A present file replaces the defaults
-// entirely. Unknown keys are errors that name the file and position.
-func ReadConfig(dir string) (Config, error) {
-	path := filepath.Join(dir, ConfigFileName)
-	data, err := os.ReadFile(path) //nolint:gosec // config directory is selected by the operator.
-	if errors.Is(err, fs.ErrNotExist) {
-		return parseConfig(defaultConfig, "embedded "+ConfigFileName)
-	}
-	if err != nil {
-		return Config{}, fmt.Errorf("read voice config: %w", err)
-	}
-	return parseConfig(data, path)
-}
-
-// defaultConfig is the declarations ReadConfig uses without a file.
-//
-//go:embed voice-choices.toml
-var defaultConfig []byte
-
-// parseConfig decodes declarations from data; name identifies its source in errors.
-func parseConfig(data []byte, name string) (Config, error) {
-	var choices configdata.Choices
-	dec := toml.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&choices); err != nil {
-		if e, ok := errors.AsType[*toml.DecodeError](err); ok {
-			line, column := e.Position()
-			return Config{}, fmt.Errorf("parse %s:%d:%d: %w", name, line, column, err)
-		}
-		return Config{}, fmt.Errorf("parse %s: %w", name, err)
-	}
-	return configFromTOML(&choices), nil
-}
-
 // configFileFromTOML converts config.toml settings; LoadConfig adds the voice declarations.
 func configFileFromTOML(f *configdata.File) configFile {
 	s := &f.Server
@@ -701,37 +697,34 @@ func configFileFromTOML(f *configdata.File) configFile {
 	}
 }
 
-// configFromTOML converts voice declarations, keeping absent tables nil.
-func configFromTOML(c *configdata.Choices) Config {
-	return Config{
-		Runtime: RuntimeConfig{IdleTimeoutSeconds: c.Runtime.IdleTimeoutSeconds, MaxInstances: c.Runtime.MaxInstances},
-		Realtime: convertSlice(c.Realtime, func(r *configdata.Realtime) RealtimeConfig {
-			return RealtimeConfig{
-				ID: r.ID, Label: r.Label, ModelConfig: modelFromTOML(&r.ModelSettings), Staged: r.Staged, CacheDir: r.CacheDir,
-				Threads: r.Threads, Slots: r.Slots, ContextSize: r.ContextSize, MaxOutputTokens: r.MaxOutputTokens,
-			}
-		}),
-		ASR: convertSlice(c.ASR, func(a *configdata.ASR) ASRConfig {
-			return ASRConfig{ID: a.ID, Label: a.Label, Engine: ASREngine(a.Engine), Provider: a.Provider, Remote: a.Remote, Model: a.Model, ContextSize: a.ContextSize, Slots: a.Slots}
-		}),
-		LLM: convertSlice(c.LLM, func(l *configdata.LLM) LLMConfig {
-			return LLMConfig{ID: l.ID, Label: l.Label, ModelConfig: modelFromTOML(&l.ModelSettings), ContextSize: l.ContextSize, Slots: l.Slots}
-		}),
-		TTS: convertSlice(c.TTS, func(t *configdata.TTS) TTSConfig {
-			return TTSConfig{ID: t.ID, Label: t.Label, Engine: TTSEngine(t.Engine), Provider: t.Provider, Remote: t.Remote, Model: t.Model, Voice: t.Voice, ContextSize: t.ContextSize, Slots: t.Slots}
-		}),
-		Voice: convertSlice(c.Voice, func(v *configdata.Voice) VoiceConfig {
-			return VoiceConfig{ID: v.ID, Label: v.Label, ASR: v.ASR, LLM: v.LLM, TTS: v.TTS}
-		}),
+// Resolve validates the standalone settings and resolves shared voice declarations.
+func (c *configFile) Resolve() (ResolvedConfig, error) {
+	out, err := c.Config.Resolve()
+	var errs []error
+	errs = append(errs, err)
+	if c.Server.HTTP == "" {
+		errs = append(errs, errors.New("server.http is required"))
 	}
+	if err := c.Server.Validate(); err != nil {
+		errs = append(errs, err)
+	}
+	for i := range c.TrustedIssuers {
+		errs = append(errs, validateTrustedIssuer(i, &c.TrustedIssuers[i]))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return ResolvedConfig{}, err
+	}
+	return out, nil
 }
 
-func modelFromTOML(m *configdata.ModelSettings) ModelConfig {
-	return ModelConfig{
-		LlamaCPPServer: m.LlamaCPPServer, Provider: m.Provider, Auth: openairesponses.Auth(m.Auth), Remote: m.Remote, Model: m.Model,
-		Effort: genai.EffortLevel(m.Effort), OpenRouterSort: openrouter.ProviderSort(m.OpenRouterSort), APIKeyName: m.APIKeyName,
-	}
-}
+// ConfigFileName is the name of the voice declarations file in a gateway or
+// host configuration directory.
+const ConfigFileName = "voice-choices.toml"
+
+// defaultConfig is the declarations ReadConfig uses without a file.
+//
+//go:embed voice-choices.toml
+var defaultConfig []byte
 
 // convertSlice maps in through f, keeping nil for an absent TOML array.
 func convertSlice[S, T any](in []S, f func(*S) T) []T {
@@ -756,48 +749,6 @@ func DefaultConfigPath() string {
 		base = filepath.Join(home, ".config")
 	}
 	return filepath.Join(base, "voice-gateway", "config.toml")
-}
-
-// Validate returns an error if c is not a usable runtime configuration.
-func (c *ResolvedConfig) Validate() error {
-	var errs []error
-	if c.Runtime.IdleTimeoutSeconds < 1 || c.Runtime.IdleTimeoutSeconds > 31536000 || c.Runtime.MaxInstances < 1 {
-		errs = append(errs, errors.New("local_stack_runtime requires idle_timeout_seconds in 1..31536000 and max_instances >= 1"))
-	}
-	if len(c.Realtime)+len(c.LLM)+len(c.Pipelines) == 0 {
-		errs = append(errs, errors.New("at least one realtime, llm, or voice entry is required"))
-	}
-	for _, a := range c.Recognition {
-		errs = append(errs, validateASR(a))
-	}
-	for _, a := range c.Synthesis {
-		errs = append(errs, validateTTS(a))
-	}
-	choices, recognition, synthesis := ids{}, ids{}, ids{}
-	for i := range c.Realtime {
-		errs = append(errs, choices.add(fmt.Sprintf("realtime entry %d", i+1), c.Realtime[i].Label, c.Realtime[i].ID))
-	}
-	for i := range c.LLM {
-		errs = append(errs, choices.add(fmt.Sprintf("llm entry %d", i+1), c.LLM[i].Label, c.LLM[i].ID))
-	}
-	for i := range c.Pipelines {
-		errs = append(errs, choices.add(fmt.Sprintf("voice entry %d", i+1), c.Pipelines[i].Label, c.Pipelines[i].ID))
-	}
-	for i := range c.Recognition {
-		errs = append(errs, recognition.add(fmt.Sprintf("asr entry %d", i+1), c.Recognition[i].Label, c.Recognition[i].ID))
-	}
-	for i := range c.Synthesis {
-		errs = append(errs, synthesis.add(fmt.Sprintf("tts entry %d", i+1), c.Synthesis[i].Label, c.Synthesis[i].ID))
-	}
-	for name, ch := range c.Choices() {
-		if strings.TrimSpace(name.Label) == "" {
-			errs = append(errs, fmt.Errorf("choice %q: label is required", name.ID))
-		}
-		if err := ch.validate(); err != nil {
-			errs = append(errs, fmt.Errorf("choice %q: %w", name.ID, err))
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // ids is one namespace of advertised ids, mapped to the entry that declared each.
@@ -950,6 +901,19 @@ type ASRConfig struct {
 	Slots int
 }
 
+func (c *ASRConfig) modelConfig() ModelConfig {
+	return ModelConfig{
+		Provider:       c.Provider,
+		Remote:         c.Remote,
+		Model:          c.Model,
+		LlamaCPPServer: c.Provider == "llamacpp" && c.Remote == "",
+	}
+}
+
+func (c *ASRConfig) managedLlama() bool {
+	return c.Engine == ASREngineGenAI && c.modelConfig().LlamaCPPServer
+}
+
 // ASREngine selects how utterances are transcribed.
 type ASREngine string
 
@@ -999,6 +963,42 @@ type TTSConfig struct {
 	// server, 1 to 16; zero selects DefaultSlots. Further requests queue. The
 	// server holds Slots × ContextSize tokens of KV cache.
 	Slots int
+}
+
+func (c *TTSConfig) managedLlama() bool {
+	return c.Engine == TTSEngineGenAI && c.modelConfig().LlamaCPPServer
+}
+
+// validateManagedServer checks context_size and slots, which size a managed
+// llama.cpp server and nothing else.
+func validateManagedServer(prefix string, size, slots int, managed bool) error {
+	var errs []error
+	switch {
+	case !managed:
+		if size != 0 {
+			errs = append(errs, fmt.Errorf("%s.context_size requires a managed llama.cpp server", prefix))
+		}
+		if slots != 0 {
+			errs = append(errs, fmt.Errorf("%s.slots requires a managed llama.cpp server", prefix))
+		}
+	case size == 0:
+		errs = append(errs, fmt.Errorf("%s.context_size is required for a managed llama.cpp server", prefix))
+	case size < 512 || size > 262144:
+		errs = append(errs, fmt.Errorf("%s.context_size must be between 512 and 262144", prefix))
+	}
+	if managed && (slots < 0 || slots > 16) {
+		errs = append(errs, fmt.Errorf("%s.slots must be between 1 and 16", prefix))
+	}
+	return errors.Join(errs...)
+}
+
+func (c *TTSConfig) modelConfig() ModelConfig {
+	return ModelConfig{
+		Provider:       c.Provider,
+		Remote:         c.Remote,
+		Model:          c.Model,
+		LlamaCPPServer: c.Provider == "llamacpp" && c.Remote == "",
+	}
 }
 
 // TTSEngine selects how assistant text is synthesized.

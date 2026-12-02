@@ -730,14 +730,6 @@ type voiceRTCTestSession struct {
 	remoteAudioEnergy chan float64
 }
 
-type voiceRTCMessage struct {
-	kind voicev2.MessageKind
-	data []byte
-}
-
-// voiceRTCOffer exchanges a client SDP offer for the gateway answer and session ID.
-type voiceRTCOffer func(ctx context.Context, sdp string) (sdpAnswer, sessionID string, err error)
-
 func newVoiceRTCTestSession(ctx context.Context, t *testing.T, b backendConnector) *voiceRTCTestSession {
 	br := newTestBridge(ctx, t, b)
 	return connectVoiceRTCClient(ctx, t, br.HandleOffer, &voicev2.SessionSetup{
@@ -980,6 +972,14 @@ func (s *voiceRTCTestSession) writeMicAudio(ctx context.Context, t *testing.T, n
 		}
 	}
 }
+
+type voiceRTCMessage struct {
+	kind voicev2.MessageKind
+	data []byte
+}
+
+// voiceRTCOffer exchanges a client SDP offer for the gateway answer and session ID.
+type voiceRTCOffer func(ctx context.Context, sdp string) (sdpAnswer, sessionID string, err error)
 
 func TestBridge(t *testing.T) {
 	t.Parallel()

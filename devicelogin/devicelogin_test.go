@@ -434,6 +434,12 @@ type blockingWriter struct {
 	release chan struct{}
 }
 
+func (w *blockingWriter) WriteHeader(status int) {
+	close(w.entered)
+	<-w.release
+	w.ResponseRecorder.WriteHeader(status)
+}
+
 func awaitTestValue[T any](t *testing.T, ch <-chan T) T {
 	select {
 	case value := <-ch:
@@ -443,12 +449,6 @@ func awaitTestValue[T any](t *testing.T, ch <-chan T) T {
 		var zero T
 		return zero
 	}
-}
-
-func (w *blockingWriter) WriteHeader(status int) {
-	close(w.entered)
-	<-w.release
-	w.ResponseRecorder.WriteHeader(status)
 }
 
 func testServerConcurrency(t *testing.T) {

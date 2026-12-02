@@ -15,6 +15,7 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"golang.org/x/text/language"
 	"golang.org/x/text/language/display"
 
+	"github.com/gomodedev/gomode/voicegateway"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 )
 
@@ -67,6 +69,10 @@ func newUnsupportedLanguageError(model, lang string) *unsupportedLanguageError {
 	return &unsupportedLanguageError{model: modelRepository(model), language: lang}
 }
 
+func (e *unsupportedLanguageError) Error() string {
+	return e.model + " does not support " + languageName(e.language)
+}
+
 // modelRepository returns the Hugging Face repository of an "Author/Repo/File"
 // or "Author/Repo:Quant" model, the file name of an absolute local path, and
 // any other model unchanged.
@@ -81,10 +87,6 @@ func modelRepository(model string) string {
 		return repo
 	}
 	return model
-}
-
-func (e *unsupportedLanguageError) Error() string {
-	return e.model + " does not support " + languageName(e.language)
 }
 
 // languageName is the English name of an ISO 639 language, such as "French".
@@ -230,6 +232,61 @@ func (b *localStackBackend) speechModes() []voicev2.SpeechConfig {
 // newTextSession creates a client-speech session that shares this backend's LLM.
 func (b *localStackBackend) newTextSession(ctx context.Context, sessionID string, sink backendSink) (backendSession, error) {
 	return newNegotiatedStackSession(ctx, b, nil, sessionID, sink, true), nil
+}
+
+func (b *localStackBackend) selectStages(speech voicev2.SpeechConfig, setup *voicev2.SessionSetup) (*lazyLocalStack, error) {
+	c := b.composition
+	cfg := voicegateway.PipelineConfig{LLM: c.llm, TextOnly: speech == clientSpeechConfig()}
+	if setup.RecognitionModelID != "" && speech.Input != voicev2.SpeechLocationGateway {
+		return nil, errors.New("recognitionModelID requires gateway recognition")
+	}
+	if setup.SynthesisModelID != "" && speech.Output != voicev2.SpeechLocationGateway {
+		return nil, errors.New("synthesisModelID requires gateway synthesis")
+	}
+	if speech.Input == voicev2.SpeechLocationGateway {
+		found := false
+		for _, a := range c.pool.recognition {
+			if setup.RecognitionModelID == "" || setup.RecognitionModelID == a.ID {
+				cfg.ASR = a
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("recognition model %q is unavailable", setup.RecognitionModelID)
+		}
+	}
+	if speech.Output == voicev2.SpeechLocationGateway {
+		found := false
+		for _, a := range c.pool.synthesis {
+			if setup.SynthesisModelID == "" || setup.SynthesisModelID == a.ID {
+				cfg.TTS = a
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("synthesis model %q is unavailable", setup.SynthesisModelID)
+		}
+	}
+	if cfg.TextOnly {
+		return b.variants[0].lazy, nil
+	}
+	p := c.pool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if b.closed {
+		return nil, errStackClosed
+	}
+	for _, l := range p.entries {
+		if l.owner == b && *l.cfg.(*voicegateway.PipelineConfig) == cfg {
+			l.references++
+			return l, nil
+		}
+	}
+	l := &lazyLocalStack{pool: p, cfg: &cfg, log: p.log.With("provider", cfg.LLM.Provider, "model", cfg.LLM.Model), owner: b, references: 1}
+	p.entries = append(p.entries, l)
+	return l, nil
 }
 
 // localStackRuntime owns the loaded VAD→ASR→LLM→TTS adapters and their clients.
@@ -961,6 +1018,210 @@ func (s *localStackSession) reportTurnError(scope string, err error) {
 		message += ": " + detail
 	}
 	s.sink.sendTurnError(s.baseCtx, message) //nolint:contextcheck // turn goroutines run on the session lifetime context
+}
+
+func (s *localStackSession) acceptLiveMicPCM(pcm []byte) error {
+	s.micMu.Lock()
+	defer s.micMu.Unlock()
+	if s.liveCapture != nil && s.liveCapture.ctx.Err() != nil {
+		s.liveCapture = nil
+		s.liveGate.finish()
+	}
+	for chunk := range s.liveGate.push(pcm) {
+		if chunk.start {
+			if s.clientOutput || s.isSpeaking() {
+				s.bargeIn(voicev2.InterruptSourceUser, "")
+			}
+			s.liveCapture = s.startLiveUtterance()
+		}
+		u := s.liveCapture
+		if u == nil {
+			continue
+		}
+		select {
+		case u.audio <- liveASRAudio{pcm: append([]byte(nil), chunk.audio...), end: chunk.end}:
+			if chunk.end {
+				s.liveCapture = nil
+			}
+		default:
+			u.cancel()
+			s.clearLiveDraft(u.id)
+			connected := u.connected.Load()
+			s.log.WarnContext(s.baseCtx, "voicertc: live ASR queue full", "session", s.id, "utterance", u.id, "connected", connected, "age", time.Since(u.started))
+			err := errors.New("speech recognition fell behind; please repeat")
+			if !connected {
+				err = errors.New("no speech recognizer became available; please repeat")
+			}
+			s.reportTurnError("asr", err)
+			s.liveCapture = nil
+			s.liveGate.finish()
+			return nil
+		}
+	}
+	return nil
+}
+
+func (s *localStackSession) startLiveUtterance() *liveUtterance {
+	s.events.Lock()
+	defer s.events.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.conv == nil {
+		return nil
+	}
+	if s.liveRecognizing >= liveASRMaxRecognizing {
+		s.log.WarnContext(s.baseCtx, "voicertc: live ASR recognizers exhausted", "session", s.id, "recognizing", s.liveRecognizing, "pending", len(s.livePending))
+		s.reportTurnError("asr", errors.New("speech recognition is busy with earlier utterances; please repeat"))
+		return nil
+	}
+	if s.turnCancel != nil {
+		s.turnCancel()
+		s.turnCancel = nil
+	}
+	s.turnGeneration++
+	generation := s.turnGeneration
+	s.liveSequence++
+	ctx, cancel := context.WithTimeout(s.baseCtx, time.Minute)
+	u := &liveUtterance{id: s.id + "-asr-" + strconv.FormatUint(s.liveSequence, 10), ctx: ctx, cancel: cancel, started: time.Now(), audio: make(chan liveASRAudio, liveASRQueueFrames), previous: s.transcriptionTail, done: make(chan struct{})}
+	s.transcriptionTail = u.done
+	s.livePending[u.id] = u
+	s.liveRecognizing++
+	if s.liveDraftID != "" {
+		s.emit(&voicev2.TranscriptDraft{Kind: voicev2.MessageKindTranscriptDraft, ID: s.liveDraftID})
+	}
+	s.liveDraftID = u.id
+	s.emit(&voicev2.UserSpeechStarted{Kind: voicev2.MessageKindUserSpeechStarted})
+	s.emit(&voicev2.TranscriptDraft{Kind: voicev2.MessageKindTranscriptDraft, ID: u.id})
+	s.emit(&voicev2.TurnStatus{Kind: voicev2.MessageKindTurnStatus, State: voicev2.TurnStateIdle})
+	lang := s.language
+	s.turns.Go(func() error {
+		defer s.finishTurn(generation)
+		defer s.clearLiveDraft(u.id)
+		defer func() {
+			if errors.Is(u.ctx.Err(), context.DeadlineExceeded) && s.baseCtx.Err() == nil {
+				s.reportTurnError("asr", errors.New("speech recognition timed out; please repeat"))
+			}
+			cancel()
+			// Retirement carries the predecessor barrier even when this input
+			// failed or was canceled. A successor cannot overtake an older turn.
+			if u.previous != nil {
+				select {
+				case <-u.previous:
+				case <-s.baseCtx.Done():
+				}
+			}
+			close(u.done)
+			s.mu.Lock()
+			delete(s.livePending, u.id)
+			s.mu.Unlock()
+		}()
+		text, err := s.liveASR.transcribe(s, u, lang)
+		s.mu.Lock()
+		s.liveRecognizing--
+		s.mu.Unlock()
+		if err != nil {
+			s.clearLiveDraft(u.id)
+			s.warnTurn(u.ctx, "asr", err)
+			return nil
+		}
+		if u.previous != nil {
+			select {
+			case <-u.previous:
+			case <-u.ctx.Done():
+				return nil
+			}
+		}
+		s.commitLiveUtterance(u, text)
+		return nil
+	})
+	return u
+}
+
+func (s *localStackSession) publishLiveDraft(u *liveUtterance, text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed && u.ctx.Err() == nil && s.liveDraftID == u.id {
+		s.emit(&voicev2.TranscriptDraft{Kind: voicev2.MessageKindTranscriptDraft, ID: u.id, Text: text})
+	}
+}
+
+func (s *localStackSession) sendLiveAudio(ctx context.Context, u *liveUtterance, send func(context.Context, []byte) error, finish func(context.Context) error) error {
+	for {
+		select {
+		case chunk := <-u.audio:
+			if len(chunk.pcm) == 0 || len(chunk.pcm)%2 != 0 || len(chunk.pcm) > s.liveASR.rate*2 {
+				return errors.New("live speech requires 1..1000ms of aligned PCM16")
+			}
+			if err := send(ctx, chunk.pcm); err != nil {
+				return err
+			}
+			if chunk.end {
+				s.mu.Lock()
+				if s.liveDraftID == u.id && u.ctx.Err() == nil {
+					s.emit(&voicev2.TurnStatus{Kind: voicev2.MessageKindTurnStatus, State: voicev2.TurnStateTranscribing})
+				}
+				s.mu.Unlock()
+				return finish(ctx)
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (s *localStackSession) clearLiveDraft(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed && s.liveDraftID == id {
+		s.liveDraftID = ""
+		s.emit(&voicev2.TranscriptDraft{Kind: voicev2.MessageKindTranscriptDraft, ID: id})
+	}
+}
+
+func (s *localStackSession) cancelLiveTranscriptions() {
+	s.events.Lock()
+	defer s.events.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.livePending {
+		u.cancel()
+	}
+	if s.liveDraftID != "" {
+		id := s.liveDraftID
+		s.liveDraftID = ""
+		s.emit(&voicev2.TranscriptDraft{Kind: voicev2.MessageKindTranscriptDraft, ID: id})
+	}
+}
+
+func (s *localStackSession) commitLiveUtterance(u *liveUtterance, text string) {
+	s.events.Lock()
+	defer s.events.Unlock()
+	s.mu.Lock()
+	if s.closed || u.ctx.Err() != nil {
+		s.mu.Unlock()
+		return
+	}
+	if s.liveDraftID == u.id {
+		s.liveDraftID = ""
+	}
+	newer := s.liveDraftID != ""
+	conv := s.conv
+	s.emit(&voicev2.TranscriptDelta{Kind: voicev2.MessageKindTranscriptDelta, Speaker: voicev2.SpeakerUser, Text: text, DraftID: u.id})
+	s.mu.Unlock()
+	if text == "" {
+		return
+	}
+	ctx, cancel := context.WithCancel(s.baseCtx)
+	step, err := conv.user(ctx, text)
+	if err != nil {
+		cancel()
+		s.reportTurnError("llm", err)
+		return
+	}
+	if newer {
+		cancel()
+	}
+	s.startAdmittedStep(ctx, conv, step, cancel, !newer)
 }
 
 // turnErrorDetailMaxRunes bounds the provider detail sent to the client.

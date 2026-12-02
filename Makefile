@@ -50,9 +50,9 @@ node_modules/.modules.yaml: package.json pnpm-lock.yaml
 	@pnpm install --frozen-lockfile --silent
 	@touch $@
 
-# The custom golangci-lint binary embeds the idiomcheck module plugin. Cache it
-# by build inputs rather than mtime: golangci-lint builds it in a fresh
-# temporary module each time.
+# The custom golangci-lint binary embeds the idiomcheck, methodfilecheck and
+# commentcheck module plugins. Cache it by build inputs rather than mtime:
+# golangci-lint builds it in a fresh temporary module each time.
 custom-gcl:
 	@set -eu; \
 	version=$$(go list -m -f '{{.Version}}' github.com/golangci/golangci-lint/v2); \

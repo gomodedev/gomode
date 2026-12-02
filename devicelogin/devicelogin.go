@@ -209,44 +209,6 @@ func (s *Server) Poll(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) revoke(ctx context.Context, session Session, event AuditEvent) {
-	// A blocked delivery may have exhausted its audit deadline. Cleanup gets its own.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	event.Kind = AuditSessionRevoked
-	if session.Revoke(ctx) != nil {
-		event.Kind = AuditRevocationFailed
-		s.log.ErrorContext(ctx, "Device session revocation failed", "requestID", event.RequestID, "sessionID", event.SessionID)
-	}
-	if s.host.Audit(ctx, &event) != nil {
-		s.log.ErrorContext(ctx, "Device session cleanup audit failed", "requestID", event.RequestID, "sessionID", event.SessionID)
-	}
-}
-
-// sessionWriter observes errors even if a host encoder accidentally ignores them.
-type sessionWriter struct {
-	http.ResponseWriter
-	started bool
-	err     error
-}
-
-func (w *sessionWriter) WriteHeader(status int) {
-	w.started = true
-	w.ResponseWriter.WriteHeader(status)
-}
-
-func (w *sessionWriter) Write(p []byte) (int, error) {
-	w.started = true
-	n, err := w.ResponseWriter.Write(p)
-	if err == nil && n != len(p) {
-		err = io.ErrShortWrite
-	}
-	if err != nil {
-		w.err = err
-	}
-	return n, err
-}
-
 // Lookup requires an eligible signed-in approver, rate limits all guesses, and reveals no device secret.
 func (s *Server) Lookup(w http.ResponseWriter, r *http.Request) {
 	if !s.ready(w, r) {
@@ -393,4 +355,42 @@ func (s *Server) write(ctx context.Context, w http.ResponseWriter, status int, v
 	if err := json.MarshalWrite(w, v); err != nil {
 		s.log.ErrorContext(ctx, "Device login response failed", "err", err, "status", status)
 	}
+}
+
+func (s *Server) revoke(ctx context.Context, session Session, event AuditEvent) {
+	// A blocked delivery may have exhausted its audit deadline. Cleanup gets its own.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	event.Kind = AuditSessionRevoked
+	if session.Revoke(ctx) != nil {
+		event.Kind = AuditRevocationFailed
+		s.log.ErrorContext(ctx, "Device session revocation failed", "requestID", event.RequestID, "sessionID", event.SessionID)
+	}
+	if s.host.Audit(ctx, &event) != nil {
+		s.log.ErrorContext(ctx, "Device session cleanup audit failed", "requestID", event.RequestID, "sessionID", event.SessionID)
+	}
+}
+
+// sessionWriter observes errors even if a host encoder accidentally ignores them.
+type sessionWriter struct {
+	http.ResponseWriter
+	started bool
+	err     error
+}
+
+func (w *sessionWriter) WriteHeader(status int) {
+	w.started = true
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *sessionWriter) Write(p []byte) (int, error) {
+	w.started = true
+	n, err := w.ResponseWriter.Write(p)
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		w.err = err
+	}
+	return n, err
 }

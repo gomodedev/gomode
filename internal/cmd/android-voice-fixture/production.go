@@ -8,9 +8,7 @@ package main
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
-	"io"
 	"log/slog"
 	"math"
 	"net"
@@ -92,42 +90,6 @@ func (g *productionGateway) routes(service http.Handler) http.Handler {
 func (g *productionGateway) close(ctx context.Context) error {
 	g.bridge.CloseAll(ctx)
 	return errors.Join(g.model.Close(), os.RemoveAll(g.logDir))
-}
-
-// fakeModelRoutes answers the requests the local stack makes: the llama.cpp
-// health ping and vocabulary probe at load, one streamed synthesis per reply
-// sentence, and an OpenAI-compatible chat completion per turn.
-func (f *fixture) fakeModelRoutes() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		f.writeJSON(w, map[string]string{"status": "ok"})
-	})
-	mux.HandleFunc("POST /tokenize", func(w http.ResponseWriter, _ *http.Request) {
-		// A vocabulary without Qwen3-TTS language tokens accepts every language.
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"tokens":[{"id":1,"piece":"<|"}]}`)
-	})
-	mux.HandleFunc("POST /v1/audio/speech", func(w http.ResponseWriter, _ *http.Request) {
-		f.mu.Lock()
-		f.stats.ProductionSpeech++
-		f.mu.Unlock()
-		w.Header().Set("Content-Type", "audio/pcm;rate=24000;encoding=signed-int;bits=16")
-		_ = binary.Write(w, binary.LittleEndian, productionTone())
-	})
-	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, _ *http.Request) {
-		f.mu.Lock()
-		f.stats.ProductionTurns++
-		f.mu.Unlock()
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"content":"`+productionReply+`"},"finish_reason":null}]}
-
-data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
-
-data: [DONE]
-
-`)
-	})
-	return mux
 }
 
 // productionTone is 300 ms of a quiet 440 Hz tone at 24 kHz, enough RTP for the

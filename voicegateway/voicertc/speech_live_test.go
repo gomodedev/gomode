@@ -45,10 +45,6 @@ type fakeTranscriber struct {
 	sessions chan *fakeTranscription
 }
 
-func newFakeLiveASR(sessions chan *fakeTranscription) *liveASR {
-	return newLiveASR(&fakeTranscriber{sessions: sessions}, "fake-model")
-}
-
 func (p *fakeTranscriber) ConnectRealtime(ctx context.Context, opts ...genai.RealtimeOption) (genai.RealtimeSession, error) {
 	select {
 	case s := <-p.sessions:
@@ -78,6 +74,10 @@ func (p *fakeTranscriber) Scoreboard() scoreboard.Score { return p.score }
 
 func (p *fakeTranscriber) HTTPClient() *http.Client { return nil }
 
+func newFakeLiveASR(sessions chan *fakeTranscription) *liveASR {
+	return newLiveASR(&fakeTranscriber{sessions: sessions}, "fake-model")
+}
+
 // fixedTranscriber is a genai provider whose transcription sessions each
 // return text as the final transcript of the committed utterance.
 type fixedTranscriber struct {
@@ -86,14 +86,14 @@ type fixedTranscriber struct {
 	text string
 }
 
-func newFixedLiveASR(text string) *liveASR {
-	return newLiveASR(&fixedTranscriber{text: text}, "fake-model")
-}
-
 func (p *fixedTranscriber) ConnectRealtime(context.Context, ...genai.RealtimeOption) (genai.RealtimeSession, error) {
 	s := newFakeTranscription()
 	close(s.connected)
 	return fixedTranscription{fakeTranscription: s, text: p.text}, nil
+}
+
+func newFixedLiveASR(text string) *liveASR {
+	return newLiveASR(&fixedTranscriber{text: text}, "fake-model")
 }
 
 // fixedTranscription answers Commit with its final transcript and TurnDone.

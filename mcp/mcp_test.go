@@ -60,6 +60,11 @@ func (r *metadataRegistry) SubscribeResourceUpdates(_ context.Context, params *S
 	}, nil
 }
 
+func (r *metadataRegistry) CallTool(_ context.Context, params *ToolsCallParams) (RawToolResult, error) {
+	r.params = *params
+	return RawToolResult{Structured: TextOutput{Result: "ok"}}, nil
+}
+
 func TestHandler(t *testing.T) {
 	t.Parallel()
 	t.Run("HandleMCP", func(t *testing.T) {
@@ -858,11 +863,6 @@ func (r *inputTestRegistry) HandleInput(_ context.Context, p *InputParams) (Inpu
 		Meta:    MetaObject{gomode.InputExtension: gomode.InputTarget{Handle: "card-2", Inputs: []gomode.Input{gomode.InputDown, gomode.InputYes}}},
 		Content: []ContentBlock{GlassesText("Card 2/3")},
 	}, nil
-}
-
-func (r *metadataRegistry) CallTool(_ context.Context, params *ToolsCallParams) (RawToolResult, error) {
-	r.params = *params
-	return RawToolResult{Structured: TextOutput{Result: "ok"}}, nil
 }
 
 type templatedRegistry struct{ Registry }

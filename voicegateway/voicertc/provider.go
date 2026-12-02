@@ -686,12 +686,6 @@ type gatewayRealtimeTools struct {
 	pending        map[string]genai.ToolCallResult
 }
 
-// gatewayRealtimeBatch reports the calls from one provider response.
-type gatewayRealtimeBatch struct {
-	order     []string
-	remaining int
-}
-
 func (t *gatewayRealtimeTools) register(calls []genai.ToolCall) error {
 	if len(calls) == 0 {
 		return nil
@@ -913,6 +907,12 @@ func (t *gatewayRealtimeTools) finishSend(ids []string, names map[string]string,
 		delete(t.batches, batchID)
 	}
 	return nil
+}
+
+// gatewayRealtimeBatch reports the calls from one provider response.
+type gatewayRealtimeBatch struct {
+	order     []string
+	remaining int
 }
 
 // realtimeTranscript reconciles final snapshots with the gateway's delta-only

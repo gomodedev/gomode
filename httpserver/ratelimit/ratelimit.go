@@ -48,12 +48,6 @@ type Limiter struct {
 	nextPrune time.Time
 }
 
-// bucket holds tokens as of last; refill() brings them up to date.
-type bucket struct {
-	tokens float64
-	last   time.Time
-}
-
 // New returns a limiter allowing requests per window per key, up to burst at once. A requests or
 // window of 0 or less means unlimited.
 func New(requests int, window time.Duration, burst int) *Limiter {
@@ -139,6 +133,12 @@ func (l *Limiter) Allow(key string) Result {
 // duration is how long the bucket takes to gain tokens, rounded up so the wait never ends early.
 func (l *Limiter) duration(tokens float64) time.Duration {
 	return time.Duration(math.Ceil(tokens / l.perSecond * float64(time.Second)))
+}
+
+// bucket holds tokens as of last; refill() brings them up to date.
+type bucket struct {
+	tokens float64
+	last   time.Time
 }
 
 // RetryAfterSeconds is wait in whole seconds, rounded up so a retry lands after it, and at least 1.

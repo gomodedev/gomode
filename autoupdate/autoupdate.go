@@ -46,17 +46,6 @@ type Updater struct {
 	installed bool // Owned by gate; prevents another install before restart.
 }
 
-type release struct {
-	Tag        string  `json:"tag_name"`
-	Draft      bool    `json:"draft"`
-	Prerelease bool    `json:"prerelease"`
-	Assets     []asset `json:"assets"`
-}
-type asset struct {
-	Name string `json:"name"`
-	URL  string `json:"browser_download_url"`
-}
-
 // New prepares an updater for the actual running executable. The application must
 // own the executable directory. Call it even when scheduling is disabled: Windows
 // startup removes the previous image left by a committed update. Development
@@ -296,6 +285,18 @@ func (u *Updater) latest(ctx context.Context) (release, error) {
 	}
 	return rel, nil
 }
+
+type release struct {
+	Tag        string  `json:"tag_name"`
+	Draft      bool    `json:"draft"`
+	Prerelease bool    `json:"prerelease"`
+	Assets     []asset `json:"assets"`
+}
+type asset struct {
+	Name string `json:"name"`
+	URL  string `json:"browser_download_url"`
+}
+
 func httpsURL(u *url.URL) error {
 	if u.Scheme != "https" || u.Host == "" || u.User != nil {
 		return errors.New("release requests and redirects must use HTTPS without URL credentials")

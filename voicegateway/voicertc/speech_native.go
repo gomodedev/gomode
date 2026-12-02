@@ -81,18 +81,6 @@ func newLlamaTTSAdapter(ctx context.Context, log *slog.Logger, c *llamacpp.Clien
 	return &llamaTTSAdapter{log: log, client: c, model: model, voice: voice, languages: languages}, nil
 }
 
-// qwen3TTSLanguages maps session languages to Qwen3-TTS language token names
-// (llama.cpp v1.0.0 tools/mtmd/mtmd-helper-gen.cpp tts_lang_codes).
-var qwen3TTSLanguages = map[string]string{
-	"de": "german", "en": "english", "es": "spanish", "fr": "french", "it": "italian",
-	"ja": "japanese", "ko": "korean", "pt": "portuguese", "ru": "russian", "zh": "chinese",
-}
-
-// qwen3TTSLanguageToken is the vocabulary entry of a Qwen3-TTS language name.
-func qwen3TTSLanguageToken(name string) string {
-	return "<|codec_language_" + name + "|>"
-}
-
 func (a *llamaTTSAdapter) checkLanguage(lang string) error {
 	if a.lang != "" {
 		if lang != a.lang {
@@ -133,6 +121,18 @@ func (a *llamaTTSAdapter) synthesize(ctx context.Context, lang, _, text string) 
 			yield(nil, err)
 		}
 	}
+}
+
+// qwen3TTSLanguages maps session languages to Qwen3-TTS language token names
+// (llama.cpp v1.0.0 tools/mtmd/mtmd-helper-gen.cpp tts_lang_codes).
+var qwen3TTSLanguages = map[string]string{
+	"de": "german", "en": "english", "es": "spanish", "fr": "french", "it": "italian",
+	"ja": "japanese", "ko": "korean", "pt": "portuguese", "ru": "russian", "zh": "chinese",
+}
+
+// qwen3TTSLanguageToken is the vocabulary entry of a Qwen3-TTS language name.
+func qwen3TTSLanguageToken(name string) string {
+	return "<|codec_language_" + name + "|>"
 }
 
 // geminiTTSAdapter synthesizes through a Gemini speech model, sending the
