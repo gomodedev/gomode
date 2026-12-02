@@ -14,6 +14,7 @@
 - Times in Go Mode's own contracts are a number of seconds with millisecond precision, such as `1700000000.123`: the voice service token's `exp`, the device login lookup's `created_at` and `expires_at`, and the generated OAuth SDK's `Token.Expiry`. OAuth and MCP fields keep the form their specifications define.
 - The OAuth server reads its version 5 state file and saves it as version 6 with times as seconds. The IP-origin cache `ip-origins.json` now has a `version` field and stores times as seconds; the first start discards a cache from an earlier release and refetches the IP ranges. Voice activity log timestamps are now numbers of seconds.
 - The standalone voice gateway writes new session audit logs to the `voice-gateway/audit` subdirectory of the user cache directory. Completed sessions produce `.jsonl.zst` archives. The gateway prunes audit files older than 90 days at startup and daily.
+- `notifications.canNotify({ enabled })` from `@gomodedev/gomode/web/notifications` reports whether a browser notification can show: the host enables them and the user granted permission. A host that keeps an event stream open while hidden only to notify on it can check this instead of copying the rule.
 
 ## Upgrading
 

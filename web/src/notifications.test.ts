@@ -5,13 +5,9 @@ import { expect } from "../tests/expect";
 
 import { notifications } from "./notifications";
 
-const originalNotification = Object.getOwnPropertyDescriptor(window, "Notification");
-const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
-
 afterEach(() => {
-  if (originalNotification) Object.defineProperty(window, "Notification", originalNotification);
-  else Reflect.deleteProperty(window, "Notification");
-  if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility);
+  Reflect.deleteProperty(window, "Notification");
+  Reflect.deleteProperty(document, "visibilityState");
   notifications.setVoiceActive(false);
 });
 
@@ -46,5 +42,21 @@ describe("browser notifications", () => {
     notifications.notify("work", "Work is ready", "work-ready", { enabled: true });
     expect(displayed).toEqual(["Work is ready:work-ready"]);
     notifications.dismissNotification("work");
+  });
+
+  it("allows an alert only when enabled and granted, whatever the visibility and voice state", () => {
+    expect(notifications.canNotify({ enabled: true })).toBe(false);
+    class FakeNotification {
+      static permission: NotificationPermission = "default";
+    }
+    Object.defineProperty(window, "Notification", { configurable: true, value: FakeNotification });
+    expect(notifications.canNotify({ enabled: true })).toBe(false);
+    FakeNotification.permission = "denied";
+    expect(notifications.canNotify({ enabled: true })).toBe(false);
+    FakeNotification.permission = "granted";
+    expect(notifications.canNotify({ enabled: false })).toBe(false);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    notifications.setVoiceActive(true);
+    expect(notifications.canNotify({ enabled: true })).toBe(true);
   });
 });

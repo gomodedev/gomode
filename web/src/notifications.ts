@@ -12,7 +12,10 @@ function requestNotificationPermission(options: NotificationOptions): void {
   }
 }
 
-/** Returns true when we're allowed to send notifications. */
+/**
+ * Reports whether the host enables browser notifications and the user granted
+ * permission. notify() adds page and voice checks.
+ */
 function canNotify(options: NotificationOptions): boolean {
   return options.enabled && "Notification" in window && window.Notification.permission === "granted";
 }
@@ -27,8 +30,9 @@ function setVoiceActive(active: boolean): void {
 }
 
 /**
- * Show a browser notification that an agent is waiting for input.
- * Only fires if the page is not currently visible (user tabbed away).
+ * Shows a browser notification when canNotify holds, the page is hidden, and
+ * no voice session is active. It replaces any notification shown under the
+ * same id.
  */
 function notify(id: string, title: string, tag: string, options: NotificationOptions): void {
   if (!canNotify(options) || document.visibilityState === "visible" || voiceActive) return;
@@ -58,6 +62,7 @@ function dismissNotification(id: string): void {
 /** Notification operations as one object so tests can spy on them. */
 export const notifications = {
   requestNotificationPermission,
+  canNotify,
   notify,
   dismissNotification,
   setVoiceActive,
