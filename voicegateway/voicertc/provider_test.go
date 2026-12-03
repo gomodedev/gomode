@@ -372,7 +372,7 @@ func TestGatewayRealtimeToolsCancelsDuringSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools.mu.Lock()
-	defer tools.mu.Unlock() //nolint:idiomcheck // Releases the lock taken above.
+	defer tools.mu.Unlock()
 	if name, ok := tools.cancelled["call"]; !ok || name != "lookup_code" {
 		t.Fatalf("cancelled = %+v", tools.cancelled)
 	}

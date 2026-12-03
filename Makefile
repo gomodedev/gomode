@@ -1,6 +1,6 @@
 # Build and verification targets for the standalone Go Mode contracts and shell.
 .DEFAULT_GOAL := help
-.PHONY: android-e2e android-e2e-ci android-lint android-push android-sdk android-start-emulator android-stop-emulator android-test benchmark build custom-gcl fix frontend-build git-hooks help screenshots-update test test-smoke upgrade verify
+.PHONY: android-e2e android-e2e-ci android-lint android-push android-sdk android-start-emulator android-stop-emulator android-test benchmark build custom-gcl fix frontend-build git-hooks help lint-variants screenshots-update test test-smoke upgrade verify
 
 ANDROID_LINT_TASKS := \
 	:car-dial-fixture:ktlintCheck \
@@ -68,6 +68,7 @@ help:
 	@echo 'Available targets:'
 	@printf '  %-27s - %s\n' 'make fix' 'Format code and regenerate SDKs, frontend assets, and file indexes'
 	@printf '  %-27s - %s\n' 'make verify' 'Check Go, browser, Python, shell, and changed Android inputs'
+	@printf '  %-27s - %s\n' 'make lint-variants' 'Lint the _windows.go files that verify skips (CI runs it)'
 	@printf '  %-27s - %s\n' 'make test' 'Run Go, browser, and changed Android builds and tests'
 	@printf '  %-27s - %s\n' 'make test-smoke' 'Run local model voice smoke tests (slow, downloads models)'
 	@printf '  %-27s - %s\n' 'make benchmark' 'Run Go benchmarks'
@@ -89,6 +90,9 @@ fix: custom-gcl node_modules/.modules.yaml
 	@pnpm exec node scripts/css_module_types.mjs --source-path web/src --write
 	@pnpm exec node scripts/css_module_types.mjs --source-path internal/gatewayfrontend/src --write
 	@go tool golangci-lint fmt
+	@# The plugin fixes only within a file; the standalone fixer also moves code
+	@# across files. It runs the version .custom-gcl.yml pins.
+	@go run github.com/maruel/methodfilecheck/cmd/methodfilecheck@$$(awk '/maruel\/methodfilecheck$$/ {getline; print $$2}' .custom-gcl.yml) -fix ./...
 	@./custom-gcl run --show-stats=false --fix ./...
 	@pnpm exec eslint e2e/voice-preview/*.js e2e/voice-preview/*.tsx internal/gatewayfrontend/src scripts/*.mjs web/src web/tests --fix
 	@pnpm exec prettier --write --log-level warn .github/workflows e2e/voice-preview eslint.config.js internal/gatewayfrontend/index.html internal/gatewayfrontend/src internal/gatewayfrontend/tsconfig.json package.json scripts/*.mjs web/src web/tests
@@ -118,6 +122,17 @@ verify: custom-gcl node_modules/.modules.yaml
 		'files=$$(git ls-files "*.sh" "scripts/hooks/*"); [ -z "$$files" ] || go tool shfmt -d $$files' \
 		'uv run --locked python scripts/lint_binaries.py && uv run --locked python scripts/lint_android_tests.py && uv run --locked python scripts/update_agents_file_index.py --check && git diff --check' \
 		'./scripts/android-checks.sh $(ANDROID_LINT_TASKS) $(GRADLE_LOG_ARGS)'
+
+# verify and fix lint the Go code as built for Linux. This pass lints the
+# _windows.go files. It stays out of verify to keep it fast; CI runs it after
+# verify.
+#
+# TODO: ./... skips testdata, so no pass lints the real program in
+# autoupdate/testdata/restart/main.go, which version_integration_test.go copies
+# into a fixture module and builds. Lint that path explicitly in verify, fix,
+# and this target, and fix its findings.
+lint-variants: custom-gcl
+	@GOOS=windows ./custom-gcl run ./...
 
 git-hooks:
 	@./scripts/install-git-hooks.sh

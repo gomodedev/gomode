@@ -41,28 +41,6 @@ import (
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 )
 
-// localStackRuntimeForConfig builds gateway-side ASR, LLM, and TTS adapters.
-// Only selected gateway stages are present in cfg. Client-owned stages are
-// omitted before acquisition and never provision a speech model.
-// External HTTP speech engines share no health or model readiness endpoint;
-// provider-backed stages use their provider's health check. Operators must warm
-// external speech models before latency-sensitive use, since the first request
-// may otherwise load or download a model.
-func localStackRuntimeForConfig(ctx context.Context, log *slog.Logger, cfg *voicegateway.PipelineConfig, launch serverLauncher) (*localStackRuntime, error) {
-	models, err := localStackModelsForConfigWithStarter(ctx, log, cfg, launch)
-	if err != nil {
-		return nil, err
-	}
-	b := &localStackRuntime{
-		log:     log,
-		liveASR: models.liveASR,
-		llm:     models.llm,
-		tts:     models.tts,
-		runtime: models.runtime,
-	}
-	return b, nil
-}
-
 type localStackModels struct {
 	liveASR *liveASR
 	llm     llmAdapter

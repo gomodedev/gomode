@@ -22,7 +22,9 @@ lint, unit tests, and coverage.
 `verify` runs static checks, including Android ktlint for changed Android, SDK,
 or build inputs. `test` runs tests and includes Android builds,
 build-dependent Android lint, unit tests, and coverage for those inputs. Pre-push
-runs only `make verify`. `make android-lint` and `make android-test` run their
+runs only `make verify`. `verify` lints Go as built for Linux; after a change to
+a `_windows.go` file, also run `make lint-variants`, which CI runs after
+`make verify`. `make android-lint` and `make android-test` run their
 Android checks unconditionally. CI runs `make android-lint android-test`.
 
 Run `go test -tags=integration -run '^TestIntegration' ./...` for Go tests

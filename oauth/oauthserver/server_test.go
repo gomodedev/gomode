@@ -410,7 +410,7 @@ func TestServer(t *testing.T) {
 		}
 		t.Cleanup(restarted.Close)
 		restarted.mu.Lock()
-		defer restarted.mu.Unlock() //nolint:idiomcheck // Releases the lock taken above.
+		defer restarted.mu.Unlock()
 		if _, found := restarted.state.Codes[oauth.RefreshTokenKey(code)]; found || len(restarted.state.Consents) != 0 {
 			t.Fatalf("foreign transient state survived restart: codes=%d consents=%d", len(restarted.state.Codes), len(restarted.state.Consents))
 		}

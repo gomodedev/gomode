@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -215,18 +214,6 @@ func (a *allowlist) needsDB() bool {
 		}
 	}
 	return false
-}
-
-func loadOriginCache(ctx context.Context, log *slog.Logger, cacheDir string) *originCache {
-	if cacheDir == "" {
-		return nil
-	}
-	cache, err := openOriginCache(ctx, log, filepath.Join(cacheDir, "ip-origins.json"))
-	if err != nil {
-		log.WarnContext(ctx, "failed to load IP origin cache", "err", err)
-		return nil
-	}
-	return cache
 }
 
 // isCountryCode recognizes country-token syntax; presence in the MMDB is checked

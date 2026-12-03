@@ -226,7 +226,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 		}
 		sink.waitForKind(t, voicev2.MessageKindSessionUsage, 3)
 		sink.mu.Lock()
-		defer sink.mu.Unlock() //nolint:idiomcheck // Releases the lock taken above.
+		defer sink.mu.Unlock()
 		var transcripts []voicev2.TranscriptDelta
 		var usages []voicev2.SessionUsage
 		for _, data := range sink.msgs {

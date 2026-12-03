@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -57,6 +58,18 @@ func openOriginCache(ctx context.Context, log *slog.Logger, path string) (*origi
 		c.data[k] = e
 	}
 	return c, nil
+}
+
+func loadOriginCache(ctx context.Context, log *slog.Logger, cacheDir string) *originCache {
+	if cacheDir == "" {
+		return nil
+	}
+	cache, err := openOriginCache(ctx, log, filepath.Join(cacheDir, "ip-origins.json"))
+	if err != nil {
+		log.WarnContext(ctx, "failed to load IP origin cache", "err", err)
+		return nil
+	}
+	return cache
 }
 
 func (c *originCache) fresh(name string) ([]netip.Prefix, bool) {
