@@ -41,6 +41,14 @@ import (
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 )
 
+// TODO: localStackModels holds the same liveASR, llm, tts and runtime fields as
+// localStackRuntime in localstack.go. Its only production consumer,
+// localStackRuntimeForConfig, copies them and adds log, which
+// localStackModelsForConfigWithStarter already receives; no variant without
+// "WithStarter" exists. Make the builder return *localStackRuntime with log set,
+// name it localStackRuntimeForConfig, and delete localStackModels and the
+// wrapper. The tests in localstack_test.go, localstack_pool_test.go and
+// localstack_genai_test.go that build or call them change with it.
 type localStackModels struct {
 	liveASR *liveASR
 	llm     llmAdapter
