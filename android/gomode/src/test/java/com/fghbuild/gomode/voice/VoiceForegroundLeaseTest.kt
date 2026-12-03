@@ -14,10 +14,15 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -61,6 +66,8 @@ class VoiceForegroundLeaseTest {
             )
         val dial = VoiceForegroundLease(context)
         dial.start("Dial server")
+        val service = Robolectric.buildService(VoiceService::class.java).create().get()
+        service.onStartCommand(shadowOf(context).nextStartedService, 0, 1)
         idle.close()
         assertNull("Idle shell disposal stopped another call", shadowOf(context).nextStoppedService)
         dial.stop()
@@ -73,9 +80,47 @@ class VoiceForegroundLeaseTest {
         val replacement = VoiceForegroundLease(context)
         old.start("First server")
         replacement.start("Replacement server")
+        val service = Robolectric.buildService(VoiceService::class.java).create().get()
+        service.onStartCommand(shadowOf(context).nextStartedService, 0, 1)
+        service.onStartCommand(shadowOf(context).nextStartedService, 0, 2)
+        assertFalse(shadowOf(service).isStoppedBySelf)
         old.stop()
         assertNull(shadowOf(context).nextStoppedService)
         replacement.stop()
+        assertEquals(VoiceService::class.java.name, shadowOf(context).nextStoppedService.component?.className)
+    }
+
+    @Test
+    fun hangupBeforeStartDeliveryPromotesBeforeStopping() {
+        val call = VoiceForegroundLease(context)
+        call.start("Go Mode")
+        call.start("Dial server")
+        val service = Robolectric.buildService(VoiceService::class.java).create().get()
+        service.onStartCommand(shadowOf(context).nextStartedService, 0, 1)
+        val initialNotification = shadowOf(service).lastForegroundNotification
+
+        call.stop()
+        assertNull(shadowOf(context).nextStoppedService)
+
+        service.onStartCommand(shadowOf(context).nextStartedService, 0, 2)
+        assertNotNull(shadowOf(service).lastForegroundNotification)
+        assertNotSame(initialNotification, shadowOf(service).lastForegroundNotification)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
+    fun reconnectBeforeStartDeliveryKeepsTheServiceRunning() {
+        val call = VoiceForegroundLease(context)
+        call.start("First server")
+        call.stop()
+        call.start("Replacement server")
+        val service = Robolectric.buildService(VoiceService::class.java).create().get()
+        service.onStartCommand(shadowOf(context).nextStartedService, 0, 1)
+        service.onStartCommand(shadowOf(context).nextStartedService, 0, 2)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+        assertNull(shadowOf(context).nextStoppedService)
+
+        call.stop()
         assertEquals(VoiceService::class.java.name, shadowOf(context).nextStoppedService.component?.className)
     }
 }

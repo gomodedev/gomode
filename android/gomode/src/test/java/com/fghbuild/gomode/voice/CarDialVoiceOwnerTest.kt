@@ -63,6 +63,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -386,6 +387,8 @@ class CarDialVoiceOwnerTest {
                     Thread.sleep(10)
                 }
                 assertEquals(CarDialStatus.PREPARING, owner.state.value.status)
+                val voiceService = Robolectric.buildService(VoiceService::class.java).create().get()
+                voiceService.onStartCommand(shadowOf(context).nextStartedService, 0, 1)
                 val telecom =
                     Shadow.extract<ShadowTransactionalTelecomManager>(
                         context.getSystemService(TelecomManager::class.java),

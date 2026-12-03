@@ -33,11 +33,13 @@ class VoiceService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
-        if (intent?.getStringExtra(EXTRA_OWNER) != currentOwner) {
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        refreshNotification(requireNotNull(intent?.getStringExtra(EXTRA_SERVER_NAME)))
+        val request = requireNotNull(intent)
+        val requestedName = requireNotNull(request.getStringExtra(EXTRA_SERVER_NAME))
+        // Android requires promotion even if the caller hung up before this start arrived.
+        refreshNotification(requestedName)
+        // A call can queue several starts. Only the newest delivery releases a deferred stop.
+        if (request.getStringExtra(EXTRA_START) == pendingStart) pendingStart = null
+        if (currentOwner == null) stopSelf(startId)
         // The in-process session cannot survive a process restart.
         return START_NOT_STICKY
     }
@@ -100,8 +102,10 @@ class VoiceService : Service() {
     }
 
     companion object {
-        private const val EXTRA_OWNER = "voice_owner"
+        // Lease changes and service callbacks are serialized on the main thread.
         private var currentOwner: String? = null
+        private var pendingStart: String? = null
+        private const val EXTRA_START = "voice_start"
         private const val EXTRA_SERVER_NAME = "server_name"
         private const val CHANNEL_ID = "gomode_voice_session"
         private const val NOTIFICATION_ID = 21
@@ -114,12 +118,14 @@ class VoiceService : Service() {
             serverName: String,
             owner: String,
         ) {
-            currentOwner = owner
+            val start = UUID.randomUUID().toString()
             context.startForegroundService(
                 Intent(context, VoiceService::class.java)
-                    .putExtra(EXTRA_SERVER_NAME, serverName)
-                    .putExtra(EXTRA_OWNER, owner),
+                    .putExtra(EXTRA_START, start)
+                    .putExtra(EXTRA_SERVER_NAME, serverName),
             )
+            currentOwner = owner
+            pendingStart = start
         }
 
         internal fun stop(
@@ -128,7 +134,7 @@ class VoiceService : Service() {
         ) {
             if (currentOwner != owner) return
             currentOwner = null
-            context.stopService(Intent(context, VoiceService::class.java))
+            if (pendingStart == null) context.stopService(Intent(context, VoiceService::class.java))
         }
     }
 }
