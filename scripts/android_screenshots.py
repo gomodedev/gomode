@@ -35,6 +35,7 @@ SCENARIOS = (
     "glasses",
     "hosted-service",
     "service-editor",
+    "voice-call",
     "voice-settings",
     "voice-settings-all-in-one",
     "voice-settings-speed-menu",

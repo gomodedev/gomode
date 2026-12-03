@@ -1,9 +1,10 @@
-// Captures native service, voice settings and pickers, glasses over fake transports, and a demo frontend.
+// Captures native service, voice settings and pickers, glasses over fake transports, and a demo frontend idle and in a call.
 package com.fghbuild.gomode
 
 import android.Manifest
 import android.os.Environment
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.key
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -25,18 +26,29 @@ import com.fghbuild.eveng2.G2Pair
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.eveng2.testing.fakeG2Scanner
+import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.ScanningFakeHalo
+import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.GoModeApp
 import com.fghbuild.gomode.ui.theme.GoModeTheme
+import com.fghbuild.gomode.ui.web.ServiceShellOwner
+import com.fghbuild.gomode.voice.LocalModelOwner
+import com.fghbuild.gomode.voice.ModelDownloadState
 import com.fghbuild.gomode.voice.VoiceIssues
+import com.fghbuild.gomode.voice.localModelInstallation
+import com.fghbuild.halo.testing.FakeHaloTransport
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.net.URL
 
 private const val SETTLE_CHECK_INTERVAL_MS = 100L
 
@@ -168,6 +180,7 @@ class GoModeDocumentationScreenshotsTest : GoModeE2eTestBase() {
         capture(device, directory, "voice-settings-all-in-one")
 
         captureGlasses(device, directory)
+        captureVoiceCall(device, directory)
     }
 
     // The emulator has no glasses, so the shell runs over the fake Even G2 and Halo transports that
@@ -206,6 +219,97 @@ class GoModeDocumentationScreenshotsTest : GoModeE2eTestBase() {
         } finally {
             scope.cancel()
         }
+    }
+
+    // A call on the demo frontend: the controlled gateway sends one exchange and no audio, and the
+    // emulator's microphone is silent, so the level meter and transcript settle the same way each run.
+    private fun captureVoiceCall(
+        device: UiDevice,
+        directory: File,
+    ) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture = DocumentationVoiceFixture(URL(baseUrl).readText())
+        val scope = MainScope()
+        MockWebServer().use { server ->
+            server.dispatcher = fixture
+            server.start()
+            val repository = SettingsRepository(MemoryPreferences())
+            runBlocking {
+                repository.addService("Field Notes", server.url("/").toString())
+                repository.settings.first { it.services.isNotEmpty() }
+            }
+            val glasses =
+                GlassesOwner(
+                    scope,
+                    context,
+                    repository,
+                    FakeHaloTransport(context),
+                    fakeG2Scanner(),
+                    FakeG2Firmware().connector,
+                    VoiceIssues(),
+                )
+            val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+            val shell = ServiceShellOwner(context, repository, glasses::connectedExtensions)
+            try {
+                composeRule.runOnUiThread {
+                    // A new key drops the glasses scene's navigation, which the same call site would keep.
+                    composeRule.activity.setContent { key(shell) { GoModeTheme { GoModeApp(shell, models, glasses) } } }
+                }
+                // Advance Compose until the shell creates its WebView; the DOM polls below only sleep.
+                waitForTag("gomode-web-shell")
+                waitForDom("demonstration service loaded") { "isVisible('#demo-service')" }
+                waitForSettledHostedPage()
+                composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
+                    composeRule
+                        .onAllNodes(hasTestTag("gomode-voice-connect") and isEnabled())
+                        .fetchSemanticsNodes()
+                        .isNotEmpty()
+                }
+                composeRule.onNodeWithTag("gomode-voice-connect").performClick()
+                fixture.send(
+                    """{"kind":"transcript.delta","speaker":"user","text":"What is on my list this morning?"}""",
+                    """{"kind":"transcript.delta","speaker":"assistant",""" +
+                        """"text":"A walk on the riverside route at 8:30. Bring the camera and a light jacket."}""",
+                    """{"kind":"turn.status","state":"idle"}""",
+                )
+                composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
+                    composeRule.onAllNodesWithText("Listening…").fetchSemanticsNodes().isNotEmpty() &&
+                        composeRule.onAllNodesWithTag("gomode-voice-transcript").fetchSemanticsNodes().isNotEmpty()
+                }
+                // The panel's growth shrinks the WebView, whose scrollbar then fades out over its own clock.
+                waitForStillScreen()
+                capture(device, directory, "voice-call")
+                composeRule.onNodeWithTag("gomode-voice-disconnect").performClick()
+                composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
+                    composeRule.onAllNodesWithTag("gomode-voice-connect").fetchSemanticsNodes().isNotEmpty()
+                }
+            } finally {
+                composeRule.runOnUiThread {
+                    scope.cancel()
+                    shell.close()
+                }
+                models.close()
+                fixture.close()
+            }
+        }
+    }
+
+    private fun waitForStillScreen() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        var previous = automation.takeScreenshot()
+        repeat(100) {
+            Thread.sleep(SETTLE_CHECK_INTERVAL_MS * 5)
+            val current = automation.takeScreenshot()
+            val still = current.sameAs(previous)
+            previous.recycle()
+            previous = current
+            if (still) {
+                current.recycle()
+                return
+            }
+        }
+        previous.recycle()
+        error("Timed out waiting for a still screen")
     }
 
     private fun waitForSettledHostedPage() {
