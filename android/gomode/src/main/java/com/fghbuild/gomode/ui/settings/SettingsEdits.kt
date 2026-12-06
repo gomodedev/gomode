@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
@@ -161,6 +162,12 @@ internal class SettingsEdits(
     suspend fun setShowReasoning(enabled: Boolean): Boolean =
         persist {
             repository.updateShowReasoning(enabled)
+            true
+        }
+
+    suspend fun setServerTools(mode: ServerTools): Boolean =
+        persist {
+            repository.updateServerTools(mode)
             true
         }
 

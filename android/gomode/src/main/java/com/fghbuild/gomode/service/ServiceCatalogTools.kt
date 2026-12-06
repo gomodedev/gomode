@@ -19,6 +19,8 @@ import kotlinx.serialization.json.Json
 private const val SERVER_ID_HINT =
     "Omit server_id, or pass the active server's ID to fail if the active server changed."
 
+internal const val READ_RESOURCE_TOOL = "read_service_resource"
+
 internal val serviceCatalogTools =
     listOf(
         ToolDescriptor(
@@ -51,7 +53,7 @@ internal val serviceCatalogTools =
                 ),
         ),
         ToolDescriptor(
-            name = "read_service_resource",
+            name = READ_RESOURCE_TOOL,
             description =
                 "Read additional detail from the active server using a resource URI discovered on it. $SERVER_ID_HINT",
             inputSchema =

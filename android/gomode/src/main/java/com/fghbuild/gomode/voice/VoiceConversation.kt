@@ -16,6 +16,12 @@
 // returning replacement account ends the conversation before admission. Keyword engines keep their
 // selected-service lifecycle and credential-pinned direct MCP requests.
 //
+// SettingsState.serverTools is pinned when a conversation begins. In DECLARE mode each model session
+// declares the active server's tools and instructions at setup, since the gateway protocol cannot
+// change declarations later. Once another server is active, or the declared server becomes ready
+// after an incomplete declaration, needsModelRestart() asks the session to start a new model session
+// on the same conversation, call, and transcript.
+//
 // Browser and native conversations share one client-owned openai/session value across instructions,
 // resource reads, tools, and subscriptions. It stays stable across transport recovery and belongs
 // to the conversation, not a transport connection. Background monitoring stays sessionless and is
@@ -23,8 +29,10 @@
 package com.fghbuild.gomode.voice
 
 import android.util.Log
+import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.service.DeclaredServerTools
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceMonitorState
 import com.fghbuild.gomode.service.ServiceSettingsClient
@@ -47,6 +55,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.util.UUID
 
@@ -256,7 +265,38 @@ internal class VoiceConversation(
                 choice = setup.voice?.choiceID.orEmpty(),
                 voice = setup.voice?.voiceName.orEmpty(),
             )
-        return setup.copy(serviceContextText = initialContextText(current))
+        return declareServerTools(current, setup).copy(serviceContextText = initialContextText(current))
+    }
+
+    /** Setup for a new local model session in this conversation: [base] with the active server's tools. */
+    fun restartLocal(base: VoiceSetup): VoiceSetup {
+        val current = conversation ?: throw VoiceSetupException("Voice conversation ended")
+        requireCurrent()
+        return declareServerTools(current, base).copy(serviceContextText = contextText())
+    }
+
+    /** Whether the model session declared another server's tools, or the declared server's tools are now ready. */
+    fun needsModelRestart(): Boolean {
+        val declared = conversation?.declared ?: return false
+        val active = activeKey()
+        return declared.server != active || (!declared.complete && catalog.isDeclarable(active))
+    }
+
+    // DISCOVER keeps the catalog tools; DECLARE replaces them for the active server.
+    private fun declareServerTools(
+        current: Conversation,
+        setup: VoiceSetup,
+    ): VoiceSetup {
+        if (current.settings.serverTools != ServerTools.DECLARE) return setup
+        val declared = catalog.declare(activeKey())
+        current.declared = declared
+        val tools = nativeVoiceTools(current.settings) + declared.tools
+        Log.i(
+            "GoModeVoice",
+            "Declared ${tools.size} tools for ${declared.server.serviceID} " +
+                "(${Json.encodeToString(tools).length} schema bytes, complete=${declared.complete})",
+        )
+        return setup.copy(tools = tools, systemInstruction = declared.instructions)
     }
 
     // Each new idle preparation follows an explicit disconnect/model/account boundary, never a focus change.
@@ -268,19 +308,20 @@ internal class VoiceConversation(
         try {
             awaitFrontendContext(current)
             val setup =
-                standaloneVoiceSetup().copy(
-                    serverName =
-                        settings.services
-                            .firstOrNull {
-                                it.id == settings.activeServiceId
-                            }?.label ?: "Go Mode",
-                    serverID = settings.activeServiceId.takeIf { it.isNotEmpty() },
-                    mcpClient = null,
-                    tools = nativeVoiceTools(settings) + serviceCatalogTools,
-                    systemInstruction =
-                        "",
-                    serviceContextText = initialContextText(current),
-                )
+                standaloneVoiceSetup()
+                    .copy(
+                        serverName =
+                            settings.services
+                                .firstOrNull {
+                                    it.id == settings.activeServiceId
+                                }?.label ?: "Go Mode",
+                        serverID = settings.activeServiceId.takeIf { it.isNotEmpty() },
+                        mcpClient = null,
+                        tools = nativeVoiceTools(settings) + serviceCatalogTools,
+                        systemInstruction =
+                            "",
+                    ).let { declareServerTools(current, it) }
+                    .copy(serviceContextText = initialContextText(current))
             prepared = true
             return LocalConversationPreparation(setup, current.lifetime)
         } finally {
@@ -380,7 +421,9 @@ internal class VoiceConversation(
         requireCurrent()
         admitParticipants()
         requireCurrent()
-        val result = catalog.execute(name, args, activeKey(), sessionID, locale) { isCurrentAttempt() && isCurrent() }
+        val declared = conversation?.declared
+        val result =
+            catalog.execute(name, args, activeKey(), sessionID, locale, declared) { isCurrentAttempt() && isCurrent() }
         requireCurrent()
         return result
     }
@@ -447,6 +490,9 @@ private class Conversation(
     val admitted = mutableMapOf<ServiceShellKey, AdmittedIdentity>()
     val credentials = mutableMapOf<String, String?>()
     var setup: VoiceSetup? = null
+
+    // The current model session's declaration in DECLARE mode; null in DISCOVER mode.
+    var declared: DeclaredServerTools? = null
 }
 
 private fun com.fghbuild.gomode.service.ServiceMonitorState?.contextReady(): Boolean =

@@ -59,9 +59,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.ui.glasses.label
 import com.fghbuild.gomode.voice.AndroidThinkingEarcon
 import kotlinx.coroutines.FlowPreview
@@ -165,6 +167,12 @@ internal fun SettingsScreen(
                         edits,
                         enabled = !voiceSessionActive && settings.loadState == SettingsLoadState.Ready,
                     )
+                }
+                if (settings.voiceSetup.effectiveLanguageModel != VoiceLanguageModel.NEEDLE_WHISTLE) {
+                    ServerToolsSetting(
+                        settings.serverTools,
+                        enabled = !voiceSessionActive && settings.loadState == SettingsLoadState.Ready,
+                    ) { mode -> scope.launch { edits.setServerTools(mode) } }
                 }
             }
             HorizontalDivider()
@@ -373,6 +381,33 @@ private fun SectionHeading(text: String) {
         style = MaterialTheme.typography.titleMedium,
         modifier = Modifier.fullSpan().semantics { heading() },
     )
+}
+
+@Composable
+private fun ServerToolsSetting(
+    selected: ServerTools,
+    enabled: Boolean,
+    onSelect: (ServerTools) -> Unit,
+) {
+    SettingsChips(
+        label = "Server tools",
+        enabled = enabled,
+        tag = "gomode-server-tools",
+        error = null,
+        errorTag = "gomode-server-tools-error",
+        hint =
+            when (selected) {
+                ServerTools.DECLARE -> "Switching servers restarts the model session."
+                ServerTools.DISCOVER -> "The model looks up server tools when it needs them."
+            },
+    ) {
+        Item("Discover on demand", selected = selected == ServerTools.DISCOVER, tag = "gomode-server-tools-discover") {
+            onSelect(ServerTools.DISCOVER)
+        }
+        Item("Declare all", selected = selected == ServerTools.DECLARE, tag = "gomode-server-tools-declare") {
+            onSelect(ServerTools.DECLARE)
+        }
+    }
 }
 
 // A tag such as "zh-Hans-CN" fits; the bound follows the field's text size, so enlarged text does not clip.

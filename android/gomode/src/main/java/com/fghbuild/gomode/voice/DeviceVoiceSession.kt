@@ -976,8 +976,13 @@ internal class DeviceVoiceSession(
             pendingUserUtterance = text
         } else {
             flushPendingNotifications(allowResponse = false)
-            awaitingReply = true
-            sendUserMessage(text)
+            if (ownsAttempt(attempt)) {
+                awaitingReply = true
+                sendUserMessage(text)
+            } else {
+                // The flush restarted the model session; the new one takes this utterance once ready.
+                pendingUserUtterance = text
+            }
         }
         maybeStartListening()
     }
@@ -1467,6 +1472,10 @@ internal class DeviceVoiceSession(
         ) {
             return
         }
+        if (voiceConversation?.needsModelRestart() == true) {
+            restartModelSession(attempt)
+            return
+        }
         val currentEngine = engine
         if (currentEngine != null && currentEngine.engineType != VoiceLanguageModel.GATEWAY) {
             // A local model takes context only with a turn, so quiet changes wait for the next one.
@@ -1489,6 +1498,57 @@ internal class DeviceVoiceSession(
             userSpeechActive = false
             awaitingReply = true
             sendUserMessage(text)
+        }
+    }
+
+    // A new model session declares the active server's tools; the call, transcript, and pending alerts
+    // stay. The recent transcript reaches the new session like after network recovery.
+    private fun restartModelSession(attempt: Long) {
+        val conversation = checkNotNull(voiceConversation)
+        val prepared = preparedLocalModel
+        if (prepared == null) {
+            Log.i(TAG, "Restarting the gateway session with the active server's tools")
+            val queued = pendingUserUtterance
+            recoveryContext = buildNetworkRecoveryContext(_state.value.transcript)
+            connect(preserveTranscript = true)
+            pendingUserUtterance = queued
+            return
+        }
+        Log.i(TAG, "Restarting the local conversation with the active server's tools")
+        // Blocks flushes and turns until the replaced conversation is ready.
+        awaitingModelTurn = true
+        val transcript = buildNetworkRecoveryContext(_state.value.transcript)
+        scope.launch {
+            localTurnLock.withLock {
+                if (!ownsAttempt(attempt) || preparedLocalModel !== prepared) return@withLock
+                try {
+                    val setup = conversation.restartLocal(prepared.setup)
+                    val context =
+                        EngineSessionContext(
+                            languageTag = languageTag,
+                            systemInstruction = setup.systemInstruction,
+                            serviceContextText =
+                                listOf(setup.serviceContextText, transcript)
+                                    .filter { it.isNotEmpty() }
+                                    .joinToString("\n\n"),
+                            tools = setup.tools,
+                            mcpClient = null,
+                        )
+                    prepared.engine.resetConversation(context)
+                    if (!ownsAttempt(attempt)) return@withLock
+                    preparedLocalModel = prepared.copy(setup = setup)
+                } catch (e: VoiceSetupException) {
+                    if (ownsAttempt(attempt)) endForConversationChange()
+                    return@withLock
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (ownsAttempt(attempt)) setError("connection: ${describeFailure(e)}")
+                    return@withLock
+                }
+                awaitingModelTurn = false
+            }
+            if (ownsAttempt(attempt)) flushPendingNotifications()
         }
     }
 

@@ -317,6 +317,8 @@ internal fun GoModeApp(
             languageModel,
             settings.localLlmModel,
             settings.voiceLanguageTag,
+            // The prefilled conversation pins its tool declarations.
+            settings.serverTools,
         ) {
             if (languageModel == VoiceLanguageModel.LOCAL_LLM) {
                 LocalModelSelection(
@@ -327,7 +329,8 @@ internal fun GoModeApp(
                         val current = settingsRepository.settings.value
                         current.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.LOCAL_LLM &&
                             current.voiceLanguageTag == settings.voiceLanguageTag &&
-                            current.localLlmModel == settings.localLlmModel
+                            current.localLlmModel == settings.localLlmModel &&
+                            current.serverTools == settings.serverTools
                     },
                 )
             } else {

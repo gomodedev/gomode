@@ -52,6 +52,7 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.fghbuild.gomode.data.LocalLlmModel
+import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceLanguageModel
@@ -225,6 +226,46 @@ class VoiceSettingsTest {
         composeRule.runOnIdle { active.value = true }
         // Display-only: it stays available while a call runs.
         toggle.performScrollTo().assertIsEnabled()
+    }
+
+    @Test
+    fun serverToolsChoicePersistsAndOnlyAppliesToConversationalModels() {
+        val active = mutableStateOf(false)
+        val store = MemoryPreferences()
+        val repository = SettingsRepository(store)
+        composeRule.setContent {
+            val settings by repository.settings.collectAsState()
+            GoModeTheme {
+                SettingsScreen(
+                    settings = settings,
+                    settingsRepository = repository,
+                    edits = rememberSettingsEdits(repository, settings),
+                    voiceSessionActive = active.value,
+                    voiceHearsGlasses = false,
+                    onDone = {},
+                    onOpenGlasses = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("gomode-server-tools-discover").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("gomode-server-tools-declare").performClick()
+        composeRule.waitUntil { repository.settings.value.serverTools == ServerTools.DECLARE }
+        composeRule.onNodeWithTag("gomode-server-tools-declare").assertIsSelected()
+        composeRule.onNodeWithTag("gomode-server-tools-hint").assertTextContains("restarts", substring = true)
+        val reopened = SettingsRepository(store)
+        composeRule.waitUntil { reopened.settings.value.serverTools == ServerTools.DECLARE }
+        composeRule.runOnIdle { active.value = true }
+        composeRule.onNodeWithTag("gomode-server-tools-discover").performScrollTo().assertIsNotEnabled()
+        composeRule.runOnIdle { active.value = false }
+        runBlocking {
+            repository.updateSavedVoiceSetup(null) {
+                it.copy(preference = it.preference.withLanguageModel(VoiceLanguageModel.NEEDLE_WHISTLE))
+            }
+        }
+        composeRule.waitUntil {
+            repository.settings.value.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.NEEDLE_WHISTLE
+        }
+        composeRule.onNodeWithTag("gomode-server-tools").assertDoesNotExist()
     }
 
     @Test

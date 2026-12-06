@@ -847,5 +847,5 @@ private suspend fun ServiceCatalog.execute(
 ): McpToolResult? {
     val id = args["server_id"]?.jsonPrimitive?.content
     val active = state.value.keys.firstOrNull { it.serviceID == id } ?: state.value.keys.first()
-    return execute(name, args, active, sessionID, locale, isCurrent)
+    return execute(name, args, active, sessionID, locale, null, isCurrent)
 }

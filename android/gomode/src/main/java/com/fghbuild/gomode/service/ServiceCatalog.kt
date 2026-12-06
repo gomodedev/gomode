@@ -6,13 +6,17 @@
 // readiness and retries a failed connection. Notification IDs stay distinct across services, and
 // notification titles identify their source.
 //
-// Gateway and local LLM conversations see only the active service: its labeled context, and catalog
-// tools that accept only its server ID. Detailed instructions, schemas, and resources are read on
-// demand. Another service's context or tools never reach the model until the user switches to it.
+// Gateway and local LLM conversations see only the active service: its labeled context, and its
+// tools. In DISCOVER mode, catalog tools accept only its server ID, and detailed instructions,
+// schemas, and resources are read on demand. In DECLARE mode, a model session declares the active
+// server's MCP and frontend tools by name; those calls fail once another server is active, and the
+// conversation restarts the model session with the new server's tools. Another service's context or
+// tools never reach the model until the user switches to it.
 // Keyword engines keep the selected service's direct tools and context. Hidden participants keep
 // monitoring, so a switch has current context and their alerts still reach shared voice.
 package com.fghbuild.gomode.service
 
+import android.util.Log
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import com.fghbuild.gomode.ui.web.FrontendVoiceTools
@@ -23,6 +27,7 @@ import com.fghbuild.gomode.voice.McpToolResult
 import com.fghbuild.gomode.voice.ServiceMcp
 import com.fghbuild.gomode.voice.ServiceMcpAuthorization
 import com.fghbuild.gomode.voice.ToolCallValidator
+import com.fghbuild.gomode.voice.nativeVoiceToolNames
 import com.fghbuild.gomode.voice.prepareServiceMcp
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
 import kotlinx.coroutines.CancellationException
@@ -52,6 +57,8 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+
+private const val TAG = "GoModeCatalog"
 
 internal enum class ServiceReadiness(
     val text: String,
@@ -265,24 +272,66 @@ internal class ServiceCatalog(
         return snapshots.asStateFlow()
     }
 
-    // Tool failures are returned to the caller without affecting other services.
+    // The active server's tools for one model session, from its prepared MCP schemas and ready page;
+    // incomplete while the server or its page is not ready. Server tools never shadow native tools,
+    // and an MCP tool shadows a frontend tool of the same name.
+    fun declare(active: ServiceShellKey): DeclaredServerTools {
+        val participant = members[active]
+        val prepared = participant?.prepared?.takeIf(participant::current)
+        if (participant == null || prepared == null || !participant.entry.isFrontendReady) {
+            return DeclaredServerTools(active, emptyList(), "", emptySet(), complete = false)
+        }
+        val mcp = prepared.mcp?.tools.orEmpty()
+        val taken = nativeVoiceToolNames + mcp.map { it.name }
+        val (frontend, shadowed) =
+            participant.entry.frontendTools.declarations
+                .map { ToolDescriptor(name = it.name, description = it.description, inputSchema = it.parameters) }
+                .partition { it.name !in taken }
+        if (shadowed.isNotEmpty()) {
+            Log.w(TAG, "Frontend tools shadowed by MCP or native tools: ${shadowed.joinToString { it.name }}")
+        }
+        val resources =
+            serviceCatalogTools.filter {
+                it.name == READ_RESOURCE_TOOL && prepared.mcp?.capabilities?.resources != null
+            }
+        return DeclaredServerTools(
+            active,
+            mcp + frontend + resources,
+            prepared.mcp?.instructions.orEmpty(),
+            frontend.map { it.name }.toSet(),
+            complete = true,
+        )
+    }
+
+    // Whether declare() would now return a complete tool set for [key].
+    fun isDeclarable(key: ServiceShellKey): Boolean = isReady(key) && members[key]?.entry?.isFrontendReady == true
+
+    // Tool failures are returned to the caller without affecting other services. With [declared],
+    // only its names dispatch, and only while its server is active; otherwise only catalog tools do.
     suspend fun execute(
         name: String,
         args: JsonObject,
         active: ServiceShellKey,
         sessionID: String?,
         locale: String?,
+        declared: DeclaredServerTools?,
         isCurrent: () -> Boolean,
     ): McpToolResult? {
-        if (name !in serviceCatalogToolNames) return null
-        catalogValidator.validate(name, args)?.let { return catalogError(it) }
+        if (declared != null && declared.tools.none { it.name == name }) return null
+        // A declared server tool takes the model's arguments as is; catalog tools wrap them.
+        val direct = declared != null && name !in serviceCatalogToolNames
+        if (!direct && name !in serviceCatalogToolNames) return null
+        if (!direct) catalogValidator.validate(name, args)?.let { return catalogError(it) }
         if (!isCurrent()) return catalogError("Voice session ended.")
-        val id = args["server_id"]?.jsonPrimitive?.content ?: active.serviceID
+        if (declared != null && declared.server != active) {
+            return catalogError("Active server changed. Its tools load after this turn.")
+        }
+        val id = args["server_id"]?.takeIf { !direct }?.jsonPrimitive?.content ?: active.serviceID
         if (id != active.serviceID) return catalogError("Server is not active. Use the active server from context.")
         val participant = members[active] ?: return catalogError("Active server is unavailable.")
         var prepared = participant.prepared ?: return catalogError("Server is not ready. ${participant.status.text}.")
         if (!participant.current(prepared) || !isCurrent()) return catalogError("Service authentication changed.")
-        if (name == "read_service_resource" && prepared.mcp?.capabilities?.resources == null) {
+        if (name == READ_RESOURCE_TOOL && prepared.mcp?.capabilities?.resources == null) {
             return catalogError("Resources are unavailable for this server.")
         }
         val frontend = FrontendTarget(participant.entry.frontendTools, participant.entry.frontendTools.revision)
@@ -291,12 +340,17 @@ internal class ServiceCatalog(
                 // The draft subscription surface has no tool-list notifications. Resolve current schemas on demand.
                 prepared = participant.refreshTools(prepared, isCurrent)
                 if (!participant.current(prepared) || !isCurrent()) return catalogError("Caller or service changed.")
-                when (name) {
-                    "discover_service" -> {
+                when {
+                    direct -> {
+                        val kind = if (name in declared.frontendNames) "frontend" else "mcp"
+                        participant.dispatch(prepared, kind, name, args, frontend, sessionID, locale, isCurrent)
+                    }
+
+                    name == "discover_service" -> {
                         participant.discover(prepared, sessionID, isCurrent)
                     }
 
-                    "read_service_resource" -> {
+                    name == READ_RESOURCE_TOOL -> {
                         val uri = args.getValue("uri").jsonPrimitive.content
                         val resource = checkNotNull(prepared.mcp).client.readResource(uri, sessionID).result
                         val contents =
@@ -323,7 +377,16 @@ internal class ServiceCatalog(
                     }
 
                     else -> {
-                        participant.dispatch(prepared, args, frontend, sessionID, locale, isCurrent)
+                        participant.dispatch(
+                            prepared,
+                            args.getValue("kind").jsonPrimitive.content,
+                            args.getValue("tool").jsonPrimitive.content,
+                            args.getValue("arguments").jsonObject,
+                            frontend,
+                            sessionID,
+                            locale,
+                            isCurrent,
+                        )
                     }
                 }
             } catch (e: CancellationException) {
@@ -336,6 +399,7 @@ internal class ServiceCatalog(
         ) {
             return catalogError("Service identity or connection changed during the request.")
         }
+        if (direct) return result
         return McpToolResult(
             buildJsonObject {
                 put("server_id", id)
@@ -622,15 +686,15 @@ internal class ServiceCatalog(
 
         suspend fun dispatch(
             value: PreparedService,
-            args: JsonObject,
+            kind: String,
+            tool: String,
+            arguments: JsonObject,
             frontend: FrontendTarget,
             sessionID: String?,
             locale: String?,
             isCurrent: () -> Boolean,
         ): McpToolResult {
-            val tool = args.getValue("tool").jsonPrimitive.content
-            val arguments = args.getValue("arguments").jsonObject
-            return when (args.getValue("kind").jsonPrimitive.content) {
+            return when (kind) {
                 "mcp" -> {
                     value.validator.validate(tool, arguments)?.let { return catalogError(it) }
                     if (!current(value) ||
@@ -671,6 +735,15 @@ internal class ServiceCatalog(
         }
     }
 }
+
+// [frontendNames] are the frontend tools among [tools]; the rest are MCP tools and read_service_resource.
+internal data class DeclaredServerTools(
+    val server: ServiceShellKey,
+    val tools: List<ToolDescriptor>,
+    val instructions: String,
+    val frontendNames: Set<String>,
+    val complete: Boolean,
+)
 
 private data class FrontendTarget(
     val owner: FrontendVoiceTools,

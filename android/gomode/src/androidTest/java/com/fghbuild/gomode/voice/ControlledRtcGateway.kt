@@ -16,7 +16,9 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+// [replaceable] accepts a later offer as a new model session in place of the current transport.
 internal class ControlledRtcGateway(
+    private val replaceable: Boolean = false,
     private val onMessage: (String, (String) -> Boolean) -> Unit,
 ) : AutoCloseable {
     private val factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
@@ -24,7 +26,8 @@ internal class ControlledRtcGateway(
     private var channel: DataChannel? = null
 
     fun answer(sdp: String): String {
-        check(peer == null) { "The conversation unexpectedly created a second WebRTC transport" }
+        check(peer == null || replaceable) { "The conversation unexpectedly created a second WebRTC transport" }
+        closePeer()
         val gathered = CountDownLatch(1)
         val connection =
             requireNotNull(
@@ -114,6 +117,11 @@ internal class ControlledRtcGateway(
     }
 
     override fun close() {
+        closePeer()
+        factory.dispose()
+    }
+
+    private fun closePeer() {
         channel?.unregisterObserver()
         channel?.close()
         channel?.dispose()
@@ -121,7 +129,6 @@ internal class ControlledRtcGateway(
         peer?.close()
         peer?.dispose()
         peer = null
-        factory.dispose()
     }
 }
 

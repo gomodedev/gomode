@@ -19,6 +19,7 @@ import androidx.test.rule.GrantPermissionRule
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.completeFixtureFrontend
 import com.fghbuild.gomode.data.LocalLlmModel
+import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.frontendPreparationFixtureScript
@@ -331,6 +332,124 @@ class ControlledLocalConversationTest {
     }
 
     @Test
+    fun declaredToolsReplaceTheNativeConversationOnSwitch() {
+        LocalHost("A").use { a ->
+            LocalHost("B").use { b ->
+                val repository = SettingsRepository(MemoryPreferences())
+                val ids = configure(repository, a, b)
+                runBlocking {
+                    repository.updateServerTools(ServerTools.DECLARE)
+                    repository.settings.first { it.serverTools == ServerTools.DECLARE }
+                }
+                val entries = listOf(a.entry(ids.first), b.entry(ids.second))
+                val speech = ControlledSpeech()
+                val configs = CopyOnWriteArrayList<ConversationConfig>()
+                val runner = DeclaredRunner(configs)
+                val owner =
+                    LocalModelOwner(
+                        context,
+                        localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
+                    ) {
+                        LocalLlmEngine(context, { _, config ->
+                            configs += config
+                            runner
+                        })
+                    }
+                lateinit var catalog: ServiceCatalog
+                lateinit var conversation: VoiceConversation
+                lateinit var session: DeviceVoiceSession
+                composeRule.setContent {
+                    val scope = rememberCoroutineScope()
+                    catalog = androidx.compose.runtime.remember { ServiceCatalog(scope, glassesExtensions = { null }) }
+                    catalog.reconcile(entries.associateBy { it.key }, emptyMap())
+                    conversation =
+                        androidx.compose.runtime.remember {
+                            VoiceConversation(repository, ServiceSettingsClient(), catalog) {
+                                entries.associateBy { it.key }
+                            }
+                        }
+                    session =
+                        androidx.compose.runtime.remember {
+                            DeviceVoiceSession(
+                                context,
+                                repository,
+                                DeviceVoiceSetupSource.Shared(conversation),
+                                languageTag = "en-US",
+                                issues = VoiceIssues(),
+                                speech = speech,
+                                localModelOwner = owner,
+                                voiceChimePlayer = QuietChime(),
+                            )
+                        }
+                    val settings by repository.settings.collectAsState()
+                    val catalogState by catalog.state.collectAsState()
+                    LaunchedEffect(settings.activeServiceId, catalogState) {
+                        if (session.state.value.connected) session.contextChanged()
+                    }
+                    DisposableEffect(session) {
+                        onDispose {
+                            session.close()
+                            owner.close()
+                            catalog.close()
+                            entries.forEach { it.close() }
+                        }
+                    }
+                    entries.forEach { entry ->
+                        key(entry) {
+                            WebShellScreen(
+                                voiceConnected = true,
+                                visible = settings.activeServiceId == entry.key.serviceID,
+                                reloadToken = 0,
+                                serviceSession = entry,
+                                onAuthInvalidated = {},
+                            )
+                        }
+                    }
+                }
+                composeRule.waitUntil(30_000) {
+                    catalog.state.value.values
+                        .count { it.readiness == ServiceReadiness.READY } == 2 &&
+                        entries.all { it.isFrontendReady && it.frontendTools.declarations.isNotEmpty() }
+                }
+                composeRule.runOnIdle {
+                    owner.select(
+                        LocalModelSelection("en-US", {
+                            withContext(Dispatchers.Main) { conversation.prepareLocal() }
+                        }, { true }, model = LocalLlmModel.GEMMA_4_E2B),
+                    )
+                }
+                composeRule.waitUntil(30_000) { owner.state.value == LocalModelState.Ready }
+                composeRule.runOnIdle { session.connect() }
+                waitForListening(session, speech)
+                composeRule.runOnIdle { speech.submit("USER_REMEMBER cedar") }
+                waitForListening(session, speech)
+                composeRule.runOnIdle { speech.submit("USER_CALL") }
+                waitForListening(session, speech)
+                assertEquals(1, a.callMetadata.size)
+
+                runBlocking { repository.switchService(ids.second) }
+                composeRule.waitUntil(30_000) { runner.replacements.get() == 1 }
+                waitForListening(session, speech)
+                // The replacement conversation names B and hears the conversation so far.
+                val replaced = configs.last().systemInstruction.toString()
+                assertTrue(replaced, replaced.contains("Active server: B [${ids.second}]"))
+                assertTrue(replaced, replaced.contains("Remembered cedar."))
+                composeRule.runOnIdle { speech.submit("USER_CALL") }
+                waitForListening(session, speech)
+                assertEquals(1, a.callMetadata.size)
+                assertEquals(1, b.callMetadata.size)
+                assertEquals(
+                    a.callMetadata.single().getString("openai/session"),
+                    b.callMetadata.single().getString("openai/session"),
+                )
+                assertTrue(runner.messages.any { it.role == Role.TOOL && it.toString().contains("B-mcp") })
+                assertTrue(session.state.value.connected)
+                composeRule.runOnIdle { session.disconnect("test") }
+            }
+        }
+    }
+
+    @Test
     fun canceledAcquisitionRepreparesAuthorizationAndNativeContextBeforeReconnect() {
         LocalHost("A").use { a ->
             LocalHost("B").use { b ->
@@ -549,6 +668,46 @@ class ControlledLocalConversationTest {
 
                     else -> {
                         Message.model("cedar on B")
+                    }
+                }
+            return flowOf(reply)
+        }
+
+        override fun replaceConversation(config: ConversationConfig) {
+            replacements.incrementAndGet()
+            configs += config
+        }
+
+        override fun close() = Unit
+    }
+
+    // Calls the declared echo tool by name, as a model sees it in DECLARE mode.
+    private class DeclaredRunner(
+        private val configs: MutableList<ConversationConfig>,
+    ) : EdgeLlmRunner {
+        override val isModelLoaded = true
+        override val backendName = "controlled"
+
+        override fun getUsage() = EngineUsage(12, 3, 15, 8192)
+
+        val messages = CopyOnWriteArrayList<Message>()
+        val replacements = AtomicInteger()
+
+        override suspend fun generateStream(message: Message): Flow<Message> {
+            messages += message
+            val text = message.toString()
+            val reply =
+                when {
+                    message.role == Role.USER && text.contains("USER_REMEMBER") -> {
+                        Message.model("Remembered cedar.")
+                    }
+
+                    message.role == Role.USER && text.contains("USER_CALL") -> {
+                        Message.model(toolCalls = listOf(ToolCall("echo", mapOf("value" to "cedar"))))
+                    }
+
+                    else -> {
+                        Message.model("Echoed.")
                     }
                 }
             return flowOf(reply)

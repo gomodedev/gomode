@@ -297,6 +297,16 @@ enum class SpeechStage {
     SYNTHESIS,
 }
 
+// SERVER_TOOLS picks how gateway and local-model conversations reach the active server's tools; keyword
+// engines always declare them. Unknown or absent values read as DISCOVER.
+enum class ServerTools {
+    // Declares the active server's MCP and frontend tools by name. A switch restarts the model session.
+    DECLARE,
+
+    // Declares stable catalog tools; the model discovers the active server's schemas on demand.
+    DISCOVER,
+}
+
 // Each variant owns a separate installed weight file.
 enum class LocalLlmModel(
     val label: String,
@@ -398,6 +408,7 @@ data class SettingsState(
     val voiceSetup: VoiceSetupPreference = VoiceSetupPreference(),
     val voiceLanguageTag: String = DEFAULT_VOICE_LANGUAGE_TAG,
     val showReasoning: Boolean = false,
+    val serverTools: ServerTools = ServerTools.DISCOVER,
     val showUsageStats: Boolean = false,
     val showTranscriptOnGlasses: Boolean = true,
     val localLlmModel: LocalLlmModel = LocalLlmModel.GEMMA_4_E2B,
@@ -436,6 +447,7 @@ class SettingsRepository(
         val LEGACY_VOICE_MODE = stringPreferencesKey("VOICE_MODE")
         val VOICE_LANGUAGE_TAG = stringPreferencesKey("VOICE_LANGUAGE_TAG")
         val SHOW_REASONING = booleanPreferencesKey("SHOW_REASONING")
+        val SERVER_TOOLS = stringPreferencesKey("SERVER_TOOLS")
         val SHOW_USAGE_STATS = booleanPreferencesKey("SHOW_USAGE_STATS")
         val SHOW_TRANSCRIPT_ON_GLASSES = booleanPreferencesKey("SHOW_TRANSCRIPT_ON_GLASSES")
         val LEGACY_ON_DEVICE_VOICE_ENGINE = stringPreferencesKey("ON_DEVICE_VOICE_ENGINE")
@@ -468,6 +480,8 @@ class SettingsRepository(
                     voiceAudioDeviceType = prefs[Keys.VOICE_AUDIO_DEVICE_TYPE],
                     voiceLanguageTag = prefs[Keys.VOICE_LANGUAGE_TAG] ?: DEFAULT_VOICE_LANGUAGE_TAG,
                     showReasoning = prefs[Keys.SHOW_REASONING] ?: false,
+                    serverTools =
+                        ServerTools.entries.firstOrNull { it.name == prefs[Keys.SERVER_TOOLS] } ?: ServerTools.DISCOVER,
                     showUsageStats = prefs[Keys.SHOW_USAGE_STATS] ?: false,
                     showTranscriptOnGlasses = prefs[Keys.SHOW_TRANSCRIPT_ON_GLASSES] ?: true,
                     localLlmModel = decodeLocalLlmModel(prefs),
@@ -637,6 +651,10 @@ class SettingsRepository(
 
     suspend fun updateShowReasoning(enabled: Boolean) {
         dataStore.edit { it[Keys.SHOW_REASONING] = enabled }
+    }
+
+    suspend fun updateServerTools(mode: ServerTools) {
+        dataStore.edit { it[Keys.SERVER_TOOLS] = mode.name }
     }
 
     suspend fun updateShowUsageStats(enabled: Boolean) {

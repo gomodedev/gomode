@@ -1471,9 +1471,33 @@ internal class VoiceSession(
     private fun flushPendingNotifications(allowResponse: Boolean = true) {
         if (endIfConversationChanged(voiceConversation)) return
         if (contextUpdateBlocked()) return
+        if (voiceConversation.needsModelRestart()) {
+            restartModelSession()
+            return
+        }
         // Alerts past the limit wait for the next flush, once this update's turn ends.
         val update = pendingNotifications.drain(announce = true) ?: return
         sendClientContent(update.text, update.generate && allowResponse)
+    }
+
+    // A new gateway session declares the active server's tools; the call, transcript, and pending alerts
+    // stay, and the recent transcript reaches the new session like after network recovery.
+    private fun restartModelSession() {
+        Log.i(TAG, "Restarting the gateway session with the active server's tools")
+        speakerActive = false
+        _state.update {
+            it.copy(
+                connected = false,
+                listening = false,
+                speaking = false,
+                activeTool = null,
+                micLevel = 0f,
+                turnState = TurnState.Idle,
+                transcriptDraft = null,
+            )
+        }
+        recoveryContext = buildNetworkRecoveryContext(_state.value.transcript)
+        connect(preserveTranscript = true)
     }
 
     private fun sendSetupMessage(

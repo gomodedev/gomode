@@ -43,7 +43,7 @@ internal class DocumentationVoiceFixture(
             }
 
             "/api/voicegateway/v2/voice/rtc/offer" -> {
-                val answerer = gateway ?: ControlledRtcGateway(::receive).also { gateway = it }
+                val answerer = gateway ?: ControlledRtcGateway(onMessage = ::receive).also { gateway = it }
                 json(answerer.answer(JSONObject(request.body.readUtf8()).getString("sdp")))
             }
 

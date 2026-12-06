@@ -30,6 +30,7 @@ import androidx.test.uiautomator.UiDevice
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.LocalEmulatorOnly
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
@@ -95,6 +96,114 @@ class ServerVoiceSwitchTest {
 
     @Test
     fun webRtcStartupProgressPrecedesReadiness() = exerciseStartupProgress(SpeechOwner.GATEWAY)
+
+    @Test
+    @ModelFreeSpeech
+    fun declaredTextToolsRestartTheGatewaySessionOnSwitch() = exerciseDeclaredTools(SpeechOwner.DEVICE)
+
+    @Test
+    fun declaredWebRtcToolsRestartTheGatewaySessionOnSwitch() = exerciseDeclaredTools(SpeechOwner.GATEWAY)
+
+    private fun exerciseDeclaredTools(mode: SpeechOwner) =
+        runTest {
+            MockWebServer().use { cookieServer ->
+                MockWebServer().use { bearerServer ->
+                    val cookie = HostedVoiceFixture(bearer = false, replaceableRtc = true)
+                    val bearer = HostedVoiceFixture(bearer = true, gateway = false, reloadBearer = false)
+                    cookieServer.dispatcher = cookie
+                    bearerServer.dispatcher = bearer
+                    cookieServer.start()
+                    bearerServer.start()
+                    val repository = SettingsRepository(MemoryPreferences())
+                    val bearerID = repository.addService("Bearer service", bearerServer.url("/").toString())
+                    val cookieID = repository.addService("Cookie service", cookieServer.url("/").toString())
+                    repository.selectSpeech(mode)
+                    repository.updateServerTools(ServerTools.DECLARE)
+                    repository.settings.first {
+                        it.activeServiceId == cookieID &&
+                            it.voiceSetup.deviceSpeech == (mode == SpeechOwner.DEVICE) &&
+                            it.serverTools == ServerTools.DECLARE
+                    }
+                    val context = InstrumentationRegistry.getInstrumentation().targetContext
+                    val owner = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+                    val shellOwner = ServiceShellOwner(context, repository, glassesExtensions = { null })
+                    val mounted = mutableStateOf(true)
+                    try {
+                        composeRule.setContent {
+                            if (mounted.value) GoModeTheme { GoModeApp(shellOwner, owner, glassesOwner) }
+                        }
+                        composeRule.waitUntil(30_000) {
+                            composeRule
+                                .onAllNodes(hasTestTag("gomode-voice-connect") and isEnabled())
+                                .fetchSemanticsNodes()
+                                .isNotEmpty()
+                        }
+                        composeRule.onNodeWithTag("gomode-voice-connect").performClick()
+                        composeRule.waitUntil(30_000) { cookie.sessions.size == 1 }
+                        waitForConnected()
+                        val first = cookie.sessions.single()
+                        val firstTools = cookie.setupMessages.single().toolNames()
+                        assertTrue(firstTools.containsAll(listOf("echo", "revoke", "switch_server")))
+                        assertFalse("discover_service" in firstTools || "dispatch_service_tool" in firstTools)
+                        if (mode == SpeechOwner.GATEWAY) {
+                            // Gateway speech finalizes its transcript line when the speech ends.
+                            first.send("""{"kind":"speech.started"}""")
+                            first.send(
+                                """{"kind":"transcript.delta","speaker":"assistant","text":"The code word is cedar."}""",
+                            )
+                            first.send("""{"kind":"speech.ended"}""")
+                        } else {
+                            first.send("""{"kind":"assistant.text.delta","text":"The code word is cedar."}""")
+                        }
+                        first.send(directCommand("direct-cookie"))
+                        composeRule.waitUntil(
+                            30_000,
+                        ) { cookie.toolResults.any { it.optString("id") == "direct-cookie" } }
+                        // A declared tool's result arrives without the catalog envelope.
+                        assertEquals("cookie", cookie.toolResult("direct-cookie").getString("source"))
+                        composeRule.waitUntil(30_000) { bearer.pageReady }
+
+                        first.send(switchCommand(bearerID))
+                        composeRule.waitUntil(30_000) { repository.settings.value.activeServiceId == bearerID }
+                        composeRule.waitUntil(30_000) { cookie.sessions.size == 2 }
+                        waitForConnected()
+                        val restart = cookie.messages.indexOf(cookie.setupMessages[1])
+                        // The new model session hears the conversation so far.
+                        composeRule.waitUntil(30_000) {
+                            cookie.messages.drop(restart + 1).any {
+                                it.optString("kind") == "context.update" &&
+                                    it.getJSONObject("context").getString("text").contains("cedar")
+                            }
+                        }
+                        assertTrue(cookie.setupMessages[1].toolNames().containsAll(listOf("echo", "revoke")))
+                        cookie.sessions[1].send(directCommand("direct-bearer"))
+                        composeRule.waitUntil(
+                            30_000,
+                        ) { cookie.toolResults.any { it.optString("id") == "direct-bearer" } }
+                        assertEquals("bearer", cookie.toolResult("direct-bearer").getString("source"))
+                        assertEquals(1, cookie.callMetadata.size)
+                        assertEquals(1, bearer.callMetadata.size)
+                        assertEquals(
+                            cookie.callMetadata.single().getString("openai/session"),
+                            bearer.callMetadata.single().getString("openai/session"),
+                        )
+                        assertTrue(
+                            composeRule
+                                .onAllNodesWithText("The code word is cedar.", substring = true)
+                                .fetchSemanticsNodes()
+                                .isNotEmpty(),
+                        )
+                    } finally {
+                        composeRule.runOnIdle { mounted.value = false }
+                        composeRule.waitForIdle()
+                        composeRule.runOnIdle { shellOwner.close() }
+                        owner.close()
+                        cookie.close()
+                        bearer.close()
+                    }
+                }
+            }
+        }
 
     private fun exerciseStartupProgress(mode: SpeechOwner) =
         runTest {
@@ -819,6 +928,9 @@ class ServerVoiceSwitchTest {
         "server_id":"$serverID","kind":"$kind","tool":"$tool","arguments":{"value":"test"}}}
         """.trimIndent()
 
+    private fun directCommand(id: String): String =
+        """{"kind":"tool.call","id":"$id","name":"echo","args":{"value":"test"}}"""
+
     private fun switchCommand(
         id: String,
         callID: String = "switch",
@@ -879,6 +991,7 @@ class ServerVoiceSwitchTest {
         private val mcpPath: String = "/mcp",
         private val secondPageGate: CountDownLatch? = null,
         private val startupGate: CountDownLatch? = null,
+        private val replaceableRtc: Boolean = false,
     ) : Dispatcher(),
         AutoCloseable {
         @Volatile
@@ -1130,7 +1243,7 @@ class ServerVoiceSwitchTest {
 
                 "/api/voicegateway/v2/voice/rtc/offer" -> {
                     val gateway =
-                        rtcGateway ?: ControlledRtcGateway { text, send -> receive(text, send) }
+                        rtcGateway ?: ControlledRtcGateway(replaceableRtc) { text, send -> receive(text, send) }
                             .also { rtcGateway = it }
                     json(gateway.answer(JSONObject(request.body.readUtf8()).getString("sdp")))
                 }
@@ -1288,6 +1401,12 @@ internal class ControlledTransport(
 ) {
     fun send(text: String): Boolean = sendMessage(text)
 }
+
+private fun JSONObject.toolNames(): List<String> =
+    getJSONArray("tools").let { tools -> (0 until tools.length()).map { tools.getJSONObject(it).getString("name") } }
+
+private fun ServerVoiceSwitchTest.HostedVoiceFixture.toolResult(id: String): JSONObject =
+    toolResults.single { it.optString("id") == id }.getJSONObject("result")
 
 // Queued changes accumulate oldest first, so the newest focus is the last selected-server line.
 private fun activeServer(text: String): String? = text.lines().lastOrNull { it.startsWith("Active server: ") }

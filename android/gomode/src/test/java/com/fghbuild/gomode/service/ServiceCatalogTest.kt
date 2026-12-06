@@ -3,6 +3,7 @@ package com.fghbuild.gomode.service
 
 import android.net.Uri
 import android.webkit.WebView
+import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
@@ -342,6 +343,138 @@ class ServiceCatalogTest {
                         )
                     } finally {
                         second.releaseContext.countDown()
+                        owner.finish()
+                        catalog.close()
+                        a.close()
+                        b.close()
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `declared server tools dispatch directly and a switch requires a new model session`() =
+        runTest {
+            Fixture("Alpha").use { first ->
+                Fixture("Beta").use { second ->
+                    val settings = SettingsRepository(MemoryPreferences())
+                    val aID = settings.addService("Alpha", first.server.url("/").toString())
+                    val bID = settings.addService("Beta", second.server.url("/").toString())
+                    settings.switchService(aID)
+                    settings.selectDeviceStages()
+                    settings.updateSavedVoiceSetup(null) {
+                        it.copy(preference = it.preference.copy(languageModel = VoiceLanguageModel.LOCAL_LLM))
+                    }
+                    settings.updateServerTools(ServerTools.DECLARE)
+                    settings.settings.first {
+                        it.activeServiceId == aID &&
+                            it.voiceSetup.languageModel == VoiceLanguageModel.LOCAL_LLM &&
+                            it.serverTools == ServerTools.DECLARE
+                    }
+                    val a = first.entry(aID)
+                    val b = second.entry(bID)
+                    val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                    val owner =
+                        VoiceConversation(settings, ServiceSettingsClient(), catalog) { mapOf(a.key to a, b.key to b) }
+                    try {
+                        catalog.reconcile(mapOf(a.key to a, b.key to b), emptyMap())
+                        catalog.state.first {
+                            it[a.key]?.readiness == ServiceReadiness.READY &&
+                                it[b.key]?.readiness == ServiceReadiness.READY
+                        }
+                        val setup = owner.prepareLocal().setup
+                        val names = setup.tools.map { it.name }
+                        assertTrue(names.containsAll(listOf("duplicate", READ_RESOURCE_TOOL, "switch_server")))
+                        assertFalse(names.any { it == "discover_service" || it == "dispatch_service_tool" })
+                        assertEquals("Alpha instructions", setup.systemInstruction)
+                        assertFalse(owner.needsModelRestart())
+
+                        val valid = buildJsonObject { put("n", 2) }
+                        val alpha = requireNotNull(owner.execute("duplicate", valid, owner.sessionID, "en") { true })
+                        assertFalse(alpha.isError)
+                        assertEquals(
+                            "Alpha",
+                            alpha.structuredContent
+                                .getValue("source")
+                                .jsonPrimitive.content,
+                        )
+                        val invalid =
+                            requireNotNull(
+                                owner.execute("duplicate", buildJsonObject { put("n", 0) }, owner.sessionID, "en") {
+                                    true
+                                },
+                            )
+                        assertTrue(invalid.isError)
+                        assertEquals(1, first.calls)
+                        assertNull(
+                            owner.execute("dispatch_service_tool", dispatchArgs(aID), owner.sessionID, "en") { true },
+                        )
+
+                        settings.switchService(bID)
+                        settings.settings.first { it.activeServiceId == bID }
+                        assertTrue(owner.needsModelRestart())
+                        val stale = requireNotNull(owner.execute("duplicate", valid, owner.sessionID, "en") { true })
+                        assertTrue(stale.isError)
+                        assertEquals("a declared tool never reaches the newly active server", 0, second.calls)
+
+                        val restarted = owner.restartLocal(setup)
+                        assertEquals("Beta instructions", restarted.systemInstruction)
+                        assertTrue(restarted.serviceContextText.contains("[$bID]"))
+                        assertFalse(owner.needsModelRestart())
+                        val beta = requireNotNull(owner.execute("duplicate", valid, owner.sessionID, "en") { true })
+                        assertEquals(
+                            "Beta",
+                            beta.structuredContent
+                                .getValue("source")
+                                .jsonPrimitive.content,
+                        )
+                    } finally {
+                        owner.finish()
+                        catalog.close()
+                        a.close()
+                        b.close()
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `discovered server tools survive a switch without a new model session`() =
+        runTest {
+            Fixture("Alpha").use { first ->
+                Fixture("Beta").use { second ->
+                    val settings = SettingsRepository(MemoryPreferences())
+                    val aID = settings.addService("Alpha", first.server.url("/").toString())
+                    val bID = settings.addService("Beta", second.server.url("/").toString())
+                    settings.switchService(aID)
+                    settings.selectDeviceStages()
+                    settings.updateSavedVoiceSetup(null) {
+                        it.copy(preference = it.preference.copy(languageModel = VoiceLanguageModel.LOCAL_LLM))
+                    }
+                    settings.settings.first {
+                        it.activeServiceId == aID && it.voiceSetup.languageModel == VoiceLanguageModel.LOCAL_LLM
+                    }
+                    val a = first.entry(aID)
+                    val b = second.entry(bID)
+                    val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                    val owner =
+                        VoiceConversation(settings, ServiceSettingsClient(), catalog) { mapOf(a.key to a, b.key to b) }
+                    try {
+                        catalog.reconcile(mapOf(a.key to a, b.key to b), emptyMap())
+                        catalog.state.first {
+                            it[a.key]?.readiness == ServiceReadiness.READY &&
+                                it[b.key]?.readiness == ServiceReadiness.READY
+                        }
+                        val setup = owner.prepareLocal().setup
+                        assertTrue(setup.tools.any { it.name == "discover_service" })
+                        assertFalse(setup.tools.any { it.name == "duplicate" })
+                        assertNull(
+                            owner.execute("duplicate", buildJsonObject { put("n", 2) }, owner.sessionID, "en") { true },
+                        )
+                        settings.switchService(bID)
+                        settings.settings.first { it.activeServiceId == bID }
+                        assertFalse(owner.needsModelRestart())
+                    } finally {
                         owner.finish()
                         catalog.close()
                         a.close()
@@ -736,7 +869,14 @@ class ServiceCatalogTest {
                         // Without server_id, calls target the active server.
                         val activeA =
                             requireNotNull(
-                                catalog.execute("discover_service", buildJsonObject {}, a.key, null, null) { true },
+                                catalog.execute(
+                                    "discover_service",
+                                    buildJsonObject {},
+                                    a.key,
+                                    null,
+                                    null,
+                                    null,
+                                ) { true },
                             )
                         assertEquals(
                             "a",
@@ -753,13 +893,21 @@ class ServiceCatalogTest {
                                     b.key,
                                     null,
                                     null,
+                                    null,
                                 ) { true },
                             )
                         assertEquals("B", implicitB.resultString("source"))
                         assertEquals(callsB + 1, second.calls)
                         val inactive =
                             requireNotNull(
-                                catalog.execute("dispatch_service_tool", dispatchArgs("b"), a.key, null, null) { true },
+                                catalog.execute(
+                                    "dispatch_service_tool",
+                                    dispatchArgs("b"),
+                                    a.key,
+                                    null,
+                                    null,
+                                    null,
+                                ) { true },
                             )
                         assertTrue(inactive.isError)
                         assertEquals("a call never reaches an inactive server", callsB + 1, second.calls)
@@ -1697,7 +1845,7 @@ private suspend fun ServiceCatalog.execute(
 ): McpToolResult? {
     val id = args["server_id"]?.jsonPrimitive?.content
     val active = state.value.keys.firstOrNull { it.serviceID == id } ?: state.value.keys.first()
-    return execute(name, args, active, sessionID, locale, isCurrent)
+    return execute(name, args, active, sessionID, locale, null, isCurrent)
 }
 
 /** Runs both speech stages on the device with the saved language model. */
