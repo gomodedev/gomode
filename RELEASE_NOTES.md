@@ -1,13 +1,24 @@
 # Pending Go Mode release notes
 
-- Android no longer crashes when a call ends before its microphone service finishes starting.
+## Features
+
+- Android keeps connected glasses linked while Go Mode is in the background. A glasses notification shows the
+  link state and the batteries, and its Disconnect action ends the link. The link still starts only from Go Mode
+  on screen; when Android ends the app, the link ends until you open Go Mode again.
 - Android **Settings → Voice → Server tools** chooses how gateway and local-model conversations reach the
   active server's tools. **Discover on demand**, the default, keeps the catalog tools. **Declare all**
   declares the server's MCP and frontend tools by name, and a server switch restarts the model session
   on the same call and transcript.
+
+## Fixes
+
+- Android no longer crashes when a call ends before its microphone service finishes starting.
 
 ## Documentation updates
 
 - In `docs.gomode.dev/guide/android.md`, describe **Settings → Voice → Server tools**: the two choices, that the
   setting is hidden for the Whistle + Needle keyword engine, and that **Declare all** restarts the model session
   on a server switch.
+- In `docs.gomode.dev/guide/android.md`, under Glasses, say that the saved glasses stay linked and reconnect while
+  Go Mode is in the background, with an ongoing notification that shows the link state and batteries and offers
+  Disconnect. Android may still end Go Mode; open it to link again.

@@ -12,6 +12,7 @@ import com.fghbuild.gomode.data.LocalLlmModel
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.followGlassesMicrophone
+import com.fghbuild.gomode.glasses.holdProcessWhileLinked
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.gomode.voice.CarDialVoiceOwner
@@ -84,7 +85,8 @@ class GoModeApplication :
         }
     internal val carDialVoiceOwner by carDialVoiceOwnerDelegate
 
-    // Voice follows the owner's microphone from its creation: no glasses connect before then.
+    // Voice follows the owner's microphone, and a foreground service holds the process for its link,
+    // from its creation: no glasses connect before then.
     private val glassesOwnerDelegate =
         lazy {
             GlassesOwner(
@@ -100,6 +102,7 @@ class GoModeApplication :
                 // Sinks meter, duck, and buffer each block off the main thread.
                 val streams = CoroutineScope(scope.coroutineContext + Dispatchers.Default)
                 scope.launch { followGlassesMicrophone(voiceAudioInput, enabled, owner.microphone, streams) }
+                scope.launch { holdProcessWhileLinked(this@GoModeApplication, owner) }
             }
         }
     internal val glassesOwner by glassesOwnerDelegate

@@ -2,4 +2,6 @@
     <string name="app_name">Go Mode</string>
     <string name="voice_channel_name">Go Mode Voice</string>
     <string name="service_alerts_notification_channel">Go Mode alerts</string>
+    <string name="glasses_channel_name">Glasses connection</string>
+    <string name="glasses_disconnect">Disconnect</string>
 </resources>

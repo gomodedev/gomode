@@ -75,8 +75,38 @@ private const val ACTION_BUFFER = 8
 /** How many of the latest [GlassesOwner.inputs] it keeps. */
 internal const val GLASSES_INPUT_HISTORY = 20
 
-/** The glasses connection as the glasses screen shows it. */
+/** The glasses connection as the glasses screen and the link notification show it. */
 internal sealed interface GlassesLink {
+    /** The state in a word or two, as a screen reader says it, such as "Reconnecting". */
+    val label: String
+        get() =
+            when (this) {
+                Disconnected -> "Not connected"
+                Connecting -> "Connecting"
+                is Connected -> "Connected"
+                is Reconnecting -> "Reconnecting"
+            }
+
+    /** What the user can do about the link, or null when [label] says it all. */
+    val guidance: String?
+        get() =
+            when (this) {
+                Disconnected, is Connected -> {
+                    null
+                }
+
+                Connecting -> {
+                    "Waiting for pairing or connection"
+                }
+
+                is Reconnecting -> {
+                    when (problem) {
+                        GlassesProblem.UNREACHABLE -> "Not reachable. Turn them on and keep them close. Retrying."
+                        GlassesProblem.UNRESPONSIVE -> "Stopped responding. Retrying."
+                    }
+                }
+            }
+
     data object Disconnected : GlassesLink
 
     data object Connecting : GlassesLink
@@ -160,6 +190,8 @@ internal data class GlassesState(
  *
  * The owner's coroutines, including a connected Even G2's heartbeat, run on the main thread as
  * children of [parentScope], the application's: cancelling it ends the owner and its connection.
+ * The application holds the process for each link with [holdProcessWhileLinked], so the link
+ * outlives the app's screens.
  */
 internal class GlassesOwner(
     parentScope: CoroutineScope,

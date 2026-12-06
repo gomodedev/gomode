@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- Without neverForLocation, Android withholds every scan result from an app that lacks
          ACCESS_FINE_LOCATION. Go Mode scans only to find glasses. -->
@@ -100,6 +101,10 @@
         <service
             android:name=".voice.VoiceService"
             android:foregroundServiceType="microphone"
+            android:exported="false" />
+        <service
+            android:name=".glasses.GlassesService"
+            android:foregroundServiceType="connectedDevice"
             android:exported="false" />
     </application>
 

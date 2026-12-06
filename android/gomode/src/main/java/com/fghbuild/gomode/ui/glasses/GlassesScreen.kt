@@ -71,7 +71,6 @@ import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.glasses.GlassesBattery
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
-import com.fghbuild.gomode.glasses.GlassesProblem
 import com.fghbuild.gomode.glasses.GlassesState
 import com.fghbuild.gomode.glasses.ScannedGlasses
 
@@ -258,9 +257,9 @@ private fun SavedGlassesRow(
                 }
             },
         ) {
-            Text(saved.model())
+            Text(saved.model)
         }
-        val status = state.link.status()
+        val status = state.link.guidance
         Column(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier =
@@ -325,7 +324,7 @@ private fun LinkDot(link: GlassesLink) {
             isSystemInDarkTheme() -> DARK_CONNECTED
             else -> LIGHT_CONNECTED
         }
-    val description = link.spoken()
+    val description = link.label
     Box(
         Modifier
             .size(STATUS_DOT)
@@ -444,38 +443,4 @@ private fun GlassesDevice.identity(): String =
     when (this) {
         is GlassesDevice.Halo -> address
         is GlassesDevice.EvenG2 -> pair.id
-    }
-
-private fun GlassesDevice.model(): String =
-    when (this) {
-        is GlassesDevice.Halo -> "Halo"
-        is GlassesDevice.EvenG2 -> "Even G2"
-    }
-
-// The link as a screen reader says it.
-private fun GlassesLink.spoken(): String =
-    when (this) {
-        GlassesLink.Disconnected -> "Not connected"
-        GlassesLink.Connecting -> "Connecting"
-        is GlassesLink.Connected -> "Connected"
-        is GlassesLink.Reconnecting -> "Reconnecting"
-    }
-
-// What the user can do about the link, or null when the dot and the buttons say it all.
-private fun GlassesLink.status(): String? =
-    when (this) {
-        GlassesLink.Disconnected, is GlassesLink.Connected -> {
-            null
-        }
-
-        GlassesLink.Connecting -> {
-            "Waiting for pairing or connection"
-        }
-
-        is GlassesLink.Reconnecting -> {
-            when (problem) {
-                GlassesProblem.UNREACHABLE -> "Not reachable. Turn them on and keep them close. Retrying."
-                GlassesProblem.UNRESPONSIVE -> "Stopped responding. Retrying."
-            }
-        }
     }
