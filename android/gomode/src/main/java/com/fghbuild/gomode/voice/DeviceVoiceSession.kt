@@ -163,7 +163,9 @@ internal class DeviceVoiceSession(
     voiceChimePlayer: VoiceChimePlayer = AndroidVoiceChime(),
     private val thinkingEarcon: ThinkingEarcon = AndroidThinkingEarcon(appContext),
     private val callController: VoiceCallController = NoopVoiceCallController(),
-    private val switchServer: suspend (String) -> Unit = { id -> settingsRepository.switchService(id) },
+    private val switchServer: suspend (id: String, handoff: String?) -> Unit = { id, _ ->
+        settingsRepository.switchService(id)
+    },
     private val startupTiming: () -> VoiceStartupTiming? = { null },
     private val webSocketFactory: (Request, WebSocketListener) -> WebSocket = { request, listener ->
         deviceWebSocketClient.newWebSocket(request, listener)
@@ -1502,14 +1504,14 @@ internal class DeviceVoiceSession(
     }
 
     // A new model session declares the active server's tools; the call, transcript, and pending alerts
-    // stay. The recent transcript reaches the new session like after network recovery.
+    // stay. The new session hears only the model's switch handoff.
     private fun restartModelSession(attempt: Long) {
         val conversation = checkNotNull(voiceConversation)
         val prepared = preparedLocalModel
         if (prepared == null) {
             Log.i(TAG, "Restarting the gateway session with the active server's tools")
             val queued = pendingUserUtterance
-            recoveryContext = buildNetworkRecoveryContext(_state.value.transcript)
+            recoveryContext = conversation.takeHandoff()
             connect(preserveTranscript = true)
             pendingUserUtterance = queued
             return
@@ -1517,7 +1519,7 @@ internal class DeviceVoiceSession(
         Log.i(TAG, "Restarting the local conversation with the active server's tools")
         // Blocks flushes and turns until the replaced conversation is ready.
         awaitingModelTurn = true
-        val transcript = buildNetworkRecoveryContext(_state.value.transcript)
+        val handoff = conversation.takeHandoff()
         scope.launch {
             localTurnLock.withLock {
                 if (!ownsAttempt(attempt) || preparedLocalModel !== prepared) return@withLock
@@ -1528,7 +1530,7 @@ internal class DeviceVoiceSession(
                             languageTag = languageTag,
                             systemInstruction = setup.systemInstruction,
                             serviceContextText =
-                                listOf(setup.serviceContextText, transcript)
+                                listOf(setup.serviceContextText, handoff)
                                     .filter { it.isNotEmpty() }
                                     .joinToString("\n\n"),
                             tools = setup.tools,

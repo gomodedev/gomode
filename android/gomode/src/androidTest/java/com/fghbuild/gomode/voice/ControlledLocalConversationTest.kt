@@ -231,7 +231,7 @@ class ControlledLocalConversationTest {
                                 speech = speech,
                                 localModelOwner = owner,
                                 voiceChimePlayer = QuietChime(),
-                                switchServer = { id ->
+                                switchServer = { id, _ ->
                                     conversation.noteRequestedSwitch(id)
                                     repository.switchService(id)
                                 },
@@ -379,6 +379,10 @@ class ControlledLocalConversationTest {
                                 speech = speech,
                                 localModelOwner = owner,
                                 voiceChimePlayer = QuietChime(),
+                                switchServer = { id, handoff ->
+                                    conversation.noteRequestedSwitch(id, handoff)
+                                    repository.switchService(id)
+                                },
                             )
                         }
                     val settings by repository.settings.collectAsState()
@@ -427,13 +431,14 @@ class ControlledLocalConversationTest {
                 waitForListening(session, speech)
                 assertEquals(1, a.callMetadata.size)
 
-                runBlocking { repository.switchService(ids.second) }
+                composeRule.runOnIdle { speech.submit("USER_SWITCH ${ids.second}") }
                 composeRule.waitUntil(30_000) { runner.replacements.get() == 1 }
                 waitForListening(session, speech)
-                // The replacement conversation names B and hears the conversation so far.
+                // The replacement conversation names B and hears only the model's handoff.
                 val replaced = configs.last().systemInstruction.toString()
                 assertTrue(replaced, replaced.contains("Active server: B [${ids.second}]"))
-                assertTrue(replaced, replaced.contains("Remembered cedar."))
+                assertTrue(replaced, replaced.contains("The code word is cedar."))
+                assertFalse(replaced, replaced.contains("Remembered cedar."))
                 composeRule.runOnIdle { speech.submit("USER_CALL") }
                 waitForListening(session, speech)
                 assertEquals(1, a.callMetadata.size)
@@ -704,6 +709,12 @@ class ControlledLocalConversationTest {
 
                     message.role == Role.USER && text.contains("USER_CALL") -> {
                         Message.model(toolCalls = listOf(ToolCall("echo", mapOf("value" to "cedar"))))
+                    }
+
+                    message.role == Role.USER && text.contains("USER_SWITCH ") -> {
+                        val id = checkNotNull(Regex("""USER_SWITCH ([\w-]+)""").find(text)).groupValues[1]
+                        val args = mapOf("server_id" to id, "handoff" to "The code word is cedar.")
+                        Message.model(toolCalls = listOf(ToolCall(SWITCH_SERVER_TOOL_NAME, args)))
                     }
 
                     else -> {

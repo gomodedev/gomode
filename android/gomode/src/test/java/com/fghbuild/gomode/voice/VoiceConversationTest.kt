@@ -99,14 +99,21 @@ class VoiceConversationTest {
                 pending.markContextChanged()
                 assertFalse(pending.announces())
                 assertNull("the diff at delivery sent each change once", pending.drain(announce = true))
-                owner.noteRequestedSwitch(id)
+                owner.noteRequestedSwitch(id, "The user asked about cedar.")
                 repository.switchService(id)
                 repository.settings.first { it.activeServiceId == id }
                 assertFalse(owner.announcesSwitch())
+                assertEquals(
+                    "Handoff from the previous server's session:\nThe user asked about cedar.",
+                    owner.takeHandoff(),
+                )
+                assertEquals("a handoff seeds one restart", "", owner.takeHandoff())
                 assertEquals(VoiceContextUpdate("Active server: Server [$id]", generate = false), owner.contextUpdate())
+                owner.noteRequestedSwitch(id, "Meant for the server that stays active.")
                 repository.switchService(other)
                 repository.settings.first { it.activeServiceId == other }
                 assertTrue("a request covers one switch only", checkNotNull(owner.contextUpdate()).generate)
+                assertEquals("a handoff reaches only its target server", "", owner.takeHandoff())
                 owner.begin(false)
                 assertNull("a new conversation starts without a baseline", owner.contextUpdate())
             } finally {

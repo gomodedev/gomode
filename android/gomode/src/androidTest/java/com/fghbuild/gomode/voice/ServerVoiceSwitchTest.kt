@@ -163,18 +163,22 @@ class ServerVoiceSwitchTest {
                         assertEquals("cookie", cookie.toolResult("direct-cookie").getString("source"))
                         composeRule.waitUntil(30_000) { bearer.pageReady }
 
-                        first.send(switchCommand(bearerID))
+                        first.send(
+                            """{"kind":"tool.call","id":"switch","name":"switch_server",""" +
+                                """"args":{"server_id":"$bearerID","handoff":"The user wants the larch report."}}""",
+                        )
                         composeRule.waitUntil(30_000) { repository.settings.value.activeServiceId == bearerID }
                         composeRule.waitUntil(30_000) { cookie.sessions.size == 2 }
                         waitForConnected()
                         val restart = cookie.messages.indexOf(cookie.setupMessages[1])
-                        // The new model session hears the conversation so far.
+                        // The new model session hears the handoff, not the conversation so far.
                         composeRule.waitUntil(30_000) {
                             cookie.messages.drop(restart + 1).any {
                                 it.optString("kind") == "context.update" &&
-                                    it.getJSONObject("context").getString("text").contains("cedar")
+                                    it.getJSONObject("context").getString("text").contains("larch report")
                             }
                         }
+                        assertFalse(cookie.messages.drop(restart + 1).any { it.toString().contains("cedar") })
                         assertTrue(cookie.setupMessages[1].toolNames().containsAll(listOf("echo", "revoke")))
                         cookie.sessions[1].send(directCommand("direct-bearer"))
                         composeRule.waitUntil(

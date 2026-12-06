@@ -20,7 +20,8 @@
 // declares the active server's tools and instructions at setup, since the gateway protocol cannot
 // change declarations later. Once another server is active, or the declared server becomes ready
 // after an incomplete declaration, needsModelRestart() asks the session to start a new model session
-// on the same conversation, call, and transcript.
+// on the same conversation, call, and transcript. That session hears only the handoff the model passed
+// to switch_server for the server now active; takeHandoff() hands it over once.
 //
 // Browser and native conversations share one client-owned openai/session value across instructions,
 // resource reads, tools, and subscriptions. It stays stable across transport recovery and belongs
@@ -135,6 +136,7 @@ internal class VoiceConversation(
         conversation?.lifetime?.finish()
         sentContext = emptyMap()
         requestedSwitch = null
+        handoff = null
         conversation =
             Conversation(
                 settings,
@@ -372,9 +374,26 @@ internal class VoiceConversation(
         return ServiceShellKey(settings.activeServiceId, settings.activeServiceURL)
     }
 
-    /** Records that the model asked to switch to [serviceID], so the change is not announced back. */
-    fun noteRequestedSwitch(serviceID: String) {
+    // The model's handoff for the next model session, while its target server is active.
+    private var handoff: Pair<String, String>? = null
+
+    /**
+     * Records that the model asked to switch to [serviceID], so the change is not announced back, and
+     * the [handoff] it passed for that server's next model session.
+     */
+    fun noteRequestedSwitch(
+        serviceID: String,
+        handoff: String? = null,
+    ) {
         requestedSwitch = serviceID
+        this.handoff = handoff?.let { serviceID to it }
+    }
+
+    /** The handoff for a new model session on the active server, once; empty when there is none. */
+    fun takeHandoff(): String {
+        val (serviceID, text) = handoff ?: return ""
+        handoff = null
+        return if (serviceID == activeKey().serviceID) "Handoff from the previous server's session:\n$text" else ""
     }
 
     /** Full context for a new model session; later calls to contextUpdate() send only changes. */

@@ -1,6 +1,7 @@
 // Tests native tool availability, call control, server selection, arguments, and schema compatibility.
 package com.fghbuild.gomode.voice
 
+import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
@@ -73,7 +74,7 @@ class NativeVoiceToolsTest {
                         "list_servers",
                         JsonObject(emptyMap()),
                         repository,
-                        repository::switchService,
+                        { id, _ -> repository.switchService(id) },
                         {},
                     ) {},
                 )
@@ -90,7 +91,7 @@ class NativeVoiceToolsTest {
                     "switch_server",
                     args("""{"server_id":"$first"}"""),
                     repository,
-                    repository::switchService,
+                    { id, _ -> repository.switchService(id) },
                     {},
                 ) {
                     ended = true
@@ -104,12 +105,81 @@ class NativeVoiceToolsTest {
                 "switch_server",
                 args("""{"server_id":"$first"}"""),
                 repository,
-                repository::switchService,
+                { id, _ -> repository.switchService(id) },
                 {},
             ) {
                 error("Selecting the active server must keep voice connected")
             }
             assertEquals(first, repository.settings.value.activeServiceId)
+        }
+
+    @Test
+    fun `declared server tools let switch_server carry a bounded handoff`() =
+        runTest {
+            val repository = SettingsRepository(MemoryPreferences())
+            val first = repository.addService("Home", "https://first.example")
+            val second = repository.addService("Work", "https://second.example")
+            repository.awaitSettings { it.activeServiceId == second }
+            val discover = repository.settings.value
+            val handoffIn = { settings: SettingsState ->
+                nativeVoiceTools(settings)
+                    .single { it.name == "switch_server" }
+                    .inputSchema
+                    .toString()
+                    .contains("handoff")
+            }
+            assertFalse(handoffIn(discover))
+            var received: Pair<String, String?>? = null
+            val switch: suspend (String, String?) -> Unit = { id, handoff ->
+                received = id to handoff
+                repository.switchService(id)
+            }
+            assertTrue(
+                "discovered tools keep the conversation, so they take no handoff",
+                runCatching {
+                    executeNativeVoiceTool(
+                        "switch_server",
+                        args("""{"server_id":"$first","handoff":"The user wants the cedar report."}"""),
+                        repository,
+                        switch,
+                        {},
+                    ) {}
+                }.exceptionOrNull() is IllegalArgumentException,
+            )
+            assertNull(received)
+
+            repository.updateServerTools(ServerTools.DECLARE)
+            assertTrue(handoffIn(repository.awaitSettings { it.serverTools == ServerTools.DECLARE }))
+            executeNativeVoiceTool(
+                "switch_server",
+                args("""{"server_id":"$first","handoff":" The user wants the cedar report. "}"""),
+                repository,
+                switch,
+                {},
+            ) {}
+            assertEquals(first to "The user wants the cedar report.", received)
+            executeNativeVoiceTool(
+                "switch_server",
+                args("""{"server_id":"$second","handoff":" "}"""),
+                repository,
+                switch,
+                {},
+            ) {}
+            assertEquals("a blank handoff carries nothing", second to null, received)
+            repository.awaitSettings { it.activeServiceId == second }
+            val oversized = "x".repeat(HANDOFF_MAX_CHARS + 1)
+            assertTrue(
+                runCatching {
+                    executeNativeVoiceTool(
+                        "switch_server",
+                        args("""{"server_id":"$first","handoff":"$oversized"}"""),
+                        repository,
+                        switch,
+                        {},
+                    ) {}
+                }.exceptionOrNull() is IllegalArgumentException,
+            )
+            assertEquals(second, repository.settings.value.activeServiceId)
         }
 
     @Test
@@ -132,7 +202,7 @@ class NativeVoiceToolsTest {
                             "switch_server",
                             args(payload),
                             repository,
-                            repository::switchService,
+                            { id, _ -> repository.switchService(id) },
                             {},
                         ) {}
                     }.exceptionOrNull() is IllegalArgumentException,
@@ -145,12 +215,23 @@ class NativeVoiceToolsTest {
                         "list_servers",
                         args("""{"extra":true}"""),
                         repository,
-                        repository::switchService,
+                        { id, _ -> repository.switchService(id) },
                         {},
                     ) {}
                 }.isFailure,
             )
-            assertNull(executeNativeVoiceTool("host_tool", args("{}"), repository, repository::switchService, {}) {})
+            assertNull(
+                executeNativeVoiceTool(
+                    "host_tool",
+                    args(
+                        "{}",
+                    ),
+                    repository,
+                    { id, _ -> repository.switchService(id) },
+                    {
+                    },
+                ) {},
+            )
         }
 
     @Test
@@ -159,7 +240,13 @@ class NativeVoiceToolsTest {
             val repository = SettingsRepository(MemoryPreferences())
             repository.awaitSettings { it.loadState == SettingsLoadState.Ready }
             val result =
-                executeNativeVoiceTool("list_servers", args("{}"), repository, repository::switchService, {}) {}
+                executeNativeVoiceTool(
+                    "list_servers",
+                    args("{}"),
+                    repository,
+                    { id, _ -> repository.switchService(id) },
+                    {},
+                ) {}
             assertTrue(requireNotNull(result).getValue("servers").jsonArray.isEmpty())
             val validator =
                 ToolCallValidator(
@@ -181,7 +268,7 @@ class NativeVoiceToolsTest {
                         "mute",
                         args("{}"),
                         repository,
-                        repository::switchService,
+                        { id, _ -> repository.switchService(id) },
                         onMute = { mode = MicrophoneMode.MUTE_ONCE },
                         onDisconnect = { error("Mute must keep the conversation connected") },
                     )
@@ -195,7 +282,7 @@ class NativeVoiceToolsTest {
                         "mute",
                         args("""{"extra":true}"""),
                         repository,
-                        repository::switchService,
+                        { id, _ -> repository.switchService(id) },
                         onMute = { mode = MicrophoneMode.MUTE_ONCE },
                         onDisconnect = {},
                     )

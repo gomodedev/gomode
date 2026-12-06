@@ -9,10 +9,16 @@
 // playback blocks context delivery until speech ends. Shared voice state reaches every retained
 // page, and native notifications are suppressed for every participant while shared voice is active.
 //
+// In ServerTools.DECLARE mode a switch starts a new model session that does not see this one, so
+// switch_server also takes an optional handoff: the context the model chooses to carry to the new
+// server. VoiceConversation holds it for that server's session; nothing else from the previous
+// session reaches it.
+//
 // The nativeTools names are reserved: hosted MCP and frontend tools must use other names. Keyword
 // engines cannot validate the server tools' argument schemas and do not advertise these tools.
 package com.fghbuild.gomode.voice
 
+import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.VoiceLanguageModel
@@ -26,6 +32,7 @@ import kotlinx.serialization.json.put
 
 internal const val HANG_UP_TOOL_NAME = "hang_up"
 internal const val MUTE_TOOL_NAME = "mute"
+internal const val SWITCH_SERVER_TOOL_NAME = "switch_server"
 
 private val nativeTools =
     listOf(
@@ -57,7 +64,7 @@ private val nativeTools =
                 },
         ),
         ToolDescriptor(
-            name = "switch_server",
+            name = SWITCH_SERVER_TOOL_NAME,
             description =
                 "Switch the active Go Mode server when the user asks. First use list_servers to find the server ID. " +
                     "Ask which server if the name is ambiguous. " +
@@ -79,22 +86,60 @@ private val nativeTools =
 
 internal val nativeVoiceToolNames = nativeTools.map { it.name }.toSet()
 
+internal const val HANDOFF_MAX_CHARS = 2_000
+
+// Replaces switch_server when the new server's session starts without this conversation.
+private val declaredSwitchTool =
+    ToolDescriptor(
+        name = SWITCH_SERVER_TOOL_NAME,
+        description =
+            "Switch the active Go Mode server when the user asks. First use list_servers to find the server ID. " +
+                "Ask which server if the name is ambiguous. " +
+                "The switch starts a new session with only the new server's context and tools; it does not see " +
+                "this conversation. Put what it needs in handoff: the user's request, names, IDs, and decisions.",
+        inputSchema =
+            buildJsonObject {
+                put("type", "object")
+                put(
+                    "properties",
+                    buildJsonObject {
+                        put("server_id", buildJsonObject { put("type", "string") })
+                        put(
+                            "handoff",
+                            buildJsonObject {
+                                put("type", "string")
+                                put("maxLength", HANDOFF_MAX_CHARS)
+                            },
+                        )
+                    },
+                )
+                put("required", buildJsonArray { add(JsonPrimitive("server_id")) })
+                put("additionalProperties", false)
+            },
+    )
+
 internal fun nativeVoiceTools(settings: SettingsState): List<ToolDescriptor> {
     // Keyword engines match description words and emit free-form query arguments.
     // They cannot safely select or validate these conversational commands.
     if (settings.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.NEEDLE_WHISTLE) {
         return emptyList()
     }
-    return nativeTools.filter {
-        it.name == HANG_UP_TOOL_NAME || it.name == MUTE_TOOL_NAME || settings.services.size > 1
-    }
+    return nativeTools
+        .filter { it.name == HANG_UP_TOOL_NAME || it.name == MUTE_TOOL_NAME || settings.services.size > 1 }
+        .map {
+            if (it.name == SWITCH_SERVER_TOOL_NAME && settings.serverTools == ServerTools.DECLARE) {
+                declaredSwitchTool
+            } else {
+                it
+            }
+        }
 }
 
 internal suspend fun executeNativeVoiceTool(
     name: String,
     args: JsonElement?,
     settingsRepository: SettingsRepository,
-    switchServer: suspend (String) -> Unit,
+    switchServer: suspend (id: String, handoff: String?) -> Unit,
     onMute: () -> Unit,
     onDisconnect: () -> Unit,
 ): JsonObject? {
@@ -134,8 +179,18 @@ internal suspend fun executeNativeVoiceTool(
 
         else -> {
             val id = (args["server_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-            require(args.keys == setOf("server_id") && !id.isNullOrBlank()) { "Provide a server_id from list_servers" }
-            switchServer(id)
+            val accepted =
+                if (settingsRepository.settings.value.serverTools == ServerTools.DECLARE) {
+                    setOf("server_id", "handoff")
+                } else {
+                    setOf("server_id")
+                }
+            require(accepted.containsAll(args.keys) && !id.isNullOrBlank()) { "Provide a server_id from list_servers" }
+            val handoff = args["handoff"]?.let { (it as? JsonPrimitive)?.takeIf { it.isString }?.content }
+            require(args["handoff"] == null || (handoff != null && handoff.length <= HANDOFF_MAX_CHARS)) {
+                "handoff must be text of at most $HANDOFF_MAX_CHARS characters"
+            }
+            switchServer(id, handoff?.trim()?.takeIf { it.isNotEmpty() })
             buildJsonObject { put("server_id", id) }
         }
     }

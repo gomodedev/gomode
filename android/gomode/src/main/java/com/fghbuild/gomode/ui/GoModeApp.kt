@@ -299,14 +299,14 @@ internal fun GoModeApp(
     val gatewayState by key(voiceConversation) { voiceConversation.state.collectAsStateWithLifecycle() }
     val languageModel = settings.voiceSetup.effectiveLanguageModel
     val sharedConversation = languageModel != VoiceLanguageModel.NEEDLE_WHISTLE
-    val switchVoiceServer: suspend (String) -> Unit =
+    val switchVoiceServer: suspend (String, String?) -> Unit =
         remember(settingsRepository, voiceConversation) {
-            { id ->
+            { id, handoff ->
                 if (!settingsEdits.save(voiceEnabled = false, commitURL = true)) {
                     throw IOException(settingsEdits.error ?: "Unable to save settings")
                 }
                 activeNativeScreen = null
-                voiceConversation.noteRequestedSwitch(id)
+                voiceConversation.noteRequestedSwitch(id, handoff)
                 settingsRepository.switchService(id)
             }
         }

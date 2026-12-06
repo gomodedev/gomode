@@ -1027,7 +1027,7 @@ class DeviceVoiceSessionTest {
                         issues = VoiceIssues(),
                         speech = speech,
                         callController = call,
-                        switchServer = { id ->
+                        switchServer = { id, _ ->
                             repository.switchService(id)
                             repository.settings.first { it.activeServiceId == id }
                             session.contextChanged()

@@ -73,6 +73,7 @@ import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowRoleManager
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 private val G2_PAIR =
@@ -430,10 +431,17 @@ class CarDialVoiceOwnerTest {
             val manifest =
                 """{"service":"fixture","apiVersion":1,"webShell":{"bridgeVersion":3,"toolGroups":[],
                 "voiceGateway":{"required":false,"url":"/"}}}"""
+            // Only discovery answers. Voice choices and later requests wait until the test ends, so the
+            // call cannot fail on a response the fixture does not model before the test reads its session.
+            val held = CountDownLatch(1)
             val server = MockWebServer()
             server.dispatcher =
                 object : Dispatcher() {
-                    override fun dispatch(request: RecordedRequest) = MockResponse().setBody(manifest)
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        if (request.path == "/.well-known/gomode.json") return MockResponse().setBody(manifest)
+                        held.await()
+                        return MockResponse().setResponseCode(503)
+                    }
                 }
             server.start()
             var identity: String? = null
@@ -462,6 +470,7 @@ class CarDialVoiceOwnerTest {
                 }
                 completeFrontendPreparation(page)
                 while (owner.session.value == null) {
+                    check(owner.state.value.status != CarDialStatus.FAILED) { "The call failed: ${owner.state.value}" }
                     check(System.nanoTime() < deadline) { "The call never built its session: ${owner.state.value}" }
                     runCurrent()
                     Thread.sleep(10)
@@ -476,6 +485,7 @@ class CarDialVoiceOwnerTest {
                 assertNull(call.state.value.message(VoiceIssueKey.GATEWAY))
                 assertNull(shellIssues.state.value.message(VoiceIssueKey.CAR_GATEWAY))
             } finally {
+                held.countDown()
                 owner.cancel(identity)
                 server.shutdown()
             }

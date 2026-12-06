@@ -476,7 +476,7 @@ internal class CarDialVoiceOwner(
                     languageTag = settings.voiceLanguageTag,
                     issues = VoiceIssues(),
                     callController = call,
-                    switchServer = { id -> switchServer(voiceConversation, id) },
+                    switchServer = { id, handoff -> switchServer(voiceConversation, id, handoff) },
                     startupTiming = { next.timing },
                 )
             } else {
@@ -496,7 +496,7 @@ internal class CarDialVoiceOwner(
                     callController = call,
                     frontendTools = page.frontendTools,
                     isAuthorityCurrent = authorityCurrent,
-                    switchServer = { id -> switchServer(voiceConversation, id) },
+                    switchServer = { id, handoff -> switchServer(voiceConversation, id, handoff) },
                     startupTiming = { next.timing },
                 )
             }
@@ -552,8 +552,9 @@ internal class CarDialVoiceOwner(
     private suspend fun switchServer(
         conversation: VoiceConversation?,
         id: String,
+        handoff: String?,
     ) {
-        conversation?.noteRequestedSwitch(id)
+        conversation?.noteRequestedSwitch(id, handoff)
         settingsRepository.switchService(id)
     }
 

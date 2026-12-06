@@ -290,7 +290,9 @@ internal class VoiceSession(
     private val languageTag: String,
     override val issues: VoiceIssues,
     private val callController: VoiceCallController = NoopVoiceCallController(),
-    private val switchServer: suspend (String) -> Unit = { id -> settingsRepository.switchService(id) },
+    private val switchServer: suspend (id: String, handoff: String?) -> Unit = { id, _ ->
+        settingsRepository.switchService(id)
+    },
     private val startupTiming: () -> VoiceStartupTiming? = { null },
     private val thinkingEarcon: ThinkingEarcon = AndroidThinkingEarcon(appContext),
     private val createDeviceSpeech: () -> DeviceSpeech = {
@@ -1481,7 +1483,7 @@ internal class VoiceSession(
     }
 
     // A new gateway session declares the active server's tools; the call, transcript, and pending alerts
-    // stay, and the recent transcript reaches the new session like after network recovery.
+    // stay. The new session hears only the model's switch handoff.
     private fun restartModelSession() {
         Log.i(TAG, "Restarting the gateway session with the active server's tools")
         speakerActive = false
@@ -1496,7 +1498,7 @@ internal class VoiceSession(
                 transcriptDraft = null,
             )
         }
-        recoveryContext = buildNetworkRecoveryContext(_state.value.transcript)
+        recoveryContext = voiceConversation.takeHandoff()
         connect(preserveTranscript = true)
     }
 
