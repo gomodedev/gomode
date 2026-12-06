@@ -94,7 +94,7 @@ class VoiceService : Service() {
             )
         return Notification
             .Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_mic)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setStyle(Notification.CallStyle.forOngoingCall(caller, hangUpIntent))

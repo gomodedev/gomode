@@ -150,7 +150,7 @@ class GlassesService : Service() {
             )
         return Notification
             .Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_bluetooth)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(notice.title)
             .setContentText(notice.text)
             // Expanded, the shade wraps the recovery step instead of cutting it.

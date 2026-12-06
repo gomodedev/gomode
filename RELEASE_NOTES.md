@@ -9,6 +9,7 @@
   active server's tools. **Discover on demand**, the default, keeps the catalog tools. **Declare all**
   declares the server's MCP and frontend tools by name, and a server switch restarts the model session
   on the same call and transcript.
+- Android notifications for voice calls, glasses, model downloads, and service alerts show the Go Mode icon.
 
 ## Fixes
 
