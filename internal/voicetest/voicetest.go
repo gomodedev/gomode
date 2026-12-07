@@ -15,8 +15,9 @@
 //
 // # Scenarios
 //
-// testdata/scenarios/<name>/scenario.json is a [Scenario]: the fixture services,
-// their instructions, MCP tools, and tool results. Go and the Android unit tests
+// testdata/scenarios/<name>/scenario.json is a [Scenario]: the user's turns, the
+// fixture services, their instructions, MCP tools, and tool results, and the
+// [Checks] a live run must pass. Go and the Android unit tests
 // decode it strictly, rejecting unknown members; [Service.Handler] serves a
 // service. Beside it, <mode>/session-<n>.jsonl, where mode is a [ServerTools]
 // value, holds the n-th gateway session of one conversation recorded against
@@ -26,7 +27,8 @@
 // [Service.ID] and to a service's URL as https://<ID>.invalid; replay maps the
 // IDs and URLs a client uses, and the conversationID, to the recorded ones.
 // Gateway frames are the scripted model behavior a replay feeds the client;
-// client frames are what the client must send in reply.
+// client frames are what the client must send in reply. A recording's
+// user.message texts are a prefix of the scenario's turns.
 //
 // The Android client wrote the client frames. Its VoiceRecordingReplayTest
 // replays each recording through DeviceVoiceSession and rewrites the client

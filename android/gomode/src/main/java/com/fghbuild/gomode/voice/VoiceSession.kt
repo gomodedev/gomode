@@ -2449,8 +2449,8 @@ internal fun gatewaySessionSetup(
     tools = tools,
     context =
         com.fghbuild.voicegateway.sdk.v2.Context(
-            systemInstruction = systemInstruction,
-            text = serviceContextText,
+            systemInstruction = systemInstruction.takeIf { it.isNotEmpty() },
+            text = serviceContextText.takeIf { it.isNotEmpty() },
         ),
     speech = voice?.let { SpeechConfig(wireLocation(it.recognition), wireLocation(it.speech)) },
     recognitionModelID = voice?.recognitionModelID,

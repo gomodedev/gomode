@@ -22,6 +22,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.TimeUnit
@@ -119,9 +120,8 @@ class VoiceSessionTest {
                 languageTag = "en-US",
                 conversationID = "conversation",
             )
-        val instruction = requireNotNull(setup.context.systemInstruction)
-
-        assertEquals("", instruction)
+        assertNull(setup.context.systemInstruction)
+        assertNull(setup.context.text)
     }
 
     @Test

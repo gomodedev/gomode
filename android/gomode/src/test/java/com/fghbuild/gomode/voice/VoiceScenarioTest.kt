@@ -11,14 +11,39 @@ class VoiceScenarioTest {
     fun `decodes every checked-in scenario`() {
         val scenarios = checkedInVoiceScenarios()
         assertEquals(setOf("garden_to_library"), scenarios.keys)
-        assertEquals(listOf("garden", "library"), scenarios.getValue("garden_to_library").services.map { it.id })
+        val scenario = scenarios.getValue("garden_to_library")
+        assertEquals(listOf("garden", "library"), scenario.services.map { it.id })
+        assertEquals(3, scenario.turns.size)
+        assertEquals(
+            listOf(ScenarioCallCheck("garden", "search"), ScenarioCallCheck("library", "search")),
+            scenario.checks.calls,
+        )
+    }
+
+    @Test
+    fun `decodes a scenario without checks`() {
+        val scenario =
+            decodeVoiceScenario(
+                """{"version":1,"turns":["Hi"],"services":[{"id":"a","label":"A","instructions":"","tools":[]}]}""",
+            )
+        assertEquals(ScenarioChecks(), scenario.checks)
+    }
+
+    @Test
+    fun `rejects an unknown checks member`() {
+        assertThrows(SerializationException::class.java) {
+            decodeVoiceScenario(
+                """{"version":1,"turns":["Hi"],"services":[],"checks":{"answer":["x"]}}""",
+            )
+        }
     }
 
     @Test
     fun `rejects an unknown member`() {
         assertThrows(SerializationException::class.java) {
             decodeVoiceScenario(
-                """{"version":1,"services":[{"id":"a","label":"A","instructions":"","tools":[],"url":"x"}]}""",
+                """{"version":1,"turns":["Hi"],""" +
+                    """"services":[{"id":"a","label":"A","instructions":"","tools":[],"url":"x"}]}""",
             )
         }
     }
@@ -26,7 +51,7 @@ class VoiceScenarioTest {
     @Test
     fun `rejects another version`() {
         assertThrows(IllegalArgumentException::class.java) {
-            decodeVoiceScenario("""{"version":2,"services":[]}""")
+            decodeVoiceScenario("""{"version":2,"turns":["Hi"],"services":[]}""")
         }
     }
 }

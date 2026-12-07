@@ -11,7 +11,23 @@ internal const val VOICE_SCENARIO_VERSION = 1
 @Serializable
 internal data class VoiceScenario(
     val version: Int,
+    val turns: List<String>,
     val services: List<ScenarioService>,
+    val checks: ScenarioChecks = ScenarioChecks(),
+)
+
+// The live-run outcomes of a scenario; the Go Checks type documents them.
+@Serializable
+internal data class ScenarioChecks(
+    val calls: List<ScenarioCallCheck> = emptyList(),
+    val replies: List<String> = emptyList(),
+    val handoff: List<String> = emptyList(),
+)
+
+@Serializable
+internal data class ScenarioCallCheck(
+    val service: String,
+    val tool: String,
 )
 
 @Serializable

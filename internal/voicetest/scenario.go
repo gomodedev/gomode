@@ -40,6 +40,14 @@ const (
 	ServerToolsDiscover ServerTools = "discover"
 )
 
+// Validate reports whether s is a known mode.
+func (s *ServerTools) Validate() error {
+	if *s != ServerToolsDeclare && *s != ServerToolsDiscover {
+		return fmt.Errorf("server tools %q, want %q or %q", *s, ServerToolsDeclare, ServerToolsDiscover)
+	}
+	return nil
+}
+
 // Scenario describes the fixture services that a recorded conversation runs against.
 //
 // The scenario owns everything a service answers: its discovery manifest, MCP instructions, tools,
@@ -47,9 +55,38 @@ const (
 type Scenario struct {
 	// Version is [ScenarioVersion].
 	Version int `json:"version"`
+	// Turns are the user's utterances in order: each is the text of one user.message. A client
+	// plays the next one whenever the conversation waits for the user. A recording holds a prefix
+	// of them, since a model can finish the task before the last turn.
+	Turns []string `json:"turns"`
 	// Services are the saved servers in the order a client adds them. The first is active when
 	// the conversation starts.
 	Services []Service `json:"services"`
+	// Checks are what a live run must achieve; absent, every run succeeds.
+	Checks Checks `json:"checks,omitzero"`
+}
+
+// Checks are the outcomes a live run of a scenario is measured against. Text
+// matches ignore case.
+type Checks struct {
+	// Calls are the service tools the model must call with a result that is not an error, in any
+	// order and either mode: directly in Declare all, through dispatch_service_tool in Discover on
+	// demand.
+	Calls []CallCheck `json:"calls,omitempty"`
+	// Replies are phrases the assistant's text over the whole conversation must contain.
+	Replies []string `json:"replies,omitempty"`
+	// Handoff are the facts each switch_server handoff must carry in Declare all, where the next
+	// server's session hears nothing else. Discover on demand keeps one session, so it has none to
+	// check. They are reported apart from success: a run can still succeed without them.
+	Handoff []string `json:"handoff,omitempty"`
+}
+
+// CallCheck names one tool of one scenario service.
+type CallCheck struct {
+	// Service is a [Service.ID].
+	Service string `json:"service"`
+	// Tool is a [Tool.Name] of that service.
+	Tool string `json:"tool"`
 }
 
 // Service is one fixture Go Mode service.
@@ -190,8 +227,8 @@ func Recordings() []Recording {
 			continue
 		}
 		mode := ServerTools(path.Base(dir))
-		if mode != ServerToolsDeclare && mode != ServerToolsDiscover {
-			panic(fmt.Sprintf("voicetest: %s: want a directory named %q or %q", dir, ServerToolsDeclare, ServerToolsDiscover))
+		if err := mode.Validate(); err != nil {
+			panic(fmt.Sprintf("voicetest: %s: %v", dir, err))
 		}
 		r := Recording{Scenario: path.Base(path.Dir(dir)), ServerTools: mode}
 		for i := 1; ; i++ {
@@ -225,7 +262,15 @@ func decodeScenario(data []byte) (*Scenario, error) {
 	if len(s.Services) == 0 {
 		return nil, errors.New("services are required")
 	}
+	if len(s.Turns) == 0 {
+		return nil, errors.New("turns are required")
+	}
 	var errs []error
+	for i, turn := range s.Turns {
+		if strings.TrimSpace(turn) == "" {
+			errs = append(errs, fmt.Errorf("turns[%d] is blank", i))
+		}
+	}
 	for i := range s.Services {
 		svc := &s.Services[i]
 		if strings.TrimSpace(svc.ID) == "" || strings.TrimSpace(svc.Label) == "" {
@@ -240,6 +285,23 @@ func decodeScenario(data []byte) (*Scenario, error) {
 			if err := svc.Tools[j].parse(svc.Tools[:j]); err != nil {
 				errs = append(errs, fmt.Errorf("services[%d].tools[%d]: %w", i, j, err))
 			}
+		}
+	}
+	for i, c := range s.Checks.Calls {
+		if !slices.ContainsFunc(s.Services, func(svc Service) bool {
+			return svc.ID == c.Service && slices.ContainsFunc(svc.Tools, func(t Tool) bool { return t.Name == c.Tool })
+		}) {
+			errs = append(errs, fmt.Errorf("checks.calls[%d]: service %q has no tool %q", i, c.Service, c.Tool))
+		}
+	}
+	for i, p := range s.Checks.Replies {
+		if strings.TrimSpace(p) == "" {
+			errs = append(errs, fmt.Errorf("checks.replies[%d] is blank", i))
+		}
+	}
+	for i, p := range s.Checks.Handoff {
+		if strings.TrimSpace(p) == "" {
+			errs = append(errs, fmt.Errorf("checks.handoff[%d] is blank", i))
 		}
 	}
 	return &s, errors.Join(errs...)

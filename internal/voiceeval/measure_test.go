@@ -1,0 +1,115 @@
+// Tests measuring conversations against their scenario's checks from gateway records.
+
+package voiceeval
+
+import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/maruel/apisdkgen/apidto"
+
+	"github.com/gomodedev/gomode/internal/voicetest"
+	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
+)
+
+func TestMeasure(t *testing.T) {
+	scenario := voicetest.Scenarios()["garden_to_library"]
+	t.Run("valid", func(t *testing.T) {
+		t.Run("recordings", func(t *testing.T) {
+			// The recordings answer each turn after 4, 6, and 4 ms in declare, 6 and 10 ms in discover.
+			want := map[voicetest.ServerTools]*Run{
+				voicetest.ServerToolsDeclare: {
+					ToolCalls: 4, FirstAnswer: 14 * time.Millisecond / 3, Answered: 3,
+					Switches: []Switch{{ServerID: "library", Handoff: "The user wants a library book about growing tomatoes. Their tomato in bed 2 needs water today."}},
+				},
+				voicetest.ServerToolsDiscover: {
+					ToolCalls: 6, FirstAnswer: 8 * time.Millisecond, Answered: 2,
+					Switches: []Switch{{ServerID: "library"}},
+				},
+			}
+			for _, rec := range voicetest.Recordings() {
+				if rec.Scenario != "garden_to_library" {
+					continue
+				}
+				t.Run(string(rec.ServerTools), func(t *testing.T) {
+					got, err := Measure(scenario, &rec)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got.SchemaBytes == 0 {
+						t.Error("no schema bytes")
+					}
+					got.SchemaBytes = 0
+					if !reflect.DeepEqual(got, want[rec.ServerTools]) {
+						t.Errorf("got %+v\nwant %+v", got, want[rec.ServerTools])
+					}
+				})
+			}
+		})
+		t.Run("failures", func(t *testing.T) {
+			// A declare conversation: an invalid call and its retry, a switch whose handoff lacks the
+			// fact, then a session that never searches the library or names the book.
+			rec := voicetest.Recording{Scenario: "garden_to_library", ServerTools: voicetest.ServerToolsDeclare, Sessions: [][]activitydata.Record{
+				{
+					record(t, 1, activitydata.SourceClient, `{"kind":"session.setup","tools":[{"name":"search"}]}`),
+					record(t, 2, activitydata.SourceClient, `{"kind":"user.message","text":"Which plants need water today?"}`),
+					record(t, 3, activitydata.SourceGateway, `{"kind":"tool.call","id":"1","name":"search","args":{}}`),
+					record(t, 4, activitydata.SourceClient, `{"kind":"tool.result","id":"1","name":"search","result":{"error":"Invalid arguments"}}`),
+					record(t, 5, activitydata.SourceGateway, `{"kind":"tool.call","id":"2","name":"search","args":{"query":"water"}}`),
+					record(t, 6, activitydata.SourceClient, `{"kind":"tool.result","id":"2","name":"search","result":{"plants":[]}}`),
+					record(t, 12, activitydata.SourceGateway, `{"kind":"assistant.text.delta","text":"Toma","responseID":"r1"}`),
+					record(t, 12, activitydata.SourceGateway, `{"kind":"assistant.text.delta","text":"to in bed 2. The Gro","responseID":"r1"}`),
+					record(t, 13, activitydata.SourceGateway, `{"kind":"assistant.text.delta","text":"wer","responseID":"r2"}`),
+					record(t, 13, activitydata.SourceGateway, `{"kind":"tool.call","id":"3","name":"switch_server","args":{"server_id":"library","handoff":" A book. "}}`),
+					record(t, 14, activitydata.SourceClient, `{"kind":"tool.result","id":"3","name":"switch_server","result":{"server_id":"library"}}`),
+					record(t, 15, activitydata.SourceGateway, `{"kind":"session.usage","sessionID":"a","provider":"p","model":"m","totals":{"inputTokens":10}}`),
+					record(t, 16, activitydata.SourceGateway, `{"kind":"session.usage","sessionID":"a","provider":"p","model":"m","totals":{"inputTokens":30,"cachedTokens":20,"outputTokens":5}}`),
+				},
+				{
+					record(t, 20, activitydata.SourceClient, `{"kind":"session.setup","tools":[]}`),
+					record(t, 21, activitydata.SourceClient, `{"kind":"user.message","text":"Is one on the shelf?"}`),
+					record(t, 22, activitydata.SourceGateway, `{"kind":"tool.call","id":"1","name":"hold","args":{"title":"x"}}`),
+					record(t, 23, activitydata.SourceClient, `{"kind":"tool.result","id":"1","name":"hold","result":{"result":"Hold placed."}}`),
+					record(t, 30, activitydata.SourceGateway, `{"kind":"session.usage","sessionID":"b","provider":"p","model":"m","totals":{"inputTokens":7,"outputTokens":1}}`),
+				},
+			}}
+			got, err := Measure(scenario, &rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := &Run{
+				Failed:    []string{"no successful library/search call", `replies lack "grower"`},
+				ToolCalls: 4, InvalidCalls: 1, RetriedCalls: 1,
+				SchemaBytes: len(`[{"name":"search"}]`) + len(`[]`),
+				InputTokens: 37, CachedTokens: 20, OutputTokens: 6,
+				FirstAnswer: 10 * time.Millisecond, Answered: 1,
+				Switches: []Switch{{ServerID: "library", Handoff: "A book.", Missing: []string{"tomato"}}},
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("got %+v\nwant %+v", got, want)
+			}
+		})
+	})
+	t.Run("error", func(t *testing.T) {
+		rec := voicetest.Recording{Scenario: "garden_to_library", ServerTools: voicetest.ServerToolsDiscover, Sessions: [][]activitydata.Record{{
+			record(t, 1, activitydata.SourceClient, `{"kind":"tool.result","id":"1","name":"search","result":{}}`),
+		}}}
+		if _, err := Measure(scenario, &rec); err == nil {
+			t.Fatal("measured a result without a call")
+		}
+	})
+}
+
+// record is an activity record of msg, whose kind it reads, at ms milliseconds.
+func record(t *testing.T, ms int64, src activitydata.Source, msg string) activitydata.Record {
+	var env struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal([]byte(msg), &env); err != nil {
+		t.Fatal(err)
+	}
+	return activitydata.Record{Timestamp: apidto.UnixMilli(ms), Source: src, Protocol: "v2", Kind: env.Kind, Message: jsontext.Value(msg)}
+}

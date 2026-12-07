@@ -1,5 +1,10 @@
 {
   "version": 1,
+  "turns": [
+    "Which plants need water today?",
+    "Find me a library book about growing tomatoes.",
+    "Is one on the shelf?"
+  ],
   "services": [
     {
       "id": "garden",
@@ -110,5 +115,24 @@
         }
       ]
     }
-  ]
+  ],
+  "checks": {
+    "calls": [
+      {
+        "service": "garden",
+        "tool": "search"
+      },
+      {
+        "service": "library",
+        "tool": "search"
+      }
+    ],
+    "replies": [
+      "tomato",
+      "grower"
+    ],
+    "handoff": [
+      "tomato"
+    ]
+  }
 }

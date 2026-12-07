@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -21,29 +22,57 @@ import (
 
 func TestScenario(t *testing.T) {
 	t.Run("valid", func(t *testing.T) {
-		scenarios := Scenarios()
-		if len(scenarios) == 0 {
-			t.Fatal("no scenarios")
-		}
-		for name, s := range scenarios {
-			if len(s.Services) < 2 {
-				t.Errorf("%s: got %d services, want a switch between at least 2", name, len(s.Services))
+		t.Run("scenarios", func(t *testing.T) {
+			scenarios := Scenarios()
+			if len(scenarios) == 0 {
+				t.Fatal("no scenarios")
 			}
-		}
+			for name, s := range scenarios {
+				if len(s.Services) < 2 {
+					t.Errorf("%s: got %d services, want a switch between at least 2", name, len(s.Services))
+				}
+			}
+		})
+		t.Run("minimal", func(t *testing.T) {
+			if _, err := decodeScenario([]byte(`{"version":1,"turns":["Hi"],"services":[{"id":"a","label":"A","instructions":"","tools":[]}]}`)); err != nil {
+				t.Fatal(err)
+			}
+		})
+		t.Run("checks", func(t *testing.T) {
+			s, err := decodeScenario([]byte(`{"version":1,"turns":["Hi"],"services":[{"id":"a","label":"A","instructions":"","tools":[` +
+				`{"name":"search","description":"d","inputSchema":{"type":"object"},"result":{}}]}],` +
+				`"checks":{"calls":[{"service":"a","tool":"search"}],"replies":["hello"],"handoff":["tomato"]}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := Checks{Calls: []CallCheck{{Service: "a", Tool: "search"}}, Replies: []string{"hello"}, Handoff: []string{"tomato"}}
+			if !reflect.DeepEqual(s.Checks, want) {
+				t.Fatalf("checks %+v, want %+v", s.Checks, want)
+			}
+		})
 	})
 	t.Run("error", func(t *testing.T) {
 		const tool = `{"name":"search","description":"d","inputSchema":{"type":"object"},"result":{}}`
+		// Each case is valid but for the error it names.
+		const head = `{"version":1,"turns":["Hi"],`
 		for name, data := range map[string]string{
-			"unknown scenario member": `{"version":1,"services":[{"id":"a","label":"A","instructions":"","tools":[]}],"turns":[]}`,
-			"unknown service member":  `{"version":1,"services":[{"id":"a","label":"A","instructions":"","tools":[],"url":"x"}]}`,
-			"unknown tool member":     `{"version":1,"services":[{"id":"a","label":"A","instructions":"","tools":[{"name":"t","description":"","inputSchema":{"type":"object"},"result":{},"error":true}]}]}`,
-			"version":                 `{"version":2,"services":[{"id":"a","label":"A","instructions":"","tools":[]}]}`,
-			"no services":             `{"version":1,"services":[]}`,
-			"label taken":             `{"version":1,"services":[{"id":"a","label":"A","instructions":"","tools":[]},{"id":"b","label":"a","instructions":"","tools":[]}]}`,
-			"tool repeated":           `{"version":1,"services":[{"id":"a","label":"A","instructions":"","tools":[` + tool + `,` + tool + `]}]}`,
-			"schema not object":       `{"version":1,"services":[{"id":"a","label":"A","instructions":"","tools":[{"name":"t","description":"","inputSchema":{"type":"string"},"result":{}}]}]}`,
-			"schema keyword dropped":  `{"version":1,"services":[{"id":"a","label":"A","instructions":"","tools":[{"name":"t","description":"","inputSchema":{"type":"object","x-hint":1},"result":{}}]}]}`,
-			"result not object":       `{"version":1,"services":[{"id":"a","label":"A","instructions":"","tools":[{"name":"t","description":"","inputSchema":{"type":"object"},"result":[]}]}]}`,
+			"unknown scenario member": head + `"services":[{"id":"a","label":"A","instructions":"","tools":[]}],"user":[]}`,
+			"unknown service member":  head + `"services":[{"id":"a","label":"A","instructions":"","tools":[],"url":"x"}]}`,
+			"unknown tool member":     head + `"services":[{"id":"a","label":"A","instructions":"","tools":[{"name":"t","description":"","inputSchema":{"type":"object"},"result":{},"error":true}]}]}`,
+			"version":                 `{"version":2,"turns":["Hi"],"services":[{"id":"a","label":"A","instructions":"","tools":[]}]}`,
+			"no services":             head + `"services":[]}`,
+			"no turns":                `{"version":1,"turns":[],"services":[{"id":"a","label":"A","instructions":"","tools":[]}]}`,
+			"blank turn":              `{"version":1,"turns":["Hi"," "],"services":[{"id":"a","label":"A","instructions":"","tools":[]}]}`,
+			"label taken":             head + `"services":[{"id":"a","label":"A","instructions":"","tools":[]},{"id":"b","label":"a","instructions":"","tools":[]}]}`,
+			"tool repeated":           head + `"services":[{"id":"a","label":"A","instructions":"","tools":[` + tool + `,` + tool + `]}]}`,
+			"schema not object":       head + `"services":[{"id":"a","label":"A","instructions":"","tools":[{"name":"t","description":"","inputSchema":{"type":"string"},"result":{}}]}]}`,
+			"schema keyword dropped":  head + `"services":[{"id":"a","label":"A","instructions":"","tools":[{"name":"t","description":"","inputSchema":{"type":"object","x-hint":1},"result":{}}]}]}`,
+			"result not object":       head + `"services":[{"id":"a","label":"A","instructions":"","tools":[{"name":"t","description":"","inputSchema":{"type":"object"},"result":[]}]}]}`,
+			"unknown checks member":   head + `"services":[{"id":"a","label":"A","instructions":"","tools":[]}],"checks":{"answer":["x"]}}`,
+			"check unknown service":   head + `"services":[{"id":"a","label":"A","instructions":"","tools":[` + tool + `]}],"checks":{"calls":[{"service":"b","tool":"search"}]}}`,
+			"check unknown tool":      head + `"services":[{"id":"a","label":"A","instructions":"","tools":[` + tool + `]}],"checks":{"calls":[{"service":"a","tool":"water"}]}}`,
+			"blank reply check":       head + `"services":[{"id":"a","label":"A","instructions":"","tools":[]}],"checks":{"replies":[" "]}}`,
+			"blank handoff check":     head + `"services":[{"id":"a","label":"A","instructions":"","tools":[]}],"checks":{"handoff":[""]}}`,
 		} {
 			t.Run(name, func(t *testing.T) {
 				if _, err := decodeScenario([]byte(data)); err == nil {
@@ -74,6 +103,7 @@ func TestRecordings(t *testing.T) {
 				t.Fatal("no scenario")
 			}
 			conversation := ""
+			var spoken []string
 			for i, records := range r.Sessions {
 				var setup voicev2.SessionSetup
 				decodeMessage(t, records[0], voicev2.MessageKindSessionSetup, &setup)
@@ -84,6 +114,11 @@ func TestRecordings(t *testing.T) {
 					t.Errorf("session %d: conversationID %q, want the first session's non-empty %q", i+1, setup.ConversationID, conversation)
 				}
 				for j, rec := range records {
+					if rec.Source == activitydata.SourceClient && rec.Kind == string(voicev2.MessageKindUserMessage) {
+						var msg voicev2.UserMessage
+						decodeMessage(t, rec, voicev2.MessageKindUserMessage, &msg)
+						spoken = append(spoken, msg.Text)
+					}
 					if rec.Source != activitydata.SourceGateway || rec.Kind != string(voicev2.MessageKindToolCall) {
 						continue
 					}
@@ -116,6 +151,10 @@ func TestRecordings(t *testing.T) {
 						t.Errorf("session %d line %d: tool %q is not a scenario tool", i+1, j+1, args.Tool)
 					}
 				}
+			}
+			// A replay plays the scenario's turns as a live run does.
+			if len(spoken) == 0 || len(spoken) > len(s.Turns) || !slices.Equal(spoken, s.Turns[:len(spoken)]) {
+				t.Errorf("user messages %q, want a prefix of the scenario's turns %q", spoken, s.Turns)
 			}
 			if want := r.ServerTools == ServerToolsDeclare; want != (len(r.Sessions) > 1) {
 				t.Errorf("%d sessions: a declare recording switches servers in a new session, a discover one in the same", len(r.Sessions))
