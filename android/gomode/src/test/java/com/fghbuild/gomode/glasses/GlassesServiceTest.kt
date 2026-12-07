@@ -181,7 +181,7 @@ class GlassesServiceTest {
 
             // The voice call notification offers hang-up while voice starts or runs.
             val voice = MutableStateFlow(true)
-            backgroundScope.launch { owner.trackVoiceHeadGestures(voice) }
+            backgroundScope.launch { owner.trackVoice(voice) }
             runCurrent()
             assertEquals(listOf("Disconnect"), actionTitles())
 

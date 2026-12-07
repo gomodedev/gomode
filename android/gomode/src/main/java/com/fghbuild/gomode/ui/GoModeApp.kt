@@ -418,7 +418,7 @@ internal fun GoModeApp(
         )
     }
     LaunchedEffect(manualVoiceSession, glassesOwner) {
-        glassesOwner.trackVoiceHeadGestures(manualVoiceSession.state.map { it.started })
+        glassesOwner.trackVoice(manualVoiceSession.state.map { it.started })
     }
     DisposableEffect(manualVoiceSession) {
         carVoiceOwner.registerManualSession(manualVoiceSession)

@@ -939,7 +939,7 @@ class GlassesOwnerTest {
                 owner.wearerInputs.collect { forwarded += it }
             }
             val voice = MutableStateFlow(false)
-            val observer = backgroundScope.launch { owner.trackVoiceHeadGestures(voice) }
+            val observer = backgroundScope.launch { owner.trackVoice(voice) }
             owner.connect(G2)
             owner.state.first { it.link is GlassesLink.Connected }
             runCurrent()
@@ -1116,6 +1116,36 @@ class GlassesOwnerTest {
         }
 
     @Test
+    fun aVoiceStartShowsTheLogoUnlessAnotherSessionRuns() =
+        runOwnerTest {
+            connectSavedGlasses()
+            val halo = transport.halos.single()
+            val manual = MutableStateFlow(false)
+            val car = MutableStateFlow(false)
+            backgroundScope.launch { owner.trackVoice(manual) }
+            backgroundScope.launch { owner.trackVoice(car) }
+            runCurrent()
+            manual.value = true
+            runCurrent()
+            assertNotEquals(Shown.Clear, halo.shown().last())
+            finishGreeting()
+            assertEquals(Shown.Clear, halo.shown().last())
+
+            val running = halo.messages.size
+            car.value = true
+            finishGreeting()
+            assertEquals(running, halo.messages.size)
+
+            manual.value = false
+            car.value = false
+            runCurrent()
+            val ended = halo.messages.size
+            car.value = true
+            runCurrent()
+            assertNotEquals(ended, halo.messages.size)
+        }
+
+    @Test
     fun aNoticeEndsTheGreeting() =
         runOwnerTest {
             owner.start()
@@ -1153,7 +1183,7 @@ class GlassesOwnerTest {
             owner.state.first { it.link is GlassesLink.Connected }
             advanceTimeBy(GLASSES_PAGE_MIN_MS)
             // The stock firmware does not answer the motion sensor's start, so the link waits for it.
-            backgroundScope.launch { owner.trackVoiceHeadGestures(MutableStateFlow(true)) }
+            backgroundScope.launch { owner.trackVoice(MutableStateFlow(true)) }
             runCurrent()
             owner.notify("Voice gateway unavailable")
             runCurrent()

@@ -205,7 +205,7 @@ internal class CarDialVoiceOwner(
         }
         scope.launch {
             session.collectLatest { voice ->
-                if (voice != null) glasses.trackVoiceHeadGestures(voice.state.map { it.started })
+                if (voice != null) glasses.trackVoice(voice.state.map { it.started })
             }
         }
         // The shell lists the call session's problems under the CAR_ keys, which nothing else writes.

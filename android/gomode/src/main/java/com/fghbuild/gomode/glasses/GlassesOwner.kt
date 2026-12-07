@@ -170,8 +170,9 @@ internal data class GlassesState(
  * battery readings in [state] for every screen that shows them, and offers its [microphone] and
  * [sensing], if it has them, and recognizes nods and shakes during input inspection or active voice.
  * Swipes, nods, and shakes are its [wearerInputs]. While that frame
- * is blank, a connection first plays a short greeting that confirms it on the glasses; content that is
- * not blank, or a notice, ends it. Each problem that the voiceIssues list gains becomes a notice (see
+ * is blank, a connection first plays a short greeting that confirms it on the glasses, and plays it
+ * again when a voice session that [trackVoice] follows starts while none runs; content that is not
+ * blank, or a notice, ends it. Each problem that the voiceIssues list gains becomes a notice (see
  * showVoiceIssues). Callers hold
  * BLUETOOTH_SCAN before [startScan] and BLUETOOTH_CONNECT before [connect]; the owner checks
  * BLUETOOTH_CONNECT again before connecting on its own.
@@ -223,8 +224,8 @@ internal class GlassesOwner(
     private val greeting = MutableStateFlow<GlassesFrame?>(null)
     private var greetingJob: Job? = null
 
-    // [toggleLogo]'s requests to play the greeting, which only a connection collects.
-    private val logoRequests =
+    // Requests to play the greeting, from [toggleLogo] and voice starts, which only a connection collects.
+    private val greetingRequests =
         MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val mutableActions = MutableSharedFlow<GlassesAction>(extraBufferCapacity = ACTION_BUFFER)
     private val mutableWearerInputs = MutableSharedFlow<WearerInput>(extraBufferCapacity = ACTION_BUFFER)
@@ -274,7 +275,7 @@ internal class GlassesOwner(
 
     /**
      * Whether the wearer can start voice from outside the app: a service is active to talk to, and no
-     * voice session that [trackVoiceHeadGestures] follows is starting or running. The link notification
+     * voice session that [trackVoice] follows is starting or running. The link notification
      * offers its Talk action while this holds; see [GlassesService].
      */
     val talkAvailable: StateFlow<Boolean> =
@@ -338,11 +339,11 @@ internal class GlassesOwner(
     val wearerInputs: SharedFlow<WearerInput> = mutableWearerInputs.asSharedFlow()
 
     /**
-     * Until [active] completes or the observer is cancelled, follows one voice session's activity
-     * and asks the connection's shared detector to recognize and forward head gestures while it runs.
-     * Main thread only.
+     * Until [active] completes or the observer is cancelled, follows one voice session's activity: the
+     * connection's shared detector recognizes and forwards head gestures while it runs, and the glasses
+     * show the greeting, the Go Mode logo, when it starts while no other session runs. Main thread only.
      */
-    suspend fun trackVoiceHeadGestures(active: Flow<Boolean>) {
+    suspend fun trackVoice(active: Flow<Boolean>) {
         val observer = Any()
         try {
             active
@@ -464,7 +465,7 @@ internal class GlassesOwner(
         } else if (state.value.link is GlassesLink.Connected) {
             endNotice()
             mutableState.update { it.copy(logoPinned = true) }
-            logoRequests.tryEmit(Unit)
+            greetingRequests.tryEmit(Unit)
         }
     }
 
@@ -701,7 +702,7 @@ internal class GlassesOwner(
                 }
                 val greetings =
                     launch {
-                        logoRequests.collect {
+                        greetingRequests.collect {
                             greetingJob?.cancel()
                             greetingJob = launch { playGreeting(glasses) }
                         }
@@ -806,9 +807,21 @@ internal class GlassesOwner(
     private fun hasConnectPermission(): Boolean =
         appContext.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
+    // Plays the greeting over a blank frame or content, below a notice; a pinned logo already shows it.
+    private fun greetVoice() {
+        if (state.value.logoPinned || state.value.link !is GlassesLink.Connected) return
+        greetingRequests.tryEmit(Unit)
+    }
+
     // Last, so every property notify reads exists: the glasses draw each problem the shell's voice list gains.
     init {
         scope.launch { showVoiceIssues(voiceIssues.state, ::notify) }
+        scope.launch {
+            activeVoiceObservers
+                .map { it.isNotEmpty() }
+                .distinctUntilChanged()
+                .collect { voice -> if (voice) greetVoice() }
+        }
     }
 }
 

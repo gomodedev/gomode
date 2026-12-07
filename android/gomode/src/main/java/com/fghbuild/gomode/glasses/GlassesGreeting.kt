@@ -1,4 +1,4 @@
-// Confirms a new glasses connection on the glasses: a ring closing around a check mark over "Go Mode", or typed text.
+// Confirms a glasses connection or a voice start: a ring closing around a check mark over "Go Mode", or typed text.
 package com.fghbuild.gomode.glasses
 
 import android.graphics.Bitmap

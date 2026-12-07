@@ -36,6 +36,9 @@
   declares the IDs saved when it starts; a server added mid-session enters the `enum` at the next model session,
   and a `server_id` that is no longer saved returns an error. Hosted MCP and frontend tools may now use the name
   `list_servers`.
+- Android shows the Go Mode logo on connected glasses when a voice session starts, as it does when the glasses
+  connect. Glasses without images type "Go Mode connected". It stays about two seconds, less when speech or tool
+  content replaces it.
 
 ## Fixes
 
@@ -48,6 +51,8 @@
 
 ## Documentation updates
 
+- In `docs.gomode.dev/guide/android.md`, under Glasses, say that the glasses show the Go Mode logo when a voice
+  session starts, for about two seconds or until the transcript or tool content replaces it.
 - In `docs.gomode.dev/guide/android.md`, describe **Settings → Voice → Server tools**: the two choices, that the
   setting is hidden for the Whistle + Needle keyword engine, and that **Declare all** restarts the model session
   on a server switch, seeded only with the model's `switch_server` handoff.
