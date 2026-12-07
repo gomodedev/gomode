@@ -2818,6 +2818,7 @@ export class VoiceSession {
       this.state.languageTag,
       this._sessionVoiceName ?? "",
       this.state.showReasoning,
+      this.conversationID,
     );
     setup.speech = this.speech;
     if (this._connection?.pc) setup.renegotiation = true;
@@ -3377,9 +3378,11 @@ function gatewaySessionSetup(
   languageTag: string,
   voiceName: string,
   includeReasoning: boolean,
+  conversationID: string,
 ): SessionSetup {
   return {
     kind: MessageKindSessionSetup,
+    conversationID,
     ...(includeReasoning ? { includeReasoning: true } : {}),
     voice: {
       ...(voiceName === "" ? {} : { name: voiceName }),

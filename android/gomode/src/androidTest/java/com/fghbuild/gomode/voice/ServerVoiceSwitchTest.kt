@@ -191,6 +191,13 @@ class ServerVoiceSwitchTest {
                             cookie.callMetadata.single().getString("openai/session"),
                             bearer.callMetadata.single().getString("openai/session"),
                         )
+                        // Both gateway sessions name the conversation the MCP calls belong to.
+                        val conversationIDs = cookie.setupMessages.map { it.optString("conversationID") }
+                        assertEquals(
+                            List(2) { cookie.callMetadata.single().getString("openai/session") },
+                            conversationIDs,
+                        )
+                        assertTrue(conversationIDs[0].isNotEmpty())
                         assertTrue(
                             composeRule
                                 .onAllNodesWithText("The code word is cedar.", substring = true)

@@ -385,7 +385,7 @@ func TestServeTextSessionReasoningAndUsage(t *testing.T) {
 			if transport == "browser" && conn.Subprotocol() != "gomode.text.v2" {
 				t.Fatalf("negotiated %q", conn.Subprotocol())
 			}
-			writeMessage(t, ctx, conn, map[string]any{"kind": "session.setup", "voice": map[string]any{"name": "", "language": "en-US"}, "includeReasoning": true})
+			writeMessage(t, ctx, conn, map[string]any{"kind": "session.setup", "voice": map[string]any{"name": "", "language": "en-US"}, "includeReasoning": true, "conversationID": "conversation-1"})
 			expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
 			// The setup is recorded before the backend starts, so it is on disk once ready arrives.
 			setup := recordedSetup(t, bridge.activityLogDir)
@@ -393,8 +393,8 @@ func TestServeTextSessionReasoningAndUsage(t *testing.T) {
 			if err := json.Unmarshal(setup.Message, &message); err != nil {
 				t.Fatal(err)
 			}
-			if setup.Protocol != "v2" || !message.IncludeReasoning {
-				t.Fatalf("recorded setup = %s %s, want v2 with reasoning enabled", setup.Protocol, setup.Message)
+			if setup.Protocol != "v2" || !message.IncludeReasoning || message.ConversationID != "conversation-1" {
+				t.Fatalf("recorded setup = %s %s, want v2 with reasoning enabled and its conversation", setup.Protocol, setup.Message)
 			}
 			select {
 			case got := <-llm.reasoning:

@@ -161,6 +161,11 @@ type SessionSetup struct {
 	// maxplaybackrate so it stops spending uplink bits on audio the backend
 	// discards. It applies only to WebRTC sessions.
 	Renegotiation bool `json:"renegotiation,omitzero"`
+	// ConversationID is a client-generated identity, stable across the gateway
+	// sessions of one conversation: transport recovery and model-session
+	// restarts. The gateway treats it as opaque and records it in the activity
+	// log, so the logs of one conversation's sessions can be joined.
+	ConversationID string `json:"conversationID,omitempty"`
 }
 
 // SessionClose is a client message that closes the voice session.

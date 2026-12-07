@@ -613,6 +613,10 @@
             "$ref": "#/components/schemas/Context",
             "description": "Context provides initial instructions or text context for the session."
           },
+          "conversationID": {
+            "type": "string",
+            "description": "ConversationID is a client-generated identity, stable across the gateway\nsessions of one conversation: transport recovery and model-session\nrestarts. The gateway treats it as opaque and records it in the activity\nlog, so the logs of one conversation's sessions can be joined."
+          },
           "includeReasoning": {
             "type": "boolean",
             "description": "IncludeReasoning requests optional provider reasoning output for this session.\nIt does not enable thinking or change reasoning effort."

@@ -43,6 +43,7 @@ import {
   TurnStateThinking,
   VoiceRTCConnectivityIssueUDPUnreachable,
   VoiceRTCConnectivitySideNetwork,
+  type SessionSetup,
   type VoiceRTCAnswerResp,
   type VoiceRTCDiagnosticsResp,
 } from "../../sdk/voicegateway/ts/v2/types.gen";
@@ -3141,6 +3142,37 @@ describe("VoiceSession", () => {
     } finally {
       session.disconnect();
       vi.useRealTimers();
+    }
+  });
+
+  it("names the conversation in every setup of its reconnects and a new one in the next conversation", async () => {
+    const setupConversation = (index: number) =>
+      vi.waitFor(() => {
+        const channel = FakePeerConnection.dataChannels[index];
+        channel?.onopen?.();
+        return (JSON.parse(channel?.send.mock.calls[0]?.[0] as string) as SessionSetup).conversationID;
+      });
+    const session = createVoiceSession();
+    await session.connect();
+    const first = await setupConversation(0);
+    expect(first).toMatch(/^[0-9a-f]{32}$/);
+    vi.useFakeTimers();
+    try {
+      triggerIceState("failed");
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.waitFor(() => expect(offerRequests).toHaveLength(2));
+      expect(await setupConversation(1)).toBe(first);
+    } finally {
+      session.disconnect();
+      vi.useRealTimers();
+    }
+    await session.connect();
+    try {
+      const next = await setupConversation(2);
+      expect(next).toMatch(/^[0-9a-f]{32}$/);
+      expect(next).not.toBe(first);
+    } finally {
+      session.disconnect();
     }
   });
 

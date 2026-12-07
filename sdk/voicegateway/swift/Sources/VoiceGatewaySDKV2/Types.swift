@@ -851,8 +851,13 @@ public struct SessionSetup: Codable {
     /// maxplaybackrate so it stops spending uplink bits on audio the backend
     /// discards. It applies only to WebRTC sessions.
     public let renegotiation: Bool?
+    /// ConversationID is a client-generated identity, stable across the gateway
+    /// sessions of one conversation: transport recovery and model-session
+    /// restarts. The gateway treats it as opaque and records it in the activity
+    /// log, so the logs of one conversation's sessions can be joined.
+    public let conversationID: String?
 
-    public init(kind: MessageKind, voice: VoiceConfig, tools: [ToolDeclaration], context: Context, includeReasoning: Bool? = nil, speech: SpeechConfig? = nil, recognitionModelID: String? = nil, synthesisModelID: String? = nil, renegotiation: Bool? = nil) {
+    public init(kind: MessageKind, voice: VoiceConfig, tools: [ToolDeclaration], context: Context, includeReasoning: Bool? = nil, speech: SpeechConfig? = nil, recognitionModelID: String? = nil, synthesisModelID: String? = nil, renegotiation: Bool? = nil, conversationID: String? = nil) {
         self.kind = kind
         self.voice = voice
         self.tools = tools
@@ -862,6 +867,7 @@ public struct SessionSetup: Codable {
         self.recognitionModelID = recognitionModelID
         self.synthesisModelID = synthesisModelID
         self.renegotiation = renegotiation
+        self.conversationID = conversationID
     }
 }
 

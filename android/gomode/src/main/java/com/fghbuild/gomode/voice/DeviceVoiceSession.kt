@@ -532,6 +532,7 @@ internal class DeviceVoiceSession(
                                     setup.systemInstruction,
                                     setup.serviceContextText,
                                     languageTag,
+                                    this@DeviceVoiceSession.conversationID,
                                     includeReasoning = settingsRepository.settings.value.showReasoning,
                                 ),
                             ),

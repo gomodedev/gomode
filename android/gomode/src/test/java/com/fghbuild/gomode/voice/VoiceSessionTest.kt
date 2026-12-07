@@ -100,6 +100,7 @@ class VoiceSessionTest {
                 systemInstruction = "system prompt",
                 serviceContextText = "Current service items:\n- Build (running)",
                 languageTag = "en-US",
+                conversationID = "conversation",
             )
         val instruction = requireNotNull(setup.context.systemInstruction)
 
@@ -116,6 +117,7 @@ class VoiceSessionTest {
                 systemInstruction = "",
                 serviceContextText = "",
                 languageTag = "en-US",
+                conversationID = "conversation",
             )
         val instruction = requireNotNull(setup.context.systemInstruction)
 
@@ -130,6 +132,7 @@ class VoiceSessionTest {
                 "",
                 "",
                 "fr-CA",
+                "conversation",
                 includeReasoning = true,
                 voice = selection(voice = "Kore"),
             )
@@ -144,7 +147,7 @@ class VoiceSessionTest {
                 .jsonPrimitive.content,
         )
         assertEquals("fr-CA", selected.voice.language)
-        val providerDefault = gatewaySessionSetup(emptyList(), "", "", "en-US", voice = selection())
+        val providerDefault = gatewaySessionSetup(emptyList(), "", "", "en-US", "conversation", voice = selection())
         val defaultPayload = Json.parseToJsonElement(Json.encodeToString(SessionSetup.serializer(), providerDefault))
         assertFalse(defaultPayload.jsonObject.containsKey("includeReasoning"))
         assertFalse(
@@ -173,7 +176,7 @@ class VoiceSessionTest {
                     .parseToJsonElement(
                         Json.encodeToString(
                             SessionSetup.serializer(),
-                            gatewaySessionSetup(emptyList(), "", "", "en-US", voice = voice),
+                            gatewaySessionSetup(emptyList(), "", "", "en-US", "conversation", voice = voice),
                         ),
                     ).jsonObject
             val actual =
@@ -185,7 +188,11 @@ class VoiceSessionTest {
             assertEquals(voice.toString(), expected, actual)
         }
         // Text sessions leave both stages to the client by transport default.
-        val text = Json.encodeToString(SessionSetup.serializer(), gatewaySessionSetup(emptyList(), "", "", "en-US"))
+        val text =
+            Json.encodeToString(
+                SessionSetup.serializer(),
+                gatewaySessionSetup(emptyList(), "", "", "en-US", "conversation"),
+            )
         val textPayload = Json.parseToJsonElement(text).jsonObject
         assertFalse(listOf("speech", "recognitionModelID", "synthesisModelID").any(textPayload::containsKey))
     }
@@ -193,8 +200,15 @@ class VoiceSessionTest {
     // Only a WebRTC session carries media the gateway can renegotiate.
     @Test
     fun onlyWebRtcSessionSetupAnswersRenegotiation() {
-        assertEquals(true, gatewaySessionSetup(emptyList(), "", "", "en-US", voice = selection()).renegotiation)
-        val text = Json.encodeToString(SessionSetup.serializer(), gatewaySessionSetup(emptyList(), "", "", "en-US"))
+        assertEquals(
+            true,
+            gatewaySessionSetup(emptyList(), "", "", "en-US", "conversation", voice = selection()).renegotiation,
+        )
+        val text =
+            Json.encodeToString(
+                SessionSetup.serializer(),
+                gatewaySessionSetup(emptyList(), "", "", "en-US", "conversation"),
+            )
         assertFalse(Json.parseToJsonElement(text).jsonObject.containsKey("renegotiation"))
     }
 
@@ -216,7 +230,7 @@ class VoiceSessionTest {
 
     @Test
     fun sessionSetupSendsSelectedLanguage() {
-        val setup = gatewaySessionSetup(emptyList(), "", "", "fr-CA")
+        val setup = gatewaySessionSetup(emptyList(), "", "", "fr-CA", "conversation")
         assertEquals("fr-CA", setup.voice.language)
     }
 

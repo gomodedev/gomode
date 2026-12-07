@@ -282,6 +282,7 @@ class ServiceResourcesContextTest {
                             systemInstruction = "",
                             serviceContextText = readInitialServiceContext(client, "focus-session"),
                             languageTag = "en-US",
+                            conversationID = "focus-session",
                         )
                     // Server text arrives verbatim, without a resource envelope.
                     assertTrue(checkNotNull(setup.context.text).split("\n\n").contains(content))

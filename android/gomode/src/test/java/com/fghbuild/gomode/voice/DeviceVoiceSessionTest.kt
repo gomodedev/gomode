@@ -1987,6 +1987,25 @@ class DeviceVoiceSessionTest {
     }
 
     @Test
+    fun `device session setup carries its conversation identity`() {
+        val socket = FakeWebSocket()
+        var listener: WebSocketListener? = null
+        val session =
+            createSession(FakeSpeech()) { _, captured ->
+                listener = captured
+                socket
+            }
+        session.connect(conversationID = "conversation-1")
+        requireNotNull(listener).onOpen(socket, upgradeResponse())
+        val setup =
+            kotlinx.serialization.json.Json.decodeFromString<com.fghbuild.voicegateway.sdk.v2.SessionSetup>(
+                socket.sent.single(),
+            )
+        assertEquals("conversation-1", setup.conversationID)
+        session.close()
+    }
+
+    @Test
     fun `mute stops listening until unmuted`() {
         val speech = FakeSpeech()
         val socket = FakeWebSocket()

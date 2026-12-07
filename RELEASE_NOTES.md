@@ -24,6 +24,10 @@
 - Voice gateway activity logs record every session message except transcript drafts and WebRTC offers and
   answers, so a log replays the session. New records include `session.ready`, `turn.status`, `context.update`,
   speech events, and `session.usage`; their shape is unchanged.
+- Voice gateway v2 `session.setup` accepts an optional `conversationID`: a client-generated identity that stays
+  the same across the gateway sessions of one conversation, through transport recovery and model-session
+  restarts. The Android app and the web client send it, so the activity logs of one conversation's gateway
+  sessions can be joined. A setup without it still works.
 
 ## Fixes
 

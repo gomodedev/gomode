@@ -567,6 +567,13 @@ export interface SessionSetup {
    * discards. It applies only to WebRTC sessions.
    */
   renegotiation?: boolean;
+  /**
+   * ConversationID is a client-generated identity, stable across the gateway
+   * sessions of one conversation: transport recovery and model-session
+   * restarts. The gateway treats it as opaque and records it in the activity
+   * log, so the logs of one conversation's sessions can be joined.
+   */
+  conversationID?: string;
 }
 
 /**

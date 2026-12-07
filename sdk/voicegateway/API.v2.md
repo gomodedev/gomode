@@ -471,6 +471,7 @@ SessionSetup is the client message that initializes a voice session.
 | `recognitionModelID` | `string` | RecognitionModelID selects a recognitionModels entry for a composable LLM. Omitted uses the first available entry when input is gateway-owned. It must be omitted for client-owned recognition and indivisible choices. |  |
 | `synthesisModelID` | `string` | SynthesisModelID selects a synthesisModels entry for a composable LLM. Omitted uses the first available entry when output is gateway-owned. It must be omitted for client-owned synthesis and indivisible choices. |  |
 | `renegotiation` | `boolean` | Renegotiation declares that the client answers rtc.offer. The gateway then sends one after session.ready when the session takes microphone audio below 48 kHz, capping the client's Opus encoder with RFC 7587 maxplaybackrate so it stops spending uplink bits on audio the backend discards. It applies only to WebRTC sessions. |  |
+| `conversationID` | `string` | ConversationID is a client-generated identity, stable across the gateway sessions of one conversation: transport recovery and model-session restarts. The gateway treats it as opaque and records it in the activity log, so the logs of one conversation's sessions can be joined. |  |
 
 ### ContextUpdate
 

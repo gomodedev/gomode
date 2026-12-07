@@ -1518,6 +1518,7 @@ internal class VoiceSession(
                 systemInstruction,
                 serviceContextText,
                 languageTag,
+                conversationID,
                 settingsRepository.settings.value.showReasoning,
                 voice,
             )
@@ -2425,13 +2426,15 @@ internal fun buildNetworkRecoveryContext(transcript: List<TranscriptEntry>): Str
 
 /**
  * Builds session.setup; a WebRTC session names its pinned [voice] setup and answers rtc.offer, a text
- * session sends none.
+ * session sends none. [conversationID] is the client-owned conversation identity that every gateway
+ * session of one conversation sends, so the gateway's activity logs of those sessions can be joined.
  */
 internal fun gatewaySessionSetup(
     tools: List<ToolDeclaration>,
     systemInstruction: String,
     serviceContextText: String,
     languageTag: String,
+    conversationID: String,
     includeReasoning: Boolean = false,
     voice: GatewayVoiceSelection? = null,
 ) = SessionSetup(
@@ -2452,6 +2455,7 @@ internal fun gatewaySessionSetup(
     speech = voice?.let { SpeechConfig(wireLocation(it.recognition), wireLocation(it.speech)) },
     recognitionModelID = voice?.recognitionModelID,
     synthesisModelID = voice?.synthesisModelID,
+    conversationID = conversationID,
 )
 
 internal fun gatewayContextUpdate(
