@@ -978,6 +978,29 @@ class GlassesOwnerTest {
             assertFalse(firmware.imu)
         }
 
+    @Test
+    fun headRecognitionStopsTheMotionSensorsWhileTheGlassesAreOffTheHead() =
+        runOwnerTest {
+            firmware.revision = "Faceclaw/45"
+            firmware.worn = true
+            backgroundScope.launch { owner.trackVoiceHeadGestures(MutableStateFlow(true)) }
+            owner.connect(G2)
+            owner.state.first { it.link is GlassesLink.Connected }
+            advanceTimeBy(G2Protocol.COMMAND_TIMEOUT_MS + 1)
+            assertTrue(firmware.imu)
+            assertTrue(firmware.compass)
+
+            firmware.wear(false)
+            advanceTimeBy(G2Protocol.COMMAND_TIMEOUT_MS + 1)
+            assertFalse(firmware.imu)
+            assertFalse(firmware.compass)
+
+            firmware.wear(true)
+            advanceTimeBy(G2Protocol.COMMAND_TIMEOUT_MS + 1)
+            assertTrue(firmware.imu)
+            assertTrue(firmware.compass)
+        }
+
     // No link notification shows here; GlassesServiceTest covers the notice that points at its Talk.
     @Test
     fun aVoiceToggleThatNothingCollectsWithoutTheLinkNotificationAsksToOpenGoMode() =

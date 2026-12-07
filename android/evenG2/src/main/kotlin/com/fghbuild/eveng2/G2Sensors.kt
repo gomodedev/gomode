@@ -40,7 +40,9 @@
 //   als_sensor.c says the value is the stock driver's, roughly tenths of a lux.
 // - Compass, on Faceclaw firmware: private-stream message 10. [10, 2, interval u16 LE, minimum change
 //   u16 LE] starts the stock compass on the right lens with its report filter (interval clamped to
-//   50..2000 ms), and [10, 0] stops it; the session sends faceclaw's 100 ms and 0 degrees. Nothing but
+//   50..2000 ms; zlib_glue.c passes the minimum change to the stock sensor-hub API unchanged), and
+//   [10, 0] stops it. The session sends faceclaw's 100 ms and COMPASS_MIN_CHANGE, where faceclaw sends
+//   0, so a still head sends no headings; [10, 1] starts the stock 1000 ms and 5 degrees. Nothing but
 //   that stop or a CFW cleanup stops it, not the lease. The right arm then notifies the stock heading
 //   on SID 0x08, {1: 15, 2: 0, 10: {1: degrees 0..359}, 100: 12 diagnostic bytes}; compass.c writes the
 //   heading field even for 0.
@@ -123,7 +125,13 @@ internal object G2SensorCodec {
     private const val COMPASS_STOP = 0
     private const val COMPASS_START = 2
     private const val COMPASS_INTERVAL_MS = 100
-    private const val COMPASS_MIN_CHANGE = 0
+
+    // TODO(hardware): zlib_glue.c calls the stock 1000 ms / 5 configuration "5 degrees", but compass.c
+    // says the stock filter works in centidegrees; nobody has measured the unit. In degrees, 3 stays well
+    // under the app's 15-degree shake legs; in centidegrees it filters nearly nothing. On Faceclaw
+    // firmware, open the input events screen, hold the head still for 10 s, close it, and read "Even G2
+    // compass off after N headings": about 100 means centidegrees, so send 300; a handful means degrees.
+    private const val COMPASS_MIN_CHANGE = 3
     private const val COMPASS_CHANGED = 15L
     private const val COMPASS_FIELD = 10
 

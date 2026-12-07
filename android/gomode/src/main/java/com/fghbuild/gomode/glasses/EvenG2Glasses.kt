@@ -156,6 +156,7 @@ internal sealed class EvenG2Glasses(
     override val sensors: Flow<GlassesSensors> =
         whileConnected(glasses.sensors).map { glassesSensors(it, firmware) }.conflate()
     override val motion: Flow<GlassesSensors> = whileConnected(glasses.motion).map { glassesSensors(it, firmware) }
+    override val worn: Flow<Boolean?> = whileConnected(glasses.wearing)
 
     // [flow] until the connection ends.
     private fun <T> whileConnected(flow: Flow<T>): Flow<T> =

@@ -1,8 +1,10 @@
 // Selects the connected glasses' microphone for voice while the setting asks for it, and the phone's otherwise.
 //
 // followGlassesMicrophone is the only production caller of VoiceAudioInput.select. It selects a new
-// GlassesMicrophoneStream for each connection that offers a microphone while the setting is on, and
-// the phone microphone when the setting turns off or that connection ends; a reconnection offers a
+// GlassesMicrophoneStream for each connection that offers a microphone while the setting is on and
+// the glasses are not known to be off the head, and the phone microphone when the setting turns off,
+// the wearer takes the glasses off, or that connection ends: glasses off the head hear the wearer
+// poorly, and their microphone streams over Bluetooth for as long as it runs. A reconnection offers a
 // new microphone, which it selects again. Voice readers already running switch under a running
 // recognizer or peer connection (VoiceAudioSource.kt), so a disconnect never ends the conversation.
 //
@@ -17,24 +19,30 @@ import com.fghbuild.gomode.voice.VoiceAudioInput
 import com.fghbuild.gomode.voice.VoiceAudioSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private const val TAG = "GoModeGlassesVoice"
 
 /**
- * Selects for [input] the microphone of the glasses that [microphone] offers while [enabled] holds, and
- * the phone microphone otherwise, until cancelled. Each selected stream collects in [streamScope], whose dispatcher runs the sinks.
+ * Selects for [input] the microphone of the glasses that [microphone] offers while [enabled] holds and
+ * the glasses are not reported off the head, and the phone microphone otherwise, until cancelled. Each
+ * selected stream collects in [streamScope], whose dispatcher runs the sinks.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 internal suspend fun followGlassesMicrophone(
     input: VoiceAudioInput,
     enabled: Flow<Boolean>,
     microphone: Flow<GlassesMicrophone?>,
     streamScope: CoroutineScope,
 ) {
-    combine(enabled, microphone) { on, glasses -> glasses.takeIf { on } }
+    combine(enabled, microphone.flatMapLatest(::whileWorn)) { on, glasses -> glasses.takeIf { on } }
         .distinctUntilChanged()
         .collect { glasses ->
             if (glasses == null) {
@@ -45,6 +53,12 @@ internal suspend fun followGlassesMicrophone(
                 input.select(GlassesMicrophoneStream(glasses.microphone, streamScope))
             }
         }
+}
+
+// [glasses] while they are not reported off the head; glasses without a wear sensor count as worn.
+private fun whileWorn(glasses: GlassesMicrophone?): Flow<GlassesMicrophone?> {
+    val worn = (glasses as? GlassesSensing)?.worn ?: return flowOf(glasses)
+    return worn.map { state -> glasses.takeIf { state != false } }
 }
 
 /**

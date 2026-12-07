@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.update
@@ -97,6 +99,12 @@ class G2Glasses(
                 motionReaders.update { it - 1 }
                 lightReaders.update { it - 1 }
             }
+
+    /**
+     * Whether the glasses are on the head, as [G2Sensors.wearing] reports it; null until known. Collecting
+     * this flow runs no sensor, so a host can stop [sensors] and [motion] while nobody wears the glasses.
+     */
+    val wearing: Flow<Boolean?> = mutableSensors.map { it.wearing }.distinctUntilChanged()
 
     /**
      * The same readings as [sensors], but collecting this flow runs only the motion sensors: the

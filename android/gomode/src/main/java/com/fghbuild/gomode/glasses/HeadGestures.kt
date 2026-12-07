@@ -150,8 +150,8 @@ internal class HeadGestureDetector(
         return false
     }
 
-    /** Forgets both angles, as when the glasses come off the head. */
-    fun reset() {
+    // Forgets both angles after a gesture.
+    private fun reset() {
         pitch.clear()
         yaw.clear()
         recentHeadings.clear()

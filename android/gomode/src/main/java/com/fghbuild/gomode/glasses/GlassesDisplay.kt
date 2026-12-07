@@ -111,6 +111,13 @@ internal interface GlassesSensing : GlassesDisplay {
      * leaves off are null unless [sensors] is collected too. The flow completes when the connection ends.
      */
     val motion: Flow<GlassesSensors>
+
+    /**
+     * Whether the glasses are on the head; null until they report it. Collecting it runs no sensor, so
+     * a reader stops [sensors], [motion], and the microphone while nobody wears the glasses. The flow
+     * completes when the connection ends.
+     */
+    val worn: Flow<Boolean?>
 }
 
 /**

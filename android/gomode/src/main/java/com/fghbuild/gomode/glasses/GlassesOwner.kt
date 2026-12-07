@@ -354,9 +354,11 @@ internal class GlassesOwner(
         }
     }
 
+    // Glasses off the head make no gestures, so their motion sensors stay off; unknown wear counts as worn.
     private suspend fun recognizeHeadGestures(glasses: GlassesSensing) {
-        combine(activeVoiceObservers, inspections) { voice, count -> voice.isNotEmpty() || count > 0 }
-            .distinctUntilChanged()
+        combine(activeVoiceObservers, inspections, glasses.worn) { voice, count, worn ->
+            (voice.isNotEmpty() || count > 0) && worn != false
+        }.distinctUntilChanged()
             .collectLatest { enabled -> if (enabled) detectHeadGestures(glasses) }
     }
 
@@ -370,13 +372,10 @@ internal class GlassesOwner(
                 val inspecting = inspections.value > 0
                 if (!voiceActive && !inspecting) return@collect
                 // TODO(hardware): Adjusting the frames and taking them off can both produce false nods.
-                // On Faceclaw/45, the wearer observed about four seconds before removal reports not worn.
-                // Temporarily log each pitch and heading reading alongside gesture and wear events to
-                // find a way to reject handling while keeping deliberate nods responsive.
-                if (sensors.worn == false) {
-                    detector.reset()
-                    return@collect
-                }
+                // On Faceclaw/45, the wearer observed about four seconds before removal reports not worn,
+                // which then stops this collection. Temporarily log each pitch and heading reading alongside
+                // gesture and wear events to find a way to reject handling while keeping deliberate nods
+                // responsive.
                 val pitch = sensors.acceleration?.let(::pitchDegrees)
                 val answer = detector.accept(SystemClock.elapsedRealtime(), pitch, sensors.heading) ?: return@collect
                 if (voiceActive && !inspecting) {

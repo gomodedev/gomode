@@ -185,6 +185,29 @@ class GlassesVoiceMicrophoneTest {
         }
 
     @Test
+    fun voiceHearsThePhoneWhileTheGlassesAreOffTheHead() =
+        runVoiceTest {
+            useGlassesMicrophone(true)
+            connect()
+            val voice = Reader(this)
+            assertTrue(input.source.value is GlassesMicrophoneStream)
+            assertTrue(firmware.microphone)
+
+            firmware.wear(false)
+            runCurrent()
+            assertEquals(VoiceAudioSource.PhoneMicrophone, input.source.value)
+            assertEquals(1, voice.phone)
+            assertFalse(firmware.microphone)
+
+            firmware.wear(true)
+            runCurrent()
+            assertTrue(input.source.value is GlassesMicrophoneStream)
+            assertTrue(firmware.microphone)
+            speak()
+            assertEquals(1, voice.heard.size)
+        }
+
+    @Test
     fun theRecorderAndVoiceHearTheGlassesTogetherAndNeitherStopsTheOther() =
         runVoiceTest {
             useGlassesMicrophone(true)

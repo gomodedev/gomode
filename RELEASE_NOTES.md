@@ -39,6 +39,9 @@
 - Android shows the Go Mode logo on connected glasses when a voice session starts, as it does when the glasses
   connect. Glasses without images type "Go Mode connected". It stays about two seconds, less when speech or tool
   content replaces it.
+- Even G2 glasses use less battery. While they report that nobody wears them, voice hears the phone's
+  microphone and head gestures turn off the glasses' accelerometer and compass; both return when the glasses go
+  back on.
 
 ## Fixes
 
