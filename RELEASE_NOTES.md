@@ -28,6 +28,8 @@
 ## Fixes
 
 - Android no longer crashes when a call ends before its microphone service finishes starting.
+- Android on-device recognition retries once after 250 ms when the speech service reports itself busy
+  (`Speech recognition error 8`), instead of ending voice. A second busy reply reports "Speech recognition is busy".
 
 ## Documentation updates
 

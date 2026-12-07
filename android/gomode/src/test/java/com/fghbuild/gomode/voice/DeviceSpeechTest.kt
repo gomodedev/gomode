@@ -125,6 +125,30 @@ class DeviceSpeechTest {
     }
 
     @Test
+    fun `a busy recognition service is retried once without ending the voice session`() {
+        val speech = AndroidDeviceSpeech(RuntimeEnvironment.getApplication(), "en-US", "", 1f)
+        val finals = mutableListOf<String>()
+        val errors = mutableListOf<String>()
+        speech.startListening(finals::add, {}, {}, errors::add)
+        shadowOf(Looper.getMainLooper()).idle()
+        try {
+            val original = checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+            shadowOf(original).triggerOnError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(249))
+            assertSame(original, ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1))
+            val replacement = checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+            assertNotSame(original, replacement)
+            shadowOf(replacement).triggerOnResults(result("Retried input"))
+            assertEquals(listOf("Retried input"), finals)
+            assertTrue(errors.isEmpty())
+        } finally {
+            speech.close()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
     fun `replacing input cancels recovery owned by the previous listener`() {
         val speech = AndroidDeviceSpeech(RuntimeEnvironment.getApplication(), "en-US", "", 1f)
         val retired = mutableListOf<String>()

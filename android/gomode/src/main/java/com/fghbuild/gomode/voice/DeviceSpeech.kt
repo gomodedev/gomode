@@ -298,6 +298,12 @@ internal class AndroidDeviceSpeech(
                         recover("Speech recognition service disconnected")
                         return
                     }
+                    // The service holds one session by default. A canceled session that has
+                    // not been released yet, or another app's session, fills it until it ends.
+                    if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                        recover("Speech recognition is busy")
+                        return
+                    }
                     finishListening()
                     // A recognizer may report no match after already supplying
                     // useful text. Preserve that utterance instead of erasing it.
