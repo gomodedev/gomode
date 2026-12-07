@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -128,6 +129,10 @@ internal class AndroidDeviceSpeech(
     private var finalizationTimeout: Runnable? = null
     private var startupTimeout: Runnable? = null
     private var pendingRecovery: Runnable? = null
+
+    // How and when the previous recognition session ended; diagnoses ERROR_RECOGNIZER_BUSY.
+    private var lastEnding = "none"
+    private var lastEndingAt = 0L
     private var engine: TextToSpeech? = null
     private var engineReady = false
     private var engineFailure: String? = null
@@ -300,11 +305,26 @@ internal class AndroidDeviceSpeech(
                     }
                     // The service holds one session by default. A canceled session that has
                     // not been released yet, or another app's session, fills it until it ends.
+                    // TODO: Find what holds the session. Observed: voice ended with "Speech recognition
+                    // error 8" after the owner stayed silent for minutes. Hypothesis, unconfirmed: each
+                    // silent period ends with NO_MATCH (7) or SPEECH_TIMEOUT (6), onIdle restarts at once on the
+                    // same recognizer (DeviceVoiceSession.handleListeningIdle, VoiceSession.finishListening),
+                    // and the on-device provider has not yet released the ended session. Competing
+                    // causes: our cancel and destroy just before (FINAL_RESULT_GRACE_MS, recovery), or
+                    // another app. On a phone, stay silent with voice on and read the warning below in
+                    // `adb logcat -s GoModeDeviceSpeech RecognitionService`. If busy follows an empty
+                    // result within milliseconds, delay that restart or use a new recognizer for it, and
+                    // drop this retry if it no longer fires.
                     if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                        Log.w(
+                            TAG,
+                            "Recognizer busy ${SystemClock.elapsedRealtime() - lastEndingAt} ms after " +
+                                "the previous session ended by $lastEnding; retry allowed: $allowRecovery",
+                        )
                         recover("Speech recognition is busy")
                         return
                     }
-                    finishListening()
+                    finishListening("error $error")
                     // A recognizer may report no match after already supplying
                     // useful text. Preserve that utterance instead of erasing it.
                     if (error == SpeechRecognizer.ERROR_NO_MATCH ||
@@ -334,7 +354,7 @@ internal class AndroidDeviceSpeech(
 
                 override fun onResults(results: Bundle?) {
                     if (generation != recognitionGeneration || !listening) return
-                    finishListening()
+                    finishListening("results")
                     val text =
                         results
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -397,7 +417,9 @@ internal class AndroidDeviceSpeech(
         }
     }
 
-    private fun finishListening() {
+    private fun finishListening(ending: String) {
+        lastEnding = ending
+        lastEndingAt = SystemClock.elapsedRealtime()
         cancelStartupTimeout()
         finalizationTimeout?.let(main::removeCallbacks)
         finalizationTimeout = null
@@ -415,7 +437,7 @@ internal class AndroidDeviceSpeech(
         pendingRecovery = null
         recognitionGeneration++
         if (!listening) return
-        finishListening()
+        finishListening("cancel")
         language.recognizer().cancel()
         // Retire the listener transport so callbacks from a canceled input
         // cannot be delivered to a replacement recognizer's listener.
