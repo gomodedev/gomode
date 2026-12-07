@@ -1,16 +1,25 @@
-// Confirms a glasses connection or a voice start: a ring closing around a check mark over "Go Mode", or typed text.
+// Animates the Go Mode logo on glasses: a ring closing around a check mark, then a picture-tube collapse; or text.
 package com.fghbuild.gomode.glasses
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
+import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.core.graphics.createBitmap
 
-/** One step of the greeting: [frame] stays for [durationMs] before the next step or the end. */
+/** The greeting plays when a connection or voice starts; the farewell when voice ends. */
+internal enum class LogoAnimation {
+    GREETING,
+    FAREWELL,
+}
+
+/** One step of a logo animation: [frame] stays for [durationMs] before the next step or the end. */
 internal data class GreetingStep(
     val frame: GlassesFrame,
     val durationMs: Long,
@@ -27,7 +36,18 @@ internal const val GREETING_TEXT = "Go Mode connected"
 // The name under the ring, which says what connected.
 internal const val GREETING_LABEL = "Go Mode"
 
+// Each step of the farewell, quicker than the greeting's, as a picture tube switches off at once.
+internal const val FAREWELL_STEP_MS = 60L
+
+// How long the farewell's last frame, a dot or a letter, stays before the display goes blank.
+internal const val FAREWELL_HOLD_MS = 200L
+
 private const val RING_STEPS = 8
+private const val SQUASH_STEPS = 4
+private const val SHRINK_STEPS = 3
+
+// How much the collapsing logo's lit pixels brighten: its anti-aliased greys reach white as it closes.
+private const val BRIGHTEN_GAIN = 3f
 private const val CHECK_STEPS = 4
 private const val FULL_SWEEP_DEGREES = 360f
 private const val TOP_DEGREES = -90f
@@ -69,6 +89,80 @@ internal fun greetingSteps(
     return shown.mapIndexed { index, frame ->
         GreetingStep(frame, if (index == shown.lastIndex) GREETING_HOLD_MS else GREETING_STEP_MS)
     }
+}
+
+/**
+ * The farewell on a display like [greetingSteps]'s: glasses that draw images see the logo collapse as a
+ * picture tube switching off, squashed into a bright line, the line shrunk to a dot; others see
+ * [GREETING_LABEL] erased. The display goes blank after it. Without [animate] it is empty. Each image
+ * has the logo's size, so the collapse stays centred where the logo shows. It lasts under a second.
+ */
+internal fun farewellSteps(
+    images: Boolean,
+    width: Int,
+    height: Int,
+    animate: Boolean,
+): List<GreetingStep> {
+    if (!animate) return emptyList()
+    val frames =
+        if (images) {
+            val side = minOf(width, height) / 2
+            val logo = ringFrame(side, sweep = 1f, check = 1f).image
+            val line = side * STROKE_FRACTION
+            val squashed = (1..SQUASH_STEPS).map { squashedFrame(logo, it.toFloat() / (SQUASH_STEPS + 1), line) }
+            val shrunk = (SHRINK_STEPS downTo 1).map { lineFrame(logo, logo.width * it.toFloat() / SHRINK_STEPS, line) }
+            squashed + shrunk + lineFrame(logo, line, line)
+        } else {
+            // Erased a word piece at a time, as the greeting types it.
+            GREETING_LABEL.indices
+                .reversed()
+                .filter { it % 2 == 0 }
+                .map { GlassesFrame.Text(GREETING_LABEL.substring(0, it + 1)) }
+        }
+    return frames.mapIndexed { index, frame ->
+        GreetingStep(frame, if (index == frames.lastIndex) FAREWELL_HOLD_MS else FAREWELL_STEP_MS)
+    }
+}
+
+// [logo] squashed toward its horizontal midline by [collapse], from 0 to 1, its lit pixels brightened,
+// as a picture tube's beam brightens while it narrows; black stays black, so no box lights up around
+// it. It keeps at least [line] pixels of height.
+private fun squashedFrame(
+    logo: Bitmap,
+    collapse: Float,
+    line: Float,
+): GlassesFrame.Image {
+    val (bitmap, canvas) = blank(logo)
+    val height = maxOf(line, logo.height * (1 - collapse))
+    val top = (logo.height - height) / 2
+    val target = RectF(0f, top, logo.width.toFloat(), top + height)
+    val gain = 1 + collapse * BRIGHTEN_GAIN
+    val brightened =
+        Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setScale(gain, gain, gain, 1f) })
+        }
+    canvas.drawBitmap(logo, null, target, brightened)
+    return GlassesFrame.Image(bitmap)
+}
+
+// A white line [length] by [line] pixels, rounded, centred on [logo]'s area; as long as it is thick, a dot.
+private fun lineFrame(
+    logo: Bitmap,
+    length: Float,
+    line: Float,
+): GlassesFrame.Image {
+    val (bitmap, canvas) = blank(logo)
+    val x = (logo.width - length) / 2
+    val y = (logo.height - line) / 2
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    canvas.drawRoundRect(x, y, x + length, y + line, line / 2, line / 2, paint)
+    return GlassesFrame.Image(bitmap)
+}
+
+// A black bitmap of [logo]'s size, and a canvas on it.
+private fun blank(logo: Bitmap): Pair<Bitmap, Canvas> {
+    val bitmap = createBitmap(logo.width, logo.height, Bitmap.Config.ARGB_8888)
+    return bitmap to Canvas(bitmap).apply { drawColor(Color.BLACK) }
 }
 
 // Light on black, [side] pixels wide: a ring swept clockwise from the top over [sweep] of a turn, the

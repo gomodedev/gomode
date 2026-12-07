@@ -46,7 +46,8 @@
   `list_servers`.
 - Android shows the Go Mode logo on connected glasses when a voice session starts, as it does when the glasses
   connect. Glasses without images type "Go Mode connected". It stays about two seconds, less when speech or tool
-  content replaces it.
+  content replaces it. When voice ends, the logo collapses like a picture tube switching off: into a line, then a
+  dot. Glasses without images erase "Go Mode". With Android animations off, the glasses go blank at once.
 - Even G2 glasses use less battery. While they report that nobody wears them, voice hears the phone's
   microphone and head gestures turn off the glasses' accelerometer and compass; both return when the glasses go
   back on.
@@ -67,7 +68,8 @@
 ## Documentation updates
 
 - In `docs.gomode.dev/guide/android.md`, under Glasses, say that the glasses show the Go Mode logo when a voice
-  session starts, for about two seconds or until the transcript or tool content replaces it.
+  session starts, for about two seconds or until the transcript or tool content replaces it, and that the logo
+  collapses into a line, then a dot, when the session ends.
 - In `docs.gomode.dev/guide/android.md`, describe **Settings → Voice → Server tools**: the two choices, that the
   setting is hidden for the Whistle + Needle keyword engine, and that **Declare all** restarts the model session
   on a server switch, seeded only with the model's `switch_server` handoff.

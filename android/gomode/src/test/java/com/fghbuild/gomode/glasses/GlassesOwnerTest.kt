@@ -1146,7 +1146,7 @@ class GlassesOwnerTest {
         }
 
     @Test
-    fun aVoiceStartShowsTheLogoUnlessAnotherSessionRuns() =
+    fun voiceShowsTheLogoAtItsStartAndCollapsesItAtItsEndUnlessAnotherSessionRuns() =
         runOwnerTest {
             connectSavedGlasses()
             val halo = transport.halos.single()
@@ -1167,8 +1167,14 @@ class GlassesOwnerTest {
             assertEquals(running, halo.messages.size)
 
             manual.value = false
+            finishGreeting()
+            assertEquals(running, halo.messages.size)
             car.value = false
             runCurrent()
+            assertNotEquals(Shown.Clear, halo.shown().last())
+            finishGreeting()
+            assertEquals(Shown.Clear, halo.shown().last())
+
             val ended = halo.messages.size
             car.value = true
             runCurrent()

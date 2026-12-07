@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -180,8 +181,9 @@ internal data class GlassesState(
  * [sensing], if it has them, and recognizes nods and shakes during input inspection or active voice.
  * Swipes, nods, and shakes are its [wearerInputs]. While that frame
  * is blank, a connection first plays a short greeting that confirms it on the glasses, and plays it
- * again when a voice session that [trackVoice] follows starts while none runs; content that is not
- * blank, or a notice, ends it. Each problem that the voiceIssues list gains becomes a notice (see
+ * again when a voice session that [trackVoice] follows starts while none runs; when the last such
+ * session ends, the logo collapses like a picture tube switching off. Content that is not blank, or a
+ * notice, ends either animation. Each problem that the voiceIssues list gains becomes a notice (see
  * showVoiceIssues). Callers hold
  * BLUETOOTH_SCAN before [startScan] and BLUETOOTH_CONNECT before [connect]; the owner checks
  * BLUETOOTH_CONNECT again before connecting on its own.
@@ -239,13 +241,13 @@ internal class GlassesOwner(
     // Takes [notice] down its reading time after the glasses first draw it.
     private var noticeJob: Job? = null
 
-    // The greeting frame over [frame], set by the connection that plays it.
-    private val greeting = MutableStateFlow<GlassesFrame?>(null)
-    private var greetingJob: Job? = null
+    // The animation frame over [frame], set by the connection that plays it.
+    private val animation = MutableStateFlow<GlassesFrame?>(null)
+    private var animationJob: Job? = null
 
-    // Requests to play the greeting, from [toggleLogo] and voice starts, which only a connection collects.
-    private val greetingRequests =
-        MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    // Requests to play an animation, from [toggleLogo] and voice, which only a connection collects.
+    private val animationRequests =
+        MutableSharedFlow<LogoAnimation>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val mutableActions = MutableSharedFlow<GlassesAction>(extraBufferCapacity = ACTION_BUFFER)
     private val mutableWearerInputs = MutableSharedFlow<WearerInput>(extraBufferCapacity = ACTION_BUFFER)
     private var scanJob: Job? = null
@@ -458,7 +460,8 @@ internal class GlassesOwner(
     /**
      * Until [active] completes or the observer is cancelled, follows one voice session's activity: the
      * connection's shared detector recognizes and forwards head gestures while it runs, and the glasses
-     * show the greeting, the Go Mode logo, when it starts while no other session runs. Main thread only.
+     * show the greeting, the Go Mode logo, when it starts while no other session runs, and the farewell
+     * when it ends while no other session runs. Main thread only.
      */
     suspend fun trackVoice(active: Flow<Boolean>) {
         val observer = Any()
@@ -540,13 +543,13 @@ internal class GlassesOwner(
     /**
      * Shows [frame] on the glasses now and after every reconnection, as [GlassesDisplay.showText] or
      * [GlassesImageDisplay.showImage]. An image or text that is not blank ends a [notify] notice and
-     * the connection's greeting.
+     * the logo animation that plays.
      */
     fun show(frame: GlassesFrame) {
         this.frame.value = frame
         if (frame !is GlassesFrame.Text || frame.text.isNotBlank()) {
             endNotice()
-            endGreeting()
+            endAnimation()
         }
     }
 
@@ -561,7 +564,7 @@ internal class GlassesOwner(
         Log.i(GLASSES_LOG_TAG, "Glasses notice: $message")
         endNotice()
         if (state.value.link !is GlassesLink.Connected) return
-        endGreeting()
+        endAnimation()
         notice.value = Notice(message)
     }
 
@@ -582,17 +585,17 @@ internal class GlassesOwner(
      */
     fun toggleLogo() {
         if (state.value.logoPinned) {
-            endGreeting()
+            endAnimation()
         } else if (state.value.link is GlassesLink.Connected) {
             endNotice()
             mutableState.update { it.copy(logoPinned = true) }
-            greetingRequests.tryEmit(Unit)
+            animationRequests.tryEmit(LogoAnimation.GREETING)
         }
     }
 
-    private fun endGreeting() {
+    private fun endAnimation() {
         mutableState.update { it.copy(logoPinned = false) }
-        greetingJob?.cancel()
+        animationJob?.cancel()
     }
 
     private fun endNotice() {
@@ -821,24 +824,24 @@ internal class GlassesOwner(
             mutableSensing.value = glasses as? GlassesSensing
             coroutineScope {
                 if (state.value.logoPinned || frame.value.let { it is GlassesFrame.Text && it.text.isBlank() }) {
-                    greetingJob = launch { playGreeting(glasses) }
+                    animationJob = launch { play(glasses, LogoAnimation.GREETING) }
                 }
-                val greetings =
+                val animations =
                     launch {
-                        greetingRequests.collect {
-                            greetingJob?.cancel()
-                            greetingJob = launch { playGreeting(glasses) }
+                        animationRequests.collect {
+                            animationJob?.cancel()
+                            animationJob = launch { play(glasses, it) }
                         }
                     }
                 val drawing =
                     launch {
                         val inspected =
                             combine(inspections, mutableInputs) { count, inputs -> inputs.takeIf { count > 0 } }
-                        combine(frame, greeting, notice, inspected) { frame, greeting, notice, inputs ->
+                        combine(frame, animation, notice, inspected) { frame, animation, notice, inputs ->
                             when {
                                 inputs != null -> Drawn(GlassesFrame.Text(inspectionText(inputs, glasses.screenFit)))
                                 notice != null -> Drawn(GlassesFrame.Text(notice.message), notice)
-                                else -> Drawn(greeting ?: frame)
+                                else -> Drawn(animation ?: frame)
                             }
                         }.distinctUntilChanged()
                             .collect { (shown, drawnNotice) ->
@@ -880,7 +883,7 @@ internal class GlassesOwner(
                 listening.cancel()
                 recognizing?.cancel()
                 metering.cancel()
-                greetings.cancel()
+                animations.cancel()
                 Log.w(GLASSES_LOG_TAG, "Glasses connection ended: ${cause.message}")
                 cause.asGlassesException()
             }
@@ -906,34 +909,39 @@ internal class GlassesOwner(
             }
         }
 
-    // Plays the greeting on [glasses] over the frame, then yields to it, unless the logo is pinned.
-    private suspend fun playGreeting(glasses: GlassesDisplay) {
+    // Plays [played] on [glasses] over the frame, then yields to it, unless the logo is pinned.
+    private suspend fun play(
+        glasses: GlassesDisplay,
+        played: LogoAnimation,
+    ) {
+        val images = glasses is GlassesImageDisplay
+        val width = glasses.description.width
+        val height = glasses.description.height
+        val animate = ValueAnimator.areAnimatorsEnabled()
         val steps =
-            greetingSteps(
-                images = glasses is GlassesImageDisplay,
-                width = glasses.description.width,
-                height = glasses.description.height,
-                animate = ValueAnimator.areAnimatorsEnabled(),
-            )
+            when (played) {
+                LogoAnimation.GREETING -> greetingSteps(images, width, height, animate)
+                LogoAnimation.FAREWELL -> farewellSteps(images, width, height, animate)
+            }
         try {
             for (step in steps) {
-                greeting.value = step.frame
+                animation.value = step.frame
                 delay(step.durationMs)
             }
             // A pinned logo stays until toggleLogo, content, a notice, or the connection's end cancels it.
             if (state.value.logoPinned) awaitCancellation()
         } finally {
-            greeting.value = null
+            animation.value = null
         }
     }
 
     private fun hasConnectPermission(): Boolean =
         appContext.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
-    // Plays the greeting over a blank frame or content, below a notice; a pinned logo already shows it.
-    private fun greetVoice() {
+    // Plays [played] over the frame, below a notice; a pinned logo stays as it is.
+    private fun animateVoice(played: LogoAnimation) {
         if (state.value.logoPinned || state.value.link !is GlassesLink.Connected) return
-        greetingRequests.tryEmit(Unit)
+        animationRequests.tryEmit(played)
     }
 
     // Last, so every property notify reads exists: the glasses draw each problem the shell's voice list gains.
@@ -943,7 +951,9 @@ internal class GlassesOwner(
             activeVoiceObservers
                 .map { it.isNotEmpty() }
                 .distinctUntilChanged()
-                .collect { voice -> if (voice) greetVoice() }
+                // The first value is the idle start, not a session's end.
+                .drop(1)
+                .collect { voice -> animateVoice(if (voice) LogoAnimation.GREETING else LogoAnimation.FAREWELL) }
         }
     }
 }
