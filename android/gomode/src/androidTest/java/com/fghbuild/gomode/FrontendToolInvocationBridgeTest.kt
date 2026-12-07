@@ -41,7 +41,7 @@ class FrontendToolInvocationBridgeTest {
     fun delayedConcurrentResultsRejectForgedAndDuplicateCompletions() =
         fixture { entry, view, scope ->
             val first = invoke(entry, scope, """{"defer":true,"index":1}""")
-            compose.waitUntil { evaluate(view, "calls.length") == "1" }
+            waitFor { evaluate(view, "calls.length") == "1" }
             val serialized = evaluate(view, "JSON.stringify(calls[0])")
             val firstCall = JSONArray("[$serialized]").getString(0)
             val forged = JSONObject(firstCall).put("result", JSONObject().put("forged", true)).toString()
@@ -74,12 +74,12 @@ class FrontendToolInvocationBridgeTest {
                     document.body.append(foreignFrame);
                     """.trimIndent(),
                 )
-                compose.waitUntil { evaluate(view, "foreignAttempted") == "true" }
+                waitFor { evaluate(view, "foreignAttempted") == "true" }
                 assertEquals("false", evaluate(view, "foreignAvailable"))
                 assertFalse(first.isCompleted)
             }
             val second = invoke(entry, scope, """{"defer":true,"index":2}""")
-            compose.waitUntil { evaluate(view, "calls.length") == "2" }
+            waitFor { evaluate(view, "calls.length") == "2" }
             evaluate(view, "resolveCall(1,{index:2})")
             await(second)
             assertEquals("{\"index\":2}", runBlocking { second.await() }.toString())
@@ -111,27 +111,27 @@ class FrontendToolInvocationBridgeTest {
     fun cancellationTimeoutIdentityReloadAndDisposalRetirePendingCalls() =
         fixture { entry, view, scope ->
             val canceled = invoke(entry, scope, """{"defer":true}""")
-            compose.waitUntil { evaluate(view, "calls.length") == "1" }
+            waitFor { evaluate(view, "calls.length") == "1" }
             canceled.cancel()
-            compose.waitUntil { evaluate(view, "cancellations") == "1" }
+            waitFor { evaluate(view, "cancellations") == "1" }
             evaluate(view, "resolveCall(0,{late:true})")
             assertTrue(canceled.isCancelled)
             val timed = invoke(entry, scope, """{"defer":true}""")
             await(timed)
             assertEquals("{\"error\":\"Frontend voice tool timed out.\"}", runBlocking { timed.await() }.toString())
-            compose.waitUntil { evaluate(view, "cancellations") == "2" }
+            waitFor { evaluate(view, "cancellations") == "2" }
             evaluate(view, "lastCall = null")
             for (replace in listOf("replaceScope()", "authenticate()", "location.reload()")) {
                 val pending = invoke(entry, scope, """{"defer":true}""")
-                compose.waitUntil { evaluate(view, "window.lastCall !== null") == "true" }
+                waitFor { evaluate(view, "window.lastCall !== null") == "true" }
                 evaluate(view, replace)
                 await(pending)
                 assertTrue(checkNotNull(runBlocking { pending.await() }).containsKey("error"))
-                compose.waitUntil { entry.isFrontendReady }
+                waitFor { entry.isFrontendReady }
                 evaluate(view, "lastCall = null")
             }
             val disposed = invoke(entry, scope, """{"defer":true}""")
-            compose.waitUntil { evaluate(view, "lastCall !== null") == "true" }
+            waitFor { evaluate(view, "lastCall !== null") == "true" }
             compose.runOnUiThread { entry.close() }
             await(disposed)
             assertTrue(checkNotNull(runBlocking { disposed.await() }).containsKey("error"))
@@ -141,7 +141,7 @@ class FrontendToolInvocationBridgeTest {
     fun rendererLossReleasesOutstandingFrontendInvocation() =
         fixture { entry, view, scope ->
             val pending = invoke(entry, scope, """{"defer":true}""")
-            compose.waitUntil { evaluate(view, "lastCall !== null") == "true" }
+            waitFor { evaluate(view, "lastCall !== null") == "true" }
             compose.runOnUiThread { entry.rendererLost() }
             await(pending)
             assertTrue(checkNotNull(runBlocking { pending.await() }).containsKey("error"))
@@ -151,9 +151,9 @@ class FrontendToolInvocationBridgeTest {
     fun invocationSessionsStaySeparateOnOneAuthenticatedFrontend() =
         fixture { entry, view, scope ->
             val first = invoke(entry, scope, """{"defer":true}""", "first-conversation")
-            compose.waitUntil { evaluate(view, "calls.length") == "1" }
+            waitFor { evaluate(view, "calls.length") == "1" }
             val second = invoke(entry, scope, """{"defer":true}""", "second-conversation")
-            compose.waitUntil { evaluate(view, "calls.length") == "2" }
+            waitFor { evaluate(view, "calls.length") == "2" }
             assertEquals("\"first-conversation\"", evaluate(view, "calls[0].sessionID"))
             assertEquals("\"second-conversation\"", evaluate(view, "calls[1].sessionID"))
             assertEquals("true", evaluate(view, "calls[0].token===calls[1].token"))
@@ -190,9 +190,9 @@ class FrontendToolInvocationBridgeTest {
         fixture { entry, view, scope ->
             evaluate(view, "enableVoiceLifetime()")
             compose.runOnIdle { entry.frontendPreparation.setVoiceSession("conversation") { true } }
-            compose.waitUntil { evaluate(view, "nativeID") == "\"conversation\"" }
+            waitFor { evaluate(view, "nativeID") == "\"conversation\"" }
             val pending = invoke(entry, scope, """{"defer":true}""")
-            compose.waitUntil { evaluate(view, "calls.length") == "1" }
+            waitFor { evaluate(view, "calls.length") == "1" }
             val generation = entry.frontendTools.revision
             // Hold the native initial-publication gate again while a delayed
             // same-scope prepared ACK remains queued in the hosted document.
@@ -204,7 +204,7 @@ class FrontendToolInvocationBridgeTest {
                 view,
                 "history.pushState({},'', '/selected-node?view=outline#section'); nativePrepared='conversation'; publish()",
             )
-            compose.waitUntil { prepared.isCompleted }
+            waitFor { prepared.isCompleted }
             assertEquals(generation, entry.frontendTools.revision)
             assertFalse(pending.isCompleted)
             evaluate(view, "resolveCall(0,{selected:true})")
@@ -220,9 +220,9 @@ class FrontendToolInvocationBridgeTest {
         fixture { entry, view, scope ->
             evaluate(view, "enableVoiceLifetime()")
             compose.runOnIdle { entry.frontendPreparation.setVoiceSession("manual-first") { true } }
-            compose.waitUntil { evaluate(view, "nativeID") == "\"manual-first\"" }
+            waitFor { evaluate(view, "nativeID") == "\"manual-first\"" }
             val prepared = scope.async { entry.frontendPreparation.awaitVoiceSessionPrepared("manual-first") }
-            compose.waitUntil { prepared.isCompleted }
+            waitFor { prepared.isCompleted }
             val instrumentation = InstrumentationRegistry.getInstrumentation()
             val device = UiDevice.getInstance(instrumentation)
             checkNotNull(
@@ -232,7 +232,7 @@ class FrontendToolInvocationBridgeTest {
                     GOMODE_DEFAULT_TIMEOUT_MS,
                 ),
             ).click()
-            compose.waitUntil { evaluate(view, "selected") == "\"second\"" }
+            waitFor { evaluate(view, "selected") == "\"second\"" }
             awaitVisibleFrame(view)
             device.waitForIdle()
             assertTrue(
@@ -244,7 +244,7 @@ class FrontendToolInvocationBridgeTest {
             assertEquals("\"manual-first\"", evaluate(view, "focusHistory.at(-1).sessionID"))
             assertEquals("0", evaluate(view, "calls.length"))
             compose.runOnIdle { entry.frontendPreparation.clearVoiceSession("manual-first") }
-            compose.waitUntil { evaluate(view, "nativeID") == "null" }
+            waitFor { evaluate(view, "nativeID") == "null" }
             assertEquals("null", evaluate(view, "focusHistory.at(-1).node"))
             assertEquals("\"second:disconnected\"", evaluate(view, "document.getElementById('selection').textContent"))
             awaitVisibleFrame(view)
@@ -258,20 +258,30 @@ class FrontendToolInvocationBridgeTest {
             evaluate(view, "document.getElementById('select-second').click()")
             assertEquals(count, evaluate(view, "focusHistory.length"))
             compose.runOnIdle { entry.frontendPreparation.setVoiceSession("manual-second") { true } }
-            compose.waitUntil { evaluate(view, "nativeID") == "\"manual-second\"" }
+            waitFor { evaluate(view, "nativeID") == "\"manual-second\"" }
             evaluate(view, "replaceScope()")
-            compose.waitUntil { evaluate(view, "nativePrepared") == "\"manual-second\"" }
+            waitFor { evaluate(view, "nativePrepared") == "\"manual-second\"" }
             assertEquals("\"manual-second\"", evaluate(view, "focusHistory.at(-1).sessionID"))
             // A new document recovers only through a newly authenticated, opted-in scope.
+            // The script returns before navigation; until the new document starts, the old one still
+            // reports ready, so await the native document replacement first.
+            val reloaded = entry.frontendPreparation.document
             evaluate(view, "location.reload()")
-            compose.waitUntil { entry.isFrontendReady && evaluate(view, "frameReady") == "true" }
+            waitFor {
+                entry.frontendPreparation.document != reloaded &&
+                    entry.isFrontendReady &&
+                    evaluate(view, "frameReady") == "true"
+            }
             assertEquals("null", evaluate(view, "nativeID"))
             evaluate(view, "enableVoiceLifetime()")
-            compose.waitUntil { evaluate(view, "nativeID") == "\"manual-second\"" }
+            waitFor { evaluate(view, "nativeID") == "\"manual-second\"" }
             compose.runOnIdle { entry.frontendPreparation.clearVoiceSession("manual-second") }
-            compose.waitUntil { evaluate(view, "nativeID") == "null" }
+            waitFor { evaluate(view, "nativeID") == "null" }
+            // Native readiness stays true until the acknowledgement revokes it, so await the page's
+            // new token, which arrives after that revocation.
+            val previousToken = evaluate(view, "token")
             evaluate(view, "authenticate()")
-            compose.waitUntil { entry.isFrontendReady }
+            waitFor { evaluate(view, "token") != previousToken && entry.isFrontendReady }
             assertEquals("null", evaluate(view, "nativeID"))
             assertEquals("0", evaluate(view, "calls.length"))
         }
@@ -286,7 +296,13 @@ class FrontendToolInvocationBridgeTest {
     }
 
     private fun await(call: Deferred<JsonObject?>) {
-        compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { call.isCompleted }
+        waitFor { call.isCompleted }
+    }
+
+    // Each condition crosses WebView messages, navigation, or the main thread; the bound only
+    // stops a hung case. Compose's 1 s default failed under host load before a reload finished.
+    private fun waitFor(condition: () -> Boolean) {
+        compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS, condition)
     }
 
     private fun fixture(block: (ServiceShellSession, WebView, CoroutineScope) -> Unit) {
@@ -313,7 +329,7 @@ class FrontendToolInvocationBridgeTest {
             lateinit var view: WebView
             compose.runOnIdle { view = entry.page(compose.activity).webView }
             try {
-                compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
+                waitFor {
                     entry.isFrontendReady &&
                         evaluate(view, "frameReady") == "true"
                 }
@@ -339,7 +355,7 @@ class FrontendToolInvocationBridgeTest {
                 },
             )
         }
-        assertTrue(drawn.await(5, TimeUnit.SECONDS))
+        assertTrue(drawn.await(GOMODE_DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS))
     }
 
     private fun evaluate(
@@ -354,7 +370,7 @@ class FrontendToolInvocationBridgeTest {
                 done.countDown()
             }
         }
-        assertTrue(done.await(5, TimeUnit.SECONDS))
+        assertTrue(done.await(GOMODE_DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS))
         return result
     }
 
