@@ -248,6 +248,18 @@ class GlassesService : Service() {
         /** Whether [savedState] holds a pending Talk request that [saveTalkRequest] saved in this process. */
         internal fun restoreTalkRequest(savedState: Bundle): Boolean = savedState.getString(EXTRA_TALK) == talkNonce
 
+        // TODO: Let the glasses' voice gesture start voice while Go Mode is in the background, including on a locked
+        // phone, instead of this notice. Android refuses to create a microphone foreground service while the app is
+        // in the background, even for a companion app; only a visible Activity, a notification interaction, a
+        // system component, or the default assistant may
+        // (https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start). Every voice
+        // session opens the phone microphone today, even with the glasses' microphone selected: WebRTC keeps its
+        // AudioRecord as the capture clock (RtcStreamCapture). Candidates: a session that hears only the glasses'
+        // microphone and opens no AudioRecord, hosted by this service; whether Android then allows it from the
+        // background is undocumented, so measure it first with a PIN-locked emulator and the fake Even G2. Or this
+        // service also takes the microphone type when it starts while Go Mode is visible; it loses it when it starts
+        // from the background or the process dies, and an idle microphone service may conflict with Play policy.
+
         /**
          * The glasses notice for a voice gesture that no visible Go Mode can act on: add a service when
          * none is [serviceActive], tap Talk when the link notification shows it, and open Go Mode when

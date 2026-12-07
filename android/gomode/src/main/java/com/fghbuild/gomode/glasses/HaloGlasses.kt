@@ -93,6 +93,13 @@ internal fun haloActions(data: Flow<ByteArray>): Flow<GlassesAction> =
         .mapNotNull(::haloAction)
         .catch { if (it !is HaloException) throw it }
 
+// TODO: Implement GlassesMicrophone so voice can hear the Halo, as it hears Even G2 (EvenG2Glasses). Halo has two
+// MEMS microphones (https://docs.brilliant.xyz/halo/hardware/). Go Mode's Lua app on the Halo does not stream them
+// yet: per https://docs.brilliant.xyz/halo/halo-sdk-bluetooth-specs/, it would call frame.microphone.start() and
+// send PCM or LC3 frames with frame.bluetooth.send() on the Lua RX characteristic, where the Halo SDK's
+// RxAudio.attachStreaming receives them. The flow must deliver VOICE_AUDIO_RATE_HZ mono PCM. An LE Audio stream
+// to the Halo takes priority, and frame.microphone.start() then fails; report that as a GlassesException. Verify
+// on a Halo that the glasses input screen's recording (GlassesRecording) is intelligible.
 internal class HaloGlasses private constructor(
     private val connection: HaloConnection,
     private val app: HalosideApp,
