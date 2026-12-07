@@ -363,15 +363,23 @@ describe("speech off", () => {
 
 describe("browser voice sessions", () => {
   it("completes the text session recorded from the gateway", async () => {
-    const steps = JSON.parse(
-      readFileSync(new URL("../../internal/voicetest/testdata/text_session.json", import.meta.url), "utf8"),
-    ) as Array<{ from: "client" | "gateway"; message: { kind: string; text?: string; context?: { text: string } } }>;
+    // Activity log records: one JSON object per line.
+    const steps = readFileSync(new URL("../../internal/voicetest/testdata/text_session.jsonl", import.meta.url), "utf8")
+      .trimEnd()
+      .split("\n")
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            src: "client" | "gateway";
+            msg: { kind: string; text?: string; context?: { text: string } };
+          },
+      );
     await session.connect();
     const socket = FakeWebSocket.instances.at(-1);
     ok(socket);
     socket.open();
-    for (const { from, message } of steps) {
-      if (from === "gateway") {
+    for (const { src, msg: message } of steps) {
+      if (src === "gateway") {
         socket.message(message);
         // Each WebSocket message is a separate task.
         await Promise.resolve();
@@ -396,7 +404,7 @@ describe("browser voice sessions", () => {
     expect(session.issues.message("connection")).toBeNull();
     expect(session.state.listening).toBe(true);
     expect(fakeSynthesis.spoken.map((entry) => entry.text)).toEqual(
-      steps.flatMap(({ message }) => (message.kind === "assistant.text.delta" ? [message.text] : [])),
+      steps.flatMap(({ msg }) => (msg.kind === "assistant.text.delta" ? [msg.text] : [])),
     );
   });
 

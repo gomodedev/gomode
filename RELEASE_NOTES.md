@@ -21,6 +21,9 @@
   notifications, since Android lets only an app on screen or a notification tap start the microphone. A locked
   phone asks to unlock first. With Settings open, the gesture asks to close them instead of saying voice is not
   ready.
+- Voice gateway activity logs record every session message except transcript drafts and WebRTC offers and
+  answers, so a log replays the session. New records include `session.ready`, `turn.status`, `context.update`,
+  speech events, and `session.usage`; their shape is unchanged.
 
 ## Fixes
 

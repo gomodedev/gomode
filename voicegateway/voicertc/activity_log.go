@@ -1,4 +1,4 @@
-// Voice gateway activity log persistence for transcripts and tool messages.
+// Voice gateway activity log persistence: each session's protocol messages, in the order the gateway saw them.
 
 package voicertc
 
@@ -52,7 +52,8 @@ func pruneActivityLogs(dir string) error {
 	return errors.Join(errs...)
 }
 
-// activityLog writes the transcript and tool activity for one voice session.
+// activityLog writes one voice session's protocol messages, so the log replays the session: client
+// messages as the gateway received them and gateway messages before their delivery.
 type activityLog struct {
 	mu sync.Mutex
 	f  *os.File
@@ -75,19 +76,14 @@ func (l *activityLog) record(source activitydata.Source, data []byte) error {
 	if err := json.Unmarshal(data, &envelope); err != nil {
 		return fmt.Errorf("decode voice activity message: %w", err)
 	}
-	// Persist only transcript, reasoning, tool, interruption, and error activity.
 	switch envelope.Kind {
-	case voicev2.MessageKindSessionSetup,
-		voicev2.MessageKindUserMessage,
-		voicev2.MessageKindTranscriptDelta,
-		voicev2.MessageKindAssistantTextDelta,
-		voicev2.MessageKindReasoningDelta,
-		voicev2.MessageKindToolCall,
-		voicev2.MessageKindToolResult,
-		voicev2.MessageKindInterrupted,
-		voicev2.MessageKindError:
-	default:
+	case voicev2.MessageKindTranscriptDraft:
+		// Drafts never enter conversation history.
 		return nil
+	case voicev2.MessageKindRTCOffer, voicev2.MessageKindRTCAnswer:
+		// Transport negotiation, which carries network addresses but no conversation.
+		return nil
+	default:
 	}
 	record, err := json.Marshal(activitydata.Record{
 		Timestamp: apidto.Now(),

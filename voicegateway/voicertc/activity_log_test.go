@@ -1,4 +1,4 @@
-// Tests for voice gateway transcript and tool activity log persistence.
+// Tests that voice gateway activity logs keep each session message except drafts and transport negotiation.
 
 package voicertc
 
@@ -9,13 +9,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -38,6 +38,8 @@ func TestActivityLog(t *testing.T) {
 			message string
 		}{
 			{activitydata.SourceClient, `{"kind":"session.setup","context":{"systemInstruction":"Initial context","text":"Current task"},"extension":{"future":[true,null,42]}}`},
+			{activitydata.SourceClient, `{"kind":"rtc.offer","sdp":"never persist this offer"}`},
+			{activitydata.SourceGateway, `{"kind":"session.ready"}`},
 			{activitydata.SourceGateway, `{"kind":"transcript.delta","speaker":"user","text":"hello"}`},
 			{activitydata.SourceGateway, `{"kind":"transcript.draft","id":"a","text":"never persist this draft"}`},
 			{activitydata.SourceGateway, `{"kind":"reasoning.delta","text":"weigh both dates"}`},
@@ -46,6 +48,8 @@ func TestActivityLog(t *testing.T) {
 			{activitydata.SourceGateway, `{"kind":"interrupted","source":"user","message":"barge-in"}`},
 			{activitydata.SourceGateway, `{"kind":"error","message":"llm: upstream refused the request","recoverable":true}`},
 			{activitydata.SourceGateway, `{"kind":"speech.ended","speaker":"assistant"}`},
+			{activitydata.SourceGateway, `{"kind":"turn.status","state":"idle"}`},
+			{activitydata.SourceClient, `{"kind":"context.update","context":{"text":"Handoff"}}`},
 		} {
 			if err := log.record(event.source, []byte(event.message)); err != nil {
 				t.Fatal(err)
@@ -68,6 +72,9 @@ func TestActivityLog(t *testing.T) {
 		data := readActivityArchive(t, paths[0])
 		if bytes.Contains(data, []byte("never persist this draft")) {
 			t.Fatal("ephemeral draft persisted")
+		}
+		if bytes.Contains(data, []byte("never persist this offer")) {
+			t.Fatal("transport negotiation persisted")
 		}
 		if !bytes.Contains(data, []byte(`"src":"client"`)) || bytes.Contains(data, []byte(`"dir"`)) {
 			t.Fatalf("log fields = %s, want src without dir", data)
@@ -93,29 +100,28 @@ func TestActivityLog(t *testing.T) {
 			}
 			records = append(records, record)
 		}
-		if len(records) != 7 {
-			t.Fatalf("records = %d, want 7", len(records))
+		kinds := make([]string, 0, len(records))
+		for _, record := range records {
+			kinds = append(kinds, record.Kind)
 		}
-		if records[0].Source != activitydata.SourceClient || records[0].Kind != string(voicev2.MessageKindSessionSetup) || !bytes.Contains(records[0].Message, []byte("Initial context")) {
+		wantKinds := []string{
+			"session.setup", "session.ready", "transcript.delta", "reasoning.delta", "tool.call", "tool.result",
+			"interrupted", "error", "speech.ended", "turn.status", "context.update",
+		}
+		if !slices.Equal(kinds, wantKinds) {
+			t.Fatalf("record kinds = %v, want %v", kinds, wantKinds)
+		}
+		if records[0].Source != activitydata.SourceClient || !bytes.Contains(records[0].Message, []byte("Initial context")) {
 			t.Fatalf("first record = %+v, want initial context", records[0])
 		}
 		if !bytes.Contains(records[0].Message, []byte(`"extension":{"future":[true,null,42]}`)) {
 			t.Fatalf("opaque extension lost: %s", records[0].Message)
 		}
-		if records[1].Kind != string(voicev2.MessageKindTranscriptDelta) {
-			t.Fatalf("second record = %+v, want user transcript", records[1])
+		if records[5].Source != activitydata.SourceClient || records[10].Source != activitydata.SourceClient {
+			t.Fatalf("client records = %+v and %+v, want client sources", records[5], records[10])
 		}
-		if records[2].Kind != string(voicev2.MessageKindReasoningDelta) {
-			t.Fatalf("reasoning record = %+v, want provider reasoning persisted", records[2])
-		}
-		if records[3].Kind != string(voicev2.MessageKindToolCall) || records[4].Kind != string(voicev2.MessageKindToolResult) || records[4].Source != activitydata.SourceClient {
-			t.Fatalf("tool records = %+v, want call then client result", records[3:])
-		}
-		if records[5].Kind != string(voicev2.MessageKindInterrupted) {
-			t.Fatalf("interruption record = %+v, want the barge-in persisted", records[5])
-		}
-		if records[6].Kind != string(voicev2.MessageKindError) || !bytes.Contains(records[6].Message, []byte("upstream refused")) {
-			t.Fatalf("error record = %+v, want the failure persisted", records[6])
+		if !bytes.Contains(records[7].Message, []byte("upstream refused")) {
+			t.Fatalf("error record = %+v, want the failure persisted", records[7])
 		}
 	})
 	t.Run("error", func(t *testing.T) {

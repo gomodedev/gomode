@@ -26,10 +26,10 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/gomodedev/gomode/internal/testlog"
-	"github.com/gomodedev/gomode/internal/voicetest"
 	"github.com/gomodedev/gomode/voicegateway"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
+	"github.com/maruel/apisdkgen/apidto"
 	"github.com/maruel/genai"
 )
 
@@ -92,17 +92,17 @@ func TestServeTextSessionCloseLogging(t *testing.T) { //nolint:paralleltest // T
 	}
 }
 
-var update = flag.Bool("update", false, "rewrite internal/voicetest/testdata/text_session.json")
+var update = flag.Bool("update", false, "rewrite internal/voicetest/testdata/text_session.jsonl")
 
-// TestServeTextSessionTrace records a production text session for the client
-// tests and fixtures that replay internal/voicetest/testdata/text_session.json.
+// TestServeTextSessionTrace records a production text session, through its activity log, for the
+// client tests and fixtures that replay internal/voicetest/testdata/text_session.jsonl.
 func TestServeTextSessionTrace(t *testing.T) {
 	t.Parallel()
 	conv := &fakeConversation{userStep: fakeLLMStep{deltas: []string{"Ready."}, reply: llmReply{text: "Ready."}}}
-	conn := dialTextSession(t, newTestTextBridge(t, fixedConversationLLM{conv: conv}))
+	bridge := newTestTextBridge(t, fixedConversationLLM{conv: conv})
+	conn := dialTextSession(t, bridge)
 	ctx := t.Context()
-	var got []voicetest.Step
-	responseIDs := map[string]string{}
+	var wire []activitydata.Record
 	for _, msg := range []any{
 		voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup},
 		voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "Hello"},
@@ -113,7 +113,7 @@ func TestServeTextSessionTrace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, voicetest.Step{From: voicetest.Client, Message: data})
+		wire = append(wire, activitydata.Record{Source: activitydata.SourceClient, Message: data})
 		// Each client message ends at readiness or at the turn it starts.
 		for done := false; !done; {
 			kind, data := readMessage(t, ctx, conn)
@@ -126,42 +126,58 @@ func TestServeTextSessionTrace(t *testing.T) {
 					t.Fatal(err)
 				}
 				done = status.State == voicev2.TurnStateIdle
-			case voicev2.MessageKindAssistantTextDelta:
-				// Response IDs are random; keep only their identity.
-				var delta voicev2.AssistantTextDelta
-				if err := json.Unmarshal(data, &delta); err != nil {
-					t.Fatal(err)
-				}
-				id, ok := responseIDs[delta.ResponseID]
-				if !ok {
-					id = fmt.Sprintf("response-%d", len(responseIDs)+1)
-					responseIDs[delta.ResponseID] = id
-				}
-				delta.ResponseID = id
-				if data, err = json.Marshal(delta); err != nil {
-					t.Fatal(err)
-				}
 			default:
 			}
-			got = append(got, voicetest.Step{From: voicetest.Gateway, Message: data})
+			wire = append(wire, activitydata.Record{Source: activitydata.SourceGateway, Message: data})
 		}
 	}
+	// The gateway writes each record before acting on a client message or delivering its own.
+	paths, err := filepath.Glob(filepath.Join(bridge.activityLogDir, "*.jsonl"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("activity logs = %v, %v", paths, err)
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	var b bytes.Buffer
-	b.WriteString("[\n")
-	for i, s := range got {
-		line, err := json.Marshal(s)
+	responseIDs := map[string]string{}
+	for i, line := range bytes.Split(bytes.TrimSuffix(data, []byte{'\n'}), []byte{'\n'}) {
+		var record activitydata.Record
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatal(err)
+		}
+		if i >= len(wire) || record.Source != wire[i].Source || !bytes.Equal(record.Message, wire[i].Message) {
+			t.Fatalf("activity record %d = %s %s, want the wire message %+v", i, record.Source, record.Message, wire[min(i, len(wire)-1)])
+		}
+		// Timestamps and response IDs vary between runs; keep only their order and identity.
+		record.Timestamp = apidto.UnixMilli(int64(i + 1))
+		if record.Kind == string(voicev2.MessageKindAssistantTextDelta) {
+			var delta voicev2.AssistantTextDelta
+			if err := json.Unmarshal(record.Message, &delta); err != nil {
+				t.Fatal(err)
+			}
+			id, ok := responseIDs[delta.ResponseID]
+			if !ok {
+				id = fmt.Sprintf("response-%d", len(responseIDs)+1)
+				responseIDs[delta.ResponseID] = id
+			}
+			delta.ResponseID = id
+			if record.Message, err = json.Marshal(delta); err != nil {
+				t.Fatal(err)
+			}
+		}
+		line, err := json.Marshal(record)
 		if err != nil {
 			t.Fatal(err)
 		}
-		b.WriteString("  ")
 		b.Write(line)
-		if i < len(got)-1 {
-			b.WriteString(",")
-		}
-		b.WriteString("\n")
+		b.WriteByte('\n')
 	}
-	b.WriteString("]\n")
-	const path = "../../internal/voicetest/testdata/text_session.json"
+	if n := bytes.Count(data, []byte{'\n'}); n != len(wire) {
+		t.Fatalf("activity log has %d records, want the %d wire messages", n, len(wire))
+	}
+	const path = "../../internal/voicetest/testdata/text_session.jsonl"
 	if *update {
 		if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
 			t.Fatal(err)

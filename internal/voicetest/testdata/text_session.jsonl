@@ -1,0 +1,10 @@
+{"ts":0.001,"src":"client","protocol":"v2","kind":"session.setup","msg":{"kind":"session.setup","voice":{"language":""},"tools":[],"context":{}}}
+{"ts":0.002,"src":"gateway","protocol":"v2","kind":"session.ready","msg":{"kind":"session.ready"}}
+{"ts":0.003,"src":"client","protocol":"v2","kind":"user.message","msg":{"kind":"user.message","text":"Hello"}}
+{"ts":0.004,"src":"gateway","protocol":"v2","kind":"turn.status","msg":{"kind":"turn.status","state":"thinking"}}
+{"ts":0.005,"src":"gateway","protocol":"v2","kind":"assistant.text.delta","msg":{"kind":"assistant.text.delta","text":"Ready.","responseID":"response-1"}}
+{"ts":0.006,"src":"gateway","protocol":"v2","kind":"turn.status","msg":{"kind":"turn.status","state":"idle"}}
+{"ts":0.007,"src":"client","protocol":"v2","kind":"context.update","msg":{"generate":true,"kind":"context.update","context":{"text":"Build is waiting"}}}
+{"ts":0.008,"src":"gateway","protocol":"v2","kind":"turn.status","msg":{"kind":"turn.status","state":"thinking"}}
+{"ts":0.009,"src":"gateway","protocol":"v2","kind":"assistant.text.delta","msg":{"kind":"assistant.text.delta","text":"Ready.","responseID":"response-2"}}
+{"ts":0.01,"src":"gateway","protocol":"v2","kind":"turn.status","msg":{"kind":"turn.status","state":"idle"}}
