@@ -476,7 +476,6 @@ internal class CarDialVoiceOwner(
                     languageTag = settings.voiceLanguageTag,
                     issues = VoiceIssues(),
                     callController = call,
-                    switchServer = { id, handoff -> switchServer(voiceConversation, id, handoff) },
                     startupTiming = { next.timing },
                 )
             } else {
@@ -496,7 +495,6 @@ internal class CarDialVoiceOwner(
                     callController = call,
                     frontendTools = page.frontendTools,
                     isAuthorityCurrent = authorityCurrent,
-                    switchServer = { id, handoff -> switchServer(voiceConversation, id, handoff) },
                     startupTiming = { next.timing },
                 )
             }
@@ -547,15 +545,6 @@ internal class CarDialVoiceOwner(
         pages.setVoiceConnected(true)
         mutableState.value = mutableState.value.copy(status = CarDialStatus.CONNECTED)
         next.timing.finish(VoiceStartupOutcome.CONNECTED)
-    }
-
-    private suspend fun switchServer(
-        conversation: VoiceConversation?,
-        id: String,
-        handoff: String?,
-    ) {
-        conversation?.noteRequestedSwitch(id, handoff)
-        settingsRepository.switchService(id)
     }
 
     private fun allowsFocusChanges(settings: SettingsState): Boolean =

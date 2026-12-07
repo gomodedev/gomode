@@ -19,9 +19,9 @@
 // SettingsState.serverTools is pinned when a conversation begins. In DECLARE mode each model session
 // declares the active server's tools and instructions at setup, since the gateway protocol cannot
 // change declarations later. Once another server is active, or the declared server becomes ready
-// after an incomplete declaration, needsModelRestart() asks the session to start a new model session
+// after an incomplete declaration, takeModelRestart() asks the session to start a new model session
 // on the same conversation, call, and transcript. That session hears only the handoff the model passed
-// to switch_server for the server now active; takeHandoff() hands it over once.
+// to switch_server for the server now active, once.
 //
 // Browser and native conversations share one client-owned openai/session value across instructions,
 // resource reads, tools, and subscriptions. It stays stable across transport recovery and belongs
@@ -277,11 +277,18 @@ internal class VoiceConversation(
         return declareServerTools(current, base).copy(serviceContextText = contextText())
     }
 
-    /** Whether the model session declared another server's tools, or the declared server's tools are now ready. */
-    fun needsModelRestart(): Boolean {
-        val declared = conversation?.declared ?: return false
+    /**
+     * Returns null while the model session's declarations hold. Once it declared another server's tools,
+     * or the declared server's tools became ready, returns the context for its replacement: the
+     * model's handoff for the active server, once, or empty.
+     */
+    fun takeModelRestart(): String? {
+        val declared = conversation?.declared ?: return null
         val active = activeKey()
-        return declared.server != active || (!declared.complete && catalog.isDeclarable(active))
+        if (declared.server == active && (declared.complete || !catalog.isDeclarable(active))) return null
+        val (serviceID, text) = handoff ?: return ""
+        handoff = null
+        return if (serviceID == active.serviceID) "Handoff from the previous server's session:\n$text" else ""
     }
 
     // DISCOVER keeps the catalog tools; DECLARE replaces them for the active server.
@@ -378,22 +385,16 @@ internal class VoiceConversation(
     private var handoff: Pair<String, String>? = null
 
     /**
-     * Records that the model asked to switch to [serviceID], so the change is not announced back, and
-     * the [handoff] it passed for that server's next model session.
+     * Makes [serviceID] active at the model's request, so the change is not announced back. [handoff]
+     * seeds that server's next model session.
      */
-    fun noteRequestedSwitch(
+    suspend fun switchTo(
         serviceID: String,
-        handoff: String? = null,
+        handoff: String?,
     ) {
         requestedSwitch = serviceID
         this.handoff = handoff?.let { serviceID to it }
-    }
-
-    /** The handoff for a new model session on the active server, once; empty when there is none. */
-    fun takeHandoff(): String {
-        val (serviceID, text) = handoff ?: return ""
-        handoff = null
-        return if (serviceID == activeKey().serviceID) "Handoff from the previous server's session:\n$text" else ""
+        settingsRepository.switchService(serviceID)
     }
 
     /** Full context for a new model session; later calls to contextUpdate() send only changes. */

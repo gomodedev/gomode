@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -73,6 +74,7 @@ import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowRoleManager
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -352,18 +354,10 @@ class CarDialVoiceOwnerTest {
     fun frontendTimeoutKeepsItsSafeCauseAndReleasesCallAndMicrophoneOwnership() =
         runTest {
             shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
-            val manifest =
-                """{"service":"fixture","apiVersion":1,"webShell":{"bridgeVersion":3,"toolGroups":[],
-                "voiceGateway":{"required":false,"url":"/"}}}"""
-            val server = MockWebServer()
-            server.dispatcher =
-                object : Dispatcher() {
-                    override fun dispatch(request: RecordedRequest) = MockResponse().setBody(manifest)
-                }
-            server.start()
+            val server = DiscoveryOnlyServer()
             var identity: String? = null
             try {
-                val id = repository.addService("Saved server", server.url("/").toString())
+                val id = repository.addService("Saved server", server.url)
                 val settings = repository.settings.first { it.activeServiceId == id }
                 pages.start()
                 val key = ServiceShellKey(id, settings.activeServiceURL)
@@ -380,12 +374,8 @@ class CarDialVoiceOwnerTest {
                 val activity = Any()
                 assertTrue(owner.attach(identity, activity))
                 owner.start(identity, activity)
-                // Bootstrap discovery reads the fixture on an IO thread before the catalog is ready.
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                while (startupRecords().none { "event=stage_started stage=FRONTEND" in it }) {
-                    check(System.nanoTime() < deadline) { "Startup never waited on the frontend: ${startupRecords()}" }
-                    runCurrent()
-                    Thread.sleep(10)
+                runCurrentUntil({ "Startup never waited on the frontend: ${startupRecords()}" }) {
+                    startupRecords().any { "event=stage_started stage=FRONTEND" in it }
                 }
                 assertEquals(CarDialStatus.PREPARING, owner.state.value.status)
                 val voiceService = Robolectric.buildService(VoiceService::class.java).create().get()
@@ -413,10 +403,11 @@ class CarDialVoiceOwnerTest {
                 runCurrent()
                 assertNull(owner.session.value)
                 assertEquals(CarDialFailure.FRONTEND, owner.state.value.failure)
+                assertEquals("startup stopped before voice discovery", emptyList<String>(), server.heldPaths)
             } finally {
                 // A live request keeps polling its role, which runTest's cleanup would advance forever.
                 owner.cancel(identity)
-                server.shutdown()
+                server.close()
             }
         }
 
@@ -428,25 +419,10 @@ class CarDialVoiceOwnerTest {
     fun dismissingACarCallsProblemResolvesItInTheCallsList() =
         runTest {
             shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
-            val manifest =
-                """{"service":"fixture","apiVersion":1,"webShell":{"bridgeVersion":3,"toolGroups":[],
-                "voiceGateway":{"required":false,"url":"/"}}}"""
-            // Only discovery answers. Voice choices and later requests wait until the test ends, so the
-            // call cannot fail on a response the fixture does not model before the test reads its session.
-            val held = CountDownLatch(1)
-            val server = MockWebServer()
-            server.dispatcher =
-                object : Dispatcher() {
-                    override fun dispatch(request: RecordedRequest): MockResponse {
-                        if (request.path == "/.well-known/gomode.json") return MockResponse().setBody(manifest)
-                        held.await()
-                        return MockResponse().setResponseCode(503)
-                    }
-                }
-            server.start()
+            val server = DiscoveryOnlyServer()
             var identity: String? = null
             try {
-                val id = repository.addService("Saved server", server.url("/").toString())
+                val id = repository.addService("Saved server", server.url)
                 val settings = repository.settings.first { it.activeServiceId == id }
                 pages.start()
                 val key = ServiceShellKey(id, settings.activeServiceURL)
@@ -462,18 +438,13 @@ class CarDialVoiceOwnerTest {
                 val activity = Any()
                 assertTrue(owner.attach(identity, activity))
                 owner.start(identity, activity)
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                while (startupRecords().none { "event=stage_started stage=FRONTEND" in it }) {
-                    check(System.nanoTime() < deadline) { "Startup never waited on the frontend: ${startupRecords()}" }
-                    runCurrent()
-                    Thread.sleep(10)
+                runCurrentUntil({ "Startup never waited on the frontend: ${startupRecords()}" }) {
+                    startupRecords().any { "event=stage_started stage=FRONTEND" in it }
                 }
                 completeFrontendPreparation(page)
-                while (owner.session.value == null) {
+                runCurrentUntil({ "The call never built its session: ${owner.state.value}" }) {
                     check(owner.state.value.status != CarDialStatus.FAILED) { "The call failed: ${owner.state.value}" }
-                    check(System.nanoTime() < deadline) { "The call never built its session: ${owner.state.value}" }
-                    runCurrent()
-                    Thread.sleep(10)
+                    owner.session.value != null
                 }
                 val call = checkNotNull(owner.session.value).issues
                 call.raise(VoiceIssueKey.GATEWAY, "provider detail")
@@ -485,9 +456,8 @@ class CarDialVoiceOwnerTest {
                 assertNull(call.state.value.message(VoiceIssueKey.GATEWAY))
                 assertNull(shellIssues.state.value.message(VoiceIssueKey.CAR_GATEWAY))
             } finally {
-                held.countDown()
                 owner.cancel(identity)
-                server.shutdown()
+                server.close()
             }
         }
 
@@ -580,4 +550,52 @@ class CarDialVoiceOwnerTest {
 
     private fun startupRecords(): List<String> =
         ShadowLog.getLogsForTag("GoModeVoiceStartup").map { it.msg }.filter { "source=CAR" in it }
+
+    // Startup alternates between the test scheduler and real OkHttp threads, and no hook reports when
+    // their results reach the scheduler. Suspending the test instead would let runTest skip virtual time
+    // and fire startup deadlines, so this runs only current tasks while polling in real time.
+    private fun TestScope.runCurrentUntil(
+        failure: () -> String,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (!condition()) {
+            check(System.nanoTime() < deadline, failure)
+            runCurrent()
+            Thread.sleep(10)
+        }
+    }
+}
+
+// Serves discovery and holds every other request until close, so startup never proceeds past voice
+// discovery on a response the fixture does not model, and heldPaths shows how far it got.
+private class DiscoveryOnlyServer : AutoCloseable {
+    private val released = CountDownLatch(1)
+    val heldPaths: MutableList<String> = CopyOnWriteArrayList()
+    private val server =
+        MockWebServer().apply {
+            dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val path = request.path.orEmpty()
+                        if (path == "/.well-known/gomode.json") return MockResponse().setBody(MANIFEST)
+                        heldPaths += path
+                        released.await()
+                        return MockResponse().setResponseCode(503)
+                    }
+                }
+            start()
+        }
+    val url: String = server.url("/").toString()
+
+    override fun close() {
+        released.countDown()
+        server.shutdown()
+    }
+
+    private companion object {
+        const val MANIFEST =
+            """{"service":"fixture","apiVersion":1,"webShell":{"bridgeVersion":3,"toolGroups":[],
+            "voiceGateway":{"required":false,"url":"/"}}}"""
+    }
 }

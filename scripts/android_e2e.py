@@ -125,6 +125,9 @@ TEST_TIMEOUT_SECONDS = 300
 # A hang outside the test method, such as in a rule, escapes the runner's timeout. Past this
 # limit the script stops the instrumentation process and reports the running test.
 WATCHDOG_SECONDS = TEST_TIMEOUT_SECONDS + 60
+# DeviceVoiceSession logs this when the platform recognizer lacks the language. On the emulator only
+# the controlled recognizer that ModelFreeSpeechRule installs has it.
+SPEECH_LANGUAGE_FAILURE = re.compile(r"Voice ended: speech language \S+")
 
 
 @dataclasses.dataclass
@@ -462,7 +465,20 @@ def instrument(
     )
     if not discovery and not result.passed:
         pull_device_external_files(adb, serial, target, results / f"{name}-device-files")
+        explain_speech_language_failure(results / f"{name}-logcat.log")
     return result
+
+
+def explain_speech_language_failure(logcat: pathlib.Path) -> None:
+    """Name the missing annotation when device speech stopped at its language check."""
+    with logcat.open(errors="replace") as lines:
+        match = next((m for line in lines if (m := SPEECH_LANGUAGE_FAILURE.search(line))), None)
+    if match:
+        print(
+            f"Hint: {logcat} shows '{match[0]}'. A case that starts device speech on the emulator "
+            "needs @ModelFreeSpeech and ModelFreeSpeechRule.",
+            file=sys.stderr,
+        )
 
 
 def run_suite(

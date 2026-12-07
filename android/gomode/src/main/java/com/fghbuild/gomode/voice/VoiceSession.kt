@@ -290,9 +290,8 @@ internal class VoiceSession(
     private val languageTag: String,
     override val issues: VoiceIssues,
     private val callController: VoiceCallController = NoopVoiceCallController(),
-    private val switchServer: suspend (id: String, handoff: String?) -> Unit = { id, _ ->
-        settingsRepository.switchService(id)
-    },
+    // Runs before switch_server changes the active server.
+    private val beforeServerSwitch: suspend () -> Unit = {},
     private val startupTiming: () -> VoiceStartupTiming? = { null },
     private val thinkingEarcon: ThinkingEarcon = AndroidThinkingEarcon(appContext),
     private val createDeviceSpeech: () -> DeviceSpeech = {
@@ -1041,10 +1040,7 @@ internal class VoiceSession(
                 }
                 reconnectJob = null
                 if (ownsAttempt(recoveryAttempt) && recoveryPolicy.beginScheduledRecovery()) {
-                    speakerActive = false
-                    _state.update { it.copy(speaking = false, turnState = TurnState.Idle, transcriptDraft = null) }
-                    recoveryContext = buildNetworkRecoveryContext(_state.value.transcript)
-                    connect(preserveTranscript = true)
+                    reconnect(buildNetworkRecoveryContext(_state.value.transcript))
                 }
             }
         reconnectJob?.start()
@@ -1473,8 +1469,10 @@ internal class VoiceSession(
     private fun flushPendingNotifications(allowResponse: Boolean = true) {
         if (endIfConversationChanged(voiceConversation)) return
         if (contextUpdateBlocked()) return
-        if (voiceConversation.needsModelRestart()) {
-            restartModelSession()
+        voiceConversation.takeModelRestart()?.let { handoff ->
+            // The new gateway session declares the active server's tools.
+            Log.i(TAG, "Restarting the gateway session with the active server's tools")
+            reconnect(handoff)
             return
         }
         // Alerts past the limit wait for the next flush, once this update's turn ends.
@@ -1482,10 +1480,17 @@ internal class VoiceSession(
         sendClientContent(update.text, update.generate && allowResponse)
     }
 
-    // A new gateway session declares the active server's tools; the call, transcript, and pending alerts
-    // stay. The new session hears only the model's switch handoff.
-    private fun restartModelSession() {
-        Log.i(TAG, "Restarting the gateway session with the active server's tools")
+    private suspend fun switchServer(
+        id: String,
+        handoff: String?,
+    ) {
+        beforeServerSwitch()
+        voiceConversation.switchTo(id, handoff)
+    }
+
+    // Starts a new gateway session on the same call and transcript; pending alerts stay. The session
+    // hears [context] once ready.
+    private fun reconnect(context: String) {
         speakerActive = false
         _state.update {
             it.copy(
@@ -1498,7 +1503,7 @@ internal class VoiceSession(
                 transcriptDraft = null,
             )
         }
-        recoveryContext = voiceConversation.takeHandoff()
+        recoveryContext = context
         connect(preserveTranscript = true)
     }
 
@@ -1993,7 +1998,7 @@ internal class VoiceSession(
                     name,
                     msg.args,
                     settingsRepository,
-                    switchServer = switchServer,
+                    switchServer = ::switchServer,
                     onMute = {
                         ignoreNextRecognizedUtterance = clientRecognition
                         setMicrophoneMode(MicrophoneMode.MUTE_ONCE)

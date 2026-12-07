@@ -1013,9 +1013,10 @@ class DeviceVoiceSessionTest {
                 val listener = CompletableDeferred<WebSocketListener>()
                 var transports = 0
                 var pendingSwitch: CompletableDeferred<Unit>? = null
+                var switchTarget = first
                 val switchBlocked = Channel<Unit>()
 
-                // switchServer reads the session it is passed to, so the session cannot be a val.
+                // beforeServerSwitch reads the session it is passed to, so the session cannot be a val.
                 @Suppress("CAN_BE_VAL_LATEINIT")
                 lateinit var session: DeviceVoiceSession
                 session =
@@ -1027,9 +1028,10 @@ class DeviceVoiceSessionTest {
                         issues = VoiceIssues(),
                         speech = speech,
                         callController = call,
-                        switchServer = { id, _ ->
-                            repository.switchService(id)
-                            repository.settings.first { it.activeServiceId == id }
+                        // Publishes the selection, and its context change, while the switch is still pending.
+                        beforeServerSwitch = {
+                            repository.switchService(switchTarget)
+                            repository.settings.first { it.activeServiceId == switchTarget }
                             session.contextChanged()
                             pendingSwitch?.let {
                                 switchBlocked.send(Unit)
@@ -1084,6 +1086,7 @@ class DeviceVoiceSessionTest {
                     for (target in listOf(first, second)) {
                         val finishSwitch = CompletableDeferred<Unit>()
                         pendingSwitch = finishSwitch
+                        switchTarget = target
                         backend.onMessage(
                             socket,
                             """{"kind":"tool.call","id":"$target","name":"switch_server","args":{"server_id":"$target"}}""",
@@ -1124,6 +1127,7 @@ class DeviceVoiceSessionTest {
                     }
                     val finishSwitch = CompletableDeferred<Unit>()
                     pendingSwitch = finishSwitch
+                    switchTarget = first
                     backend.onMessage(
                         socket,
                         """{"kind":"tool.call","id":"delayed","name":"switch_server","args":{"server_id":"$first"}}""",

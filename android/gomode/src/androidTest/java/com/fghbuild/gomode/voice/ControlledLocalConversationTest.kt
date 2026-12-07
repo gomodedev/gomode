@@ -231,10 +231,6 @@ class ControlledLocalConversationTest {
                                 speech = speech,
                                 localModelOwner = owner,
                                 voiceChimePlayer = QuietChime(),
-                                switchServer = { id, _ ->
-                                    conversation.noteRequestedSwitch(id)
-                                    repository.switchService(id)
-                                },
                             )
                         }
                     val settings by repository.settings.collectAsState()
@@ -379,10 +375,6 @@ class ControlledLocalConversationTest {
                                 speech = speech,
                                 localModelOwner = owner,
                                 voiceChimePlayer = QuietChime(),
-                                switchServer = { id, handoff ->
-                                    conversation.noteRequestedSwitch(id, handoff)
-                                    repository.switchService(id)
-                                },
                             )
                         }
                     val settings by repository.settings.collectAsState()

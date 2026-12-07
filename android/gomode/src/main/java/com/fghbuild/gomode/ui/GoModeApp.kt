@@ -299,15 +299,13 @@ internal fun GoModeApp(
     val gatewayState by key(voiceConversation) { voiceConversation.state.collectAsStateWithLifecycle() }
     val languageModel = settings.voiceSetup.effectiveLanguageModel
     val sharedConversation = languageModel != VoiceLanguageModel.NEEDLE_WHISTLE
-    val switchVoiceServer: suspend (String, String?) -> Unit =
-        remember(settingsRepository, voiceConversation) {
-            { id, handoff ->
+    val beforeVoiceServerSwitch: suspend () -> Unit =
+        remember(settingsEdits) {
+            {
                 if (!settingsEdits.save(voiceEnabled = false, commitURL = true)) {
                     throw IOException(settingsEdits.error ?: "Unable to save settings")
                 }
                 activeNativeScreen = null
-                voiceConversation.noteRequestedSwitch(id, handoff)
-                settingsRepository.switchService(id)
             }
         }
     val deviceSpeech = settings.voiceSetup.deviceSpeech
@@ -355,7 +353,7 @@ internal fun GoModeApp(
         remember(
             settingsRepository,
             voiceServiceOwner,
-            switchVoiceServer,
+            beforeVoiceServerSwitch,
             deviceSpeech,
             settings.voiceLanguageTag,
             settings.voiceSetup.deviceSpeechVoice,
@@ -383,7 +381,7 @@ internal fun GoModeApp(
                     issues = voiceIssues,
                     localModelOwner = localModelOwner,
                     callController = voiceCallController,
-                    switchServer = switchVoiceServer,
+                    beforeServerSwitch = beforeVoiceServerSwitch,
                     startupTiming = { manualStartup },
                 )
             } else {
@@ -394,7 +392,7 @@ internal fun GoModeApp(
                     languageTag = settings.voiceLanguageTag,
                     issues = voiceIssues,
                     callController = voiceCallController,
-                    switchServer = switchVoiceServer,
+                    beforeServerSwitch = beforeVoiceServerSwitch,
                     startupTiming = { manualStartup },
                 )
             }

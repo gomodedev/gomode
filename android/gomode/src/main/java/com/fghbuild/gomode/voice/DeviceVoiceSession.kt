@@ -163,9 +163,8 @@ internal class DeviceVoiceSession(
     voiceChimePlayer: VoiceChimePlayer = AndroidVoiceChime(),
     private val thinkingEarcon: ThinkingEarcon = AndroidThinkingEarcon(appContext),
     private val callController: VoiceCallController = NoopVoiceCallController(),
-    private val switchServer: suspend (id: String, handoff: String?) -> Unit = { id, _ ->
-        settingsRepository.switchService(id)
-    },
+    // Runs before switch_server changes the active server.
+    private val beforeServerSwitch: suspend () -> Unit = {},
     private val startupTiming: () -> VoiceStartupTiming? = { null },
     private val webSocketFactory: (Request, WebSocketListener) -> WebSocket = { request, listener ->
         deviceWebSocketClient.newWebSocket(request, listener)
@@ -1168,7 +1167,7 @@ internal class DeviceVoiceSession(
                     name,
                     msg.args,
                     settingsRepository,
-                    switchServer = switchServer,
+                    switchServer = ::switchServer,
                     onMute = ::muteNextUtterance,
                     onDisconnect = { disconnect("assistant hang_up tool") },
                 )
@@ -1272,7 +1271,7 @@ internal class DeviceVoiceSession(
                     name,
                     msg.args,
                     settingsRepository,
-                    switchServer = switchServer,
+                    switchServer = ::switchServer,
                     onMute = ::muteNextUtterance,
                     onDisconnect = { disconnect("assistant hang_up tool") },
                 )
@@ -1474,8 +1473,8 @@ internal class DeviceVoiceSession(
         ) {
             return
         }
-        if (voiceConversation?.needsModelRestart() == true) {
-            restartModelSession(attempt)
+        voiceConversation?.takeModelRestart()?.let { handoff ->
+            restartModelSession(attempt, handoff)
             return
         }
         val currentEngine = engine
@@ -1503,15 +1502,28 @@ internal class DeviceVoiceSession(
         }
     }
 
+    // Keyword engines have no shared conversation; a switch changes only the selected service.
+    private suspend fun switchServer(
+        id: String,
+        handoff: String?,
+    ) {
+        beforeServerSwitch()
+        val conversation = voiceConversation
+        if (conversation != null) conversation.switchTo(id, handoff) else settingsRepository.switchService(id)
+    }
+
     // A new model session declares the active server's tools; the call, transcript, and pending alerts
-    // stay. The new session hears only the model's switch handoff.
-    private fun restartModelSession(attempt: Long) {
+    // stay. The new session hears only [handoff].
+    private fun restartModelSession(
+        attempt: Long,
+        handoff: String,
+    ) {
         val conversation = checkNotNull(voiceConversation)
         val prepared = preparedLocalModel
         if (prepared == null) {
             Log.i(TAG, "Restarting the gateway session with the active server's tools")
             val queued = pendingUserUtterance
-            recoveryContext = conversation.takeHandoff()
+            recoveryContext = handoff
             connect(preserveTranscript = true)
             pendingUserUtterance = queued
             return
@@ -1519,7 +1531,6 @@ internal class DeviceVoiceSession(
         Log.i(TAG, "Restarting the local conversation with the active server's tools")
         // Blocks flushes and turns until the replaced conversation is ready.
         awaitingModelTurn = true
-        val handoff = conversation.takeHandoff()
         scope.launch {
             localTurnLock.withLock {
                 if (!ownsAttempt(attempt) || preparedLocalModel !== prepared) return@withLock
