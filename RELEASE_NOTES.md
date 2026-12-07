@@ -11,6 +11,10 @@
   on the same call and transcript. The new session does not see the earlier conversation; it receives only
   the `handoff` text, up to 2,000 characters, that the model passes to `switch_server`.
 - Android notifications for voice calls, glasses, model downloads, and service alerts show the Go Mode icon.
+- The voice gateway's **Gemini Live** and **Gemini Live Thinking** choices use `gemini-4-live`. **Gemini Live**
+  uses its minimal thinking level and **Gemini Live Thinking** its low level. Prices are unchanged. A customized
+  `voice-choices.toml` keeps its models; to upgrade, set `model = "gemini-4-live"` with `effort = "minimal"`, or
+  `effort = "low"` for a thinking choice.
 
 ## Fixes
 

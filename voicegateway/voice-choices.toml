@@ -17,7 +17,8 @@
 #
 # Set effort on [[realtime]] or named [[llm]] entries:
 # Omit effort to send no effort option; "off" requests minimal thinking;
-# "low", "medium", "high", "xhigh", and "max" request increasing effort.
+# "minimal", "low", "medium", "high", "xhigh", and "max" request increasing
+# effort.
 # Supported levels depend on the model. Omit it for models that reject effort.
 #
 # Prices checked 2026-11-05: USD, uncached input and output.
@@ -37,19 +38,21 @@ max_instances = 2
 
 [[realtime]]
 id = "gemini-live"
-# https://aistudio.google.com/docs/pricing#gemini-3.8-live
+# https://aistudio.google.com/docs/pricing#gemini-4-live
 # Text: $0.75/MTok in, $4.50/MTok out. Audio: $0.30/hr in, $1.08/hr out.
 label = "Gemini Live"
 provider = "gemini"
-model = "gemini-3.8-live"
+model = "gemini-4-live"
+effort = "minimal"
 
 [[realtime]]
 id = "gemini-live-thinking"
-# https://aistudio.google.com/docs/pricing#gemini-3.8-live
+# https://aistudio.google.com/docs/pricing#gemini-4-live
 # Text: $0.75/MTok in, $4.50/MTok out. Audio: $0.30/hr in, $1.08/hr out.
 label = "Gemini Live Thinking"
 provider = "gemini"
-model = "gemini-3.8-live-extended-thinking"
+model = "gemini-4-live"
+effort = "low"
 
 [[realtime]]
 id = "gpt-realtime-mini"

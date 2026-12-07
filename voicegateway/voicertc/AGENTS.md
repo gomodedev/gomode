@@ -32,44 +32,48 @@ The provider qualifies bare IDs with the `models/` prefix. A model bump is a set
 string change, so verify each rule below against primary sources and record
 what was consulted.
 
-The contributed config selects `gemini-3.8-live`.
+The contributed config selects `gemini-4-live`: `gemini-live` sets
+`effort = "minimal"` for the fast mode, and `gemini-live-thinking` sets
+`effort = "low"`.
 
-Sources for the 3.8 upgrade, checked September 2026:
+Sources, checked December 2026:
 
-- <https://ai.google.dev/gemini-api/docs/live-api/capabilities> - model
-  comparison table and capability list.
-- <https://ai.google.dev/gemini-api/docs/models/gemini-3.8-live> - model card
-  and the "Migrating from Gemini 3.1 Flash Live" section.
-- `googleapis/go-genai` at commit `2e52c0acf4` (2026-09-18), files `live.go`,
-  `types.go`, `live_converters.go`, and `transformer.go`. `transformer.go`
-  qualifies a bare model ID with the `models/` prefix.
+- <https://aistudio.google.com/docs/models/gemini-4-live> - model card.
+- <https://aistudio.google.com/docs/live-api/thinking> - thinking levels, tool
+  behavior and `interactionStatus`.
+- <https://aistudio.google.com/docs/live-api/capabilities> - model comparison
+  table and capability list.
+- genai's `providers/gemini` scoreboard recordings of both modes.
 
-Setup-shape rules for `gemini-3.8-live`:
+Setup-shape rules for `gemini-4-live`:
 
-- Omit `thinkingConfig`. The model rejects `thinkingLevel`; the migration guide
-  says to omit `thinking_config` entirely.
+- `thinkingLevel` `minimal`, the default, is the fast mode. `low`, `medium`
+  and `high` reason in the background; `thinkingBudget` and `xhigh` are
+  rejected. genai maps effort `off` to `minimal` on this model.
+- Fast-mode declarations set `behavior: BLOCKING`, because the gateway's tool
+  round trip is synchronous and its protocol carries no `willContinue` or
+  scheduling state. The thinking levels reject blocking calls, so genai
+  declares `NON_BLOCKING` there; the model may speak filler before the call.
+- In thinking mode, `turnComplete` does not mean the session is idle; genai
+  ends a turn only once `interactionStatus` is `IDLE`.
 - Do not send `enableAffectiveDialog` or `proactivity`. Affective dialogue was
   removed from the API, and proactive audio is permanently enabled with an
   explicit `proactive_audio: false` rejected.
-- Declarations set `behavior: BLOCKING`. Gemini 3.8 Live defaults to
-  `NON_BLOCKING`, but the gateway's tool round trip is synchronous and its
-  protocol carries no `willContinue` or scheduling state.
-- Pin `turnCoverage` to `TURN_INCLUDES_ONLY_ACTIVITY`. Gemini 3.8 Live otherwise
+- Pin `turnCoverage` to `TURN_INCLUDES_ONLY_ACTIVITY`. The model otherwise
   includes all video since the last turn, and the gateway sends no video.
 - Keep the response modality at `AUDIO`; text reaches clients through output
   audio transcription.
 
 New capabilities that this adapter does not use yet, recorded for future work:
 
-- `behavior: NON_BLOCKING` with `SILENT`, `WHEN_IDLE`, or `INTERRUPT`
-  scheduling. Adopting it per tool requires measuring voice tool-call duration
+- `NON_BLOCKING` with `SILENT`, `WHEN_IDLE`, or `INTERRUPT` scheduling in fast
+  mode. Adopting it per tool requires measuring voice tool-call duration
   first: a tool whose measured call exceeds one second should switch to
   NON_BLOCKING. It also requires carrying behavior and scheduling through the
   provider-neutral `ToolDeclaration` in the voice gateway API plus a
   `willContinue` tool flow.
-- `interactionStatus` (`IN_PROGRESS` or `IDLE`). It matters for
-  `gemini-3.8-live-extended-thinking`, where `turnComplete` does not mean the
-  session is idle.
+- Proactive video (`proactive_video: true`), which needs video input.
+- The 2,000+ voice library from `GET /v1beta/voices?type=prebuilt`.
 - `interimInputTranscription`, low-latency text while the user is speaking.
 
 Keep the configured model examples in `voicegateway/voice-choices.toml` covered by the

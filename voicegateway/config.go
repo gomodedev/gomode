@@ -450,7 +450,7 @@ type ModelConfig struct {
 	// complete chat completions endpoint URL, including its path.
 	Remote string
 	Model  string
-	// Effort selects off, low, medium, high, xhigh, or max. Empty
+	// Effort selects off, minimal, low, medium, high, xhigh, or max. Empty
 	// omits the effort option, preserving provider defaults. Supported levels
 	// depend on the provider and model; off requests the lowest supported effort.
 	Effort genai.EffortLevel
