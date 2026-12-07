@@ -15,5 +15,12 @@
             android:name=".voice.CarDialLaunchProbeActivity"
             android:exported="false"
             android:excludeFromRecents="true" />
+        <!-- scripts/android_e2e.py starts it with am start; it links fake glasses and finishes at once.
+             Only the shell holds DUMP, so no other app can start it. -->
+        <activity
+            android:name=".glasses.LockedVoiceScenarioActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:excludeFromRecents="true" />
     </application>
 </manifest>

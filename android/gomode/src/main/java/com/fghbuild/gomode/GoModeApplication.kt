@@ -1,8 +1,10 @@
 // Keeps native shell owners across Activity replacement without initializing unused owners during shutdown.
 package com.fghbuild.gomode
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import android.util.AtomicFile
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.work.Configuration
@@ -16,6 +18,7 @@ import com.fghbuild.gomode.glasses.holdProcessWhileLinked
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.gomode.voice.CarDialVoiceOwner
+import com.fghbuild.gomode.voice.GlassesVoiceOwner
 import com.fghbuild.gomode.voice.LocalModelDownloads
 import com.fghbuild.gomode.voice.LocalModelLoadDiagnostics
 import com.fghbuild.gomode.voice.LocalModelOwner
@@ -26,6 +29,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
@@ -63,8 +69,44 @@ class GoModeApplication :
     // The source every voice session hears, across sessions and Activities.
     internal val voiceAudioInput = VoiceAudioInput()
 
+    // This process's started Activities; Activity callbacks run on the main thread.
+    private var startedActivities = 0
+    private val mutableActivityStarted = MutableStateFlow(false)
+
+    // Whether one of this process's Activities is started: only then may it start a microphone foreground service.
+    internal val activityStarted: StateFlow<Boolean> = mutableActivityStarted.asStateFlow()
+
     override fun onCreate() {
         super.onCreate()
+        registerActivityLifecycleCallbacks(
+            object : ActivityLifecycleCallbacks {
+                override fun onActivityStarted(activity: Activity) {
+                    startedActivities++
+                    mutableActivityStarted.value = true
+                }
+
+                override fun onActivityStopped(activity: Activity) {
+                    startedActivities--
+                    mutableActivityStarted.value = startedActivities > 0
+                }
+
+                override fun onActivityCreated(
+                    activity: Activity,
+                    savedInstanceState: Bundle?,
+                ) = Unit
+
+                override fun onActivityResumed(activity: Activity) = Unit
+
+                override fun onActivityPaused(activity: Activity) = Unit
+
+                override fun onActivitySaveInstanceState(
+                    activity: Activity,
+                    outState: Bundle,
+                ) = Unit
+
+                override fun onActivityDestroyed(activity: Activity) = Unit
+            },
+        )
         // Recover the last load before settings can initiate another preparation.
         modelLoadDiagnostics
         // TODO(2026-12-04): delete this cleanup once this date has passed and two release tags contain it.
@@ -85,35 +127,57 @@ class GoModeApplication :
         }
     internal val carDialVoiceOwner by carDialVoiceOwnerDelegate
 
-    // Voice follows the owner's microphone, and a foreground service holds the process for its link,
-    // from its creation: no glasses connect before then.
-    private val glassesOwnerDelegate =
+    private class Glasses(
+        val owner: GlassesOwner,
+        val voice: GlassesVoiceOwner,
+    )
+
+    // Created at the first read of either owner: no glasses connect before then.
+    private val glassesDelegate =
         lazy {
-            GlassesOwner(
-                scope,
-                this,
-                settingsRepository,
-                HaloConnection(this),
-                G2Scanner(this),
-                G2GattConnector(this),
-                voiceIssues,
-            ).also { owner ->
-                val enabled = settingsRepository.settings.map { it.glassesMicrophoneForVoice }
-                // Sinks meter, duck, and buffer each block off the main thread.
-                val streams = CoroutineScope(scope.coroutineContext + Dispatchers.Default)
-                scope.launch { followGlassesMicrophone(voiceAudioInput, enabled, owner.microphone, streams) }
-                scope.launch { holdProcessWhileLinked(this@GoModeApplication, owner) }
-            }
+            val owner =
+                GlassesOwner(
+                    scope,
+                    this,
+                    settingsRepository,
+                    HaloConnection(this),
+                    G2Scanner(this),
+                    G2GattConnector(this),
+                    voiceIssues,
+                )
+            Glasses(owner, attachGlasses(owner))
         }
-    internal val glassesOwner by glassesOwnerDelegate
+    internal val glassesOwner: GlassesOwner get() = glassesDelegate.value.owner
+    internal val glassesVoiceOwner: GlassesVoiceOwner get() = glassesDelegate.value.voice
+
+    /**
+     * Makes voice follow [owner]'s microphone, holds the process with a foreground service while [owner]
+     * runs a link, and returns the owner of the voice its gesture starts while no Activity is started.
+     */
+    internal fun attachGlasses(owner: GlassesOwner): GlassesVoiceOwner {
+        val enabled = settingsRepository.settings.map { it.glassesMicrophoneForVoice }
+        // Sinks meter, duck, and buffer each block off the main thread.
+        val streams = CoroutineScope(scope.coroutineContext + Dispatchers.Default)
+        scope.launch { followGlassesMicrophone(voiceAudioInput, enabled, owner.microphone, streams) }
+        scope.launch { holdProcessWhileLinked(this@GoModeApplication, owner) }
+        return GlassesVoiceOwner(
+            this,
+            settingsRepository,
+            serviceShellOwner,
+            owner,
+            voiceIssues,
+            activityStarted,
+        )
+    }
 
     // An owner that does not exist yet has no glasses connected; reading the glasses must not create one.
     private fun connectedGlassesExtensions(): ClientExtensions? =
-        if (glassesOwnerDelegate.isInitialized()) glassesOwner.connectedExtensions else null
+        if (glassesDelegate.isInitialized()) glassesOwner.connectedExtensions else null
 
     override fun onTerminate() {
         if (modelLoadDiagnosticsDelegate.isInitialized()) modelLoadDiagnostics.close()
         if (carDialVoiceOwnerDelegate.isInitialized()) carDialVoiceOwner.close()
+        if (glassesDelegate.isInitialized()) glassesVoiceOwner.close()
         if (serviceShellOwnerDelegate.isInitialized()) serviceShellOwner.close()
         if (modelDownloadsDelegate.isInitialized()) modelDownloads.close()
         if (localModelOwnerDelegate.isInitialized()) localModelOwner.close()

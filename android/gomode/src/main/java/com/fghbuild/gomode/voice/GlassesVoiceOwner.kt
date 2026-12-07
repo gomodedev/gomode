@@ -1,0 +1,247 @@
+// Starts voice from the glasses' voice gesture while no Go Mode Activity is started, including on a locked phone.
+//
+// Android refuses to create a microphone foreground service while the app is in the background; only a visible
+// Activity, a notification interaction, a system component, or the default assistant may
+// (https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start).
+// Measured on API 35 and 37 emulators, PIN-locked with the screen off, with GlassesService holding a fake
+// Even G2 link and no Activity, outside instrumentation, which grants the microphone capability:
+// - VoiceService.startForeground throws SecurityException "Starting FGS with type microphone", which crashes
+//   the app. These sessions never start it: GlassesService, a connectedDevice service, already holds the process.
+// - A Core-Telecom self-managed call starts and goes active, and then grants the microphone: Telecom runs a
+//   phoneCall foreground service for the app with the microphone and camera types (dumpsys activity services:
+//   PHONE_CALL, types=0x000000D4), the process gains the microphone capability (-CMNFUA), and the phone
+//   AudioRecord is no longer silenced (dumpsys audio "silenced:false"), on API 35, December 2026.
+// - A WebRTC gateway session without a Telecom call works: the phone AudioRecord opens silenced, see the
+//   RtcStreamCapture.kt header, the gateway receives the selected stream, and the reply plays.
+// - Device speech fails: RecognitionService refuses a caller without RECORD_AUDIO access even when the audio
+//   comes from EXTRA_AUDIO_SOURCE (error 9).
+// On a Pixel 8 Pro with Android 17, Android grants no while-in-use access to a GlassesService that a companion
+// wake starts from the background, though Go Mode holds the glasses companion role: "Foreground service started
+// from background can not have location/camera/microphone access". So a microphone service started that way is
+// presumably refused too; nobody has tried it on a phone.
+//
+// So a background session runs only with gateway recognition and while voice hears the glasses' microphone; it
+// ends when voice stops hearing them, so it never captures the phone microphone, which Android would unsilence
+// once an Activity starts. It registers no Telecom call, which would unsilence it too, so the reply plays on
+// the communication device that VoiceSession selects through AudioManager. Every other case keeps a notice on
+// the glasses. It shows nothing on the phone: as in car calls, hosted pages load in their retained WebViews
+// without pixels and stay behind the lock screen. The glasses show the transcript and take nods, shakes,
+// mute, and the gesture that ends the call. A session that the shell starts on screen replaces it.
+package com.fghbuild.gomode.voice
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.util.Log
+import androidx.annotation.StringRes
+import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.data.SpeechStageLocation
+import com.fghbuild.gomode.glasses.GLASSES_LOG_TAG
+import com.fghbuild.gomode.glasses.GlassesAction
+import com.fghbuild.gomode.glasses.GlassesOwner
+import com.fghbuild.gomode.glasses.GlassesService
+import com.fghbuild.gomode.glasses.actOnCall
+import com.fghbuild.gomode.glasses.followCallOnGlasses
+import com.fghbuild.gomode.service.ServiceSettingsClient
+import com.fghbuild.gomode.ui.web.ServiceShellOwner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+
+private const val STARTUP_TIMEOUT_MS = 60_000L
+
+/**
+ * The notice for a voice gesture that [GlassesVoiceOwner] cannot start voice for, or null when it can: add a
+ * service when none is active; turn on the glasses' microphone for voice when it is off on glasses that have
+ * one; otherwise, for device recognition, glasses without a microphone that voice hears, or no microphone
+ * permission, the notice that points at the link notification's Talk or at Go Mode, which can start voice.
+ * [microphone] is whether the connected glasses offer one, and [heard] whether voice hears it.
+ */
+@StringRes
+internal fun glassesVoiceRefusal(
+    context: Context,
+    settings: SettingsState,
+    microphone: Boolean,
+    heard: Boolean,
+): Int? {
+    val canStart =
+        settings.voiceSetup.effectiveRecognition == SpeechStageLocation.GATEWAY &&
+            microphone &&
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    return when {
+        settings.activeServiceURL.isBlank() -> R.string.glasses_notice_add_service
+        canStart && !settings.glassesMicrophoneForVoice -> R.string.glasses_notice_turn_on_glasses_microphone
+        canStart && heard -> null
+        else -> GlassesService.backgroundVoiceNotice(context, true)
+    }
+}
+
+/**
+ * Owns the voice session that the glasses' voice gesture starts while no Activity of this process is started,
+ * as [activityStarted] reports; see the file header. The gesture, or a mute, acts on a running session
+ * first. While an Activity is started, or another voice session runs, it leaves the gesture to the shell.
+ * Main thread only.
+ */
+internal class GlassesVoiceOwner(
+    private val context: Context,
+    private val settingsRepository: SettingsRepository,
+    private val pages: ServiceShellOwner,
+    private val glasses: GlassesOwner,
+    // The shell's list: the glasses show what it gains, and the shell lists it once Go Mode opens.
+    private val issues: VoiceIssues,
+    private val activityStarted: StateFlow<Boolean>,
+) : AutoCloseable {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    // The source VoiceSession hears.
+    private val audioInput = (context.applicationContext as GoModeApplication).voiceAudioInput
+    private var attempt: Job? = null
+    private val mutableSession = MutableStateFlow<VoiceSessionController?>(null)
+
+    /** The running session, from its creation until it ends. */
+    val session: StateFlow<VoiceSessionController?> = mutableSession.asStateFlow()
+
+    init {
+        glasses.takeActionsFirst(this, ::act)
+        scope.launch {
+            followCallOnGlasses(
+                session,
+                glasses,
+                settingsRepository.settings.map { it.showTranscriptOnGlasses },
+            )
+        }
+    }
+
+    /** Whether a session starts or runs. */
+    val busy: Boolean get() = attempt != null
+
+    private fun act(action: GlassesAction): Boolean {
+        if (busy) {
+            actOnCall(action, session.value, glasses, context) { end("glasses gesture") }
+            return true
+        }
+        if (action != GlassesAction.TOGGLE_VOICE || activityStarted.value || glasses.voiceActive) return false
+        val settings = settingsRepository.settings.value
+        val refusal =
+            glassesVoiceRefusal(
+                context,
+                settings,
+                glasses.microphone.value != null,
+                audioInput.source.value is VoiceAudioSource.Stream,
+            )
+        if (refusal == null) start(settings) else glasses.notify(context.getString(refusal))
+        return true
+    }
+
+    private fun start(settings: SettingsState) {
+        Log.i(GLASSES_LOG_TAG, "Glasses voice starts in the background")
+        // Published before it runs: on the main thread, an attempt that fails before it suspends ends inline.
+        val job =
+            scope.launch(start = CoroutineStart.LAZY) {
+                val self = currentCoroutineContext()[Job]
+                var conversation: VoiceConversation? = null
+                var contextUpdates: Job? = null
+                try {
+                    val voice =
+                        withTimeout(STARTUP_TIMEOUT_MS) {
+                            val page =
+                                pages.prepareCall(
+                                    settings,
+                                ) { Log.i(GLASSES_LOG_TAG, "Glasses voice preparation: $it") }
+                            val identity = page.bearerStore.identityEpoch.value
+                            val current =
+                                VoiceConversation(
+                                    settingsRepository,
+                                    ServiceSettingsClient(),
+                                    pages.catalog,
+                                    // Model callbacks check it off the main thread.
+                                    { self?.isActive == true && page.bearerStore.identityEpoch.value == identity },
+                                ) { pages.entries }
+                            conversation = current
+                            val voice =
+                                VoiceSession(
+                                    context,
+                                    settingsRepository,
+                                    current,
+                                    settings.voiceLanguageTag,
+                                    issues,
+                                    foreground = LinkHoldsProcess,
+                                )
+                            mutableSession.value = voice
+                            contextUpdates =
+                                scope.launch {
+                                    current.followContext(voice, settingsRepository.settings, pages.catalog.state)
+                                }
+                            voice.connect()
+                            voice.state.first { it.connected || !it.started }
+                            voice
+                        }
+                    if (!voice.state.value.connected) return@launch
+                    Log.i(GLASSES_LOG_TAG, "Glasses voice connected")
+                    pages.setVoiceConnected(true)
+                    // Ends when the session ends, or when voice stops hearing the glasses.
+                    combine(voice.state, audioInput.source) { state, source ->
+                        !state.started || source !is VoiceAudioSource.Stream
+                    }.first { it }
+                } catch (error: TimeoutCancellationException) {
+                    Log.w(GLASSES_LOG_TAG, "Glasses voice setup timed out", error)
+                    glasses.notify(context.getString(R.string.glasses_notice_voice_unavailable))
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    // Startup failures name no provider detail on the glasses; the log keeps it.
+                    Log.w(GLASSES_LOG_TAG, "Glasses voice could not start", error)
+                    glasses.notify(context.getString(R.string.glasses_notice_voice_unavailable))
+                } finally {
+                    contextUpdates?.cancel()
+                    conversation?.finish()
+                    mutableSession.value?.close()
+                    mutableSession.value = null
+                    pages.setVoiceConnected(false)
+                    if (attempt === self) attempt = null
+                    Log.i(GLASSES_LOG_TAG, "Glasses voice ended")
+                }
+            }
+        attempt = job
+        job.start()
+    }
+
+    /** Ends the session, if one starts or runs; [reason] names the caller in the log. */
+    fun end(reason: String) {
+        val current = attempt ?: return
+        Log.i(GLASSES_LOG_TAG, "Glasses voice ends: $reason")
+        attempt = null
+        current.cancel()
+    }
+
+    override fun close() {
+        end("closed")
+        glasses.takeActionsFirst(this, null)
+        scope.cancel()
+    }
+}
+
+// GlassesService already holds the process for the link the gesture came from.
+private object LinkHoldsProcess : VoiceForeground {
+    override fun start(serverName: String) = Unit
+
+    override fun stop() = Unit
+}

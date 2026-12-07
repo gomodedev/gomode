@@ -44,6 +44,7 @@ import com.fghbuild.gomode.voice.TranscriptKind
 import com.fghbuild.gomode.voice.TranscriptSpeaker
 import com.fghbuild.gomode.voice.UserContent
 import com.fghbuild.gomode.voice.VoiceIssuesState
+import com.fghbuild.gomode.voice.VoiceSessionController
 import com.fghbuild.gomode.voice.VoiceState
 import com.fghbuild.gomode.voice.heldUserContent
 import kotlinx.coroutines.CancellationException
@@ -384,6 +385,30 @@ private fun scrolled(
             }
         }
     }
+
+/**
+ * While [session] holds a call's session, [glasses] show it as [showVoiceTranscript] does, with the
+ * transcript while [transcriptOn] holds, and recognize head gestures; see [GlassesOwner.trackVoice].
+ * Returns only when cancelled.
+ */
+internal suspend fun followCallOnGlasses(
+    session: Flow<VoiceSessionController?>,
+    glasses: GlassesOwner,
+    transcriptOn: Flow<Boolean>,
+) = coroutineScope {
+    launch {
+        session.collectLatest { voice ->
+            if (voice != null) {
+                showVoiceTranscript(voice.state, transcriptOn, glasses.screen, glasses.wearerInputs, glasses::show)
+            }
+        }
+    }
+    launch {
+        session.collectLatest { voice ->
+            if (voice != null) glasses.trackVoice(voice.state.map { it.started })
+        }
+    }
+}
 
 /**
  * Shows what the glasses show for [voice] through [show] while the session is active and glasses

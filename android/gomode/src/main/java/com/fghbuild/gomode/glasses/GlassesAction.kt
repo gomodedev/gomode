@@ -104,6 +104,24 @@ internal fun haloAction(click: ClickType): GlassesAction? =
     if (click == ClickType.SINGLE) GlassesAction.TOGGLE_VOICE else null
 
 /**
+ * Acts on [action] for a call that starts or runs, as the car call and the background glasses call do: the
+ * voice action [end]s it, and the mute action toggles the microphone of its [session], once it exists; a mute
+ * before then does nothing.
+ */
+internal fun actOnCall(
+    action: GlassesAction,
+    session: VoiceSessionController?,
+    glasses: GlassesOwner,
+    context: Context,
+    end: () -> Unit,
+) {
+    when (action) {
+        GlassesAction.TOGGLE_MUTE -> session?.let { toggleMute(it, glasses, context) }
+        GlassesAction.TOGGLE_VOICE -> end()
+    }
+}
+
+/**
  * Mutes [session]'s microphone until the next unmute when it listens, unmutes it otherwise, as a
  * [GlassesAction.TOGGLE_MUTE] asks, and says which on [glasses].
  */

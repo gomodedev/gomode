@@ -48,7 +48,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -71,8 +70,7 @@ import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.glasses.GlassesAction
 import com.fghbuild.gomode.glasses.GlassesMicrophoneStream
 import com.fghbuild.gomode.glasses.GlassesOwner
-import com.fghbuild.gomode.glasses.GlassesService
-import com.fghbuild.gomode.glasses.showVoiceTranscript
+import com.fghbuild.gomode.glasses.followCallOnGlasses
 import com.fghbuild.gomode.glasses.toggleMute
 import com.fghbuild.gomode.service.CatalogNotification
 import com.fghbuild.gomode.service.CatalogService
@@ -133,6 +131,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -409,16 +408,11 @@ internal fun GoModeApp(
         }
     // CarDialVoiceOwner feeds the glasses from its own session, including while this shell shows it.
     LaunchedEffect(manualVoiceSession, glassesOwner) {
-        showVoiceTranscript(
-            manualVoiceSession.state,
+        followCallOnGlasses(
+            flowOf(manualVoiceSession),
+            glassesOwner,
             settingsRepository.settings.map { it.showTranscriptOnGlasses },
-            glassesOwner.screen,
-            glassesOwner.wearerInputs,
-            glassesOwner::show,
         )
-    }
-    LaunchedEffect(manualVoiceSession, glassesOwner) {
-        glassesOwner.trackVoice(manualVoiceSession.state.map { it.started })
     }
     DisposableEffect(manualVoiceSession) {
         carVoiceOwner.registerManualSession(manualVoiceSession)
@@ -621,6 +615,7 @@ internal fun GoModeApp(
         manualStartup = timing
         activeNativeScreen = null
         carVoiceOwner.cancel()
+        (context.applicationContext as GoModeApplication).glassesVoiceOwner.end("on-screen voice")
         prepareAllPages = true
         // Manual starts are enabled only after these prerequisites.
         // Record checkpoints without adding a second preparation wait.
@@ -662,23 +657,17 @@ internal fun GoModeApp(
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val resources = LocalResources.current
     val closeSettingsNotice = stringResource(R.string.glasses_notice_close_settings)
     val addServiceNotice = stringResource(R.string.glasses_notice_add_service)
     val voiceUnavailableNotice = stringResource(R.string.glasses_notice_voice_unavailable)
     val allowMicrophoneNotice = stringResource(R.string.glasses_notice_allow_microphone)
     val voiceOffNotice = stringResource(R.string.glasses_notice_voice_off)
-    // Starts voice as the glasses' voice gesture asks, or says on the glasses why it cannot.
+    // Starts voice as the glasses' voice gesture asks, or says on the glasses why it cannot. GlassesVoiceOwner
+    // takes the gesture first while no Activity is started.
     val startVoice = {
         when {
             activeURL.isBlank() -> {
                 glassesOwner.notify(addServiceNotice)
-            }
-
-            // Only a visible Activity may start the microphone's foreground service; the glasses
-            // notification's Talk opens this one.
-            !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) -> {
-                glassesOwner.notify(resources.getString(GlassesService.backgroundVoiceNotice(context, true)))
             }
 
             // Settings hides the voice button, and leaving it would discard its drafts.

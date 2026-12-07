@@ -146,7 +146,11 @@ class CarDialVoiceOwnerTest {
             assertTrue(owner.attach(identity, Any()))
             runCurrent()
             assertTrue(pages.entries.isEmpty())
+            // Before its session exists, the call holds the glasses' voice from GlassesVoiceOwner.
+            assertTrue(glasses.voiceActive)
             owner.cancel(identity)
+            runCurrent()
+            assertFalse(glasses.voiceActive)
         }
 
     @Test

@@ -299,8 +299,9 @@ internal class VoiceSession(
             AndroidDeviceSpeech(appContext, languageTag, it.deviceSpeechVoice, it.deviceSpeechRate)
         }
     },
+    // The microphone foreground service by default; a session started from the background has another holder.
+    private val foreground: VoiceForeground = VoiceForegroundLease(appContext),
 ) : VoiceSessionController {
-    private val foreground = VoiceForegroundLease(appContext)
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
     private val json =
         Json {

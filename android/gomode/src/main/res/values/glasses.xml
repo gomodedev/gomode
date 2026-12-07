@@ -10,4 +10,5 @@
     <string name="glasses_notice_muted">Microphone muted</string>
     <string name="glasses_notice_unmuted">Microphone on</string>
     <string name="glasses_notice_voice_off">Voice is off</string>
+    <string name="glasses_notice_turn_on_glasses_microphone">Turn on Use glasses microphone for voice in Go Mode</string>
 </resources>

@@ -898,7 +898,7 @@ class GlassesOwnerTest {
             val actions = mutableListOf<GlassesAction>()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { owner.actions.collect { actions += it } }
             var offered = 0
-            owner.takeActionsFirst {
+            owner.takeActionsFirst(this) {
                 offered++
                 false
             }
@@ -983,7 +983,7 @@ class GlassesOwnerTest {
         runOwnerTest {
             firmware.revision = "Faceclaw/45"
             firmware.worn = true
-            backgroundScope.launch { owner.trackVoiceHeadGestures(MutableStateFlow(true)) }
+            backgroundScope.launch { owner.trackVoice(MutableStateFlow(true)) }
             owner.connect(G2)
             owner.state.first { it.link is GlassesLink.Connected }
             advanceTimeBy(G2Protocol.COMMAND_TIMEOUT_MS + 1)
@@ -1040,31 +1040,38 @@ class GlassesOwnerTest {
         }
 
     @Test
-    fun theFirstActionHandlerTakesTheActionsItActsOnAndLeavesTheRest() =
+    fun theFirstActionHandlersTakeTheActionsTheyActOnInOrderAndLeaveTheRest() =
         runOwnerTest {
             val actions = mutableListOf<GlassesAction>()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { owner.actions.collect { actions += it } }
             var take = true
             val offered = mutableListOf<GlassesAction>()
-            owner.takeActionsFirst {
+            var laterOffered = 0
+            val first = Any()
+            val later = Any()
+            owner.takeActionsFirst(first) {
                 offered += it
                 take
+            }
+            owner.takeActionsFirst(later) {
+                laterOffered++
+                false
             }
             connectSavedGlasses()
             val halo = transport.halos.single()
             halo.pressButton(ClickType.SINGLE)
             runCurrent()
-            assertEquals(1 to 0, offered.size to actions.size)
+            assertEquals(Triple(1, 0, 0), Triple(offered.size, laterOffered, actions.size))
 
             take = false
             halo.pressButton(ClickType.SINGLE)
             runCurrent()
-            assertEquals(2 to 1, offered.size to actions.size)
+            assertEquals(Triple(2, 1, 1), Triple(offered.size, laterOffered, actions.size))
 
-            owner.takeActionsFirst(null)
+            owner.takeActionsFirst(first, null)
             halo.pressButton(ClickType.SINGLE)
             runCurrent()
-            assertEquals(2 to 2, offered.size to actions.size)
+            assertEquals(Triple(2, 2, 2), Triple(offered.size, laterOffered, actions.size))
             assertEquals(List(2) { GlassesAction.TOGGLE_VOICE }, offered)
         }
 

@@ -50,9 +50,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -544,3 +546,16 @@ private class Conversation(
 
 private fun com.fghbuild.gomode.service.ServiceMonitorState?.contextReady(): Boolean =
     this?.resources != null && snapshot?.resources?.values?.all { it != null } == true
+
+/**
+ * Tells [voice] that its context changed on each change of [settings], [catalog], or this conversation's
+ * state while [voice] is connected and the conversation current. Returns only when cancelled.
+ */
+internal suspend fun VoiceConversation.followContext(
+    voice: VoiceSessionController,
+    settings: Flow<*>,
+    catalog: Flow<*>,
+) {
+    combine(voice.state, settings, catalog, state) { voiceState, _, _, _ -> voiceState.connected && isCurrent() }
+        .collect { changed -> if (changed) voice.contextChanged() }
+}

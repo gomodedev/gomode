@@ -15,16 +15,25 @@ import com.fghbuild.gomode.MainActivity
 import com.fghbuild.gomode.R
 import java.util.UUID
 
+/** What keeps a voice session's process in the foreground while the session runs. */
+internal interface VoiceForeground {
+    /** Takes, or retitles to [serverName], the foreground that holds the session. */
+    fun start(serverName: String)
+
+    /** Releases what [start] took. */
+    fun stop()
+}
+
 // Each controller releases only its own foreground session. In particular, disposing an
 // idle shell controller cannot stop a dial-started call owned by another native surface.
 internal class VoiceForegroundLease(
     private val context: Context,
-) {
+) : VoiceForeground {
     private val identity = UUID.randomUUID().toString()
 
-    fun start(serverName: String) = VoiceService.start(context, serverName, identity)
+    override fun start(serverName: String) = VoiceService.start(context, serverName, identity)
 
-    fun stop() = VoiceService.stop(context, identity)
+    override fun stop() = VoiceService.stop(context, identity)
 }
 
 class VoiceService : Service() {

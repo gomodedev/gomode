@@ -15,6 +15,13 @@
 // Ducking then applies as it does to the phone microphone. The stream's thread writes and the audio thread
 // reads: reading starts once JITTER_MS is buffered and restarts that way after the stream runs dry, which
 // sends silence; a stream faster than the capture clock loses its oldest samples beyond CAPACITY_MS.
+//
+// A session that GlassesVoiceOwner starts in the background keeps this clock: Android opens the phone
+// AudioRecord silenced (dumpsys audio "silenced:true") and still delivers its 10 ms frames, so the stream
+// goes out, no phone audio does, and no privacy indicator shows; measured on API 35 and 37 emulators, not
+// yet on a phone. It still opens the phone microphone. An audio device module whose capture reads the
+// stream, with no AudioRecord, would remove that; revisit if the silenced record misbehaves on a phone or
+// Android stops delivering silenced frames.
 package com.fghbuild.gomode.voice
 
 import org.webrtc.ExternalAudioProcessingFactory

@@ -20,11 +20,15 @@
   `voice-choices.toml` keeps its models; to upgrade, set `model = "gemini-4-live"` with `effort = "minimal"`, or
   `effort = "low"` for a thinking choice.
 - The Android glasses notification offers **Talk** while a service is active and voice is off: it opens Go Mode
-  and starts voice, as the glasses' voice gesture does with Go Mode on screen. With Go Mode in the background,
-  that gesture now tells you on the glasses to tap Talk, or to open Go Mode when Android hides its
-  notifications, since Android lets only an app on screen or a notification tap start the microphone. A locked
-  phone asks to unlock first. With Settings open, the gesture asks to close them instead of saying voice is not
-  ready.
+  and starts voice, as the glasses' voice gesture does with Go Mode on screen. A locked phone asks to unlock
+  first. With Settings open, the gesture asks to close them instead of saying voice is not ready.
+- On Android, the glasses' voice gesture starts voice while Go Mode is in the background, including on a locked
+  phone, when **Use glasses microphone for voice** is on and the gateway recognizes speech. Voice then hears
+  only the glasses: Android keeps the phone microphone silenced and shows no microphone indicator. The glasses
+  show the transcript and take nods, shakes, and mute; the same gesture ends the call, which also ends when
+  the glasses' microphone stops. Nothing shows on the phone, and starting voice in Go Mode replaces the call.
+  With the setting off, the gesture asks on the glasses to turn it on; with on-device recognition, or glasses
+  without a microphone, it asks to tap Talk, or to open Go Mode when Android hides its notifications.
 - Voice gateway activity logs record every session message except transcript drafts and WebRTC offers and
   answers, so a log replays the session. New records include `session.ready`, `turn.status`, `context.update`,
   speech events, and `session.usage`; their shape is unchanged.
@@ -68,5 +72,8 @@
   Disconnect. Connecting asks once, through Android's companion device dialog, to let Go Mode reconnect the
   glasses with Go Mode closed: after Android ends the app, after a restart, or when they come back in range,
   provided auto-connect is on. Declining keeps reconnection to when Go Mode opens. While a service is active and voice is off,
-  the notification also offers Talk, which opens Go Mode and starts voice; with Go Mode in the background, the
-  glasses' voice gesture asks to tap it.
+  the notification also offers Talk, which opens Go Mode and starts voice.
+- In `docs.gomode.dev/guide/android.md`, under Glasses, say that the voice gesture starts voice with Go Mode in
+  the background or the phone locked when **Use glasses microphone for voice** is on and the gateway
+  recognizes speech: voice hears only the glasses, the glasses show the transcript, the same gesture ends it,
+  and nothing shows on the phone. Otherwise the glasses say what to change: turn on the setting, or tap Talk.

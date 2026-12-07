@@ -42,10 +42,9 @@ import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.VoiceLanguageModel
-import com.fghbuild.gomode.glasses.GlassesAction
 import com.fghbuild.gomode.glasses.GlassesOwner
-import com.fghbuild.gomode.glasses.showVoiceTranscript
-import com.fghbuild.gomode.glasses.toggleMute
+import com.fghbuild.gomode.glasses.actOnCall
+import com.fghbuild.gomode.glasses.followCallOnGlasses
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.ui.web.ServiceCallStage
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
@@ -62,7 +61,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -176,37 +175,27 @@ internal class CarDialVoiceOwner(
         // While a call starts or runs, also one that no Activity hosts any more, the glasses' voice
         // action ends it and their mute action toggles its microphone; a mute before the call's session
         // exists does nothing. GoModeApp's shell handles every action outside a call.
-        glasses.takeActionsFirst { action ->
+        glasses.takeActionsFirst(this) { action ->
             if (!mutableState.value.status.busy) return@takeActionsFirst false
-            when (action) {
-                GlassesAction.TOGGLE_MUTE -> {
-                    session.value?.let { toggleMute(it, glasses, context) }
-                }
-
-                GlassesAction.TOGGLE_VOICE -> {
-                    cancel()
-                }
-            }
+            actOnCall(action, session.value, glasses, context) { cancel() }
             true
+        }
+        // Other owners of the voice gesture leave it to a call that starts, before its session exists.
+        scope.launch {
+            mutableState.map { it.status.busy }.distinctUntilChanged().collect {
+                glasses.claimVoice(
+                    this@CarDialVoiceOwner,
+                    it,
+                )
+            }
         }
         // Like the native call surface, the glasses show the call's transcript while the phone is locked.
         scope.launch {
-            session.collectLatest { voice ->
-                if (voice != null) {
-                    showVoiceTranscript(
-                        voice.state,
-                        settingsRepository.settings.map { it.showTranscriptOnGlasses },
-                        glasses.screen,
-                        glasses.wearerInputs,
-                        glasses::show,
-                    )
-                }
-            }
-        }
-        scope.launch {
-            session.collectLatest { voice ->
-                if (voice != null) glasses.trackVoice(voice.state.map { it.started })
-            }
+            followCallOnGlasses(
+                session,
+                glasses,
+                settingsRepository.settings.map { it.showTranscriptOnGlasses },
+            )
         }
         // The shell lists the call session's problems under the CAR_ keys, which nothing else writes.
         scope.launch { forwardCarIssues(session.map { it?.issues }, shellIssues) }
@@ -502,16 +491,11 @@ internal class CarDialVoiceOwner(
         if (voiceConversation != null) {
             contextUpdates =
                 scope.launch {
-                    combine(voice.state, settingsRepository.settings, pages.catalog.state, voiceConversation.state) {
-                        voiceState,
-                        _,
-                        _,
-                        _,
-                        ->
-                        voiceState.connected && voiceConversation.isCurrent()
-                    }.collect { changed ->
-                        if (changed) voice.contextChanged()
-                    }
+                    voiceConversation.followContext(
+                        voice,
+                        settingsRepository.settings,
+                        pages.catalog.state,
+                    )
                 }
         }
         checkCurrent(current, next)
@@ -649,7 +633,8 @@ internal class CarDialVoiceOwner(
 
     override fun close() {
         cancel()
-        glasses.takeActionsFirst(null)
+        glasses.takeActionsFirst(this, null)
+        glasses.claimVoice(this, false)
         context.unregisterReceiver(hangupReceiver)
         scope.cancel()
     }

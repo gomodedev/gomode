@@ -118,7 +118,7 @@ class GlassesPairingTest {
                 // double tap's action is held; system back returns to the glasses screen.
                 val acted = AtomicBoolean(false)
                 composeRule.runOnUiThread {
-                    glasses.takeActionsFirst {
+                    glasses.takeActionsFirst(acted) {
                         acted.set(true)
                         true
                     }
@@ -136,7 +136,7 @@ class GlassesPairingTest {
                 waitForTag("gomode-glasses-screen")
                 composeRule.waitUntil(TIMEOUT_MS) { firmware.shownText() == "" }
                 assertFalse(acted.get())
-                composeRule.runOnUiThread { glasses.takeActionsFirst(null) }
+                composeRule.runOnUiThread { glasses.takeActionsFirst(acted, null) }
 
                 // The glasses' level comes with the session's first settings read and the case's once
                 // the session is quiet; a screen reader hears them in words.

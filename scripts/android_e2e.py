@@ -3,7 +3,9 @@
 
 Real model inference/transfers and documentation captures are excluded. Use
 --module and --class for focused app or independent Telecom instrumentation, and
---ci for the subset that skips @LocalEmulatorOnly variants.
+--ci for the subset that skips @LocalEmulatorOnly variants. Without --class, the
+debug app's locked-voice scenario runs last, outside instrumentation, on a
+PIN-locked screen whose PIN it always removes.
 """
 
 import argparse
@@ -128,6 +130,12 @@ WATCHDOG_SECONDS = TEST_TIMEOUT_SECONDS + 60
 # DeviceVoiceSession logs this when the platform recognizer lacks the language. On the emulator only
 # the controlled recognizer that ModelFreeSpeechRule installs has it.
 SPEECH_LANGUAGE_FAILURE = re.compile(r"Voice ended: speech language \S+")
+# The debug build's scenario of a glasses voice gesture on a locked phone; see its header.
+LOCKED_VOICE_ACTIVITY = APP_PACKAGE + "/.glasses.LockedVoiceScenarioActivity"
+LOCKED_VOICE_NAME = APP_PACKAGE + ".glasses.LockedVoiceScenarioActivity#lockedVoice"
+LOCKED_VOICE_STEP = re.compile(r"GoModeLockedVoice: SCENARIO (ready|talking|passed|failed)$")
+LOCKED_VOICE_PIN = "1234"
+LOCKED_VOICE_TIMEOUT_SECONDS = 180
 
 
 @dataclasses.dataclass
@@ -530,6 +538,118 @@ def run_suite(
     return result
 
 
+@contextlib.contextmanager
+def locked_screen(adb: str, serial: str) -> Iterator[None]:
+    """Lock the screen behind a PIN, turned off, and always remove the PIN."""
+    try:
+        shell(adb, serial, "locksettings", "set-pin", LOCKED_VOICE_PIN)
+        shell(adb, serial, "input", "keyevent", "KEYCODE_SLEEP")
+        yield
+    finally:
+        shell(adb, serial, "locksettings", "clear", "--old", LOCKED_VOICE_PIN)
+        shell(adb, serial, "input", "keyevent", "KEYCODE_WAKEUP")
+        shell(adb, serial, "wm", "dismiss-keyguard")
+
+
+def locked_voice_check(adb: str, serial: str, results: pathlib.Path, step: str) -> None:
+    """Check what only the host sees at [step]: a locked screen, and for a call, a silenced recorder."""
+    uid = re.search(r"^\s*appId=([0-9]+)$", shell(adb, serial, "dumpsys", "package", APP_PACKAGE), re.MULTILINE)
+    if uid is None:
+        raise RuntimeError("Could not read the app's uid")
+    window = shell(adb, serial, "dumpsys", "window")
+    audio = shell(adb, serial, "dumpsys", "audio")
+    services = shell(adb, serial, "dumpsys", "activity", "services", APP_PACKAGE)
+    processes = shell(adb, serial, "dumpsys", "activity", "processes", APP_PACKAGE)
+    dumps = (("window", window), ("audio", audio), ("services", services), ("processes", processes))
+    for name, text in dumps:
+        (results / f"locked-voice-{step}-{name}.txt").write_text(text + "\n")
+    if not re.search(r"isKeyguardShowing=true|mShowingLockscreen=true", window):
+        raise RuntimeError(f"The keyguard does not show at {step}")
+    if "VoiceService" in services:
+        raise RuntimeError(f"VoiceService runs at {step}")
+    if step == "talking":
+        # Android opens the background call's phone recorder silenced; see RtcStreamCapture.kt.
+        recorders = [line for line in audio.splitlines() if f"uid:{uid[1]} " in line and "silenced:" in line]
+        if not recorders or any("silenced:true" not in line for line in recorders):
+            raise RuntimeError(f"The call's phone recorder is not silenced: {recorders}")
+
+
+def run_locked_voice(adb: str, serial: str, results: pathlib.Path, gateway: int) -> InstrumentationResult:
+    """Run the debug build's locked-voice scenario outside instrumentation, which grants the microphone."""
+    started = time.monotonic()
+    logcat_path = results / "locked-voice-logcat.log"
+    passed = False
+    try:
+        shell(adb, serial, "pm", "clear", APP_PACKAGE)
+        for permission in ("BLUETOOTH_CONNECT", "POST_NOTIFICATIONS", "RECORD_AUDIO"):
+            shell(adb, serial, "pm", "grant", APP_PACKAGE, "android.permission." + permission)
+        shell(adb, serial, "input", "keyevent", "KEYCODE_WAKEUP")
+        shell(adb, serial, "wm", "dismiss-keyguard")
+        shell(adb, serial, "logcat", "-c")
+        with (
+            logcat_path.open("w") as logcat,
+            subprocess.Popen(
+                [adb, "-s", serial, "logcat", "-v", "threadtime"], stdout=logcat, stderr=subprocess.STDOUT
+            ) as reader,
+        ):
+            try:
+                shell(
+                    adb,
+                    serial,
+                    "am",
+                    "start",
+                    "-W",
+                    "-n",
+                    LOCKED_VOICE_ACTIVITY,
+                    "--es",
+                    "gatewayBaseUrl",
+                    f"http://localhost:{gateway}",
+                )
+                with locked_screen(adb, serial):
+                    done: set[str] = set()
+                    deadline = time.monotonic() + LOCKED_VOICE_TIMEOUT_SECONDS
+                    while time.monotonic() < deadline:
+                        steps = [
+                            match[1]
+                            for line in logcat_path.read_text(errors="replace").splitlines()
+                            if (match := LOCKED_VOICE_STEP.search(line))
+                        ]
+                        if "passed" in steps or "failed" in steps:
+                            passed = "passed" in steps
+                            break
+                        for step in steps:
+                            if step in done:
+                                continue
+                            done.add(step)
+                            print(f"locked-voice: {step}", flush=True)
+                            locked_voice_check(adb, serial, results, step)
+                            shell(
+                                adb,
+                                serial,
+                                "run-as",
+                                APP_PACKAGE,
+                                "sh",
+                                "-c",
+                                f"'mkdir -p files/locked-voice && touch files/locked-voice/{step}'",
+                            )
+                        time.sleep(0.5)
+                    else:
+                        print(f"locked-voice: timed out after {LOCKED_VOICE_TIMEOUT_SECONDS}s", file=sys.stderr)
+            finally:
+                reader.terminate()
+    except (RuntimeError, subprocess.CalledProcessError) as error:
+        print(f"locked-voice: {error}", file=sys.stderr, flush=True)
+    finally:
+        # The scenario saved a fixture service and settings; a clear leaves no trace for later runs.
+        shell(adb, serial, "am", "force-stop", APP_PACKAGE)
+        shell(adb, serial, "pm", "clear", APP_PACKAGE)
+    seconds = time.monotonic() - started
+    result = InstrumentationResult(passed, seconds, [TestResult(LOCKED_VOICE_NAME, seconds, 0 if passed else -2)])
+    print(f"locked-voice: passed={passed} in {seconds:.2f}s; logcat: {logcat_path}", flush=True)
+    (results / "locked-voice.json").write_text(json.dumps(dataclasses.asdict(result), indent=2) + "\n")
+    return result
+
+
 def new_results() -> pathlib.Path:
     """Create the directory that holds one run's logs and results."""
     RESULTS_ROOT.mkdir(parents=True, exist_ok=True)
@@ -554,7 +674,11 @@ def exit_on_signal(signum: int, _frame: object) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--module", choices=("app", "telecom"), help="run only one instrumentation APK")
+    parser.add_argument(
+        "--module",
+        choices=("app", "locked-voice", "telecom"),
+        help="run only one instrumentation APK, or the app's locked-voice scenario",
+    )
     parser.add_argument(
         "--class",
         dest="test_class",
@@ -578,7 +702,7 @@ def main() -> int:
     signal.signal(signal.SIGTERM, exit_on_signal)
     results_dir = new_results()
     started = time.monotonic()
-    prepare_apks(adb, serial, module != "app", args.verbose, args.skip_build)
+    prepare_apks(adb, serial, module in (None, "telecom"), args.verbose, args.skip_build)
     selection = {"class": args.test_class} if args.test_class else {}
     app_excluded = [*EXCLUDED, APP_LOCAL_ONLY] if args.ci else EXCLUDED
     telecom_excluded = {"notAnnotation": TELECOM_LOCAL_ONLY} if args.ci else {}
@@ -588,7 +712,7 @@ def main() -> int:
         gateway_fixture(results_dir) as (gateway, production),
         forward_ports(adb, serial, [hosted, gateway, production]),
     ):
-        if module != "telecom":
+        if module in (None, "app"):
             ensure_emulator_ipv4_route(adb, serial, 2.0)
             arguments = {
                 "baseUrl": f"http://localhost:{hosted}",
@@ -619,7 +743,7 @@ def main() -> int:
                     False,
                 )
             )
-        if module != "app":
+        if module in (None, "telecom"):
             ensure_emulator_ipv4_route(adb, serial, 2.0)
             results.append(
                 run_suite(
@@ -632,6 +756,10 @@ def main() -> int:
                     False,
                 )
             )
+        # Last: its app data clear also clears the roles and grants that the suites above set up.
+        if module in (None, "locked-voice") and not args.test_class:
+            ensure_emulator_ipv4_route(adb, serial, 2.0)
+            results.append(run_locked_voice(adb, serial, results_dir, gateway))
     count = sum(len(result.tests) for result in results)
     passed = all(result.passed for result in results) and count > 0
     if not count:

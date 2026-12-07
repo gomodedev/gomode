@@ -30,6 +30,8 @@ import com.fghbuild.gomode.R
 import com.fghbuild.gomode.awaitFreshObject
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.data.SpeechStage
+import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
@@ -73,28 +75,59 @@ class GlassesGestureNoticeTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val repository = SettingsRepository(MemoryPreferences())
+
+    @Test
+    fun aDoubleTapWhileGoModeIsInTheBackgroundWithTheGlassesMicrophoneOffAsksToTurnItOn() {
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+            context.packageName,
+            Manifest.permission.RECORD_AUDIO,
+        )
+        withGoMode { firmware, fixture ->
+            moveToBackground()
+            firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
+            awaitShown(firmware, context.getString(R.string.glasses_notice_turn_on_glasses_microphone))
+            assertEquals(0, fixture.sessions.size)
+        }
+    }
 
     // These glasses hold no link notification, so there is no Talk to point at.
     @Test
-    fun aDoubleTapWhileGoModeIsInTheBackgroundWithoutTheLinkNotificationAsksToOpenIt() =
-        withGoMode { firmware, _ ->
-            // ActivityScenario.moveToState(CREATED) took 46 s to stop the Activity here; Home stops it at once.
-            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressHome()
-            composeRule.waitUntil(TIMEOUT_MS) {
-                composeRule.runOnUiThread {
-                    !composeRule.activity.lifecycle.currentState.isAtLeast(
-                        Lifecycle.State.STARTED,
-                    )
+    fun aDoubleTapWhileGoModeIsInTheBackgroundWithDeviceRecognitionAsksToOpenIt() =
+        withGoMode { firmware, fixture ->
+            runBlocking {
+                repository.updateGlassesMicrophoneForVoice(true)
+                repository.updateSavedVoiceSetup(null) {
+                    it.copy(preference = it.preference.withStage(SpeechStage.RECOGNITION, SpeechStageLocation.DEVICE))
+                }
+                repository.settings.first {
+                    it.glassesMicrophoneForVoice &&
+                        it.voiceSetup.effectiveRecognition == SpeechStageLocation.DEVICE
                 }
             }
-            // The notice reads the app's active notifications, which earlier tests' links may still hold.
-            val notifications = context.getSystemService(NotificationManager::class.java)
-            composeRule.waitUntil(TIMEOUT_MS) {
-                notifications.activeNotifications.none { it.id == GlassesService.NOTIFICATION_ID }
-            }
+            moveToBackground()
             firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
             awaitShown(firmware, context.getString(R.string.glasses_notice_open_app))
+            assertEquals(0, fixture.sessions.size)
         }
+
+    // Stops the Activity and waits for the link notification of earlier tests to go: the background notice
+    // reads the app's active notifications.
+    private fun moveToBackground() {
+        // ActivityScenario.moveToState(CREATED) took 46 s to stop the Activity here; Home stops it at once.
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressHome()
+        composeRule.waitUntil(TIMEOUT_MS) {
+            composeRule.runOnUiThread {
+                !composeRule.activity.lifecycle.currentState.isAtLeast(
+                    Lifecycle.State.STARTED,
+                )
+            }
+        }
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        composeRule.waitUntil(TIMEOUT_MS) {
+            notifications.activeNotifications.none { it.id == GlassesService.NOTIFICATION_ID }
+        }
+    }
 
     @Test
     fun aDoubleTapWithoutAServiceAsksToAddOne() =
@@ -208,7 +241,6 @@ class GlassesGestureNoticeTest {
                         }
                 }
             server.start()
-            val repository = SettingsRepository(MemoryPreferences())
             if (service) repository.addService("Local stack", server.url("/").toString())
             repository.updateSavedVoiceSetup(null) {
                 it.copy(preference = it.preference.copy(mode = VoiceSetupMode.FOLLOW_GATEWAY))
@@ -228,6 +260,19 @@ class GlassesGestureNoticeTest {
                 )
             val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
             val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
+            val app = context.applicationContext as GoModeApplication
+            // The app's own GlassesVoiceOwner serves the app's glasses owner, not this one.
+            val backgroundVoice =
+                composeRule.runOnUiThread {
+                    GlassesVoiceOwner(
+                        context,
+                        repository,
+                        shellOwner,
+                        glasses,
+                        app.voiceIssues,
+                        app.activityStarted,
+                    )
+                }
             try {
                 composeRule.runOnUiThread { glasses.connect(GlassesDevice.EvenG2(PAIR)) }
                 withTimeout(TIMEOUT_MS) { glasses.state.first { it.link is GlassesLink.Connected } }
@@ -245,6 +290,7 @@ class GlassesGestureNoticeTest {
                 body(firmware, fixture)
             } finally {
                 composeRule.runOnUiThread {
+                    backgroundVoice.close()
                     glassesScope.cancel()
                     shellOwner.close()
                 }

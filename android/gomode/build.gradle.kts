@@ -203,6 +203,9 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.uiautomator)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+    // The fake glasses of the locked-voice scenario in src/debug; release builds leave them out.
+    debugImplementation(testFixtures(project(":even-g2-sdk")))
+    debugImplementation(testFixtures(project(":halo-sdk")))
 }
 
 // ktlint formatting and checks for the hand-written Kotlin in this module.

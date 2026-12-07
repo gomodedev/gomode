@@ -17,6 +17,7 @@ import androidx.annotation.StringRes
 import com.fghbuild.gomode.MainActivity
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
+import com.fghbuild.gomode.voice.GlassesVoiceOwner
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -73,8 +74,9 @@ internal suspend fun holdProcessWhileLinked(
  * Go Mode. It shows while [GlassesOwner.talkAvailable] holds, so not while voice starts or runs: the
  * voice call notification then offers hang-up. Android lets a microphone foreground service start
  * only from a visible Activity or a notification interaction, never from a glasses gesture while
- * Go Mode is in the background, so the gesture's notice points at Talk; see [backgroundVoiceNotice].
- * Talk opens [MainActivity],
+ * Go Mode is in the background. There the gesture starts a session that hears only the glasses under
+ * this service ([GlassesVoiceOwner]); when it cannot, its notice points at Talk; see
+ * [backgroundVoiceNotice]. Talk opens [MainActivity],
  * which starts voice through the shell's own path once it can: the shell shows the call and its
  * errors, and hosted content stays behind a secure keyguard, which Android asks to unlock first.
  * [MainActivity] is exported, so Talk carries a nonce that only this process knows; [isTalkRequest]
@@ -251,29 +253,11 @@ class GlassesService : Service() {
         /** Whether [savedState] holds a pending Talk request that [saveTalkRequest] saved in this process. */
         internal fun restoreTalkRequest(savedState: Bundle): Boolean = savedState.getString(EXTRA_TALK) == talkNonce
 
-        // TODO: Let the glasses' voice gesture start voice while Go Mode is in the background, including on a locked
-        // phone, instead of this notice. Android refuses to create a microphone foreground service while the app is
-        // in the background, even for a companion app; only a visible Activity, a notification interaction, a
-        // system component, or the default assistant may
-        // (https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start).
-        // Measured on API 35 and 37 emulators, PIN-locked, screen off, with this service holding a fake Even G2 link,
-        // no Activity, and the gesture's handler running outside instrumentation (instrumentation grants the
-        // microphone capability, so instrumented tests cannot measure this):
-        // - VoiceService.startForeground throws SecurityException "Starting FGS with type microphone", which
-        //   crashes the app. A background start must not start VoiceService.
-        // - A Core-Telecom self-managed call starts and goes active; it does not grant the microphone.
-        // - A WebRTC gateway session works: Android opens the phone AudioRecord silenced (dumpsys audio
-        //   "silenced:true", app op RECORD_AUDIO rejected), its clock still drives the capture, RtcStreamCapture
-        //   overwrites it with the selected stream, the gateway receives the stream, the reply plays, and SystemUI
-        //   lists no privacy item.
-        // - Device speech fails: RecognitionService refuses a caller without RECORD_AUDIO access even when the audio
-        //   comes from EXTRA_AUDIO_SOURCE (error 9). Only gateway recognition can start from the background.
-        // Unmeasured: a real phone, the glasses' own LC3 stream, and Google's recognizer.
-
         /**
-         * The glasses notice for a voice gesture that no visible Go Mode can act on: add a service when
-         * none is [serviceActive], tap Talk when the link notification shows it, and open Go Mode when
-         * Android hides that notification: no notification permission, or its channel blocked.
+         * The glasses notice for a voice gesture that neither a visible Go Mode nor [GlassesVoiceOwner] can
+         * act on: add a service when none is [serviceActive], tap Talk when the link notification shows it,
+         * and open Go Mode when Android hides that notification: no notification permission, or its channel
+         * blocked.
          */
         @StringRes
         internal fun backgroundVoiceNotice(

@@ -305,6 +305,23 @@ internal class GlassesOwner(
             settings.activeServiceURL.isNotBlank() && voice.isEmpty()
         }.stateIn(scope, SharingStarted.Eagerly, false)
 
+    // Owners of calls that start or run before their session exists; main thread only.
+    private val voiceClaims = mutableSetOf<Any>()
+
+    /**
+     * Whether a voice session starts or runs: one that [trackVoice] follows, or a call that
+     * [claimVoice] holds before its session exists. Main thread only.
+     */
+    val voiceActive: Boolean get() = activeVoiceObservers.value.isNotEmpty() || voiceClaims.isNotEmpty()
+
+    /** Holds [voiceActive] for [owner]'s call while [claimed]. Main thread only. */
+    fun claimVoice(
+        owner: Any,
+        claimed: Boolean,
+    ) {
+        if (claimed) voiceClaims += owner else voiceClaims -= owner
+    }
+
     private val mutableMicrophone = MutableStateFlow<GlassesMicrophone?>(null)
 
     /** The connected glasses' microphone, or null while no connected glasses have one. */
@@ -423,11 +440,11 @@ internal class GlassesOwner(
     }
 
     /**
-     * Each action of the connected glasses that the [takeActionsFirst] handler leaves; see
+     * Each action of the connected glasses that every [takeActionsFirst] handler leaves; see
      * [GlassesDisplay.actions], while nobody [inspectInputs]. While nothing collects them, as when
-     * no Activity is open to start voice, an action instead shows a notice that says why it cannot act:
-     * a voice toggle points at the link notification's Talk action, which Android lets start the
-     * microphone where a gesture alone cannot.
+     * no Activity collects them and no handler took the action, it instead shows a notice that says
+     * why it cannot act: a voice toggle points at the link notification's Talk action, which Android
+     * lets start the microphone where a gesture alone cannot.
      */
     val actions: SharedFlow<GlassesAction> = mutableActions.asSharedFlow()
 
@@ -468,9 +485,9 @@ internal class GlassesOwner(
         val detector = HeadGestureDetector { Log.i(GLASSES_LOG_TAG, it) }
         try {
             glasses.motion.collect { sensors ->
-                val voiceActive = activeVoiceObservers.value.isNotEmpty()
+                val followed = activeVoiceObservers.value.isNotEmpty()
                 val inspecting = inspections.value > 0
-                if (!voiceActive && !inspecting) return@collect
+                if (!followed && !inspecting) return@collect
                 // TODO(hardware): Adjusting the frames and taking them off can both produce false nods.
                 // On Faceclaw/45, the wearer observed about four seconds before removal reports not worn,
                 // which then stops this collection. Temporarily log each pitch and heading reading alongside
@@ -478,7 +495,7 @@ internal class GlassesOwner(
                 // responsive.
                 val pitch = sensors.acceleration?.let(::pitchDegrees)
                 val answer = detector.accept(SystemClock.elapsedRealtime(), pitch, sensors.heading) ?: return@collect
-                if (voiceActive && !inspecting) {
+                if (followed && !inspecting) {
                     mutableWearerInputs.tryEmit(headInput(answer))
                 }
                 record(GlassesEvent(answer.gesture))
@@ -488,8 +505,8 @@ internal class GlassesOwner(
         }
     }
 
-    // Main thread only, like every action.
-    private var firstActionHandler: ((GlassesAction) -> Boolean)? = null
+    // Each owner's handler in the order they took actions; main thread only, like every action.
+    private val firstActionHandlers = LinkedHashMap<Any, (GlassesAction) -> Boolean>()
 
     /**
      * Until the returned handle closes, recognizes head gestures even without voice and shows the
@@ -508,11 +525,16 @@ internal class GlassesOwner(
     }
 
     /**
-     * Offers each action to [handler] before [actions]; it returns whether it acted on the action.
-     * Work that outlives every Activity, such as a car call, ends through it. Null removes the handler.
+     * Offers each action to [owner]'s [handler] before [actions]; it returns whether it acted on the action.
+     * Work that outlives every Activity, such as a car call or voice started from the glasses, ends
+     * through it. Handlers see each action in the order their owners took them, until one acts. Null
+     * removes [owner]'s handler.
      */
-    fun takeActionsFirst(handler: ((GlassesAction) -> Boolean)?) {
-        firstActionHandler = handler
+    fun takeActionsFirst(
+        owner: Any,
+        handler: ((GlassesAction) -> Boolean)?,
+    ) {
+        if (handler == null) firstActionHandlers.remove(owner) else firstActionHandlers[owner] = handler
     }
 
     /**
@@ -589,7 +611,7 @@ internal class GlassesOwner(
         when {
             inspections.value > 0 -> {}
 
-            firstActionHandler?.invoke(action) == true -> {}
+            firstActionHandlers.values.toList().any { it(action) } -> {}
 
             mutableActions.subscriptionCount.value == 0 -> {
                 val notice =
