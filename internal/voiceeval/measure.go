@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -32,9 +33,16 @@ type Run struct {
 	SchemaBytes int
 	// InputTokens, CachedTokens, and OutputTokens sum the totals of each session's last
 	// session.usage. A session without one, or a count the provider did not report, adds zero.
+	// OutputTokens includes reasoning tokens, which the gateway reports as its breakdown.
 	InputTokens  int64
 	CachedTokens int64
 	OutputTokens int64
+	// UnreportedUsage counts the sessions whose last session.usage lacks the input or output
+	// total, or that sent none, so that the token sums undercount the run.
+	UnreportedUsage int
+	// WallTime is the time from the first record of the conversation's sessions to the last. The
+	// activity log keeps milliseconds.
+	WallTime time.Duration
 	// FirstAnswer is the mean time from each user.message to the first assistant text after it,
 	// over the turns that had one. The activity log keeps milliseconds.
 	FirstAnswer time.Duration
@@ -56,13 +64,16 @@ type Switch struct {
 
 // Measure measures r, a conversation played against s, whose first service was active at its start.
 func Measure(s *voicetest.Scenario, r *voicetest.Recording) (*Run, error) {
-	m := &measurement{s: s, mode: r.ServerTools, active: s.Services[0].ID, run: &Run{}}
+	m := &measurement{s: s, mode: r.ServerTools, active: s.Services[0].ID, run: &Run{}, first: math.MaxInt64}
 	for i, session := range r.Sessions {
 		if err := m.session(session); err != nil {
 			return nil, fmt.Errorf("session %d: %w", i+1, err)
 		}
 	}
 	run := m.run
+	if m.first <= m.last {
+		run.WallTime = time.Duration(m.last-m.first) * time.Millisecond
+	}
 	if run.Answered != 0 {
 		run.FirstAnswer = m.answerTime / time.Duration(run.Answered)
 	}
@@ -95,6 +106,9 @@ type measurement struct {
 	text       strings.Builder
 	response   string
 	answerTime time.Duration
+	// first and last are the Unix milliseconds of the earliest and latest records; first is
+	// math.MaxInt64 before any record.
+	first, last int64
 }
 
 // session measures the records of one gateway session in wire order.
@@ -103,6 +117,9 @@ func (m *measurement) session(records []activitydata.Record) error {
 	pending := map[string]*voicev2.ToolCall{}
 	asked := int64(-1)
 	for _, rec := range records {
+		ms := rec.Timestamp.UnixMilli()
+		m.first = min(m.first, ms)
+		m.last = max(m.last, ms)
 		var err error
 		switch rec.Kind {
 		case string(voicev2.MessageKindSessionSetup):
@@ -148,6 +165,9 @@ func (m *measurement) session(records []activitydata.Record) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", rec.Kind, err)
 		}
+	}
+	if usage.Totals.InputTokens == nil || usage.Totals.OutputTokens == nil {
+		m.run.UnreportedUsage++
 	}
 	m.run.InputTokens += count(usage.Totals.InputTokens)
 	m.run.CachedTokens += count(usage.Totals.CachedTokens)

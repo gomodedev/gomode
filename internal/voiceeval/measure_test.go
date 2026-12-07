@@ -20,13 +20,14 @@ func TestMeasure(t *testing.T) {
 	t.Run("valid", func(t *testing.T) {
 		t.Run("recordings", func(t *testing.T) {
 			// The recordings answer each turn after 4, 6, and 4 ms in declare, 6 and 10 ms in discover.
+			// They span 15 and 22 ms, and their sessions report no usage.
 			want := map[voicetest.ServerTools]*Run{
 				voicetest.ServerToolsDeclare: {
-					ToolCalls: 4, FirstAnswer: 14 * time.Millisecond / 3, Answered: 3,
+					ToolCalls: 4, UnreportedUsage: 2, WallTime: 15 * time.Millisecond, FirstAnswer: 14 * time.Millisecond / 3, Answered: 3,
 					Switches: []Switch{{ServerID: "library", Handoff: "The user wants a library book about growing tomatoes. Their tomato in bed 2 needs water today."}},
 				},
 				voicetest.ServerToolsDiscover: {
-					ToolCalls: 6, FirstAnswer: 8 * time.Millisecond, Answered: 2,
+					ToolCalls: 6, UnreportedUsage: 1, WallTime: 22 * time.Millisecond, FirstAnswer: 8 * time.Millisecond, Answered: 2,
 					Switches: []Switch{{ServerID: "library"}},
 				},
 			}
@@ -51,7 +52,8 @@ func TestMeasure(t *testing.T) {
 		})
 		t.Run("failures", func(t *testing.T) {
 			// A declare conversation: an invalid call and its retry, a switch whose handoff lacks the
-			// fact, then a session that never searches the library or names the book.
+			// fact, then a session that never searches the library or names the book, and whose usage
+			// lacks the output total.
 			rec := voicetest.Recording{Scenario: "garden_to_library", ServerTools: voicetest.ServerToolsDeclare, Sessions: [][]activitydata.Record{
 				{
 					record(t, 1, activitydata.SourceClient, `{"kind":"session.setup","tools":[{"name":"search"}]}`),
@@ -73,7 +75,7 @@ func TestMeasure(t *testing.T) {
 					record(t, 21, activitydata.SourceClient, `{"kind":"user.message","text":"Is one on the shelf?"}`),
 					record(t, 22, activitydata.SourceGateway, `{"kind":"tool.call","id":"1","name":"hold","args":{"title":"x"}}`),
 					record(t, 23, activitydata.SourceClient, `{"kind":"tool.result","id":"1","name":"hold","result":{"result":"Hold placed."}}`),
-					record(t, 30, activitydata.SourceGateway, `{"kind":"session.usage","sessionID":"b","provider":"p","model":"m","totals":{"inputTokens":7,"outputTokens":1}}`),
+					record(t, 30, activitydata.SourceGateway, `{"kind":"session.usage","sessionID":"b","provider":"p","model":"m","totals":{"inputTokens":7}}`),
 				},
 			}}
 			got, err := Measure(scenario, &rec)
@@ -84,8 +86,8 @@ func TestMeasure(t *testing.T) {
 				Failed:    []string{"no successful library/search call", `replies lack "grower"`},
 				ToolCalls: 4, InvalidCalls: 1, RetriedCalls: 1,
 				SchemaBytes: len(`[{"name":"search"}]`) + len(`[]`),
-				InputTokens: 37, CachedTokens: 20, OutputTokens: 6,
-				FirstAnswer: 10 * time.Millisecond, Answered: 1,
+				InputTokens: 37, CachedTokens: 20, OutputTokens: 5, UnreportedUsage: 1,
+				WallTime: 29 * time.Millisecond, FirstAnswer: 10 * time.Millisecond, Answered: 1,
 				Switches: []Switch{{ServerID: "library", Handoff: "A book.", Missing: []string{"tomato"}}},
 			}
 			if !reflect.DeepEqual(got, want) {

@@ -15,7 +15,18 @@
 // DEEPSEEK_API_KEY. Runs call live models, so they cost money and no test runs
 // them.
 //
-//	go run ./internal/cmd/voice-eval -models gpt-luna,deepseek-flash -repeats 3 > report.md
+// The report's cost is computed, not billed: session.usage carries no
+// provider cost, and genai's OpenAI and DeepSeek providers report none. -prices
+// gives each model's USD per million tokens as input/cached/output, from the
+// provider's price page; voice-choices.toml keeps prices only in comments. A
+// run costs its uncached input (input minus cached) at the input price, its
+// cached input at the cached price, and its output at the output price; output
+// includes reasoning, which these providers bill as output. A model without a
+// price, or a run with a session that reported no input or output total, has
+// no cost.
+//
+//	go run ./internal/cmd/voice-eval -models gpt-luna,deepseek-flash -repeats 3 \
+//		-prices gpt-luna=0.10/0.01/0.50,deepseek-flash=0.15/0.003/0.60 > report.md
 package main
 
 import (
@@ -29,6 +40,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -82,11 +94,13 @@ func mainImpl(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 type eval struct {
 	scenarios []scenario
 	models    []voicegateway.LLMConfig
-	modes     []voicetest.ServerTools
-	repeats   int
-	language  string
-	timeout   time.Duration
-	logs      string
+	// prices are the -prices of the models that have one, by choice ID.
+	prices   map[string]*price
+	modes    []voicetest.ServerTools
+	repeats  int
+	language string
+	timeout  time.Duration
+	logs     string
 	// log receives the conversations; gatewayLog the gateway's warnings.
 	log        *slog.Logger
 	gatewayLog *slog.Logger
@@ -122,7 +136,7 @@ func (e *eval) run(ctx context.Context) ([]result, error) {
 					if err != nil {
 						e.log.WarnContext(ctx, "voice-eval: run failed", "err", err)
 					}
-					out = append(out, result{cell: c, repeat: repeat, run: run, err: err})
+					out = append(out, result{cell: c, repeat: repeat, run: run, err: err, price: e.prices[c.model]})
 				}
 			}
 		}
@@ -216,6 +230,7 @@ func parse(args []string, stderr io.Writer) (*eval, error) {
 	language := fs.String("language", "en-US", "BCP 47 language of the sessions")
 	timeout := fs.Duration("timeout", 5*time.Minute, "limit of each run")
 	logs := fs.String("logs", "", "directory that keeps the runs' activity logs; empty creates a temporary one")
+	prices := fs.String("prices", "", "comma-separated model=input/cached/output prices in USD per million tokens; a model without one has no cost")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -261,12 +276,45 @@ func parse(args []string, stderr io.Writer) (*eval, error) {
 		}
 		e.models = append(e.models, cfg.LLM[i])
 	}
+	if e.prices, err = parsePrices(*prices); err != nil {
+		return nil, err
+	}
+	for id := range e.prices {
+		if !slices.ContainsFunc(e.models, func(l voicegateway.LLMConfig) bool { return l.ID == id }) {
+			return nil, fmt.Errorf("-prices names %q, which -models does not select", id)
+		}
+	}
 	if e.logs == "" {
 		if e.logs, err = os.MkdirTemp("", "voice-eval-"); err != nil {
 			return nil, err
 		}
 	}
 	return e, nil
+}
+
+// parsePrices parses the -prices value v.
+func parsePrices(v string) (map[string]*price, error) {
+	out := map[string]*price{}
+	if v == "" {
+		return out, nil
+	}
+	for item := range strings.SplitSeq(v, ",") {
+		id, rest, ok := strings.Cut(item, "=")
+		parts := strings.Split(rest, "/")
+		if !ok || id == "" || len(parts) != 3 {
+			return nil, fmt.Errorf("price %q is not model=input/cached/output", item)
+		}
+		var p [3]float64
+		for i, part := range parts {
+			f, err := strconv.ParseFloat(part, 64)
+			if err != nil || !(f >= 0) || math.IsInf(f, 0) {
+				return nil, fmt.Errorf("price %q: %q is not a non-negative number", item, part)
+			}
+			p[i] = f
+		}
+		out[id] = &price{Input: p[0], Cached: p[1], Output: p[2]}
+	}
+	return out, nil
 }
 
 // readSessions reads the archived activity logs in dir, ordered by their first record.
