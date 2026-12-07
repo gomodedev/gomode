@@ -37,6 +37,14 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- The notification app picker lists launchable apps, the ones a user recognizes, and the
+             notification listener labels them. A launcher query keeps visibility to those apps instead
+             of QUERY_ALL_PACKAGES, which Google Play restricts; listing only packages the listener has
+             seen would hide apps until they post while Go Mode has access. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application
@@ -107,6 +115,16 @@
             android:name=".voice.VoiceService"
             android:foregroundServiceType="microphone"
             android:exported="false" />
+        <!-- Android binds it only while the user grants notification access. -->
+        <service
+            android:name=".notifications.NotificationCaptureService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <service
             android:name=".glasses.GlassesService"
             android:foregroundServiceType="connectedDevice"

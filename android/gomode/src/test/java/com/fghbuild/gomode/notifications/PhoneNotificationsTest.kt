@@ -1,0 +1,155 @@
+// Tests the notification store: the app filter, its bound, and the order of posts, updates, and removals.
+package com.fghbuild.gomode.notifications
+
+import android.app.Notification
+import android.os.Process
+import android.service.notification.StatusBarNotification
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class PhoneNotificationsTest {
+    private val store = PhoneNotifications(OWN)
+
+    @Test
+    fun capturesOnlySelectedAppsAndNeverGoMode() {
+        store.connect(setOf(CHAT, OWN), listOf(posted(CHAT, 1, "Ana"), posted(MAIL, 2, "Invoice")), ::label)
+        store.post(posted(OWN, 3, "Voice is on"), ::label)
+        store.post(posted(MAIL, 4, "Reminder"), ::label)
+        assertEquals(listOf("Ana"), titles())
+        assertEquals(
+            "Label of $CHAT",
+            store.notifications.value
+                .single()
+                .appName,
+        )
+    }
+
+    @Test
+    fun changingTheSelectionReplacesTheContents() {
+        val chat = posted(CHAT, 1, "Ana")
+        val mail = posted(MAIL, 2, "Invoice", postTime = 20)
+        store.connect(setOf(CHAT), listOf(chat, mail), ::label)
+        store.connect(setOf(CHAT, MAIL), listOf(chat, mail), ::label)
+        assertEquals(listOf("Invoice", "Ana"), titles())
+        store.connect(setOf(MAIL), listOf(chat, mail), ::label)
+        assertEquals(listOf("Invoice"), titles())
+    }
+
+    @Test
+    fun anUpdateReplacesItsNotificationAndMovesItFirst() {
+        store.connect(setOf(CHAT), emptyList(), ::label)
+        store.post(posted(CHAT, 1, "Ana"), ::label)
+        store.post(posted(CHAT, 2, "Bo"), ::label)
+        store.post(posted(CHAT, 1, "Ana", text = "Two new messages"), ::label)
+        assertEquals(listOf("Ana", "Bo"), titles())
+        assertEquals(
+            "Two new messages",
+            store.notifications.value
+                .first()
+                .text,
+        )
+        store.remove(posted(CHAT, 1, "Ana").key)
+        assertEquals(listOf("Bo"), titles())
+        // A removal that arrives for a notification never captured changes nothing.
+        store.remove(posted(MAIL, 9, "Unknown").key)
+        assertEquals(listOf("Bo"), titles())
+    }
+
+    @Test
+    fun anUpdateTheStoreSkipsRemovesWhatItReplaces() {
+        store.connect(setOf(CHAT), emptyList(), ::label)
+        store.post(posted(CHAT, 1, "Ana"), ::label)
+        store.post(posted(CHAT, 2, "Bo"), ::label)
+        store.post(posted(CHAT, 1, "", text = ""), ::label)
+        assertEquals(listOf("Bo"), titles())
+        store.post(posted(CHAT, 2, "Bo", summary = true), ::label)
+        assertEquals(emptyList<String>(), titles())
+    }
+
+    @Test
+    fun keepsTheNewestWithinItsCapacity() {
+        store.connect(setOf(CHAT), emptyList(), ::label)
+        repeat(PhoneNotifications.CAPACITY + 2) { store.post(posted(CHAT, it, "n$it"), ::label) }
+        val captured = titles()
+        assertEquals(PhoneNotifications.CAPACITY, captured.size)
+        assertEquals("n${PhoneNotifications.CAPACITY + 1}", captured.first())
+        assertEquals("n2", captured.last())
+    }
+
+    @Test
+    fun aFullShadeKeepsItsNewestOnConnect() {
+        val active = (0..PhoneNotifications.CAPACITY).map { posted(CHAT, it, "n$it", postTime = it.toLong()) }
+        store.connect(setOf(CHAT), active.reversed(), ::label)
+        assertEquals("n${PhoneNotifications.CAPACITY}", titles().first())
+        assertEquals("n1", titles().last())
+    }
+
+    @Test
+    fun boundsLongFieldsAndSkipsSummariesAndEmptyNotifications() {
+        store.connect(setOf(CHAT), emptyList(), ::label)
+        store.post(posted(CHAT, 1, "Group", summary = true), ::label)
+        store.post(posted(CHAT, 2, " ", text = ""), ::label)
+        // Notification.Builder cuts long text itself; an app can still set extras directly.
+        val long = posted(CHAT, 3, "Long")
+        long.notification.extras.putCharSequence(Notification.EXTRA_TITLE, "x".repeat(1_000))
+        long.notification.extras.putCharSequence(Notification.EXTRA_BIG_TEXT, "y".repeat(10_000))
+        store.post(long, ::label)
+        val captured = store.notifications.value.single()
+        assertEquals(PhoneNotifications.TITLE_LIMIT, captured.title.length)
+        assertEquals(PhoneNotifications.TEXT_LIMIT, captured.text.length)
+    }
+
+    @Test
+    fun disconnectingForgetsEverythingAndStopsCapture() {
+        store.connect(setOf(CHAT), listOf(posted(CHAT, 1, "Ana")), ::label)
+        store.disconnect()
+        store.post(posted(CHAT, 2, "Bo"), ::label)
+        assertEquals(emptyList<String>(), titles())
+    }
+
+    private fun titles() = store.notifications.value.map { it.title }
+
+    private fun label(packageName: String) = "Label of $packageName"
+
+    private fun posted(
+        packageName: String,
+        id: Int,
+        title: String,
+        text: String = "Body",
+        postTime: Long = 0,
+        summary: Boolean = false,
+    ): StatusBarNotification {
+        val notification =
+            Notification
+                .Builder(ApplicationProvider.getApplicationContext(), "channel")
+                .setContentTitle(title)
+                .setContentText(text)
+                .setGroup("group")
+                .setGroupSummary(summary)
+                .build()
+        // The system builds these; the only public constructor, deprecated with its score, is the test's way in.
+        @Suppress("DEPRECATION")
+        return StatusBarNotification(
+            packageName,
+            packageName,
+            id,
+            null,
+            0,
+            0,
+            0,
+            notification,
+            Process.myUserHandle(),
+            postTime,
+        )
+    }
+
+    private companion object {
+        const val OWN = "com.fghbuild.gomode"
+        const val CHAT = "com.example.chat"
+        const val MAIL = "com.example.mail"
+    }
+}

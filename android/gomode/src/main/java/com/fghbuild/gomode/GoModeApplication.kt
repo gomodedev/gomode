@@ -15,6 +15,7 @@ import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.followGlassesMicrophone
 import com.fghbuild.gomode.glasses.holdProcessWhileLinked
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.gomode.voice.CarDialVoiceOwner
@@ -79,6 +80,9 @@ class GoModeApplication :
 
     // Voice-mode chimes, which outlive the session that plays them; see VoiceChimes.
     internal val voiceChimes = VoiceChimes()
+
+    // The selected apps' active notifications, which NotificationCaptureService feeds while access lasts.
+    internal val phoneNotifications by lazy { PhoneNotifications(packageName) }
 
     override fun onCreate() {
         super.onCreate()

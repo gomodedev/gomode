@@ -22,6 +22,22 @@ import org.junit.Test
 
 class SettingsRepositoryTest {
     @Test
+    fun `notification apps start empty and persist each selection`() =
+        runBlocking {
+            val store = MemoryPreferences()
+            val repository = SettingsRepository(store)
+            val ready: (SettingsState) -> Boolean = { it.loadState == SettingsLoadState.Ready }
+            assertEquals(emptySet<String>(), repository.awaitSettings("no apps", ready).notificationApps)
+            repository.updateNotificationApp("com.example.chat", selected = true)
+            repository.updateNotificationApp("com.example.mail", selected = true)
+            repository.updateNotificationApp("com.example.chat", selected = false)
+            assertEquals(
+                setOf("com.example.mail"),
+                SettingsRepository(store).awaitSettings("restored apps", ready).notificationApps,
+            )
+        }
+
+    @Test
     fun `lock screen service access requires a persisted opt in`() =
         runBlocking {
             val store = MemoryPreferences()

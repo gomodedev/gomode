@@ -36,6 +36,9 @@
 // One write replaces the kind and its keys and removes the other kind's. HALO_AUTO_CONNECT
 // keeps its name and applies to either kind. GLASSES_MICROPHONE_FOR_VOICE, off by default, makes
 // voice hear any connected glasses that have a microphone.
+//
+// NOTIFICATION_APPS, a string set of package names, empty by default, lists the apps whose notifications
+// Go Mode captures while it has notification access.
 package com.fghbuild.gomode.data
 
 import androidx.datastore.core.DataStore
@@ -45,6 +48,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.fghbuild.eveng2.G2Arm
 import com.fghbuild.eveng2.G2Pair
 import com.fghbuild.eveng2.G2Side
@@ -420,6 +424,8 @@ data class SettingsState(
     val synthesisVoices: Map<String, Map<String, String>> = emptyMap(),
     val carCallerSlots: Map<String, Int> = emptyMap(),
     val showServiceOnLockScreen: Boolean = false,
+    /** Package names whose notifications Go Mode captures. */
+    val notificationApps: Set<String> = emptySet(),
     val loadState: SettingsLoadState = SettingsLoadState.Loading,
 )
 
@@ -453,6 +459,7 @@ class SettingsRepository(
         val LEGACY_ON_DEVICE_VOICE_ENGINE = stringPreferencesKey("ON_DEVICE_VOICE_ENGINE")
         val LOCAL_LLM_MODEL = stringPreferencesKey("LOCAL_LLM_MODEL")
         val VOICE_AUDIO_DEVICE_TYPE = intPreferencesKey("VOICE_AUDIO_DEVICE_TYPE")
+        val NOTIFICATION_APPS = stringSetPreferencesKey("NOTIFICATION_APPS")
     }
 
     val settings: StateFlow<SettingsState> =
@@ -485,6 +492,7 @@ class SettingsRepository(
                     showUsageStats = prefs[Keys.SHOW_USAGE_STATS] ?: false,
                     showTranscriptOnGlasses = prefs[Keys.SHOW_TRANSCRIPT_ON_GLASSES] ?: true,
                     localLlmModel = decodeLocalLlmModel(prefs),
+                    notificationApps = prefs[Keys.NOTIFICATION_APPS] ?: emptySet(),
                 )
             }.catch {
                 emit(
@@ -663,6 +671,17 @@ class SettingsRepository(
 
     suspend fun updateShowTranscriptOnGlasses(enabled: Boolean) {
         dataStore.edit { it[Keys.SHOW_TRANSCRIPT_ON_GLASSES] = enabled }
+    }
+
+    /** Adds [packageName] to the apps whose notifications Go Mode captures, or removes it. */
+    suspend fun updateNotificationApp(
+        packageName: String,
+        selected: Boolean,
+    ) {
+        dataStore.edit { prefs ->
+            val apps = prefs[Keys.NOTIFICATION_APPS] ?: emptySet()
+            prefs[Keys.NOTIFICATION_APPS] = if (selected) apps + packageName else apps - packageName
+        }
     }
 
     suspend fun updateVoiceAudioDeviceType(type: Int) {

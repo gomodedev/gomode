@@ -51,6 +51,11 @@
   microphone and head gestures turn off the glasses' accelerometer and compass; both return when the glasses go
   back on.
 
+- Android **Settings → Phone notifications** grants Go Mode notification access and selects the apps whose
+  notifications it reads; none are selected by default. Go Mode keeps the active notifications of the selected
+  apps in memory only, never its own, and nothing uses them yet. Apps installed outside an app store must first
+  allow restricted settings: **App info → ⋮ → Allow restricted settings**.
+
 ## Fixes
 
 - Android no longer crashes when a call ends before its microphone service finishes starting.
@@ -86,3 +91,7 @@
   the background or the phone locked when **Use glasses microphone for voice** is on and the gateway
   recognizes speech: voice hears only the glasses, the glasses show the transcript, the same gesture ends it,
   and nothing shows on the phone. Otherwise the glasses say what to change: turn on the setting, or tap Talk.
+- In `docs.gomode.dev/guide/android.md`, describe **Settings → Phone notifications**: **Allow notification access**
+  opens Android's access page for Go Mode, and **Apps** picks the apps whose notifications Go Mode reads, none by
+  default. For an install from outside an app store, Android first blocks the access page as a restricted
+  setting: open **App info**, tap **⋮**, choose **Allow restricted settings**, then allow access.
