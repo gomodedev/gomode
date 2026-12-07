@@ -3530,7 +3530,7 @@ class DeviceVoiceSessionTest {
         override fun close() = Unit
     }
 
-    private class FakeWebSocket : WebSocket {
+    internal class FakeWebSocket : WebSocket {
         var accepted = true
         var sendFailure: RuntimeException? = null
         var sendAttempts = 0

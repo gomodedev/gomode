@@ -72,6 +72,10 @@ android {
         .resources.directories
         .add(rootProject.file("../web/testdata/voice-choices").path)
     sourceSets
+        .getByName("test")
+        .resources.directories
+        .add(rootProject.file("../internal/voicetest/testdata").path)
+    sourceSets
         .getByName("androidTest")
         .assets.directories
         .add(rootProject.file("../e2e/voice-preview/scene").path)

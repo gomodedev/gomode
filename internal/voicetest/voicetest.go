@@ -1,4 +1,4 @@
-// Package voicetest replays a voice gateway text session recorded by the gateway's activity log.
+// Package voicetest holds recorded voice gateway sessions and the fixture services they run against.
 //
 // testdata/text_session.jsonl holds the recording in the activity log format of
 // voicegateway/voicertc/data/v2, with fixed timestamps and response IDs.
@@ -12,14 +12,33 @@
 // The web voice tests replay the file, and the Android voice fixture serves its
 // gateway replies, so client tests cannot assume messages the gateway does not
 // send.
+//
+// # Scenarios
+//
+// testdata/scenarios/<name>/scenario.json is a [Scenario]: the fixture services,
+// their instructions, MCP tools, and tool results. Go and the Android unit tests
+// decode it strictly, rejecting unknown members; [Service.Handler] serves a
+// service. Beside it, <mode>/session-<n>.jsonl, where mode is a [ServerTools]
+// value, holds the n-th gateway session of one conversation recorded against
+// the scenario in that mode, in the activity log format. A Declare-all switch
+// restarts the gateway session with the same session.setup conversationID, so
+// it records a session per server. Recordings refer to servers by
+// [Service.ID] and to a service's URL as https://<ID>.invalid; replay maps the
+// IDs and URLs a client uses, and the conversationID, to the recorded ones.
+// Gateway frames are the scripted model behavior a replay feeds the client;
+// client frames are what the client must send in reply.
+//
+// The Android client wrote the client frames. Its VoiceRecordingReplayTest
+// replays each recording through DeviceVoiceSession and rewrites the client
+// frames, keeping the gateway frames, with:
+//
+//	cd android && VOICE_REPLAY_UPDATE=1 ./gradlew :gomode:testDebugUnitTest \
+//	    --tests '*VoiceRecordingReplayTest' --rerun
 package voicetest
 
 import (
-	"bytes"
 	_ "embed"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
-	"fmt"
 
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 
@@ -28,19 +47,7 @@ import (
 
 // TextSession returns the recorded text session in wire order.
 func TextSession() []activitydata.Record {
-	lines := bytes.Split(bytes.TrimSuffix(textSession, []byte{'\n'}), []byte{'\n'})
-	records := make([]activitydata.Record, 0, len(lines))
-	for i, line := range lines {
-		var record activitydata.Record
-		if err := json.Unmarshal(line, &record); err != nil {
-			panic(fmt.Sprintf("voicetest: decode testdata/text_session.jsonl line %d: %v", i+1, err))
-		}
-		if record.Kind == "" || (record.Source != activitydata.SourceClient && record.Source != activitydata.SourceGateway) {
-			panic(fmt.Sprintf("voicetest: line %d: want a message kind from client or gateway", i+1))
-		}
-		records = append(records, record)
-	}
-	return records
+	return decodeRecording("testdata/text_session.jsonl", textSession)
 }
 
 // GatewayReplies returns the gateway messages recorded after the first client

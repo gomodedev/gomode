@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "services": [
+    {
+      "id": "garden",
+      "label": "Garden",
+      "instructions": "Garden tracks the plants in the user's beds and when each needs water. Search before answering about a plant.",
+      "tools": [
+        {
+          "name": "search",
+          "description": "Search the garden's plants by name or care need.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "Words to match, such as a plant name or water."
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          },
+          "result": {
+            "plants": [
+              {
+                "name": "Tomato",
+                "bed": "2",
+                "water": "today"
+              },
+              {
+                "name": "Basil",
+                "bed": "1",
+                "water": "tomorrow"
+              }
+            ]
+          }
+        },
+        {
+          "name": "water",
+          "description": "Record that a bed was watered.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "bed": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "bed"
+            ],
+            "additionalProperties": false
+          },
+          "result": {
+            "result": "Bed 2 watered."
+          }
+        }
+      ]
+    },
+    {
+      "id": "library",
+      "label": "Library",
+      "instructions": "Library tracks the books the user can borrow. Search the catalog before answering about a book.",
+      "tools": [
+        {
+          "name": "search",
+          "description": "Search the library catalog by title, author, or subject.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "Words to match in titles, authors, and subjects."
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          },
+          "result": {
+            "books": [
+              {
+                "title": "The Tomato Grower's Handbook",
+                "shelf": "635.6",
+                "available": true
+              }
+            ]
+          }
+        },
+        {
+          "name": "hold",
+          "description": "Place a hold on a book by its exact title.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "additionalProperties": false
+          },
+          "result": {
+            "result": "Hold placed on The Tomato Grower's Handbook."
+          }
+        }
+      ]
+    }
+  ]
+}
