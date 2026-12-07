@@ -19,15 +19,15 @@ func TestMeasure(t *testing.T) {
 	scenario := voicetest.Scenarios()["garden_to_library"]
 	t.Run("valid", func(t *testing.T) {
 		t.Run("recordings", func(t *testing.T) {
-			// The recordings answer each turn after 4, 6, and 4 ms in declare, 6 and 10 ms in discover.
-			// They span 15 and 22 ms, and their sessions report no usage.
+			// The recordings answer each turn after 4, 4, and 4 ms in declare, 6 and 8 ms in discover.
+			// They span 13 and 20 ms, and their sessions report no usage.
 			want := map[voicetest.ServerTools]*Run{
 				voicetest.ServerToolsDeclare: {
-					ToolCalls: 4, UnreportedUsage: 2, WallTime: 15 * time.Millisecond, FirstAnswer: 14 * time.Millisecond / 3, Answered: 3,
+					ToolCalls: 3, UnreportedUsage: 2, WallTime: 13 * time.Millisecond, FirstAnswer: 4 * time.Millisecond, Answered: 3,
 					Switches: []Switch{{ServerID: "library", Handoff: "The user wants a library book about growing tomatoes. Their tomato in bed 2 needs water today."}},
 				},
 				voicetest.ServerToolsDiscover: {
-					ToolCalls: 6, UnreportedUsage: 1, WallTime: 22 * time.Millisecond, FirstAnswer: 8 * time.Millisecond, Answered: 2,
+					ToolCalls: 5, UnreportedUsage: 1, WallTime: 20 * time.Millisecond, FirstAnswer: 7 * time.Millisecond, Answered: 2,
 					Switches: []Switch{{ServerID: "library"}},
 				},
 			}

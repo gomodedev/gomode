@@ -46,7 +46,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -756,10 +755,9 @@ class VoiceSessionLifecycleTest {
                     assertEquals(repository.settings.value.activeServiceId, setup.serverID)
                     val names = setup.tools.map { it.name }
                     assertTrue("host tools remain available", "host_tool" in names)
-                    assertEquals(engine == VoiceLanguageModel.LOCAL_LLM, "list_servers" in names)
                     assertEquals(engine == VoiceLanguageModel.LOCAL_LLM, "switch_server" in names)
                 }
-                for (name in listOf("hang_up", "list_servers", "mute", "switch_server")) {
+                for (name in listOf("hang_up", "mute", "switch_server")) {
                     hostTool = name
                     val error =
                         runCatching {
@@ -1158,7 +1156,7 @@ class VoiceSessionLifecycleTest {
                 for (payload in listOf("[]", "42", "null")) {
                     invokeHandleToolCall(
                         session,
-                        ToolCall(MessageKind.ToolCall, payload, "list_servers", Json.parseToJsonElement(payload)),
+                        ToolCall(MessageKind.ToolCall, payload, "switch_server", Json.parseToJsonElement(payload)),
                         channel,
                     )
                     val result =
@@ -1188,12 +1186,6 @@ class VoiceSessionLifecycleTest {
             try {
                 invokeHandleToolCall(
                     session,
-                    ToolCall(MessageKind.ToolCall, "list", "list_servers", JsonObject(emptyMap())),
-                    channel,
-                )
-                assertTrue(channel.sent.single().contains(first))
-                invokeHandleToolCall(
-                    session,
                     ToolCall(
                         MessageKind.ToolCall,
                         "switch",
@@ -1203,7 +1195,7 @@ class VoiceSessionLifecycleTest {
                     channel,
                 )
                 settings.settings.first { it.activeServiceId == first }
-                assertEquals(2, channel.sent.size)
+                assertEquals(1, channel.sent.size)
                 assertTrue(channel.sent.last().contains("switch"))
                 assertNull(session.state.value.activeTool)
                 session.disconnect("test")
@@ -1218,7 +1210,7 @@ class VoiceSessionLifecycleTest {
                     channel,
                 )
                 assertEquals(first, settings.settings.value.activeServiceId)
-                assertEquals(2, channel.sent.size)
+                assertEquals(1, channel.sent.size)
             } finally {
                 session.close()
             }

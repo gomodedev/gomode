@@ -8,14 +8,14 @@
 //
 // A conversation pins its [voicetest.ServerTools] mode. Each gateway session
 // sends session.setup with one conversationID and the context
-// "Active server: <label> [<id>]". Discover on demand declares the catalog
-// tools, which reach the active server, and the native tools; a switch keeps
-// the session, and once the turn ends the client sends the new active server
-// line as context. Declare all declares the native tools and the active
-// server's MCP tools, with its MCP instructions as the system instruction; once
-// a turn ends with another server active, the client closes the session and
-// starts another, which hears only the handoff the model passed to
-// switch_server for that server.
+// "Active server: <label> [<id>]", followed by a line "Other servers: <label>
+// [<id>], …" when other servers are saved. Discover on demand declares the
+// catalog tools, which reach the active server, and the native tools; a switch
+// keeps the session, and once the turn ends the client sends the new context.
+// Declare all declares the native tools and the active server's MCP tools, with
+// its MCP instructions as the system instruction; once a turn ends with another
+// server active, the client closes the session and starts another, which hears
+// only the handoff the model passed to switch_server for that server.
 //
 // The client is sequential. It reads gateway frames only while a session
 // starts or a turn runs, and answers each tool call before reading on. A turn
@@ -55,7 +55,7 @@ import (
 
 // Server is one saved Go Mode server.
 type Server struct {
-	// ID is the server ID that list_servers reports and switch_server takes.
+	// ID is the server ID that the context lists and switch_server takes.
 	ID string
 	// Label is the name the user saved the server under.
 	Label string
@@ -217,7 +217,7 @@ type conversation struct {
 	conn             Conn
 	// declared is the server whose tools the current session declared, in Declare all.
 	declared *service
-	// sent is the active server line the current session last received.
+	// sent is the server context the current session last received.
 	sent string
 	// handoff is the trimmed handoff of the last switch_server, for the active server's next session.
 	handoff string
@@ -232,10 +232,50 @@ func (v *conversation) active() *service {
 	panic("voiceeval: unknown active server " + v.activeID)
 }
 
-// activeLine is the context line that names the active server to the model.
-func (v *conversation) activeLine() string {
-	s := v.active()
-	return fmt.Sprintf("Active server: %s [%s]", truncate(s.Label, 256), s.ID)
+// Bounds of the other servers that [conversation.serverContext] lists.
+const (
+	otherServersLimit     = 10
+	otherServerLabelLimit = 64
+)
+
+// serverContext is the context that names the active server to the model, then
+// the other saved servers in saved order, exactly as Android's
+// VoiceConversation.activeSection does.
+func (v *conversation) serverContext() string {
+	a := v.active()
+	var b strings.Builder
+	fmt.Fprintf(&b, "Active server: %s [%s]", boundedModelText(a.Label, 256), a.ID)
+	n := 0
+	for _, s := range v.services {
+		if s.ID == a.ID {
+			continue
+		}
+		if n == 0 {
+			b.WriteString("\nOther servers: ")
+		} else {
+			b.WriteString(", ")
+		}
+		if n == otherServersLimit {
+			b.WriteString("…")
+			break
+		}
+		fmt.Fprintf(&b, "%s [%s]", boundedModelText(s.Label, otherServerLabelLimit), s.ID)
+		n++
+	}
+	return b.String()
+}
+
+// boundedModelText keeps the first limit UTF-16 code units of s without
+// splitting a surrogate pair, as Android's String.boundedModelText does.
+func boundedModelText(s string, limit int) string {
+	n := 0
+	for i, r := range s {
+		n += utf16.RuneLen(r)
+		if n > limit {
+			return s[:i]
+		}
+	}
+	return s
 }
 
 // start opens a gateway session for the active server, waits for session.ready,
@@ -250,7 +290,7 @@ func (v *conversation) start(ctx context.Context, handoff string) error {
 		Kind:           voicev2.MessageKindSessionSetup,
 		Voice:          voicev2.VoiceConfig{Language: v.c.Language},
 		Tools:          v.declarations(),
-		Context:        voicev2.Context{Text: v.activeLine()},
+		Context:        voicev2.Context{Text: v.serverContext()},
 		ConversationID: v.id,
 	}
 	if v.c.ServerTools == voicetest.ServerToolsDeclare {
@@ -284,8 +324,8 @@ func (v *conversation) start(ctx context.Context, handoff string) error {
 }
 
 // flush runs once the conversation waits for the user. In Declare all it starts
-// a new session when another server is active; otherwise it sends the active
-// server line when it changed. The model made every switch, so the line
+// a new session when another server is active; otherwise it sends the server
+// context when it changed. The model made every switch, so the context
 // announces nothing.
 func (v *conversation) flush(ctx context.Context) error {
 	if v.declared != nil && v.declared.ID != v.activeID {
@@ -297,7 +337,7 @@ func (v *conversation) flush(ctx context.Context) error {
 		v.close()
 		return v.start(ctx, text)
 	}
-	if line := v.activeLine(); line != v.sent {
+	if line := v.serverContext(); line != v.sent {
 		v.sent = line
 		return v.send(ctx, &voicev2.ContextUpdate{Kind: voicev2.MessageKindContextUpdate, Context: voicev2.Context{Text: line}})
 	}
@@ -491,15 +531,15 @@ func (v *conversation) call(ctx context.Context, svc *service, method mcp.Method
 }
 
 // declarations returns the tools a new gateway session declares: the catalog tools then the native tools in
-// Discover on demand, the native tools then the active server's MCP tools in Declare all. list_servers and
-// switch_server need another server.
+// Discover on demand, the native tools then the active server's MCP tools in Declare all. switch_server
+// needs another server.
 func (v *conversation) declarations() []voicev2.ToolDeclaration {
 	var out []voicev2.ToolDeclaration
 	if v.c.ServerTools == voicetest.ServerToolsDiscover {
 		out = slices.Clone(catalogTools)
 	}
 	if len(v.services) > 1 {
-		out = append(out, hangUp, listServers, mute, switchServer[v.c.ServerTools])
+		out = append(out, hangUp, mute, v.switchServer())
 	} else {
 		out = append(out, hangUp, mute)
 	}
@@ -515,7 +555,7 @@ func (v *conversation) declarations() []voicev2.ToolDeclaration {
 // conversation, which Android does before it answers.
 func (v *conversation) execute(ctx context.Context, call *voicev2.ToolCall) (result jsontext.Value, hangUp bool) {
 	// Android answers the native tools by name, declared or not.
-	if slices.Contains([]string{hangUpTool, listServersTool, muteTool, switchServerTool}, call.Name) {
+	if slices.Contains([]string{hangUpTool, muteTool, switchServerTool}, call.Name) {
 		if call.Name == hangUpTool {
 			return nil, true
 		}
@@ -535,24 +575,14 @@ func (v *conversation) execute(ctx context.Context, call *voicev2.ToolCall) (res
 	return v.catalog(ctx, call.Name, args), false
 }
 
-// native answers list_servers, mute, and switch_server.
+// native answers mute and switch_server.
 func (v *conversation) native(name string, args map[string]jsontext.Value) jsontext.Value {
-	switch name {
-	case muteTool:
+	if name == muteTool {
 		// A text client has no microphone to mute.
 		if len(args) != 0 {
 			return errorResult("mute takes no arguments")
 		}
 		return jsontext.Value(`{}`)
-	case listServersTool:
-		if len(args) != 0 {
-			return errorResult("list_servers takes no arguments")
-		}
-		list := serverList{Servers: make([]serverEntry, 0, len(v.services))}
-		for _, s := range v.services {
-			list.Servers = append(list.Servers, serverEntry{ID: s.ID, Name: s.Label, Active: s.ID == v.activeID})
-		}
-		return mustMarshal(&list)
 	}
 	accepted := []string{"server_id"}
 	if v.c.ServerTools == voicetest.ServerToolsDeclare {
@@ -565,14 +595,14 @@ func (v *conversation) native(name string, args map[string]jsontext.Value) jsont
 		valid = valid && slices.Contains(accepted, key)
 	}
 	if !valid {
-		return errorResult("Provide a server_id from list_servers")
+		return errorResult("Provide a server_id from the context")
 	}
 	var handoff string
 	if raw, ok := args["handoff"]; ok && (raw.Kind() != '"' || json.Unmarshal(raw, &handoff) != nil || len(utf16.Encode([]rune(handoff))) > handoffMaxChars) {
 		return errorResult(fmt.Sprintf("handoff must be text of at most %d characters", handoffMaxChars))
 	}
 	if !slices.ContainsFunc(v.services, func(s *service) bool { return s.ID == id }) {
-		return errorResult("Unknown service ID: " + id)
+		return errorResult("Unknown server ID: " + id + ". Use a server ID from the context.")
 	}
 	v.activeID = id
 	v.handoff = strings.TrimSpace(handoff)
@@ -637,6 +667,29 @@ func (v *conversation) catalog(ctx context.Context, name string, args jsontext.V
 	return mustMarshal(&catalogResult{ServerID: active.ID, URL: active.URL, Result: result})
 }
 
+// switchServer is switch_server over the saved servers. Its server_id enum lists every saved server, the
+// active one included, as Android's does. In Declare all, the new server's session does not see this one,
+// so the model passes what it needs in handoff.
+func (v *conversation) switchServer() voicev2.ToolDeclaration {
+	ids := make([]string, 0, len(v.services))
+	for _, s := range v.services {
+		ids = append(ids, s.ID)
+	}
+	if v.c.ServerTools == voicetest.ServerToolsDiscover {
+		return voicev2.ToolDeclaration{
+			Name:        switchServerTool,
+			Description: switchHint + "The conversation continues with only the new server's context and tools.",
+			Parameters:  jsontext.Value(fmt.Sprintf(`{"type":"object","properties":{"server_id":{"type":"string","enum":%s}},"required":["server_id"],"additionalProperties":false}`, mustMarshal(ids))),
+		}
+	}
+	return voicev2.ToolDeclaration{
+		Name: switchServerTool,
+		Description: switchHint + "The switch starts a new session with only the new server's context and tools; it does not " +
+			"see this conversation. Put what it needs in handoff: the user's request, names, IDs, and decisions.",
+		Parameters: jsontext.Value(fmt.Sprintf(`{"type":"object","properties":{"server_id":{"type":"string","enum":%s},"handoff":{"type":"string","maxLength":%d}},"required":["server_id"],"additionalProperties":false}`, mustMarshal(ids), handoffMaxChars)),
+	}
+}
+
 // textConn is a [Conn] over a WebSocket on the gateway's text route.
 type textConn struct{ c *websocket.Conn }
 
@@ -669,16 +722,4 @@ type toolsCallResult struct {
 type rpcResponse struct {
 	Result jsontext.Value    `json:"result"`
 	Error  *mcp.JSONRPCError `json:"error"`
-}
-
-// serverList is list_servers' result.
-type serverList struct {
-	Servers []serverEntry `json:"servers"`
-}
-
-// serverEntry is one saved server in [serverList].
-type serverEntry struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Active bool   `json:"active"`
 }

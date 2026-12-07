@@ -724,7 +724,7 @@ class ServerVoiceSwitchTest {
                         composeRule.waitUntil(30_000) {
                             cookie.toolResults.any { it.optString("id") == "logout-return" }
                         }
-                        conversation.send("""{"kind":"tool.call","id":"alive","name":"list_servers","args":{}}""")
+                        conversation.send(switchCommand(cookieID, "alive"))
                         composeRule.waitUntil(30_000) { cookie.toolResults.any { it.optString("id") == "alive" } }
                         cookie.completeToolTurns = false
                         repeat(2) { index ->
@@ -779,9 +779,7 @@ class ServerVoiceSwitchTest {
                                 composeRule.onNodeWithTag("gomode-microphone-mode").performClick()
                                 composeRule.onNodeWithTag("gomode-microphone-mode").performClick()
                                 waitForMicrophoneMuted()
-                                cookie.sessions.last().send(
-                                    """{"kind":"tool.call","id":"cycle-$cycle","name":"list_servers","args":{}}""",
-                                )
+                                cookie.sessions.last().send(switchCommand(cookieID, "cycle-$cycle"))
                                 composeRule.waitUntil(30_000) {
                                     cookie.toolResults.count { it.optString("id") == "cycle-$cycle" } == 1
                                 }
@@ -849,9 +847,7 @@ class ServerVoiceSwitchTest {
                     readiness.countDown()
                     composeRule.waitUntil(30_000) { fixture.secondPageReady }
                     assertTrue(
-                        fixture.sessions.single().send(
-                            """{"kind":"tool.call","id":"after-readiness","name":"list_servers","args":{}}""",
-                        ),
+                        fixture.sessions.single().send(switchCommand(sourceID, "after-readiness")),
                     )
                     composeRule.waitUntil(30_000) {
                         fixture.toolResults.any { it.optString("id") == "after-readiness" }

@@ -228,7 +228,7 @@ func (m *measurement) result(call *voicev2.ToolCall, result jsontext.Value) erro
 		if args.Kind == "mcp" {
 			m.called = append(m.called, voicetest.CallCheck{Service: out.ServerID, Tool: args.Tool})
 		}
-	case hangUpTool, listServersTool, muteTool, discoverTool, readResourceTool:
+	case hangUpTool, muteTool, discoverTool, readResourceTool:
 	default:
 		// The client answers a server tool only while its server is active.
 		m.called = append(m.called, voicetest.CallCheck{Service: m.active, Tool: call.Name})

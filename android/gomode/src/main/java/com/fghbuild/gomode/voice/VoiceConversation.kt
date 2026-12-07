@@ -67,6 +67,8 @@ internal const val FRONTEND_NOT_READY = "Frontend not ready."
 private const val INITIAL_CONTEXT_BUDGET_MS = 500L
 private const val CATALOG_CONTEXT_BUDGET = 12_000
 private val ACTIVE_SECTION = Any()
+private const val OTHER_SERVERS_LIMIT = 10
+private const val OTHER_SERVER_LABEL_LIMIT = 64
 
 internal data class VoiceConversationState(
     val sponsor: String,
@@ -135,6 +137,7 @@ internal class VoiceConversation(
         if (sponsor != null && !frontendReadyForConnection()) throw VoiceSetupException(FRONTEND_NOT_READY)
         conversation?.lifetime?.finish()
         sentContext = emptyMap()
+        sentActive = null
         requestedSwitch = null
         handoff = null
         conversation =
@@ -267,14 +270,14 @@ internal class VoiceConversation(
                 choice = setup.voice?.choiceID.orEmpty(),
                 voice = setup.voice?.voiceName.orEmpty(),
             )
-        return declareServerTools(current, setup).copy(serviceContextText = initialContextText(current))
+        return withSessionTools(current, setup).copy(serviceContextText = initialContextText(current))
     }
 
     /** Setup for a new local model session in this conversation: [base] with the active server's tools. */
     fun restartLocal(base: VoiceSetup): VoiceSetup {
         val current = conversation ?: throw VoiceSetupException("Voice conversation ended")
         requireCurrent()
-        return declareServerTools(current, base).copy(serviceContextText = contextText())
+        return withSessionTools(current, base).copy(serviceContextText = contextText())
     }
 
     /**
@@ -291,15 +294,18 @@ internal class VoiceConversation(
         return if (serviceID == active.serviceID) "Handoff from the previous server's session:\n$text" else ""
     }
 
-    // DISCOVER keeps the catalog tools; DECLARE replaces them for the active server.
-    private fun declareServerTools(
+    // Declares the tools of a new model session: the native tools for the servers saved now, after the
+    // catalog tools in DISCOVER and before the active server's tools in DECLARE. Recovery reuses a
+    // cached setup, so it redeclares them too.
+    private fun withSessionTools(
         current: Conversation,
         setup: VoiceSetup,
     ): VoiceSetup {
-        if (current.settings.serverTools != ServerTools.DECLARE) return setup
+        val native = nativeVoiceTools(current.settings, settingsRepository.settings.value.services)
+        if (current.settings.serverTools != ServerTools.DECLARE) return setup.copy(tools = serviceCatalogTools + native)
         val declared = catalog.declare(activeKey())
         current.declared = declared
-        val tools = nativeVoiceTools(current.settings) + declared.tools
+        val tools = native + declared.tools
         Log.i(
             "GoModeVoice",
             "Declared ${tools.size} tools for ${declared.server.serviceID} " +
@@ -326,10 +332,9 @@ internal class VoiceConversation(
                                 }?.label ?: "Go Mode",
                         serverID = settings.activeServiceId.takeIf { it.isNotEmpty() },
                         mcpClient = null,
-                        tools = nativeVoiceTools(settings) + serviceCatalogTools,
                         systemInstruction =
                             "",
-                    ).let { declareServerTools(current, it) }
+                    ).let { withSessionTools(current, it) }
                     .copy(serviceContextText = initialContextText(current))
             prepared = true
             return LocalConversationPreparation(setup, current.lifetime)
@@ -355,6 +360,10 @@ internal class VoiceConversation(
     // sets the session baseline.
     private var sentContext: Map<Any, String> = emptyMap()
 
+    // The active server the current model session last heard of. A switch is a change of this ID; a
+    // renamed, added, or removed server changes the active section without one.
+    private var sentActive: String? = null
+
     // The server whose switch the model requested; its own tool result already confirms the change.
     private var requestedSwitch: String? = null
 
@@ -368,12 +377,27 @@ internal class VoiceConversation(
         return listOfNotNull(ACTIVE_SECTION to activeSection(active), context?.let { active to it }).toMap()
     }
 
+    // Names the active server, then the other saved servers in saved order, so the model can pass
+    // their IDs to switch_server:
+    //
+    //   Active server: <label> [<id>]
+    //   Other servers: <label> [<id>], <label> [<id>]
+    //
+    // The second line is absent with one saved server. Labels are user text, bounded like the
+    // active label but shorter; after OTHER_SERVERS_LIMIT servers, ", …" marks the cut. The
+    // internal/voiceeval client mirrors this text exactly.
     private fun activeSection(active: ServiceShellKey): String {
-        val label =
-            settingsRepository.settings.value.services
-                .firstOrNull { it.id == active.serviceID }
-                ?.label ?: active.url
-        return "Active server: ${label.boundedModelText(256)} [${active.serviceID}]"
+        val services = settingsRepository.settings.value.services
+        val label = services.firstOrNull { it.id == active.serviceID }?.label ?: active.url
+        val line = "Active server: ${label.boundedModelText(256)} [${active.serviceID}]"
+        val others = services.filter { it.id != active.serviceID }
+        if (others.isEmpty()) return line
+        val listed =
+            others.take(OTHER_SERVERS_LIMIT).joinToString(", ") {
+                "${it.label.boundedModelText(OTHER_SERVER_LABEL_LIMIT)} [${it.id}]"
+            }
+        val cut = if (others.size > OTHER_SERVERS_LIMIT) ", …" else ""
+        return "$line\nOther servers: $listed$cut"
     }
 
     private fun activeKey(): ServiceShellKey {
@@ -401,6 +425,7 @@ internal class VoiceConversation(
     fun contextText(): String {
         val sections = contextSections()
         sentContext = sections
+        sentActive = activeKey().serviceID
         requestedSwitch = null
         return modelContextText(sections.values, CATALOG_CONTEXT_BUDGET, CATALOG_CONTEXT_BUDGET)
     }
@@ -408,8 +433,8 @@ internal class VoiceConversation(
     /** Whether the next contextUpdate() announces a server switch, without recording anything as sent. */
     fun announcesSwitch(): Boolean {
         if (sentContext.isEmpty()) return false
-        val active = activeKey()
-        return sentContext[ACTIVE_SECTION] != activeSection(active) && requestedSwitch != active.serviceID
+        val active = activeKey().serviceID
+        return sentActive != active && requestedSwitch != active
     }
 
     /**
@@ -423,8 +448,10 @@ internal class VoiceConversation(
         val sections = contextSections()
         val changed = sections.filter { (key, text) -> sentContext[key] != text }
         sentContext = sections
-        val switched = ACTIVE_SECTION in changed
-        val announce = switched && requestedSwitch != activeKey().serviceID
+        val active = activeKey().serviceID
+        val switched = sentActive != active
+        sentActive = active
+        val announce = switched && requestedSwitch != active
         if (switched) requestedSwitch = null
         val text = modelContextText(changed.values, CATALOG_CONTEXT_BUDGET, CATALOG_CONTEXT_BUDGET)
         if (text.isEmpty()) return null

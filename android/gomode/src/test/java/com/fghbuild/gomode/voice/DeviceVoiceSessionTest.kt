@@ -453,7 +453,7 @@ class DeviceVoiceSessionTest {
                         socket.accepted = false
                         backend.onMessage(
                             socket,
-                            """{"kind":"tool.call","id":"list","name":"list_servers","args":{}}""",
+                            """{"kind":"tool.call","id":"mute","name":"mute","args":{}}""",
                         )
                     }
                     runCurrent()
@@ -1155,10 +1155,10 @@ class DeviceVoiceSessionTest {
                     backend.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
                     backend.onMessage(
                         socket,
-                        """{"kind":"tool.call","id":"final-list","name":"list_servers","args":{}}""",
+                        """{"kind":"tool.call","id":"final-mute","name":"mute","args":{}}""",
                     )
                     socket.awaitSent { frames ->
-                        frames.any { it.contains("tool.result") && it.contains("final-list") }
+                        frames.any { it.contains("tool.result") && it.contains("final-mute") }
                     }
                     backend.onMessage(socket, """{"kind":"assistant.text.delta","text":"Buffered tail"}""")
                     session.announce("Queued alert")
@@ -2894,7 +2894,7 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
-    fun `local engine dispatches native hang up and server listing commands`() =
+    fun `local engine dispatches native hang up and server switch commands`() =
         runTest {
             val speech = FakeSpeech()
             val repo = SettingsRepository(MemoryPreferences())
@@ -2921,16 +2921,16 @@ class DeviceVoiceSessionTest {
                                     com.fghbuild.voicegateway.sdk.v2.ToolCall,
                                 ) -> kotlinx.serialization.json.JsonElement?,
                             ) {
-                                val servers =
+                                val switched =
                                     onToolCall(
                                         com.fghbuild.voicegateway.sdk.v2.ToolCall(
                                             kind = com.fghbuild.voicegateway.sdk.v2.MessageKind.ToolCall,
-                                            id = "list-local",
-                                            name = "list_servers",
-                                            args = kotlinx.serialization.json.JsonObject(emptyMap()),
+                                            id = "switch-local",
+                                            name = SWITCH_SERVER_TOOL_NAME,
+                                            args = Json.parseToJsonElement("""{"server_id":"$serverId"}"""),
                                         ),
                                     )
-                                assertTrue(servers.toString().contains(serverId))
+                                assertTrue(switched.toString().contains(serverId))
                                 turnProcessed = true
                                 onToolCall(
                                     com.fghbuild.voicegateway.sdk.v2.ToolCall(
@@ -3396,7 +3396,7 @@ class DeviceVoiceSessionTest {
                 for (payload in listOf("[]", "42", "null")) {
                     connected.onMessage(
                         socket,
-                        """{"kind":"tool.call","id":"bad","name":"list_servers","args":$payload}""",
+                        """{"kind":"tool.call","id":"bad","name":"switch_server","args":$payload}""",
                     )
                     assertTrue(socket.sent.last().contains("JSON object"))
                 }

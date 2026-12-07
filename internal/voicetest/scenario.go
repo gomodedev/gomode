@@ -91,7 +91,7 @@ type CallCheck struct {
 
 // Service is one fixture Go Mode service.
 type Service struct {
-	// ID is the server ID that recordings use in list_servers results and in server_id arguments.
+	// ID is the server ID that recordings use in the context and in server_id arguments.
 	// A client that generates its own IDs maps them to these.
 	ID string `json:"id"`
 	// Label is the name the user saved the service under, unique regardless of case.

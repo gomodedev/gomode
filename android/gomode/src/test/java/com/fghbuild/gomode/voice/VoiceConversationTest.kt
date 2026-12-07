@@ -80,8 +80,8 @@ class VoiceConversationTest {
             try {
                 owner.begin(false)
                 assertNull("setup sends the baseline, not an update", owner.contextUpdate())
-                // The line names the bounded label, not the URL.
-                assertEquals("Active server: Server [$id]", owner.contextText())
+                // The lines name bounded labels, not URLs.
+                assertEquals("Active server: Server [$id]\nOther servers: Other [$other]", owner.contextText())
                 assertNull(owner.contextUpdate())
                 val pending = PendingVoiceContext { owner }
                 pending.markContextChanged()
@@ -91,7 +91,8 @@ class VoiceConversationTest {
                 assertTrue("a pending switch announces before any alert", pending.announces())
                 assertEquals(
                     VoiceContextUpdate(
-                        "New notification: active server changed.\n\nActive server: Other [$other]",
+                        "New notification: active server changed.\n\n" +
+                            "Active server: Other [$other]\nOther servers: Server [$id]",
                         generate = true,
                     ),
                     pending.drain(announce = true),
@@ -102,12 +103,59 @@ class VoiceConversationTest {
                 owner.switchTo(id, null)
                 repository.settings.first { it.activeServiceId == id }
                 assertFalse(owner.announcesSwitch())
-                assertEquals(VoiceContextUpdate("Active server: Server [$id]", generate = false), owner.contextUpdate())
+                assertEquals(
+                    VoiceContextUpdate("Active server: Server [$id]\nOther servers: Other [$other]", generate = false),
+                    owner.contextUpdate(),
+                )
+                // A renamed server is no switch: the new list arrives without a notification.
+                repository.updateService(other, "Renamed", "https://other.test")
+                repository.settings.first { s -> s.services.any { it.label == "Renamed" } }
+                assertFalse(owner.announcesSwitch())
+                assertEquals(
+                    VoiceContextUpdate(
+                        "Active server: Server [$id]\nOther servers: Renamed [$other]",
+                        generate = false,
+                    ),
+                    owner.contextUpdate(),
+                )
                 repository.switchService(other)
                 repository.settings.first { it.activeServiceId == other }
                 assertTrue("a request covers one switch only", checkNotNull(owner.contextUpdate()).generate)
                 owner.begin(false)
                 assertNull("a new conversation starts without a baseline", owner.contextUpdate())
+            } finally {
+                owner.finish()
+                catalog.close()
+                entries.values.forEach { it.close() }
+            }
+        }
+
+    @Test
+    fun otherServersAreBoundedAndTheCutIsMarked() =
+        runTest {
+            val repository = SettingsRepository(MemoryPreferences())
+            val long = "x".repeat(63) + "😀tail"
+            val others = (0..10).map { repository.addService(if (it == 0) long else "S$it", "https://s$it.test") }
+            val id = repository.addService("Active", "https://active.test")
+            repository.settings.first { it.activeServiceId == id }
+            val entries =
+                repository.settings.value.services.associate { service ->
+                    val key = ServiceShellKey(service.id, service.url)
+                    key to ServiceShellSession(key) {}.also { authenticate(it, "identity") }
+                }
+            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { entries }
+            try {
+                owner.begin(false)
+                // A label keeps at most 64 UTF-16 code units, never half a surrogate pair. The eleventh
+                // other server is cut.
+                val listed =
+                    listOf("x".repeat(63) + " [${others[0]}]") +
+                        (1..9).map { "S$it [${others[it]}]" }
+                assertEquals(
+                    "Active server: Active [$id]\nOther servers: ${listed.joinToString(", ")}, …",
+                    owner.contextText(),
+                )
             } finally {
                 owner.finish()
                 catalog.close()

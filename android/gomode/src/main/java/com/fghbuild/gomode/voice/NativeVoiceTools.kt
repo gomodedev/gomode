@@ -1,24 +1,36 @@
 // Native voice tool declarations and dispatch for call control and saved server selection.
 //
-// list_servers returns saved server IDs, names, and active status. switch_server and the native
-// picker change the visible page and the server the model can use while preserving one transport,
-// Telecom call, audio owner, transcript, and foreground notification. Only the active server's
-// context and tools reach the model, including a server without a voice gateway. A switch the model
-// did not request reaches it as a notification. Focus and participant context wait for
-// pending tool results and model turn completion; an idle turn can complete without speech, while
-// playback blocks context delivery until speech ends. Shared voice state reaches every retained
-// page, and native notifications are suppressed for every participant while shared voice is active.
+// switch_server and the native picker change the visible page and the server the model can use
+// while preserving one transport, Telecom call, audio owner, transcript, and foreground notification.
+// The model finds server IDs in the context, which names the active server and up to ten others
+// (VoiceConversation's activeSection), and in switch_server's server_id enum, which holds every
+// saved ID, so a server the context cuts stays selectable by ID. The enum keeps the
+// active server's ID: in Discover on demand the declaration outlives a switch, so the server just
+// left must stay selectable. Only the active server's context and tools reach the model, including
+// a server without a voice gateway. A switch the model did not request reaches it as a
+// notification. Focus and participant context wait for pending tool results and model turn
+// completion; an idle turn can complete without speech, while playback blocks context delivery
+// until speech ends. Shared voice state reaches every retained page, and native notifications are
+// suppressed for every participant while shared voice is active.
+//
+// Each model session declares the enum from the servers saved when it starts. Neither the gateway
+// protocol nor the local engines can change declarations within a session, and replacing a
+// session to redeclare would drop everything the model heard. So a server saved or deleted
+// mid-session reaches the model as a context update at once, and in the enum at the next model
+// session: a Declare-all switch, a transport recovery, or the next call. Until then the dispatch
+// below rejects an ID that is no longer saved, and the user can pick a newly saved server natively.
 //
 // In ServerTools.DECLARE mode a switch starts a new model session that does not see this one, so
 // switch_server also takes an optional handoff: the context the model chooses to carry to the new
 // server. VoiceConversation holds it for that server's session; nothing else from the previous
 // session reaches it.
 //
-// The nativeTools names are reserved: hosted MCP and frontend tools must use other names. Keyword
+// The nativeVoiceToolNames are reserved: hosted MCP and frontend tools must use other names. Keyword
 // engines cannot validate the server tools' argument schemas and do not advertise these tools.
 package com.fghbuild.gomode.voice
 
 import com.fghbuild.gomode.data.ServerTools
+import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.VoiceLanguageModel
@@ -34,105 +46,99 @@ internal const val HANG_UP_TOOL_NAME = "hang_up"
 internal const val MUTE_TOOL_NAME = "mute"
 internal const val SWITCH_SERVER_TOOL_NAME = "switch_server"
 
-private val nativeTools =
-    listOf(
-        ToolDescriptor(
-            name = HANG_UP_TOOL_NAME,
-            description =
-                "End the current voice conversation immediately when the user asks to hang up, " +
-                    "end the call, or stop voice mode.",
-            inputSchema = buildJsonObject { put("type", "object") },
-        ),
-        ToolDescriptor(
-            name = "list_servers",
-            description = "List saved Go Mode servers with their IDs, names, and which server is active.",
-            inputSchema =
-                buildJsonObject {
-                    put("type", "object")
-                    put("additionalProperties", false)
-                },
-        ),
-        ToolDescriptor(
-            name = MUTE_TOOL_NAME,
-            description =
-                "Mute the microphone during your reply and ignore the user's next spoken turn. " +
-                    "Call it when asked to mute, then answer the rest of the request in your current reply.",
-            inputSchema =
-                buildJsonObject {
-                    put("type", "object")
-                    put("additionalProperties", false)
-                },
-        ),
-        ToolDescriptor(
-            name = SWITCH_SERVER_TOOL_NAME,
-            description =
-                "Switch the active Go Mode server when the user asks. First use list_servers to find the server ID. " +
-                    "Ask which server if the name is ambiguous. " +
-                    "The conversation continues with only the new server's context and tools.",
-            inputSchema =
-                buildJsonObject {
-                    put("type", "object")
-                    put(
-                        "properties",
-                        buildJsonObject {
-                            put("server_id", buildJsonObject { put("type", "string") })
-                        },
-                    )
-                    put("required", buildJsonArray { add(JsonPrimitive("server_id")) })
-                    put("additionalProperties", false)
-                },
-        ),
+private val hangUpTool =
+    ToolDescriptor(
+        name = HANG_UP_TOOL_NAME,
+        description =
+            "End the current voice conversation immediately when the user asks to hang up, " +
+                "end the call, or stop voice mode.",
+        inputSchema = buildJsonObject { put("type", "object") },
     )
 
-internal val nativeVoiceToolNames = nativeTools.map { it.name }.toSet()
+private val muteTool =
+    ToolDescriptor(
+        name = MUTE_TOOL_NAME,
+        description =
+            "Mute the microphone during your reply and ignore the user's next spoken turn. " +
+                "Call it when asked to mute, then answer the rest of the request in your current reply.",
+        inputSchema =
+            buildJsonObject {
+                put("type", "object")
+                put("additionalProperties", false)
+            },
+    )
+
+internal val nativeVoiceToolNames = setOf(HANG_UP_TOOL_NAME, MUTE_TOOL_NAME, SWITCH_SERVER_TOOL_NAME)
 
 internal const val HANDOFF_MAX_CHARS = 2_000
 
-// Replaces switch_server when the new server's session starts without this conversation.
-private val declaredSwitchTool =
-    ToolDescriptor(
+private const val SWITCH_HINT =
+    "Switch the active Go Mode server when the user asks. Pass the server ID shown in brackets after its name " +
+        "in the context. Ask which server if the name is ambiguous. "
+
+// switch_server for [services]; in DECLARE mode the new server's session does not see this one, so
+// the model passes what it needs in handoff.
+private fun switchServerTool(
+    serverTools: ServerTools,
+    services: List<ServiceInstance>,
+): ToolDescriptor {
+    val declare = serverTools == ServerTools.DECLARE
+    return ToolDescriptor(
         name = SWITCH_SERVER_TOOL_NAME,
         description =
-            "Switch the active Go Mode server when the user asks. First use list_servers to find the server ID. " +
-                "Ask which server if the name is ambiguous. " +
-                "The switch starts a new session with only the new server's context and tools; it does not see " +
-                "this conversation. Put what it needs in handoff: the user's request, names, IDs, and decisions.",
+            SWITCH_HINT +
+                if (declare) {
+                    "The switch starts a new session with only the new server's context and tools; it does not " +
+                        "see this conversation. Put what it needs in handoff: the user's request, names, IDs, " +
+                        "and decisions."
+                } else {
+                    "The conversation continues with only the new server's context and tools."
+                },
         inputSchema =
             buildJsonObject {
                 put("type", "object")
                 put(
                     "properties",
                     buildJsonObject {
-                        put("server_id", buildJsonObject { put("type", "string") })
                         put(
-                            "handoff",
+                            "server_id",
                             buildJsonObject {
                                 put("type", "string")
-                                put("maxLength", HANDOFF_MAX_CHARS)
+                                put("enum", buildJsonArray { services.forEach { add(JsonPrimitive(it.id)) } })
                             },
                         )
+                        if (declare) {
+                            put(
+                                "handoff",
+                                buildJsonObject {
+                                    put("type", "string")
+                                    put("maxLength", HANDOFF_MAX_CHARS)
+                                },
+                            )
+                        }
                     },
                 )
                 put("required", buildJsonArray { add(JsonPrimitive("server_id")) })
                 put("additionalProperties", false)
             },
     )
+}
 
-internal fun nativeVoiceTools(settings: SettingsState): List<ToolDescriptor> {
+/**
+ * The native tools of a model session. [settings] are the conversation's, whose language model and
+ * server tools mode hold for its lifetime; [services] are the servers saved when the session starts.
+ */
+internal fun nativeVoiceTools(
+    settings: SettingsState,
+    services: List<ServiceInstance>,
+): List<ToolDescriptor> {
     // Keyword engines match description words and emit free-form query arguments.
     // They cannot safely select or validate these conversational commands.
     if (settings.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.NEEDLE_WHISTLE) {
         return emptyList()
     }
-    return nativeTools
-        .filter { it.name == HANG_UP_TOOL_NAME || it.name == MUTE_TOOL_NAME || settings.services.size > 1 }
-        .map {
-            if (it.name == SWITCH_SERVER_TOOL_NAME && settings.serverTools == ServerTools.DECLARE) {
-                declaredSwitchTool
-            } else {
-                it
-            }
-        }
+    if (services.size < 2) return listOf(hangUpTool, muteTool)
+    return listOf(hangUpTool, muteTool, switchServerTool(settings.serverTools, services))
 }
 
 internal suspend fun executeNativeVoiceTool(
@@ -154,44 +160,22 @@ internal suspend fun executeNativeVoiceTool(
         onMute()
         return JsonObject(emptyMap())
     }
-    requireLoadedVoiceSettings(settingsRepository.settings.value)
-    return when (name) {
-        "list_servers" -> {
-            require(args.isEmpty()) { "list_servers takes no arguments" }
-            val settings = settingsRepository.settings.value
-            buildJsonObject {
-                put(
-                    "servers",
-                    buildJsonArray {
-                        settings.services.forEach { service ->
-                            add(
-                                buildJsonObject {
-                                    put("id", service.id)
-                                    put("name", service.label)
-                                    put("active", service.id == settings.activeServiceId)
-                                },
-                            )
-                        }
-                    },
-                )
-            }
+    val settings = settingsRepository.settings.value
+    requireLoadedVoiceSettings(settings)
+    val id = (args["server_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    val accepted =
+        if (settings.serverTools == ServerTools.DECLARE) {
+            setOf("server_id", "handoff")
+        } else {
+            setOf("server_id")
         }
-
-        else -> {
-            val id = (args["server_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-            val accepted =
-                if (settingsRepository.settings.value.serverTools == ServerTools.DECLARE) {
-                    setOf("server_id", "handoff")
-                } else {
-                    setOf("server_id")
-                }
-            require(accepted.containsAll(args.keys) && !id.isNullOrBlank()) { "Provide a server_id from list_servers" }
-            val handoff = args["handoff"]?.let { (it as? JsonPrimitive)?.takeIf { it.isString }?.content }
-            require(args["handoff"] == null || (handoff != null && handoff.length <= HANDOFF_MAX_CHARS)) {
-                "handoff must be text of at most $HANDOFF_MAX_CHARS characters"
-            }
-            switchServer(id, handoff?.trim()?.takeIf { it.isNotEmpty() })
-            buildJsonObject { put("server_id", id) }
-        }
+    require(accepted.containsAll(args.keys) && !id.isNullOrBlank()) { "Provide a server_id from the context" }
+    val handoff = args["handoff"]?.let { (it as? JsonPrimitive)?.takeIf { it.isString }?.content }
+    require(args["handoff"] == null || (handoff != null && handoff.length <= HANDOFF_MAX_CHARS)) {
+        "handoff must be text of at most $HANDOFF_MAX_CHARS characters"
     }
+    // The declared enum can lag the saved servers until the next model session.
+    require(settings.services.any { it.id == id }) { "Unknown server ID: $id. Use a server ID from the context." }
+    switchServer(id, handoff?.trim()?.takeIf { it.isNotEmpty() })
+    return buildJsonObject { put("server_id", id) }
 }

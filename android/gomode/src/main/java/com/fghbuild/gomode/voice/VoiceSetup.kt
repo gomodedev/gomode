@@ -24,7 +24,6 @@ import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.service.VoiceTokenClient
 import com.fghbuild.gomode.service.readInitialServiceContext
 import com.fghbuild.gomode.service.resolveServiceURL
-import com.fghbuild.gomode.service.serviceCatalogTools
 import com.fghbuild.gomode.service.serviceOrigin
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
 import com.fghbuild.voicegateway.sdk.v2.ServiceAuthorization
@@ -193,7 +192,8 @@ internal suspend fun prepareVoiceSetup(
     val client = participant?.client
     val systemInstruction =
         participant?.instructions.orEmpty()
-    val tools = (participant?.tools ?: serviceCatalogTools) + nativeVoiceTools(settings)
+    // VoiceConversation declares the tools of catalog sessions, which outlive these settings.
+    val tools = participant?.let { it.tools + nativeVoiceTools(settings, settings.services) }.orEmpty()
     val serviceContextText =
         if (participant == null) {
             // The conversation's item streams own setup and subsequent context.
