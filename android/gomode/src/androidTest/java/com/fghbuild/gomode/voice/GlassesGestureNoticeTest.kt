@@ -2,6 +2,7 @@
 package com.fghbuild.gomode.voice
 
 import android.Manifest
+import android.app.NotificationManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
@@ -32,6 +33,7 @@ import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
+import com.fghbuild.gomode.glasses.GlassesService
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.GoModeApp
 import com.fghbuild.gomode.ui.theme.GoModeTheme
@@ -72,8 +74,9 @@ class GlassesGestureNoticeTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    // These glasses hold no link notification, so there is no Talk to point at.
     @Test
-    fun aDoubleTapWhileGoModeIsInTheBackgroundAsksToOpenIt() =
+    fun aDoubleTapWhileGoModeIsInTheBackgroundWithoutTheLinkNotificationAsksToOpenIt() =
         withGoMode { firmware, _ ->
             // ActivityScenario.moveToState(CREATED) took 46 s to stop the Activity here; Home stops it at once.
             UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressHome()
@@ -83,6 +86,11 @@ class GlassesGestureNoticeTest {
                         Lifecycle.State.STARTED,
                     )
                 }
+            }
+            // The notice reads the app's active notifications, which earlier tests' links may still hold.
+            val notifications = context.getSystemService(NotificationManager::class.java)
+            composeRule.waitUntil(TIMEOUT_MS) {
+                notifications.activeNotifications.none { it.id == GlassesService.NOTIFICATION_ID }
             }
             firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
             awaitShown(firmware, context.getString(R.string.glasses_notice_open_app))
@@ -96,12 +104,12 @@ class GlassesGestureNoticeTest {
         }
 
     @Test
-    fun aDoubleTapInSettingsSaysVoiceIsNotReady() =
+    fun aDoubleTapInSettingsAsksToCloseThem() =
         withGoMode { firmware, _ ->
             composeRule.onNodeWithContentDescription("Settings").performClick()
             composeRule.waitForIdle()
             firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
-            awaitShown(firmware, context.getString(R.string.glasses_notice_voice_unavailable))
+            awaitShown(firmware, context.getString(R.string.glasses_notice_close_settings))
         }
 
     @Test

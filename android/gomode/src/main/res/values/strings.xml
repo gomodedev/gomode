@@ -4,4 +4,5 @@
     <string name="service_alerts_notification_channel">Go Mode alerts</string>
     <string name="glasses_channel_name">Glasses connection</string>
     <string name="glasses_disconnect">Disconnect</string>
+    <string name="glasses_talk">Talk</string>
 </resources>

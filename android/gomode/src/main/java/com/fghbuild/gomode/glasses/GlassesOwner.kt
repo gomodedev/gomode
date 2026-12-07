@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,6 +59,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -270,6 +272,16 @@ internal class GlassesOwner(
     private val mutableState = MutableStateFlow(GlassesState())
     val state: StateFlow<GlassesState> = mutableState.asStateFlow()
 
+    /**
+     * Whether the wearer can start voice from outside the app: a service is active to talk to, and no
+     * voice session that [trackVoiceHeadGestures] follows is starting or running. The link notification
+     * offers its Talk action while this holds; see [GlassesService].
+     */
+    val talkAvailable: StateFlow<Boolean> =
+        combine(settingsRepository.settings, activeVoiceObservers) { settings, voice ->
+            settings.activeServiceURL.isNotBlank() && voice.isEmpty()
+        }.stateIn(scope, SharingStarted.Eagerly, false)
+
     private val mutableMicrophone = MutableStateFlow<GlassesMicrophone?>(null)
 
     /** The connected glasses' microphone, or null while no connected glasses have one. */
@@ -312,7 +324,9 @@ internal class GlassesOwner(
     /**
      * Each action of the connected glasses that the [takeActionsFirst] handler leaves; see
      * [GlassesDisplay.actions], while nobody [inspectInputs]. While nothing collects them, as when
-     * no Activity is open to start voice, an action instead shows a notice that says why it cannot act.
+     * no Activity is open to start voice, an action instead shows a notice that says why it cannot act:
+     * a voice toggle points at the link notification's Talk action, which Android lets start the
+     * microphone where a gesture alone cannot.
      */
     val actions: SharedFlow<GlassesAction> = mutableActions.asSharedFlow()
 
@@ -480,8 +494,14 @@ internal class GlassesOwner(
             mutableActions.subscriptionCount.value == 0 -> {
                 val notice =
                     when (action) {
-                        GlassesAction.TOGGLE_MUTE -> R.string.glasses_notice_voice_off
-                        GlassesAction.TOGGLE_VOICE -> R.string.glasses_notice_open_app
+                        GlassesAction.TOGGLE_MUTE -> {
+                            R.string.glasses_notice_voice_off
+                        }
+
+                        GlassesAction.TOGGLE_VOICE -> {
+                            val service = settingsRepository.settings.value.activeServiceURL
+                            GlassesService.backgroundVoiceNotice(appContext, service.isNotBlank())
+                        }
                     }
                 notify(appContext.getString(notice))
             }

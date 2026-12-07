@@ -1,4 +1,4 @@
-// Tests that the glasses foreground service runs exactly while a link runs, its notification, and its Disconnect action.
+// Tests that the glasses foreground service runs while a link runs, and its notification's Talk and Disconnect.
 package com.fghbuild.gomode.glasses
 
 import android.Manifest
@@ -6,12 +6,14 @@ import android.app.Application
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.bluetooth.BluetoothManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Bundle
 import com.fghbuild.eveng2.G2Arm
 import com.fghbuild.eveng2.G2Charge
 import com.fghbuild.eveng2.G2Pair
@@ -19,6 +21,8 @@ import com.fghbuild.eveng2.G2Protocol
 import com.fghbuild.eveng2.G2Scanner
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
+import com.fghbuild.gomode.MainActivity
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -27,6 +31,7 @@ import com.fghbuild.halo.ble.HaloDeviceType
 import com.fghbuild.halo.testing.FakeHaloTransport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -38,6 +43,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -162,6 +168,127 @@ class GlassesServiceTest {
         }
 
     @Test
+    fun theNotificationOffersTalkOnlyWithAServiceAndWithoutVoice() =
+        runServiceTest {
+            connect(HALO)
+            deliverStart()
+            assertEquals(listOf("Disconnect"), actionTitles())
+
+            repository.addService("Local stack", "https://example.com")
+            repository.settings.first { it.activeServiceURL.isNotBlank() }
+            runCurrent()
+            assertEquals(listOf("Talk", "Disconnect"), actionTitles())
+
+            // The voice call notification offers hang-up while voice starts or runs.
+            val voice = MutableStateFlow(true)
+            backgroundScope.launch { owner.trackVoiceHeadGestures(voice) }
+            runCurrent()
+            assertEquals(listOf("Disconnect"), actionTitles())
+
+            voice.value = false
+            runCurrent()
+            assertEquals(listOf("Talk", "Disconnect"), actionTitles())
+        }
+
+    // Android removes the notification when the released service stops; its onDestroy, which ends the
+    // following, runs later. A change in between must not post the notification again.
+    @Test
+    fun aReleasedServiceNoLongerPostsItsNotification() =
+        runServiceTest {
+            connect(HALO)
+            deliverStart()
+            val notifications = context.getSystemService(NotificationManager::class.java)
+            GlassesService.release(context, owner)
+            notifications.cancel(GlassesService.NOTIFICATION_ID)
+
+            repository.addService("Local stack", "https://example.com")
+            repository.settings.first { it.activeServiceURL.isNotBlank() }
+            runCurrent()
+            assertTrue(notifications.activeNotifications.none { it.id == GlassesService.NOTIFICATION_ID })
+        }
+
+    @Test
+    fun onlyTheTalkActionsOwnIntentAsksGoModeToTalk() =
+        runServiceTest {
+            repository.addService("Local stack", "https://example.com")
+            repository.settings.first { it.activeServiceURL.isNotBlank() }
+            connect(HALO)
+            deliverStart()
+            val talk = shownNotification().actions.single { it.title == "Talk" }.actionIntent
+            assertTrue(talk.isActivity)
+            assertTrue(talk.isImmutable)
+            val request = shadowOf(talk).savedIntent
+            assertEquals(MainActivity::class.java.name, request.component?.className)
+            assertTrue(GlassesService.isTalkRequest(request))
+
+            // MainActivity is exported: another app can copy the action but not the nonce.
+            assertFalse(GlassesService.isTalkRequest(Intent(request).putExtra("glasses_talk", "guess")))
+            assertFalse(GlassesService.isTalkRequest(Intent(request).setAction(null)))
+            // Recents relaunch a task with the intent that started it.
+            assertFalse(
+                GlassesService.isTalkRequest(Intent(request).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)),
+            )
+        }
+
+    @Test
+    fun aTalkActionKeepsThisProcesssNonceOverAnEarlierProcesssPendingIntent() =
+        runServiceTest {
+            // Android can keep the PendingIntent an earlier process made for Talk, with that process's nonce.
+            PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java)
+                    .setAction("com.fghbuild.gomode.action.GLASSES_TALK")
+                    .putExtra("glasses_talk", "an earlier process")
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+            repository.addService("Local stack", "https://example.com")
+            repository.settings.first { it.activeServiceURL.isNotBlank() }
+            connect(HALO)
+            deliverStart()
+            val talk = shownNotification().actions.single { it.title == "Talk" }.actionIntent
+            assertTrue(GlassesService.isTalkRequest(shadowOf(talk).savedIntent))
+        }
+
+    @Test
+    fun onlyThisProcessRestoresAPendingTalkRequest() {
+        val pending = Bundle().also { GlassesService.saveTalkRequest(it, pending = true) }
+        assertTrue(GlassesService.restoreTalkRequest(pending))
+        val handled = Bundle().also { GlassesService.saveTalkRequest(it, pending = false) }
+        assertFalse(GlassesService.restoreTalkRequest(handled))
+        // An Activity restored after Android replaced the process holds that process's nonce.
+        val replaced = Bundle().apply { putString("glasses_talk", "an earlier process") }
+        assertFalse(GlassesService.restoreTalkRequest(replaced))
+    }
+
+    @Test
+    fun theBackgroundVoiceNoticePointsAtTalkOnlyWhileTheNotificationShows() =
+        runServiceTest {
+            fun notice(serviceActive: Boolean = true) =
+                context.getString(GlassesService.backgroundVoiceNotice(context, serviceActive))
+            val talk = context.getString(R.string.glasses_notice_talk)
+            val openApp = context.getString(R.string.glasses_notice_open_app)
+            assertEquals(context.getString(R.string.glasses_notice_add_service), notice(serviceActive = false))
+            // Without a link, no notification shows.
+            assertEquals(openApp, notice())
+
+            connect(HALO)
+            deliverStart()
+            assertEquals(talk, notice())
+
+            val notifications = context.getSystemService(NotificationManager::class.java)
+            shadowOf(notifications).setNotificationsEnabled(false)
+            assertEquals(openApp, notice())
+            shadowOf(notifications).setNotificationsEnabled(true)
+
+            val channel = notifications.getNotificationChannel(shownNotification().channelId)
+            channel.importance = NotificationManager.IMPORTANCE_NONE
+            notifications.createNotificationChannel(channel)
+            assertEquals(openApp, notice())
+        }
+
+    @Test
     fun aLinkThatEndsBeforeTheStartArrivesStillPromotesThenStops() =
         runServiceTest {
             transport.hangConnects = true
@@ -235,6 +362,8 @@ class GlassesServiceTest {
         shadowOf(context.getSystemService(NotificationManager::class.java))
             .allNotifications
             .single()
+
+    private fun actionTitles(): List<String> = shownNotification().actions.map { it.title.toString() }
 
     private fun shownText(): String? = shownNotification().extras.getString(Notification.EXTRA_TEXT)
 }

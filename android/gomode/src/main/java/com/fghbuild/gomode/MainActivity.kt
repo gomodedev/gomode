@@ -1,4 +1,4 @@
-// Hosts the ordinary shell, authorized car calls, and source-specific notification navigation.
+// Hosts the ordinary shell, authorized car calls, the glasses notification's Talk, and notification navigation.
 package com.fghbuild.gomode
 
 import android.app.KeyguardManager
@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.fghbuild.gomode.data.SettingsLoadState
+import com.fghbuild.gomode.glasses.GlassesService
 import com.fghbuild.gomode.service.ServiceNotificationDestination
 import com.fghbuild.gomode.service.ServiceNotificationPublisher
 import com.fghbuild.gomode.ui.GoModeApp
@@ -65,6 +66,10 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private var notificationDestination by mutableStateOf<ServiceNotificationDestination?>(null)
     private var modelDownloadRequested by mutableStateOf(false)
+
+    // Set by the glasses notification's Talk until the shell handles it: it starts voice, or reports why it
+    // cannot. See GlassesService.isTalkRequest.
+    private var talkRequested by mutableStateOf(false)
     private val carVoiceOwner get() = (application as GoModeApplication).carDialVoiceOwner
     private val callAttachment = Any()
     private var carRequest: String? = null
@@ -82,6 +87,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState?.getBoolean("modelDownloadHandled") != true) {
             modelDownloadRequested = intent.getBooleanExtra(EXTRA_MODEL_DOWNLOAD, false)
         }
+        talkRequested =
+            savedInstanceState?.let(GlassesService::restoreTalkRequest) ?: GlassesService.isTalkRequest(intent)
         val shellOwner = (application as GoModeApplication).serviceShellOwner
         setContent {
             GoModeTheme {
@@ -127,6 +134,8 @@ class MainActivity : ComponentActivity() {
                             glassesOwner = (application as GoModeApplication).glassesOwner,
                             modelDownloadRequested = modelDownloadRequested,
                             onModelDownloadHandled = { modelDownloadRequested = false },
+                            talkRequested = talkRequested,
+                            onTalkHandled = { talkRequested = false },
                         )
                     }
                 }
@@ -156,6 +165,7 @@ class MainActivity : ComponentActivity() {
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) startCarCall()
         notificationDestination = ServiceNotificationPublisher.destination(intent)
         modelDownloadRequested = intent.getBooleanExtra(EXTRA_MODEL_DOWNLOAD, false)
+        if (GlassesService.isTalkRequest(intent)) talkRequested = true
     }
 
     // Keep the current screen and its edits when Android changes appearance.
@@ -169,6 +179,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("notificationHandled", notificationDestination == null)
         outState.putBoolean("modelDownloadHandled", !modelDownloadRequested)
+        GlassesService.saveTalkRequest(outState, talkRequested)
         outState.putString(EXTRA_CAR_REQUEST, carRequest)
         super.onSaveInstanceState(outState)
     }

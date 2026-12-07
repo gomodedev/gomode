@@ -44,9 +44,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -69,6 +71,7 @@ import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.glasses.GlassesAction
 import com.fghbuild.gomode.glasses.GlassesMicrophoneStream
 import com.fghbuild.gomode.glasses.GlassesOwner
+import com.fghbuild.gomode.glasses.GlassesService
 import com.fghbuild.gomode.glasses.showVoiceTranscript
 import com.fghbuild.gomode.glasses.toggleMute
 import com.fghbuild.gomode.service.CatalogNotification
@@ -134,9 +137,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import java.io.IOException
 import com.fghbuild.gomode.sdk.v1.Settings as ServiceSettings
+
+// How long a Talk request waits for the shell it opened to load before reporting why voice cannot start;
+// as long as a car call's startup.
+private const val TALK_READY_TIMEOUT_MS = 60_000L
 
 private enum class NativeScreen {
     Settings,
@@ -224,6 +232,8 @@ internal fun GoModeApp(
     showWhenLocked: Boolean = false,
     modelDownloadRequested: Boolean = false,
     onModelDownloadHandled: () -> Unit = {},
+    talkRequested: Boolean = false,
+    onTalkHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val keyguard = context.getSystemService(KeyguardManager::class.java)
@@ -652,29 +662,31 @@ internal fun GoModeApp(
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val openAppNotice = stringResource(R.string.glasses_notice_open_app)
+    val resources = LocalResources.current
+    val closeSettingsNotice = stringResource(R.string.glasses_notice_close_settings)
     val addServiceNotice = stringResource(R.string.glasses_notice_add_service)
     val voiceUnavailableNotice = stringResource(R.string.glasses_notice_voice_unavailable)
     val allowMicrophoneNotice = stringResource(R.string.glasses_notice_allow_microphone)
     val voiceOffNotice = stringResource(R.string.glasses_notice_voice_off)
-    val toggleVoice = {
+    // Starts voice as the glasses' voice gesture asks, or says on the glasses why it cannot.
+    val startVoice = {
         when {
-            // CarDialVoiceOwner takes the action that ends its call first, also while this shell is stopped.
-            manualVoiceSession.state.value.started -> {
-                disconnectVoice("glasses gesture")
-            }
-
-            // Only a visible Activity may start the microphone's foreground service.
-            !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) -> {
-                glassesOwner.notify(openAppNotice)
-            }
-
             activeURL.isBlank() -> {
                 glassesOwner.notify(addServiceNotice)
             }
 
+            // Only a visible Activity may start the microphone's foreground service; the glasses
+            // notification's Talk opens this one.
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) -> {
+                glassesOwner.notify(resources.getString(GlassesService.backgroundVoiceNotice(context, true)))
+            }
+
             // Settings hides the voice button, and leaving it would discard its drafts.
-            !voiceAvailable || activeNativeScreen == NativeScreen.Settings -> {
+            activeNativeScreen == NativeScreen.Settings -> {
+                glassesOwner.notify(closeSettingsNotice)
+            }
+
+            !voiceAvailable -> {
                 glassesOwner.notify(voiceUnavailableNotice)
             }
 
@@ -683,6 +695,10 @@ internal fun GoModeApp(
                 if (connectAfterMicPermission != null) glassesOwner.notify(allowMicrophoneNotice)
             }
         }
+    }
+    val toggleVoice = {
+        // CarDialVoiceOwner takes the action that ends its call first, also while this shell is stopped.
+        if (manualVoiceSession.state.value.started) disconnectVoice("glasses gesture") else startVoice()
     }
     // CarDialVoiceOwner takes a mute of its call first.
     val glassesAction = { action: GlassesAction ->
@@ -702,6 +718,39 @@ internal fun GoModeApp(
     }
     val currentGlassesAction by rememberUpdatedState(glassesAction)
     LaunchedEffect(glassesOwner) { glassesOwner.actions.collect { currentGlassesAction(it) } }
+    // The glasses notification's Talk opens this shell to start voice; see GlassesService. It waits for
+    // the resumed shell to be able to start voice, or to report why it cannot, for at most
+    // TALK_READY_TIMEOUT_MS, and never ends a session that is already starting. A loaded service without
+    // a gateway has no voice to wait for unless a selected local model can still become ready: one that
+    // awaits its download or failed to load cannot. Open Settings drafts fail the request at once with a
+    // notice that names them, rather than starting the microphone whenever Settings closes.
+    val localModelCannotBecomeReady =
+        localModelState == LocalModelState.AwaitingDownload || localModelState is LocalModelState.Failed
+    val noVoiceRoute =
+        bootstrapState is ServiceBootstrapState.Ready &&
+            !configuredVoiceAvailable &&
+            (localSelection == null || localModelCannotBecomeReady)
+    val talkReady =
+        settings.loadState == SettingsLoadState.Ready &&
+            (
+                activeURL.isBlank() ||
+                    voiceAvailable ||
+                    shellRecovery != null ||
+                    noVoiceRoute ||
+                    activeNativeScreen == NativeScreen.Settings
+            )
+    val currentTalkReady by rememberUpdatedState(talkReady)
+    val currentStartVoice by rememberUpdatedState(startVoice)
+    val currentVoiceSession by rememberUpdatedState(manualVoiceSession)
+    LaunchedEffect(talkRequested) {
+        if (!talkRequested) return@LaunchedEffect
+        withTimeoutOrNull(TALK_READY_TIMEOUT_MS) {
+            lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+            snapshotFlow { currentTalkReady }.first { it }
+        }
+        if (!currentVoiceSession.state.value.started && !carVoiceOwner.state.value.status.busy) currentStartVoice()
+        onTalkHandled()
+    }
     val density = LocalDensity.current
     val keyboardOpen = WindowInsets.ime.getBottom(density) > 0
 

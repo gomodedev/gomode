@@ -90,7 +90,8 @@ class BackgroundGlassesLinkTest {
                         GlassesService.NOTIFICATION_ID
                 }
             }
-            assertTrue(firmware.links.all { it.closed })
+            // Disconnected is reported at once; the link closes the glasses after clearing their display.
+            waitFor("the glasses close") { firmware.links.all { it.closed } }
         } finally {
             instrumentation.runOnMainSync { scope.cancel() }
         }

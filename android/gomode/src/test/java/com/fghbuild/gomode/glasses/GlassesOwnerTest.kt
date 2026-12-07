@@ -978,9 +978,12 @@ class GlassesOwnerTest {
             assertFalse(firmware.imu)
         }
 
+    // No link notification shows here; GlassesServiceTest covers the notice that points at its Talk.
     @Test
-    fun aVoiceToggleThatNothingCollectsSaysOnTheGlassesToOpenGoMode() =
+    fun aVoiceToggleThatNothingCollectsWithoutTheLinkNotificationAsksToOpenGoMode() =
         runOwnerTest {
+            repository.addService("Local stack", "https://example.com")
+            repository.settings.first { it.activeServiceURL.isNotBlank() }
             connectSavedGlasses()
             val halo = transport.halos.single()
             halo.pressButton(ClickType.SINGLE)
@@ -989,6 +992,16 @@ class GlassesOwnerTest {
 
             advanceTimeBy(GLASSES_PAGE_MIN_MS + 1)
             assertTrue(halo.lastSent(haloTextMessages("")))
+        }
+
+    @Test
+    fun aVoiceToggleThatNothingCollectsWithoutAServiceAsksToAddOne() =
+        runOwnerTest {
+            connectSavedGlasses()
+            val halo = transport.halos.single()
+            halo.pressButton(ClickType.SINGLE)
+            runCurrent()
+            assertTrue(halo.lastSent(haloTextMessages(context.getString(R.string.glasses_notice_add_service))))
         }
 
     @Test

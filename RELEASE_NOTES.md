@@ -15,6 +15,12 @@
   uses its minimal thinking level and **Gemini Live Thinking** its low level. Prices are unchanged. A customized
   `voice-choices.toml` keeps its models; to upgrade, set `model = "gemini-4-live"` with `effort = "minimal"`, or
   `effort = "low"` for a thinking choice.
+- The Android glasses notification offers **Talk** while a service is active and voice is off: it opens Go Mode
+  and starts voice, as the glasses' voice gesture does with Go Mode on screen. With Go Mode in the background,
+  that gesture now tells you on the glasses to tap Talk, or to open Go Mode when Android hides its
+  notifications, since Android lets only an app on screen or a notification tap start the microphone. A locked
+  phone asks to unlock first. With Settings open, the gesture asks to close them instead of saying voice is not
+  ready.
 
 ## Fixes
 
@@ -27,4 +33,6 @@
   on a server switch, seeded only with the model's `switch_server` handoff.
 - In `docs.gomode.dev/guide/android.md`, under Glasses, say that the saved glasses stay linked and reconnect while
   Go Mode is in the background, with an ongoing notification that shows the link state and batteries and offers
-  Disconnect. Android may still end Go Mode; open it to link again.
+  Disconnect. Android may still end Go Mode; open it to link again. While a service is active and voice is off,
+  the notification also offers Talk, which opens Go Mode and starts voice; with Go Mode in the background, the
+  glasses' voice gesture asks to tap it.

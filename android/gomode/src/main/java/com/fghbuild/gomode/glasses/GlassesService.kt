@@ -1,4 +1,4 @@
-// Foreground service that holds the process while a glasses link runs, with the link and battery notification.
+// Foreground service that holds the process while a glasses link runs; its notification offers Talk and Disconnect.
 package com.fghbuild.gomode.glasses
 
 import android.app.ForegroundServiceStartNotAllowedException
@@ -10,17 +10,21 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
+import androidx.annotation.StringRes
 import com.fghbuild.gomode.MainActivity
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -60,6 +64,17 @@ internal suspend fun holdProcessWhileLinked(
  * shows the saved glasses, the link state, and their batteries, and follows them while the link
  * runs. Tapping it opens Go Mode; its Disconnect action calls [GlassesOwner.disconnect], which
  * ends the link and so the service. Without the notification permission, the service still runs.
+ *
+ * Its Talk action starts voice on the active service, as the glasses' voice gesture does in a visible
+ * Go Mode. It shows while [GlassesOwner.talkAvailable] holds, so not while voice starts or runs: the
+ * voice call notification then offers hang-up. Android lets a microphone foreground service start
+ * only from a visible Activity or a notification interaction, never from a glasses gesture while
+ * Go Mode is in the background, so the gesture's notice points at Talk; see [backgroundVoiceNotice].
+ * Talk opens [MainActivity],
+ * which starts voice through the shell's own path once it can: the shell shows the call and its
+ * errors, and hosted content stays behind a secure keyguard, which Android asks to unlock first.
+ * [MainActivity] is exported, so Talk carries a nonce that only this process knows; [isTalkRequest]
+ * accepts no other intent, and arbitrary intents cannot start microphone capture.
  */
 class GlassesService : Service() {
     private val scope = MainScope()
@@ -81,7 +96,12 @@ class GlassesService : Service() {
         ensureChannel()
         startForeground(
             NOTIFICATION_ID,
-            buildNotification(owner?.state?.value ?: GlassesState(link = GlassesLink.Connecting)),
+            buildNotification(
+                LinkNotice(
+                    owner?.state?.value ?: GlassesState(link = GlassesLink.Connecting),
+                    owner?.talkAvailable?.value == true,
+                ),
+            ),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
         )
         // A link can queue several starts. Only the newest delivery releases a deferred stop.
@@ -104,14 +124,18 @@ class GlassesService : Service() {
     }
 
     // Keeps the notification on the owner's link until it ends; the service's end then removes it.
+    // Android removes the notification when [release] stops the service, before [onDestroy] cancels
+    // this; a post in between would leave a plain notification of an ended link, so the following
+    // stops at the release.
     private fun follow(owner: GlassesOwner) {
         following?.cancel()
         val notifications = getSystemService(NotificationManager::class.java)
         following =
             scope.launch {
-                owner.state
-                    .filter { it.link != GlassesLink.Disconnected }
-                    .map { LinkNotice(it.saved, it.link, it.batteries) }
+                combine(owner.state, owner.talkAvailable) { state, talk -> state to talk }
+                    .takeWhile { holder === owner }
+                    .filter { (state, _) -> state.link != GlassesLink.Disconnected }
+                    .map { (state, talk) -> LinkNotice(state, talk) }
                     .distinctUntilChanged()
                     .collect { notifications.notify(NOTIFICATION_ID, buildNotification(it)) }
             }
@@ -130,9 +154,6 @@ class GlassesService : Service() {
         notifications.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(state: GlassesState): Notification =
-        buildNotification(LinkNotice(state.saved, state.link, state.batteries))
-
     private fun buildNotification(notice: LinkNotice): Notification {
         val open =
             PendingIntent.getActivity(
@@ -148,18 +169,36 @@ class GlassesService : Service() {
                 Intent(this, GlassesService::class.java).setAction(ACTION_DISCONNECT),
                 PendingIntent.FLAG_IMMUTABLE,
             )
-        return Notification
-            .Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(notice.title)
-            .setContentText(notice.text)
-            // Expanded, the shade wraps the recovery step instead of cutting it.
-            .setStyle(Notification.BigTextStyle().bigText(notice.text))
-            .setContentIntent(open)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .setCategory(Notification.CATEGORY_SERVICE)
+        val builder =
+            Notification
+                .Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(notice.title)
+                .setContentText(notice.text)
+                // Expanded, the shade wraps the recovery step instead of cutting it.
+                .setStyle(Notification.BigTextStyle().bigText(notice.text))
+                .setContentIntent(open)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setCategory(Notification.CATEGORY_SERVICE)
+        if (notice.talk) {
+            // The action differs from the content intent's, so Android keeps a separate PendingIntent. Android
+            // can keep that PendingIntent past the process that made it, with the old process's nonce, so this
+            // process replaces its extras.
+            val talk =
+                PendingIntent.getActivity(
+                    this,
+                    0,
+                    Intent(this, MainActivity::class.java)
+                        .setAction(ACTION_TALK)
+                        .putExtra(EXTRA_TALK, talkNonce)
+                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            builder.addAction(Notification.Action.Builder(null, getString(R.string.glasses_talk), talk).build())
+        }
+        return builder
             .addAction(
                 Notification.Action
                     .Builder(null, getString(R.string.glasses_disconnect), disconnect)
@@ -178,6 +217,57 @@ class GlassesService : Service() {
 
         // Started with this action, the service disconnects the glasses whose link it holds.
         private const val ACTION_DISCONNECT = "com.fghbuild.gomode.action.GLASSES_DISCONNECT"
+
+        // MainActivity opened with this action and the nonce starts voice; see isTalkRequest.
+        private const val ACTION_TALK = "com.fghbuild.gomode.action.GLASSES_TALK"
+        private const val EXTRA_TALK = "glasses_talk"
+        private val talkNonce = UUID.randomUUID().toString()
+
+        /**
+         * Whether [intent] is the Talk action's, delivered now. Android relaunches a task from recents
+         * with its first intent, so a launch from history is never Talk; a recreated Activity keeps
+         * its own record of a request it has not handled through [saveTalkRequest].
+         */
+        internal fun isTalkRequest(intent: Intent): Boolean =
+            intent.action == ACTION_TALK &&
+                intent.getStringExtra(EXTRA_TALK) == talkNonce &&
+                intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+
+        /**
+         * Saves in [outState] whether a Talk request is [pending]. The saved request holds this process's
+         * nonce, so [restoreTalkRequest] accepts it only in this process: an Activity that Android restores
+         * after replacing the process never starts voice without a new tap.
+         */
+        internal fun saveTalkRequest(
+            outState: Bundle,
+            pending: Boolean,
+        ) {
+            outState.putString(EXTRA_TALK, talkNonce.takeIf { pending })
+        }
+
+        /** Whether [savedState] holds a pending Talk request that [saveTalkRequest] saved in this process. */
+        internal fun restoreTalkRequest(savedState: Bundle): Boolean = savedState.getString(EXTRA_TALK) == talkNonce
+
+        /**
+         * The glasses notice for a voice gesture that no visible Go Mode can act on: add a service when
+         * none is [serviceActive], tap Talk when the link notification shows it, and open Go Mode when
+         * Android hides that notification: no notification permission, or its channel blocked.
+         */
+        @StringRes
+        internal fun backgroundVoiceNotice(
+            context: Context,
+            serviceActive: Boolean,
+        ): Int {
+            if (!serviceActive) return R.string.glasses_notice_add_service
+            val notifications = context.getSystemService(NotificationManager::class.java)
+            val shown =
+                notifications.areNotificationsEnabled() &&
+                    notifications.getNotificationChannel(CHANNEL_ID)?.importance.let {
+                        it != null && it != NotificationManager.IMPORTANCE_NONE
+                    } &&
+                    notifications.activeNotifications.any { it.id == NOTIFICATION_ID }
+            return if (shown) R.string.glasses_notice_talk else R.string.glasses_notice_open_app
+        }
 
         internal fun hold(
             context: Context,
@@ -212,7 +302,11 @@ internal data class LinkNotice(
     val saved: GlassesDevice?,
     val link: GlassesLink,
     val batteries: List<GlassesBattery>,
+    // Whether the notification offers Talk; see GlassesOwner.talkAvailable.
+    val talk: Boolean,
 ) {
+    constructor(state: GlassesState, talk: Boolean) : this(state.saved, state.link, state.batteries, talk)
+
     /** The glasses' model, such as "Even G2", until the owner reads the device it saved. */
     val title: String get() = saved?.model ?: "Glasses"
 
