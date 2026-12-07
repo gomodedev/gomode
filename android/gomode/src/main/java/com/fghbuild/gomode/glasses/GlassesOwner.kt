@@ -11,6 +11,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.util.Log
@@ -61,9 +62,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** The log tag of the glasses link, its foreground service, and its companion association. */
+internal const val GLASSES_LOG_TAG = "GoModeGlasses"
 
 internal const val RECONNECT_INITIAL_DELAY_MS = 2_000L
 internal const val RECONNECT_MAX_DELAY_MS = 60_000L
@@ -157,6 +162,10 @@ internal data class GlassesState(
     val logoPinned: Boolean = false,
     // The connected glasses' GlassesDisplay.batteries; empty without a connection.
     val batteries: List<GlassesBattery> = emptyList(),
+    // Why Android will not wake Go Mode for the saved glasses, from GlassesOwner.associate's last request.
+    val wakeProblem: String? = null,
+    // Android's companion consent dialog, until the glasses screen launches it; see GlassesOwner.associate.
+    val consent: IntentSender? = null,
 )
 
 /**
@@ -195,6 +204,15 @@ internal data class GlassesState(
  * children of [parentScope], the application's: cancelling it ends the owner and its connection.
  * The application holds the process for each link with [holdProcessWhileLinked], so the link
  * outlives the app's screens.
+ *
+ * [associate] asks Android for a companion association with glasses the user connects, through
+ * [GlassesCompanion]. Once [start]ed, the owner keeps only the saved glasses' association, so [forget] and
+ * connecting other glasses remove the previous one. With it, Android binds [GlassesCompanionService] when
+ * the saved glasses come back, after the process died or the phone restarted, and that service calls
+ * [appeared], which [start]s the owner: auto-connect then connects them, and the link's
+ * [holdProcessWhileLinked] may start its foreground service from the background. Without an association,
+ * the link comes back only when Go Mode opens. The owner stays the only reconnection policy: an
+ * appearance never ends or replaces a link, and does nothing with auto-connect off.
  */
 internal class GlassesOwner(
     parentScope: CoroutineScope,
@@ -210,7 +228,8 @@ internal class GlassesOwner(
         parentScope.coroutineContext.let { parent ->
             CoroutineScope(parent + SupervisorJob(parent[Job]) + Dispatchers.Main.immediate)
         }
-    private val g2 = G2Glasses(g2Connector, scope, log = { Log.i(TAG, it) })
+    private val g2 = G2Glasses(g2Connector, scope, log = { Log.i(GLASSES_LOG_TAG, it) })
+    private val companion = GlassesCompanion(appContext)
 
     // Halo devices a scan found by address; connecting prefers them to a device made from the address.
     private val scanned = mutableMapOf<String, BluetoothDevice>()
@@ -231,6 +250,9 @@ internal class GlassesOwner(
     private val mutableWearerInputs = MutableSharedFlow<WearerInput>(extraBufferCapacity = ACTION_BUFFER)
     private var scanJob: Job? = null
     private var linkJob: Job? = null
+
+    // The current associate request; Android's answers to any other one are dropped.
+    private var associateJob: Job? = null
     private var started = false
 
     // Whether the Bluetooth adapter is on, from now on while collected.
@@ -311,14 +333,92 @@ internal class GlassesOwner(
         if (started) return
         started = true
         scope.launch {
+            // Android's associations follow the saved glasses once the settings load, before state shows them.
+            var synced = false
+            var associated: GlassesDevice? = null
             settingsRepository.settings.collect { settings ->
+                if (settings.loadState == SettingsLoadState.Ready && (!synced || associated != settings.glasses)) {
+                    companion.keepOnly(settings.glasses)
+                    synced = true
+                    associated = settings.glasses
+                }
                 mutableState.update { it.copy(saved = settings.glasses, autoConnect = settings.glassesAutoConnect) }
             }
         }
         scope.launch {
             val settings = settingsRepository.settings.first { it.loadState == SettingsLoadState.Ready }
             val saved = settings.glasses
-            if (settings.glassesAutoConnect && saved != null && hasConnectPermission() && !linkRuns) connect(saved)
+            val skipped =
+                when {
+                    saved == null -> "no saved glasses"
+                    !settings.glassesAutoConnect -> "auto-connect is off"
+                    !hasConnectPermission() -> "no Nearby devices permission"
+                    linkRuns -> "a link runs"
+                    else -> null
+                }
+            Log.i(
+                GLASSES_LOG_TAG,
+                skipped?.let { "Auto-connect skipped: $it" } ?: "Auto-connect connects the saved glasses",
+            )
+            saved?.takeIf { skipped == null }?.let(::connect)
+        }
+    }
+
+    /**
+     * Asks Android to wake Go Mode when [device], which the user just [connect]ed, comes back, unless it
+     * already does. The request waits for the link to connect, since Android's dialog finds the glasses at
+     * once only then (see [GlassesCompanion]). The dialog waits in [GlassesState.consent] for the glasses
+     * screen to launch it and call [consentLaunched]. A refusal or failure sets [GlassesState.wakeProblem] and
+     * leaves the connection as it is. The next request, [disconnect], and [forget] end the request: Android's
+     * later answers to it change nothing.
+     */
+    fun associate(device: GlassesDevice) {
+        endAssociation()
+        mutableState.update { it.copy(wakeProblem = null) }
+        associateJob =
+            scope.launch {
+                // Android answers through the main executor, so after associateJob holds this job even
+                // when Main.immediate runs this body before launch returns.
+                val request = currentCoroutineContext().job
+                val link = state.map { it.link }.first { it is GlassesLink.Connected || it == GlassesLink.Disconnected }
+                if (link == GlassesLink.Disconnected || companion.associated(device)) return@launch
+                companion.associate(
+                    device,
+                    launchConsent = { consent ->
+                        if (associateJob === request) mutableState.update { it.copy(consent = consent) }
+                    },
+                ) {
+                    if (associateJob === request) {
+                        val problem = appContext.getString(R.string.glasses_wake_problem)
+                        mutableState.update { it.copy(wakeProblem = problem) }
+                    }
+                }
+            }
+    }
+
+    // Ends the current associate request and withdraws its consent dialog if the screen has not launched it.
+    private fun endAssociation() {
+        associateJob?.cancel()
+        associateJob = null
+        mutableState.update { it.copy(consent = null) }
+    }
+
+    /** The glasses screen launched [GlassesState.consent]. */
+    fun consentLaunched() {
+        mutableState.update { it.copy(consent = null) }
+    }
+
+    /**
+     * Android reports that the glasses of the companion association [associationId] appeared; see
+     * [GlassesCompanionService]. Starts the owner when they are the saved glasses and auto-connect is on.
+     */
+    fun appeared(associationId: Int) {
+        scope.launch {
+            val saved = settingsRepository.settings.first { it.loadState == SettingsLoadState.Ready }.glasses
+            val ours = saved != null && companion.matches(associationId, saved)
+            val outcome = if (ours) "the saved glasses" else "ignored, not the saved glasses"
+            Log.i(GLASSES_LOG_TAG, "Companion association $associationId appeared: $outcome")
+            if (ours) start()
         }
     }
 
@@ -364,8 +464,8 @@ internal class GlassesOwner(
 
     // The motion reader leaves the light sensor to the diagnostic panel, which can poll it on demand.
     private suspend fun detectHeadGestures(glasses: GlassesSensing) {
-        Log.i(TAG, "Head gestures: motion sensors on")
-        val detector = HeadGestureDetector { Log.i(TAG, it) }
+        Log.i(GLASSES_LOG_TAG, "Head gestures: motion sensors on")
+        val detector = HeadGestureDetector { Log.i(GLASSES_LOG_TAG, it) }
         try {
             glasses.motion.collect { sensors ->
                 val voiceActive = activeVoiceObservers.value.isNotEmpty()
@@ -384,7 +484,7 @@ internal class GlassesOwner(
                 record(GlassesEvent(answer.gesture))
             }
         } finally {
-            Log.i(TAG, "Head gestures: motion sensors off")
+            Log.i(GLASSES_LOG_TAG, "Head gestures: motion sensors off")
         }
     }
 
@@ -436,7 +536,7 @@ internal class GlassesOwner(
      * connection it shows nothing.
      */
     fun notify(message: String) {
-        Log.i(TAG, "Glasses notice: $message")
+        Log.i(GLASSES_LOG_TAG, "Glasses notice: $message")
         endNotice()
         if (state.value.link !is GlassesLink.Connected) return
         endGreeting()
@@ -480,7 +580,7 @@ internal class GlassesOwner(
     }
 
     private fun record(event: GlassesEvent) {
-        Log.i(TAG, "Glasses input: ${event.label}")
+        Log.i(GLASSES_LOG_TAG, "Glasses input: ${event.label}")
         val shown = GlassesInput(System.currentTimeMillis(), event)
         mutableInputs.update { (listOf(shown) + it).take(GLASSES_INPUT_HISTORY) }
     }
@@ -586,12 +686,14 @@ internal class GlassesOwner(
 
     /** Stops the connection and its reconnection, clearing the display when the glasses are reachable. */
     fun disconnect() {
+        endAssociation()
         replaceLink(null)
         mutableState.update { it.copy(link = GlassesLink.Disconnected) }
     }
 
     fun forget() {
         disconnect()
+        mutableState.update { it.copy(wakeProblem = null) }
         scope.launch { settingsRepository.updateGlasses(null) }
     }
 
@@ -648,7 +750,7 @@ internal class GlassesOwner(
                     }
                     showUntilClosed(glasses)
                 } catch (e: GlassesException) {
-                    Log.w(TAG, "Glasses connection failed: ${e.message}")
+                    Log.w(GLASSES_LOG_TAG, "Glasses connection failed: ${e.message}")
                     e
                 }
             if (ending.permanent) {
@@ -757,11 +859,11 @@ internal class GlassesOwner(
                 recognizing?.cancel()
                 metering.cancel()
                 greetings.cancel()
-                Log.w(TAG, "Glasses connection ended: ${cause.message}")
+                Log.w(GLASSES_LOG_TAG, "Glasses connection ended: ${cause.message}")
                 cause.asGlassesException()
             }
         } catch (e: GlassesException) {
-            Log.w(TAG, "Glasses stopped responding: ${e.message}")
+            Log.w(GLASSES_LOG_TAG, "Glasses stopped responding: ${e.message}")
             glasses.closeCause.value?.asGlassesException() ?: e
         } finally {
             endNotice()
@@ -823,8 +925,6 @@ internal class GlassesOwner(
         }
     }
 }
-
-private const val TAG = "GoModeGlasses"
 
 // One [GlassesOwner.notify] call; identity tells a repeated message apart, so each one restarts its time.
 private class Notice(

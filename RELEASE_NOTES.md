@@ -3,8 +3,12 @@
 ## Features
 
 - Android keeps connected glasses linked while Go Mode is in the background. A glasses notification shows the
-  link state and the batteries, and its Disconnect action ends the link. The link still starts only from Go Mode
-  on screen; when Android ends the app, the link ends until you open Go Mode again.
+  link state and the batteries, and its Disconnect action ends the link.
+- Android reconnects the saved glasses without opening Go Mode: after Android ends the app, after a restart, and
+  when the glasses come back in range. Connecting glasses from Go Mode's glasses screen asks once to let Go Mode
+  manage them (Android's companion device dialog); existing users see it on their next connect. Auto-connect must
+  be on. If the dialog is declined, the glasses reconnect only when Go Mode opens, and the glasses screen says
+  why. Forgetting the glasses, or connecting others, removes the permission.
 - Android **Settings → Voice → Server tools** chooses how gateway and local-model conversations reach the
   active server's tools. **Discover on demand**, the default, keeps the catalog tools. **Declare all**
   declares the server's MCP and frontend tools by name, and a server switch restarts the model session
@@ -61,6 +65,8 @@
   on a server switch, seeded only with the model's `switch_server` handoff.
 - In `docs.gomode.dev/guide/android.md`, under Glasses, say that the saved glasses stay linked and reconnect while
   Go Mode is in the background, with an ongoing notification that shows the link state and batteries and offers
-  Disconnect. Android may still end Go Mode; open it to link again. While a service is active and voice is off,
+  Disconnect. Connecting asks once, through Android's companion device dialog, to let Go Mode reconnect the
+  glasses with Go Mode closed: after Android ends the app, after a restart, or when they come back in range,
+  provided auto-connect is on. Declining keeps reconnection to when Go Mode opens. While a service is active and voice is off,
   the notification also offers Talk, which opens Go Mode and starts voice; with Go Mode in the background, the
   glasses' voice gesture asks to tap it.

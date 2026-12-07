@@ -90,8 +90,6 @@ internal const val GLASSES_INPUT_QUEUE = 2
 // Swipes that scroll held text: a few in a burst, which the screens take as they come.
 private const val SCROLL_BUFFER = 8
 
-private const val TAG = "GoModeGlasses"
-
 private const val USER_LABEL = "You: "
 private const val ELLIPSIS = "…"
 private val WHITESPACE = Regex("\\s+")
@@ -312,11 +310,11 @@ private suspend fun sendInput(
 ): InputReply? =
     try {
         withTimeoutOrNull(GLASSES_INPUT_TIMEOUT_MS) { server.send(input.input, input.source, input.side) }
-            .also { if (it == null) Log.w(TAG, "Glasses input ${input.input.value} timed out") }
+            .also { if (it == null) Log.w(GLASSES_LOG_TAG, "Glasses input ${input.input.value} timed out") }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.w(TAG, "Glasses input ${input.input.value} failed", e)
+        Log.w(GLASSES_LOG_TAG, "Glasses input ${input.input.value} failed", e)
         null
     }
 

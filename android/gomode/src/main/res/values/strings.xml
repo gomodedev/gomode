@@ -5,4 +5,6 @@
     <string name="glasses_channel_name">Glasses connection</string>
     <string name="glasses_disconnect">Disconnect</string>
     <string name="glasses_talk">Talk</string>
+    <!-- On the glasses screen when the user declines the companion association, or Android refuses it. -->
+    <string name="glasses_wake_problem">These glasses reconnect only while Go Mode is open, since Android\'s companion permission was not granted. To ask again, disconnect them and connect.</string>
 </resources>

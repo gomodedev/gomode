@@ -6,6 +6,7 @@ import android.app.KeyguardManager
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
@@ -42,6 +43,7 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,6 +104,19 @@ internal fun GlassesScreen(
         BluetoothPermissions.all {
             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         }
+    // Android's companion consent dialog; GlassesOwner.associate learns its outcome from Android directly.
+    val consentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {}
+    val consent = state.consent
+    LaunchedEffect(consent) {
+        if (consent != null) {
+            owner.consentLaunched()
+            consentLauncher.launch(IntentSenderRequest.Builder(consent).build())
+        }
+    }
+    val connect = { device: GlassesDevice ->
+        owner.connect(device)
+        owner.associate(device)
+    }
     val withBluetooth = { action: () -> Unit ->
         if (hasBluetoothPermissions) {
             action()
@@ -140,13 +155,17 @@ internal fun GlassesScreen(
                     saved = saved,
                     state = state,
                     owner = owner,
-                    onConnect = { withBluetooth { owner.connect(saved) } },
+                    onConnect = { withBluetooth { connect(saved) } },
                     onOpenInputs = onOpenInputs,
                 )
             }
 
             ListItem(
-                supportingContent = { Text("Connect to the saved glasses now and whenever Go Mode opens.") },
+                supportingContent = {
+                    Text(
+                        "Connect to the saved glasses now, whenever Go Mode opens, and when they come back.",
+                    )
+                },
                 trailingContent = {
                     Switch(
                         checked = state.autoConnect,
@@ -156,6 +175,15 @@ internal fun GlassesScreen(
                 },
             ) {
                 Text("Auto-connect")
+            }
+
+            state.wakeProblem?.let { problem ->
+                Text(
+                    text = problem,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("gomode-glasses-wake-problem"),
+                )
             }
 
             state.error?.let { error ->
@@ -203,7 +231,7 @@ internal fun GlassesScreen(
                     scanned = scanned,
                     // The saved glasses already have the connection, or are getting it.
                     linked = scanned.device == saved && state.link != GlassesLink.Disconnected,
-                    onConnect = { withBluetooth { owner.connect(scanned.device) } },
+                    onConnect = { withBluetooth { connect(scanned.device) } },
                 )
             }
             if (state.devices.none { it.device is GlassesDevice.EvenG2 }) {

@@ -37,11 +37,15 @@ import java.util.UUID
  * connection that ends without a link. [GlassesOwner] keeps the only reconnection policy; the
  * service only holds the process.
  *
- * Android refuses to start a foreground service while the app is in the background. A link starts
- * from a connect or auto-connect while the app is visible, and the service stays through
- * reconnection, so it never needs to start from the background. When Android refuses the start
- * anyway, as when the app left the screen before auto-connect read the settings, the link runs
- * without the service and Android may cache the process. Main thread only.
+ * Android refuses to start a foreground service while the app is in the background, except for a
+ * companion app that declares REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND
+ * ([restrictions](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)):
+ * Go Mode declares it and uses [GlassesCompanion], so a link that [GlassesCompanionService] starts
+ * after the process died holds the service too. Whether the exemption also needs an association is
+ * undocumented. Otherwise a link starts from a connect or
+ * auto-connect while the app is visible, and the service stays through reconnection. When Android
+ * refuses the start, the link runs without the service and Android may cache the process. Each start
+ * logs whether Android allowed it. Main thread only.
  */
 internal suspend fun holdProcessWhileLinked(
     context: Context,
@@ -213,7 +217,6 @@ class GlassesService : Service() {
         private const val EXTRA_START = "glasses_start"
         private const val CHANNEL_ID = "gomode_glasses_link"
         internal const val NOTIFICATION_ID = 22
-        private const val TAG = "GoModeGlasses"
 
         // Started with this action, the service disconnects the glasses whose link it holds.
         private const val ACTION_DISCONNECT = "com.fghbuild.gomode.action.GLASSES_DISCONNECT"
@@ -299,8 +302,13 @@ class GlassesService : Service() {
                     Intent(context, GlassesService::class.java).putExtra(EXTRA_START, start),
                 )
                 pendingStart = start
+                Log.i(GLASSES_LOG_TAG, "The glasses link holds its foreground service")
             } catch (e: ForegroundServiceStartNotAllowedException) {
-                Log.w(TAG, "The glasses link runs without its foreground service; Android may cache the process", e)
+                Log.w(
+                    GLASSES_LOG_TAG,
+                    "The glasses link runs without its foreground service; Android may cache the process",
+                    e,
+                )
             }
         }
 
