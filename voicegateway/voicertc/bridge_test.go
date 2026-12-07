@@ -1583,7 +1583,8 @@ func TestBridge(t *testing.T) {
 					textCtx:        textCtx,
 					textCancel:     textCancel,
 				}
-				conn := dialTextSessionInMemory(t, bridge)
+				client, server := net.Pipe()
+				conn := dialTextSessionInMemory(t, bridge, client, server)
 				t.Cleanup(release)
 				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 				t.Cleanup(cancel)

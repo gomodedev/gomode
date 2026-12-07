@@ -52,11 +52,14 @@ func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWrit
 	conn.SetReadLimit(textReadLimit)
 	sessionCtx, cancel := context.WithTimeout(ctx, sessionLifetime)
 	defer cancel()
-	sink := &textSink{conn: conn, cancel: cancel, log: log, activityLog: activity}
-	// Keep reading during cold startup so a disconnected client cancels model
-	// downloads and capacity waits. One queued message bounds client buffering.
+	sink := &textSink{conn: conn, cancel: cancel, ready: make(chan struct{}), log: log, activityLog: activity}
+	// Until session.ready, the reader keeps reading so a disconnected client
+	// cancels cold startup (model downloads, capacity waits) inside the setup
+	// message, and it ends the session when a message arrives while another is
+	// queued, which bounds buffering. The sink closes ready before it writes
+	// session.ready, so a client may answer readiness immediately: from then on
+	// the reader applies backpressure.
 	incoming := make(chan []byte, 1)
-	startupDone := make(chan struct{})
 	var reader sync.WaitGroup
 	reader.Go(func() {
 		defer cancel()
@@ -73,7 +76,7 @@ func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWrit
 				continue
 			}
 			select {
-			case <-startupDone:
+			case <-sink.ready:
 			default:
 				var env voicev2.MessageEnvelope
 				if json.Unmarshal(data, &env) == nil && env.Kind == voicev2.MessageKindSessionClose {
@@ -83,13 +86,9 @@ func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWrit
 				case incoming <- data:
 					continue
 				default:
-					select {
-					case <-startupDone:
-					default:
-						cancel()
-						sink.sendGatewayError(sessionCtx, "too many messages during local stack startup")
-						return
-					}
+					cancel()
+					sink.sendGatewayError(sessionCtx, "too many messages during local stack startup")
+					return
 				}
 			}
 			select {
@@ -112,7 +111,6 @@ func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWrit
 			log.WarnContext(sessionCtx, "voicertc: close text session", "err", err)
 		}
 	}()
-	started := false
 	for {
 		var data []byte
 		select {
@@ -140,16 +138,15 @@ func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWrit
 			sink.sendGatewayError(sessionCtx, "session: "+err.Error())
 			return nil
 		}
-		if !started {
-			close(startupDone)
-			started = true
-		}
 	}
 }
 
 // textSink carries gateway messages from a text session to its WebSocket write.
 type textSink struct {
 	cancel context.CancelFunc
+	// ready closes before session.ready is written and ends startup buffering.
+	// Only an accepted session.setup signals readiness, once per session.
+	ready chan struct{}
 	// log reports transport failures; activityLog records the conversation.
 	log         *slog.Logger
 	activityLog *activityLog
@@ -159,6 +156,7 @@ type textSink struct {
 }
 
 func (s *textSink) backendReady(ctx context.Context) {
+	close(s.ready)
 	_ = s.sendGatewayMessage(ctx, gatewaySessionReady())
 }
 

@@ -21,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -441,36 +442,91 @@ func TestServeTextSessionReasoningAndUsage(t *testing.T) {
 
 func TestServeTextSession(t *testing.T) {
 	t.Parallel()
-	for name, message := range map[string]string{
-		"rejects duplicate member names": `{"kind":"session.setup","kind":"user.message"}`,
-		"rejects invalid UTF-8":          "{\"kind\":\"session.setup\",\"context\":{\"text\":\"\xff\"}}",
-	} {
-		t.Run(name, func(t *testing.T) {
+	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
+		t.Run("queues messages that answer session.ready", func(t *testing.T) {
 			t.Parallel()
-			b := buildTestTextBridge(t, fixedConversationLLM{conv: &fakeConversation{}})
-			conn := dialTextSession(t, b)
-			ctx := t.Context()
-			if err := conn.Write(ctx, websocket.MessageText, []byte(message)); err != nil {
-				t.Fatal(err)
-			}
-			kind, data := readMessage(t, ctx, conn)
-			var e voicev2.Error
-			if err := json.Unmarshal(data, &e); err != nil {
-				t.Fatal(err)
-			}
-			if kind != voicev2.MessageKindError || !strings.HasPrefix(e.Message, "session: decode client message: ") {
-				t.Fatalf("reply = %s, want a session error", data)
-			}
-			b.CloseAll(ctx)
-			paths, err := filepath.Glob(filepath.Join(b.activityLogDir, "*.jsonl.zst"))
-			if err != nil || len(paths) != 1 {
-				t.Fatalf("activity archives = %v, %v", paths, err)
-			}
-			if logged := readActivityArchive(t, paths[0]); bytes.Contains(logged, []byte(`"src":"client"`)) {
-				t.Fatalf("rejected message recorded: %s", logged)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				conv := &fakeConversation{userStep: fakeLLMStep{deltas: []string{"Ready."}, reply: llmReply{text: "Ready."}}}
+				bridge := newTestTextBridge(t, fixedConversationLLM{conv: conv})
+				client, server := net.Pipe()
+				gate := &readyGateConn{Conn: server, release: make(chan struct{}), closed: make(chan struct{})}
+				conn := dialTextSessionInMemory(t, bridge, client, gate)
+				ctx := t.Context()
+				writeMessage(t, ctx, conn, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})
+				expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
+				writeMessage(t, ctx, conn, voicev2.ContextUpdate{Kind: voicev2.MessageKindContextUpdate, Context: voicev2.Context{Text: "Server switched"}})
+				writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "hi"})
+				// The reader has consumed both answers while the setup message
+				// still holds the session loop in its session.ready write.
+				synctest.Wait()
+				close(gate.release)
+				if got := expectAssistantTextSkippingStatus(t, ctx, conn); got != "Ready." {
+					t.Fatalf("assistant text = %q, want %q", got, "Ready.")
+				}
+				if got, n := conv.contextsSnapshot(), conv.userCalls(); !slices.Equal(got, []string{"Server switched"}) || n != 1 {
+					t.Fatalf("contexts = %q, user turns = %d; want the update and one turn", got, n)
+				}
+			})
 		})
+	})
+	t.Run("error", func(t *testing.T) {
+		t.Parallel()
+		for name, message := range map[string]string{
+			"rejects duplicate member names": `{"kind":"session.setup","kind":"user.message"}`,
+			"rejects invalid UTF-8":          "{\"kind\":\"session.setup\",\"context\":{\"text\":\"\xff\"}}",
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				b := buildTestTextBridge(t, fixedConversationLLM{conv: &fakeConversation{}})
+				conn := dialTextSession(t, b)
+				ctx := t.Context()
+				if err := conn.Write(ctx, websocket.MessageText, []byte(message)); err != nil {
+					t.Fatal(err)
+				}
+				kind, data := readMessage(t, ctx, conn)
+				var e voicev2.Error
+				if err := json.Unmarshal(data, &e); err != nil {
+					t.Fatal(err)
+				}
+				if kind != voicev2.MessageKindError || !strings.HasPrefix(e.Message, "session: decode client message: ") {
+					t.Fatalf("reply = %s, want a session error", data)
+				}
+				b.CloseAll(ctx)
+				paths, err := filepath.Glob(filepath.Join(b.activityLogDir, "*.jsonl.zst"))
+				if err != nil || len(paths) != 1 {
+					t.Fatalf("activity archives = %v, %v", paths, err)
+				}
+				if logged := readActivityArchive(t, paths[0]); bytes.Contains(logged, []byte(`"src":"client"`)) {
+					t.Fatalf("rejected message recorded: %s", logged)
+				}
+			})
+		}
+	})
+}
+
+// readyGateConn holds the gateway's session.ready write after the client has
+// received it, until the test releases it or the session closes the conn.
+type readyGateConn struct {
+	net.Conn
+	release chan struct{}
+	closed  chan struct{}
+}
+
+func (c *readyGateConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	if err == nil && bytes.Contains(b, []byte(`"session.ready"`)) {
+		select {
+		case <-c.release:
+		case <-c.closed:
+		}
 	}
+	return n, err
+}
+
+func (c *readyGateConn) Close() error {
+	close(c.closed)
+	return c.Conn.Close()
 }
 
 // recordedSetup returns the only session.setup record in dir's single activity log.
@@ -568,9 +624,10 @@ func dialTextSession(t *testing.T, bridge *Bridge) *websocket.Conn {
 	return dialTextTestWebSocket(t, "ws"+strings.TrimPrefix(httpServer.URL, "http"), nil)
 }
 
-// A net.Pipe keeps the HTTP upgrade and WebSocket I/O inside the virtual clock.
-func dialTextSessionInMemory(t *testing.T, bridge *Bridge) *websocket.Conn {
-	client, server := net.Pipe()
+// dialTextSessionInMemory serves one text session on server and dials it over
+// client. A net.Pipe keeps the HTTP upgrade and WebSocket I/O inside the
+// virtual clock.
+func dialTextSessionInMemory(t *testing.T, bridge *Bridge, client, server net.Conn) *websocket.Conn {
 	ln := &textTestListener{incoming: make(chan net.Conn, 1), closed: make(chan struct{})}
 	ln.incoming <- server
 	srv := &http.Server{

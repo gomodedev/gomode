@@ -42,6 +42,9 @@
 - Android no longer crashes when a call ends before its microphone service finishes starting.
 - Android on-device recognition retries once after 250 ms when the speech service reports itself busy
   (`Speech recognition error 8`), instead of ending voice. A second busy reply reports "Speech recognition is busy".
+- Voice gateway text sessions accept messages sent as soon as `session.ready` arrives. A client that answered
+  readiness at once with two messages, such as `context.update` then `user.message`, could end the session with
+  "too many messages during local stack startup".
 
 ## Documentation updates
 
