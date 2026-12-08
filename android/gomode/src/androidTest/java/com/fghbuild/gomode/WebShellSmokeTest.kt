@@ -81,7 +81,7 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
                 ),
             ) { "Microphone permission prompt did not appear" }
         assertEquals("true", js("goModeHost.isPageVisible() && goModeHost.isMediaAllowed()"))
-        allow.click()
+        device.awaitTouchable(instrumentation.uiAutomation, allow, GOMODE_DEFAULT_TIMEOUT_MS).click()
         waitForDom("hosted capture settles after the prompt") { "window.capture !== 'pending'" }
         assertEquals("\"live\"", js("window.capture"))
     }
@@ -108,7 +108,12 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
                     By.res(Pattern.compile(".*:id/permission_deny.*_button")),
                     GOMODE_DEFAULT_TIMEOUT_MS,
                 )
-            requireNotNull(deny) { "Microphone permission prompt did not appear" }.click()
+            device
+                .awaitTouchable(
+                    uiAutomation,
+                    requireNotNull(deny) { "Microphone permission prompt did not appear" },
+                    GOMODE_DEFAULT_TIMEOUT_MS,
+                ).click()
             waitForAppFocus()
         }
         composeRule.onNodeWithTag("gomode-voice-connect").performClick()

@@ -3,6 +3,7 @@ package com.fghbuild.gomode
 
 import android.Manifest
 import android.app.UiAutomation
+import android.graphics.Rect
 import android.util.Log
 import android.webkit.WebView
 import androidx.compose.ui.test.ComposeTimeoutException
@@ -72,6 +73,34 @@ internal fun UiDevice.awaitFreshObject(
         },
         timeoutMs,
     )
+
+// UiAutomator can find a node in a new window before input routes touches to that window. Under
+// load, a permission dialog's Deny button was found while `dumpsys input` still gave the dialog's
+// window an empty frame, so the tap reached the Activity below and the dialog stayed. The topmost
+// accessibility window at the node's center tracked that frame on API 35: it belonged to the dialog
+// within milliseconds when the frame was set, and after 0.8 to 1.2 s when it was empty.
+internal fun UiDevice.awaitTouchable(
+    uiAutomation: UiAutomation,
+    target: UiObject2,
+    timeoutMs: Long,
+): UiObject2 {
+    val center = target.visibleCenter
+    val bounds = Rect()
+    val touchable =
+        wait(
+            {
+                uiAutomation.windows
+                    .firstOrNull { window ->
+                        window.getBoundsInScreen(bounds)
+                        bounds.contains(center.x, center.y)
+                    }?.root
+                    ?.packageName == target.applicationPackage
+            },
+            timeoutMs,
+        ) == true
+    check(touchable) { "No window of ${target.applicationPackage} receives touches at $center" }
+    return target
+}
 
 internal fun UiDevice.awaitFreshGone(
     uiAutomation: UiAutomation,
