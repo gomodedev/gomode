@@ -58,6 +58,9 @@
 
 ## Fixes
 
+- Android loads its settings when one saved setting can't be read, such as a voice setup that names a language
+  model a release removed; that setting returns to its default. When the car contact assignments can't be read,
+  car contacts reach no saved server until the app's data is cleared.
 - Android no longer crashes when a call ends before its microphone service finishes starting.
 - Android answers a dial to a Go Mode car number before Android's 5-second redirection deadline when Go Mode
   starts cold. A late answer showed Android's call redirection timeout dialog over the call. The wait for saved

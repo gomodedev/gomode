@@ -1,6 +1,9 @@
 // Unit tests for Go Mode service-instance settings.
 package com.fghbuild.gomode.data
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -11,6 +14,7 @@ import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.testing.MemoryPreferences
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -19,7 +23,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLog
+import java.io.IOException
 
+// Robolectric records the warning that names an unreadable key.
+@RunWith(RobolectricTestRunner::class)
 class SettingsRepositoryTest {
     @Test
     fun `notification apps start empty and persist each selection`() =
@@ -187,21 +197,25 @@ class SettingsRepositoryTest {
         }
 
     @Test
-    fun `duplicate persisted car slots fail closed`() =
+    fun `unreadable car slots assign no server a contact and are never rewritten`() =
         runBlocking {
             val store = MemoryPreferences()
-            store.edit { it[stringPreferencesKey("CAR_CALLER_SLOTS")] = """{"home":1,"work":1}""" }
-            val state =
-                SettingsRepository(store).awaitSettings("invalid car slots") {
-                    it.loadState is SettingsLoadState.Failed
-                }
-            assertTrue(state.loadState is SettingsLoadState.Failed)
+            val duplicate = """{"home":1,"work":1}"""
+            store.edit { it[stringPreferencesKey("CAR_CALLER_SLOTS")] = duplicate }
+            val repository = SettingsRepository(store)
+            repository.awaitSettings("invalid car slots") { it.loadState == SettingsLoadState.Ready }
+            val id = repository.addService("New", "https://new.example")
+            val state = repository.awaitSettings("new server") { it.activeServiceId == id }
+            assertEquals(emptyMap<String, Int>(), state.carCallerSlots)
+            assertEquals(duplicate, store.data.first()[stringPreferencesKey("CAR_CALLER_SLOTS")])
         }
 
     // Deadlock guard around inherently-async DataStore reads. StateFlow makes these waits
     // eventually correct, so this only fires on a real hang; keep generous headroom so a
     // cold first read on a saturated CI runner does not flake.
     private val settleTimeoutMs = 10_000L
+
+    private val loaded: (SettingsState) -> Boolean = { it.loadState != SettingsLoadState.Loading }
 
     private fun createRepo(): SettingsRepository = SettingsRepository(MemoryPreferences())
 
@@ -333,25 +347,136 @@ class SettingsRepositoryTest {
         }
 
     @Test
-    fun `unreadable voice setup surfaces an error instead of a default`() =
+    fun `an unreadable key reads as its default and the rest load as saved`() =
         runBlocking {
-            for (key in listOf("VOICE_SETUP", "GATEWAY_VOICE_SETUPS")) {
+            data class Row(
+                val key: String,
+                val unreadable: String,
+                val expected: (SettingsState) -> SettingsState,
+            )
+            val rows =
+                listOf(
+                    Row("SERVICES", """[{"label":"Home"}]""") {
+                        it.copy(services = emptyList(), activeServiceId = "", activeServiceURL = "")
+                    },
+                    Row("CAR_CALLER_SLOTS", """{"home":1,"work":1}""") { it.copy(carCallerSlots = emptyMap()) },
+                    Row("EVEN_G2_PAIR", """{"id":"S110L"}""") { it.copy(glasses = null) },
+                    Row("SPEAKING_VOICES", "invalid JSON") { it.copy(speakingVoices = emptyMap()) },
+                    Row("SYNTHESIS_VOICES", """{"https://gw.example":"French"}""") {
+                        it.copy(synthesisVoices = emptyMap())
+                    },
+                    // A language model a release removed.
+                    Row("VOICE_SETUP", """{"mode":"separate-stages","languageModel":"needle-whistle"}""") {
+                        it.copy(voiceSetup = VoiceSetupPreference())
+                    },
+                    Row("VOICE_SETUP", """{"deviceSpeechRate":3.0}""") { it.copy(voiceSetup = VoiceSetupPreference()) },
+                    Row("GATEWAY_VOICE_SETUPS", """{"https://gw.example":{"nativeChoiceID":""}}""") {
+                        it.copy(gatewayVoiceSetups = emptyMap())
+                    },
+                )
+            for (row in rows) {
+                ShadowLog.clear()
                 val store = MemoryPreferences()
-                store.edit { it[stringPreferencesKey(key)] = "invalid JSON" }
-                val state = SettingsRepository(store).awaitSettings(key) { it.loadState is SettingsLoadState.Failed }
-                assertTrue(key, state.loadState is SettingsLoadState.Failed)
+                store.edit { prefs ->
+                    saveValidSettings(prefs)
+                    prefs[stringPreferencesKey(row.key)] = row.unreadable
+                }
+                val state = SettingsRepository(store).awaitSettings(row.key, loaded)
+                assertEquals(row.key, row.expected(validSettings), state)
+                assertTrue(row.key, ShadowLog.getLogsForTag("GoModeSettings").any { row.key in it.msg })
             }
+            // The former voice choices are read only before GATEWAY_VOICE_SETUPS exists.
             val store = MemoryPreferences()
-            store.edit {
-                it[stringPreferencesKey("GATEWAY_VOICE_SETUPS")] =
-                    """{"https://a.example":{"allInOneChoiceID":""}}"""
+            store.edit { prefs ->
+                saveValidSettings(prefs)
+                prefs.remove(stringPreferencesKey("GATEWAY_VOICE_SETUPS"))
+                prefs[stringPreferencesKey("VOICE_CHOICES")] = "invalid JSON"
             }
-            val blank = SettingsRepository(store).awaitSettings("blank ID") { it.loadState is SettingsLoadState.Failed }
-            assertTrue(blank.loadState is SettingsLoadState.Failed)
+            val state =
+                SettingsRepository(store).awaitSettings("VOICE_CHOICES", loaded)
+            assertEquals(validSettings.copy(gatewayVoiceSetups = emptyMap()), state)
         }
 
     @Test
-    fun `device speaking speed survives recreation and an unavailable saved speed fails loading`() =
+    fun `a store that cannot be read fails the load`() =
+        runBlocking {
+            val unreadable =
+                object : DataStore<Preferences> {
+                    override val data = flow<Preferences> { throw IOException("Corrupt store") }
+
+                    override suspend fun updateData(transform: suspend (Preferences) -> Preferences) =
+                        throw IOException("Corrupt store")
+                }
+            val state =
+                SettingsRepository(unreadable).awaitSettings("failure", loaded)
+            assertTrue(state.loadState is SettingsLoadState.Failed)
+        }
+
+    @Test
+    fun `the next voice setup write replaces a removed language model`() =
+        runBlocking {
+            val store = MemoryPreferences()
+            store.edit { prefs ->
+                saveValidSettings(prefs)
+                prefs[stringPreferencesKey("VOICE_SETUP")] =
+                    """{"mode":"separate-stages","languageModel":"needle-whistle"}"""
+            }
+            val repository = SettingsRepository(store)
+            repository.awaitSettings("default setup") { it.loadState == SettingsLoadState.Ready }
+            repository.updateSavedVoiceSetup(null) { saved ->
+                saved.copy(preference = saved.preference.withLanguageModel(VoiceLanguageModel.GATEWAY))
+            }
+            val restored =
+                SettingsRepository(store).awaitSettings("rewritten", loaded)
+            assertEquals(
+                validSettings.copy(voiceSetup = VoiceSetupPreference(mode = VoiceSetupMode.SEPARATE_STAGES)),
+                restored,
+            )
+        }
+
+    private val evenG2Pair =
+        G2Pair(
+            "S110L",
+            G2Arm(G2Side.LEFT, "00:11:22:33:55:01", "Even G2_7_L_335501"),
+            G2Arm(G2Side.RIGHT, "00:11:22:33:55:02", "Even G2_7_R_335502"),
+        )
+
+    // What saveValidSettings loads as.
+    private val validSettings =
+        SettingsState(
+            activeServiceURL = "https://home.example",
+            glasses = GlassesDevice.EvenG2(evenG2Pair),
+            services = listOf(ServiceInstance(id = "home", label = "Home", url = "https://home.example")),
+            activeServiceId = "home",
+            voiceSetup =
+                VoiceSetupPreference(
+                    mode = VoiceSetupMode.SEPARATE_STAGES,
+                    languageModel = VoiceLanguageModel.LOCAL_LLM,
+                ),
+            gatewayVoiceSetups = mapOf("https://gw.example" to GatewayVoiceSetup(separateStagesChoiceID = "remote")),
+            speakingVoices = mapOf("https://gw.example" to mapOf("live" to "Kore")),
+            synthesisVoices = mapOf("https://gw.example" to mapOf("kokoro" to "French")),
+            carCallerSlots = mapOf("home" to 1),
+            loadState = SettingsLoadState.Ready,
+        )
+
+    // Saves a readable value for each JSON key.
+    private fun saveValidSettings(prefs: MutablePreferences) {
+        prefs[stringPreferencesKey("SERVICES")] = """[{"id":"home","label":"Home","url":"https://home.example"}]"""
+        prefs[stringPreferencesKey("CAR_CALLER_SLOTS")] = """{"home":1}"""
+        prefs[stringPreferencesKey("GLASSES_KIND")] = "EVEN_G2"
+        prefs[stringPreferencesKey("EVEN_G2_PAIR")] =
+            """{"id":"S110L","left":{"address":"00:11:22:33:55:01","name":"Even G2_7_L_335501"},""" +
+            """"right":{"address":"00:11:22:33:55:02","name":"Even G2_7_R_335502"}}"""
+        prefs[stringPreferencesKey("SPEAKING_VOICES")] = """{"https://gw.example":{"live":"Kore"}}"""
+        prefs[stringPreferencesKey("SYNTHESIS_VOICES")] = """{"https://gw.example":{"kokoro":"French"}}"""
+        prefs[stringPreferencesKey("VOICE_SETUP")] = """{"mode":"separate-stages","languageModel":"local-llm"}"""
+        prefs[stringPreferencesKey("GATEWAY_VOICE_SETUPS")] =
+            """{"https://gw.example":{"separateStagesChoiceID":"remote"}}"""
+    }
+
+    @Test
+    fun `device speaking speed survives recreation`() =
         runBlocking {
             val store = MemoryPreferences()
             SettingsRepository(store).updateSavedVoiceSetup(null) {
@@ -361,11 +486,6 @@ class SettingsRepositoryTest {
                 SettingsRepository(store).awaitSettings("speed restored") { it.voiceSetup.deviceSpeechRate == 1.75f }
             assertEquals(SettingsLoadState.Ready, restored.loadState)
             assertTrue(runCatching { VoiceSetupPreference(deviceSpeechRate = 3f) }.isFailure)
-            val invalid = MemoryPreferences()
-            invalid.edit { it[stringPreferencesKey("VOICE_SETUP")] = """{"deviceSpeechRate":3.0}""" }
-            val state =
-                SettingsRepository(invalid).awaitSettings("invalid speed") { it.loadState is SettingsLoadState.Failed }
-            assertTrue(state.loadState is SettingsLoadState.Failed)
         }
 
     @Test
@@ -434,19 +554,6 @@ class SettingsRepositoryTest {
         }
 
     @Test
-    fun `unreadable voice choice preferences surface an error instead of a default`() =
-        runBlocking {
-            val store = MemoryPreferences()
-            store.edit { it[stringPreferencesKey("VOICE_CHOICES")] = "invalid JSON" }
-            val state =
-                SettingsRepository(store).awaitSettings("saved selection read failure") {
-                    it.loadState is SettingsLoadState.Failed
-                }
-            assertTrue(state.loadState is SettingsLoadState.Failed)
-            assertTrue((state.loadState as SettingsLoadState.Failed).message.contains("Unable to read saved settings"))
-        }
-
-    @Test
     fun `speaking voices restore by gateway and choice with existing preferences intact`() =
         runBlocking {
             val store = MemoryPreferences()
@@ -497,18 +604,6 @@ class SettingsRepositoryTest {
                 repository.settings.value.gatewayVoiceSetups
                     .isEmpty(),
             )
-        }
-
-    @Test
-    fun `unreadable speaking voice does not silently choose a default`() =
-        runBlocking {
-            val store = MemoryPreferences()
-            store.edit { it[stringPreferencesKey("SPEAKING_VOICES")] = "invalid JSON" }
-            val state =
-                SettingsRepository(
-                    store,
-                ).awaitSettings("read error") { it.loadState is SettingsLoadState.Failed }
-            assertTrue(state.loadState is SettingsLoadState.Failed)
         }
 
     @Test

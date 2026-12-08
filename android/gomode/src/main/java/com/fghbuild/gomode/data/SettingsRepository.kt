@@ -38,8 +38,17 @@
 //
 // NOTIFICATION_APPS, a string set of package names, empty by default, lists the apps whose notifications
 // Go Mode captures while it has notification access.
+//
+// A JSON value that no longer decodes, such as an enum value a release removed, or that breaks its
+// invariants, reads as that key's default and logs the key name; other keys load as saved, and the
+// next write of that setting replaces it. The JSON keys are SERVICES, CAR_CALLER_SLOTS,
+// EVEN_G2_PAIR, SPEAKING_VOICES, SYNTHESIS_VOICES, VOICE_SETUP, GATEWAY_VOICE_SETUPS, and the
+// former VOICE_CHOICES. Unreadable CAR_CALLER_SLOTS read as no assignments and are never rewritten:
+// every saved server then dials as the generic contact, since new assignments could recycle a slot
+// that an imported contact still names. Only a store that cannot be read at all fails the load.
 package com.fghbuild.gomode.data
 
+import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
@@ -472,7 +481,7 @@ class SettingsRepository(
                     gatewayVoiceSetups = decodeGatewayVoiceSetups(prefs),
                     speakingVoices = decodeVoices(prefs, Keys.SPEAKING_VOICES),
                     synthesisVoices = decodeVoices(prefs, Keys.SYNTHESIS_VOICES),
-                    carCallerSlots = decodeCarCallerSlots(prefs),
+                    carCallerSlots = decodeCarCallerSlots(prefs).orEmpty(),
                     showServiceOnLockScreen = prefs[Keys.SHOW_SERVICE_ON_LOCK_SCREEN] ?: false,
                     glasses = decodeGlasses(prefs),
                     glassesAutoConnect = prefs[Keys.HALO_AUTO_CONNECT] ?: false,
@@ -710,13 +719,29 @@ class SettingsRepository(
         prefs: Preferences,
         key: Preferences.Key<String>,
     ): Map<String, Map<String, String>> =
-        prefs[key]?.let { json.decodeFromString<Map<String, Map<String, String>>>(it) } ?: emptyMap()
+        decodeOrNull(prefs, key) { json.decodeFromString<Map<String, Map<String, String>>>(it) } ?: emptyMap()
+
+    // Null when [key] is absent or unreadable; serialization errors are IllegalArgumentExceptions,
+    // like failed invariants.
+    private fun <T> decodeOrNull(
+        prefs: Preferences,
+        key: Preferences.Key<String>,
+        decode: (String) -> T,
+    ): T? {
+        val encoded = prefs[key] ?: return null
+        return try {
+            decode(encoded)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "Unreadable saved setting ${key.name}; using its default", e)
+            null
+        }
+    }
 
     // This app-local registry retains removed IDs so service edits cannot retarget
     // saved contacts. Exhaustion only disables fixed-server contacts; services and
     // the generic Go Mode shortcut remain available.
     private fun assignCarCallerSlots(prefs: MutablePreferences) {
-        val slots = decodeCarCallerSlots(prefs).toMutableMap()
+        val slots = decodeCarCallerSlots(prefs)?.toMutableMap() ?: return
         val used = slots.values.toMutableSet()
         for (server in decodeServices(prefs)) {
             if (server.id.isBlank() || server.id in slots) continue
@@ -727,14 +752,18 @@ class SettingsRepository(
         prefs[Keys.CAR_CALLER_SLOTS] = json.encodeToString(slots)
     }
 
-    private fun decodeCarCallerSlots(prefs: Preferences): Map<String, Int> {
-        val slots = prefs[Keys.CAR_CALLER_SLOTS]?.let { json.decodeFromString<Map<String, Int>>(it) } ?: emptyMap()
-        require(
-            slots.keys.none(String::isBlank) &&
-                slots.values.all { it in 1..MAX_CAR_CALLER_SLOT } &&
-                slots.values.toSet().size == slots.size,
-        ) { "Invalid saved car contact assignments" }
-        return slots
+    // Null when the saved assignments are unreadable.
+    private fun decodeCarCallerSlots(prefs: Preferences): Map<String, Int>? {
+        if (Keys.CAR_CALLER_SLOTS !in prefs) return emptyMap()
+        return decodeOrNull(prefs, Keys.CAR_CALLER_SLOTS) { encoded ->
+            val slots = json.decodeFromString<Map<String, Int>>(encoded)
+            require(
+                slots.keys.none(String::isBlank) &&
+                    slots.values.all { it in 1..MAX_CAR_CALLER_SLOT } &&
+                    slots.values.toSet().size == slots.size,
+            ) { "Invalid saved car contact assignments" }
+            slots
+        }
     }
 
     private fun editSavedVoiceSetup(
@@ -773,41 +802,50 @@ class SettingsRepository(
     }
 
     private fun decodeVoiceSetup(prefs: Preferences): VoiceSetupPreference =
-        prefs[Keys.VOICE_SETUP]?.let { json.decodeFromString<VoiceSetupPreference>(it) }
-            ?: legacyVoiceSetup(prefs[Keys.LEGACY_VOICE_MODE], prefs[Keys.LEGACY_ON_DEVICE_VOICE_ENGINE])
+        if (Keys.VOICE_SETUP in prefs) {
+            decodeOrNull(prefs, Keys.VOICE_SETUP) { json.decodeFromString<VoiceSetupPreference>(it) }
+                ?: VoiceSetupPreference()
+        } else {
+            legacyVoiceSetup(prefs[Keys.LEGACY_VOICE_MODE], prefs[Keys.LEGACY_ON_DEVICE_VOICE_ENGINE])
+        }
 
     private fun decodeGatewayVoiceSetups(prefs: Preferences): Map<String, GatewayVoiceSetup> {
-        val encoded = prefs[Keys.GATEWAY_VOICE_SETUPS] ?: return legacyGatewayVoiceSetups(prefs)
-        val setups = json.decodeFromString<Map<String, GatewayVoiceSetup>>(encoded)
-        require(
-            setups.keys.none(String::isBlank) &&
-                setups.values.all { setup ->
-                    listOf(
-                        setup.followedChoiceID,
-                        setup.allInOneChoiceID,
-                        setup.separateStagesChoiceID,
-                        setup.recognitionModelID,
-                        setup.synthesisModelID,
-                    ).all { it == null || it.isNotBlank() }
-                },
-        ) { "Invalid saved voice setup" }
-        return setups
+        if (Keys.GATEWAY_VOICE_SETUPS !in prefs) return legacyGatewayVoiceSetups(prefs)
+        return decodeOrNull(prefs, Keys.GATEWAY_VOICE_SETUPS) { encoded ->
+            val setups = json.decodeFromString<Map<String, GatewayVoiceSetup>>(encoded)
+            require(
+                setups.keys.none(String::isBlank) &&
+                    setups.values.all { setup ->
+                        listOf(
+                            setup.followedChoiceID,
+                            setup.allInOneChoiceID,
+                            setup.separateStagesChoiceID,
+                            setup.recognitionModelID,
+                            setup.synthesisModelID,
+                        ).all { it == null || it.isNotBlank() }
+                    },
+            ) { "Invalid saved voice setup" }
+            setups
+        } ?: emptyMap()
     }
 
     // The former WebRTC family was cloud voice and the text family was device speech.
-    private fun legacyGatewayVoiceSetups(prefs: Preferences): Map<String, GatewayVoiceSetup> {
-        val encoded = prefs[Keys.LEGACY_VOICE_CHOICES] ?: return emptyMap()
-        val parsed = json.parseToJsonElement(encoded)
-        // A build with one selection per gateway stored plain strings. It
-        // cannot be mapped to a family, so each family uses its advertised default.
-        if (parsed is JsonObject && parsed.values.all { it is JsonPrimitive }) return emptyMap()
-        return json.decodeFromJsonElement<Map<String, Map<String, String>>>(parsed).mapValues { (_, families) ->
-            GatewayVoiceSetup(
-                followedChoiceID = families["webrtc"]?.takeIf(String::isNotBlank),
-                separateStagesChoiceID = families["text"]?.takeIf(String::isNotBlank),
-            )
-        }
-    }
+    private fun legacyGatewayVoiceSetups(prefs: Preferences): Map<String, GatewayVoiceSetup> =
+        decodeOrNull(prefs, Keys.LEGACY_VOICE_CHOICES) { encoded ->
+            val parsed = json.parseToJsonElement(encoded)
+            // A build with one selection per gateway stored plain strings. It
+            // cannot be mapped to a family, so each family uses its advertised default.
+            if (parsed is JsonObject && parsed.values.all { it is JsonPrimitive }) {
+                emptyMap()
+            } else {
+                json.decodeFromJsonElement<Map<String, Map<String, String>>>(parsed).mapValues { (_, families) ->
+                    GatewayVoiceSetup(
+                        followedChoiceID = families["webrtc"]?.takeIf(String::isNotBlank),
+                        separateStagesChoiceID = families["text"]?.takeIf(String::isNotBlank),
+                    )
+                }
+            }
+        } ?: emptyMap()
 
     private fun decodeLocalLlmModel(prefs: Preferences): LocalLlmModel =
         when (val saved = prefs[Keys.LOCAL_LLM_MODEL]) {
@@ -815,7 +853,7 @@ class SettingsRepository(
             else -> LocalLlmModel.entries.firstOrNull { it.name == saved }
         } ?: LocalLlmModel.GEMMA_4_E2B
 
-    // Saved glasses that no longer decode, or of a kind a newer version saved, read as none.
+    // Glasses of a kind a newer version saved read as none.
     private fun decodeGlasses(prefs: Preferences): GlassesDevice? =
         when (prefs[Keys.GLASSES_KIND] ?: GLASSES_KIND_HALO) {
             GLASSES_KIND_HALO -> {
@@ -823,13 +861,11 @@ class SettingsRepository(
             }
 
             GLASSES_KIND_EVEN_G2 -> {
-                prefs[Keys.EVEN_G2_PAIR]?.let { encoded ->
-                    runCatching {
-                        val saved = json.decodeFromString<SavedG2Pair>(encoded)
-                        GlassesDevice.EvenG2(
-                            G2Pair(saved.id, saved.left.arm(G2Side.LEFT), saved.right.arm(G2Side.RIGHT)),
-                        )
-                    }.getOrNull()
+                decodeOrNull(prefs, Keys.EVEN_G2_PAIR) { encoded ->
+                    val saved = json.decodeFromString<SavedG2Pair>(encoded)
+                    GlassesDevice.EvenG2(
+                        G2Pair(saved.id, saved.left.arm(G2Side.LEFT), saved.right.arm(G2Side.RIGHT)),
+                    )
                 }
             }
 
@@ -839,11 +875,10 @@ class SettingsRepository(
         }
 
     private fun decodeServices(prefs: Preferences): List<ServiceInstance> =
-        prefs[Keys.SERVICES]?.let { encoded ->
-            runCatching { json.decodeFromString<List<ServiceInstance>>(encoded) }.getOrNull()
-        } ?: emptyList()
+        decodeOrNull(prefs, Keys.SERVICES) { json.decodeFromString<List<ServiceInstance>>(it) } ?: emptyList()
 
     companion object {
+        private const val TAG = "GoModeSettings"
         private const val DEFAULT_SERVICE_LABEL = "Service"
         private const val GLASSES_KIND_HALO = "HALO"
         private const val GLASSES_KIND_EVEN_G2 = "EVEN_G2"
