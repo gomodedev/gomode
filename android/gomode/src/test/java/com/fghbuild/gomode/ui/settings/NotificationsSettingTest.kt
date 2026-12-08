@@ -1,4 +1,4 @@
-// Tests the notification setting: access state on resume, Android's grant pages, and the app picker.
+// Tests the notification setting: access state on resume, Android's grant pages, and the app blocklist.
 package com.fghbuild.gomode.ui.settings
 
 import android.app.NotificationManager
@@ -23,9 +23,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
+import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.notifications.NotificationCaptureService
+import com.fghbuild.gomode.notifications.statusBarNotification
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -69,53 +71,77 @@ class NotificationsSettingTest {
         composeRule
             .onNodeWithTag("gomode-notifications-status")
             .assertTextEquals(
-                "Go Mode reads notifications from the apps you select. Voice reads them to you when you ask; " +
+                "Go Mode reads notifications from every app you don't block. Voice reads them to you when you ask; " +
                     "a voice gateway keeps what it reads in its activity log for 90 days.",
             )
     }
 
     @Test
-    fun thePickerListsLaunchableAppsAndSelectsThem() {
+    fun theDialogBlocksAndUnblocksApps() {
         installLaunchable("com.example.chat", "Chat")
         installLaunchable("com.example.mail", "Mail")
         var settings by mutableStateOf(SettingsState(loadState = SettingsLoadState.Ready))
-        val selections = mutableListOf<Pair<String, Boolean>>()
+        val changes = mutableListOf<Pair<String, Boolean>>()
         composeRule.setContent {
             Column {
-                NotificationsSetting(settings) { app, selected ->
-                    selections += app to selected
-                    settings =
-                        settings.copy(
-                            notificationApps =
-                                if (selected) settings.notificationApps + app else settings.notificationApps - app,
-                        )
+                NotificationsSetting(settings) { app, blocked ->
+                    changes += app to blocked
+                    val apps = settings.notificationBlockedApps
+                    settings = settings.copy(notificationBlockedApps = if (blocked) apps + app else apps - app)
                 }
             }
         }
-        composeRule
-            .onNodeWithTag(
-                "gomode-notification-apps-summary",
-                useUnmergedTree = true,
-            ).assertTextEquals("None selected")
-        // The risk of selecting an app shows where the user selects it.
+        val summary = composeRule.onNodeWithTag("gomode-notification-apps-summary", useUnmergedTree = true)
+        summary.assertTextEquals("All apps")
+        // The risk of an app the user does not block shows where the user blocks it.
         composeRule
             .onNodeWithTag("gomode-notification-apps-trust")
             .assertTextContains("steer the voice assistant", substring = true)
-        composeRule.onNodeWithTag("gomode-notification-apps").performClick()
-        composeRule.waitUntil {
-            composeRule.onAllNodesWithTag("gomode-notification-app-com.example.mail").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithTag("gomode-notification-app-com.example.mail").assertIsOff().performClick()
-        composeRule.onNodeWithTag("gomode-notification-app-com.example.mail").assertIsOn()
+        openDialog("com.example.mail")
+        composeRule
+            .onNodeWithTag("gomode-notification-app-com.example.mail")
+            .assertIsOn()
+            .performClick()
+            .assertIsOff()
+            .assertTextContains("Blocked")
         composeRule.onNodeWithTag("gomode-notification-apps-search").performTextInput("cha")
         composeRule.onNodeWithTag("gomode-notification-app-com.example.chat").performClick()
         composeRule.onNodeWithTag("gomode-notification-apps-done").performClick()
-        assertEquals(listOf("com.example.mail" to true, "com.example.chat" to true), selections)
+        summary.assertTextEquals("All except Chat, Mail")
+
+        openDialog("com.example.mail")
         composeRule
-            .onNodeWithTag(
-                "gomode-notification-apps-summary",
-                useUnmergedTree = true,
-            ).assertTextEquals("Chat, Mail")
+            .onNodeWithTag("gomode-notification-app-com.example.mail")
+            .performClick()
+            .assertIsOn()
+        composeRule.onNodeWithTag("gomode-notification-apps-done").performClick()
+        summary.assertTextEquals("All except Chat")
+        assertEquals(
+            listOf("com.example.mail" to true, "com.example.chat" to true, "com.example.mail" to false),
+            changes,
+        )
+    }
+
+    @Test
+    fun theDialogOffersAnAppThatIsNotLaunchableWhileItsNotificationIsCaptured() {
+        val store = (activity.application as GoModeApplication).phoneNotifications
+        store.connect(emptySet(), emptyList(), {}) { it }
+        store.post(
+            statusBarNotification("com.example.service", 1, 0) {
+                setContentTitle("Sync")
+                setContentText("Done")
+            },
+        ) { it }
+        render(SettingsState(loadState = SettingsLoadState.Ready)) { _, _ -> }
+        openDialog("com.example.service")
+        composeRule.onNodeWithTag("gomode-notification-app-com.example.service").assertIsOn()
+    }
+
+    private fun openDialog(waitFor: String) {
+        composeRule.onNodeWithTag("gomode-notification-apps").performClick()
+        composeRule.waitUntil {
+            composeRule.onAllNodesWithTag("gomode-notification-app-$waitFor").fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun installLaunchable(
@@ -144,8 +170,8 @@ class NotificationsSettingTest {
 
     private fun render(
         settings: SettingsState,
-        onSelect: (String, Boolean) -> Unit,
+        onBlock: (String, Boolean) -> Unit,
     ) {
-        composeRule.setContent { Column { NotificationsSetting(settings, onSelect) } }
+        composeRule.setContent { Column { NotificationsSetting(settings, onBlock) } }
     }
 }

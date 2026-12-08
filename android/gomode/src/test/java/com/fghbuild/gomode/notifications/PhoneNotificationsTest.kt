@@ -1,4 +1,4 @@
-// Tests the notification store: the app filter, its bound, and the order of posts, updates, and removals.
+// Tests the notification store: the blocklist, its bound, and the order of posts, updates, and removals.
 package com.fghbuild.gomode.notifications
 
 import android.app.Notification
@@ -16,33 +16,33 @@ class PhoneNotificationsTest {
     private val store = PhoneNotifications(OWN)
 
     @Test
-    fun capturesOnlySelectedAppsAndNeverGoMode() {
-        store.connect(setOf(CHAT, OWN), listOf(posted(CHAT, 1, "Ana"), posted(MAIL, 2, "Invoice")), {}, ::label)
+    fun capturesEveryAppButBlockedOnesAndNeverGoMode() {
+        store.connect(emptySet(), listOf(posted(CHAT, 1, "Ana")), {}, ::label)
+        assertEquals(listOf("Ana"), titles())
+        store.connect(setOf(MAIL), listOf(posted(CHAT, 1, "Ana"), posted(MAIL, 2, "Invoice")), {}, ::label)
         store.post(posted(OWN, 3, "Voice is on"), ::label)
         store.post(posted(MAIL, 4, "Reminder"), ::label)
         assertEquals(listOf("Ana"), titles())
-        assertEquals(
-            "Label of $CHAT",
-            store.notifications.value
-                .single()
-                .appName,
-        )
+        val ana = store.notifications.value.single()
+        assertEquals("Label of $CHAT", ana.appName)
+        assertEquals(CHAT, ana.packageName)
     }
 
     @Test
-    fun changingTheSelectionReplacesTheContents() {
+    fun blockingAnAppDropsItsNotificationsAndUnblockingCapturesTheShade() {
         val chat = posted(CHAT, 1, "Ana")
         val mail = posted(MAIL, 2, "Invoice", postTime = 20)
-        store.connect(setOf(CHAT), listOf(chat, mail), {}, ::label)
-        store.connect(setOf(CHAT, MAIL), listOf(chat, mail), {}, ::label)
+        store.connect(emptySet(), listOf(chat, mail), {}, ::label)
         assertEquals(listOf("Invoice", "Ana"), titles())
         store.connect(setOf(MAIL), listOf(chat, mail), {}, ::label)
-        assertEquals(listOf("Invoice"), titles())
+        assertEquals(listOf("Ana"), titles())
+        store.connect(emptySet(), listOf(chat, mail), {}, ::label)
+        assertEquals(listOf("Invoice", "Ana"), titles())
     }
 
     @Test
     fun anUpdateReplacesItsNotificationAndMovesItFirst() {
-        store.connect(setOf(CHAT), emptyList(), {}, ::label)
+        store.connect(emptySet(), emptyList(), {}, ::label)
         store.post(posted(CHAT, 1, "Ana"), ::label)
         store.post(posted(CHAT, 2, "Bo"), ::label)
         store.post(posted(CHAT, 1, "Ana", text = "Two new messages"), ::label)
@@ -62,7 +62,7 @@ class PhoneNotificationsTest {
 
     @Test
     fun anUpdateAlertsUnlessItAlertsOnceOrItsNotificationIsOngoing() {
-        store.connect(setOf(CHAT), listOf(posted(CHAT, 1, "Shade", onlyAlertOnce = true)), {}, ::label)
+        store.connect(emptySet(), listOf(posted(CHAT, 1, "Shade", onlyAlertOnce = true)), {}, ::label)
         store.post(posted(CHAT, 2, "Ana"), ::label)
         store.post(posted(CHAT, 2, "Ana", text = "Again"), ::label)
         store.post(posted(CHAT, 3, "Download", onlyAlertOnce = true), ::label)
@@ -78,7 +78,7 @@ class PhoneNotificationsTest {
 
     @Test
     fun anUpdateTheStoreSkipsRemovesWhatItReplaces() {
-        store.connect(setOf(CHAT), emptyList(), {}, ::label)
+        store.connect(emptySet(), emptyList(), {}, ::label)
         store.post(posted(CHAT, 1, "Ana"), ::label)
         store.post(posted(CHAT, 2, "Bo"), ::label)
         store.post(posted(CHAT, 1, "", text = ""), ::label)
@@ -89,7 +89,7 @@ class PhoneNotificationsTest {
 
     @Test
     fun keepsTheNewestWithinItsCapacity() {
-        store.connect(setOf(CHAT), emptyList(), {}, ::label)
+        store.connect(emptySet(), emptyList(), {}, ::label)
         repeat(PhoneNotifications.CAPACITY + 2) { store.post(posted(CHAT, it, "n$it"), ::label) }
         val captured = titles()
         assertEquals(PhoneNotifications.CAPACITY, captured.size)
@@ -100,14 +100,14 @@ class PhoneNotificationsTest {
     @Test
     fun aFullShadeKeepsItsNewestOnConnect() {
         val active = (0..PhoneNotifications.CAPACITY).map { posted(CHAT, it, "n$it", postTime = it.toLong()) }
-        store.connect(setOf(CHAT), active.reversed(), {}, ::label)
+        store.connect(emptySet(), active.reversed(), {}, ::label)
         assertEquals("n${PhoneNotifications.CAPACITY}", titles().first())
         assertEquals("n1", titles().last())
     }
 
     @Test
     fun boundsLongFieldsAndSkipsSummariesAndEmptyNotifications() {
-        store.connect(setOf(CHAT), emptyList(), {}, ::label)
+        store.connect(emptySet(), emptyList(), {}, ::label)
         store.post(posted(CHAT, 1, "Group", summary = true), ::label)
         store.post(posted(CHAT, 2, " ", text = ""), ::label)
         // Notification.Builder cuts long text itself; an app can still set extras directly.
@@ -122,7 +122,7 @@ class PhoneNotificationsTest {
 
     @Test
     fun disconnectingForgetsEverythingAndStopsCapture() {
-        store.connect(setOf(CHAT), listOf(posted(CHAT, 1, "Ana")), {}, ::label)
+        store.connect(emptySet(), listOf(posted(CHAT, 1, "Ana")), {}, ::label)
         store.disconnect()
         store.post(posted(CHAT, 2, "Bo"), ::label)
         assertEquals(emptyList<String>(), titles())
@@ -130,14 +130,14 @@ class PhoneNotificationsTest {
 
     @Test
     fun anIdStaysWithItsNotificationAndIsNeverReused() {
-        store.connect(setOf(CHAT), listOf(posted(CHAT, 1, "Ana")), {}, ::label)
+        store.connect(emptySet(), listOf(posted(CHAT, 1, "Ana")), {}, ::label)
         store.post(posted(CHAT, 2, "Bo"), ::label)
         val ana = idOf("Ana")
         val bo = idOf("Bo")
         assertNotEquals(ana, bo)
         store.post(posted(CHAT, 1, "Ana", text = "Again"), ::label)
-        // A new selection that still holds the notification keeps its ID.
-        store.connect(setOf(CHAT, MAIL), listOf(posted(CHAT, 1, "Ana"), posted(CHAT, 2, "Bo")), {}, ::label)
+        // A new blocklist that still lets the notification through keeps its ID.
+        store.connect(setOf(MAIL), listOf(posted(CHAT, 1, "Ana"), posted(CHAT, 2, "Bo")), {}, ::label)
         assertEquals(ana, idOf("Ana"))
         assertEquals(bo, idOf("Bo"))
         store.remove(posted(CHAT, 1, "Ana").key)
@@ -150,7 +150,7 @@ class PhoneNotificationsTest {
         val noClear = posted(CHAT, 3, "Status")
         noClear.notification.flags = noClear.notification.flags or Notification.FLAG_NO_CLEAR
         store.connect(
-            setOf(CHAT),
+            emptySet(),
             listOf(posted(CHAT, 1, "Ana"), posted(CHAT, 2, "Song", ongoing = true), noClear),
             {},
             ::label,
@@ -174,7 +174,7 @@ class PhoneNotificationsTest {
                 .addMessage("Sure", 3, null as Person?)
                 .addMessage(" ", 4, ana)
                 .addMessage("At noon", 5, ana)
-        store.connect(setOf(CHAT), emptyList(), {}, ::label)
+        store.connect(emptySet(), emptyList(), {}, ::label)
         store.post(statusBarNotification(CHAT, 1, 0) { setStyle(style) }, ::label)
         store.post(posted(CHAT, 2, "Plain"), ::label)
         val (plain, conversation) = store.notifications.value

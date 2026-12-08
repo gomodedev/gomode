@@ -1,11 +1,11 @@
-// Shows each new notification of the apps the user selected on connected glasses, between voice sessions.
+// Shows each new notification of the apps the user does not block on connected glasses, between voice sessions.
 //
 // A notification is new when the store gains it, or an update of it that alerts (see
 // PhoneNotification.alerts), posted within the last GLASSES_NOTIFICATION_RECENT_MS: one an app posts
 // or updates now. An update Android would not alert for, one marked FLAG_ONLY_ALERT_ONCE, or any
 // update of an ongoing notification such as media playback or a download's progress, does not show
-// again; the first post of an ongoing notification shows once. The older notifications that a new
-// app selection or a listener that binds again adds to the store stay off the glasses.
+// again; the first post of an ongoing notification shows once. The older notifications that unblocking
+// an app or a listener that binds again adds to the store stay off the glasses.
 //
 // The glasses show one notification at a time for GLASSES_NOTIFICATION_MS after they draw it: long
 // enough to read a message of a few lines, short enough that the display returns to what it showed.

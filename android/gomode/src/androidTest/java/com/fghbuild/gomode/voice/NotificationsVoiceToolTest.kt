@@ -1,4 +1,4 @@
-// A WebRTC call through the controlled gateway reads the selected app's shell notifications and dismisses one.
+// A WebRTC call through the controlled gateway reads shell notifications with only access granted, and dismisses one.
 package com.fghbuild.gomode.voice
 
 import android.Manifest
@@ -46,7 +46,7 @@ class NotificationsVoiceToolTest {
     @Before
     fun setUp() {
         ShellNotifications.cancelAll()
-        ShellNotifications.select(true)
+        ShellNotifications.block(false)
         ShellNotifications.allowListener()
     }
 
@@ -54,7 +54,7 @@ class NotificationsVoiceToolTest {
     fun tearDown() {
         ShellNotifications.disallowListener()
         ShellNotifications.cancelAll()
-        ShellNotifications.select(false)
+        ShellNotifications.block(false)
     }
 
     @Test
@@ -72,10 +72,7 @@ class NotificationsVoiceToolTest {
                 repository.updateSavedVoiceSetup(null) {
                     it.copy(preference = it.preference.copy(mode = VoiceSetupMode.FOLLOW_GATEWAY))
                 }
-                repository.updateNotificationApp(ShellNotifications.PACKAGE, true)
-                repository.settings.first {
-                    it.services.isNotEmpty() && !it.voiceSetup.deviceSpeech && it.notificationApps.isNotEmpty()
-                }
+                repository.settings.first { it.services.isNotEmpty() && !it.voiceSetup.deviceSpeech }
                 val context = InstrumentationRegistry.getInstrumentation().targetContext
                 val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
                 val shellOwner = ServiceShellOwner(context, repository, glassesExtensions = { null })
@@ -125,13 +122,16 @@ class NotificationsVoiceToolTest {
                         },
                     )
 
+                    // Other apps on the emulator may post too; only the shell's notifications are compared.
+                    val ours = setOf("parcel", "Lunch: Me")
                     val again = read(fixture, "read-2").getJSONArray("notifications")
                     assertEquals(
                         "IDs stay the same across reads",
-                        byTitle.mapValues { it.value.getString("id") },
-                        (0 until again.length()).associate {
-                            again.getJSONObject(it).let { e -> e.getString("title") to e.getString("id") }
-                        },
+                        byTitle.filterKeys { it in ours }.mapValues { it.value.getString("id") },
+                        (0 until again.length())
+                            .map { again.getJSONObject(it) }
+                            .filter { it.getString("title") in ours }
+                            .associate { it.getString("title") to it.getString("id") },
                     )
                     val shade = ShellNotifications.shell("cmd notification list")
                     assertTrue(shade, "gomode-parcel" in shade && "gomode-Lunch" in shade)

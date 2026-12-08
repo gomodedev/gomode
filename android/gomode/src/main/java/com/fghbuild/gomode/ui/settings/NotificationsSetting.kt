@@ -1,4 +1,9 @@
-// Shows notification access, opens Android's grant page, and picks the apps whose notifications Go Mode captures.
+// Shows notification access, opens Android's grant page, and picks the apps whose notifications Go Mode skips.
+//
+// With access, Go Mode captures every app's notifications except the ones the user blocks; none are blocked
+// by default. The picker lists the launchable apps the manifest's launcher <queries> make visible, the
+// blocked ones, and any other app whose notifications the store holds, such as a system app, so each app
+// that can reach the store can be blocked and every blocked app can be unblocked.
 //
 // Access is read on each resume, since the grant changes only in Android settings. Android 13 and later
 // block the grant for apps installed outside an app store until the user allows restricted settings
@@ -23,13 +28,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
@@ -64,7 +70,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun NotificationsSetting(
     settings: SettingsState,
-    onSelect: (packageName: String, selected: Boolean) -> Unit,
+    onBlock: (packageName: String, blocked: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val component = remember(context) { ComponentName(context, NotificationCaptureService::class.java) }
@@ -80,7 +86,7 @@ internal fun NotificationsSetting(
     )
     Text(
         if (granted) {
-            "Go Mode reads notifications from the apps you select. Voice reads them to you when you ask; " +
+            "Go Mode reads notifications from every app you don't block. Voice reads them to you when you ask; " +
                 "a voice gateway keeps what it reads in its activity log for 90 days."
         } else {
             "Notification access is off."
@@ -114,19 +120,16 @@ internal fun NotificationsSetting(
             modifier = Modifier.testTag("gomode-notifications-app-info"),
         ) { Text("Open App info") }
     }
-    val selectedLabels =
-        remember(context, settings.notificationApps) {
-            settings.notificationApps
-                .map {
-                    context.packageManager.appLabel(
-                        it,
-                    )
-                }.sortedWith(String.CASE_INSENSITIVE_ORDER)
+    val blockedLabels =
+        remember(context, settings.notificationBlockedApps) {
+            settings.notificationBlockedApps
+                .map { context.packageManager.appLabel(it) }
+                .sortedWith(String.CASE_INSENSITIVE_ORDER)
         }
     ListItem(
         supportingContent = {
             Text(
-                selectedLabels.joinToString().ifEmpty { "None selected" },
+                if (blockedLabels.isEmpty()) "All apps" else "All except ${blockedLabels.joinToString()}",
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("gomode-notification-apps-summary"),
@@ -138,21 +141,21 @@ internal fun NotificationsSetting(
                 enabled = settings.loadState == SettingsLoadState.Ready,
                 modifier = Modifier.testTag("gomode-notification-apps"),
             ) {
-                Icon(painterResource(R.drawable.ic_settings), contentDescription = "Choose notification apps")
+                Icon(painterResource(R.drawable.ic_settings), contentDescription = "Choose apps to block")
             }
         },
     ) {
         Text("Apps")
     }
     Text(
-        "A message in a selected app can try to steer the voice assistant, so pick only apps whose senders " +
-            "you trust.",
+        "A message in any app you don't block can try to steer the voice assistant, so block apps whose " +
+            "senders you don't trust.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.testTag("gomode-notification-apps-trust"),
     )
     if (choosing) {
-        NotificationAppsDialog(settings.notificationApps, onSelect, onDismiss = { choosing = false })
+        NotificationAppsDialog(settings.notificationBlockedApps, onBlock, onDismiss = { choosing = false })
     }
 }
 
@@ -164,13 +167,19 @@ private data class AppChoice(
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun NotificationAppsDialog(
-    selected: Set<String>,
-    onSelect: (packageName: String, selected: Boolean) -> Unit,
+    blocked: Set<String>,
+    onBlock: (packageName: String, blocked: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    // Rows keep the order they opened with, so a toggled app stays under the finger.
-    val openedWith = remember { selected }
+    // Rows keep the order they opened with, blocked apps first, so a toggled app stays under the finger.
+    val openedWith = remember { blocked }
+    val notifying =
+        remember {
+            (context.applicationContext as GoModeApplication)
+                .phoneNotifications.notifications.value
+                .map { it.packageName }
+        }
     val apps by
         produceState<List<AppChoice>?>(null, context) {
             value =
@@ -182,7 +191,7 @@ private fun NotificationAppsDialog(
                                 Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
                                 PackageManager.ResolveInfoFlags.of(0),
                             ).map { it.activityInfo.packageName }
-                    (launchable + openedWith)
+                    (launchable + openedWith + notifying)
                         .distinct()
                         .filter { it != context.packageName }
                         .map { AppChoice(it, pm.appLabel(it)) }
@@ -214,23 +223,33 @@ private fun NotificationAppsDialog(
                     val shown = loaded.filter { it.label.contains(filter.trim(), ignoreCase = true) }
                     LazyColumn(modifier = Modifier.heightIn(max = 360.dp).testTag("gomode-notification-apps-list")) {
                         items(shown, key = { it.packageName }) { app ->
-                            val checked = app.packageName in selected
+                            val isBlocked = app.packageName in blocked
+                            // On reads the app's notifications, as Android's own per-app switches do.
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
+                                        .heightIn(min = 56.dp)
                                         .testTag("gomode-notification-app-${app.packageName}")
                                         .toggleable(
-                                            value = checked,
-                                            role = Role.Checkbox,
-                                            onValueChange = { onSelect(app.packageName, it) },
+                                            value = !isBlocked,
+                                            role = Role.Switch,
+                                            onValueChange = { reads -> onBlock(app.packageName, !reads) },
                                         ),
                             ) {
-                                Checkbox(checked = checked, onCheckedChange = null)
-                                Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (isBlocked) {
+                                        Text(
+                                            "Blocked",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Switch(checked = !isBlocked, onCheckedChange = null)
                             }
                         }
                     }

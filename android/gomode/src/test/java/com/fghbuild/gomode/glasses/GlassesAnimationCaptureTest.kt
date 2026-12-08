@@ -152,7 +152,7 @@ class GlassesAnimationCaptureTest {
             // A phone notification with its app's icon, for its time.
             scene(directory, "notification", connected = true) { owner, _ ->
                 val store = PhoneNotifications(context.packageName)
-                store.connect(setOf(CAPTURE_APP), emptyList(), {}) { "Messages" }
+                store.connect(emptySet(), emptyList(), {}) { "Messages" }
                 backgroundScope.launch { showPhoneNotifications(context, store.notifications, flowOf(true), owner) }
                 runCurrent()
                 val posted =

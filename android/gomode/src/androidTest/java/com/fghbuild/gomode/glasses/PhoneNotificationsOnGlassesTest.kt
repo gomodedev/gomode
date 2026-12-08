@@ -1,4 +1,4 @@
-// Shell notifications of a selected app show on fake Even G2 glasses while the setting is on, with a bullet or icon.
+// Unblocked shell notifications show on fake Even G2 glasses while the setting is on, with a bullet or icon.
 package com.fghbuild.gomode.glasses
 
 import android.Manifest
@@ -11,15 +11,16 @@ import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.eveng2.testing.FakeG2Frame
 import com.fghbuild.eveng2.testing.fakeG2Scanner
+import com.fghbuild.gomode.LocalEmulatorOnly
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.notifications.PhoneNotification
 import com.fghbuild.gomode.notifications.ShellNotifications
 import com.fghbuild.gomode.notifications.ShellNotifications.allowListener
+import com.fghbuild.gomode.notifications.ShellNotifications.block
 import com.fghbuild.gomode.notifications.ShellNotifications.cancelAll
 import com.fghbuild.gomode.notifications.ShellNotifications.disallowListener
 import com.fghbuild.gomode.notifications.ShellNotifications.post
-import com.fghbuild.gomode.notifications.ShellNotifications.select
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.testing.FakeHaloTransport
@@ -66,7 +67,7 @@ class PhoneNotificationsOnGlassesTest {
     @Before
     fun setUp() {
         cancelAll()
-        select(true)
+        block(false)
         setting(true)
         allowListener()
     }
@@ -75,7 +76,7 @@ class PhoneNotificationsOnGlassesTest {
     fun tearDown() {
         disallowListener()
         cancelAll()
-        select(false)
+        block(false)
         setting(true)
     }
 
@@ -99,6 +100,31 @@ class PhoneNotificationsOnGlassesTest {
                 // Nothing signals a notification the relay skipped; give it time to show one.
                 delay(SETTLE_MS)
                 assertEquals(0, firmware.requests.count { it.text?.contains("Hidden") == true })
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    @LocalEmulatorOnly
+    fun unblockingTheShellKeepsItsOlderNotificationsOff() =
+        runBlocking {
+            val firmware = FakeG2Firmware()
+            val scope = MainScope()
+            try {
+                relayTo(firmware, scope)
+                block(true)
+                post("Ana", "Earlier")
+                // Past the relay's window for new posts, the notification is old when unblocking adds it.
+                delay(GLASSES_NOTIFICATION_RECENT_MS + SETTLE_MS)
+                assertEquals(emptyList<PhoneNotification>(), store.notifications.value.filter { it.title == "Ana" })
+                block(false)
+                val appName = awaitCaptured("Ana").appName
+                delay(SETTLE_MS)
+                assertEquals(0, firmware.requests.count { it.text?.contains("Earlier") == true })
+
+                post("Bo", "Now")
+                awaitShown(firmware) { it == "• $appName · Bo\nNow" }
             } finally {
                 scope.cancel()
             }

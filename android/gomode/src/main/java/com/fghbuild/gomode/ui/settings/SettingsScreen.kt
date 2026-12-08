@@ -86,7 +86,6 @@ internal fun SettingsScreen(
     onRetryService: (String) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current.applicationContext
     val active by rememberUpdatedState(voiceSessionActive)
     val currentSettings by rememberUpdatedState(settings)
     val finish: (suspend () -> Unit) -> Unit = { action ->
@@ -227,8 +226,8 @@ internal fun SettingsScreen(
             }
             CarCallerIDSetting(settings, enabled = !voiceSessionActive)
             HorizontalDivider()
-            NotificationsSetting(settings) { app, selected ->
-                scope.launch { edits.setNotificationApp(context, app, selected) }
+            NotificationsSetting(settings) { app, blocked ->
+                scope.launch { edits.setNotificationAppBlocked(app, blocked) }
             }
             HorizontalDivider()
             Text("Glasses", style = MaterialTheme.typography.titleMedium)

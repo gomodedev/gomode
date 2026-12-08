@@ -31,18 +31,18 @@ import java.io.IOException
 @RunWith(RobolectricTestRunner::class)
 class SettingsRepositoryTest {
     @Test
-    fun `notification apps start empty and persist each selection`() =
+    fun `notification blocklist starts empty and persists each change`() =
         runBlocking {
             val store = MemoryPreferences()
             val repository = SettingsRepository(store)
             val ready: (SettingsState) -> Boolean = { it.loadState == SettingsLoadState.Ready }
-            assertEquals(emptySet<String>(), repository.awaitSettings("no apps", ready).notificationApps)
-            repository.updateNotificationApp("com.example.chat", selected = true)
-            repository.updateNotificationApp("com.example.mail", selected = true)
-            repository.updateNotificationApp("com.example.chat", selected = false)
+            assertEquals(emptySet<String>(), repository.awaitSettings("no apps", ready).notificationBlockedApps)
+            repository.updateNotificationBlockedApp("com.example.chat", blocked = true)
+            repository.updateNotificationBlockedApp("com.example.mail", blocked = true)
+            repository.updateNotificationBlockedApp("com.example.chat", blocked = false)
             assertEquals(
                 setOf("com.example.mail"),
-                SettingsRepository(store).awaitSettings("restored apps", ready).notificationApps,
+                SettingsRepository(store).awaitSettings("restored apps", ready).notificationBlockedApps,
             )
         }
 

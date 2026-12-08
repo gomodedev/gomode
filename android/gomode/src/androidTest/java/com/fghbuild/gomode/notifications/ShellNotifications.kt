@@ -26,11 +26,13 @@ internal object ShellNotifications {
 
     fun disallowListener() = shell("cmd notification disallow_listener $listener")
 
-    /** Selects or deselects the shell's notifications for capture, as the app picker does. */
-    fun select(selected: Boolean) =
+    /** Blocks or unblocks the shell's notifications, as the app dialog does, and waits until settings say so. */
+    fun block(blocked: Boolean) =
         runBlocking {
-            app.settingsRepository.settings.first { it.loadState == SettingsLoadState.Ready }
-            selectNotificationApp(app, app.settingsRepository, PACKAGE, selected)
+            val settings = app.settingsRepository.settings
+            settings.first { it.loadState == SettingsLoadState.Ready }
+            app.settingsRepository.updateNotificationBlockedApp(PACKAGE, blocked)
+            settings.first { (PACKAGE in it.notificationBlockedApps) == blocked }
         }
 
     // executeShellCommand splits on spaces without quoting, so tags and texts are single words.

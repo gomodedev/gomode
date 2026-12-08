@@ -1,7 +1,6 @@
 // Owns native settings drafts, validation, and serialized autosave before navigation.
 package com.fghbuild.gomode.ui.settings
 
-import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,7 +13,6 @@ import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
-import com.fghbuild.gomode.notifications.selectNotificationApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -203,13 +201,12 @@ internal class SettingsEdits(
             true
         }
 
-    suspend fun setNotificationApp(
-        context: Context,
+    suspend fun setNotificationAppBlocked(
         packageName: String,
-        selected: Boolean,
+        blocked: Boolean,
     ): Boolean =
         persist {
-            selectNotificationApp(context, repository, packageName, selected)
+            repository.updateNotificationBlockedApp(packageName, blocked)
             true
         }
 

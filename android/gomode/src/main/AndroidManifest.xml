@@ -37,10 +37,10 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
-        <!-- The notification app picker lists launchable apps, the ones a user recognizes, and the
-             notification listener labels them. A launcher query keeps visibility to those apps instead
-             of QUERY_ALL_PACKAGES, which Google Play restricts; listing only packages the listener has
-             seen would hide apps until they post while Go Mode has access. -->
+        <!-- The notification app picker lists launchable apps, the ones a user recognizes, so they can
+             be blocked before they post, and the notification listener labels them. A launcher query
+             keeps visibility to those apps instead of QUERY_ALL_PACKAGES, which Google Play restricts;
+             the picker adds the other apps whose notifications the store holds, by package name. -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

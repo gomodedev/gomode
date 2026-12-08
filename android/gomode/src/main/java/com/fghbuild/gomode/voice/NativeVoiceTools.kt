@@ -23,8 +23,8 @@
 // server. VoiceConversation holds it for that server's session; nothing else from the previous
 // session reaches it.
 //
-// read_notifications and dismiss_notification (NotificationTools.kt) read the selected apps' notifications and
-// dismiss one when the user asks.
+// read_notifications and dismiss_notification (NotificationTools.kt) read the notifications of the apps the
+// user does not block and dismiss one when the user asks.
 //
 // The nativeVoiceToolNames are reserved: hosted MCP and frontend tools must use other names. Go Mode may
 // reserve a new native tool name at any time; rejecting a host tool or frontend registration that uses it is
@@ -136,8 +136,8 @@ private fun switchServerTool(
  * The native tools of a model session. [settings] are the conversation's, whose language model and
  * server tools mode hold for its lifetime; [services] are the servers saved when the session starts.
  * [readNotifications] says whether the notification store captures when the session starts, with
- * notification access granted and an app selected; without both the notification tools could only answer
- * that Go Mode reads none, so neither is declared.
+ * notification access granted; without it the notification tools could only answer that Go Mode reads
+ * none, so neither is declared.
  */
 internal fun nativeVoiceTools(
     settings: SettingsState,

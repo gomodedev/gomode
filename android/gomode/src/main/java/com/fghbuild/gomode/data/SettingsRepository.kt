@@ -36,9 +36,9 @@
 // keeps its name and applies to either kind. GLASSES_MICROPHONE_FOR_VOICE, off by default, makes
 // voice hear any connected glasses that have a microphone.
 //
-// NOTIFICATION_APPS, a string set of package names, empty by default, lists the apps whose notifications
-// Go Mode captures while it has notification access. SHOW_NOTIFICATIONS_ON_GLASSES, on by default, shows each
-// new one on connected glasses.
+// NOTIFICATION_BLOCKED_APPS, a string set of package names, empty by default, lists the apps whose notifications Go
+// Mode does not capture; it captures every other app's while it has notification access. SHOW_NOTIFICATIONS_ON_GLASSES,
+// on by default, shows each new one on connected glasses.
 //
 // A JSON value that no longer decodes, such as an enum value a release removed, or that breaks its
 // invariants, reads as that key's default and logs the key name; other keys load as saved, and the
@@ -428,8 +428,8 @@ data class SettingsState(
     val synthesisVoices: Map<String, Map<String, String>> = emptyMap(),
     val carCallerSlots: Map<String, Int> = emptyMap(),
     val showServiceOnLockScreen: Boolean = false,
-    /** Package names whose notifications Go Mode captures. */
-    val notificationApps: Set<String> = emptySet(),
+    /** Package names whose notifications Go Mode does not capture. */
+    val notificationBlockedApps: Set<String> = emptySet(),
     val loadState: SettingsLoadState = SettingsLoadState.Loading,
 )
 
@@ -464,7 +464,7 @@ class SettingsRepository(
         val LEGACY_ON_DEVICE_VOICE_ENGINE = stringPreferencesKey("ON_DEVICE_VOICE_ENGINE")
         val LOCAL_LLM_MODEL = stringPreferencesKey("LOCAL_LLM_MODEL")
         val VOICE_AUDIO_DEVICE_TYPE = intPreferencesKey("VOICE_AUDIO_DEVICE_TYPE")
-        val NOTIFICATION_APPS = stringSetPreferencesKey("NOTIFICATION_APPS")
+        val NOTIFICATION_BLOCKED_APPS = stringSetPreferencesKey("NOTIFICATION_BLOCKED_APPS")
     }
 
     val settings: StateFlow<SettingsState> =
@@ -498,7 +498,7 @@ class SettingsRepository(
                     showTranscriptOnGlasses = prefs[Keys.SHOW_TRANSCRIPT_ON_GLASSES] ?: true,
                     showNotificationsOnGlasses = prefs[Keys.SHOW_NOTIFICATIONS_ON_GLASSES] ?: true,
                     localLlmModel = decodeLocalLlmModel(prefs),
-                    notificationApps = prefs[Keys.NOTIFICATION_APPS] ?: emptySet(),
+                    notificationBlockedApps = prefs[Keys.NOTIFICATION_BLOCKED_APPS] ?: emptySet(),
                 )
             }.catch {
                 emit(
@@ -683,14 +683,14 @@ class SettingsRepository(
         dataStore.edit { it[Keys.SHOW_NOTIFICATIONS_ON_GLASSES] = enabled }
     }
 
-    /** Adds [packageName] to the apps whose notifications Go Mode captures, or removes it. */
-    suspend fun updateNotificationApp(
+    /** Adds [packageName] to the apps whose notifications Go Mode does not capture, or removes it. */
+    suspend fun updateNotificationBlockedApp(
         packageName: String,
-        selected: Boolean,
+        blocked: Boolean,
     ) {
         dataStore.edit { prefs ->
-            val apps = prefs[Keys.NOTIFICATION_APPS] ?: emptySet()
-            prefs[Keys.NOTIFICATION_APPS] = if (selected) apps + packageName else apps - packageName
+            val apps = prefs[Keys.NOTIFICATION_BLOCKED_APPS] ?: emptySet()
+            prefs[Keys.NOTIFICATION_BLOCKED_APPS] = if (blocked) apps + packageName else apps - packageName
         }
     }
 

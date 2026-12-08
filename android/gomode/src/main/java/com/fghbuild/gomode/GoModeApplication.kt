@@ -83,7 +83,8 @@ class GoModeApplication :
     // Voice-mode chimes, which outlive the session that plays them; see VoiceChimes.
     internal val voiceChimes = VoiceChimes()
 
-    // The selected apps' active notifications, which NotificationCaptureService feeds while access lasts.
+    // The active notifications of the apps the user does not block, which NotificationCaptureService feeds
+    // while access lasts.
     internal val phoneNotifications by lazy { PhoneNotifications(packageName) }
 
     override fun onCreate() {
@@ -168,7 +169,7 @@ class GoModeApplication :
     internal val glassesVoiceOwner: GlassesVoiceOwner get() = glassesDelegate.value.voice
 
     /**
-     * Makes voice follow [owner]'s microphone, shows the selected apps' new notifications on its glasses
+     * Makes voice follow [owner]'s microphone, shows the captured apps' new notifications on its glasses
      * while the setting asks for it, holds the process with a foreground service while [owner] runs a link,
      * and returns the owner of the voice its gesture starts while no Activity is started.
      */
@@ -190,7 +191,7 @@ class GoModeApplication :
     }
 
     /**
-     * Shows the selected apps' new notifications on [owner]'s glasses while the saved setting asks for it,
+     * Shows the captured apps' new notifications on [owner]'s glasses while the saved setting asks for it,
      * off until the settings load. Returns only when cancelled.
      */
     internal suspend fun relayPhoneNotifications(owner: GlassesOwner) {

@@ -111,6 +111,7 @@ class GlassesNotificationsTest {
         runRelayTest(
             PhoneNotification(
                 "old",
+                CHAT,
                 "n1",
                 "Chat",
                 "Old",
@@ -224,6 +225,28 @@ class GlassesNotificationsTest {
             enabled.value = true
             runCurrent()
             assertTrue(halo.shows(""))
+        }
+
+    @Test
+    fun unblockingAnAppKeepsTheNotificationsAlreadyInTheShadeOffTheGlasses() =
+        runRelayTest(notifications = captured.notifications) {
+            val halo = halo()
+            val shade =
+                listOf(
+                    statusBarNotification(CHAT, 1, started - 60_000) {
+                        setContentTitle("Ana")
+                        setContentText("Earlier")
+                    },
+                )
+            captured.connect(setOf(CHAT), shade, {}) { "Chat" }
+            runCurrent()
+            captured.connect(emptySet(), shade, {}) { "Chat" }
+            runCurrent()
+            assertEquals(listOf("Ana"), captured.notifications.value.map { it.title })
+            assertFalse(halo.everShowed("• Chat · Ana\nEarlier"))
+
+            post(2, "Bo", "Now")
+            assertTrue(halo.shows("• Chat · Bo\nNow"))
         }
 
     @Test
@@ -361,7 +384,7 @@ class GlassesNotificationsTest {
             settings.settings.first { it.loadState == SettingsLoadState.Ready }
             connectGlasses()
             app.attachGlasses(owner)
-            app.phoneNotifications.connect(setOf(CHAT), emptyList(), {}) { "Chat" }
+            app.phoneNotifications.connect(emptySet(), emptyList(), {}) { "Chat" }
             runCurrent()
             val halo = halo()
             app.phoneNotifications.post(chatNotification(1, "Ana", "On")) { "Chat" }
@@ -462,7 +485,7 @@ class GlassesNotificationsTest {
     ) = runTest {
         firmware.revision = revision
         store.value = initial.toList()
-        captured.connect(setOf(CHAT), emptyList(), {}) { "Chat" }
+        captured.connect(emptySet(), emptyList(), {}) { "Chat" }
         connectGlasses(device)
         backgroundScope.launch { owner.trackVoice(voice) }
         backgroundScope.launch { showPhoneNotifications(context, notifications, enabled, owner) }
@@ -547,6 +570,7 @@ class GlassesNotificationsTest {
         val posted =
             PhoneNotification(
                 key,
+                CHAT,
                 key,
                 "Chat",
                 title,

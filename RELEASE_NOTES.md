@@ -51,32 +51,30 @@
   microphone and head gestures turn off the glasses' accelerometer and compass; both return when the glasses go
   back on.
 
-- Android **Settings → Phone notifications** grants Go Mode notification access and selects the apps whose
-  notifications it reads; none are selected by default. Go Mode keeps the active notifications of the selected
-  apps in memory only, never its own. Apps installed outside an app store must first allow restricted settings:
-  **App info → ⋮ → Allow restricted settings**.
+- Android **Settings → Phone notifications** grants Go Mode notification access, after which Go Mode reads every app's
+  notifications except the apps blocked under **Apps**; none are blocked by default. Go Mode keeps the active
+  notifications of the apps it reads in memory only, never its own, and blocking an app drops its notifications. Apps
+  installed outside an app store must first allow restricted settings: **App info → ⋮ → Allow restricted settings**.
 
-- Connected glasses show each new notification of the apps selected under **Settings → Phone notifications**:
-  the app's icon beside the app and title, then the text, cut to one screen, for twenty seconds. Glasses that
-  show only text, such as Even G2 on its stock firmware, show a bullet in place of the icon, as do others when
-  the app's icon does not load. An update shows again only when Android alerts for it, so progress and media
-  updates do not. Up to three notifications that arrive together show in turn, oldest first. During a voice
-  session the transcript and tool content keep the glasses; new notifications show after the session, unless
-  they leave the shade first. Notifications posted while no glasses are connected, or already in the shade when
-  their app is selected, do not show. **Settings → Display → Show notifications on glasses**, on by default,
-  turns this off.
+- Connected glasses show each new notification of the apps not blocked under **Settings → Phone notifications**: the
+  app's icon beside the app and title, then the text, cut to one screen, for twenty seconds. Glasses that show only
+  text, such as Even G2 on its stock firmware, show a bullet in place of the icon, as do others when the app's icon
+  does not load. An update shows again only when Android alerts for it, so progress and media updates do not. Up to
+  three notifications that arrive together show in turn, oldest first. During a voice session the transcript and tool
+  content keep the glasses; new notifications show after the session, unless they leave the shade first. Notifications
+  posted while no glasses are connected, or already in the shade when their app is unblocked, do not show. **Settings
+  → Display → Show notifications on glasses**, on by default, turns this off.
 
-- Android voice reads the notifications of the apps selected under **Settings → Phone notifications** when
-  asked, for example "Any new messages?": the eight newest, each with its app, title, and text, or the last three
-  messages of a conversation with their senders. Reading leaves them on the phone. Ongoing notifications, such
-  as media, navigation, and downloads, are left out. The model gets them only through this `read_notifications`
-  tool, which a session does not get when it starts without notification access or a selected app. The result marks the text as written by other apps, but a message can still try to steer the
-  model, so select only apps whose senders you trust; the setting says so beside **Apps**. Through a voice
-  gateway, what the model reads is kept in the gateway's activity log for 90 days, like transcripts; on-device
-  voice keeps it on the phone.
-  Hosts: `read_notifications` and `dismiss_notification` are now reserved native tool names, like `hang_up`,
-  `mute`, and `switch_server`; voice setup rejects an MCP server that lists a tool by either name, and the shell
-  rejects a frontend tool registration that includes one.
+- Android voice reads the notifications of the apps not blocked under **Settings → Phone notifications** when asked,
+  for example "Any new messages?": the eight newest, each with its app, title, and text, or the last three messages of
+  a conversation with their senders. Reading leaves them on the phone. Ongoing notifications, such as media,
+  navigation, and downloads, are left out. The model gets them only through this `read_notifications` tool, which a
+  session does not get when it starts without notification access. The result marks the text as written by other apps,
+  but a message can still try to steer the model, so block apps whose senders you don't trust; the setting says so
+  beside **Apps**. Through a voice gateway, what the model reads is kept in the gateway's activity log for 90 days,
+  like transcripts; on-device voice keeps it on the phone. Hosts: `read_notifications` and `dismiss_notification` are
+  now reserved native tool names, like `hang_up`, `mute`, and `switch_server`; voice setup rejects an MCP server that
+  lists a tool by either name, and the shell rejects a frontend tool registration that includes one.
 
 - Android voice dismisses a notification when asked, for example "Clear the parcel notification", as swiping it
   away would, through the `dismiss_notification` tool, declared with `read_notifications`. It acts only on a
@@ -129,16 +127,16 @@
   recognizes speech: voice hears only the glasses, the glasses show the transcript, the same gesture ends it,
   and nothing shows on the phone. Otherwise the glasses say what to change: turn on the setting, or tap Talk.
 - In `docs.gomode.dev/guide/android.md`, describe **Settings → Phone notifications**: **Allow notification access**
-  opens Android's access page for Go Mode, and **Apps** picks the apps whose notifications Go Mode reads, none by
-  default. For an install from outside an app store, Android first blocks the access page as a restricted
-  setting: open **App info**, tap **⋮**, choose **Allow restricted settings**, then allow access.
-  Add that voice reads the selected apps' notifications when asked, leaving them on the phone and skipping
-  ongoing ones, and that a message can try to steer the model, so select only apps whose senders you trust. Say
-  that through a voice gateway what the model reads is kept in the gateway's activity log for 90 days, like
-  transcripts, while on-device voice keeps it on the phone. Add that voice dismisses a notification it has read
-  when asked, as a swipe would, and cannot reply or mark as read.
+  opens Android's access page for Go Mode, after which Go Mode reads every app's notifications; **Apps** blocks the
+  apps whose notifications Go Mode skips, none by default. For an install from outside an app store, Android first
+  blocks the access page as a restricted setting: open **App info**, tap **⋮**, choose **Allow restricted settings**,
+  then allow access. Add that voice reads the notifications of the apps not blocked when asked, leaving them on the
+  phone and skipping ongoing ones, and that a message can try to steer the model, so block apps whose senders you
+  don't trust. Say that through a voice gateway what the model reads is kept in the gateway's activity log for 90
+  days, like transcripts, while on-device voice keeps it on the phone. Add that voice dismisses a notification it has
+  read when asked, as a swipe would, and cannot reply or mark as read.
 - In `docs.gomode.dev/guide/android.md`, under Glasses, say that connected glasses show each new notification of
-  the selected apps for twenty seconds, up to three in turn, and hold them during a voice session until it ends.
+  the apps not blocked for twenty seconds, up to three in turn, and hold them during a voice session until it ends.
   Say that Halo and Even G2 on Faceclaw firmware show the app's icon beside the app and title, and that other
   glasses show a bullet in its place. Show `e2e/screenshots/glasses/notification.webp` there. Describe
   **Settings → Display → Show notifications on glasses**, on by default.

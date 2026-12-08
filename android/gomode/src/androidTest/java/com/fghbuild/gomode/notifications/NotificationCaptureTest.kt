@@ -1,11 +1,12 @@
-// Grants notification access through the shell and checks capture follows the app selection and the grant.
+// Grants notification access through the shell and checks capture follows the app blocklist and the grant.
 package com.fghbuild.gomode.notifications
 
+import com.fghbuild.gomode.notifications.ShellNotifications.PACKAGE
 import com.fghbuild.gomode.notifications.ShellNotifications.allowListener
+import com.fghbuild.gomode.notifications.ShellNotifications.block
 import com.fghbuild.gomode.notifications.ShellNotifications.cancelAll
 import com.fghbuild.gomode.notifications.ShellNotifications.disallowListener
 import com.fghbuild.gomode.notifications.ShellNotifications.post
-import com.fghbuild.gomode.notifications.ShellNotifications.select
 import com.fghbuild.gomode.notifications.ShellNotifications.shell
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -24,84 +25,59 @@ class NotificationCaptureTest {
     fun setUp() {
         cancelAll()
         disallowListener()
-        select(false)
+        block(false)
     }
 
     @After
     fun tearDown() {
         disallowListener()
         cancelAll()
-        select(false)
+        block(false)
     }
 
     @Test
-    fun capturesASelectedAppOnlyWhileSelectedAndWhileAccessLasts() {
-        // With nothing selected, the granted listener asks Android to unbind it, so the process can end.
+    fun capturesEveryAppButBlockedOnesWhileAccessLasts() {
+        // Access alone captures the shell, which nobody blocked.
         allowListener()
-        awaitBinding(Binding.UNBOUND)
-
-        select(true)
         awaitBinding(Binding.LIVE)
         post("first", "Hello")
         awaitTitles("first")
 
-        // Selecting again after the listener saw an empty selection binds it again.
-        select(false)
+        // Blocking drops what the store holds and what the app posts next; the listener stays bound.
+        block(true)
         awaitTitles()
-        select(true)
-        post("again", "Reselected")
-        awaitTitles("again", "first")
-
-        // Selections that arrive while an unbind may be in flight. The selection flow can conflate the two
-        // writes, so this checks only that capture resumes without the listener crashing or staying unbound.
-        select(false)
-        select(true)
-        post("race", "Quick")
-        awaitTitles("race", "again", "first")
-
-        select(false)
-        awaitTitles()
-        awaitBinding(Binding.UNBOUND)
-        post("second", "Unselected")
+        post("second", "Blocked")
         // Nothing signals a notification the store ignored; give the listener time to deliver it.
         runBlocking { delay(SETTLE_MS) }
         assertEquals(emptyList<String>(), titles())
+        awaitBinding(Binding.LIVE)
 
-        // Selecting the app again binds the listener, which picks up the shade, newest first.
-        select(true)
-        awaitTitles("second", "race", "again", "first")
-        cancelAll()
-        awaitTitles()
+        // Unblocking picks up the shade, newest first.
+        block(false)
+        awaitTitles("second", "first")
 
-        // Android keeps an unbound listener snoozed through a revoked grant; selecting an app without access
-        // must still clear that, or granting access again would not bind it.
-        select(false)
-        awaitTitles()
-        awaitBinding(Binding.UNBOUND)
-        disallowListener()
-        select(true)
-        allowListener()
-        post("granted", "Again")
-        awaitTitles("granted")
-
-        post("third", "Before revoking")
-        awaitTitles("third", "granted")
+        // A revoked grant empties the store and stops capture; granting it again binds the listener, which
+        // picks up the shade.
         disallowListener()
         awaitTitles()
-        post("fourth", "After revoking")
+        post("third", "After revoking")
         runBlocking { delay(SETTLE_MS) }
         assertEquals(emptyList<String>(), titles())
+        allowListener()
+        awaitTitles("third", "second", "first")
     }
 
     private enum class Binding { LIVE, UNBOUND }
 
-    private fun titles() = store.notifications.value.map { it.title }
+    // Other apps on the emulator may post too; only the shell's notifications count.
+    private fun titles(list: List<PhoneNotification> = store.notifications.value) =
+        list.filter { it.packageName == PACKAGE }.map { it.title }
 
     private fun awaitTitles(vararg expected: String) {
         val reached =
             runBlocking {
                 withTimeoutOrNull(TIMEOUT_MS) {
-                    store.notifications.first { list -> list.map { it.title } == expected.toList() }
+                    store.notifications.first { titles(it) == expected.toList() }
                 }
             }
         if (reached == null) {
@@ -109,7 +85,8 @@ class NotificationCaptureTest {
         }
     }
 
-    // A listener that asked to unbind is listed as snoozed, by its short name, until something requests a rebind.
+    // Only a listener that asked to unbind is listed as snoozed, by its short name; Go Mode never asks, so
+    // UNBOUND names a regression that brings requestUnbind back.
     private fun awaitBinding(expected: Binding) {
         val deadline = System.currentTimeMillis() + TIMEOUT_MS
         var last: Binding? = null

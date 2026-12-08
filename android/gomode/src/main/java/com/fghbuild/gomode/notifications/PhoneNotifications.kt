@@ -1,9 +1,10 @@
-// Holds the active notifications of the apps the user selected, in memory only, while notification access lasts.
+// Holds the active notifications of every unblocked app, in memory only, while notification access lasts.
 //
 // NotificationCaptureService feeds the one instance GoModeApplication owns. connect() replaces the contents
-// with the selected apps' active notifications when access connects and whenever the selection changes;
-// post() and remove() follow the system's callbacks, and a post the store skips removes what it replaces;
-// disconnect() empties the store and drops the selection, so nothing is captured without access. The store
+// with the active notifications of the apps outside the blocklist when access connects and whenever the
+// blocklist changes, so blocking an app drops its notifications; post() and remove() follow the system's
+// callbacks, and a post the store skips removes what it replaces; disconnect() empties the store, and the
+// store captures nothing until the next connect(), so nothing is captured without access. The store
 // keeps at most CAPACITY notifications, newest first: a post adds one or replaces the one with its key and
 // moves it to the front, and the oldest falls off. Each notification records whether its latest post alerts:
 // an update of one the store holds does not when the app marks it FLAG_ONLY_ALERT_ONCE, as Android does not
@@ -38,10 +39,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** One active notification of a selected app, as the user sees it in the shade. */
+/** One active notification of an app the user does not block, as the user sees it in the shade. */
 data class PhoneNotification(
     /** The system's key, unique among active notifications. */
     val key: String,
+    /** The posting app's package name. */
+    val packageName: String,
     /** The store's short ID, stable while the store holds the notification; see the store's header. */
     val id: String,
     /** The app's label, or its package name when Android does not resolve it. */
@@ -80,7 +83,7 @@ enum class Dismissal {
     /** The user cannot swipe it away. */
     NOT_CLEARABLE,
 
-    /** No listener is connected: notification access is off or no app is selected. */
+    /** No listener is connected: notification access is off. */
     NOT_CONNECTED,
 }
 
@@ -88,30 +91,30 @@ class PhoneNotifications(
     private val ownPackage: String,
 ) {
     private val lock = Any()
-    private var apps: Set<String> = emptySet()
+    private var blocked: Set<String> = emptySet()
     private var serial = 0L
 
     // The connected listener's cancelNotification; null while disconnected.
     private var cancel: ((key: String) -> Unit)? = null
     private val mutableNotifications = MutableStateFlow<List<PhoneNotification>>(emptyList())
 
-    /** The captured notifications, newest first; empty without access or without selected apps. */
+    /** The captured notifications, newest first; empty without access. */
     val notifications: StateFlow<List<PhoneNotification>> = mutableNotifications.asStateFlow()
 
-    /** Whether the store captures: Go Mode has notification access and the user selected an app. */
-    val capturing: Boolean get() = synchronized(lock) { apps.isNotEmpty() }
+    /** Whether the store captures: a listener is connected, so Go Mode has notification access. */
+    val capturing: Boolean get() = synchronized(lock) { cancel != null }
 
     /**
-     * Captures from [selected] apps only, starting from [active], the notifications in the shade now. [cancel]
-     * cancels a notification by key through the connected listener.
+     * Captures from every app but the [blocked] ones, starting from [active], the notifications in the shade
+     * now. [cancel] cancels a notification by key through the connected listener.
      */
     fun connect(
-        selected: Set<String>,
+        blocked: Set<String>,
         active: List<StatusBarNotification>,
         cancel: (key: String) -> Unit,
         appName: (String) -> String,
     ) = synchronized(lock) {
-        apps = selected - ownPackage
+        this.blocked = blocked
         this.cancel = cancel
         val held = mutableNotifications.value.associateBy { it.key }
         mutableNotifications.value =
@@ -122,8 +125,8 @@ class PhoneNotifications(
     }
 
     /**
-     * Adds or replaces [posted] when its app is selected. An update the store skips, such as one that
-     * empties its text, removes the notification it replaces.
+     * Adds or replaces [posted] while connected, unless its app is blocked. An update the store skips, such
+     * as one that empties its text, removes the notification it replaces.
      */
     fun post(
         posted: StatusBarNotification,
@@ -142,10 +145,9 @@ class PhoneNotifications(
             mutableNotifications.value = mutableNotifications.value.filter { it.key != key }
         }
 
-    /** Access ended: forgets every notification and the selection until the next [connect]. */
+    /** Access ended: forgets every notification and captures nothing until the next [connect]. */
     fun disconnect() =
         synchronized(lock) {
-            apps = emptySet()
             cancel = null
             mutableNotifications.value = emptyList()
         }
@@ -178,7 +180,13 @@ class PhoneNotifications(
         update: Boolean,
     ): PhoneNotification? {
         val notification = posted.notification
-        if (posted.packageName !in apps || notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
+        if (cancel == null ||
+            posted.packageName == ownPackage ||
+            posted.packageName in blocked ||
+            notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+        ) {
+            return null
+        }
         val extras = notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text =
@@ -188,6 +196,7 @@ class PhoneNotifications(
         if (title.isBlank() && text.isBlank()) return null
         return PhoneNotification(
             key = posted.key,
+            packageName = posted.packageName,
             id = previous?.id ?: "n${++serial}",
             appName = appName(posted.packageName),
             title = title.trim().boundedModelText(TITLE_LIMIT),
@@ -224,7 +233,7 @@ class PhoneNotifications(
             }.takeLast(MESSAGES_LIMIT)
 
     companion object {
-        /** The most notifications the store keeps; a shade rarely holds more from the apps a user selects. */
+        /** The most notifications the store keeps; a shade rarely holds more. */
         const val CAPACITY = 50
 
         // An update of a notification with any of these flags does not alert.
