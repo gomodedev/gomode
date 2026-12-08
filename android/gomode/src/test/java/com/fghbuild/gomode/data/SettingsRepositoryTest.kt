@@ -236,6 +236,12 @@ class SettingsRepositoryTest {
                 restored.gatewayVoiceSetups["https://second.example"],
             )
             assertEquals(VoiceSetupPreference(mode = VoiceSetupMode.SEPARATE_STAGES), restored.voiceSetup)
+            // The first write already matched ALL_IN_ONE; wait until this instance observes the later writes so
+            // the next wait can only match the switch below.
+            repository.awaitSettings("gateway selections observed") {
+                it.voiceSetup.mode == VoiceSetupMode.SEPARATE_STAGES &&
+                    it.gatewayVoiceSetups["https://first.example"]?.recognitionModelID != null
+            }
             repository.updateSavedVoiceSetup(null, preference(allInOne))
             val switched =
                 repository.awaitSettings("all-in-one restored") { it.voiceSetup.mode == VoiceSetupMode.ALL_IN_ONE }
