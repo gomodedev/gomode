@@ -25,7 +25,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.concurrent.TimeUnit
 
 class VoiceSessionTest {
     @Test
@@ -66,7 +65,8 @@ class VoiceSessionTest {
                 )
 
                 assertEquals("session=secret", service.takeRequest().getHeader("Cookie"))
-                assertEquals(null, other.takeRequest(200, TimeUnit.MILLISECONDS))
+                // The call has failed, so any request it made has reached its server.
+                assertEquals(0, other.requestCount)
             } finally {
                 service.shutdown()
                 other.shutdown()

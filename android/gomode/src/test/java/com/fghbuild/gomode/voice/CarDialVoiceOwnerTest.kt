@@ -88,7 +88,6 @@ import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 private val G2_PAIR =
     G2Pair(
@@ -397,6 +396,7 @@ class CarDialVoiceOwnerTest {
     )
     fun frontendTimeoutKeepsItsSafeCauseAndReleasesCallAndMicrophoneOwnership() =
         runTest {
+            val main = steppedMain()
             shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
             val server = DiscoveryOnlyServer()
             var identity: String? = null
@@ -418,7 +418,7 @@ class CarDialVoiceOwnerTest {
                 val activity = Any()
                 assertTrue(owner.attach(identity, activity))
                 owner.start(identity, activity)
-                runCurrentUntil({ "Startup never waited on the frontend: ${startupRecords()}" }) {
+                main.runUntil({ "Startup never waited on the frontend: ${startupRecords()}" }) {
                     startupRecords().any { "event=stage_started stage=FRONTEND" in it }
                 }
                 assertEquals(CarDialStatus.PREPARING, owner.state.value.status)
@@ -462,6 +462,7 @@ class CarDialVoiceOwnerTest {
     )
     fun dismissingACarCallsProblemResolvesItInTheCallsList() =
         runTest {
+            val main = steppedMain()
             shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
             val server = DiscoveryOnlyServer()
             var identity: String? = null
@@ -482,11 +483,11 @@ class CarDialVoiceOwnerTest {
                 val activity = Any()
                 assertTrue(owner.attach(identity, activity))
                 owner.start(identity, activity)
-                runCurrentUntil({ "Startup never waited on the frontend: ${startupRecords()}" }) {
+                main.runUntil({ "Startup never waited on the frontend: ${startupRecords()}" }) {
                     startupRecords().any { "event=stage_started stage=FRONTEND" in it }
                 }
                 completeFrontendPreparation(page)
-                runCurrentUntil({ "The call never built its session: ${owner.state.value}" }) {
+                main.runUntil({ "The call never built its session: ${owner.state.value}" }) {
                     check(owner.state.value.status != CarDialStatus.FAILED) { "The call failed: ${owner.state.value}" }
                     owner.session.value != null
                 }
@@ -513,9 +514,9 @@ class CarDialVoiceOwnerTest {
     )
     fun aLocalCarCallWaitingForTheShellsModelLoadConnectsOnceTheLoadEnds() =
         runTest {
-            whileALocalCarCallWaitsForTheShellsModelLoad { carDial, _, loading ->
+            whileALocalCarCallWaitsForTheShellsModelLoad { carDial, _, loading, main ->
                 // The shell's load ends; the call's preparation begins its conversation and loads the model.
-                runCurrentUntil({ "The call never connected: ${carDial.session.value?.state?.value}" }) {
+                main.runUntil({ "The call never connected: ${carDial.session.value?.state?.value}" }) {
                     check(carDial.isBusy) { "The call ended while it connected: ${carDial.state.value}" }
                     loading.advanceUntilIdle()
                     carDial.state.value.status == CarDialStatus.CONNECTED
@@ -533,7 +534,7 @@ class CarDialVoiceOwnerTest {
     )
     fun aLocalCarCallWaitingForTheShellsModelLoadHangsUpWhenItsPageStopsBeingReady() =
         runTest {
-            whileALocalCarCallWaitsForTheShellsModelLoad { carDial, page, _ ->
+            whileALocalCarCallWaitsForTheShellsModelLoad { carDial, page, _, _ ->
                 page.updateLoad(WebShellLoadState.Loading)
                 // The watcher polls every 250 ms.
                 advanceTimeBy(1_000)
@@ -543,10 +544,11 @@ class CarDialVoiceOwnerTest {
         }
 
     // Starts a local car call whose session waits while the shell's model load holds the model worker, then
-    // runs [then] with the call, its page, and the scheduler that runs engine loads.
+    // runs [then] with the call, its page, the scheduler that runs engine loads, and Main.
     private suspend fun TestScope.whileALocalCarCallWaitsForTheShellsModelLoad(
-        then: suspend (CarDialVoiceOwner, ServiceShellSession, TestCoroutineScheduler) -> Unit,
+        then: suspend (CarDialVoiceOwner, ServiceShellSession, TestCoroutineScheduler, SteppedMain) -> Unit,
     ) {
+        val main = steppedMain()
         shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
         ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
         // Engines load on their own scheduler, so a load stays in progress until the test runs it.
@@ -612,11 +614,11 @@ class CarDialVoiceOwnerTest {
             val activity = Any()
             assertTrue(carDial.attach(identity, activity))
             carDial.start(identity, activity)
-            runCurrentUntil({ "Startup never waited on the frontend: ${startupRecords()}" }) {
+            main.runUntil({ "Startup never waited on the frontend: ${startupRecords()}" }) {
                 startupRecords().any { "event=stage_started stage=FRONTEND" in it }
             }
             completeFrontendPreparation(page)
-            runCurrentUntil({ "The call never built its session: ${carDial.state.value}" }) {
+            main.runUntil({ "The call never built its session: ${carDial.state.value}" }) {
                 check(
                     carDial.state.value.status != CarDialStatus.FAILED,
                 ) { "The call failed: ${carDial.state.value}" }
@@ -628,7 +630,7 @@ class CarDialVoiceOwnerTest {
             runCurrent()
             assertTrue("The call ended while it connected: ${carDial.state.value}", carDial.isBusy)
             assertEquals(CarDialStatus.PREPARING, carDial.state.value.status)
-            then(carDial, page, loading)
+            then(carDial, page, loading, main)
         } finally {
             carDial.cancel(identity)
             carDial.close()
@@ -731,20 +733,8 @@ class CarDialVoiceOwnerTest {
     private fun startupRecords(): List<String> =
         ShadowLog.getLogsForTag("GoModeVoiceStartup").map { it.msg }.filter { "source=CAR" in it }
 
-    // Startup alternates between the test scheduler and real OkHttp threads, and no hook reports when
-    // their results reach the scheduler. Suspending the test instead would let runTest skip virtual time
-    // and fire startup deadlines, so this runs only current tasks while polling in real time.
-    private fun TestScope.runCurrentUntil(
-        failure: () -> String,
-        condition: () -> Boolean,
-    ) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (!condition()) {
-            check(System.nanoTime() < deadline, failure)
-            runCurrent()
-            Thread.sleep(10)
-        }
-    }
+    // Startup alternates between Main and real OkHttp threads; this Main lets the test wait for their results.
+    private fun TestScope.steppedMain(): SteppedMain = SteppedMain(testScheduler).also { Dispatchers.setMain(it) }
 }
 
 // Serves discovery and holds every other request until close, so startup never proceeds past voice

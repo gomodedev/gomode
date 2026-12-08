@@ -84,7 +84,8 @@ class DeviceVoiceSessionTest {
     @Test
     fun replacementReadinessRetriesWithinTheRecoveryBudgetAndHangupCancelsItsDeadline() =
         runTest {
-            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val main = SteppedMain(testScheduler)
+            Dispatchers.setMain(main)
             for (hangup in listOf(false, true)) {
                 val sockets = mutableListOf<FakeWebSocket>()
                 val listeners = mutableListOf<WebSocketListener>()
@@ -94,8 +95,7 @@ class DeviceVoiceSessionTest {
                         FakeWebSocket().also { sockets += it }
                     }
                 try {
-                    connectGateway(session)
-                    runCurrent()
+                    connectGateway(main, session)
                     listeners.first().onOpen(sockets.first(), upgradeResponse())
                     listeners.first().onMessage(sockets.first(), """{"kind":"session.ready"}""")
                     runCurrent()
@@ -144,7 +144,8 @@ class DeviceVoiceSessionTest {
     @Test
     fun tokenRejectionDuringRecoveryIsTerminalAndKeepsItsCause() =
         runTest {
-            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val main = SteppedMain(testScheduler)
+            Dispatchers.setMain(main)
             val repo = SettingsRepository(MemoryPreferences())
             val gateway =
                 gateway(repo) { attempt ->
@@ -170,15 +171,17 @@ class DeviceVoiceSessionTest {
                     socket
                 }
             try {
-                session.connect()
-                settle { listener != null }
+                connectGateway(main, session)
                 requireNotNull(listener).onOpen(socket, upgradeResponse())
                 requireNotNull(listener).onMessage(socket, """{"kind":"session.ready"}""")
                 runCurrent()
                 requireNotNull(listener).onFailure(socket, IOException("old route"), null)
                 runCurrent()
                 advanceTimeBy(1_000)
-                settle { session.state.value.failure != null }
+                // The recovery's token request answers 401 on an IO thread.
+                main.runUntil({ "Recovery never failed: ${session.state.value}" }) {
+                    session.state.value.failure != null
+                }
                 assertTrue(
                     session.state.value.failure
                         .orEmpty()
@@ -201,7 +204,8 @@ class DeviceVoiceSessionTest {
     @Test
     fun gatewayWaitsOfflineAndRestoresTheSameConversationOnANewRoute() =
         runTest {
-            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val main = SteppedMain(testScheduler)
+            Dispatchers.setMain(main)
             val sockets = mutableListOf<FakeWebSocket>()
             val listeners = mutableListOf<WebSocketListener>()
             val repo = SettingsRepository(MemoryPreferences())
@@ -212,8 +216,7 @@ class DeviceVoiceSessionTest {
                     FakeWebSocket().also { sockets += it }
                 }
             try {
-                session.connect()
-                settle { listeners.isNotEmpty() }
+                connectGateway(main, session)
                 listeners.single().onOpen(sockets.single(), upgradeResponse())
                 listeners.single().onMessage(sockets.single(), """{"kind":"session.ready"}""")
                 runCurrent()
@@ -731,8 +734,7 @@ class DeviceVoiceSessionTest {
                         socket
                     }
                 try {
-                    session.connect()
-                    settle { listener != null }
+                    connectGateway(session)
                     requireNotNull(listener).onFailure(socket, failure, null)
                     observeVoiceStartup(backgroundScope, session, timing)
                     runCurrent()
@@ -824,6 +826,7 @@ class DeviceVoiceSessionTest {
                 socket
             }
         try {
+            val opened = transports.value
             session.connect()
             shadowOf(checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())).triggerSupportResult(
                 android.speech.RecognitionSupport
@@ -831,7 +834,9 @@ class DeviceVoiceSessionTest {
                     .addInstalledOnDeviceLanguage("en-US")
                     .build(),
             )
-            settle { listener != null }
+            // The support result reaches the session through the main executor.
+            shadowOf(Looper.getMainLooper()).idle()
+            awaitTransport(opened)
             val backend = requireNotNull(listener)
             backend.onOpen(socket, upgradeResponse())
             backend.onMessage(socket, """{"kind":"session.ready"}""")
@@ -1304,7 +1309,7 @@ class DeviceVoiceSessionTest {
                     localModelOwner = owner,
                 )
             session.connect()
-            settle { speech.resultCallback != null }
+            speech.awaitListening()
             requireNotNull(speech.resultCallback)("Hello")
             val finished =
                 session.state.first {
@@ -1339,8 +1344,7 @@ class DeviceVoiceSessionTest {
                     false to "handoff-id",
                     false to null,
                 )) {
-                    session.connect(preserveTranscript = preserve, conversationID = inheritedID)
-                    settle { listeners.size > ids.size }
+                    connectGateway(session, preserveTranscript = preserve, conversationID = inheritedID)
                     listeners.last().onOpen(sockets.last(), upgradeResponse())
                     val setup =
                         Json.decodeFromString<com.fghbuild.voicegateway.sdk.v2.SessionSetup>(
@@ -1670,7 +1674,7 @@ class DeviceVoiceSessionTest {
                     localModelOwner = owner,
                 )
             session.connect()
-            settle { speech.resultCallback != null }
+            speech.awaitListening()
             requireNotNull(speech.resultCallback)("First")
             requireNotNull(speech.partialCallback)("Second")
             session.announce("Focus while canceling")
@@ -1716,7 +1720,7 @@ class DeviceVoiceSessionTest {
                     localModelOwner = owner,
                 )
             session.connect()
-            settle { speech.resultCallback != null }
+            speech.awaitListening()
             requireNotNull(speech.resultCallback)("Hello")
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(started.isCompleted)
@@ -1754,7 +1758,7 @@ class DeviceVoiceSessionTest {
                     localModelOwner = owner,
                 )
             session.connect()
-            settle { speech.resultCallback != null }
+            speech.awaitListening()
             requireNotNull(speech.resultCallback)("First")
             requireNotNull(speech.partialCallback)("Unfinished")
             session.announce("Alert after cancellation")
@@ -2041,7 +2045,7 @@ class DeviceVoiceSessionTest {
             }
 
         session.connect()
-        settle { session.state.value.failure != null }
+        awaitSignal("The rejected call never failed") { session.state.first { it.failure != null } }
 
         assertTrue(session.state.value.failure != null)
         assertEquals(1, calls.started)
@@ -2116,8 +2120,7 @@ class DeviceVoiceSessionTest {
                 request = captured
                 FakeWebSocket()
             }
-        session.connect()
-        settle { request != null }
+        connectGateway(session)
         val handshake = requireNotNull(request)
         assertEquals("text", handshake.url.queryParameter("choiceID"))
         assertEquals("Bearer scoped", handshake.header("Authorization"))
@@ -2755,7 +2758,7 @@ class DeviceVoiceSessionTest {
                     localModelOwner = owner,
                 )
             session.connect()
-            settle { speech.resultCallback != null }
+            speech.awaitListening()
             requireNotNull(speech.resultCallback)("hang up the call")
             assertEquals(serverId, repo.settings.first { it.activeServiceId == serverId }.activeServiceId)
             assertTrue("the switch result reached the model", toolResults.single().contains(serverId))
@@ -2947,7 +2950,7 @@ class DeviceVoiceSessionTest {
             callController = calls,
             // Setup resumes on an IO thread; counting after the factory publishes what it captured.
             webSocketFactory = { request, listener ->
-                factory(request, listener).also { transports.incrementAndGet() }
+                factory(request, listener).also { transports.update { it + 1 } }
             },
             ioDispatcher = ioDispatcher,
         )
@@ -3062,50 +3065,33 @@ class DeviceVoiceSessionTest {
         token: ((Int) -> MockResponse)? = null,
     ) = Gateway(repository, bearer, token)
 
-    private val transports =
-        java.util.concurrent.atomic
-            .AtomicInteger()
+    // Transports that sessions' factories have returned; setup on IO threads opens them.
+    private val transports = MutableStateFlow(0)
 
-    // Connects and waits for gateway setup, which reads the fixture over HTTP, to open a transport.
+    // Connects and waits until gateway setup, which reads the fixture over HTTP on IO threads, opens a transport.
     private fun connectGateway(
         session: DeviceVoiceSession,
         preserveTranscript: Boolean = false,
         conversationID: String? = null,
     ) {
-        val opened = transports.get()
+        val opened = transports.value
         session.connect(preserveTranscript, conversationID)
-        settle { transports.get() > opened }
+        awaitTransport(opened)
     }
 
-    private fun kotlinx.coroutines.test.TestScope.connectGateway(
+    // As [connectGateway], for tests whose Main is [main]: setup resumes there after each request.
+    private fun connectGateway(
+        main: SteppedMain,
         session: DeviceVoiceSession,
-        preserveTranscript: Boolean = false,
-        conversationID: String? = null,
     ) {
-        val opened = transports.get()
-        session.connect(preserveTranscript, conversationID)
-        settle { transports.get() > opened }
+        val opened = transports.value
+        session.connect()
+        main.runUntil({ "Gateway setup never opened a transport" }) { transports.value > opened }
     }
 
-    // Gateway setup reads the fixture over HTTP on IO; pumps the main looper until [ready] holds.
-    private fun settle(ready: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (!ready()) {
-            check(System.nanoTime() < deadline) { "Gateway setup did not settle" }
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(1)
-        }
-    }
-
-    // As [settle], also running the test scheduler that a test installed as Main.
-    private fun kotlinx.coroutines.test.TestScope.settle(ready: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (!ready()) {
-            check(System.nanoTime() < deadline) { "Gateway setup did not settle" }
-            runCurrent()
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(1)
-        }
+    // Waits until a session opens a transport after the [opened] ones.
+    private fun awaitTransport(opened: Int) {
+        awaitSignal("Gateway setup never opened a transport") { transports.first { it > opened } }
     }
 
     private class RecordingThinkingEarcon : ThinkingEarcon {
@@ -3348,7 +3334,8 @@ class DeviceVoiceSessionTest {
         val speechCompletions = mutableListOf<() -> Unit>()
         var listening = false
         var stops = 0
-        var listeningStarts = 0
+        private val starts = MutableStateFlow(0)
+        val listeningStarts get() = starts.value
         var idle: (() -> Unit)? = null
         var resultCallback: ((String) -> Unit)? = null
         var partialCallback: ((String) -> Unit)? = null
@@ -3362,12 +3349,17 @@ class DeviceVoiceSessionTest {
             onIdle: () -> Unit,
             onError: (String) -> Unit,
         ) {
-            listeningStarts++
             listening = true
             resultCallback = onResult
             partialCallback = onPartial
             errorCallback = onError
             idle = onIdle
+            starts.update { it + 1 }
+        }
+
+        // Waits until a session, whose setup may resume on IO threads, starts listening.
+        fun awaitListening() {
+            awaitSignal("The session never started listening") { starts.first { it > 0 } }
         }
 
         override fun stopListening() {

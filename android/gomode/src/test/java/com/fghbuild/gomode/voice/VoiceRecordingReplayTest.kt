@@ -70,7 +70,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowPausedLooper
 import java.io.File
 
 // The source tree's scenarios, from the Gradle test task's working directory, the module directory.
@@ -110,7 +111,8 @@ class VoiceRecordingReplayTest(
         val servers: List<MockWebServer>,
         val update: Boolean,
     ) {
-        val looper = shadowOf(Looper.getMainLooper())
+        // The paused main looper, whose poll blocks until a message is posted.
+        val looper: ShadowPausedLooper = Shadow.extract(Looper.getMainLooper())
         val repository = SettingsRepository(MemoryPreferences())
         val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val catalog = ServiceCatalog(hostScope, glassesExtensions = { null })
@@ -140,7 +142,7 @@ class VoiceRecordingReplayTest(
                         FakeWebSocket().also { sockets += it }
                     },
                 )
-            // GoModeApp reports each context change of an active shared conversation.
+            // GoModeApp reports each context change of an active conversation.
             hostScope.launch {
                 combine(
                     conversation.state,
@@ -238,14 +240,16 @@ class VoiceRecordingReplayTest(
                         }
                 }
             catalog.reconcile(entries, saved.associate { it.id to it.label })
-            settle { entries.keys.all { catalog.state.value[it]?.readiness == ServiceReadiness.READY } }
+            runLooperUntil("the catalog never prepared the services") {
+                entries.keys.all { catalog.state.value[it]?.readiness == ServiceReadiness.READY }
+            }
             return entries
         }
 
         // Feeds one gateway session's inputs and returns its records as the client actually sent them.
         fun replaySession(index: Int): List<RecordedFrame> {
             val records = recording.sessions[index]
-            settle { sockets.size > index }
+            runLooperUntil("the client never opened gateway session ${index + 1}") { sockets.size > index }
             val socket = sockets[index]
             val listener = listeners[index]
             listener.onOpen(socket, upgradeResponse())
@@ -358,9 +362,27 @@ class VoiceRecordingReplayTest(
             )
         }
 
-        // Runs the main looper until it, the client's frames and requests, and the settings stop changing
-        // and [until] holds.
-        fun settle(until: () -> Boolean = { true }) {
+        // Runs the main looper until [ready] holds, blocking between rounds until work, such as an HTTP result
+        // from an IO thread, is posted to it.
+        fun runLooperUntil(
+            failure: String,
+            ready: () -> Boolean,
+        ) {
+            val deadline = System.currentTimeMillis() + SETTLE_TIMEOUT_MS
+            while (true) {
+                looper.idle()
+                if (ready()) return
+                val remaining = deadline - System.currentTimeMillis()
+                check(remaining > 0) { "${recording.name}: $failure" }
+                looper.poll(remaining)
+            }
+        }
+
+        // Runs the main looper until it, the client's frames and requests, and the settings stop changing.
+        // Whether to speak and whether the client sent an unrecorded frame depend on the client having
+        // nothing left to send, which no signal reports: a tool call or context read can be on its way to a
+        // server from an IO thread while the looper is idle. So this waits for SETTLE_POLLS quiet polls.
+        fun settle() {
             val deadline = System.currentTimeMillis() + SETTLE_TIMEOUT_MS
             var last: Any? = null
             var stable = 0
@@ -368,7 +390,7 @@ class VoiceRecordingReplayTest(
                 looper.idle()
                 val progress =
                     listOf(sockets.map { it.sent.size }, servers.sumOf { it.requestCount }, repository.settings.value)
-                stable = if (progress == last && looper.isIdle && until()) stable + 1 else 0
+                stable = if (progress == last && looper.isIdle) stable + 1 else 0
                 last = progress
                 check(System.currentTimeMillis() < deadline) { "${recording.name}: the client did not settle" }
                 Thread.sleep(SETTLE_POLL_MS)

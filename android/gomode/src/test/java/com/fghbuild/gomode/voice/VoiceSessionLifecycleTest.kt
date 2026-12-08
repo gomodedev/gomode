@@ -678,7 +678,8 @@ class VoiceSessionLifecycleTest {
                     assertTrue(attempt.await().exceptionOrNull() is VoiceSetupException)
                     assertEquals("/.well-known/gomode.json", server.takeRequest(5, TimeUnit.SECONDS)?.path)
                     assertEquals("/api/voicegateway/v2/voice/choices", server.takeRequest(5, TimeUnit.SECONDS)?.path)
-                    assertNull(server.takeRequest(100, TimeUnit.MILLISECONDS))
+                    // The attempt has returned, so any request it made has reached the server.
+                    assertEquals(2, server.requestCount)
                 } finally {
                     releaseDiscovery.countDown()
                     server.shutdown()
