@@ -1624,6 +1624,27 @@ class CarDialInterceptionTest {
         assertTrue(FixtureConnectionService.connections.isEmpty())
     }
 
+    // Telecom's timeout path leaks its binding to the redirection service; see killApp. Without
+    // recovery, one late answer fails every later case's process reclamation.
+    @Test
+    fun aTimedOutRedirectionStillLetsTheNextCaseReclaimTheApp() {
+        shell("settings put secure $REDIRECTION_TIMEOUT_SETTING 1")
+        try {
+            dial(NUMBER)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            var current = ""
+            while (System.nanoTime() < deadline) {
+                current = latestCallRecord(shell("dumpsys telecom"))
+                if (callRecordID(current) != callRecordID(previousCall) && current.contains("DESTROYED")) break
+                Thread.sleep(50)
+            }
+            assertTrue("Telecom did not time out:\n$current", current.contains("REDIRECTION_TIMED_OUT_USER"))
+        } finally {
+            shell("settings delete secure $REDIRECTION_TIMEOUT_SETTING")
+        }
+        killApp()
+    }
+
     @Test
     fun removedServerCancelsGenericDialPassesThroughItsNumberAndOwnCallDoesNotReenterRedirection() {
         writeSettings(includeServer = false)
@@ -1739,8 +1760,23 @@ class CarDialInterceptionTest {
             val processState = uidState.substringBefore(' ').toIntOrNull()
             // Cached ConnectionRecord indexes and inactive ServiceRecords can outlive
             // unbinding. Only a requested/bound service owns this transition.
-            val bound = hasActiveRedirectionBinding(services)
+            var bound = hasActiveRedirectionBinding(services)
             val ownedCall = calls.lines().any { it.contains("[Call id=") && it.contains(APP) }
+            // Telecom binds the redirection service only while a call awaits its answer. Its timeout
+            // path completes the call without unbinding, and the answer that follows no longer
+            // unbinds either (android15-release CallRedirectionProcessor.processTimeoutForCallRedirection
+            // and finishCallRedirection), so the binding outlives every call and ActivityManager
+            // restarts the killed service for it. A force-stop brings the service down with its
+            // connections.
+            if (bound && calls.lines().none { it.contains("[Call id=") }) {
+                Log.w(
+                    "CarDialTestDiagnostics",
+                    "Force-stopping $APP: Telecom kept its redirection binding after the call ended",
+                )
+                shell("am force-stop $APP")
+                services = shell("dumpsys activity services $APP")
+                bound = hasActiveRedirectionBinding(services)
+            }
             // ActivityManager's cached states start at 16; 20 is nonexistent. Wait for
             // actual cached/gone importance rather than guessing from a hidden window.
             if (!bound &&
@@ -1850,6 +1886,9 @@ class CarDialInterceptionTest {
         private const val PROBE_REDIRECTION = "$APP/.voice.CarDialLaunchProbeService"
         private const val PROBE_PIN = "1234"
         private const val SETTINGS = "files/datastore/gomode_settings.preferences_pb"
+
+        // Telecom's Timeouts.getUserDefinedCallRedirectionTimeoutMillis, 5 s by default.
+        private const val REDIRECTION_TIMEOUT_SETTING = "telecom.user_defined_call_redirection_timeout"
 
         // Telecom routing, ICE and DTLS share the emulator with a loaded host.
         private const val SETUP_TIMEOUT_S = 45L

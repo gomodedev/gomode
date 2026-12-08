@@ -707,7 +707,15 @@ class GlassesVoiceTranscriptTest {
                 )
             val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
             val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
-            val carDial = CarDialVoiceOwner(context, repository, models, shellOwner, glasses, VoiceIssues())
+            val carDial =
+                CarDialVoiceOwner(
+                    context,
+                    repository,
+                    lazyOf(models),
+                    lazyOf(shellOwner),
+                    lazyOf(glasses),
+                    VoiceIssues(),
+                )
             val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
             val role = RoleManager.ROLE_CALL_REDIRECTION
             val previousHolders =

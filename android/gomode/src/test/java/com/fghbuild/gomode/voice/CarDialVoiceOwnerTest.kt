@@ -122,7 +122,7 @@ class CarDialVoiceOwnerTest {
                 G2GattConnector(context),
                 VoiceIssues(),
             )
-        owner = CarDialVoiceOwner(context, repository, model, pages, glasses, shellIssues)
+        owner = CarDialVoiceOwner(context, repository, lazyOf(model), lazyOf(pages), lazyOf(glasses), shellIssues)
     }
 
     @After
@@ -153,6 +153,33 @@ class CarDialVoiceOwnerTest {
             owner.cancel(identity)
             runCurrent()
             assertFalse(glasses.voiceActive)
+        }
+
+    // CarDialRedirectionService builds the owner, requests, and may cancel, all before it answers Telecom.
+    @Test
+    fun aRequestAndItsCancellationBuildNoModelPageOrGlassesOwnerBeforeTheMainThreadReturns() =
+        runTest {
+            val built = mutableListOf<String>()
+            val answering =
+                CarDialVoiceOwner(
+                    context,
+                    repository,
+                    lazy { model.also { built += "model" } },
+                    lazy { pages.also { built += "pages" } },
+                    lazy { glasses.also { built += "glasses" } },
+                    VoiceIssues(),
+                )
+            try {
+                val identity = answering.request(server)
+                assertNotNull(identity)
+                answering.cancel(identity)
+                assertEquals(emptyList<String>(), built)
+                // The glasses follow the call once the main thread runs its next task.
+                runCurrent()
+                assertEquals(listOf("glasses"), built)
+            } finally {
+                answering.close()
+            }
         }
 
     @Test
@@ -484,7 +511,8 @@ class CarDialVoiceOwnerTest {
                     firmware.connector,
                     VoiceIssues(),
                 )
-            val carDial = CarDialVoiceOwner(context, repository, model, pages, fakeGlasses, VoiceIssues())
+            val carDial =
+                CarDialVoiceOwner(context, repository, lazyOf(model), lazyOf(pages), lazyOf(fakeGlasses), VoiceIssues())
             try {
                 val shell = mutableListOf<GlassesAction>()
                 backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {

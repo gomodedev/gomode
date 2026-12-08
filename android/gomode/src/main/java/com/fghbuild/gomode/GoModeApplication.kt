@@ -127,7 +127,14 @@ class GoModeApplication :
     internal val serviceShellOwner by serviceShellOwnerDelegate
     private val carDialVoiceOwnerDelegate =
         lazy {
-            CarDialVoiceOwner(this, settingsRepository, localModelOwner, serviceShellOwner, glassesOwner, voiceIssues)
+            CarDialVoiceOwner(
+                this,
+                settingsRepository,
+                localModelOwnerDelegate,
+                serviceShellOwnerDelegate,
+                lazy { glassesOwner },
+                voiceIssues,
+            )
         }
     internal val carDialVoiceOwner by carDialVoiceOwnerDelegate
 

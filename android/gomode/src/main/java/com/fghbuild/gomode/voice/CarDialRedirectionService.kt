@@ -25,6 +25,8 @@ package com.fghbuild.gomode.voice
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Process
+import android.os.SystemClock
 import android.telecom.CallRedirectionService
 import android.telecom.PhoneAccountHandle
 import android.util.Log
@@ -57,21 +59,21 @@ class CarDialRedirectionService : CallRedirectionService() {
             placeCallUnmodified()
             return
         }
+        val placed = SystemClock.elapsedRealtime()
+        val bound = telecomBoundAt(placed, Process.getStartRequestedElapsedRealtime())
         scope.launch {
-            // Telecom's five-second window starts at bind, including cold process startup.
-            // Only reserved Go Mode numbers wait for local settings, for at most four
-            // seconds after this callback. That leaves at most one second for startup
-            // and the response; ordinary numbers above never wait for settings.
+            // Only reserved Go Mode numbers wait for local settings; ordinary numbers above never do.
             // Host discovery and voice setup remain outside this local-storage wait.
             val settings =
-                withTimeoutOrNull(4_000) {
+                withTimeoutOrNull(SETTINGS_BUDGET_MS - (placed - bound)) {
                     (application as GoModeApplication).settingsRepository.settings.first {
                         it.loadState != SettingsLoadState.Loading
                     }
                 }
+            val loaded = SystemClock.elapsedRealtime()
             if (settings == null) {
                 // A saved server's number then passes through to the phone; a cold start can cause it.
-                Log.w("GoModeCarDial", "Settings did not load within 4 s of the dial")
+                Log.w("GoModeCarDial", "Settings did not load within ${loaded - bound} ms of Telecom's binding")
             }
             when (val target = resolveCarDial(number, settings)) {
                 CarDialTarget.Unrecognized -> {
@@ -86,6 +88,7 @@ class CarDialRedirectionService : CallRedirectionService() {
                     val server = target.server
                     val owner = (application as GoModeApplication).carDialVoiceOwner
                     val identity = owner.request(server)
+                    var launched = false
                     if (identity != null) {
                         // Accepted race: Android exposes no original-call identity or hang-up
                         // callback here. A user can cancel that dial before this launch and
@@ -101,18 +104,25 @@ class CarDialRedirectionService : CallRedirectionService() {
                                             Intent.FLAG_ACTIVITY_SINGLE_TOP,
                                     ),
                             )
+                            launched = true
                         } catch (error: android.content.ActivityNotFoundException) {
                             Log.w("GoModeCarDial", "Native call surface unavailable", error)
-                            owner.cancel(identity)
                         } catch (error: SecurityException) {
                             Log.w("GoModeCarDial", "Native call surface launch rejected", error)
-                            owner.cancel(identity)
                         }
                     }
                     // Cancellation is final: later voice setup must never retry this through a SIM.
+                    // It answers Telecom first; the failed request's cleanup can wait.
                     cancelCall()
+                    if (identity != null && !launched) owner.cancel(identity)
                 }
             }
+            val answered = SystemClock.elapsedRealtime()
+            Log.i(
+                "GoModeCarDial",
+                "Answered Telecom ${answered - bound} ms after its binding: settings ${loaded - placed} ms, " +
+                    "then ${answered - loaded} ms",
+            )
         }
     }
 
@@ -121,6 +131,26 @@ class CarDialRedirectionService : CallRedirectionService() {
         super.onDestroy()
     }
 }
+
+// Telecom's user-defined redirection timeout, which starts when it binds this service: AOSP
+// Timeouts.getUserDefinedCallRedirectionTimeoutMillis and CallRedirectionProcessor.
+private const val TELECOM_TIMEOUT_MS = 5_000L
+
+// How long after Telecom's binding a reserved number waits for local settings; the rest of
+// TELECOM_TIMEOUT_MS covers the launch and the answer.
+private const val SETTINGS_BUDGET_MS = 4_000L
+
+/**
+ * When Telecom bound this service, at the latest, given the [placed] callback time and this process's
+ * [processStartRequested] time. Telecom calls
+ * onPlaceCall as soon as a warm process binds, but a cold start runs first: on a CI emulator it
+ * took 2.2 s. A process younger than Telecom's timeout may have started for this binding, so its
+ * start request bounds the binding; an older process was bound just before [placed].
+ */
+internal fun telecomBoundAt(
+    placed: Long,
+    processStartRequested: Long,
+): Long = if (placed - processStartRequested < TELECOM_TIMEOUT_MS) processStartRequested else placed
 
 internal sealed interface CarDialTarget {
     data object Unrecognized : CarDialTarget

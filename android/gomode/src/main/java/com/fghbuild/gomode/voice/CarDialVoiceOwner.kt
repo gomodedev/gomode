@@ -56,6 +56,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -134,12 +135,18 @@ private class CarDialAttempt(
 internal class CarDialVoiceOwner(
     private val context: Context,
     private val settingsRepository: SettingsRepository,
-    private val localModelOwner: LocalModelOwner,
-    private val pages: ServiceShellOwner,
-    private val glasses: GlassesOwner,
+    // The model, page, and glasses owners are built at first use, after construction returns:
+    // CarDialRedirectionService builds this owner within Telecom's redirection deadline, and on a
+    // cold start, building them there took most of the time an answer has.
+    private val lazyLocalModelOwner: Lazy<LocalModelOwner>,
+    private val lazyPages: Lazy<ServiceShellOwner>,
+    private val lazyGlasses: Lazy<GlassesOwner>,
     // The shell's list, which gets only this owner's fixed messages.
     private val shellIssues: VoiceIssues,
 ) : AutoCloseable {
+    private val localModelOwner by lazyLocalModelOwner
+    private val pages by lazyPages
+    private val glasses by lazyGlasses
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableState = MutableStateFlow(CarDialVoiceState())
     val state = mutableState.asStateFlow()
@@ -172,31 +179,9 @@ internal class CarDialVoiceOwner(
             IntentFilter(VoiceService.ACTION_HANG_UP),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        // While a call starts or runs, also one that no Activity hosts any more, the glasses' voice
-        // action ends it and their mute action toggles its microphone; a mute before the call's session
-        // exists does nothing. GoModeApp's shell handles every action outside a call.
-        glasses.takeActionsFirst(this) { action ->
-            if (!mutableState.value.status.busy) return@takeActionsFirst false
-            actOnCall(action, session.value, glasses, context) { cancel() }
-            true
-        }
-        // Other owners of the voice gesture leave it to a call that starts, before its session exists.
-        scope.launch {
-            mutableState.map { it.status.busy }.distinctUntilChanged().collect {
-                glasses.claimVoice(
-                    this@CarDialVoiceOwner,
-                    it,
-                )
-            }
-        }
-        // Like the native call surface, the glasses show the call's transcript while the phone is locked.
-        scope.launch {
-            followCallOnGlasses(
-                session,
-                glasses,
-                settingsRepository.settings.map { it.showTranscriptOnGlasses },
-            )
-        }
+        // Dispatched rather than immediate, so that constructing this owner does not build the glasses
+        // owner; glasses actions and the states below also reach the main thread only after it returns.
+        scope.launch(Dispatchers.Main) { followGlasses() }
         // The shell lists the call session's problems under the CAR_ keys, which nothing else writes.
         scope.launch { forwardCarIssues(session.map { it?.issues }, shellIssues) }
         // The shell lists, and the glasses draw, the fixed failure that the call screen shows, never the
@@ -213,6 +198,34 @@ internal class CarDialVoiceOwner(
                 }
         }
     }
+
+    // Routes the connected glasses to the call; returns only when cancelled.
+    private suspend fun followGlasses() =
+        coroutineScope {
+            // While a call starts or runs, also one that no Activity hosts any more, the glasses' voice
+            // action ends it and their mute action toggles its microphone; a mute before the call's session
+            // exists does nothing. GoModeApp's shell handles every action outside a call.
+            glasses.takeActionsFirst(this@CarDialVoiceOwner) { action ->
+                if (!mutableState.value.status.busy) return@takeActionsFirst false
+                actOnCall(action, session.value, glasses, context) { this@CarDialVoiceOwner.cancel() }
+                true
+            }
+            // Other owners of the voice gesture leave it to a call that starts, before its session exists.
+            launch {
+                mutableState.map { it.status.busy }.distinctUntilChanged().collect {
+                    glasses.claimVoice(
+                        this@CarDialVoiceOwner,
+                        it,
+                    )
+                }
+            }
+            // Like the native call surface, the glasses show the call's transcript while the phone is locked.
+            followCallOnGlasses(
+                session,
+                glasses,
+                settingsRepository.settings.map { it.showTranscriptOnGlasses },
+            )
+        }
 
     val isBusy: Boolean get() = request != null
 
@@ -618,14 +631,16 @@ internal class CarDialVoiceOwner(
         startup = null
         lifetime?.cancel()
         lifetime = null
-        localModelOwner.clearSelection(modelSelection)
+        // A request that never started holds no model selection or page; building their owners here
+        // would cost the redirection answer that cancels such a request.
+        if (lazyLocalModelOwner.isInitialized()) localModelOwner.clearSelection(modelSelection)
         modelSelection = null
         session.value?.close()
         mutableSession.value = null
         callController?.close()
         callController = null
         foreground.stop()
-        pages.setVoiceConnected(false)
+        if (lazyPages.isInitialized()) pages.setVoiceConnected(false)
         // IDLE finishes the native Activity immediately. A failed startup must
         // publish FAILED directly so its failure cause remains visible.
         mutableState.value = finalState
@@ -633,8 +648,10 @@ internal class CarDialVoiceOwner(
 
     override fun close() {
         cancel()
-        glasses.takeActionsFirst(this, null)
-        glasses.claimVoice(this, false)
+        if (lazyGlasses.isInitialized()) {
+            glasses.takeActionsFirst(this, null)
+            glasses.claimVoice(this, false)
+        }
         context.unregisterReceiver(hangupReceiver)
         scope.cancel()
     }

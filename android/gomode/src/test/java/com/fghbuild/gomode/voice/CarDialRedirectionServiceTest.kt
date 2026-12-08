@@ -37,7 +37,9 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowService
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -68,6 +70,9 @@ class CarDialRedirectionServiceTest {
             "settingsRepository\$delegate",
             lazyOf(repository),
         )
+        // An older process than Telecom's timeout: Telecom bound it just before each dial. The cold-start
+        // bound is telecomBoundAt's own test.
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(10))
         controller = Robolectric.buildService(CarDialRedirectionService::class.java).create()
     }
 
@@ -141,6 +146,13 @@ class CarDialRedirectionServiceTest {
             runCurrent()
             assertTrue(responses.isEmpty())
         }
+
+    @Test
+    fun aColdProcessCountsTelecomsWindowFromItsStartRequest() {
+        // On CI, a cold start took 2.2 s before the callback; the settings wait then had 1.8 s left.
+        assertEquals(10_000L, telecomBoundAt(placed = 12_200, processStartRequested = 10_000))
+        assertEquals(60_000L, telecomBoundAt(placed = 60_000, processStartRequested = 10_000))
+    }
 
     private fun dial(number: String) {
         val account = PhoneAccountHandle(ComponentName(service, CarDialRedirectionService::class.java), "fixture")
