@@ -78,8 +78,9 @@ private const val IDLE_MS = 600L
 // Longer than any logo animation, so the next step starts after it.
 private const val SETTLE_MS = 4_000L
 
-// A voice session long enough to see the greeting end before the farewell.
-private const val SESSION_MS = 3_000L
+// A voice session that ends while the greeting holds the whole logo, so the farewell collapses it
+// with no blank display between them.
+private const val SESSION_MS = 2_000L
 
 // Longer than the farewell, so the loop ends on the blank display.
 private const val FAREWELL_TAIL_MS = 1_000L
