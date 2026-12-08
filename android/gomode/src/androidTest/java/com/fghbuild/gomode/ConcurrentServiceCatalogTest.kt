@@ -131,9 +131,12 @@ class ConcurrentServiceCatalogTest {
                         .all { it.readiness == ServiceReadiness.RECONNECTING }
                 }
                 composeRule.runOnIdle { catalog.networkChanged(true) }
+                // These fixtures send no initial_state, so each restarted monitor's first read is its
+                // baseline, and alerts it holds are never announced. That read can finish after the
+                // stream opens; changing the alerts before it finishes would hide them.
                 composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
                     catalog.state.value.values
-                        .all { it.readiness == ServiceReadiness.READY } &&
+                        .all { it.readiness == ServiceReadiness.READY && it.monitoring.activeNotifications != null } &&
                         first.streams.get() > streamCounts.first &&
                         second.streams.get() > streamCounts.second
                 }
@@ -157,6 +160,8 @@ class ConcurrentServiceCatalogTest {
                     )
                     serviceVisible = false // Native settings hides the selected service.
                 }
+                // Delivery reads visibility and voice through rememberUpdatedState; recompose first.
+                composeRule.waitForIdle()
                 first.notificationVersion.set(2)
                 composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { manager.serviceAlerts.size == 2 }
                 composeRule.runOnIdle { serviceVisible = true }
@@ -201,6 +206,7 @@ class ConcurrentServiceCatalogTest {
                 second.notificationVersion.set(2)
                 composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { manager.serviceAlerts.size == 1 }
                 composeRule.runOnIdle { voiceActive = true }
+                composeRule.waitForIdle()
                 first.notificationVersion.set(4)
                 composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { voiceAlerts.size == 1 }
                 assertEquals(entries.first().key, voiceAlerts.single().source)
