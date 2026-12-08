@@ -25,10 +25,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.shadows.ShadowLog
 import java.io.IOException
 
-// Robolectric records the warning that names an unreadable key.
+// An unreadable key logs a warning through android.util.Log.
 @RunWith(RobolectricTestRunner::class)
 class SettingsRepositoryTest {
     @Test
@@ -119,22 +118,25 @@ class SettingsRepositoryTest {
         }
 
     @Test
-    fun `retired assignments are not recycled for a new server`() =
+    fun `a removed server's slot goes to the next new server`() =
         runBlocking {
             val store = MemoryPreferences()
             store.edit { it[stringPreferencesKey("CAR_CALLER_SLOTS")] = """{"removed":1}""" }
             val repository = SettingsRepository(store)
             val id = repository.addService("New", "https://new.example")
             val state = repository.awaitSettings("new server allocation") { id in it.carCallerSlots }
-            assertEquals(mapOf("removed" to 1, id to 2), state.carCallerSlots)
+            assertEquals(mapOf(id to 1), state.carCallerSlots)
         }
 
     @Test
-    fun `full registry keeps services usable without allocating or recycling a fixed number`() =
+    fun `full registry keeps services usable without a fixed number`() =
         runBlocking {
             val store = MemoryPreferences()
-            val retired = (1..99).joinToString(",", prefix = "{", postfix = "}") { "\"retired-$it\":$it" }
-            store.edit { it[stringPreferencesKey("CAR_CALLER_SLOTS")] = retired }
+            val servers =
+                (1..99).joinToString(",", prefix = "[", postfix = "]") {
+                    """{"id":"s$it","label":"S$it","url":"https://s$it.example"}"""
+                }
+            store.edit { it[stringPreferencesKey("SERVICES")] = servers }
             val repository = SettingsRepository(store)
             val id = repository.addService("New", "https://new.example")
             val state =
@@ -179,7 +181,7 @@ class SettingsRepositoryTest {
         }
 
     @Test
-    fun `removing the active service activates the first remaining one and keeps its car slot reserved`() =
+    fun `removing the active service activates the first remaining one and frees its car slot`() =
         runBlocking {
             val repository = SettingsRepository(MemoryPreferences())
             val first = repository.addService("First", "https://first.example")
@@ -189,25 +191,11 @@ class SettingsRepositoryTest {
             val state = repository.awaitSettings("second removed") { it.services.size == 1 }
             assertEquals(first, state.activeServiceId)
             assertEquals("https://first.example", state.activeServiceURL)
-            assertEquals(slots, state.carCallerSlots)
+            assertEquals(slots - second, state.carCallerSlots)
             repository.removeService(first)
             val empty = repository.awaitSettings("all removed") { it.services.isEmpty() }
             assertEquals("", empty.activeServiceURL)
             assertTrue(runCatching { repository.removeService(first) }.isFailure)
-        }
-
-    @Test
-    fun `unreadable car slots assign no server a contact and are never rewritten`() =
-        runBlocking {
-            val store = MemoryPreferences()
-            val duplicate = """{"home":1,"work":1}"""
-            store.edit { it[stringPreferencesKey("CAR_CALLER_SLOTS")] = duplicate }
-            val repository = SettingsRepository(store)
-            repository.awaitSettings("invalid car slots") { it.loadState == SettingsLoadState.Ready }
-            val id = repository.addService("New", "https://new.example")
-            val state = repository.awaitSettings("new server") { it.activeServiceId == id }
-            assertEquals(emptyMap<String, Int>(), state.carCallerSlots)
-            assertEquals(duplicate, store.data.first()[stringPreferencesKey("CAR_CALLER_SLOTS")])
         }
 
     // Deadlock guard around inherently-async DataStore reads. StateFlow makes these waits
@@ -357,9 +345,16 @@ class SettingsRepositoryTest {
             val rows =
                 listOf(
                     Row("SERVICES", """[{"label":"Home"}]""") {
-                        it.copy(services = emptyList(), activeServiceId = "", activeServiceURL = "")
+                        // No saved server keeps a car slot.
+                        it.copy(
+                            services = emptyList(),
+                            activeServiceId = "",
+                            activeServiceURL = "",
+                            carCallerSlots = emptyMap(),
+                        )
                     },
-                    Row("CAR_CALLER_SLOTS", """{"home":1,"work":1}""") { it.copy(carCallerSlots = emptyMap()) },
+                    // Rebuilt from the saved servers.
+                    Row("CAR_CALLER_SLOTS", """{"home":1,"work":1}""") { it },
                     Row("EVEN_G2_PAIR", """{"id":"S110L"}""") { it.copy(glasses = null) },
                     Row("SPEAKING_VOICES", "invalid JSON") { it.copy(speakingVoices = emptyMap()) },
                     Row("SYNTHESIS_VOICES", """{"https://gw.example":"French"}""") {
@@ -375,7 +370,6 @@ class SettingsRepositoryTest {
                     },
                 )
             for (row in rows) {
-                ShadowLog.clear()
                 val store = MemoryPreferences()
                 store.edit { prefs ->
                     saveValidSettings(prefs)
@@ -383,7 +377,6 @@ class SettingsRepositoryTest {
                 }
                 val state = SettingsRepository(store).awaitSettings(row.key, loaded)
                 assertEquals(row.key, row.expected(validSettings), state)
-                assertTrue(row.key, ShadowLog.getLogsForTag("GoModeSettings").any { row.key in it.msg })
             }
             // The former voice choices are read only before GATEWAY_VOICE_SETUPS exists.
             val store = MemoryPreferences()

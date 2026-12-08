@@ -43,9 +43,7 @@
 // invariants, reads as that key's default and logs the key name; other keys load as saved, and the
 // next write of that setting replaces it. The JSON keys are SERVICES, CAR_CALLER_SLOTS,
 // EVEN_G2_PAIR, SPEAKING_VOICES, SYNTHESIS_VOICES, VOICE_SETUP, GATEWAY_VOICE_SETUPS, and the
-// former VOICE_CHOICES. Unreadable CAR_CALLER_SLOTS read as no assignments and are never rewritten:
-// every saved server then dials as the generic contact, since new assignments could recycle a slot
-// that an imported contact still names. Only a store that cannot be read at all fails the load.
+// former VOICE_CHOICES. Only a store that cannot be read at all fails the load.
 package com.fghbuild.gomode.data
 
 import android.util.Log
@@ -481,7 +479,7 @@ class SettingsRepository(
                     gatewayVoiceSetups = decodeGatewayVoiceSetups(prefs),
                     speakingVoices = decodeVoices(prefs, Keys.SPEAKING_VOICES),
                     synthesisVoices = decodeVoices(prefs, Keys.SYNTHESIS_VOICES),
-                    carCallerSlots = decodeCarCallerSlots(prefs).orEmpty(),
+                    carCallerSlots = decodeCarCallerSlots(prefs),
                     showServiceOnLockScreen = prefs[Keys.SHOW_SERVICE_ON_LOCK_SCREEN] ?: false,
                     glasses = decodeGlasses(prefs),
                     glassesAutoConnect = prefs[Keys.HALO_AUTO_CONNECT] ?: false,
@@ -552,13 +550,13 @@ class SettingsRepository(
         }
     }
 
-    // Car caller slots keep the removed ID so a later service cannot inherit its contact.
     // Voice choices stay keyed by gateway, which other services can share.
     suspend fun removeService(id: String) {
         dataStore.edit { prefs ->
             val services = decodeServices(prefs)
             require(services.any { it.id == id }) { "Unknown service ID: $id" }
             prefs[Keys.SERVICES] = json.encodeToString(services.filter { it.id != id })
+            assignCarCallerSlots(prefs)
             if (prefs[Keys.ACTIVE_SERVICE_ID] == id) prefs.remove(Keys.ACTIVE_SERVICE_ID)
         }
     }
@@ -737,13 +735,15 @@ class SettingsRepository(
         }
     }
 
-    // This app-local registry retains removed IDs so service edits cannot retarget
-    // saved contacts. Exhaustion only disables fixed-server contacts; services and
-    // the generic Go Mode shortcut remain available.
+    // Each saved server keeps its slot; a removed server frees its slot for the next new one, and
+    // the car's next contact sync picks up the change. Exhaustion only disables fixed-server
+    // contacts; services and the generic Go Mode shortcut remain available.
     private fun assignCarCallerSlots(prefs: MutablePreferences) {
-        val slots = decodeCarCallerSlots(prefs)?.toMutableMap() ?: return
+        val servers = decodeServices(prefs)
+        val ids = servers.mapTo(HashSet()) { it.id }
+        val slots = decodeCarCallerSlots(prefs).filterKeys { it in ids }.toMutableMap()
         val used = slots.values.toMutableSet()
-        for (server in decodeServices(prefs)) {
+        for (server in servers) {
             if (server.id.isBlank() || server.id in slots) continue
             val slot = (1..MAX_CAR_CALLER_SLOT).firstOrNull { it !in used } ?: break
             slots[server.id] = slot
@@ -752,10 +752,8 @@ class SettingsRepository(
         prefs[Keys.CAR_CALLER_SLOTS] = json.encodeToString(slots)
     }
 
-    // Null when the saved assignments are unreadable.
-    private fun decodeCarCallerSlots(prefs: Preferences): Map<String, Int>? {
-        if (Keys.CAR_CALLER_SLOTS !in prefs) return emptyMap()
-        return decodeOrNull(prefs, Keys.CAR_CALLER_SLOTS) { encoded ->
+    private fun decodeCarCallerSlots(prefs: Preferences): Map<String, Int> =
+        decodeOrNull(prefs, Keys.CAR_CALLER_SLOTS) { encoded ->
             val slots = json.decodeFromString<Map<String, Int>>(encoded)
             require(
                 slots.keys.none(String::isBlank) &&
@@ -763,8 +761,7 @@ class SettingsRepository(
                     slots.values.toSet().size == slots.size,
             ) { "Invalid saved car contact assignments" }
             slots
-        }
-    }
+        } ?: emptyMap()
 
     private fun editSavedVoiceSetup(
         prefs: MutablePreferences,
