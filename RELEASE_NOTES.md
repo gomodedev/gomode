@@ -68,7 +68,7 @@
 
 - In `docs.gomode.dev/guide/android.md`, under Glasses, say that the glasses show the Go Mode logo when a voice
   session starts, for about two seconds or until the transcript or tool content replaces it, and that the logo
-  collapses into a line, then a dot, when the session ends.
+  collapses into a line, then a dot, when the session ends. Show `e2e/screenshots/glasses/voice.webp` there.
 - In `docs.gomode.dev/guide/android.md`, describe **Settings → Voice → Server tools**: the two choices, that the
   setting is hidden for the Whistle + Needle keyword engine, and that **Declare all** restarts the model session
   on a server switch, seeded only with the model's `switch_server` handoff.

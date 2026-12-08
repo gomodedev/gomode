@@ -16,6 +16,10 @@
 /e2e/screenshots/.android.capture.lock
 /e2e/screenshots/.android.previous/
 /e2e/screenshots/.android.publish.lock
+/e2e/screenshots/.glasses-publish-*/
+/e2e/screenshots/.glasses.capture.lock
+/e2e/screenshots/.glasses.previous/
+/e2e/screenshots/.glasses.publish.lock
 /go.work
 /go.work.sum
 /models/

@@ -33,6 +33,11 @@ User and integration guides are at [docs.gomode.dev](https://docs.gomode.dev):
 - `android/evenG2/`: Even Realities G2 smart-glasses Android SDK.
 - `android/halo/`: Halo smart-glasses Android SDK.
 
+On Even G2 glasses, a voice session starts with the Go Mode logo and ends with
+the logo collapsing like a picture tube switching off:
+
+![Go Mode logo at voice start and end on Even G2 glasses](e2e/screenshots/glasses/voice.webp)
+
 Go package documentation is on [pkg.go.dev](https://pkg.go.dev/github.com/gomodedev/gomode).
 [contrib/config.toml](contrib/config.toml) documents the standalone gateway settings, and
 [voicegateway/voice-choices.toml](voicegateway/voice-choices.toml) the default voice choices and stages

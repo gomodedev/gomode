@@ -3,7 +3,10 @@
 
 The runner renders the real Go Mode app twice in each system appearance against
 a host-neutral demo, compares decoded pixels, then publishes lossless WebP images
-named <scene>-light.webp and <scene>-dark.webp.
+named <scene>-light.webp and <scene>-dark.webp. It also records the glasses
+animations twice with Android animations on, requires identical bytes, and
+publishes them as animated lossless WebP named <scene>.webp under
+e2e/screenshots/glasses; GlassesAnimationCaptureTest documents what they show.
 Website repositories own importing these captures; their builds need no Gradle or emulator.
 The emulator must use the en-US display locale. Run through
 `make screenshots-update`.
@@ -28,8 +31,14 @@ from screenshot_publish import publication_lock, publish_images, recover_images,
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PUBLISHED = ROOT / "e2e" / "screenshots" / "android"
+PUBLISHED_GLASSES = ROOT / "e2e" / "screenshots" / "glasses"
 FAILURES = ROOT / "android-screenshots-failures"
 DEVICE_DIRECTORY = "/sdcard/Pictures/gomode-screenshots"
+GLASSES_DEVICE_DIRECTORY = "/sdcard/Pictures/gomode-glasses"
+SCREENSHOTS_CLASS = "com.fghbuild.gomode.GoModeDocumentationScreenshotsTest"
+GLASSES_CLASS = "com.fghbuild.gomode.glasses.GlassesAnimationCaptureTest"
+GLASSES_SCENARIOS = ("connect", "voice")
+GLASSES_FILES = frozenset(f"{name}.webp" for name in GLASSES_SCENARIOS)
 SCENARIOS = (
     "connections",
     "glasses",
@@ -103,32 +112,56 @@ def wait_for_capture_services(adb: str, serial: str) -> tuple[str, str]:
     raise RuntimeError("Emulator SystemUI and overlay services did not become ready")
 
 
-def render(directory: pathlib.Path, serial: str, adb: str, hidden_icons: str) -> None:
+def run_captures(
+    directory: pathlib.Path,
+    serial: str,
+    adb: str,
+    device_directory: str,
+    expected: frozenset[str],
+    arguments: dict[str, str],
+) -> None:
+    """Run one capture class against the demo fixture and pull exactly the expected files."""
     started = time.monotonic()
-    adb_command(adb, serial, "shell", "rm", "-rf", DEVICE_DIRECTORY)
+    adb_command(adb, serial, "shell", "rm", "-rf", device_directory)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 41743), FixtureHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        status = run_capture_tests(
-            server.server_port,
-            {
-                "class": "com.fghbuild.gomode.GoModeDocumentationScreenshotsTest",
-                "gomodeScreenshots": "true",
-                "gomodeIconBlacklist": hidden_icons,
-            },
-            serial,
-        )
+        status = run_capture_tests(server.server_port, {**arguments, "gomodeScreenshots": "true"}, serial)
         if status != 0:
             raise RuntimeError(f"Android capture instrumentation failed with status {status}")
     finally:
         server.shutdown()
         server.server_close()
     directory.mkdir(parents=True)
-    adb_command(adb, serial, "pull", DEVICE_DIRECTORY + "/.", str(directory))
-    actual = {path.stem for path in directory.glob("*.png")}
-    if actual != set(SCENARIOS):
-        raise RuntimeError(f"Incomplete Android capture: expected {sorted(SCENARIOS)}, received {sorted(actual)}")
-    print(f"Android capture pass: {time.monotonic() - started:.2f}s", flush=True)
+    adb_command(adb, serial, "pull", device_directory + "/.", str(directory))
+    actual = {path.name for path in directory.iterdir()}
+    if actual != expected:
+        raise RuntimeError(f"Incomplete Android capture: expected {sorted(expected)}, received {sorted(actual)}")
+    print(f"Android capture pass of {arguments['class']}: {time.monotonic() - started:.2f}s", flush=True)
+
+
+def render(directory: pathlib.Path, serial: str, adb: str, hidden_icons: str) -> None:
+    run_captures(
+        directory,
+        serial,
+        adb,
+        DEVICE_DIRECTORY,
+        frozenset(f"{name}.png" for name in SCENARIOS),
+        {"class": SCREENSHOTS_CLASS, "gomodeIconBlacklist": hidden_icons},
+    )
+
+
+def render_glasses(directory: pathlib.Path, serial: str, adb: str) -> None:
+    run_captures(directory, serial, adb, GLASSES_DEVICE_DIRECTORY, GLASSES_FILES, {"class": GLASSES_CLASS})
+
+
+def animated_webp_dimensions(path: pathlib.Path) -> tuple[int, int]:
+    """Read the canvas of an animated WebP from its VP8X chunk; ffprobe 7.1 cannot decode animated WebP."""
+    with path.open("rb") as handle:
+        header = handle.read(30)
+    if len(header) < 30 or header[:4] != b"RIFF" or header[8:16] != b"WEBPVP8X" or not header[20] & 0x02:
+        raise RuntimeError(f"Not an animated WebP: {path.name}")
+    return int.from_bytes(header[24:27], "little") + 1, int.from_bytes(header[27:30], "little") + 1
 
 
 def dimensions(path: pathlib.Path) -> tuple[int, int]:
@@ -249,6 +282,23 @@ def validate_previous_android_images(directory: pathlib.Path) -> None:
     validate_android_images(directory, None)
 
 
+def validate_glasses_animations(directory: pathlib.Path, expected_files: frozenset[str] | None) -> None:
+    """Verify the glasses animation inventory and each animated WebP canvas."""
+    validate_images(directory, expected_files, frozenset({".webp"}), animated_webp_dimensions)
+
+
+def validate_previous_glasses_animations(directory: pathlib.Path) -> None:
+    """Retain intact historical animations even when the scene inventory changes."""
+    validate_glasses_animations(directory, None)
+
+
+def compare_glasses(first: pathlib.Path, second: pathlib.Path) -> None:
+    """Require byte-identical animations: their frames and durations come from a virtual clock."""
+    for name in GLASSES_FILES:
+        if (first / name).read_bytes() != (second / name).read_bytes():
+            raise RuntimeError(f"Glasses animation {name} is not repeatable")
+
+
 def restore_emulator(adb: str, serial: str, settings: dict[str, dict[str, str]], night_mode: str) -> None:
     """Exit SystemUI demo and restore saved settings, attempting every step before reporting failures.
 
@@ -278,7 +328,7 @@ def main() -> int:
     for executable in ("ffmpeg", "ffprobe"):
         if shutil.which(executable) is None:
             raise RuntimeError(f"{executable} is required for Android screenshots")
-    with publication_lock(ROOT, PUBLISHED, "capture"):
+    with publication_lock(ROOT, PUBLISHED, "capture"), publication_lock(ROOT, PUBLISHED_GLASSES, "capture"):
         return _capture()
 
 
@@ -288,6 +338,7 @@ def _capture() -> int:
     serial = selected_device_serial(adb)
     require_emulator(adb, serial)
     recover_images(ROOT, PUBLISHED, validate_previous_android_images)
+    recover_images(ROOT, PUBLISHED_GLASSES, validate_previous_glasses_animations)
     demo_state, overlay_list = wait_for_capture_services(adb, serial)
     incompatible_overlays = {
         "[x] com.android.internal.emulation.pixel_6",
@@ -325,15 +376,38 @@ def _capture() -> int:
         hidden = set() if old_hidden == "null" else set(old_hidden.split(","))
         hidden.update(("mobile", "satellite", "wifi"))
         hidden_icons = ",".join(sorted(hidden))
-        for key in overrides[:3]:
-            adb_command(adb, serial, "shell", "settings", "put", "global", key, "0")
-        # The instrumentation enables and enters the profile after shell and
-        # SystemUI readiness, and reapplies it per scene. Cold test initialization
-        # can reset demo_allowed before the first Activity becomes visible.
         with tempfile.TemporaryDirectory(prefix="gomode-captures-") as temporary:
             work = pathlib.Path(temporary)
             output = work / "published"
             output.mkdir()
+            # The glasses owner plays its animations only while Android animations are on; each
+            # instrumentation process reads the scale when it starts.
+            adb_command(adb, serial, "shell", "settings", "put", "global", "animator_duration_scale", "1")
+            glasses_first, glasses_second = work / "glasses" / "first", work / "glasses" / "second"
+            render_glasses(glasses_first, serial, adb)
+            render_glasses(glasses_second, serial, adb)
+            try:
+                compare_glasses(glasses_first, glasses_second)
+            except RuntimeError:
+                if FAILURES.exists():
+                    shutil.rmtree(FAILURES)
+                shutil.copytree(glasses_first, FAILURES / "glasses" / "first")
+                shutil.copytree(glasses_second, FAILURES / "glasses" / "second")
+                print(f"Failed glasses captures preserved at {FAILURES}", file=sys.stderr)
+                raise
+            # The animations are their own publication: a later scene failure keeps them.
+            publish_images(
+                glasses_first,
+                ROOT,
+                PUBLISHED_GLASSES,
+                lambda staged: validate_glasses_animations(staged, GLASSES_FILES),
+                validate_previous_glasses_animations,
+            )
+            for key in overrides[:3]:
+                adb_command(adb, serial, "shell", "settings", "put", "global", key, "0")
+            # The instrumentation enables and enters the profile after shell and
+            # SystemUI readiness, and reapplies it per scene. Cold test initialization
+            # can reset demo_allowed before the first Activity becomes visible.
             for appearance, night in APPEARANCES.items():
                 adb_command(adb, serial, "shell", "cmd", "uimode", "night", night)
                 first, second = work / appearance / "first", work / appearance / "second"

@@ -126,6 +126,9 @@ class FakeG2Firmware {
 
     /** Every screen buffer PRESENT showed, oldest first. */
     val presented = CopyOnWriteArrayList<FakeG2Frame>()
+
+    /** The time in milliseconds that each [presented] frame records, such as a test scheduler's virtual time. */
+    @Volatile var clock: () -> Long = System::currentTimeMillis
     private val screen = FakeG2Screen()
     private val receivers = mutableMapOf<FakeG2Link, FakeG2Receiver>()
 
@@ -598,7 +601,7 @@ class FakeG2Firmware {
 
             28 -> {
                 record("present", null)
-                presented += screen.snapshot()
+                presented += screen.snapshot(clock())
                 message.size == 1
             }
 
@@ -682,10 +685,14 @@ data class FakeG2Text(
     val text: String,
 )
 
-/** A presented 640×480 screen buffer: its pixels' grey levels and the stock-font lines drawn over them. */
+/**
+ * A presented 640×480 screen buffer: its pixels' grey levels and the stock-font lines drawn over them,
+ * PRESENT at [presentedAtMillis] on [FakeG2Firmware.clock].
+ */
 class FakeG2Frame(
     private val levels: ByteArray,
     val texts: List<FakeG2Text>,
+    val presentedAtMillis: Long,
 ) {
     fun level(
         x: Int,
@@ -713,7 +720,7 @@ private class FakeG2Screen {
     private val levels = ByteArray(SCREEN_WIDTH * SCREEN_HEIGHT)
     private val texts = mutableListOf<FakeG2Text>()
 
-    fun snapshot() = FakeG2Frame(levels.copyOf(), texts.toList())
+    fun snapshot(atMillis: Long) = FakeG2Frame(levels.copyOf(), texts.toList(), atMillis)
 
     // `26 <count> {<length> <call>}`; false for a malformed message or a call the fake does not know.
     fun apply(message: ByteArray): Boolean {
