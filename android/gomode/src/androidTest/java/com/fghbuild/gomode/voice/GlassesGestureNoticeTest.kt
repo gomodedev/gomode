@@ -229,6 +229,9 @@ class GlassesGestureNoticeTest {
         revision: String? = null,
         body: (FakeG2Firmware, ServerVoiceSwitchTest.HostedVoiceFixture) -> Unit,
     ) = runBlocking {
+        // The app's problem list outlives each test. A problem an earlier test left, such as a session
+        // that its sign-in change ended, would be the error the phone lists before this test's own.
+        (context.applicationContext as GoModeApplication).voiceIssues.resolve(*VoiceIssueKey.entries.toTypedArray())
         MockWebServer().use { server ->
             val fixture = ServerVoiceSwitchTest.HostedVoiceFixture(bearer = false)
             server.dispatcher =

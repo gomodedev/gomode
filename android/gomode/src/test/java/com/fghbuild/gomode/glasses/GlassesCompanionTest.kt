@@ -226,12 +226,15 @@ class GlassesCompanionTest {
         owner.state.first { it.saved == device }
     }
 
+    // Saves [device] and waits until settings show it: they publish from the repository's IO scope, so the
+    // owner would otherwise read the previous glasses.
     private suspend fun save(
         device: GlassesDevice,
         autoConnect: Boolean,
     ) {
         repository.updateGlasses(device)
         repository.updateGlassesAutoConnect(autoConnect)
+        repository.settings.first { it.glasses == device && it.glassesAutoConnect == autoConnect }
     }
 
     // The owner lives in the test's background scope, so connected glasses end with the test.
