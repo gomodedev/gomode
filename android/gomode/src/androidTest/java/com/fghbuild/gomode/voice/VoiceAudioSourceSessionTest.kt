@@ -22,6 +22,7 @@ import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.glasses.GlassesMicrophoneStream
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.followGlassesMicrophone
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
@@ -251,7 +252,14 @@ class VoiceAudioSourceSessionTest {
             val activity = ActivityScenario.launch(MainActivity::class.java)
             val pages = ServiceShellOwner(context, repository, glassesExtensions = { null })
             val conversation =
-                VoiceConversation(repository, ServiceSettingsClient(), pages.catalog) { pages.entries }
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    pages.catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) {
+                    pages.entries
+                }
             val session =
                 VoiceSession(
                     context,

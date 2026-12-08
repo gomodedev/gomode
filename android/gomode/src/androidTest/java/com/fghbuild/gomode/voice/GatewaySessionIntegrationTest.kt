@@ -23,6 +23,7 @@ import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.ui.web.ServiceShellKey
@@ -90,7 +91,14 @@ class GatewaySessionIntegrationTest {
                 val activity = ActivityScenario.launch(MainActivity::class.java)
                 val pages = ServiceShellOwner(context, repository, glassesExtensions = { null })
                 val conversation =
-                    VoiceConversation(repository, ServiceSettingsClient(), pages.catalog) { pages.entries }
+                    VoiceConversation(
+                        repository,
+                        ServiceSettingsClient(),
+                        pages.catalog,
+                        PhoneNotifications("com.fghbuild.gomode"),
+                    ) {
+                        pages.entries
+                    }
                 val calls = TelecomCallController(context, onTelecomEnded = {})
                 val session =
                     VoiceSession(context, repository, conversation, "en-US", VoiceIssues(), callController = calls)
@@ -164,7 +172,12 @@ class GatewaySessionIntegrationTest {
                 val page = withContext(Dispatchers.Main) { preparedPage(key, finishSetup, fixtures) }
                 val catalog = ServiceCatalog(fixtures, glassesExtensions = { null })
                 val conversation =
-                    VoiceConversation(repository, ServiceSettingsClient(), catalog) { mapOf(page.key to page) }
+                    VoiceConversation(
+                        repository,
+                        ServiceSettingsClient(),
+                        catalog,
+                        PhoneNotifications("com.fghbuild.gomode"),
+                    ) { mapOf(page.key to page) }
                 val session =
                     DeviceVoiceSession(
                         appContext = context,

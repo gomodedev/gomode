@@ -13,6 +13,7 @@ import com.fghbuild.gomode.data.SpeakingVoiceOwner
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -735,7 +736,7 @@ class VoiceSessionLifecycleTest {
                 val settings = ServiceSettingsClient().fetch(url)
                 val mcp = prepareServiceMcp(url, settings, { null }, { null })
                 assertEquals(listOf("host_tool"), mcp.tools.map { it.name })
-                for (name in listOf("hang_up", "mute", "switch_server")) {
+                for (name in listOf("hang_up", "mute", "read_notifications", "switch_server")) {
                     hostTool = name
                     val error =
                         runCatching { prepareServiceMcp(url, settings, { null }, { null }) }.exceptionOrNull()
@@ -1476,7 +1477,7 @@ class VoiceSessionLifecycleTest {
         cleanup += registry::close
         cleanup += catalog::close
         val owner =
-            VoiceConversation(settings, ServiceSettingsClient(), catalog) {
+            VoiceConversation(settings, ServiceSettingsClient(), catalog, PhoneNotifications("com.fghbuild.gomode")) {
                 registry
                     .reconcile(
                         settings.settings.value.services

@@ -172,6 +172,7 @@ internal class GlassesVoiceOwner(
                                     settingsRepository,
                                     ServiceSettingsClient(),
                                     pages.catalog,
+                                    (context.applicationContext as GoModeApplication).phoneNotifications,
                                     // Model callbacks check it off the main thread.
                                     { self?.isActive == true && page.bearerStore.identityEpoch.value == identity },
                                 ) { pages.entries }

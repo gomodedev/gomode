@@ -12,6 +12,7 @@ import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
@@ -253,7 +254,14 @@ class MixedSpeechSessionTest {
             val activity = ActivityScenario.launch(MainActivity::class.java)
             val pages = ServiceShellOwner(context, repository, glassesExtensions = { null })
             val conversation =
-                VoiceConversation(repository, ServiceSettingsClient(), pages.catalog) { pages.entries }
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    pages.catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) {
+                    pages.entries
+                }
             val deviceSpeech = ScriptedSpeech(holdPlayback)
             val session =
                 VoiceSession(

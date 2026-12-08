@@ -64,6 +64,18 @@
   connected, or already in the shade when their app is selected, do not show. **Settings → Display → Show
   notifications on glasses**, on by default, turns this off.
 
+- Android voice reads the notifications of the apps selected under **Settings → Phone notifications** when
+  asked, for example "Any new messages?": the eight newest, each with its app, title, and text, or the last three
+  messages of a conversation with their senders. Reading leaves them on the phone. Ongoing notifications, such
+  as media, navigation, and downloads, are left out. The model gets them only through this `read_notifications`
+  tool, which a session does not get when it starts without notification access or a selected app. The result marks the text as written by other apps, but a message can still try to steer the
+  model, so select only apps whose senders you trust; the setting says so beside **Apps**. Through a voice
+  gateway, what the model reads is kept in the gateway's activity log for 90 days, like transcripts; on-device
+  voice keeps it on the phone.
+  Hosts: `read_notifications` is now a reserved native tool name, like `hang_up`, `mute`, and `switch_server`;
+  voice setup rejects an MCP server that lists a tool by that name, and the shell rejects a frontend tool
+  registration that includes one.
+
 ## Fixes
 
 - Android loads its settings when one saved setting can't be read, such as a voice setup that names a language
@@ -111,6 +123,10 @@
   opens Android's access page for Go Mode, and **Apps** picks the apps whose notifications Go Mode reads, none by
   default. For an install from outside an app store, Android first blocks the access page as a restricted
   setting: open **App info**, tap **⋮**, choose **Allow restricted settings**, then allow access.
+  Add that voice reads the selected apps' notifications when asked, leaving them on the phone and skipping
+  ongoing ones, and that a message can try to steer the model, so select only apps whose senders you trust. Say
+  that through a voice gateway what the model reads is kept in the gateway's activity log for 90 days, like
+  transcripts, while on-device voice keeps it on the phone.
 - In `docs.gomode.dev/guide/android.md`, under Glasses, say that connected glasses show each new notification of
   the selected apps for five seconds, up to three in turn, and hold them during a voice session until it ends.
   Describe **Settings → Display → Show notifications on glasses**, on by default.

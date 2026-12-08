@@ -10,12 +10,22 @@
 // sound for it, or FLAG_ONGOING_EVENT, as media and progress notifications update continually. connect()
 // treats every notification as a first post.
 //
-// The store is the only copy. Nothing here writes a notification to disk, a log, or analytics; a consumer
-// that does must not exist. It skips Go Mode's own notifications, group summaries, which repeat their
-// children, and notifications with neither title nor text.
+// Each notification gets a short ID, "n" and a serial number, when the store gains it; an update and a
+// connect() that still finds it keep it, so the ID stays the same while the notification stays in the
+// store. The store never reuses an ID, so a removed notification's ID names no other one. A notification
+// the store drops and gains again gets a new ID.
+//
+// Each notification also records whether the user can swipe it away (clearable: neither ongoing nor
+// FLAG_NO_CLEAR) and, for a Notification.MessagingStyle notification, its last MESSAGES_LIMIT messages.
+//
+// The store is the app's only copy: nothing in the Android app writes a notification to disk, a log, or
+// analytics, and a consumer that does must not exist. The read_notifications voice tool sends them to the
+// model; see ReadNotificationsTool for where its results go. The store skips Go Mode's own notifications, group
+// summaries, which repeat their children, and notifications with neither title nor text.
 package com.fghbuild.gomode.notifications
 
 import android.app.Notification
+import android.os.Parcelable
 import android.service.notification.StatusBarNotification
 import com.fghbuild.gomode.service.boundedModelText
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +36,8 @@ import kotlinx.coroutines.flow.asStateFlow
 data class PhoneNotification(
     /** The system's key, unique among active notifications. */
     val key: String,
+    /** The store's short ID, stable while the store holds the notification; see the store's header. */
+    val id: String,
     /** The app's label, or its package name when Android does not resolve it. */
     val appName: String,
     val title: String,
@@ -34,6 +46,17 @@ data class PhoneNotification(
     val postedAt: Long,
     /** Whether that post alerts the user: false for a quiet update, as the store's header says. */
     val alerts: Boolean,
+    /** Whether the user can swipe it away: false for ongoing ones such as media, navigation, or downloads. */
+    val clearable: Boolean,
+    /** A messaging-style notification's last messages, oldest first; empty for other styles. */
+    val messages: List<PhoneMessage>,
+)
+
+/** One message of a messaging-style notification. */
+data class PhoneMessage(
+    /** Who wrote it, empty when the app does not name them; null when the user did. */
+    val sender: String?,
+    val text: String,
 )
 
 class PhoneNotifications(
@@ -41,10 +64,14 @@ class PhoneNotifications(
 ) {
     private val lock = Any()
     private var apps: Set<String> = emptySet()
+    private var serial = 0L
     private val mutableNotifications = MutableStateFlow<List<PhoneNotification>>(emptyList())
 
     /** The captured notifications, newest first; empty without access or without selected apps. */
     val notifications: StateFlow<List<PhoneNotification>> = mutableNotifications.asStateFlow()
+
+    /** Whether the store captures: Go Mode has notification access and the user selected an app. */
+    val capturing: Boolean get() = synchronized(lock) { apps.isNotEmpty() }
 
     /** Captures from [selected] apps only, starting from [active], the notifications in the shade now. */
     fun connect(
@@ -53,9 +80,10 @@ class PhoneNotifications(
         appName: (String) -> String,
     ) = synchronized(lock) {
         apps = selected - ownPackage
+        val held = mutableNotifications.value.associateBy { it.key }
         mutableNotifications.value =
             active
-                .mapNotNull { capture(it, appName, update = false) }
+                .mapNotNull { capture(it, appName, held[it.key], update = false) }
                 .sortedByDescending { it.postedAt }
                 .take(CAPACITY)
     }
@@ -69,8 +97,9 @@ class PhoneNotifications(
         appName: (String) -> String,
     ) = synchronized(lock) {
         val held = mutableNotifications.value
+        val previous = held.firstOrNull { it.key == posted.key }
         val others = held.filter { it.key != posted.key }
-        val notification = capture(posted, appName, update = others.size < held.size)
+        val notification = capture(posted, appName, previous, update = previous != null)
         mutableNotifications.value =
             if (notification == null) others else (listOf(notification) + others).take(CAPACITY)
     }
@@ -90,6 +119,7 @@ class PhoneNotifications(
     private fun capture(
         posted: StatusBarNotification,
         appName: (String) -> String,
+        previous: PhoneNotification?,
         update: Boolean,
     ): PhoneNotification? {
         val notification = posted.notification
@@ -103,13 +133,39 @@ class PhoneNotifications(
         if (title.isBlank() && text.isBlank()) return null
         return PhoneNotification(
             key = posted.key,
+            id = previous?.id ?: "n${++serial}",
             appName = appName(posted.packageName),
             title = title.trim().boundedModelText(TITLE_LIMIT),
             text = text.trim().boundedModelText(TEXT_LIMIT),
             postedAt = posted.postTime,
             alerts = !update || (notification.flags and QUIET_UPDATE_FLAGS) == 0,
+            clearable = posted.isClearable && !posted.isOngoing,
+            messages = messages(extras.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable::class.java)),
         )
     }
+
+    // The last MESSAGES_LIMIT messages of a MessagingStyle's EXTRA_MESSAGES that have text.
+    private fun messages(bundles: Array<Parcelable>?): List<PhoneMessage> =
+        Notification.MessagingStyle.Message
+            .getMessagesFromBundleArray(bundles)
+            .mapNotNull { message ->
+                val text =
+                    message.text
+                        ?.toString()
+                        ?.trim()
+                        .orEmpty()
+                if (text.isEmpty()) return@mapNotNull null
+                // A message without a sender is the user's own, as MessagingStyle defines it; Android builds
+                // senderPerson from the legacy sender name too.
+                val sender =
+                    message.senderPerson?.let {
+                        it.name
+                            ?.toString()
+                            ?.trim()
+                            .orEmpty()
+                    }
+                PhoneMessage(sender?.boundedModelText(TITLE_LIMIT), text.boundedModelText(TEXT_LIMIT))
+            }.takeLast(MESSAGES_LIMIT)
 
     companion object {
         /** The most notifications the store keeps; a shade rarely holds more from the apps a user selects. */
@@ -121,5 +177,8 @@ class PhoneNotifications(
         // Bound each field's memory; consumers cut further for their own budgets.
         const val TITLE_LIMIT = 200
         const val TEXT_LIMIT = 2_000
+
+        /** The most messages the store keeps of a messaging-style notification, the newest. */
+        const val MESSAGES_LIMIT = 3
     }
 }

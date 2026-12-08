@@ -3,6 +3,7 @@ package com.fghbuild.gomode.voice
 
 import android.util.Log
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.voicegateway.sdk.v2.ToolCall
 import com.fghbuild.voicegateway.sdk.v2.TurnState
 import kotlinx.coroutines.CancellationException
@@ -41,6 +42,8 @@ internal abstract class ConversationVoiceSession(
     protected val languageTag: String,
     final override val issues: VoiceIssues,
     protected val callController: VoiceCallController,
+    // The store read_notifications reads.
+    private val phoneNotifications: PhoneNotifications,
     // Runs before switch_server changes the active server.
     private val beforeServerSwitch: suspend () -> Unit,
     private val logTag: String,
@@ -177,6 +180,7 @@ internal abstract class ConversationVoiceSession(
                     name,
                     call.args,
                     settingsRepository,
+                    phoneNotifications,
                     switchServer = ::switchServer,
                     onMute = ::muteNextUtterance,
                     onDisconnect = { disconnect("assistant hang_up tool") },

@@ -24,6 +24,7 @@ import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceReadiness
@@ -128,7 +129,13 @@ class VoiceRecordingReplayTest(
 
         fun run() {
             val entries = startServices()
-            val conversation = VoiceConversation(repository, ServiceSettingsClient(), catalog) { entries }
+            val conversation =
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) { entries }
             val session =
                 DeviceVoiceSession(
                     RuntimeEnvironment.getApplication(),

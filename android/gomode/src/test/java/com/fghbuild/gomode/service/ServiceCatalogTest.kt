@@ -9,6 +9,7 @@ import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.ToolGroup
 import com.fghbuild.gomode.sdk.v1.VoiceGatewaySettings
@@ -320,7 +321,14 @@ class ServiceCatalogTest {
                     val b = second.entry(bID)
                     val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
                     val owner =
-                        VoiceConversation(settings, ServiceSettingsClient(), catalog) { mapOf(a.key to a, b.key to b) }
+                        VoiceConversation(
+                            settings,
+                            ServiceSettingsClient(),
+                            catalog,
+                            PhoneNotifications("com.fghbuild.gomode"),
+                        ) {
+                            mapOf(a.key to a, b.key to b)
+                        }
                     try {
                         catalog.reconcile(mapOf(a.key to a, b.key to b), emptyMap())
                         catalog.state.first {
@@ -375,7 +383,14 @@ class ServiceCatalogTest {
                     val b = second.entry(bID)
                     val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
                     val owner =
-                        VoiceConversation(settings, ServiceSettingsClient(), catalog) { mapOf(a.key to a, b.key to b) }
+                        VoiceConversation(
+                            settings,
+                            ServiceSettingsClient(),
+                            catalog,
+                            PhoneNotifications("com.fghbuild.gomode"),
+                        ) {
+                            mapOf(a.key to a, b.key to b)
+                        }
                     try {
                         catalog.reconcile(mapOf(a.key to a, b.key to b), emptyMap())
                         catalog.state.first {
@@ -467,7 +482,14 @@ class ServiceCatalogTest {
                     val b = second.entry(bID)
                     val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
                     val owner =
-                        VoiceConversation(settings, ServiceSettingsClient(), catalog) { mapOf(a.key to a, b.key to b) }
+                        VoiceConversation(
+                            settings,
+                            ServiceSettingsClient(),
+                            catalog,
+                            PhoneNotifications("com.fghbuild.gomode"),
+                        ) {
+                            mapOf(a.key to a, b.key to b)
+                        }
                     try {
                         catalog.reconcile(mapOf(a.key to a, b.key to b), emptyMap())
                         catalog.state.first {
@@ -510,7 +532,15 @@ class ServiceCatalogTest {
                 }
                 val entry = fixture.entry(id)
                 val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-                val owner = VoiceConversation(settings, ServiceSettingsClient(), catalog) { mapOf(entry.key to entry) }
+                val owner =
+                    VoiceConversation(
+                        settings,
+                        ServiceSettingsClient(),
+                        catalog,
+                        PhoneNotifications("com.fghbuild.gomode"),
+                    ) {
+                        mapOf(entry.key to entry)
+                    }
                 try {
                     catalog.reconcile(mapOf(entry.key to entry), emptyMap())
                     catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.READY }
@@ -558,7 +588,14 @@ class ServiceCatalogTest {
                     val b = second.entry(bID)
                     val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
                     val owner =
-                        VoiceConversation(settings, ServiceSettingsClient(), catalog) { mapOf(a.key to a, b.key to b) }
+                        VoiceConversation(
+                            settings,
+                            ServiceSettingsClient(),
+                            catalog,
+                            PhoneNotifications("com.fghbuild.gomode"),
+                        ) {
+                            mapOf(a.key to a, b.key to b)
+                        }
                     try {
                         catalog.reconcile(mapOf(a.key to a, b.key to b), emptyMap())
                         catalog.state.first {

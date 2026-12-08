@@ -28,6 +28,7 @@ import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.glasses.GlassesAction
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -361,6 +362,7 @@ class CarDialVoiceOwnerTest {
                                 CoroutineScope(SupervisorJob() + Dispatchers.Main),
                                 glassesExtensions = { null },
                             ),
+                            PhoneNotifications("com.fghbuild.gomode"),
                         ) { emptyMap() },
                     languageTag = "en-US",
                     issues = VoiceIssues(),
@@ -589,7 +591,14 @@ class CarDialVoiceOwnerTest {
                 }
             // The shell's idle preparation starts loading the model.
             val shell =
-                VoiceConversation(repository, ServiceSettingsClient(), pages.catalog) { pages.entries }
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    pages.catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) {
+                    pages.entries
+                }
             localModel.select(
                 LocalModelSelection(
                     settings.voiceLanguageTag,

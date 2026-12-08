@@ -1,4 +1,4 @@
-// Native voice tool declarations and dispatch for call control and saved server selection.
+// Native voice tool declarations and dispatch for call control, saved server selection, and phone notifications.
 //
 // switch_server and the native picker change the visible page and the server the model can use
 // while preserving one transport, Telecom call, audio owner, transcript, and foreground notification.
@@ -23,13 +23,18 @@
 // server. VoiceConversation holds it for that server's session; nothing else from the previous
 // session reaches it.
 //
-// The nativeVoiceToolNames are reserved: hosted MCP and frontend tools must use other names.
+// read_notifications (ReadNotificationsTool.kt) reads the selected apps' notifications when the user asks.
+//
+// The nativeVoiceToolNames are reserved: hosted MCP and frontend tools must use other names. Go Mode may
+// reserve a new native tool name at any time; rejecting a host tool or frontend registration that uses it is
+// not a breaking change under the root AGENTS.md versioning rule and needs no new version.
 package com.fghbuild.gomode.voice
 
 import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -64,7 +69,8 @@ private val muteTool =
             },
     )
 
-internal val nativeVoiceToolNames = setOf(HANG_UP_TOOL_NAME, MUTE_TOOL_NAME, SWITCH_SERVER_TOOL_NAME)
+internal val nativeVoiceToolNames =
+    setOf(HANG_UP_TOOL_NAME, MUTE_TOOL_NAME, READ_NOTIFICATIONS_TOOL_NAME, SWITCH_SERVER_TOOL_NAME)
 
 internal const val HANDOFF_MAX_CHARS = 2_000
 
@@ -123,19 +129,27 @@ private fun switchServerTool(
 /**
  * The native tools of a model session. [settings] are the conversation's, whose language model and
  * server tools mode hold for its lifetime; [services] are the servers saved when the session starts.
+ * [readNotifications] says whether the notification store captures when the session starts, with
+ * notification access granted and an app selected; without both the tool could only answer that Go
+ * Mode reads none, so it is not declared.
  */
 internal fun nativeVoiceTools(
     settings: SettingsState,
     services: List<ServiceInstance>,
-): List<ToolDescriptor> {
-    if (services.size < 2) return listOf(hangUpTool, muteTool)
-    return listOf(hangUpTool, muteTool, switchServerTool(settings.serverTools, services))
-}
+    readNotifications: Boolean,
+): List<ToolDescriptor> =
+    buildList {
+        add(hangUpTool)
+        add(muteTool)
+        if (services.size >= 2) add(switchServerTool(settings.serverTools, services))
+        if (readNotifications) add(readNotificationsTool)
+    }
 
 internal suspend fun executeNativeVoiceTool(
     name: String,
     args: JsonElement?,
     settingsRepository: SettingsRepository,
+    phoneNotifications: PhoneNotifications,
     switchServer: suspend (id: String, handoff: String?) -> Unit,
     onMute: () -> Unit,
     onDisconnect: () -> Unit,
@@ -150,6 +164,10 @@ internal suspend fun executeNativeVoiceTool(
         require(args.isEmpty()) { "mute takes no arguments" }
         onMute()
         return JsonObject(emptyMap())
+    }
+    if (name == READ_NOTIFICATIONS_TOOL_NAME) {
+        require(args.isEmpty()) { "read_notifications takes no arguments" }
+        return readNotificationsResult(phoneNotifications, System.currentTimeMillis())
     }
     val settings = settingsRepository.settings.value
     requireLoadedVoiceSettings(settings)

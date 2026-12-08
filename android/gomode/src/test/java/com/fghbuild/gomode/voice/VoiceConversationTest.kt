@@ -9,6 +9,7 @@ import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -76,7 +77,13 @@ class VoiceConversationTest {
                     key to ServiceShellSession(key) {}.also { authenticate(it, "identity") }
                 }
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-            val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { entries }
+            val owner =
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) { entries }
             try {
                 owner.begin(false)
                 assertNull("setup sends the baseline, not an update", owner.contextUpdate())
@@ -144,7 +151,13 @@ class VoiceConversationTest {
                     key to ServiceShellSession(key) {}.also { authenticate(it, "identity") }
                 }
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-            val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { entries }
+            val owner =
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) { entries }
             try {
                 owner.begin(false)
                 // A label keeps at most 64 UTF-16 code units, never half a surrogate pair. The eleventh
@@ -174,7 +187,15 @@ class VoiceConversationTest {
                     ServiceShellKey(id, "https://example.test"),
                 ) {}.also { authenticate(it, "identity") }
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-            val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { mapOf(entry.key to entry) }
+            val owner =
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) {
+                    mapOf(entry.key to entry)
+                }
             try {
                 entry.invalidateIdentity()
                 assertFalse(owner.frontendReadyForConnection())
@@ -204,7 +225,15 @@ class VoiceConversationTest {
             val entry = ServiceShellSession(ServiceShellKey(id, "https://example.test")) {}
             authenticate(entry, "initial")
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-            val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { mapOf(entry.key to entry) }
+            val owner =
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) {
+                    mapOf(entry.key to entry)
+                }
             val messages = mutableListOf<JSONObject>()
 
             fun subscribe() {
@@ -280,7 +309,15 @@ class VoiceConversationTest {
                     .put("voiceSessionVersion", 1),
             ) {}
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-            val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { mapOf(entry.key to entry) }
+            val owner =
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) {
+                    mapOf(entry.key to entry)
+                }
             try {
                 val pending = async { runCatching { owner.prepareLocal() } }
                 runCurrent()
@@ -326,7 +363,18 @@ class VoiceConversationTest {
             val entries = mutableMapOf(first.key to first, second.key to second)
             var authorized = true
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-            val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog, { authorized }) { entries }
+            val owner =
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    catalog,
+                    PhoneNotifications(
+                        "com.fghbuild.gomode",
+                    ),
+                    {
+                        authorized
+                    },
+                ) { entries }
             try {
                 val pending = async { runCatching { owner.prepareLocal() } }
                 runCurrent()
@@ -356,7 +404,17 @@ class VoiceConversationTest {
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
             var authorized = true
             val conversation =
-                VoiceConversation(repository, ServiceSettingsClient(), catalog, { authorized }) {
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    catalog,
+                    PhoneNotifications(
+                        "com.fghbuild.gomode",
+                    ),
+                    {
+                        authorized
+                    },
+                ) {
                     mapOf(key to entry)
                 }
             try {
@@ -417,7 +475,15 @@ class VoiceConversationTest {
                     val key = ServiceShellKey(id, gateway)
                     val page = ServiceShellSession(key) {}.also { authenticate(it, "initial") }
                     val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-                    val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { mapOf(key to page) }
+                    val owner =
+                        VoiceConversation(
+                            repository,
+                            ServiceSettingsClient(),
+                            catalog,
+                            PhoneNotifications("com.fghbuild.gomode"),
+                        ) {
+                            mapOf(key to page)
+                        }
                     try {
                         owner.begin(false)
                         val initial = owner.prepare(pinnedVoice = null)
@@ -473,7 +539,15 @@ class VoiceConversationTest {
                 val key = ServiceShellKey(id, gateway)
                 val page = ServiceShellSession(key) {}.also { authenticate(it, "initial") }
                 val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-                val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { mapOf(key to page) }
+                val owner =
+                    VoiceConversation(
+                        repository,
+                        ServiceSettingsClient(),
+                        catalog,
+                        PhoneNotifications("com.fghbuild.gomode"),
+                    ) {
+                        mapOf(key to page)
+                    }
                 try {
                     owner.begin(false)
                     assertEquals(listOf("stun:stun.example:3478"), owner.prepare(pinnedVoice = null).stunServers)
@@ -537,7 +611,13 @@ class VoiceConversationTest {
                         key to ServiceShellSession(key) {}.also { authenticate(it, "initial") }
                     }
                 val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-                val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { entries }
+                val owner =
+                    VoiceConversation(
+                        repository,
+                        ServiceSettingsClient(),
+                        catalog,
+                        PhoneNotifications("com.fghbuild.gomode"),
+                    ) { entries }
                 try {
                     owner.begin(false)
                     val preparing = async(Dispatchers.IO) { owner.prepare(pinnedVoice = null) }
@@ -589,7 +669,13 @@ class VoiceConversationTest {
             // Native participant identity must be pinned before frontend initial data completes.
             participant.invalidateIdentity()
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-            val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { entries }
+            val owner =
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) { entries }
             try {
                 owner.begin(false)
                 sponsor.pageUnavailable("Renderer unavailable")
@@ -638,7 +724,13 @@ class VoiceConversationTest {
             val participant = entries.values.single { it !== sponsor }
             authenticate(sponsor, "sponsor")
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-            val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { entries }
+            val owner =
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) { entries }
             val cookies = CookieManager.getInstance()
 
             fun settleParticipant() {
@@ -699,7 +791,15 @@ class VoiceConversationTest {
             val entry = ServiceShellSession(key) {}
             authenticate(entry, "original-account")
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-            val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { mapOf(key to entry) }
+            val owner =
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) {
+                    mapOf(key to entry)
+                }
             try {
                 owner.begin(false)
                 entry.bearerStore.receive(Uri.parse(key.url), true, key.url, """{"bearerToken":null}""")
@@ -732,7 +832,13 @@ class VoiceConversationTest {
                     key to ServiceShellSession(key) {}.also { authenticate(it, "initial") }
                 }
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-            val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { entries }
+            val owner =
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) { entries }
             try {
                 val preparation = owner.prepareLocal()
                 val setup = preparation.setup
@@ -767,6 +873,39 @@ class VoiceConversationTest {
         }
 
     @Test
+    fun aModelSessionDeclaresReadNotificationsOnlyWhileTheStoreCaptures() =
+        runTest {
+            val repository = SettingsRepository(MemoryPreferences())
+            repository.addService("A", "https://local-a.invalid")
+            repository.selectDeviceStages()
+            repository.updateSavedVoiceSetup(null) {
+                it.copy(preference = it.preference.copy(languageModel = VoiceLanguageModel.LOCAL_LLM))
+            }
+            repository.settings.first {
+                it.voiceSetup.languageModel == VoiceLanguageModel.LOCAL_LLM && it.services.isNotEmpty()
+            }
+            val entries =
+                repository.settings.value.services.associate { service ->
+                    val key = ServiceShellKey(service.id, service.url)
+                    key to ServiceShellSession(key) {}.also { authenticate(it, "identity") }
+                }
+            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val store = PhoneNotifications("com.fghbuild.gomode")
+            val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog, store) { entries }
+            try {
+                val setup = owner.prepareLocal().setup
+                assertFalse(setup.tools.any { it.name == "read_notifications" })
+                // Notification access connects with an app selected; the next model session declares the tool.
+                store.connect(setOf("com.example.chat"), emptyList()) { "Chat" }
+                assertTrue(owner.restartLocal(setup).tools.any { it.name == "read_notifications" })
+            } finally {
+                owner.finish()
+                catalog.close()
+                entries.values.forEach { it.close() }
+            }
+        }
+
+    @Test
     fun finishedLocalPreparationRejectsContextAndToolAdmission() =
         runTest {
             val repository = SettingsRepository(MemoryPreferences())
@@ -776,7 +915,15 @@ class VoiceConversationTest {
             }
             repository.settings.first { it.voiceSetup.languageModel == VoiceLanguageModel.LOCAL_LLM }
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-            val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { emptyMap() }
+            val owner =
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) {
+                    emptyMap()
+                }
             try {
                 val prepared = owner.prepareLocal()
                 assertTrue(prepared.lifetime.isCurrent)

@@ -289,6 +289,7 @@ internal class VoiceSession(
         languageTag,
         issues,
         callController,
+        (appContext.applicationContext as GoModeApplication).phoneNotifications,
         beforeServerSwitch,
         TAG,
     ) {

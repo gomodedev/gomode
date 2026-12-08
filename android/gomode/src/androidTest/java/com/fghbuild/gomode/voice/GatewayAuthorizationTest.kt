@@ -6,6 +6,7 @@ import android.webkit.CookieManager
 import com.fghbuild.gomode.completeFixtureFrontend
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceLanguageModel
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceReadiness
 import com.fghbuild.gomode.service.ServiceSettingsClient
@@ -140,7 +141,13 @@ class GatewayAuthorizationTest {
                 cookies.setCookie(participant.key.url, "endpoint_account=original; Path=/api")
                 assertFalse(cookies.getCookie(participant.key.url).orEmpty().contains("endpoint_account="))
                 val catalog = ServiceCatalog(this, glassesExtensions = { null })
-                val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { entries }
+                val owner =
+                    VoiceConversation(
+                        repository,
+                        ServiceSettingsClient(),
+                        catalog,
+                        PhoneNotifications("com.fghbuild.gomode"),
+                    ) { entries }
 
                 fun settle() {
                     participant.updateLoad(WebShellLoadState.Ready)

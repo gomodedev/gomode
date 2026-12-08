@@ -79,7 +79,12 @@ internal fun NotificationsSetting(
         modifier = Modifier.semantics { heading() },
     )
     Text(
-        if (granted) "Go Mode reads notifications from the apps you select." else "Notification access is off.",
+        if (granted) {
+            "Go Mode reads notifications from the apps you select. Voice reads them to you when you ask; " +
+                "a voice gateway keeps what it reads in its activity log for 90 days."
+        } else {
+            "Notification access is off."
+        },
         modifier = Modifier.testTag("gomode-notifications-status"),
     )
     if (granted) {
@@ -139,6 +144,13 @@ internal fun NotificationsSetting(
     ) {
         Text("Apps")
     }
+    Text(
+        "A message in a selected app can try to steer the voice assistant, so pick only apps whose senders " +
+            "you trust.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag("gomode-notification-apps-trust"),
+    )
     if (choosing) {
         NotificationAppsDialog(settings.notificationApps, onSelect, onDismiss = { choosing = false })
     }

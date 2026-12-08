@@ -8,6 +8,7 @@ import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.data.VoiceSetupPreference
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.testing.MemoryPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -26,11 +27,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeVoiceToolsTest {
+    private val notifications = PhoneNotifications("com.fghbuild.gomode")
+
     @Test
     fun `conversational tools offer hang up and require multiple servers for switching`() {
         val oneServer = SettingsState(services = listOf(ServiceInstance("one")))
-        assertEquals(listOf("hang_up", "mute"), nativeVoiceTools(SettingsState(), emptyList()).map { it.name })
-        assertEquals(listOf("hang_up", "mute"), nativeVoiceTools(oneServer, oneServer.services).map { it.name })
+        assertEquals(
+            listOf(
+                "hang_up",
+                "mute",
+            ),
+            nativeVoiceTools(SettingsState(), emptyList(), readNotifications = false).map {
+                it.name
+            },
+        )
+        assertEquals(
+            listOf(
+                "hang_up",
+                "mute",
+            ),
+            nativeVoiceTools(oneServer, oneServer.services, readNotifications = false).map {
+                it.name
+            },
+        )
         val multiple = oneServer.copy(services = oneServer.services + ServiceInstance("two"))
         for (engine in listOf(VoiceLanguageModel.LOCAL_LLM, VoiceLanguageModel.GATEWAY)) {
             val device =
@@ -39,10 +58,14 @@ class NativeVoiceToolsTest {
                 )
             assertEquals(
                 listOf("hang_up", "mute", "switch_server"),
-                nativeVoiceTools(device, device.services).map { it.name },
+                nativeVoiceTools(device, device.services, readNotifications = false).map { it.name },
             )
         }
-        val switch = nativeVoiceTools(multiple, multiple.services).single { it.name == "switch_server" }
+        val switch =
+            nativeVoiceTools(multiple, multiple.services, readNotifications = false).single {
+                it.name ==
+                    "switch_server"
+            }
         val serverID =
             requireNotNull(
                 switch.inputSchema,
@@ -58,6 +81,37 @@ class NativeVoiceToolsTest {
     }
 
     @Test
+    fun `read_notifications is declared only when the session's readNotifications flag says the store captures`() {
+        val settings = SettingsState()
+        assertFalse(
+            "read_notifications" in nativeVoiceTools(settings, emptyList(), readNotifications = false).map { it.name },
+        )
+        assertEquals(
+            listOf("hang_up", "mute", "read_notifications"),
+            nativeVoiceTools(settings, emptyList(), readNotifications = true).map { it.name },
+        )
+    }
+
+    @Test
+    fun `read_notifications takes no arguments and answers without notification access`() =
+        runTest {
+            val repository = SettingsRepository(MemoryPreferences())
+
+            suspend fun read(payload: String) =
+                executeNativeVoiceTool(
+                    "read_notifications",
+                    args(payload),
+                    repository,
+                    notifications,
+                    { _, _ -> error("Reading must not switch servers") },
+                    onMute = { error("Reading must not mute") },
+                    onDisconnect = { error("Reading must keep the conversation connected") },
+                )
+            assertEquals(setOf("unavailable"), read("{}")?.keys)
+            assertTrue(runCatching { read("""{"app":"chat"}""") }.exceptionOrNull() is IllegalArgumentException)
+        }
+
+    @Test
     fun `switches the selected instance`() =
         runTest {
             val repository = SettingsRepository(MemoryPreferences())
@@ -70,6 +124,7 @@ class NativeVoiceToolsTest {
                     "switch_server",
                     args("""{"server_id":"$first"}"""),
                     repository,
+                    notifications,
                     { id, _ -> repository.switchService(id) },
                     {},
                 ) {
@@ -84,6 +139,7 @@ class NativeVoiceToolsTest {
                 "switch_server",
                 args("""{"server_id":"$first"}"""),
                 repository,
+                notifications,
                 { id, _ -> repository.switchService(id) },
                 {},
             ) {
@@ -101,7 +157,7 @@ class NativeVoiceToolsTest {
             repository.awaitSettings { it.activeServiceId == second }
             val discover = repository.settings.value
             val handoffIn = { settings: SettingsState ->
-                nativeVoiceTools(settings, settings.services)
+                nativeVoiceTools(settings, settings.services, readNotifications = false)
                     .single { it.name == "switch_server" }
                     .inputSchema
                     .toString()
@@ -120,6 +176,7 @@ class NativeVoiceToolsTest {
                         "switch_server",
                         args("""{"server_id":"$first","handoff":"The user wants the cedar report."}"""),
                         repository,
+                        notifications,
                         switch,
                         {},
                     ) {}
@@ -133,6 +190,7 @@ class NativeVoiceToolsTest {
                 "switch_server",
                 args("""{"server_id":"$first","handoff":" The user wants the cedar report. "}"""),
                 repository,
+                notifications,
                 switch,
                 {},
             ) {}
@@ -141,6 +199,7 @@ class NativeVoiceToolsTest {
                 "switch_server",
                 args("""{"server_id":"$second","handoff":" "}"""),
                 repository,
+                notifications,
                 switch,
                 {},
             ) {}
@@ -153,6 +212,7 @@ class NativeVoiceToolsTest {
                         "switch_server",
                         args("""{"server_id":"$first","handoff":"$oversized"}"""),
                         repository,
+                        notifications,
                         switch,
                         {},
                     ) {}
@@ -181,6 +241,7 @@ class NativeVoiceToolsTest {
                             "switch_server",
                             args(payload),
                             repository,
+                            notifications,
                             { _, _ -> error("Invalid arguments must not reach the switch") },
                             {},
                         ) {}
@@ -195,6 +256,7 @@ class NativeVoiceToolsTest {
                         "{}",
                     ),
                     repository,
+                    notifications,
                     { id, _ -> repository.switchService(id) },
                     {
                     },
@@ -205,7 +267,13 @@ class NativeVoiceToolsTest {
     @Test
     fun `schemas limit local switches to the saved server IDs`() {
         val validator =
-            ToolCallValidator(nativeVoiceTools(SettingsState(), listOf(ServiceInstance("one"), ServiceInstance("two"))))
+            ToolCallValidator(
+                nativeVoiceTools(
+                    SettingsState(),
+                    listOf(ServiceInstance("one"), ServiceInstance("two")),
+                    readNotifications = false,
+                ),
+            )
         assertNull(validator.validate("switch_server", args("""{"server_id":"one"}""")))
         assertTrue(validator.validate("switch_server", args("""{"server_id":"unsaved"}""")) != null)
         assertTrue(validator.validate("switch_server", args("{}")) != null)
@@ -222,6 +290,7 @@ class NativeVoiceToolsTest {
                         "mute",
                         args("{}"),
                         repository,
+                        notifications,
                         { id, _ -> repository.switchService(id) },
                         onMute = { mode = MicrophoneMode.MUTE_ONCE },
                         onDisconnect = { error("Mute must keep the conversation connected") },
@@ -236,6 +305,7 @@ class NativeVoiceToolsTest {
                         "mute",
                         args("""{"extra":true}"""),
                         repository,
+                        notifications,
                         { id, _ -> repository.switchService(id) },
                         onMute = { mode = MicrophoneMode.MUTE_ONCE },
                         onDisconnect = {},

@@ -23,6 +23,7 @@ import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.frontendPreparationFixtureScript
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceReadiness
 import com.fghbuild.gomode.service.ServiceSettingsClient
@@ -217,6 +218,7 @@ class ControlledLocalConversationTest {
                                 repository,
                                 ServiceSettingsClient(),
                                 catalog,
+                                PhoneNotifications("com.fghbuild.gomode"),
                             ) { entries.associateBy { it.key } }
                         }
                     session =
@@ -358,7 +360,12 @@ class ControlledLocalConversationTest {
                     catalog.reconcile(entries.associateBy { it.key }, emptyMap())
                     conversation =
                         androidx.compose.runtime.remember {
-                            VoiceConversation(repository, ServiceSettingsClient(), catalog) {
+                            VoiceConversation(
+                                repository,
+                                ServiceSettingsClient(),
+                                catalog,
+                                PhoneNotifications("com.fghbuild.gomode"),
+                            ) {
                                 entries.associateBy { it.key }
                             }
                         }
@@ -482,7 +489,12 @@ class ControlledLocalConversationTest {
                         catalog.reconcile(mapOf(entry.key to entry), emptyMap())
                         conversation =
                             androidx.compose.runtime.remember {
-                                VoiceConversation(repository, ServiceSettingsClient(), catalog) {
+                                VoiceConversation(
+                                    repository,
+                                    ServiceSettingsClient(),
+                                    catalog,
+                                    PhoneNotifications("com.fghbuild.gomode"),
+                                ) {
                                     mapOf(entry.key to entry)
                                 }
                             }

@@ -298,7 +298,12 @@ internal fun GoModeApp(
     val currentEntries by rememberUpdatedState(serviceSessions)
     val voiceConversation =
         remember(settingsRepository, settingsClient, serviceCatalog) {
-            VoiceConversation(settingsRepository, settingsClient, serviceCatalog) { currentEntries }
+            VoiceConversation(
+                settingsRepository,
+                settingsClient,
+                serviceCatalog,
+                (context.applicationContext as GoModeApplication).phoneNotifications,
+            ) { currentEntries }
         }
     val gatewayState by key(voiceConversation) { voiceConversation.state.collectAsStateWithLifecycle() }
     val languageModel = settings.voiceSetup.effectiveLanguageModel

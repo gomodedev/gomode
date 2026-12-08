@@ -39,6 +39,16 @@ internal object ShellNotifications {
         text: String,
     ) = shell("cmd notification post -t $title gomode-$title ${text.replace(' ', '_')}")
 
+    /** Posts a messaging-style conversation whose [messages] are sender to text, oldest first. */
+    fun postConversation(
+        title: String,
+        messages: List<Pair<String, String>>,
+    ) = shell(
+        "cmd notification post -S messaging --conversation $title " +
+            messages.joinToString(" ") { (sender, text) -> "--message $sender:${text.replace(' ', '_')}" } +
+            " gomode-$title ${messages.last().second.replace(' ', '_')}",
+    )
+
     // INotificationManager's first transaction is cancelAllNotifications(pkg, userId); the shell may cancel its own.
     // Android cancels asynchronously, so wait until the list holds none of these tests' tags.
     fun cancelAll() {

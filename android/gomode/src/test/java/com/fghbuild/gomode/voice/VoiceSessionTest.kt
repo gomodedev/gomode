@@ -77,7 +77,7 @@ class VoiceSessionTest {
     fun voiceToolDeclarationsPreserveNativeAndServiceCommands() {
         val tools =
             voiceToolDeclarations(
-                nativeVoiceTools(SettingsState(), emptyList()) +
+                nativeVoiceTools(SettingsState(), emptyList(), readNotifications = false) +
                     ToolDescriptor(name = "tasks_list", description = "List tasks", inputSchema = null),
             )
 

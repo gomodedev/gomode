@@ -32,6 +32,7 @@ import android.util.Log
 import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.DeclaredServerTools
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceMonitorState
@@ -108,6 +109,8 @@ internal class VoiceConversation(
     private val settingsRepository: SettingsRepository,
     private val settingsClient: ServiceSettingsClient,
     private val catalog: ServiceCatalog,
+    // Whether it captures when a model session starts decides whether the session declares read_notifications.
+    private val phoneNotifications: PhoneNotifications,
     private val authorityCurrent: () -> Boolean = { true },
     private val entries: () -> Map<ServiceShellKey, ServiceShellSession>,
 ) {
@@ -303,7 +306,12 @@ internal class VoiceConversation(
         current: Conversation,
         setup: VoiceSetup,
     ): VoiceSetup {
-        val native = nativeVoiceTools(current.settings, settingsRepository.settings.value.services)
+        val native =
+            nativeVoiceTools(
+                current.settings,
+                settingsRepository.settings.value.services,
+                readNotifications = phoneNotifications.capturing,
+            )
         if (current.settings.serverTools != ServerTools.DECLARE) return setup.copy(tools = serviceCatalogTools + native)
         val declared = catalog.declare(activeKey())
         current.declared = declared

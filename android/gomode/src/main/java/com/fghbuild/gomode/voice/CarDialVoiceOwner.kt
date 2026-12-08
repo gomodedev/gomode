@@ -36,6 +36,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
+import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsRepository
@@ -444,7 +445,13 @@ internal class CarDialVoiceOwner(
         next.failure = CarDialFailure.VOICE
         val settingsClient = ServiceSettingsClient()
         val voiceConversation =
-            VoiceConversation(settingsRepository, settingsClient, pages.catalog, authorityCurrent) { pages.entries }
+            VoiceConversation(
+                settingsRepository,
+                settingsClient,
+                pages.catalog,
+                (context.applicationContext as GoModeApplication).phoneNotifications,
+                authorityCurrent,
+            ) { pages.entries }
         conversation = voiceConversation
         if (settings.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.LOCAL_LLM) {
             val selection =

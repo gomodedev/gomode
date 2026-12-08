@@ -77,7 +77,19 @@ class GlassesNotificationsTest {
 
     @Test
     fun aNewNotificationShowsItsAppTitleAndTextForItsTimeAndOlderOnesNever() =
-        runRelayTest(PhoneNotification("old", "Chat", "Old", "Before", started - 60_000, alerts = true)) {
+        runRelayTest(
+            PhoneNotification(
+                "old",
+                "n1",
+                "Chat",
+                "Old",
+                "Before",
+                started - 60_000,
+                alerts = true,
+                clearable = true,
+                messages = emptyList(),
+            ),
+        ) {
             val halo = halo()
             assertFalse(halo.shows("Chat · Old\nBefore"))
 
@@ -336,7 +348,18 @@ class GlassesNotificationsTest {
     @Test
     fun aLongNotificationKeepsItsStartCutAfterAWord() {
         val fit = MaxCharsFit(24)
-        val notification = PhoneNotification("k", "Chat", "Ana", "Lunch  at\nnoon tomorrow please", 0, alerts = true)
+        val notification =
+            PhoneNotification(
+                "k",
+                "n1",
+                "Chat",
+                "Ana",
+                "Lunch  at\nnoon tomorrow please",
+                0,
+                alerts = true,
+                clearable = true,
+                messages = emptyList(),
+            )
         assertEquals("Chat · Ana\nLunch at…", glassesNotificationText(notification, fit))
         assertEquals("Chat · Ana\nLunch", glassesNotificationText(notification.copy(text = "Lunch"), fit))
     }
@@ -439,7 +462,18 @@ class GlassesNotificationsTest {
         title: String,
         text: String,
     ) {
-        val posted = PhoneNotification(key, "Chat", title, text, started + 60_000 + ++posts, alerts = true)
+        val posted =
+            PhoneNotification(
+                key,
+                key,
+                "Chat",
+                title,
+                text,
+                started + 60_000 + ++posts,
+                alerts = true,
+                clearable = true,
+                messages = emptyList(),
+            )
         store.value = listOf(posted) + store.value.filter { it.key != key }
         runCurrent()
     }

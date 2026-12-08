@@ -136,6 +136,7 @@ internal class DeviceVoiceSession(
         languageTag,
         issues,
         callController,
+        (appContext.applicationContext as GoModeApplication).phoneNotifications,
         beforeServerSwitch,
         TAG,
     ) {

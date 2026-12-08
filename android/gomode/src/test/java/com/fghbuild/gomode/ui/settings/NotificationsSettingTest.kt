@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -67,7 +68,10 @@ class NotificationsSettingTest {
         composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         composeRule
             .onNodeWithTag("gomode-notifications-status")
-            .assertTextEquals("Go Mode reads notifications from the apps you select.")
+            .assertTextEquals(
+                "Go Mode reads notifications from the apps you select. Voice reads them to you when you ask; " +
+                    "a voice gateway keeps what it reads in its activity log for 90 days.",
+            )
     }
 
     @Test
@@ -93,6 +97,10 @@ class NotificationsSettingTest {
                 "gomode-notification-apps-summary",
                 useUnmergedTree = true,
             ).assertTextEquals("None selected")
+        // The risk of selecting an app shows where the user selects it.
+        composeRule
+            .onNodeWithTag("gomode-notification-apps-trust")
+            .assertTextContains("steer the voice assistant", substring = true)
         composeRule.onNodeWithTag("gomode-notification-apps").performClick()
         composeRule.waitUntil {
             composeRule.onAllNodesWithTag("gomode-notification-app-com.example.mail").fetchSemanticsNodes().isNotEmpty()

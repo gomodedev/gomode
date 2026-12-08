@@ -13,6 +13,7 @@ import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -85,7 +86,12 @@ class SpeechTextFilterSessionTest {
                     appContext = context,
                     settingsRepository = repository,
                     conversation =
-                        VoiceConversation(repository, ServiceSettingsClient(), catalog) { mapOf(page.key to page) },
+                        VoiceConversation(
+                            repository,
+                            ServiceSettingsClient(),
+                            catalog,
+                            PhoneNotifications("com.fghbuild.gomode"),
+                        ) { mapOf(page.key to page) },
                     languageTag = "en-US",
                     issues = VoiceIssues(),
                     speech = speech,

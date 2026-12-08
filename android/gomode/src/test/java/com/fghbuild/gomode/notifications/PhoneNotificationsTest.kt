@@ -2,10 +2,11 @@
 package com.fghbuild.gomode.notifications
 
 import android.app.Notification
-import android.os.Process
+import android.app.Person
 import android.service.notification.StatusBarNotification
-import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -127,6 +128,67 @@ class PhoneNotificationsTest {
         assertEquals(emptyList<String>(), titles())
     }
 
+    @Test
+    fun anIdStaysWithItsNotificationAndIsNeverReused() {
+        store.connect(setOf(CHAT), listOf(posted(CHAT, 1, "Ana")), ::label)
+        store.post(posted(CHAT, 2, "Bo"), ::label)
+        val ana = idOf("Ana")
+        val bo = idOf("Bo")
+        assertNotEquals(ana, bo)
+        store.post(posted(CHAT, 1, "Ana", text = "Again"), ::label)
+        // A new selection that still holds the notification keeps its ID.
+        store.connect(setOf(CHAT, MAIL), listOf(posted(CHAT, 1, "Ana"), posted(CHAT, 2, "Bo")), ::label)
+        assertEquals(ana, idOf("Ana"))
+        assertEquals(bo, idOf("Bo"))
+        store.remove(posted(CHAT, 1, "Ana").key)
+        store.post(posted(CHAT, 1, "Ana"), ::label)
+        assertFalse(idOf("Ana") in setOf(ana, bo))
+    }
+
+    @Test
+    fun recordsWhetherTheUserCanSwipeANotificationAway() {
+        val noClear = posted(CHAT, 3, "Status")
+        noClear.notification.flags = noClear.notification.flags or Notification.FLAG_NO_CLEAR
+        store.connect(
+            setOf(CHAT),
+            listOf(posted(CHAT, 1, "Ana"), posted(CHAT, 2, "Song", ongoing = true), noClear),
+            ::label,
+        )
+        assertEquals(
+            mapOf("Ana" to true, "Song" to false, "Status" to false),
+            store.notifications.value.associate { it.title to it.clearable },
+        )
+    }
+
+    @Test
+    fun keepsTheLastMessagesOfAConversationWithTheirSenders() {
+        val user = Person.Builder().setName("Me").build()
+        val ana = Person.Builder().setName("Ana").build()
+        val style =
+            Notification
+                .MessagingStyle(user)
+                .setConversationTitle("Lunch")
+                .addMessage("First", 1, ana)
+                .addMessage("Second", 2, ana)
+                .addMessage("Sure", 3, null as Person?)
+                .addMessage(" ", 4, ana)
+                .addMessage("At noon", 5, ana)
+        store.connect(setOf(CHAT), emptyList(), ::label)
+        store.post(statusBarNotification(CHAT, 1, 0) { setStyle(style) }, ::label)
+        store.post(posted(CHAT, 2, "Plain"), ::label)
+        val (plain, conversation) = store.notifications.value
+        assertEquals(emptyList<PhoneMessage>(), plain.messages)
+        assertEquals(
+            listOf(PhoneMessage("Ana", "Second"), PhoneMessage(null, "Sure"), PhoneMessage("Ana", "At noon")),
+            conversation.messages,
+        )
+    }
+
+    private fun idOf(title: String) =
+        store.notifications.value
+            .single { it.title == title }
+            .id
+
     private fun titles() = store.notifications.value.map { it.title }
 
     private fun label(packageName: String) = "Label of $packageName"
@@ -140,32 +202,15 @@ class PhoneNotificationsTest {
         summary: Boolean = false,
         onlyAlertOnce: Boolean = false,
         ongoing: Boolean = false,
-    ): StatusBarNotification {
-        val notification =
-            Notification
-                .Builder(ApplicationProvider.getApplicationContext(), "channel")
-                .setContentTitle(title)
-                .setContentText(text)
-                .setGroup("group")
-                .setGroupSummary(summary)
-                .setOnlyAlertOnce(onlyAlertOnce)
-                .setOngoing(ongoing)
-                .build()
-        // The system builds these; the only public constructor, deprecated with its score, is the test's way in.
-        @Suppress("DEPRECATION")
-        return StatusBarNotification(
-            packageName,
-            packageName,
-            id,
-            null,
-            0,
-            0,
-            0,
-            notification,
-            Process.myUserHandle(),
-            postTime,
-        )
-    }
+    ): StatusBarNotification =
+        statusBarNotification(packageName, id, postTime) {
+            setContentTitle(title)
+            setContentText(text)
+            setGroup("group")
+            setGroupSummary(summary)
+            setOnlyAlertOnce(onlyAlertOnce)
+            setOngoing(ongoing)
+        }
 
     private companion object {
         const val OWN = "com.fghbuild.gomode"

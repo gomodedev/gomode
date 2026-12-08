@@ -13,6 +13,7 @@ import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -925,7 +926,13 @@ class DeviceVoiceSessionTest {
                             }
                     }
                 val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-                val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog) { entries }
+                val owner =
+                    VoiceConversation(
+                        repository,
+                        ServiceSettingsClient(),
+                        catalog,
+                        PhoneNotifications("com.fghbuild.gomode"),
+                    ) { entries }
                 val speech = FakeSpeech(completeSpeechImmediately = false)
                 val call = FakeVoiceCallController()
                 val socket = FakeWebSocket()
@@ -3015,6 +3022,7 @@ class DeviceVoiceSessionTest {
         settingsRepo,
         ServiceSettingsClient(),
         ServiceCatalog(kotlinx.coroutines.CoroutineScope(Dispatchers.Main), glassesExtensions = { null }),
+        PhoneNotifications("com.fghbuild.gomode"),
     ) { entries }
 
     private fun createSession(
@@ -3111,7 +3119,15 @@ class DeviceVoiceSessionTest {
             val catalog = ServiceCatalog(scope, glassesExtensions = { null })
             cleanup += { catalog.close() }
             cleanup += { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
-            conversation = VoiceConversation(repository, ServiceSettingsClient(), catalog) { mapOf(key to page) }
+            conversation =
+                VoiceConversation(
+                    repository,
+                    ServiceSettingsClient(),
+                    catalog,
+                    PhoneNotifications("com.fghbuild.gomode"),
+                ) {
+                    mapOf(key to page)
+                }
         }
     }
 
