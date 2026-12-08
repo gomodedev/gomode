@@ -63,7 +63,6 @@ import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
-import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.ui.glasses.label
 import com.fghbuild.gomode.voice.AndroidThinkingEarcon
 import kotlinx.coroutines.FlowPreview
@@ -169,12 +168,10 @@ internal fun SettingsScreen(
                         enabled = !voiceSessionActive && settings.loadState == SettingsLoadState.Ready,
                     )
                 }
-                if (settings.voiceSetup.effectiveLanguageModel != VoiceLanguageModel.NEEDLE_WHISTLE) {
-                    ServerToolsSetting(
-                        settings.serverTools,
-                        enabled = !voiceSessionActive && settings.loadState == SettingsLoadState.Ready,
-                    ) { mode -> scope.launch { edits.setServerTools(mode) } }
-                }
+                ServerToolsSetting(
+                    settings.serverTools,
+                    enabled = !voiceSessionActive && settings.loadState == SettingsLoadState.Ready,
+                ) { mode -> scope.launch { edits.setServerTools(mode) } }
             }
             HorizontalDivider()
             SettingsGrid {

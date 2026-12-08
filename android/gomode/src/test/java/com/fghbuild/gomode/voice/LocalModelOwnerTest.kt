@@ -644,7 +644,6 @@ class LocalModelOwnerTest {
                 service = null,
                 tokenEndpointURL = null,
                 gatewayHeaders = emptyMap(),
-                mcpClient = McpClient("https://service.example/mcp", "2024-11-05", { null }, glasses = { null }),
                 tools =
                     listOf(
                         ToolDescriptor(

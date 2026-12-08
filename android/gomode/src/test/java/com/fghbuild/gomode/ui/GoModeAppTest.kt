@@ -135,28 +135,6 @@ class GoModeAppTest {
         )
 
     @Test
-    fun accountSwitchInvalidatesVoiceIdentity() {
-        val identity = VoiceAuthIdentity()
-
-        assertFalse(identity.update("account-a", 0))
-        assertFalse(identity.update("account-a", 0))
-        assertTrue(identity.update("account-b", 0))
-        assertFalse(identity.update("account-b", 0))
-        assertTrue(identity.update(null, 0))
-        assertTrue(identity.update("account-c", 0))
-        assertTrue(identity.update("account-c", 1))
-        assertFalse(identity.update("account-c", 1))
-    }
-
-    @Test
-    fun cookieOnlyAccountChangeInvalidatesVoiceIdentity() {
-        val identity = VoiceAuthIdentity()
-        assertFalse(identity.update(null, 0))
-        assertTrue(identity.update(null, 1))
-        assertTrue(identity.update(null, 2))
-    }
-
-    @Test
     fun bootstrapFailureTakesPriorityOverWebFailure() {
         val recovery =
             shellRecoveryState(

@@ -12,8 +12,8 @@
 // server's MCP and frontend tools by name; those calls fail once another server is active, and the
 // conversation restarts the model session with the new server's tools. Another service's context or
 // tools never reach the model until the user switches to it.
-// Keyword engines keep the selected service's direct tools and context. Hidden participants keep
-// monitoring, so a switch has current context and their alerts still reach shared voice.
+// Hidden participants keep monitoring, so a switch has current context and their alerts still
+// reach shared voice.
 package com.fghbuild.gomode.service
 
 import android.util.Log

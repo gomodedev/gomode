@@ -226,7 +226,6 @@ internal class LocalModelOwner(
                                         setup.systemInstruction,
                                         setup.serviceContextText,
                                         setup.tools,
-                                        setup.mcpClient,
                                     )
                                 if (reusable != null) {
                                     reusable.resetConversation(context)

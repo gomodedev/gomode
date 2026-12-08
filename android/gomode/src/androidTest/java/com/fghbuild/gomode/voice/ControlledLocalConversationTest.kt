@@ -93,7 +93,6 @@ class ControlledLocalConversationTest {
                         instructions,
                         "資料😀".repeat(4000),
                         emptyList(),
-                        null,
                     )
                 engine.initialize(setup)
                 assertTrue(
@@ -225,7 +224,7 @@ class ControlledLocalConversationTest {
                             DeviceVoiceSession(
                                 context,
                                 repository,
-                                DeviceVoiceSetupSource.Shared(conversation),
+                                conversation,
                                 languageTag = "en-US",
                                 issues = VoiceIssues(),
                                 speech = speech,
@@ -368,7 +367,7 @@ class ControlledLocalConversationTest {
                             DeviceVoiceSession(
                                 context,
                                 repository,
-                                DeviceVoiceSetupSource.Shared(conversation),
+                                conversation,
                                 languageTag = "en-US",
                                 issues = VoiceIssues(),
                                 speech = speech,
@@ -492,7 +491,7 @@ class ControlledLocalConversationTest {
                                 DeviceVoiceSession(
                                     context,
                                     repository,
-                                    DeviceVoiceSetupSource.Shared(conversation),
+                                    conversation,
                                     languageTag = "en-US",
                                     issues = VoiceIssues(),
                                     speech = speech,

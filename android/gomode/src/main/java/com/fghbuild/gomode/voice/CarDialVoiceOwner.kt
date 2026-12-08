@@ -36,7 +36,6 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsRepository
@@ -48,7 +47,6 @@ import com.fghbuild.gomode.glasses.followCallOnGlasses
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.ui.web.ServiceCallStage
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
-import com.fghbuild.gomode.ui.web.isTrustedPermissionOrigin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -434,10 +432,6 @@ internal class CarDialVoiceOwner(
         next.page = page
         val authorityEpoch = page.bearerStore.identityEpoch.value
         next.pageIdentityEpoch = authorityEpoch
-        val token = page.bearerStore.token.value
-        val bearer: (String) -> String? = { url ->
-            token.takeIf { isTrustedPermissionOrigin(url.toUri(), next.server.url) }
-        }
         val authorityCurrent = {
             next.authority.get() &&
                 settingsCurrent(settings) &&
@@ -450,18 +444,14 @@ internal class CarDialVoiceOwner(
         next.failure = CarDialFailure.VOICE
         val settingsClient = ServiceSettingsClient()
         val voiceConversation =
-            if (allowsFocusChanges(settings)) {
-                VoiceConversation(settingsRepository, settingsClient, pages.catalog, authorityCurrent) { pages.entries }
-            } else {
-                null
-            }
+            VoiceConversation(settingsRepository, settingsClient, pages.catalog, authorityCurrent) { pages.entries }
         conversation = voiceConversation
         if (settings.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.LOCAL_LLM) {
             val selection =
                 LocalModelSelection(
                     languageTag = settings.voiceLanguageTag,
                     model = settings.localLlmModel,
-                    prepareSetup = { withContext(Dispatchers.Main) { checkNotNull(voiceConversation).prepareLocal() } },
+                    prepareSetup = { withContext(Dispatchers.Main) { voiceConversation.prepareLocal() } },
                     isCurrent = {
                         authorityCurrent()
                     },
@@ -474,7 +464,7 @@ internal class CarDialVoiceOwner(
                 VoiceSession(
                     context,
                     settingsRepository,
-                    voiceConversation = checkNotNull(voiceConversation),
+                    voiceConversation = voiceConversation,
                     languageTag = settings.voiceLanguageTag,
                     issues = VoiceIssues(),
                     callController = call,
@@ -484,33 +474,24 @@ internal class CarDialVoiceOwner(
                 DeviceVoiceSession(
                     context,
                     settingsRepository,
-                    voiceConversation?.let { DeviceVoiceSetupSource.Shared(it) }
-                        ?: DeviceVoiceSetupSource.SelectedService(
-                            settingsRepository,
-                            settingsClient,
-                            bearer,
-                            pages.catalog.glassesExtensions,
-                        ),
+                    voiceConversation,
                     languageTag = settings.voiceLanguageTag,
                     issues = VoiceIssues(),
                     localModelOwner = localModelOwner,
                     callController = call,
-                    frontendTools = page.frontendTools,
                     isAuthorityCurrent = authorityCurrent,
                     startupTiming = { next.timing },
                 )
             }
         mutableSession.value = voice
-        if (voiceConversation != null) {
-            contextUpdates =
-                scope.launch {
-                    voiceConversation.followContext(
-                        voice,
-                        settingsRepository.settings,
-                        pages.catalog.state,
-                    )
-                }
-        }
+        contextUpdates =
+            scope.launch {
+                voiceConversation.followContext(
+                    voice,
+                    settingsRepository.settings,
+                    pages.catalog.state,
+                )
+            }
         checkCurrent(current, next)
         Log.i("GoModeCarDial", "Starting prepared voice transport")
         next.timing.enter(VoiceStartupStage.TRANSPORT)
@@ -544,23 +525,16 @@ internal class CarDialVoiceOwner(
         next.timing.finish(VoiceStartupOutcome.CONNECTED)
     }
 
-    private fun allowsFocusChanges(settings: SettingsState): Boolean =
-        settings.voiceSetup.effectiveLanguageModel != VoiceLanguageModel.NEEDLE_WHISTLE
-
-    // Shared sessions permit focus changes; keyword engines remain selected-service sessions.
+    // The shared conversation permits focus changes.
     private fun settingsCurrent(captured: SettingsState): Boolean {
         val current = settingsRepository.settings.value
         return runCatching {
             ensureVoiceSettingsCurrent(
                 captured,
-                if (allowsFocusChanges(captured)) {
-                    current.copy(
-                        activeServiceId = captured.activeServiceId,
-                        activeServiceURL = captured.activeServiceURL,
-                    )
-                } else {
-                    current
-                },
+                current.copy(
+                    activeServiceId = captured.activeServiceId,
+                    activeServiceURL = captured.activeServiceURL,
+                ),
             )
             check(current.services == captured.services)
             check(current.voiceLanguageTag == captured.voiceLanguageTag)

@@ -131,7 +131,7 @@ class VoiceRecordingReplayTest(
                 DeviceVoiceSession(
                     RuntimeEnvironment.getApplication(),
                     repository,
-                    DeviceVoiceSetupSource.Shared(conversation),
+                    conversation,
                     languageTag = "en-US",
                     issues = VoiceIssues(),
                     speech = speech,

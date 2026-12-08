@@ -62,7 +62,6 @@ class LocalLlmEngineTest {
                             ),
                     ),
                 ),
-            mcpClient = null,
         )
 
     private fun engine(

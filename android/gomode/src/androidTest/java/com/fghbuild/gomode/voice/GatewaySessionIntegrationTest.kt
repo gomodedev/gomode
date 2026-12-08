@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.Person
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.util.Log
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.Lifecycle
@@ -22,8 +23,12 @@ import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
+import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
+import com.fghbuild.gomode.ui.web.ServiceShellSession
+import com.fghbuild.gomode.ui.web.WebShellLoadState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -31,13 +36,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -151,21 +159,18 @@ class GatewaySessionIntegrationTest {
                 val calls = TelecomCallController(context, onTelecomEnded = {})
                 val finishSetup = CompletableDeferred<Unit>()
                 val activity = ActivityScenario.launch(MainActivity::class.java)
+                val fixtures = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+                val key = ServiceShellKey(repository.settings.value.activeServiceId, baseUrl)
+                val page = withContext(Dispatchers.Main) { preparedPage(key, finishSetup, fixtures) }
+                val catalog = ServiceCatalog(fixtures, glassesExtensions = { null })
+                val conversation =
+                    VoiceConversation(repository, ServiceSettingsClient(), catalog) { mapOf(page.key to page) }
                 val session =
                     DeviceVoiceSession(
                         appContext = context,
                         settingsRepository = repository,
+                        conversation = conversation,
                         issues = VoiceIssues(),
-                        setupSource =
-                            DeviceVoiceSetupSource.SelectedService {
-                                finishSetup.await()
-                                prepareVoiceSetup(
-                                    repository,
-                                    ServiceSettingsClient(),
-                                    { null },
-                                    VoiceSetupMcp.Service { null },
-                                )
-                            },
                         languageTag = "en-US",
                         callController = calls,
                         speech = speech,
@@ -189,6 +194,9 @@ class GatewaySessionIntegrationTest {
                     withContext(Dispatchers.Main) {
                         session.close()
                         calls.close()
+                        catalog.close()
+                        page.close()
+                        fixtures.cancel()
                     }
                     // Finish a resumed Activity; a stopped scenario otherwise waits
                     // for the platform's background Activity destruction timeout.
@@ -200,6 +208,57 @@ class GatewaySessionIntegrationTest {
                 assertTrue("Fixture DataStore scope did not finish", dataStoreJob.isCompleted)
             }
         }
+
+    /**
+     * A signed-in page whose frontend subscribes to voice sessions and acknowledges each one's context
+     * only once [release] completes, holding gateway setup open until then.
+     */
+    private fun preparedPage(
+        key: ServiceShellKey,
+        release: CompletableDeferred<Unit>,
+        scope: CoroutineScope,
+    ): ServiceShellSession {
+        val entry = ServiceShellSession(key) {}
+        entry.bearerStore.onNavigation(key.url)
+        check(
+            entry.bearerStore.receive(
+                Uri.parse(key.url),
+                true,
+                key.url,
+                """{"authChanged":true,"nativeAccess":true}""",
+            ),
+        )
+        entry.updateLoad(WebShellLoadState.Ready)
+        entry.invalidateIdentity()
+        val preparation = entry.frontendPreparation
+        val ack =
+            JSONObject(
+                checkNotNull(
+                    preparation.acknowledge(
+                        JSONObject().put("frontendDocument", preparation.document).put("frontendRequest", "fixture"),
+                    ),
+                ),
+            )
+        val readiness =
+            JSONObject()
+                .put("document", preparation.document)
+                .put("token", ack.getString("frontendToken"))
+                .put("ready", true)
+                .put("scope", "voice")
+                .put("voiceSessionVersion", 1)
+        val acknowledged = mutableSetOf<String>()
+
+        fun publish(message: String) {
+            val sessionID = JSONObject(message).optString("sessionID").takeIf { it.isNotEmpty() } ?: return
+            if (!acknowledged.add(sessionID)) return
+            scope.launch(Dispatchers.Main) {
+                release.await()
+                preparation.update(JSONObject(readiness.toString()).put("voiceSessionPrepared", sessionID), ::publish)
+            }
+        }
+        preparation.update(readiness, ::publish)
+        return entry
+    }
 
     private suspend fun exerciseNetworkChanges(
         session: VoiceSessionController,

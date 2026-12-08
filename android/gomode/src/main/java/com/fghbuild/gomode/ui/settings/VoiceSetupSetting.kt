@@ -5,7 +5,7 @@
 // gateway's models for a composable language model, or the language model's own gateway speech
 // otherwise. Speech also offers Off, last: no sound plays, and the transcript and glasses show the
 // replies; it needs no speaking voice or speed, so those pickers hide. The Language model lists gateway choices, then a "Local" group with the
-// local model variants and Whistle + Needle. An on-device language model requires device
+// local model variants. An on-device language model requires device
 // recognition and speech: those pickers show Local and disable gateway options while the saved
 // gateway selections stay, and the model's download, storage, and diagnostics follow the Language
 // model picker. The voice language follows the Model or Speech picker, before the speech details it
@@ -549,15 +549,6 @@ private fun LanguageModelPicker(editor: SetupEditor) {
                         localLlmModel = model,
                     )
                 }
-            }
-        }
-        Item(
-            "Whistle + Needle",
-            selected = languageModel == VoiceLanguageModel.NEEDLE_WHISTLE,
-            tag = "gomode-language-model-needle-whistle",
-        ) {
-            editor.edit(SetupControl.MODEL) {
-                it.copy(preference = it.preference.withLanguageModel(VoiceLanguageModel.NEEDLE_WHISTLE))
             }
         }
     }

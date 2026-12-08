@@ -168,25 +168,14 @@ private enum class ClientCancellation {
 private fun normalizedToolSchema(schema: JsonElement?): JsonObject =
     (schema as? JsonObject)?.takeUnless { it.isEmpty() } ?: emptyObjectSchema
 
-/** Combines prepared service/native tools with the current hosted frontend declarations. */
-internal fun voiceToolDeclarations(
-    tools: List<ToolDescriptor>,
-    frontendTools: List<ToolDeclaration> = emptyList(),
-): List<ToolDeclaration> =
-    buildList {
-        require(tools.none { tool -> frontendTools.any { it.name == tool.name } }) {
-            "Voice tool conflicts with a frontend voice tool."
-        }
-        addAll(frontendTools.map { it.copy(parameters = normalizedToolSchema(it.parameters)) })
-        tools.forEach { tool ->
-            add(
-                ToolDeclaration(
-                    name = tool.name,
-                    description = tool.description.orEmpty(),
-                    parameters = normalizedToolSchema(tool.inputSchema),
-                ),
-            )
-        }
+/** Declares prepared catalog and native tools with normalized schemas. */
+internal fun voiceToolDeclarations(tools: List<ToolDescriptor>): List<ToolDeclaration> =
+    tools.map { tool ->
+        ToolDeclaration(
+            name = tool.name,
+            description = tool.description.orEmpty(),
+            parameters = normalizedToolSchema(tool.inputSchema),
+        )
     }
 
 // Gathering completed with no IPv4 UDP candidate the gateway can reach.

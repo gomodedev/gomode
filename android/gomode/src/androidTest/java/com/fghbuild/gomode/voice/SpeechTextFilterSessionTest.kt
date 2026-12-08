@@ -2,18 +2,31 @@
 package com.fghbuild.gomode.voice
 
 import android.Manifest
+import android.net.Uri
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import com.fghbuild.gomode.MainActivity
+import com.fghbuild.gomode.completeFixtureFrontend
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.data.SpeechOutput
+import com.fghbuild.gomode.data.SpeechStageLocation
+import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.service.ServiceCatalog
+import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
+import com.fghbuild.gomode.ui.web.ServiceShellKey
+import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.voicegateway.sdk.v2.AssistantTextDelta
 import com.fghbuild.voicegateway.sdk.v2.MessageKind
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -24,6 +37,10 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import okio.ByteString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -41,7 +58,24 @@ class SpeechTextFilterSessionTest {
     fun streamedMarkdownChangesSpeechNotTranscriptAndResetsBetweenTurns(): Unit =
         runBlocking {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val server = gatewayServer()
+            val url = server.url("/").toString().trimEnd('/')
             val repository = SettingsRepository(MemoryPreferences())
+            val id = repository.addService("Gateway", url)
+            repository.updateSavedVoiceSetup(null) {
+                it.copy(
+                    preference =
+                        it.preference.copy(
+                            mode = VoiceSetupMode.SEPARATE_STAGES,
+                            recognition = SpeechStageLocation.DEVICE,
+                            speech = SpeechOutput.DEVICE,
+                        ),
+                )
+            }
+            repository.settings.first { it.activeServiceId == id && it.voiceSetup.deviceSpeech }
+            val fixtures = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+            val page = withContext(Dispatchers.Main) { readyPage(ServiceShellKey(id, url)) }
+            val catalog = ServiceCatalog(fixtures, glassesExtensions = { null })
             val speech = RecordingSpeech()
             val socket = ControlledSocket()
             var ready = CompletableDeferred<WebSocketListener>()
@@ -50,10 +84,8 @@ class SpeechTextFilterSessionTest {
                 DeviceVoiceSession(
                     appContext = context,
                     settingsRepository = repository,
-                    setupSource =
-                        DeviceVoiceSetupSource.SelectedService {
-                            standaloneVoiceSetup().copy(gatewayEndpointURL = "https://gateway.example")
-                        },
+                    conversation =
+                        VoiceConversation(repository, ServiceSettingsClient(), catalog) { mapOf(page.key to page) },
                     languageTag = "en-US",
                     issues = VoiceIssues(),
                     speech = speech,
@@ -148,9 +180,59 @@ class SpeechTextFilterSessionTest {
                     assertEquals("New reply", speech.spoken.last())
                 }
             } finally {
-                withContext(Dispatchers.Main) { session.close() }
+                withContext(Dispatchers.Main) {
+                    session.close()
+                    catalog.close()
+                    page.close()
+                    fixtures.cancel()
+                }
                 activity.close()
+                server.shutdown()
             }
+        }
+
+    // Serves a manifest whose same-origin gateway offers one text choice.
+    private fun gatewayServer(): MockWebServer =
+        MockWebServer().apply {
+            dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse =
+                        when (request.requestUrl?.encodedPath) {
+                            "/.well-known/gomode.json" -> {
+                                MockResponse().setBody(
+                                    """{"service":"Gateway","apiVersion":1,"webShell":{"bridgeVersion":3,
+                                    "toolGroups":[],"voiceGateway":{"url":"/","required":false}}}""",
+                                )
+                            }
+
+                            "/api/voicegateway/v2/voice/choices" -> {
+                                MockResponse().setBody(
+                                    """{"choices":[{"id":"text","label":"Text","transports":["text"]}],
+                                    "defaults":[{"transport":"text","id":"text"}]}""",
+                                )
+                            }
+
+                            else -> {
+                                MockResponse().setResponseCode(404)
+                            }
+                        }
+                }
+            start()
+        }
+
+    // A loaded page whose user signed in and whose frontend is prepared.
+    private fun readyPage(key: ServiceShellKey): ServiceShellSession =
+        ServiceShellSession(key) {}.also { entry ->
+            entry.bearerStore.onNavigation(key.url)
+            check(
+                entry.bearerStore.receive(
+                    Uri.parse(key.url),
+                    true,
+                    key.url,
+                    """{"authChanged":true,"nativeAccess":true}""",
+                ),
+            )
+            completeFixtureFrontend(entry)
         }
 
     private class RecordingSpeech : DeviceSpeech {

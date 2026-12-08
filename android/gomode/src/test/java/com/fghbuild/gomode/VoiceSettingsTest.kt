@@ -256,16 +256,6 @@ class VoiceSettingsTest {
         composeRule.waitUntil { reopened.settings.value.serverTools == ServerTools.DECLARE }
         composeRule.runOnIdle { active.value = true }
         composeRule.onNodeWithTag("gomode-server-tools-discover").performScrollTo().assertIsNotEnabled()
-        composeRule.runOnIdle { active.value = false }
-        runBlocking {
-            repository.updateSavedVoiceSetup(null) {
-                it.copy(preference = it.preference.withLanguageModel(VoiceLanguageModel.NEEDLE_WHISTLE))
-            }
-        }
-        composeRule.waitUntil {
-            repository.settings.value.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.NEEDLE_WHISTLE
-        }
-        composeRule.onNodeWithTag("gomode-server-tools").assertDoesNotExist()
     }
 
     @Test
@@ -405,13 +395,13 @@ class VoiceSettingsTest {
         composeRule.onNodeWithTag("gomode-speech-device").performScrollTo().assertIsSelected()
         composeRule.onNodeWithTag("gomode-speech-device").performScrollTo().performClick()
         assertEquals(VoiceSetupMode.FOLLOW_GATEWAY, repository.settings.value.voiceSetup.mode)
-        composeRule.onNodeWithTag("gomode-language-model-needle-whistle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("gomode-model-GEMMA_4_E2B").performScrollTo().performClick()
         val reopened = SettingsRepository(store)
         composeRule.waitUntil {
             reopened.settings.value.voiceSetup.let {
                 it.mode == VoiceSetupMode.SEPARATE_STAGES &&
                     it.deviceSpeech &&
-                    it.languageModel == VoiceLanguageModel.NEEDLE_WHISTLE
+                    it.languageModel == VoiceLanguageModel.LOCAL_LLM
             }
         }
         separate.performScrollTo().assertIsSelected()
@@ -536,9 +526,9 @@ class VoiceSettingsTest {
         composeRule
             .onNodeWithTag("gomode-language-model")
             .assertContentDescriptionEquals("Language model. Add a service, or choose a Local language model.")
-        composeRule.onNodeWithTag("gomode-language-model-needle-whistle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("gomode-model-GEMMA_4_E2B").performScrollTo().performClick()
         composeRule.waitUntil {
-            repository.settings.value.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.NEEDLE_WHISTLE
+            repository.settings.value.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.LOCAL_LLM
         }
         hint.assertDoesNotExist()
     }
@@ -690,18 +680,6 @@ class VoiceSettingsTest {
 
         languageModel.performScrollTo()
         composeRule.onNode(hasText("Local") and isHeading()).assertExists()
-        composeRule
-            .onNodeWithTag(
-                "gomode-language-model-needle-whistle",
-            ).performScrollTo()
-            .assertIsNotSelected()
-            .performClick()
-        composeRule.waitUntil {
-            repository.settings.value.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.NEEDLE_WHISTLE
-        }
-        chosen("gomode-language-model").assertTextContains("Whistle + Needle")
-        composeRule.onNodeWithTag("gomode-model-download-status").assertDoesNotExist()
-
         for (model in LocalLlmModel.entries) {
             composeRule
                 .onNodeWithTag("gomode-model-${model.name}")

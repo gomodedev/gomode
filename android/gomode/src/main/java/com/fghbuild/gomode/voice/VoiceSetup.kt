@@ -19,10 +19,8 @@ import android.webkit.CookieManager
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.SpeechStage
-import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.service.VoiceTokenClient
-import com.fghbuild.gomode.service.readInitialServiceContext
 import com.fghbuild.gomode.service.resolveServiceURL
 import com.fghbuild.gomode.service.serviceOrigin
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
@@ -54,41 +52,14 @@ internal data class VoiceSetup(
     val stunServers: List<String> = emptyList(),
     val tokenEndpointURL: String?,
     val gatewayHeaders: Map<String, String>,
-    val mcpClient: McpClient?,
     val tools: List<ToolDescriptor>,
     val systemInstruction: String,
     val serviceContextText: String,
 )
 
-/** Returns a standalone voice setup for offline or direct on-device engine execution. */
-internal fun standaloneVoiceSetup(): VoiceSetup =
-    VoiceSetup(
-        serverName = "Go Mode",
-        serverID = null,
-        gatewayEndpointURL = "",
-        service = null,
-        tokenEndpointURL = null,
-        gatewayHeaders = emptyMap(),
-        // Without an endpoint, no request reaches a server that could read a display.
-        mcpClient = McpClient("", "2024-11-05", { null }, glasses = { null }),
-        tools = emptyList(),
-        systemInstruction = "",
-        serviceContextText = "",
-    )
-
-/** Who owns the MCP client of a voice session's service. */
-internal sealed interface VoiceSetupMcp {
-    /** A shared ServiceCatalog owns every participant's MCP client, tools, and context streams. */
-    data object Catalog : VoiceSetupMcp
-
-    /** Setup prepares the active service's MCP client, whose requests declare [glassesExtensions]. */
-    data class Service(
-        val glassesExtensions: () -> ClientExtensions?,
-    ) : VoiceSetupMcp
-}
-
 /**
- * Resolves the active service for a voice session, with its MCP client owned as [mcp] says.
+ * Resolves the active service's gateway for a voice session. The shared ServiceCatalog owns every
+ * participant's MCP client, tools, and context streams, so the setup carries none.
  *
  * Throws [VoiceSetupException] when the service cannot support voice, and lets
  * [VoiceMcpAuthChangedException] propagate when credentials change mid-setup.
@@ -97,11 +68,9 @@ internal suspend fun prepareVoiceSetup(
     settingsRepository: SettingsRepository,
     settingsClient: ServiceSettingsClient,
     bearerTokenFor: (String) -> String?,
-    mcp: VoiceSetupMcp,
     voiceTokenClient: VoiceTokenClient = VoiceTokenClient(),
     pinnedVoice: GatewayVoiceSelection? = null,
     capturedSettings: SettingsState? = null,
-    sessionID: String? = null,
     ensureCurrent: () -> Unit = {},
 ): VoiceSetup {
     val settings = capturedSettings ?: settingsRepository.settings.value
@@ -120,16 +89,6 @@ internal suspend fun prepareVoiceSetup(
     if (voiceGatewayURL.isNullOrBlank()) {
         throw VoiceSetupException("Voice is not available for this service")
     }
-    // First-group selection matches prepareServiceMcp, which owns the progressive activation TODO.
-    val group =
-        serviceSettings.webShell.toolGroups
-            .firstOrNull()
-    if (group == null &&
-        mcp is VoiceSetupMcp.Service
-    ) {
-        throw VoiceSetupException("Voice is not available for this service")
-    }
-    val mcpEndpointURL = group?.let { resolveServiceURL(settings.activeServiceURL, it.endpoint) }
     val gatewayEndpointURL = resolveServiceURL(settings.activeServiceURL, voiceGatewayURL)
     val externalGateway = serviceOrigin(gatewayEndpointURL) != serviceOrigin(settings.activeServiceURL)
     val tokenEndpoint = serviceSettings.webShell.voiceGateway.tokenEndpoint
@@ -146,14 +105,6 @@ internal suspend fun prepareVoiceSetup(
         serviceOrigin(tokenEndpointURL) != serviceOrigin(settings.activeServiceURL)
     ) {
         throw VoiceSetupException("Voice token endpoint must be hosted by the service")
-    }
-    if (mcp is VoiceSetupMcp.Service &&
-        group?.authRequired == true &&
-        mcpEndpointURL != null &&
-        cookieFor(mcpEndpointURL).isNullOrBlank() &&
-        bearerTokenFor(mcpEndpointURL).isNullOrBlank()
-    ) {
-        throw VoiceSetupException("Sign in to the hosted service before using voice")
     }
     if (!externalGateway &&
         serviceSettings.webShell.voiceGateway.authRequired == true &&
@@ -173,34 +124,6 @@ internal suspend fun prepareVoiceSetup(
     val selection = choices?.resolve(settings, pinnedVoice)
     requireCurrent()
 
-    val participant =
-        when (mcp) {
-            VoiceSetupMcp.Catalog -> {
-                null
-            }
-
-            is VoiceSetupMcp.Service -> {
-                prepareServiceMcp(
-                    settings.activeServiceURL,
-                    serviceSettings,
-                    bearerTokenFor,
-                    mcp.glassesExtensions,
-                    sessionID,
-                )
-            }
-        }
-    val client = participant?.client
-    val systemInstruction =
-        participant?.instructions.orEmpty()
-    // VoiceConversation declares the tools of catalog sessions, which outlive these settings.
-    val tools = participant?.let { it.tools + nativeVoiceTools(settings, settings.services) }.orEmpty()
-    val serviceContextText =
-        if (participant == null) {
-            // The conversation's item streams own setup and subsequent context.
-            ""
-        } else {
-            readInitialServiceContext(participant.client, sessionID)
-        }
     val service = tokenEndpointURL?.let { voiceTokenClient.fetch(it, cookieFor(it), bearerTokenFor(it)) }
     requireCurrent()
     if (gatewayHeaders != serviceAuthHeaders(gatewayEndpointURL, bearerTokenFor)) {
@@ -215,10 +138,9 @@ internal suspend fun prepareVoiceSetup(
         service = service,
         tokenEndpointURL = tokenEndpointURL,
         gatewayHeaders = gatewayHeaders,
-        mcpClient = client,
-        tools = tools,
-        systemInstruction = systemInstruction,
-        serviceContextText = serviceContextText,
+        tools = emptyList(),
+        systemInstruction = "",
+        serviceContextText = "",
     )
 }
 

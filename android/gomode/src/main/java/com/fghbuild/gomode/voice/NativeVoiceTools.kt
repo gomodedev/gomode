@@ -23,15 +23,13 @@
 // server. VoiceConversation holds it for that server's session; nothing else from the previous
 // session reaches it.
 //
-// The nativeVoiceToolNames are reserved: hosted MCP and frontend tools must use other names. Keyword
-// engines cannot validate the server tools' argument schemas and do not advertise these tools.
+// The nativeVoiceToolNames are reserved: hosted MCP and frontend tools must use other names.
 package com.fghbuild.gomode.voice
 
 import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
-import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -130,11 +128,6 @@ internal fun nativeVoiceTools(
     settings: SettingsState,
     services: List<ServiceInstance>,
 ): List<ToolDescriptor> {
-    // Keyword engines match description words and emit free-form query arguments.
-    // They cannot safely select or validate these conversational commands.
-    if (settings.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.NEEDLE_WHISTLE) {
-        return emptyList()
-    }
     if (services.size < 2) return listOf(hangUpTool, muteTool)
     return listOf(hangUpTool, muteTool, switchServerTool(settings.serverTools, services))
 }

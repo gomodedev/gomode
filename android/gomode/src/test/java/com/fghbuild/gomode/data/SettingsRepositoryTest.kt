@@ -386,7 +386,6 @@ class SettingsRepositoryTest {
                     Row("DEVICE", null, device),
                     Row("DEVICE", "REMOTE_GATEWAY", device),
                     Row("DEVICE", "LOCAL_LLM", device.copy(languageModel = VoiceLanguageModel.LOCAL_LLM)),
-                    Row("DEVICE", "NEEDLE_WHISTLE", device.copy(languageModel = VoiceLanguageModel.NEEDLE_WHISTLE)),
                 )
             for (row in rows) {
                 val store = MemoryPreferences()
@@ -769,18 +768,17 @@ class SettingsRepositoryTest {
                 it.copy(
                     preference =
                         it.preference.copy(
-                            languageModel = VoiceLanguageModel.NEEDLE_WHISTLE,
                             recognition = SpeechStageLocation.GATEWAY,
                             speech = SpeechOutput.GATEWAY,
                         ),
                 )
             }
-            val needle =
-                repo.awaitSettings("needle whistle") {
-                    it.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.NEEDLE_WHISTLE
+            val gatewayStages =
+                repo.awaitSettings("local llm with gateway stages") {
+                    it.voiceSetup.speech == SpeechOutput.GATEWAY
                 }
-            assertTrue(needle.voiceSetup.deviceSpeech)
-            assertEquals(SpeechOutput.GATEWAY, needle.voiceSetup.speech)
+            assertEquals(VoiceLanguageModel.LOCAL_LLM, gatewayStages.voiceSetup.effectiveLanguageModel)
+            assertTrue(gatewayStages.voiceSetup.deviceSpeech)
 
             // All-in-one keeps the separate-stages selections for a later switch back.
             repo.updateSavedVoiceSetup(
@@ -789,7 +787,7 @@ class SettingsRepositoryTest {
             val allInOne = repo.awaitSettings("all-in-one") { it.voiceSetup.mode == VoiceSetupMode.ALL_IN_ONE }
             assertEquals(VoiceLanguageModel.GATEWAY, allInOne.voiceSetup.effectiveLanguageModel)
             assertFalse(allInOne.voiceSetup.deviceSpeech)
-            assertEquals(VoiceLanguageModel.NEEDLE_WHISTLE, allInOne.voiceSetup.languageModel)
+            assertEquals(VoiceLanguageModel.LOCAL_LLM, allInOne.voiceSetup.languageModel)
 
             // A serialized setup without a mode follows the gateway.
             val stored = MemoryPreferences()

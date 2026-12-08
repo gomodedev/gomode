@@ -12,7 +12,6 @@ import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeakingVoiceOwner
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
-import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
@@ -635,7 +634,6 @@ class VoiceSessionLifecycleTest {
                                     repository,
                                     ServiceSettingsClient(),
                                     { null },
-                                    VoiceSetupMcp.Service { null },
                                     pinnedVoice =
                                         if (change == "recovery catalog") {
                                             GatewayVoiceSelection(
@@ -689,7 +687,7 @@ class VoiceSessionLifecycleTest {
         }
 
     @Test
-    fun serverToolsFollowEngineCapabilitiesAndRejectHostOverrides() =
+    fun serviceToolsCannotTakeNativeVoiceToolNames() =
         runBlocking {
             val server = MockWebServer()
             var hostTool = "host_tool"
@@ -732,45 +730,14 @@ class VoiceSessionLifecycleTest {
                 }
             server.start()
             try {
-                val repository = SettingsRepository(MemoryPreferences())
-                repository.addService("Other", "https://other.example")
-                repository.addService("Fixture", server.url("/").toString())
-                repository.updateSavedVoiceSetup(null) {
-                    it.copy(
-                        preference =
-                            it.preference.copy(
-                                mode = VoiceSetupMode.SEPARATE_STAGES,
-                                recognition = SpeechStageLocation.DEVICE,
-                                speech = SpeechOutput.DEVICE,
-                            ),
-                    )
-                }
-                for (engine in listOf(
-                    VoiceLanguageModel.LOCAL_LLM,
-                    VoiceLanguageModel.NEEDLE_WHISTLE,
-                )) {
-                    repository.updateSavedVoiceSetup(
-                        null,
-                    ) { it.copy(preference = it.preference.copy(languageModel = engine)) }
-                    repository.settings.first { it.voiceSetup.deviceSpeech && it.voiceSetup.languageModel == engine }
-                    val setup =
-                        prepareVoiceSetup(repository, ServiceSettingsClient(), { null }, VoiceSetupMcp.Service { null })
-                    assertEquals(repository.settings.value.activeServiceId, setup.serverID)
-                    val names = setup.tools.map { it.name }
-                    assertTrue("host tools remain available", "host_tool" in names)
-                    assertEquals(engine == VoiceLanguageModel.LOCAL_LLM, "switch_server" in names)
-                }
+                val url = server.url("/").toString()
+                val settings = ServiceSettingsClient().fetch(url)
+                val mcp = prepareServiceMcp(url, settings, { null }, { null })
+                assertEquals(listOf("host_tool"), mcp.tools.map { it.name })
                 for (name in listOf("hang_up", "mute", "switch_server")) {
                     hostTool = name
                     val error =
-                        runCatching {
-                            prepareVoiceSetup(
-                                repository,
-                                ServiceSettingsClient(),
-                                { null },
-                                VoiceSetupMcp.Service { null },
-                            )
-                        }.exceptionOrNull()
+                        runCatching { prepareServiceMcp(url, settings, { null }, { null }) }.exceptionOrNull()
                     assertTrue(error is IllegalArgumentException)
                     assertTrue(error?.message.orEmpty().contains("reserved native voice tool"))
                 }

@@ -55,18 +55,6 @@ class NativeVoiceToolsTest {
                 .jsonArray
                 .map { it.jsonPrimitive.content },
         )
-        assertTrue(
-            nativeVoiceTools(
-                multiple.copy(
-                    voiceSetup =
-                        VoiceSetupPreference(
-                            mode = VoiceSetupMode.SEPARATE_STAGES,
-                            languageModel = VoiceLanguageModel.NEEDLE_WHISTLE,
-                        ),
-                ),
-                multiple.services,
-            ).isEmpty(),
-        )
     }
 
     @Test

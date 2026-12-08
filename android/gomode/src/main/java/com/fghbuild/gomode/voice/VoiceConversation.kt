@@ -13,8 +13,7 @@
 //
 // The local conversational LLM uses the same admitted identities and authorization snapshots
 // without a gateway sponsor: a participant's logout disables that service temporarily, and a
-// returning replacement account ends the conversation before admission. Keyword engines keep their
-// selected-service lifecycle and credential-pinned direct MCP requests.
+// returning replacement account ends the conversation before admission.
 //
 // SettingsState.serverTools is pinned when a conversation begins. In DECLARE mode each model session
 // declares the active server's tools and instructions at setup, since the gateway protocol cannot
@@ -247,10 +246,8 @@ internal class VoiceConversation(
                     settingsRepository,
                     settingsClient,
                     ::tokenFor,
-                    VoiceSetupMcp.Catalog,
                     pinnedVoice = pinnedVoice,
                     capturedSettings = current.settings,
-                    sessionID = current.lifetime.sessionID,
                     ensureCurrent = ::requireCurrent,
                 ).also {
                     rememberCredentials(it.gatewayEndpointURL)
@@ -325,18 +322,17 @@ internal class VoiceConversation(
         try {
             awaitFrontendContext(current)
             val setup =
-                standaloneVoiceSetup()
-                    .copy(
-                        serverName =
-                            settings.services
-                                .firstOrNull {
-                                    it.id == settings.activeServiceId
-                                }?.label ?: "Go Mode",
-                        serverID = settings.activeServiceId.takeIf { it.isNotEmpty() },
-                        mcpClient = null,
-                        systemInstruction =
-                            "",
-                    ).let { withSessionTools(current, it) }
+                VoiceSetup(
+                    serverName = initialVoiceCallerName(settings),
+                    serverID = settings.activeServiceId.takeIf { it.isNotEmpty() },
+                    gatewayEndpointURL = "",
+                    service = null,
+                    tokenEndpointURL = null,
+                    gatewayHeaders = emptyMap(),
+                    tools = emptyList(),
+                    systemInstruction = "",
+                    serviceContextText = "",
+                ).let { withSessionTools(current, it) }
                     .copy(serviceContextText = initialContextText(current))
             prepared = true
             return LocalConversationPreparation(setup, current.lifetime)

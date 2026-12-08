@@ -6,7 +6,6 @@ import android.os.SystemClock
 import android.util.Log
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.LocalLlmModel
-import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.service.boundModelContext
 import com.fghbuild.voicegateway.sdk.v2.MessageKind
 import com.fghbuild.voicegateway.sdk.v2.ToolCall
@@ -333,13 +332,11 @@ internal class LocalLlmEngine(
     private val runnerFactory: ((Context, ConversationConfig) -> EdgeLlmRunner)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     val model: LocalLlmModel = LocalLlmModel.GEMMA_4_E2B,
-) : OnDeviceVoiceEngine {
-    override val engineType: VoiceLanguageModel = VoiceLanguageModel.LOCAL_LLM
-
-    override val modelName: String
+) {
+    val modelName: String
         get() = model.label
 
-    override val isModelLoaded: Boolean
+    val isModelLoaded: Boolean
         get() = !closed.get() && runner?.isModelLoaded == true
 
     private val closed = AtomicBoolean(false)
@@ -382,7 +379,7 @@ internal class LocalLlmEngine(
     // Successful native messages only. Retry replays these without repeating tool dispatch.
     private val conversationHistory = mutableListOf<Message>()
 
-    override suspend fun initialize(context: EngineSessionContext) {
+    suspend fun initialize(context: EngineSessionContext) {
         val boundedContext = context.copy(serviceContextText = boundModelContext(context.serviceContextText))
         nativeOperation.withLock {
             check(!closed.get()) { "Local model engine is closed" }
@@ -436,7 +433,12 @@ internal class LocalLlmEngine(
         conversationHistory.clear()
     }
 
-    override suspend fun processTurn(
+    /**
+     * Processes one user turn, streaming text fragments through [onDelta] and requesting tool
+     * executions through [onToolCall]. [onUsage] receives cumulative counts after each completed model
+     * request, including requests preceding a failed turn.
+     */
+    suspend fun processTurn(
         input: UserTurnInput,
         onDelta: (String) -> Unit,
         onUsage: suspend (EngineUsage) -> Unit,
@@ -681,7 +683,7 @@ internal class LocalLlmEngine(
         }
     }
 
-    override fun close() {
+    fun close() {
         // Terminal and immediately unready; deletion waits for in-flight native operations on IO.
         // The engine owns cleanup independently of voice-session coroutine cancellation.
         closed.set(true)

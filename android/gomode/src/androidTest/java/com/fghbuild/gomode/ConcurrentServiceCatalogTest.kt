@@ -95,7 +95,6 @@ class ConcurrentServiceCatalogTest {
                         entries.first().key,
                         serviceVisible,
                         voiceActive,
-                        false,
                         entries.map { it.key }.toSet(),
                         onVoiceNotification = { voiceAlerts += it },
                     )

@@ -90,18 +90,15 @@ import com.fghbuild.gomode.ui.settings.ServiceStatus
 import com.fghbuild.gomode.ui.settings.SettingsEdits
 import com.fghbuild.gomode.ui.settings.SettingsScreen
 import com.fghbuild.gomode.ui.settings.rememberSettingsEdits
-import com.fghbuild.gomode.ui.web.FrontendVoiceTools
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.gomode.ui.web.ServiceShellState
 import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.WebShellScreen
-import com.fghbuild.gomode.ui.web.isTrustedPermissionOrigin
 import com.fghbuild.gomode.voice.AudioDevice
 import com.fghbuild.gomode.voice.CarDialStatus
 import com.fghbuild.gomode.voice.DeviceVoiceSession
-import com.fghbuild.gomode.voice.DeviceVoiceSetupSource
 import com.fghbuild.gomode.voice.LocalModelOwner
 import com.fghbuild.gomode.voice.LocalModelSelection
 import com.fghbuild.gomode.voice.LocalModelState
@@ -288,8 +285,6 @@ internal fun GoModeApp(
 
     var prepareAllPages by remember { mutableStateOf(false) }
     val bearerStore = serviceSession.bearerStore
-    val bearerToken by key(bearerStore) { bearerStore.token.collectAsStateWithLifecycle() }
-    val authEpoch by key(bearerStore) { bearerStore.authEpoch.collectAsStateWithLifecycle() }
     val authReady by key(bearerStore) { bearerStore.authReady.collectAsStateWithLifecycle() }
     val frontendReady by key(serviceSession) { serviceSession.frontendPreparation.ready.collectAsStateWithLifecycle() }
     val shellState by key(serviceSession) { serviceSession.state.collectAsStateWithLifecycle() }
@@ -307,7 +302,6 @@ internal fun GoModeApp(
         }
     val gatewayState by key(voiceConversation) { voiceConversation.state.collectAsStateWithLifecycle() }
     val languageModel = settings.voiceSetup.effectiveLanguageModel
-    val sharedConversation = languageModel != VoiceLanguageModel.NEEDLE_WHISTLE
     val beforeVoiceServerSwitch: suspend () -> Unit =
         remember(settingsEdits) {
             {
@@ -356,12 +350,11 @@ internal fun GoModeApp(
     DisposableEffect(voiceCallController) {
         onDispose { voiceCallController.close() }
     }
-    val voiceServiceOwner = if (sharedConversation) voiceConversation else bearerStore
     var manualStartup by remember { mutableStateOf<VoiceStartupTiming?>(null) }
     val manualVoiceSession: VoiceSessionController =
         remember(
             settingsRepository,
-            voiceServiceOwner,
+            voiceConversation,
             beforeVoiceServerSwitch,
             deviceSpeech,
             settings.voiceLanguageTag,
@@ -375,17 +368,7 @@ internal fun GoModeApp(
                 DeviceVoiceSession(
                     context.applicationContext,
                     settingsRepository,
-                    if (sharedConversation) {
-                        DeviceVoiceSetupSource.Shared(voiceConversation)
-                    } else {
-                        DeviceVoiceSetupSource.SelectedService(
-                            settingsRepository,
-                            settingsClient,
-                            bearerStore::tokenFor,
-                            serviceCatalog.glassesExtensions,
-                        )
-                    },
-                    frontendTools = if (sharedConversation) FrontendVoiceTools() else serviceSession.frontendTools,
+                    voiceConversation,
                     languageTag = settings.voiceLanguageTag,
                     issues = voiceIssues,
                     localModelOwner = localModelOwner,
@@ -447,12 +430,6 @@ internal fun GoModeApp(
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         onDispose { context.unregisterReceiver(receiver) }
-    }
-    // Replacing bearerStore creates a fresh session; disposal closes the previous service's session.
-    val voiceAuthIdentity = remember(bearerStore) { VoiceAuthIdentity() }
-    LaunchedEffect(bearerToken, authEpoch, authReady, voiceSession) {
-        val changed = voiceAuthIdentity.update(bearerToken, authEpoch)
-        if (!sharedConversation && (changed || !authReady)) manualVoiceSession.endForSignInChange()
     }
     val controllerState by key(voiceSession) { voiceSession.state.collectAsStateWithLifecycle() }
     val voiceState =
@@ -557,8 +534,8 @@ internal fun GoModeApp(
             webLoadState = webLoadState,
         ).takeIf { activeNativeScreen == null && activeURL.isNotBlank() }
     val voiceSessionActive = voiceState.active
-    LaunchedEffect(sharedConversation, voiceConversation, gatewayState, catalogState, activeKey, voiceState.connected) {
-        if (!carVoiceBusy && sharedConversation && gatewayState != null) {
+    LaunchedEffect(voiceConversation, gatewayState, catalogState, activeKey, voiceState.connected) {
+        if (!carVoiceBusy && gatewayState != null) {
             if (!voiceConversation.isCurrent()) {
                 voiceSession.endForSignInChange()
                 if (localSelection != null) localModelOwner.restartConversation()
@@ -576,11 +553,7 @@ internal fun GoModeApp(
                 shellRecovery == null &&
                 (notificationDestination == null || notificationDestination.source == activeKey),
         configuredServices = serviceKeys.toSet().takeIf { settings.loadState == SettingsLoadState.Ready },
-        voiceSessionActive =
-            !carVoiceBusy &&
-                voiceSessionActive &&
-                languageModel != VoiceLanguageModel.NEEDLE_WHISTLE,
-        sharedConversation = sharedConversation,
+        voiceSessionActive = !carVoiceBusy && voiceSessionActive,
         onVoiceNotification = { event ->
             val notification = event.notification
             val label = serviceCatalog.state.value[event.source]?.label ?: event.source.url
@@ -784,19 +757,10 @@ internal fun GoModeApp(
                     prepareAllPages = prepareAllPages,
                     catalogState = catalogState,
                     onRetryService = serviceCatalog::retry,
-                    onAuthInvalidated = { entry ->
-                        if (!carVoiceBusy) {
-                            if (sharedConversation) {
-                                if (!voiceConversation.isCurrent()) {
-                                    manualVoiceSession.endForSignInChange()
-                                    if (localSelection != null) localModelOwner.restartConversation()
-                                }
-                            } else if (entry === serviceSession ||
-                                isTrustedPermissionOrigin(entry.key.url.toUri(), serviceSession.key.url)
-                            ) {
-                                localModelOwner.clearSelection(localSelection)
-                                manualVoiceSession.endForSignInChange()
-                            }
+                    onAuthInvalidated = {
+                        if (!carVoiceBusy && !voiceConversation.isCurrent()) {
+                            manualVoiceSession.endForSignInChange()
+                            if (localSelection != null) localModelOwner.restartConversation()
                         }
                     },
                 )
@@ -1027,7 +991,7 @@ private fun GoModeContent(
     prepareAllPages: Boolean,
     catalogState: Map<ServiceShellKey, CatalogService>,
     onRetryService: (ServiceShellKey) -> Unit,
-    onAuthInvalidated: (ServiceShellSession) -> Unit,
+    onAuthInvalidated: () -> Unit,
 ) {
     val entryStates =
         serviceSessions.associateWith { entry ->
@@ -1122,10 +1086,8 @@ private fun GoModeContent(
                         visible = selected,
                         reloadToken = entryState.webReloadToken,
                         serviceSession = entry,
-                        onSharedAuthInvalidated = {
-                            onAuthInvalidated(entry)
-                        },
-                        onAuthInvalidated = { onAuthInvalidated(entry) },
+                        onSharedAuthInvalidated = onAuthInvalidated,
+                        onAuthInvalidated = onAuthInvalidated,
                     )
                 }
             }
@@ -1155,24 +1117,6 @@ internal fun serviceRetryTarget(
         readiness != null && readiness != ServiceReadiness.READY -> ServiceRetryTarget.CATALOG
         else -> null
     }
-
-// Tracks the identity used by a voice session so account changes invalidate that session.
-internal class VoiceAuthIdentity {
-    private var initialized = false
-    private var token: String? = null
-    private var epoch = 0L
-
-    fun update(
-        currentToken: String?,
-        currentEpoch: Long,
-    ): Boolean {
-        val changed = initialized && (token != currentToken || epoch != currentEpoch)
-        token = currentToken
-        epoch = currentEpoch
-        initialized = true
-        return changed
-    }
-}
 
 internal enum class ShellRecoveryRetryTarget {
     BOOTSTRAP,
@@ -1273,7 +1217,6 @@ internal fun ServiceNotifications(
     activeKey: ServiceShellKey,
     serviceVisible: Boolean,
     voiceSessionActive: Boolean,
-    sharedConversation: Boolean,
     configuredServices: Set<ServiceShellKey>?,
     onVoiceNotification: (CatalogNotification) -> Unit,
 ) {
@@ -1304,7 +1247,7 @@ internal fun ServiceNotifications(
         val selectedService = notification.source == activeKey
         // Read lifecycle at delivery time, including after the permission dialog closes.
         (serviceVisible && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && selectedService) ||
-            (voiceSessionActive && (sharedConversation || selectedService))
+            voiceSessionActive
     }
     var notificationPermissionPending by remember { mutableStateOf(false) }
     var pendingNotifications by remember { mutableStateOf(emptyList<CatalogNotification>()) }
@@ -1336,13 +1279,11 @@ internal fun ServiceNotifications(
         }
     }
     val deliverVoiceNotification by rememberUpdatedState(onVoiceNotification)
-    val voiceReceivesNotification by rememberUpdatedState<(CatalogNotification) -> Boolean> { event ->
-        voiceSessionActive && (sharedConversation || event.source == activeKey)
-    }
+    val voiceReceivesNotifications by rememberUpdatedState(voiceSessionActive)
     LaunchedEffect(serviceCatalog) {
         serviceCatalog.notifications.collect { event ->
             val notification = serviceCatalog.notificationForDelivery(event) ?: return@collect
-            if (voiceReceivesNotification(notification)) {
+            if (voiceReceivesNotifications) {
                 deliverVoiceNotification(notification)
             } else if (!suppressNotification(notification)) {
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==

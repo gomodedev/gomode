@@ -71,7 +71,6 @@ class Lfm3ModelAcceptanceTest {
                                             ) as JsonObject,
                                     ),
                                 ),
-                            mcpClient = null,
                         ),
                     )
                     var calls = 0
@@ -145,7 +144,6 @@ class Lfm3ModelAcceptanceTest {
                                         ) as JsonObject,
                                 ),
                             ),
-                        mcpClient = null,
                     )
                 try {
                     engine.initialize(setup)
@@ -193,7 +191,6 @@ class Lfm3ModelAcceptanceTest {
                                 "Recall facts from the user's notes. Answer with only the requested code.",
                             serviceContextText = "",
                             tools = emptyList(),
-                            mcpClient = null,
                         ),
                     )
                     // The pinned source tokenizer encodes each ` neutral` as one

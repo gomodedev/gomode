@@ -741,7 +741,6 @@ class VoiceConversationTest {
                 assertEquals(preparation.lifetime.sessionID, owner.sessionID)
                 assertEquals(b, setup.serverID)
                 assertEquals("B", setup.serverName)
-                assertEquals(null, setup.mcpClient)
                 assertTrue(setup.tools.any { it.name == "dispatch_service_tool" })
                 repository.switchService(a)
                 repository.settings.first { it.activeServiceId == a }

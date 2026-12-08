@@ -329,13 +329,6 @@ class VoiceChoicesSettingsTest {
                 stage("gomode-device-speech-rate").assertIsEnabled()
                 assertEquals(local, repository.settings.value.voiceSetup)
 
-                pick("gomode-language-model", "gomode-language-model-needle-whistle")
-                composeRule.waitUntil {
-                    repository.settings.value.voiceSetup.languageModel == VoiceLanguageModel.NEEDLE_WHISTLE
-                }
-                chosen("gomode-language-model").assertTextContains("Whistle + Needle")
-                composeRule.onNodeWithTag("gomode-model-download-status").assertDoesNotExist()
-
                 pick("gomode-language-model", "gomode-voice-choice-llm")
                 composeRule.waitUntil {
                     repository.settings.value.voiceSetup.languageModel == VoiceLanguageModel.GATEWAY
@@ -415,14 +408,14 @@ class VoiceChoicesSettingsTest {
                 repository.settings.first { it.activeServiceURL == base }
                 // An on-device language model keeps its pickers when discovery fails.
                 repository.updateSavedVoiceSetup(null) {
-                    it.copy(preference = gatewayStages.withLanguageModel(VoiceLanguageModel.NEEDLE_WHISTLE))
+                    it.copy(preference = gatewayStages.withLanguageModel(VoiceLanguageModel.LOCAL_LLM))
                 }
                 server.enqueue(MockResponse().setBody(manifest))
                 server.enqueue(MockResponse().setResponseCode(503))
                 val shown = mutableStateOf(true)
                 show(repository, shown = { shown.value })
                 waitForTag("gomode-voice-choices-retry")
-                chosen("gomode-language-model").assertTextContains("Whistle + Needle")
+                chosen("gomode-language-model").assertTextContains("Gemma 4 E2B")
                 chosen("gomode-recognition").assertTextContains("Local")
 
                 // A gateway language model needs the catalog, so the failure replaces the pickers.

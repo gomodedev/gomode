@@ -26,7 +26,6 @@
 // | CLOUD | Follow the gateway; per gateway, the saved WebRTC choice as the followed choice |
 // | DEVICE + REMOTE_GATEWAY | Separate stages, device recognition and speech, the saved text choice |
 // | DEVICE + LOCAL_LLM | Separate stages, device recognition and speech, the saved local model |
-// | DEVICE + NEEDLE_WHISTLE | Separate stages, device recognition and speech, Whistle + Needle |
 //
 // The former engine also becomes the separate-stages language model for cloud voice, so choosing
 // device speech later restores it.
@@ -143,10 +142,6 @@ enum class VoiceLanguageModel {
     /** LOCAL_LLM runs a compact conversational model locally on device. */
     @SerialName("local-llm")
     LOCAL_LLM,
-
-    /** NEEDLE_WHISTLE runs Whistle biased ASR with Needle engram action matching. */
-    @SerialName("needle-whistle")
-    NEEDLE_WHISTLE,
 }
 
 /** Device speech speeds as multiples of the voice's normal rate; web/src/VoiceSession.ts BROWSER_SPEECH_RATES. */
@@ -301,8 +296,8 @@ enum class SpeechStage {
     SYNTHESIS,
 }
 
-// SERVER_TOOLS picks how gateway and local-model conversations reach the active server's tools; keyword
-// engines always declare them. Unknown or absent values read as DISCOVER.
+// SERVER_TOOLS picks how gateway and local-model conversations reach the active server's tools.
+// Unknown or absent values read as DISCOVER.
 enum class ServerTools {
     // Declares the active server's MCP and frontend tools by name. A switch restarts the model session.
     DECLARE,
@@ -861,7 +856,6 @@ class SettingsRepository(
             val languageModel =
                 when (engine) {
                     "LOCAL_LLM" -> VoiceLanguageModel.LOCAL_LLM
-                    "NEEDLE_WHISTLE" -> VoiceLanguageModel.NEEDLE_WHISTLE
                     else -> VoiceLanguageModel.GATEWAY
                 }
             return VoiceSetupPreference(

@@ -17,11 +17,8 @@ import android.util.Log
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceLanguageModel
-import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.service.DefaultNetworkMonitor
-import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.service.isTransientHTTPStatus
-import com.fghbuild.gomode.ui.web.FrontendVoiceTools
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
 import com.fghbuild.voicegateway.sdk.v2.AssistantTextDelta
 import com.fghbuild.voicegateway.sdk.v2.ContextUpdate
@@ -45,7 +42,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -64,7 +60,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -108,39 +103,6 @@ internal fun textSessionWebSocketURL(
 }
 
 /**
- * DeviceVoiceSetupSource says who prepares each connection of a [DeviceVoiceSession]. Owners pick it
- * from the language model: gateway and local-model sessions share a conversation, keyword engines
- * prepare the selected service.
- */
-internal sealed interface DeviceVoiceSetupSource {
-    /** [conversation] prepares each connection from the ServiceCatalog, whose MCP clients declare the display. */
-    class Shared(
-        val conversation: VoiceConversation,
-    ) : DeviceVoiceSetupSource
-
-    /** [prepare] resolves the selected service for the connection's session ID. */
-    class SelectedService(
-        val prepare: suspend (sessionID: String) -> VoiceSetup,
-    ) : DeviceVoiceSetupSource {
-        /** Prepares the active service with an MCP client whose requests declare [glassesExtensions]. */
-        constructor(
-            settingsRepository: SettingsRepository,
-            settingsClient: ServiceSettingsClient,
-            bearerTokenFor: (String) -> String?,
-            glassesExtensions: () -> ClientExtensions?,
-        ) : this({ sessionID ->
-            prepareVoiceSetup(
-                settingsRepository,
-                settingsClient,
-                bearerTokenFor,
-                VoiceSetupMcp.Service(glassesExtensions),
-                sessionID = sessionID,
-            )
-        })
-    }
-}
-
-/**
  * DeviceVoiceSession owns Android speech recognition, synthesis, and turn orchestration.
  * [VoiceLanguageModel.GATEWAY] sends recognized text to the gateway over WebSocket;
  * [VoiceLanguageModel.LOCAL_LLM] runs inference on the phone. Tool calls use the same session routing.
@@ -151,8 +113,8 @@ internal sealed interface DeviceVoiceSetupSource {
 internal class DeviceVoiceSession(
     private val appContext: Context,
     private val settingsRepository: SettingsRepository,
-    private val setupSource: DeviceVoiceSetupSource,
-    private val frontendTools: FrontendVoiceTools = FrontendVoiceTools(),
+    // Prepares each gateway connection from the ServiceCatalog, whose MCP clients declare the display.
+    private val conversation: VoiceConversation,
     private val isAuthorityCurrent: () -> Boolean = { true },
     private val languageTag: String,
     override val issues: VoiceIssues,
@@ -170,15 +132,12 @@ internal class DeviceVoiceSession(
         deviceWebSocketClient.newWebSocket(request, listener)
     },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val engineFactory: (VoiceLanguageModel) -> OnDeviceVoiceEngine = { engineType ->
-        createOnDeviceEngine(appContext, engineType, ioDispatcher)
-    },
 ) : VoiceSessionController {
     // A session joins the shared conversation at its first connect. Until then teardown must not finish
     // it: LocalModelOwner may already have begun it for a prepared local model.
     private var joinedConversation = false
     private val voiceConversation: VoiceConversation?
-        get() = (setupSource as? DeviceVoiceSetupSource.Shared)?.conversation?.takeIf { joinedConversation }
+        get() = conversation.takeIf { joinedConversation }
     private val foreground = VoiceForegroundLease(appContext)
     private val json =
         Json {
@@ -235,18 +194,12 @@ internal class DeviceVoiceSession(
     // Recovery keeps its captured request instead of acquiring a newer UI owner.
     private var startupTimingOwner: VoiceStartupTiming? = null
     private var webSocket: WebSocket? = null
-    private var otherEngine: OnDeviceVoiceEngine? = null
     private var preparedLocalModel: PreparedLocalModel? = null
-    private val engine: OnDeviceVoiceEngine?
-        get() = preparedLocalModel?.engine ?: otherEngine
-    private var otherSetup: VoiceSetup? = null
+    private var gatewaySetup: VoiceSetup? = null
     private val setup: VoiceSetup?
-        get() = preparedLocalModel?.setup ?: otherSetup
-    private val mcpClient: McpClient?
-        get() = setup?.mcpClient
+        get() = preparedLocalModel?.setup ?: gatewaySetup
     private val sessionTools: List<ToolDescriptor>
         get() = setup?.tools.orEmpty()
-    private var frontendToolNames: Set<String> = emptySet()
     private var conversationID = UUID.randomUUID().toString()
 
     // Track reply completion across gaps between streamed speech fragments.
@@ -322,7 +275,7 @@ internal class DeviceVoiceSession(
         awaitingReply = false
         pendingCancellations = 0
         remoteTurnActive = false
-        otherSetup = null
+        gatewaySetup = null
         if (!preserveTranscript) {
             pendingNotifications.clear()
             recoveryPolicy.reset()
@@ -332,23 +285,11 @@ internal class DeviceVoiceSession(
             clearTranscript()
             _state.update { it.copy(usage = null, toolHistory = emptyList()) }
         }
-        if (!preserveTranscript && !frontendTools.isReady) {
-            setError(FRONTEND_NOT_READY)
-            return
-        }
         if (!speech.isAvailable()) {
             setError("On-device speech recognition is not available")
             return
         }
         val engineType = settingsRepository.settings.value.voiceSetup.effectiveLanguageModel
-        // The owner picked the source for the language model it saw; a mismatch means settings changed since.
-        val shared = setupSource is DeviceVoiceSetupSource.Shared
-        if ((engineType == VoiceLanguageModel.LOCAL_LLM && !shared) ||
-            (engineType == VoiceLanguageModel.NEEDLE_WHISTLE && shared)
-        ) {
-            setError(VOICE_SETTINGS_CHANGED)
-            return
-        }
         joinedConversation = true
         try {
             if (engineType == VoiceLanguageModel.GATEWAY) {
@@ -384,36 +325,18 @@ internal class DeviceVoiceSession(
                     timing?.enter(VoiceStartupStage.TOOLS)
                     val setup =
                         preparedLocalModel?.setup ?: try {
-                            when (setupSource) {
-                                is DeviceVoiceSetupSource.Shared -> {
-                                    setupSource.conversation.prepare(pinnedVoice)
-                                }
-
-                                is DeviceVoiceSetupSource.SelectedService -> {
-                                    setupSource.prepare(this@DeviceVoiceSession.conversationID)
-                                }
-                            }
+                            conversation.prepare(pinnedVoice)
                         } catch (e: VoiceSetupException) {
-                            if (engineType != VoiceLanguageModel.NEEDLE_WHISTLE) {
-                                if (ownsAttempt(attempt)) setError(e.message ?: "Voice setup failed")
-                                return@launch
-                            } else {
-                                val selected = settingsRepository.settings.value
-                                standaloneVoiceSetup().copy(
-                                    serverName = initialVoiceCallerName(selected),
-                                    serverID = selected.activeServiceId.takeIf { it.isNotEmpty() },
-                                )
-                            }
+                            if (ownsAttempt(attempt)) setError(e.message ?: "Voice setup failed")
+                            return@launch
                         }
                     if (!ownsAttempt(attempt)) return@launch
-                    if (!preserveTranscript &&
-                        (!frontendTools.isReady || voiceConversation?.frontendReadyForConnection() == false)
-                    ) {
+                    if (!preserveTranscript && !conversation.frontendReadyForConnection()) {
                         setError(FRONTEND_NOT_READY)
                         return@launch
                     }
                     foreground.start(setup.serverName)
-                    if (preparedLocalModel == null) otherSetup = setup
+                    if (preparedLocalModel == null) gatewaySetup = setup
                     if (!callController.isStarted &&
                         callController.isSupported() &&
                         !callController.start(setup.serverName, setup.serverID) { error ->
@@ -430,16 +353,13 @@ internal class DeviceVoiceSession(
                         if (preserveTranscript) startReadinessTimeout(attempt)
                         openWebSocket(attempt, setup, timing)
                     } else {
-                        openLocalEngine(attempt, setup, engineType)
+                        openLocalEngine(attempt, checkNotNull(preparedLocalModel).engine)
                     }
                 } catch (e: VoiceMcpAuthChangedException) {
                     if (ownsAttempt(attempt)) {
                         Log.i(TAG, "Service authentication changed during voice setup", e)
                         endForConversationChange()
                     }
-                } catch (e: TimeoutCancellationException) {
-                    if (ownsAttempt(attempt)) timing?.noteTimeout()
-                    throw e
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: IOException) {
@@ -460,31 +380,15 @@ internal class DeviceVoiceSession(
             }
     }
 
-    private suspend fun openLocalEngine(
+    // LocalModelOwner initialized the engine with the prepared setup.
+    private fun openLocalEngine(
         attempt: Long,
-        setup: VoiceSetup,
-        engineType: VoiceLanguageModel,
+        engine: LocalLlmEngine,
     ) {
-        check(engineType != VoiceLanguageModel.LOCAL_LLM || preparedLocalModel != null)
-        val localEngine = preparedLocalModel?.engine ?: withContext(ioDispatcher) { engineFactory(engineType) }
-        if (preparedLocalModel == null) otherEngine = localEngine
-        val context =
-            EngineSessionContext(
-                languageTag = languageTag,
-                systemInstruction = setup.systemInstruction,
-                serviceContextText = setup.serviceContextText,
-                tools = sessionTools,
-                mcpClient = mcpClient,
-            )
-        val modelDisplay = localEngine.modelName ?: localEngine.engineType.label
-        setStatus("Loading $modelDisplay…")
-        if (preparedLocalModel == null) {
-            withContext(ioDispatcher) { localEngine.initialize(context) }
-        }
+        setStatus("Loading ${engine.modelName}…")
         if (!ownsAttempt(attempt)) return
         // Changes since setup reach the model with its next turn.
         pendingNotifications.markContextChanged()
-        frontendToolNames = frontendTools.declarations.map { it.name }.toSet()
         _state.update {
             it.copy(connectStatus = null, connected = true, failure = null)
         }
@@ -524,13 +428,12 @@ internal class DeviceVoiceSession(
                         }
                         this@DeviceVoiceSession.webSocket = webSocket
                         setStatus("Waiting for server…")
-                        frontendToolNames = frontendTools.declarations.map { it.name }.toSet()
                         sendOn(
                             webSocket,
                             Json.encodeToString(
                                 SessionSetup.serializer(),
                                 gatewaySessionSetup(
-                                    voiceToolDeclarations(sessionTools, frontendTools.declarations),
+                                    voiceToolDeclarations(sessionTools),
                                     setup.systemInstruction,
                                     setup.serviceContextText,
                                     languageTag,
@@ -844,28 +747,6 @@ internal class DeviceVoiceSession(
         if (!silent) output.append(delta)
     }
 
-    private fun appendToolDiagnostic(
-        name: String,
-        message: String,
-    ) {
-        val diagnostic = TranscriptEntry(TranscriptSpeaker.ASSISTANT, "[$name] $message", final = true)
-        _state.update { state ->
-            val reply =
-                state.transcript.lastOrNull()?.takeIf {
-                    it.speaker == TranscriptSpeaker.ASSISTANT && !it.final
-                }
-            // Keep the streamed reply at the tail so later deltas extend it and scrolling follows it.
-            state.copy(
-                transcript =
-                    if (reply == null) {
-                        state.transcript + diagnostic
-                    } else {
-                        state.transcript.dropLast(1) + diagnostic + reply
-                    },
-            )
-        }
-    }
-
     // Generation owns transcript boundaries; playback can finish between streamed fragments.
     private fun finalizeAssistantReply() {
         _state.update { state ->
@@ -971,9 +852,9 @@ internal class DeviceVoiceSession(
                     turnState = TurnState.Thinking,
                 ).withDeviceUserText(text, final = true)
         }
-        val currentEngine = engine
-        if (currentEngine != null && currentEngine.engineType != VoiceLanguageModel.GATEWAY) {
-            executeLocalTurn(attempt, text, currentEngine)
+        val local = preparedLocalModel
+        if (local != null) {
+            executeLocalTurn(attempt, text, local.engine)
         } else if (pendingNotifications.isNotEmpty() && awaitingModelTurn) {
             // Keep the replacement behind canceled model/tool work so its focus
             // update reaches the gateway before the next user message.
@@ -998,7 +879,7 @@ internal class DeviceVoiceSession(
 
     private fun interruptReply() {
         val attempt = attemptGeneration.get()
-        val remote = engine == null || engine?.engineType == VoiceLanguageModel.GATEWAY
+        val remote = preparedLocalModel == null
         if (suppressReply && (!remote || !remoteTurnActive)) return
         val generating =
             if (remote) {
@@ -1030,12 +911,11 @@ internal class DeviceVoiceSession(
     private fun executeLocalTurn(
         attempt: Long,
         text: String,
-        activeEngine: OnDeviceVoiceEngine,
+        activeEngine: LocalLlmEngine,
         serviceUpdate: Boolean = false,
     ) {
         val turn = localTurnGeneration.incrementAndGet()
-        val responseID =
-            if (activeEngine.engineType == VoiceLanguageModel.LOCAL_LLM) UUID.randomUUID().toString() else null
+        val responseID = UUID.randomUUID().toString()
         localInferenceOwner = turn
         suppressReply = false
         awaitingModelTurn = true
@@ -1084,9 +964,9 @@ internal class DeviceVoiceSession(
                                         it.withUsageReport(
                                             SessionUsage(
                                                 MessageKind.SessionUsage,
-                                                sessionID = checkNotNull(responseID),
+                                                sessionID = responseID,
                                                 provider = "LiteRT-LM",
-                                                model = checkNotNull(activeEngine.modelName),
+                                                model = activeEngine.modelName,
                                                 totals = counts,
                                                 responseID = responseID,
                                                 responseUsage = counts,
@@ -1180,37 +1060,10 @@ internal class DeviceVoiceSession(
                 return serverResult
             }
             val args = msg.args as? JsonObject ?: JsonObject(emptyMap())
-            val conversation = voiceConversation
-            if (conversation != null) {
-                val result = conversation.execute(name, args, sessionID, languageTag) { currentTurn() }
-                if (!currentTurn()) return errorJson("Turn was interrupted")
-                _state.update { it.copy(activeTool = null).withUserContent(result?.userContent, result?.input) }
-                return result?.structuredContent ?: errorJson("Unknown catalog tool")
-            }
-            val frontendResult =
-                frontendTools.execute(name, args, sessionID) {
-                    currentTurn()
-                }
-            if (frontendResult != null) {
-                if (!currentTurn()) return errorJson("Turn was interrupted")
-                _state.update { it.copy(activeTool = null) }
-                return frontendResult
-            }
-            val client = mcpClient
-            if (client == null) {
-                _state.update { it.copy(activeTool = null) }
-                return errorJson("No MCP client")
-            }
-            require(name !in frontendToolNames) { "Frontend voice tool is unavailable: $name" }
-            val result = client.callTool(name, args, sessionID, locale = languageTag)
+            val result = conversation.execute(name, args, sessionID, languageTag) { currentTurn() }
             if (!currentTurn()) return errorJson("Turn was interrupted")
-            _state.update { it.copy(activeTool = null).withUserContent(result.userContent, result.input) }
-            if (result.isError) {
-                val errMsg = result.structuredContent["error"]?.jsonPrimitive?.content ?: "Tool error"
-                Log.e(TAG, "Tool $name failed: $errMsg")
-                appendToolDiagnostic(name, errMsg)
-            }
-            return result.structuredContent
+            _state.update { it.copy(activeTool = null).withUserContent(result?.userContent, result?.input) }
+            return result?.structuredContent ?: errorJson("Unknown catalog tool")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1284,49 +1137,18 @@ internal class DeviceVoiceSession(
                 sendToolResult(id, name, serverResult)
                 return
             }
-            val conversation = voiceConversation
-            if (conversation != null) {
-                val result =
-                    conversation.execute(
-                        name,
-                        msg.args as? JsonObject ?: JsonObject(emptyMap()),
-                        sessionID,
-                        languageTag,
-                    ) {
-                        ownsAttempt(attempt) && webSocket === origin
-                    }
-                if (!ownsAttempt(attempt) || webSocket !== origin) return
-                _state.update { it.copy(activeTool = null).withUserContent(result?.userContent, result?.input) }
-                sendToolResult(id, name, result?.structuredContent ?: errorJson("Unknown catalog tool"))
-                return
-            }
-            val frontendResult =
-                frontendTools.execute(name, msg.args as? JsonObject ?: JsonObject(emptyMap()), sessionID) {
+            val result =
+                conversation.execute(
+                    name,
+                    msg.args as? JsonObject ?: JsonObject(emptyMap()),
+                    sessionID,
+                    languageTag,
+                ) {
                     ownsAttempt(attempt) && webSocket === origin
                 }
-            if (frontendResult != null) {
-                if (!ownsAttempt(attempt) || webSocket !== origin) return
-                _state.update { it.copy(activeTool = null) }
-                sendToolResult(id, name, frontendResult)
-                return
-            }
-            val client = mcpClient
-            if (client == null) {
-                _state.update { it.copy(activeTool = null) }
-                sendToolResult(id, name, errorJson("No MCP client"))
-                return
-            }
-            val args = msg.args as? JsonObject ?: JsonObject(emptyMap())
-            require(name !in frontendToolNames) { "Frontend voice tool is unavailable: $name" }
-            val result = client.callTool(name, args, sessionID, locale = languageTag)
             if (!ownsAttempt(attempt) || webSocket !== origin) return
-            _state.update { it.copy(activeTool = null).withUserContent(result.userContent, result.input) }
-            if (result.isError) {
-                val errMsg = result.structuredContent["error"]?.jsonPrimitive?.content ?: "Tool error"
-                Log.e(TAG, "Tool $name failed: $errMsg")
-                appendToolDiagnostic(name, errMsg)
-            }
-            sendToolResult(id, name, result.structuredContent)
+            _state.update { it.copy(activeTool = null).withUserContent(result?.userContent, result?.input) }
+            sendToolResult(id, name, result?.structuredContent ?: errorJson("Unknown catalog tool"))
         } catch (e: VoiceMcpAuthChangedException) {
             if (ownsAttempt(attempt) && webSocket === origin) {
                 Log.i(TAG, "Service authentication changed before MCP tool call", e)
@@ -1368,7 +1190,7 @@ internal class DeviceVoiceSession(
         voiceModeChime.disconnected { }
         callController.endLocal()
         foreground.stop()
-        otherSetup = null
+        gatewaySetup = null
         // Preserve transcript so the user can review it after disconnecting. The failure stays
         // until the next attempt starts, whatever ends the session; its issue stays listed.
         issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY)
@@ -1400,7 +1222,7 @@ internal class DeviceVoiceSession(
         pendingNotifications.clear()
         callController.endLocal()
         foreground.stop()
-        otherSetup = null
+        gatewaySetup = null
         Log.e(TAG, "setError: $message")
         _state.update {
             it.copy(
@@ -1480,12 +1302,12 @@ internal class DeviceVoiceSession(
             restartModelSession(attempt, handoff)
             return
         }
-        val currentEngine = engine
-        if (currentEngine != null && currentEngine.engineType != VoiceLanguageModel.GATEWAY) {
+        val local = preparedLocalModel
+        if (local != null) {
             // A local model takes context only with a turn, so quiet changes wait for the next one.
             if (pendingNotifications.announces()) {
                 pendingNotifications.drain(announce = true)?.let {
-                    executeLocalTurn(attempt, it.text, currentEngine, serviceUpdate = true)
+                    executeLocalTurn(attempt, it.text, local.engine, serviceUpdate = true)
                 }
             }
         } else {
@@ -1505,14 +1327,12 @@ internal class DeviceVoiceSession(
         }
     }
 
-    // Keyword engines have no shared conversation; a switch changes only the selected service.
     private suspend fun switchServer(
         id: String,
         handoff: String?,
     ) {
         beforeServerSwitch()
-        val conversation = voiceConversation
-        if (conversation != null) conversation.switchTo(id, handoff) else settingsRepository.switchService(id)
+        conversation.switchTo(id, handoff)
     }
 
     // A new model session declares the active server's tools; the call, transcript, and pending alerts
@@ -1548,7 +1368,6 @@ internal class DeviceVoiceSession(
                                     .filter { it.isNotEmpty() }
                                     .joinToString("\n\n"),
                             tools = setup.tools,
-                            mcpClient = null,
                         )
                     prepared.engine.resetConversation(context)
                     if (!ownsAttempt(attempt)) return@withLock
@@ -1648,8 +1467,6 @@ internal class DeviceVoiceSession(
     private fun releaseEngine() {
         preparedLocalModel?.let(localModelOwner::release)
         preparedLocalModel = null
-        otherEngine?.close()
-        otherEngine = null
     }
 
     private fun closeWebSocket() {
