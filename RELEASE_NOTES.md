@@ -57,12 +57,14 @@
   **App info → ⋮ → Allow restricted settings**.
 
 - Connected glasses show each new notification of the apps selected under **Settings → Phone notifications**:
-  the app and title, then the text, cut to one screen, for five seconds. An update shows again only when Android
-  alerts for it, so progress and media updates do not. Up to three notifications that arrive together show in
-  turn, oldest first. During a voice session the transcript and tool content keep the glasses; new notifications
-  show after the session, unless they leave the shade first. Notifications posted while no glasses are
-  connected, or already in the shade when their app is selected, do not show. **Settings → Display → Show
-  notifications on glasses**, on by default, turns this off.
+  the app's icon beside the app and title, then the text, cut to one screen, for twenty seconds. Glasses that
+  show only text, such as Even G2 on its stock firmware, show a bullet in place of the icon, as do others when
+  the app's icon does not load. An update shows again only when Android alerts for it, so progress and media
+  updates do not. Up to three notifications that arrive together show in turn, oldest first. During a voice
+  session the transcript and tool content keep the glasses; new notifications show after the session, unless
+  they leave the shade first. Notifications posted while no glasses are connected, or already in the shade when
+  their app is selected, do not show. **Settings → Display → Show notifications on glasses**, on by default,
+  turns this off.
 
 - Android voice reads the notifications of the apps selected under **Settings → Phone notifications** when
   asked, for example "Any new messages?": the eight newest, each with its app, title, and text, or the last three
@@ -135,5 +137,7 @@
   transcripts, while on-device voice keeps it on the phone. Add that voice dismisses a notification it has read
   when asked, as a swipe would, and cannot reply or mark as read.
 - In `docs.gomode.dev/guide/android.md`, under Glasses, say that connected glasses show each new notification of
-  the selected apps for five seconds, up to three in turn, and hold them during a voice session until it ends.
-  Describe **Settings → Display → Show notifications on glasses**, on by default.
+  the selected apps for twenty seconds, up to three in turn, and hold them during a voice session until it ends.
+  Say that Halo and Even G2 on Faceclaw firmware show the app's icon beside the app and title, and that other
+  glasses show a bullet in its place. Show `e2e/screenshots/glasses/notification.webp` there. Describe
+  **Settings → Display → Show notifications on glasses**, on by default.

@@ -576,18 +576,18 @@ internal class GlassesOwner(
     }
 
     /**
-     * Shows each of [text], one phone notification's latest text, over the [show] frame and the logo
-     * animation on the glasses, below a notice and input inspection, and returns [GLASSES_NOTIFICATION_MS] after
-     * the glasses first draw any of it; a new text does not restart that time. When the call returns or
-     * its caller cancels it to show another, the last text stays up until the next call's first text
-     * replaces it or [endNotification] takes it down, so consecutive notifications never flash the frame
-     * between them. Never logs [text]:
-     * see PhoneNotifications. Main thread only; one caller, showPhoneNotifications.
+     * Shows each of [frames], one phone notification's latest frame, over the [show] frame and the logo
+     * animation on the glasses, below a notice and input inspection, and returns [GLASSES_NOTIFICATION_MS]
+     * after the glasses first draw any of them; a new frame does not restart that time. When the call
+     * returns or its caller cancels it to show another, the last frame stays up until the next call's
+     * first frame replaces it or [endNotification] takes it down, so consecutive notifications never flash
+     * the [show] frame between them. Never logs [frames]: see PhoneNotifications. Main thread only; one
+     * caller, showPhoneNotifications.
      */
-    suspend fun showNotification(text: Flow<String>) =
+    suspend fun showNotification(frames: Flow<GlassesFrame>) =
         coroutineScope {
             val drawn = CompletableDeferred<Unit>()
-            val updates = launch { text.collect { notification.value = ShownNotification(it, drawn) } }
+            val updates = launch { frames.collect { notification.value = ShownNotification(it, drawn) } }
             drawn.await()
             delay(GLASSES_NOTIFICATION_MS)
             updates.cancel()
@@ -877,7 +877,7 @@ internal class GlassesOwner(
                             when {
                                 inputs != null -> Drawn(GlassesFrame.Text(inspectionText(inputs, glasses.screenFit)))
                                 notice != null -> Drawn(GlassesFrame.Text(notice.message), notice)
-                                phone != null -> Drawn(GlassesFrame.Text(phone.text), notification = phone)
+                                phone != null -> Drawn(phone.frame, notification = phone)
                                 else -> Drawn(animation ?: frame)
                             }
                         }.distinctUntilChanged()
@@ -1001,10 +1001,10 @@ private class Notice(
     val message: String,
 )
 
-// One text of a [GlassesOwner.showNotification] call; [drawn], shared by the call's texts, completes when
-// the glasses first draw one. Identity tells texts apart, so each one draws.
+// One frame of a [GlassesOwner.showNotification] call; [drawn], shared by the call's frames, completes
+// when the glasses first draw one. Identity tells frames apart, so each one draws.
 private class ShownNotification(
-    val text: String,
+    val frame: GlassesFrame,
     val drawn: CompletableDeferred<Unit>,
 )
 

@@ -36,7 +36,7 @@ PUBLISHED_GLASSES = ROOT / "e2e" / "screenshots" / "glasses"
 FAILURES = ROOT / "android-screenshots-failures"
 DEVICE_DIRECTORY = "/sdcard/Pictures/gomode-screenshots"
 GLASSES_OUTPUT = ROOT / "android" / "gomode" / "build" / "glasses-animations"
-GLASSES_SCENARIOS = ("connect", "voice")
+GLASSES_SCENARIOS = ("connect", "notification", "voice")
 GLASSES_FILES = frozenset(f"{name}.webp" for name in GLASSES_SCENARIOS)
 SCENARIOS = (
     "connections",

@@ -7,9 +7,14 @@
 // again; the first post of an ongoing notification shows once. The older notifications that a new
 // app selection or a listener that binds again adds to the store stay off the glasses.
 //
-// The glasses show one notification at a time, as glassesNotificationText fits it on one screen,
-// for GLASSES_NOTIFICATION_MS after they draw it: long enough for a glance at a few lines, short
-// enough that the display returns to what it showed. Up to GLASSES_NOTIFICATION_QUEUE new
+// The glasses show one notification at a time for GLASSES_NOTIFICATION_MS after they draw it: long
+// enough to read a message of a few lines, short enough that the display returns to what it showed.
+// Glasses that draw images (GlassesImageDisplay) show one image that notificationImage draws: the
+// app's status-bar icon in white beside "App · Title", the text below, cut to fit the display, or to
+// the square inside a round one. Other glasses, and image ones when the icon does not load, show
+// glassesNotificationText: a bullet in place of the icon, so every notification reads the same way.
+// The icon loads from the posting app's resources each time the notification changes; an update that
+// keeps its text and icon pixels draws nothing new. Up to GLASSES_NOTIFICATION_QUEUE new
 // notifications wait or show, oldest first, so a burst reads in order; a newer one drops the oldest,
 // even the one showing. An update of one that waits or shows keeps its place and shows its latest
 // text; a quiet update of the one that shows leaves its time running, so a notification that changes
@@ -22,10 +27,31 @@
 // whole. With the setting off or no glasses connected, the queue empties and nothing new joins it, so
 // connecting glasses never replays older notifications.
 //
-// Notification text reaches the glasses only: nothing here logs it (see PhoneNotifications).
+// Notification text and icons reach the glasses only: nothing here logs them (see PhoneNotifications), and
+// icons load without Icon.loadDrawable for resources, which logs the icon it fails to find.
 package com.fghbuild.gomode.glasses
 
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.Icon
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
+import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withTranslation
 import com.fghbuild.gomode.notifications.PhoneNotification
+import com.fghbuild.gomode.sdk.v1.Display
+import com.fghbuild.gomode.sdk.v1.DisplayShape
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,12 +61,14 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.sqrt
 
 /** How long glasses show a phone notification after they draw it. */
-internal const val GLASSES_NOTIFICATION_MS = 5_000L
+internal const val GLASSES_NOTIFICATION_MS = 20_000L
 
 /** How old a notification's post may be when the store gains it for it to count as new. */
 internal const val GLASSES_NOTIFICATION_RECENT_MS = 10_000L
@@ -49,15 +77,19 @@ internal const val GLASSES_NOTIFICATION_RECENT_MS = 10_000L
 internal const val GLASSES_NOTIFICATION_QUEUE = 3
 
 private const val SEPARATOR = " · "
+
+// What a text frame shows in place of the app's icon. The stock G2 font draws it.
+private const val BULLET = "• "
 private const val ELLIPSIS = "…"
 private val WHITESPACE = Regex("\\s+")
 private val WORD_BREAKS = charArrayOf(' ', '\n')
 
 /**
  * Shows each new notification of [notifications], the store's newest-first list, on [glasses] while
- * [enabled] holds, as the header says. Returns only when cancelled.
+ * [enabled] holds, as the header says; [context] loads their icons. Returns only when cancelled.
  */
 internal suspend fun showPhoneNotifications(
+    context: Context,
     notifications: StateFlow<List<PhoneNotification>>,
     enabled: Flow<Boolean>,
     glasses: GlassesOwner,
@@ -95,14 +127,13 @@ internal suspend fun showPhoneNotifications(
                 glasses.endNotification()
                 return@collectLatest
             }
-            // Quiet updates change the text in place; the time runs from the first draw of this post.
-            val text =
-                combine(notifications, screen.filterNotNull()) { list, connected ->
-                    list
-                        .firstOrNull { it.key == head.key }
-                        ?.let { glassesNotificationText(it, connected.screenFit) }
-                }.filterNotNull().distinctUntilChanged()
-            glasses.showNotification(text)
+            // Quiet updates change the frame in place; the time runs from the first draw of this post.
+            val shown = notifications.map { list -> list.firstOrNull { it.key == head.key } }.distinctUntilChanged()
+            val frames =
+                combine(shown, screen.filterNotNull()) { notification, connected ->
+                    notification?.let { NotificationCard.of(context, it, connected) }
+                }.filterNotNull().distinctUntilChanged().map { it.frame() }
+            glasses.showNotification(frames)
             queue.update { queued -> queued.filter { it.key != head.key } }
         }
 }
@@ -140,19 +171,64 @@ private class FreshNotifications {
     }
 }
 
+// What glasses show of one notification on [screen]: [heading] and [body] beside [icon] when it
+// loaded, otherwise as text. Equal cards draw the same frame.
+private data class NotificationCard(
+    val heading: String,
+    val body: String,
+    val icon: IconPixels?,
+    val screen: GlassesLink.Connected,
+) {
+    fun frame(): GlassesFrame =
+        if (icon == null) {
+            GlassesFrame.Text(glassesNotificationText(heading, body, screen.screenFit))
+        } else {
+            GlassesFrame.Image(notificationImage(heading, body, icon.bitmap, screen.display))
+        }
+
+    companion object {
+        // Loads the icon only for glasses that draw images.
+        fun of(
+            context: Context,
+            notification: PhoneNotification,
+            screen: GlassesLink.Connected,
+        ): NotificationCard {
+            val display = screen.display
+            val icon =
+                notification.icon
+                    ?.takeIf { display.drawsImages }
+                    ?.let { iconBitmap(context, it, NotificationLayout(display).icon) }
+            return NotificationCard(heading(notification), oneLine(notification.text), icon?.let(::IconPixels), screen)
+        }
+    }
+}
+
+// A loaded icon, equal to another of the same pixels, since each post of a notification brings a new Icon.
+private class IconPixels(
+    val bitmap: Bitmap,
+) {
+    override fun equals(other: Any?): Boolean = other is IconPixels && bitmap.sameAs(other.bitmap)
+
+    override fun hashCode(): Int = bitmap.width
+}
+
+private fun oneLine(text: String) = text.trim().replace(WHITESPACE, " ")
+
+// The notification's app and title.
+private fun heading(notification: PhoneNotification): String =
+    listOf(notification.appName, notification.title).map(::oneLine).filter { it.isNotEmpty() }.joinToString(SEPARATOR)
+
 /**
- * The text glasses show for [notification]: its app and title on the first line, then its text, with
- * runs of whitespace as one space. When one screen of [fit] does not show it whole, the text keeps
- * its start, cut after a word, and an ellipsis marks the cut.
+ * The text glasses show for a notification: a bullet, its [heading] on the first line, then its [body].
+ * When one screen of [fit] does not show it whole, the text keeps its start, cut after a word, and an
+ * ellipsis marks the cut.
  */
 internal fun glassesNotificationText(
-    notification: PhoneNotification,
+    heading: String,
+    body: String,
     fit: ScreenFit,
 ): String {
-    fun oneLine(text: String) = text.trim().replace(WHITESPACE, " ")
-    val heading = listOf(notification.appName, notification.title).map(::oneLine).filter { it.isNotEmpty() }
-    val whole = listOf(heading.joinToString(SEPARATOR), oneLine(notification.text)).filter { it.isNotEmpty() }
-    val text = whole.joinToString("\n")
+    val text = listOf(BULLET + heading, body).filter { it.isNotEmpty() }.joinToString("\n")
     if (fit.fits(text)) return text
     // Bisects the longest start of [text] that fits with the ellipsis.
     var fitting = 0
@@ -180,3 +256,132 @@ private fun head(
         }
     return text.substring(0, cut).trimEnd()
 }
+
+// The body text's size: the display's shorter side over this, as 30 px on Even G2's 480 rows...
+private const val TEXT_DIVISOR = 16
+
+// ...but no smaller than Halo's text pages, which read at a glance.
+private const val MIN_TEXT_PX = 24
+
+// Sizes as multiples of the body text's: the bold heading, the icon, the gaps, and a rectangle's margin.
+private const val HEADING_SCALE = 16f / 15
+private const val ICON_SCALE = 28f / 15
+private const val GAP_SCALE = 2f / 3
+private const val MARGIN_SCALE = 0.8f
+
+// Lines a long heading wraps to beside the icon before an ellipsis cuts it.
+private const val HEADING_LINES = 2
+
+// The sizes and the box that a notification image takes on [display]: a rectangle inside a margin,
+// or the square inside a round display.
+private class NotificationLayout(
+    display: Display,
+) {
+    val text = maxOf(minOf(display.width, display.height) / TEXT_DIVISOR, MIN_TEXT_PX).toFloat()
+    val icon = (text * ICON_SCALE).toInt()
+    val gap = text * GAP_SCALE
+    val box =
+        if (display.shape == DisplayShape.Circle) {
+            val side = minOf(display.width, display.height) / sqrt(2f)
+            RectF(0f, 0f, side, side).apply { offset((display.width - side) / 2, (display.height - side) / 2) }
+        } else {
+            val margin = text * MARGIN_SCALE
+            RectF(margin, margin, display.width - margin, display.height - margin)
+        }
+}
+
+// [icon] drawn white in a [side]-pixel square, as the status bar draws it as a mask; null when it does not load.
+private fun iconBitmap(
+    context: Context,
+    icon: Icon,
+    side: Int,
+): Bitmap? {
+    val drawable = loadIcon(context, icon)?.mutate() ?: return null
+    val bitmap = createBitmap(side, side)
+    drawable.setBounds(0, 0, side, side)
+    drawable.colorFilter = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
+    drawable.draw(Canvas(bitmap))
+    return bitmap
+}
+
+// [icon]'s drawable, a resource looked up in its app's resources. Icon.loadDrawable would log the icon
+// it fails to find.
+private fun loadIcon(
+    context: Context,
+    icon: Icon,
+): Drawable? {
+    if (icon.type != Icon.TYPE_RESOURCE) return icon.loadDrawable(context)
+    return try {
+        val resources = context.packageManager.getResourcesForApplication(icon.resPackage)
+        ResourcesCompat.getDrawable(resources, icon.resId, null)
+    } catch (_: PackageManager.NameNotFoundException) {
+        // The app is gone, or Go Mode cannot see it.
+        null
+    } catch (_: RuntimeException) {
+        // Another app's drawable can fail to inflate in many ways; Icon.loadDrawable catches the same.
+        null
+    }
+}
+
+/**
+ * A notification on glasses that draw images: [icon], white on black, at the top left of the layout's
+ * box, [heading] in bold beside it on up to [HEADING_LINES] lines, and [body] below them on the lines
+ * left, cut with an ellipsis. The image is [display]'s size, so it shows as it is.
+ */
+internal fun notificationImage(
+    heading: String,
+    body: String,
+    icon: Bitmap,
+    display: Display,
+): Bitmap {
+    val layout = NotificationLayout(display)
+    val box = layout.box
+    val bitmap = createBitmap(display.width, display.height)
+    val canvas = Canvas(bitmap)
+    canvas.drawColor(Color.BLACK)
+    canvas.drawBitmap(icon, box.left, box.top, null)
+    val headingPaint =
+        TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.DEFAULT_BOLD
+            textSize = layout.text * HEADING_SCALE
+        }
+    val headingLeft = box.left + layout.icon + layout.gap
+    val headingText = textLayout(heading, headingPaint, (box.right - headingLeft).toInt(), HEADING_LINES)
+    // A heading of one line centres on the icon; a longer one starts at its top.
+    val headingTop = box.top + maxOf(0f, (layout.icon - headingText.height) / 2f)
+    draw(canvas, headingText, headingLeft, headingTop)
+    val bodyPaint =
+        TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = layout.text
+        }
+    val bodyTop = maxOf(box.top + layout.icon, headingTop + headingText.height) + layout.gap
+    val lines = ((box.bottom - bodyTop) / bodyPaint.fontSpacing).toInt()
+    if (body.isNotEmpty() && lines > 0) {
+        draw(canvas, textLayout(body, bodyPaint, box.width().toInt(), lines), box.left, bodyTop)
+    }
+    return bitmap
+}
+
+// [text] wrapped at [width] pixels on at most [lines] lines, the last cut with an ellipsis.
+private fun textLayout(
+    text: String,
+    paint: TextPaint,
+    width: Int,
+    lines: Int,
+): StaticLayout =
+    StaticLayout.Builder
+        .obtain(text, 0, text.length, paint, width)
+        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+        .setIncludePad(false)
+        .setEllipsize(TextUtils.TruncateAt.END)
+        .setMaxLines(lines)
+        .build()
+
+private fun draw(
+    canvas: Canvas,
+    text: StaticLayout,
+    left: Float,
+    top: Float,
+) = canvas.withTranslation(left, top) { text.draw(this) }

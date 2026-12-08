@@ -196,7 +196,7 @@ class GoModeApplication :
     internal suspend fun relayPhoneNotifications(owner: GlassesOwner) {
         val on =
             settingsRepository.settings.map { it.loadState == SettingsLoadState.Ready && it.showNotificationsOnGlasses }
-        showPhoneNotifications(phoneNotifications.notifications, on, owner)
+        showPhoneNotifications(this, phoneNotifications.notifications, on, owner)
     }
 
     // An owner that does not exist yet has no glasses connected; reading the glasses must not create one.

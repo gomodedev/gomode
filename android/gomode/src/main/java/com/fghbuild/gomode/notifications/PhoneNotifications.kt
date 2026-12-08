@@ -16,19 +16,21 @@
 // the store drops and gains again gets a new ID.
 //
 // Each notification also records whether the user can swipe it away (clearable: neither ongoing nor
-// FLAG_NO_CLEAR) and, for a Notification.MessagingStyle notification, its last MESSAGES_LIMIT messages.
+// FLAG_NO_CLEAR), its small icon, the status-bar icon its app set, and, for a Notification.MessagingStyle
+// notification, its last MESSAGES_LIMIT messages.
 //
 // dismiss() cancels a clearable notification by ID through the connected listener, as a swipe does; connect()
 // receives the listener's cancel and disconnect() drops it. The listener's removal callback then removes the
 // notification from the store.
 //
-// The store is the app's only copy: nothing in the Android app writes a notification to disk, a log, or
-// analytics, and a consumer that does must not exist. The read_notifications voice tool sends them to the
+// The store is the app's only copy: nothing in the Android app writes a notification or its icon to disk, a
+// log, or analytics, and a consumer that does must not exist. The read_notifications voice tool sends them to the
 // model; see NotificationTools for where its results go. The store skips Go Mode's own notifications, group
 // summaries, which repeat their children, and notifications with neither title nor text.
 package com.fghbuild.gomode.notifications
 
 import android.app.Notification
+import android.graphics.drawable.Icon
 import android.os.Parcelable
 import android.service.notification.StatusBarNotification
 import com.fghbuild.gomode.service.boundedModelText
@@ -54,6 +56,11 @@ data class PhoneNotification(
     val clearable: Boolean,
     /** A messaging-style notification's last messages, oldest first; empty for other styles. */
     val messages: List<PhoneMessage>,
+    /**
+     * The status-bar icon its app set, usually a resource of that app that a context loads; null when it
+     * set none. Android draws it as a mask in one colour.
+     */
+    val icon: Icon?,
 )
 
 /** One message of a messaging-style notification. */
@@ -189,6 +196,7 @@ class PhoneNotifications(
             alerts = !update || (notification.flags and QUIET_UPDATE_FLAGS) == 0,
             clearable = posted.isClearable && !posted.isOngoing,
             messages = messages(extras.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable::class.java)),
+            icon = notification.smallIcon,
         )
     }
 

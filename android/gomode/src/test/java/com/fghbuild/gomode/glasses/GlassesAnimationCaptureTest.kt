@@ -21,6 +21,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.drawable.Icon
 import androidx.core.graphics.createBitmap
 import com.fghbuild.eveng2.G2Arm
 import com.fghbuild.eveng2.G2Pair
@@ -31,6 +35,8 @@ import com.fghbuild.eveng2.testing.FakeG2Frame
 import com.fghbuild.eveng2.testing.fakeG2Scanner
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.notifications.PhoneNotifications
+import com.fghbuild.gomode.notifications.statusBarNotification
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.testing.FakeHaloTransport
@@ -40,6 +46,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -93,6 +100,13 @@ private const val G2_BLUE = 0x66
 // The stock font's size, which G2Panel's text calls use.
 private const val STOCK_FONT_PX = 20f
 
+// The app whose notification the notification scene shows.
+private const val CAPTURE_APP = "com.example.messages"
+
+// The chat bubble icon's side, and its dots' radius, as a status-bar icon's 24 dp at 4x.
+private const val ICON_PX = 96f
+private const val DOT_RADIUS = 7f
+
 // Where the scenes go, relative to the module directory that Gradle runs unit tests in.
 private val OUTPUT_DIR = File("build/glasses-animations")
 
@@ -134,6 +148,21 @@ class GlassesAnimationCaptureTest {
                 advanceTimeBy(SESSION_MS)
                 voice.value = false
                 advanceTimeBy(FAREWELL_TAIL_MS)
+            }
+            // A phone notification with its app's icon, for its time.
+            scene(directory, "notification", connected = true) { owner, _ ->
+                val store = PhoneNotifications(context.packageName)
+                store.connect(setOf(CAPTURE_APP), emptyList(), {}) { "Messages" }
+                backgroundScope.launch { showPhoneNotifications(context, store.notifications, flowOf(true), owner) }
+                runCurrent()
+                val posted =
+                    statusBarNotification(CAPTURE_APP, 1, System.currentTimeMillis()) {
+                        setSmallIcon(Icon.createWithBitmap(chatIcon()))
+                        setContentTitle("Ana")
+                        setContentText("Lunch at noon? I booked the place on 5th, the one with the patio.")
+                    }
+                store.post(posted) { "Messages" }
+                advanceTimeBy(GLASSES_NOTIFICATION_MS + FAREWELL_TAIL_MS)
             }
         }
 
@@ -184,6 +213,25 @@ class GlassesAnimationCaptureTest {
             job.cancel()
         }
     }
+}
+
+// A chat bubble with three dots cut out, an alpha mask like an app's status-bar icon.
+private fun chatIcon(): Bitmap {
+    val bitmap = createBitmap(ICON_PX.toInt(), ICON_PX.toInt())
+    val canvas = Canvas(bitmap)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    canvas.drawRoundRect(0f, 0f, ICON_PX, ICON_PX * 3 / 4, ICON_PX / 4, ICON_PX / 4, paint)
+    val tail =
+        Path().apply {
+            moveTo(ICON_PX / 4, ICON_PX * 5 / 8)
+            lineTo(ICON_PX / 8, ICON_PX)
+            lineTo(ICON_PX / 2, ICON_PX * 5 / 8)
+            close()
+        }
+    canvas.drawPath(tail, paint)
+    paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+    for (x in 1..3) canvas.drawCircle(ICON_PX * x / 4, ICON_PX * 3 / 8, DOT_RADIUS, paint)
+    return bitmap
 }
 
 // What the glasses showed from [start] to [end]: the frame presented before [start], if any, from

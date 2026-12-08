@@ -1,20 +1,29 @@
-// Tests phone notifications on fake Halo glasses: what shows, when, in which order, above what, and the setting.
+// Tests phone notifications on fake glasses: what shows, when, in which order, above what, how, and the setting.
 package com.fghbuild.gomode.glasses
 
 import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.bluetooth.BluetoothManager
-import android.os.Process
-import android.service.notification.StatusBarNotification
-import com.fghbuild.eveng2.G2Scanner
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.Icon
+import androidx.core.graphics.createBitmap
+import com.fghbuild.eveng2.G2Arm
+import com.fghbuild.eveng2.G2Pair
+import com.fghbuild.eveng2.G2Panel
+import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
+import com.fghbuild.eveng2.testing.FakeG2Frame
+import com.fghbuild.eveng2.testing.FakeG2Text
+import com.fghbuild.eveng2.testing.fakeG2Scanner
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.notifications.PhoneNotification
 import com.fghbuild.gomode.notifications.PhoneNotifications
+import com.fghbuild.gomode.notifications.statusBarNotification
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.testing.FakeHalo
@@ -43,8 +52,29 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.sqrt
 
 private const val CHAT = "com.example.chat"
+
+private val HALO = GlassesDevice.Halo("00:11:22:33:44:55")
+
+// Documentation-range addresses for the fake pair.
+private val G2 =
+    GlassesDevice.EvenG2(
+        G2Pair(
+            "7",
+            G2Arm(G2Side.LEFT, "00:00:5E:00:53:0A", "Even G2_7_L_00530A"),
+            G2Arm(G2Side.RIGHT, "00:00:5E:00:53:0B", "Even G2_7_R_00530B"),
+        ),
+    )
+
+// The first revision that GlassesOwner drives as Faceclaw firmware, which draws images.
+private const val FACECLAW = "Faceclaw/45"
+
+// A resource ID no installed app has.
+private const val MISSING_RESOURCE = 0x7f080001
+
+private const val ICON_PX = 24
 
 // The longest a connection's greeting may last.
 private const val GREETING_LIMIT_MS = 10_000L
@@ -61,6 +91,7 @@ class GlassesNotificationsTest {
     private val started = System.currentTimeMillis()
     private var posts = 0
     private val captured = PhoneNotifications(context.packageName)
+    private val firmware = FakeG2Firmware()
     private lateinit var owner: GlassesOwner
 
     @Before
@@ -88,16 +119,18 @@ class GlassesNotificationsTest {
                 alerts = true,
                 clearable = true,
                 messages = emptyList(),
+                icon = null,
             ),
         ) {
             val halo = halo()
-            assertFalse(halo.shows("Chat · Old\nBefore"))
+            assertFalse(halo.shows("• Chat · Old\nBefore"))
 
             post("ana", "Ana", "Lunch at noon?")
-            assertTrue(halo.shows("Chat · Ana\nLunch at noon?"))
-            advanceTimeBy(GLASSES_NOTIFICATION_MS - 1)
+            assertTrue(halo.shows("• Chat · Ana\nLunch at noon?"))
+            // Twenty seconds from the draw, long enough to read a few lines.
+            advanceTimeBy(19_999)
             runCurrent()
-            assertTrue(halo.shows("Chat · Ana\nLunch at noon?"))
+            assertTrue(halo.shows("• Chat · Ana\nLunch at noon?"))
             advanceTimeBy(2)
             runCurrent()
             assertTrue(halo.shows(""))
@@ -113,7 +146,7 @@ class GlassesNotificationsTest {
                     val message =
                         (1..GLASSES_NOTIFICATION_QUEUE + 2).firstOrNull {
                             halo.shows(
-                                "Chat · Message $it\nText $it",
+                                "• Chat · Message $it\nText $it",
                             )
                         }
                     advanceTimeBy(GLASSES_NOTIFICATION_MS + 1)
@@ -130,7 +163,7 @@ class GlassesNotificationsTest {
         runRelayTest {
             val halo = halo()
             post("ana", "Ana", "First")
-            assertTrue(halo.shows("Chat · Ana\nFirst"))
+            assertTrue(halo.shows("• Chat · Ana\nFirst"))
 
             // A voice start takes the notification down for the transcript.
             voice.value = true
@@ -146,10 +179,10 @@ class GlassesNotificationsTest {
             voice.value = false
             owner.show(GlassesFrame.Text(""))
             runCurrent()
-            assertTrue(halo.shows("Chat · Ana\nFirst"))
+            assertTrue(halo.shows("• Chat · Ana\nFirst"))
             advanceTimeBy(GLASSES_NOTIFICATION_MS + 1)
             runCurrent()
-            assertTrue(halo.shows("Chat · Bo\nSecond"))
+            assertTrue(halo.shows("• Chat · Bo\nSecond"))
         }
 
     @Test
@@ -164,10 +197,10 @@ class GlassesNotificationsTest {
             advanceTimeBy(GREETING_LIMIT_MS)
             runCurrent()
             assertTrue(halo.shows(""))
-            assertFalse(halo.everShowed("Chat · Ana\nGone"))
+            assertFalse(halo.everShowed("• Chat · Ana\nGone"))
 
             post("bo", "Bo", "Read elsewhere")
-            assertTrue(halo.shows("Chat · Bo\nRead elsewhere"))
+            assertTrue(halo.shows("• Chat · Bo\nRead elsewhere"))
             store.value = emptyList()
             runCurrent()
             assertTrue(halo.shows(""))
@@ -178,7 +211,7 @@ class GlassesNotificationsTest {
         runRelayTest {
             val halo = halo()
             post("ana", "Ana", "Shown")
-            assertTrue(halo.shows("Chat · Ana\nShown"))
+            assertTrue(halo.shows("• Chat · Ana\nShown"))
             enabled.value = false
             runCurrent()
             assertTrue(halo.shows(""))
@@ -198,27 +231,27 @@ class GlassesNotificationsTest {
         runRelayTest(notifications = captured.notifications) {
             val halo = halo()
             post(1, "Download", "10%") { setOnlyAlertOnce(true) }
-            assertTrue(halo.shows("Chat · Download\n10%"))
+            assertTrue(halo.shows("• Chat · Download\n10%"))
             advanceTimeBy(GLASSES_NOTIFICATION_MS + 1)
             runCurrent()
             post(1, "Download", "50%") { setOnlyAlertOnce(true) }
             // An ongoing notification's update is quiet without the flag too.
             post(2, "Song", "First") { setOngoing(true) }
-            assertTrue(halo.shows("Chat · Song\nFirst"))
+            assertTrue(halo.shows("• Chat · Song\nFirst"))
             advanceTimeBy(GLASSES_NOTIFICATION_MS + 1)
             runCurrent()
             post(2, "Song", "Second") { setOngoing(true) }
             advanceTimeBy(GLASSES_NOTIFICATION_MS)
             runCurrent()
             assertTrue(halo.shows(""))
-            assertFalse(halo.everShowed("Chat · Download\n50%"))
-            assertFalse(halo.everShowed("Chat · Song\nSecond"))
+            assertFalse(halo.everShowed("• Chat · Download\n50%"))
+            assertFalse(halo.everShowed("• Chat · Song\nSecond"))
 
             post(3, "Ana", "Hello")
             advanceTimeBy(GLASSES_NOTIFICATION_MS + 1)
             runCurrent()
             post(3, "Ana", "Two new messages")
-            assertTrue(halo.shows("Chat · Ana\nTwo new messages"))
+            assertTrue(halo.shows("• Chat · Ana\nTwo new messages"))
         }
 
     @Test
@@ -226,15 +259,15 @@ class GlassesNotificationsTest {
         runRelayTest(notifications = captured.notifications) {
             val halo = halo()
             // The store's StateFlow conflates both posts into the quiet update.
-            captured.post(statusBarNotification(1, "Route", "12 min") { setOngoing(true) }) { "Chat" }
-            captured.post(statusBarNotification(1, "Route", "11 min") { setOngoing(true) }) { "Chat" }
+            captured.post(chatNotification(1, "Route", "12 min") { setOngoing(true) }) { "Chat" }
+            captured.post(chatNotification(1, "Route", "11 min") { setOngoing(true) }) { "Chat" }
             assertFalse(
                 captured.notifications.value
                     .single()
                     .alerts,
             )
             runCurrent()
-            assertTrue(halo.shows("Chat · Route\n11 min"))
+            assertTrue(halo.shows("• Chat · Route\n11 min"))
         }
 
     @Test
@@ -243,19 +276,19 @@ class GlassesNotificationsTest {
             val halo = halo()
             post(1, "Route", "12 min") { setOngoing(true) }
             post(2, "Ana", "Hello")
-            val first = halo.messages.size - haloTextMessages("Chat · Route\n12 min").size
-            assertTrue(halo.shows("Chat · Route\n12 min"))
+            val first = halo.messages.size - haloTextMessages("• Chat · Route\n12 min").size
+            assertTrue(halo.shows("• Chat · Route\n12 min"))
             for (minutes in 11 downTo 10) {
                 advanceTimeBy(2_000)
                 post(1, "Route", "$minutes min") { setOngoing(true) }
-                assertTrue(halo.shows("Chat · Route\n$minutes min"))
+                assertTrue(halo.shows("• Chat · Route\n$minutes min"))
             }
             advanceTimeBy(GLASSES_NOTIFICATION_MS - 4_000 - 1)
             runCurrent()
-            assertTrue(halo.shows("Chat · Route\n10 min"))
+            assertTrue(halo.shows("• Chat · Route\n10 min"))
             advanceTimeBy(2)
             runCurrent()
-            assertTrue(halo.shows("Chat · Ana\nHello"))
+            assertTrue(halo.shows("• Chat · Ana\nHello"))
             assertFalse(halo.everShowed("", from = first))
         }
 
@@ -269,17 +302,17 @@ class GlassesNotificationsTest {
             post(2, "Bo", "Two, edited")
             advanceTimeBy(GLASSES_NOTIFICATION_MS + 1)
             runCurrent()
-            assertTrue(halo.shows("Chat · Bo\nTwo, edited"))
+            assertTrue(halo.shows("• Chat · Bo\nTwo, edited"))
 
             advanceTimeBy(GLASSES_NOTIFICATION_MS - 1_000)
             post(2, "Bo", "Two, again")
-            assertTrue(halo.shows("Chat · Bo\nTwo, again"))
+            assertTrue(halo.shows("• Chat · Bo\nTwo, again"))
             advanceTimeBy(GLASSES_NOTIFICATION_MS - 1)
             runCurrent()
-            assertTrue(halo.shows("Chat · Bo\nTwo, again"))
+            assertTrue(halo.shows("• Chat · Bo\nTwo, again"))
             advanceTimeBy(2)
             runCurrent()
-            assertTrue(halo.shows("Chat · Cy\nThree"))
+            assertTrue(halo.shows("• Chat · Cy\nThree"))
         }
 
     @Test
@@ -292,7 +325,7 @@ class GlassesNotificationsTest {
             assertTrue(halo.shows("Notice"))
             advanceTimeBy(GLASSES_PAGE_MIN_MS + 1)
             runCurrent()
-            assertTrue(halo.shows("Chat · Ana\nHello"))
+            assertTrue(halo.shows("• Chat · Ana\nHello"))
             advanceTimeBy(GLASSES_NOTIFICATION_MS - GLASSES_PAGE_MIN_MS)
             runCurrent()
             assertTrue(halo.shows(""))
@@ -307,14 +340,14 @@ class GlassesNotificationsTest {
             post(1, "Ana", "Hello")
             advanceTimeBy(2 * GLASSES_NOTIFICATION_MS)
             runCurrent()
-            assertFalse(halo.everShowed("Chat · Ana\nHello"))
+            assertFalse(halo.everShowed("• Chat · Ana\nHello"))
 
             inspection.close()
             runCurrent()
-            assertTrue(halo.shows("Chat · Ana\nHello"))
+            assertTrue(halo.shows("• Chat · Ana\nHello"))
             advanceTimeBy(GLASSES_NOTIFICATION_MS - 1)
             runCurrent()
-            assertTrue(halo.shows("Chat · Ana\nHello"))
+            assertTrue(halo.shows("• Chat · Ana\nHello"))
             advanceTimeBy(2)
             runCurrent()
             assertTrue(halo.shows(""))
@@ -326,109 +359,137 @@ class GlassesNotificationsTest {
             val app = context as GoModeApplication
             val settings = app.settingsRepository
             settings.settings.first { it.loadState == SettingsLoadState.Ready }
-            connectHalo()
+            connectGlasses()
             app.attachGlasses(owner)
             app.phoneNotifications.connect(setOf(CHAT), emptyList(), {}) { "Chat" }
             runCurrent()
             val halo = halo()
-            app.phoneNotifications.post(statusBarNotification(1, "Ana", "On") {}) { "Chat" }
+            app.phoneNotifications.post(chatNotification(1, "Ana", "On")) { "Chat" }
             runCurrent()
-            assertTrue(halo.shows("Chat · Ana\nOn"))
+            assertTrue(halo.shows("• Chat · Ana\nOn"))
 
             settings.updateShowNotificationsOnGlasses(false)
             settings.settings.first { !it.showNotificationsOnGlasses }
             runCurrent()
             assertTrue(halo.shows(""))
-            app.phoneNotifications.post(statusBarNotification(2, "Bo", "Off") {}) { "Chat" }
+            app.phoneNotifications.post(chatNotification(2, "Bo", "Off")) { "Chat" }
             advanceTimeBy(GLASSES_NOTIFICATION_MS)
             runCurrent()
-            assertFalse(halo.everShowed("Chat · Bo\nOff"))
+            assertFalse(halo.everShowed("• Chat · Bo\nOff"))
+        }
+
+    @Test
+    fun glassesThatDrawImagesShowTheAppsIconInWhiteBesideTheHeadingAndTheTextBelow() =
+        runRelayTest(notifications = captured.notifications, device = G2, revision = FACECLAW) {
+            val before = firmware.presented.size
+            post(1, "Ana", "Lunch at noon?") { setSmallIcon(Icon.createWithBitmap(square(Color.RED))) }
+            val frame = firmware.presented.last()
+            assertTrue(firmware.presented.size > before)
+            assertEquals(emptyList<FakeG2Text>(), frame.texts)
+            // The red icon draws white, a 56 px square inside the 24 px margin.
+            assertEquals(G2Panel.GREY_LEVELS - 1, frame.level(52, 52))
+            assertEquals(0, frame.level(10, 52))
+            assertTrue("heading beside the icon", frame.lit(100..600, 24..80))
+            assertTrue("text below", frame.lit(24..600, 100..160))
+            assertFalse("nothing further down", frame.lit(0..639, 200..479))
+
+            // A quiet update with the same text and icon pixels draws nothing new.
+            val drawn = firmware.presented.size
+            post(1, "Ana", "Lunch at noon?") {
+                setSmallIcon(Icon.createWithBitmap(square(Color.RED)))
+                setOnlyAlertOnce(true)
+            }
+            assertEquals(drawn, firmware.presented.size)
+            advanceTimeBy(GLASSES_NOTIFICATION_MS + 1)
+            runCurrent()
+            assertFalse(firmware.presented.last().lit(0..639, 0..479))
+        }
+
+    @Test
+    fun textOnlyGlassesShowABulletInPlaceOfTheIconAndOneLineOfText() =
+        runRelayTest(notifications = captured.notifications, device = G2) {
+            post(1, "Ana", "Hello  there\nfriend") { setSmallIcon(Icon.createWithBitmap(square(Color.WHITE))) }
+            // Runs of whitespace, newlines included, show as one space.
+            assertEquals("• Chat · Ana\nHello there friend", firmware.shownText())
+        }
+
+    @Test
+    fun anIconThatDoesNotLoadShowsTheBulletTextOnGlassesThatDrawImages() =
+        runRelayTest(notifications = captured.notifications) {
+            val halo = halo()
+            // The Chat app is not installed, so its resources do not load.
+            post(1, "Ana", "Hello") { setSmallIcon(Icon.createWithResource(CHAT, MISSING_RESOURCE)) }
+            assertTrue(halo.shows("• Chat · Ana\nHello"))
         }
 
     @Test
     fun aLongNotificationKeepsItsStartCutAfterAWord() {
         val fit = MaxCharsFit(24)
-        val notification =
-            PhoneNotification(
-                "k",
-                "n1",
-                "Chat",
-                "Ana",
-                "Lunch  at\nnoon tomorrow please",
-                0,
-                alerts = true,
-                clearable = true,
-                messages = emptyList(),
-            )
-        assertEquals("Chat · Ana\nLunch at…", glassesNotificationText(notification, fit))
-        assertEquals("Chat · Ana\nLunch", glassesNotificationText(notification.copy(text = "Lunch"), fit))
+        assertEquals(
+            "• Chat · Ana\nLunch at…",
+            glassesNotificationText("Chat · Ana", "Lunch at noon tomorrow please", fit),
+        )
+        assertEquals("• Chat · Ana\nLunch", glassesNotificationText("Chat · Ana", "Lunch", fit))
     }
 
-    // Connects a fake Halo, lets its greeting end, and runs the relay over [initial] and then [store]'s posts.
+    @Test
+    fun aNotificationImageOnHaloStaysInsideTheSquareInItsCircle() {
+        val image =
+            notificationImage(
+                "Messages · Ana Maria Rodrigues",
+                "Lunch at noon? I booked the place on 5th, the one with the patio. ".repeat(4),
+                square(Color.WHITE),
+                HALO_DISPLAY,
+            )
+        val side = HALO_DISPLAY.width / sqrt(2.0)
+        val inside = ((HALO_DISPLAY.width - side) / 2).toInt()..((HALO_DISPLAY.width + side) / 2).toInt()
+        val lit =
+            (0 until image.height).flatMap { y ->
+                (0 until image.width).filter { x -> image.getPixel(x, y) != Color.BLACK }.map { x -> x to y }
+            }
+        assertTrue("the image draws something", lit.isNotEmpty())
+        assertEquals(emptyList<Pair<Int, Int>>(), lit.filterNot { (x, y) -> x in inside && y in inside })
+    }
+
+    // Connects [device], fake glasses on G2 firmware [revision], lets its greeting end, and runs the relay
+    // over [initial] and then [store]'s posts.
     private fun runRelayTest(
         vararg initial: PhoneNotification,
         notifications: StateFlow<List<PhoneNotification>> = store,
+        device: GlassesDevice = HALO,
+        revision: String? = null,
         body: suspend TestScope.() -> Unit,
     ) = runTest {
+        firmware.revision = revision
         store.value = initial.toList()
         captured.connect(setOf(CHAT), emptyList(), {}) { "Chat" }
-        connectHalo()
+        connectGlasses(device)
         backgroundScope.launch { owner.trackVoice(voice) }
-        backgroundScope.launch { showPhoneNotifications(notifications, enabled, owner) }
+        backgroundScope.launch { showPhoneNotifications(context, notifications, enabled, owner) }
         runCurrent()
         body()
     }
 
-    // Connects a fake Halo through a new owner and lets its greeting end.
-    private suspend fun TestScope.connectHalo() {
+    // Connects fake [device] glasses through a new owner and lets its greeting end.
+    private suspend fun TestScope.connectGlasses(device: GlassesDevice = HALO) {
         owner =
             GlassesOwner(
                 backgroundScope,
                 context,
                 SettingsRepository(MemoryPreferences()),
                 transport,
-                G2Scanner(context),
-                FakeG2Firmware().connector,
+                fakeG2Scanner(G2.pair),
+                firmware.connector,
                 VoiceIssues(),
             )
         owner.start()
-        owner.connect(GlassesDevice.Halo("00:11:22:33:44:55"))
+        owner.connect(device)
         owner.state.first { it.link is GlassesLink.Connected }
         advanceTimeBy(GREETING_LIMIT_MS)
         runCurrent()
     }
 
     private fun halo(): FakeHalo = transport.halos.single()
-
-    // A notification of the Chat app as Android hands it to the listener, posted now.
-    private fun statusBarNotification(
-        id: Int,
-        title: String,
-        text: String,
-        build: Notification.Builder.() -> Unit,
-    ): StatusBarNotification {
-        val notification =
-            Notification
-                .Builder(context, "channel")
-                .setContentTitle(title)
-                .setContentText(text)
-                .apply(build)
-                .build()
-        // The system builds these; the only public constructor, deprecated with its score, is the test's way in.
-        @Suppress("DEPRECATION")
-        return StatusBarNotification(
-            CHAT,
-            CHAT,
-            id,
-            null,
-            0,
-            0,
-            0,
-            notification,
-            Process.myUserHandle(),
-            started + 60_000 + ++posts,
-        )
-    }
 
     private fun FakeHalo.shows(text: String): Boolean = lastSent(haloTextMessages(text))
 
@@ -445,6 +506,27 @@ class GlassesNotificationsTest {
         }
     }
 
+    // An opaque [color] square, as an app's status-bar icon bitmap.
+    private fun square(color: Int): Bitmap = createBitmap(ICON_PX, ICON_PX).apply { eraseColor(color) }
+
+    // Whether any pixel in [xs] by [ys] is lit.
+    private fun FakeG2Frame.lit(
+        xs: IntRange,
+        ys: IntRange,
+    ): Boolean = ys.any { y -> xs.any { x -> level(x, y) > 0 } }
+
+    // The Chat app's notification [id] as Android hands it to the listener, posted now.
+    private fun chatNotification(
+        id: Int,
+        title: String,
+        text: String,
+        configure: Notification.Builder.() -> Unit = {},
+    ) = statusBarNotification(CHAT, id, started + 60_000 + ++posts) {
+        setContentTitle(title)
+        setContentText(text)
+        configure()
+    }
+
     // Posts notification [id] of the Chat app to [captured], as Android delivers it to the listener.
     private fun TestScope.post(
         id: Int,
@@ -452,7 +534,7 @@ class GlassesNotificationsTest {
         text: String,
         build: Notification.Builder.() -> Unit = {},
     ) {
-        captured.post(statusBarNotification(id, title, text, build)) { "Chat" }
+        captured.post(chatNotification(id, title, text, build)) { "Chat" }
         runCurrent()
     }
 
@@ -473,6 +555,7 @@ class GlassesNotificationsTest {
                 alerts = true,
                 clearable = true,
                 messages = emptyList(),
+                icon = null,
             )
         store.value = listOf(posted) + store.value.filter { it.key != key }
         runCurrent()

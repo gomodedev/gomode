@@ -1,4 +1,4 @@
-// Shell notifications of a selected app show on fake Even G2 glasses while the app's setting is on, then leave them.
+// Shell notifications of a selected app show on fake Even G2 glasses while the setting is on, with a bullet or icon.
 package com.fghbuild.gomode.glasses
 
 import android.Manifest
@@ -6,8 +6,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import com.fghbuild.eveng2.G2Arm
 import com.fghbuild.eveng2.G2Pair
+import com.fghbuild.eveng2.G2Panel
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
+import com.fghbuild.eveng2.testing.FakeG2Frame
 import com.fghbuild.eveng2.testing.fakeG2Scanner
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
@@ -21,6 +23,7 @@ import com.fghbuild.gomode.notifications.ShellNotifications.select
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.testing.FakeHaloTransport
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -45,6 +48,12 @@ private val PAIR =
 private const val TIMEOUT_MS = 30_000L
 private const val POLL_MS = 50L
 private const val SETTLE_MS = 2_000L
+
+// The first revision that GlassesOwner drives as Faceclaw firmware, which draws images.
+private const val FACECLAW = "Faceclaw/45"
+
+// The square of the app icon in a notification image on the Even G2 panel.
+private val ICON = 24..80
 
 class PhoneNotificationsOnGlassesTest {
     @get:Rule
@@ -71,33 +80,20 @@ class PhoneNotificationsOnGlassesTest {
     }
 
     @Test
-    fun aPostedNotificationShowsForAFewSecondsAndNoneWithTheSettingOff() =
+    fun stockFirmwareShowsAPostedNotificationAfterABulletAndNoneWithTheSettingOff() =
         runBlocking {
             val firmware = FakeG2Firmware()
             val scope = MainScope()
             try {
-                val glasses =
-                    withContext(scope.coroutineContext) {
-                        GlassesOwner(
-                            scope,
-                            context,
-                            SettingsRepository(MemoryPreferences()),
-                            FakeHaloTransport(context),
-                            fakeG2Scanner(),
-                            firmware.connector,
-                            VoiceIssues(),
-                        ).also { it.connect(GlassesDevice.EvenG2(PAIR)) }
-                    }
-                withTimeout(TIMEOUT_MS) { glasses.state.first { it.link is GlassesLink.Connected } }
-                scope.launch { app.relayPhoneNotifications(glasses) }
+                relayTo(firmware, scope)
 
                 post("Ana", "Lunch")
                 val appName = awaitCaptured("Ana").appName
-                awaitShown(firmware) { it == "$appName · Ana\nLunch" }
-                // The connection's greeting yields to a blank display once the notification ends.
-                awaitShown(firmware) { it == "" }
+                awaitShown(firmware) { it == "• $appName · Ana\nLunch" }
 
+                // Turning the setting off takes it down, and nothing new shows.
                 setting(false)
+                awaitShown(firmware) { it == "" }
                 post("Bo", "Hidden")
                 awaitCaptured("Bo")
                 // Nothing signals a notification the relay skipped; give it time to show one.
@@ -107,6 +103,52 @@ class PhoneNotificationsOnGlassesTest {
                 scope.cancel()
             }
         }
+
+    @Test
+    fun faceclawFirmwareShowsAPostedNotificationWithItsAppsIcon() =
+        runBlocking {
+            val firmware = FakeG2Firmware().apply { revision = FACECLAW }
+            val scope = MainScope()
+            try {
+                relayTo(firmware, scope)
+                post("Ana", "Lunch")
+                awaitCaptured("Ana")
+                // One image, no stock-font text, whose icon draws white at the top left inside the margin,
+                // where no greeting frame draws.
+                val shown =
+                    withTimeoutOrNull(TIMEOUT_MS) {
+                        while (firmware.presented.lastOrNull()?.showsIcon() != true) delay(POLL_MS)
+                        true
+                    }
+                assertEquals("Glasses show the icon", true, shown)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    // Connects fake glasses on [firmware] through a new owner in [scope] and relays notifications to them.
+    private suspend fun relayTo(
+        firmware: FakeG2Firmware,
+        scope: CoroutineScope,
+    ) {
+        val glasses =
+            withContext(scope.coroutineContext) {
+                GlassesOwner(
+                    scope,
+                    context,
+                    SettingsRepository(MemoryPreferences()),
+                    FakeHaloTransport(context),
+                    fakeG2Scanner(),
+                    firmware.connector,
+                    VoiceIssues(),
+                ).also { it.connect(GlassesDevice.EvenG2(PAIR)) }
+            }
+        withTimeout(TIMEOUT_MS) { glasses.state.first { it.link is GlassesLink.Connected } }
+        scope.launch { app.relayPhoneNotifications(glasses) }
+    }
+
+    private fun FakeG2Frame.showsIcon(): Boolean =
+        texts.isEmpty() && ICON.any { y -> ICON.any { x -> level(x, y) == G2Panel.GREY_LEVELS - 1 } }
 
     // Saves the app's glasses notification setting and waits until its settings say so.
     private fun setting(on: Boolean) =
