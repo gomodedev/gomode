@@ -85,6 +85,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -385,10 +386,8 @@ internal class VoiceSession(
     private val clientStages: Boolean get() = clientRecognition || clientSpeech
     private val silent: Boolean get() = pinnedVoice?.silent == true
 
-    private val thinkingAudioJob =
+    init {
         scope.launchThinkingAudio(state, thinkingEarcon) { clientSpeech && !silent && it.needsThinkingAudio }
-
-    private val audioStateJob =
         if (callController.isSupported()) {
             scope.launch {
                 launch { issues.followAudioRoute(callController.audioState) }
@@ -398,9 +397,8 @@ internal class VoiceSession(
                     }
                 }
             }
-        } else {
-            null
         }
+    }
 
     override fun setError(message: String) {
         stopNetworkMonitoring()
@@ -1401,9 +1399,9 @@ internal class VoiceSession(
     }
 
     override fun close() {
-        audioStateJob?.cancel()
-        thinkingAudioJob.cancel()
         disconnect("session closed")
+        // close is terminal: no caller reconnects a closed session.
+        scope.cancel()
         pcFactory?.dispose()
         pcFactory = null
         RtcMicrophoneProcessing.release(state)

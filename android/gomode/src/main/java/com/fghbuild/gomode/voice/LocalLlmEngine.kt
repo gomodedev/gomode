@@ -575,38 +575,42 @@ internal class LocalLlmEngine(
                 var nativeParseFailure = false
                 var emittedText = false
                 try {
-                    activeRunner.generateStream(message).collect { reply ->
-                        // Gemma trims each content item in its template. Keep text chunk boundaries out of replay.
-                        reply.contents.contents.forEach { content ->
-                            if (content is Content.Text) {
-                                replayText.append(content.text)
-                            } else {
-                                if (replayText.isNotEmpty()) contents.add(Content.Text(replayText.toString()))
-                                replayText.clear()
-                                contents.add(content)
-                            }
-                        }
-                        calls.addAll(reply.toolCalls)
-                        reply.channels.forEach { (name, text) -> channels[name] = channels[name].orEmpty() + text }
-                        if (model.isLfm3) return@collect
-                        reply.contents.contents.filterIsInstance<Content.Text>().forEach { content ->
-                            if (!malformed) {
-                                if (decided) {
-                                    emittedText = true
-                                    onDelta(content.text)
+                    // A cancelled caller still drains native inference: LiteRT keeps generating after its
+                    // collector is cancelled, and nativeOperation must stay held until it ends.
+                    withContext(NonCancellable) {
+                        activeRunner.generateStream(message).collect { reply ->
+                            // Gemma trims each content item in its template. Keep text chunk boundaries out of replay.
+                            reply.contents.contents.forEach { content ->
+                                if (content is Content.Text) {
+                                    replayText.append(content.text)
                                 } else {
-                                    prefix.append(content.text)
-                                    val start = prefix.toString().trimStart()
-                                    when {
-                                        start.startsWith(MALFORMED_TOOL_PREFIX) -> {
-                                            malformed = true
-                                        }
+                                    if (replayText.isNotEmpty()) contents.add(Content.Text(replayText.toString()))
+                                    replayText.clear()
+                                    contents.add(content)
+                                }
+                            }
+                            calls.addAll(reply.toolCalls)
+                            reply.channels.forEach { (name, text) -> channels[name] = channels[name].orEmpty() + text }
+                            if (model.isLfm3) return@collect
+                            reply.contents.contents.filterIsInstance<Content.Text>().forEach { content ->
+                                if (!malformed) {
+                                    if (decided) {
+                                        emittedText = true
+                                        onDelta(content.text)
+                                    } else {
+                                        prefix.append(content.text)
+                                        val start = prefix.toString().trimStart()
+                                        when {
+                                            start.startsWith(MALFORMED_TOOL_PREFIX) -> {
+                                                malformed = true
+                                            }
 
-                                        !MALFORMED_TOOL_PREFIX.startsWith(start) -> {
-                                            decided = true
-                                            emittedText = true
-                                            onDelta(prefix.toString())
-                                            prefix.clear()
+                                            !MALFORMED_TOOL_PREFIX.startsWith(start) -> {
+                                                decided = true
+                                                emittedText = true
+                                                onDelta(prefix.toString())
+                                                prefix.clear()
+                                            }
                                         }
                                     }
                                 }

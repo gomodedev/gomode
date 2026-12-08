@@ -1923,6 +1923,52 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
+    fun `close cancels a local turn still in progress`() =
+        runTest {
+            val speech = FakeSpeech()
+            val repo = SettingsRepository(MemoryPreferences())
+            selectEngine(repo, VoiceLanguageModel.NEEDLE_WHISTLE)
+            val started = CompletableDeferred<Unit>()
+            val cancelled = CompletableDeferred<Unit>()
+            val session =
+                createSession(
+                    speech = speech,
+                    settingsRepo = repo,
+                    engineFactory = { engineType ->
+                        object : OnDeviceVoiceEngine {
+                            override val engineType = engineType
+
+                            override suspend fun initialize(context: EngineSessionContext) = Unit
+
+                            override suspend fun processTurn(
+                                input: UserTurnInput,
+                                onDelta: (String) -> Unit,
+                                onUsage: suspend (EngineUsage) -> Unit,
+                                onToolCall: suspend (com.fghbuild.voicegateway.sdk.v2.ToolCall) ->
+                                kotlinx.serialization.json.JsonElement?,
+                            ) {
+                                started.complete(Unit)
+                                try {
+                                    awaitCancellation()
+                                } finally {
+                                    cancelled.complete(Unit)
+                                }
+                            }
+
+                            override fun close() = Unit
+                        }
+                    },
+                )
+            session.connect()
+            requireNotNull(speech.resultCallback)("Hello")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(started.isCompleted)
+            session.close()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("the turn outlived its session", cancelled.isCompleted)
+        }
+
+    @Test
     fun `canceled local inference releases queued alerts when recognition ends without final speech`() =
         runTest {
             val speech = FakeSpeech()

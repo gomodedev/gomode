@@ -13,6 +13,7 @@ import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ToolManager
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -126,6 +128,55 @@ class LocalLlmEngineTest {
             assertEquals("Local model repeated a malformed tool-call prefix", failure?.message)
             assertEquals(listOf(EngineUsage(12, 3, 48, 8192), EngineUsage(24, 6, 48, 8192)), reports)
             engine.close()
+        }
+
+    // advanceUntilIdle settles every waiter, so the reset runs now if the cancelled turn released the lock.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a cancelled turn holds the native lock until its stream ends`() =
+        runTest {
+            val streaming = CompletableDeferred<Unit>()
+            val nativeDone = CompletableDeferred<Unit>()
+            val resets = mutableListOf<ConversationConfig>()
+            val engine =
+                LocalLlmEngine(
+                    RuntimeEnvironment.getApplication(),
+                    { _, _ ->
+                        object : EdgeLlmRunner {
+                            override val isModelLoaded = true
+                            override val backendName = "test"
+
+                            override fun getUsage(): EngineUsage? = null
+
+                            // Like LiteRT, generation continues whether or not its collector is cancelled.
+                            override suspend fun generateStream(message: Message): Flow<Message> =
+                                flow {
+                                    streaming.complete(Unit)
+                                    nativeDone.await()
+                                    emit(Message.model("Late."))
+                                }
+
+                            override fun replaceConversation(config: ConversationConfig) {
+                                resets.add(config)
+                            }
+
+                            override fun close() = Unit
+                        }
+                    },
+                    StandardTestDispatcher(testScheduler),
+                )
+            engine.initialize(sessionContext)
+            val turn = launch { engine.processTurn(UserTurnInput("Run"), {}, {}) { null } }
+            streaming.await()
+            turn.cancel()
+            val reset = launch { engine.resetConversation(sessionContext) }
+            advanceUntilIdle()
+            assertTrue("the reset overlapped native generation", resets.isEmpty())
+            nativeDone.complete(Unit)
+            reset.join()
+            assertTrue(turn.isCancelled)
+            assertEquals(1, resets.size)
+            engine.closeAndJoin()
         }
 
     private fun assertRecommendedSampler(config: ConversationConfig): SamplerConfig {

@@ -46,6 +46,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -218,7 +219,9 @@ internal class DeviceVoiceSession(
     // Pinned when a session starts; recovery keeps it.
     private var silent = false
 
-    private val thinkingAudioJob = scope.launchThinkingAudio(state, thinkingEarcon) { !silent && it.needsThinkingAudio }
+    init {
+        scope.launchThinkingAudio(state, thinkingEarcon) { !silent && it.needsThinkingAudio }
+    }
 
     private var connectJob: Job? = null
     private val networkMonitor = DefaultNetworkMonitor(appContext)
@@ -269,7 +272,7 @@ internal class DeviceVoiceSession(
     private val pendingNotifications =
         PendingVoiceContext { voiceConversation?.takeIf { it.isCurrent() } }
 
-    private val audioStateJob =
+    init {
         scope.launch {
             launch { issues.followAudioRoute(callController.audioState) }
             callController.audioState.collect { audio ->
@@ -278,8 +281,6 @@ internal class DeviceVoiceSession(
                 }
             }
         }
-
-    private val microphoneLevelJob =
         scope.launch {
             speech.microphoneRms.collect { rms ->
                 _state.update {
@@ -289,6 +290,7 @@ internal class DeviceVoiceSession(
                 }
             }
         }
+    }
 
     override fun connect(
         preserveTranscript: Boolean,
@@ -1458,10 +1460,10 @@ internal class DeviceVoiceSession(
     }
 
     override fun close() {
-        microphoneLevelJob.cancel()
-        thinkingAudioJob.cancel()
-        audioStateJob.cancel()
         disconnect("session closed")
+        // close is terminal: no caller reconnects a closed session. A local turn this cancels still
+        // drains its native inference (LocalLlmEngine.generateReply).
+        scope.cancel()
         speech.close()
     }
 
