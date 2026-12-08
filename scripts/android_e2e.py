@@ -173,6 +173,19 @@ def require_emulator(adb: str, serial: str) -> None:
         raise RuntimeError("Android tests require an emulator without a secure credential; device was not changed")
 
 
+def gradle(arguments: list[str], verbose: bool, environment: dict[str, str]) -> None:
+    """Run Gradle in android/ with the checked SDK, adding [environment]."""
+    sdk_script = pathlib.Path(__file__).with_name("android_sdk.py")
+    subprocess.run([sys.executable, str(sdk_script), "check"], check=True)
+    sdk = find_sdkmanager()
+    if sdk is None:
+        raise RuntimeError("Android SDK was not available after setup")
+    gradle_env = {**os.environ, "ANDROID_HOME": sdk[1], "ANDROID_SDK_ROOT": sdk[1], **environment}
+    log = "--console=plain" if verbose else "--quiet"
+    # android/gradle.properties owns Gradle daemon idle timeout, configuration cache, and in-process Kotlin.
+    subprocess.run(["./gradlew", *arguments, log], cwd=ROOT / "android", env=gradle_env, check=True)
+
+
 def prepare_apks(adb: str, serial: str, telecom: bool, verbose: bool, skip_build: bool) -> None:
     """Build unless skipped, then install each APK independently so completed installs survive retry."""
     modules = ["gomode", "car-dial-fixture"] if telecom else ["gomode"]
@@ -189,16 +202,8 @@ def prepare_apks(adb: str, serial: str, telecom: bool, verbose: bool, skip_build
         if missing:
             raise RuntimeError(f"Missing prebuilt APKs for --skip-build: {', '.join(missing)}")
     else:
-        sdk_script = pathlib.Path(__file__).with_name("android_sdk.py")
-        subprocess.run([sys.executable, str(sdk_script), "check"], check=True)
-        sdk = find_sdkmanager()
-        if sdk is None:
-            raise RuntimeError("Android SDK was not available after setup")
-        gradle_env = {**os.environ, "ANDROID_HOME": sdk[1], "ANDROID_SDK_ROOT": sdk[1], "ANDROID_SERIAL": serial}
         tasks = [f":{module}:{task}" for module in modules for task in ("assembleDebug", "assembleDebugAndroidTest")]
-        log = "--console=plain" if verbose else "--quiet"
-        # android/gradle.properties owns Gradle daemon idle timeout, configuration cache, and in-process Kotlin.
-        subprocess.run(["./gradlew", *tasks, log], cwd=ROOT / "android", env=gradle_env, check=True)
+        gradle(tasks, verbose, {"ANDROID_SERIAL": serial})
     for path in apk_paths:
         subprocess.run([adb, "-s", serial, "install", "-r", "-t", str(path)], check=True)
     if telecom:
@@ -657,10 +662,9 @@ def new_results() -> pathlib.Path:
 
 
 def run_capture_tests(port: int, arguments: dict[str, str], serial: str) -> int:
-    """Build and run explicit documentation captures on their hosted fixture."""
+    """Run explicit documentation captures on their hosted fixture; the caller installs the APKs once."""
     adb = adb_path()
     results = new_results()
-    prepare_apks(adb, serial, False, False, False)
     with forward_ports(adb, serial, [port]):
         result = run_suite(
             adb, serial, results, "captures", APP_RUNNER, {"baseUrl": f"http://localhost:{port}", **arguments}, False

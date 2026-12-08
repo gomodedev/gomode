@@ -1,25 +1,27 @@
-// Records Go Mode's glasses animations on fake Faceclaw Even G2 glasses as animated WebP for the screenshot runner.
+// Records Go Mode's glasses animations on fake Faceclaw Even G2 glasses as animated WebP in build/glasses-animations.
 //
 // Each scene runs the production GlassesOwner against FakeG2Firmware on a virtual clock, so a frame
 // lasts exactly as long as the owner and the link keep it, and two runs write the same bytes. The
 // recording is what the glasses were sent: each screen buffer that PRESENT showed, its 16 grey levels
-// drawn in G2 green. The firmware's glyphs are not available, so stock-font lines are drawn in the
-// platform font at their positions. scripts/android_screenshots.py runs this class with Android
-// animations on, since the owner plays still frames when they are off, compares two runs, and publishes
+// drawn in G2 green by Robolectric's native graphics. The firmware's glyphs are not available, so
+// stock-font lines are drawn in the platform font at their positions. Every unit test run records the
+// scenes; to look at one change in seconds:
+//
+// 	cd android && ./gradlew :gomode:testDebugUnitTest --tests '*GlassesAnimationCaptureTest'
+//
+// make screenshots-update runs this class twice, compares the runs, and publishes
 // e2e/screenshots/glasses/<scene>.webp.
 package com.fghbuild.gomode.glasses
 
 import android.Manifest
 import android.animation.ValueAnimator
+import android.app.Application
+import android.bluetooth.BluetoothManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.os.Environment
 import androidx.core.graphics.createBitmap
-import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.rule.GrantPermissionRule
 import com.fghbuild.eveng2.G2Arm
 import com.fghbuild.eveng2.G2Pair
 import com.fghbuild.eveng2.G2Panel
@@ -27,7 +29,6 @@ import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.eveng2.testing.FakeG2Frame
 import com.fghbuild.eveng2.testing.fakeG2Scanner
-import com.fghbuild.gomode.DocumentationCapture
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -49,11 +50,13 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
-import org.junit.Assume.assumeTrue
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 // Documentation-range addresses for the fake pair.
@@ -89,19 +92,20 @@ private const val G2_BLUE = 0x66
 // The stock font's size, which G2Panel's text calls use.
 private const val STOCK_FONT_PX = 20f
 
-@OptIn(ExperimentalCoroutinesApi::class)
-@RunWith(AndroidJUnit4::class)
-@DocumentationCapture
-class GlassesAnimationCaptureTest {
-    @get:Rule
-    val permissionRule: GrantPermissionRule =
-        GrantPermissionRule.grant(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+// Where the scenes go, relative to the module directory that Gradle runs unit tests in.
+private val OUTPUT_DIR = File("build/glasses-animations")
 
-    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class GlassesAnimationCaptureTest {
+    private val context: Application = RuntimeEnvironment.getApplication()
 
     @Before
     fun setUp() {
         Dispatchers.setMain(StandardTestDispatcher())
+        shadowOf(context).grantPermissions(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        shadowOf(context.getSystemService(BluetoothManager::class.java).adapter).setEnabled(true)
     }
 
     @After
@@ -112,13 +116,8 @@ class GlassesAnimationCaptureTest {
     @Test
     fun captureGlassesAnimations() =
         runTest {
-            assumeTrue(
-                "documentation captures require the explicit screenshot runner",
-                InstrumentationRegistry.getArguments().getString("gomodeScreenshots") == "true",
-            )
             check(ValueAnimator.areAnimatorsEnabled()) { "Glasses animations need Android animations on" }
-            val directory =
-                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "gomode-glasses")
+            val directory = OUTPUT_DIR
             check(directory.mkdirs() || directory.isDirectory) { "Could not create the animation directory" }
             directory.listFiles()?.forEach { check(it.delete()) { "Could not remove old animation ${it.name}" } }
 
