@@ -72,9 +72,15 @@
   model, so select only apps whose senders you trust; the setting says so beside **Apps**. Through a voice
   gateway, what the model reads is kept in the gateway's activity log for 90 days, like transcripts; on-device
   voice keeps it on the phone.
-  Hosts: `read_notifications` is now a reserved native tool name, like `hang_up`, `mute`, and `switch_server`;
-  voice setup rejects an MCP server that lists a tool by that name, and the shell rejects a frontend tool
-  registration that includes one.
+  Hosts: `read_notifications` and `dismiss_notification` are now reserved native tool names, like `hang_up`,
+  `mute`, and `switch_server`; voice setup rejects an MCP server that lists a tool by either name, and the shell
+  rejects a frontend tool registration that includes one.
+
+- Android voice dismisses a notification when asked, for example "Clear the parcel notification", as swiping it
+  away would, through the `dismiss_notification` tool, declared with `read_notifications`. It acts only on a
+  notification the conversation has read and the user can swipe away, without a confirmation; otherwise the
+  model hears why, such as that the notification already left the phone. Replying and marking as read are not
+  supported.
 
 ## Fixes
 
@@ -126,7 +132,8 @@
   Add that voice reads the selected apps' notifications when asked, leaving them on the phone and skipping
   ongoing ones, and that a message can try to steer the model, so select only apps whose senders you trust. Say
   that through a voice gateway what the model reads is kept in the gateway's activity log for 90 days, like
-  transcripts, while on-device voice keeps it on the phone.
+  transcripts, while on-device voice keeps it on the phone. Add that voice dismisses a notification it has read
+  when asked, as a swipe would, and cannot reply or mark as read.
 - In `docs.gomode.dev/guide/android.md`, under Glasses, say that connected glasses show each new notification of
   the selected apps for five seconds, up to three in turn, and hold them during a voice session until it ends.
   Describe **Settings → Display → Show notifications on glasses**, on by default.

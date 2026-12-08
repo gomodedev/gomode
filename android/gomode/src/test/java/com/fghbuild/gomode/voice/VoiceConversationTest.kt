@@ -896,7 +896,7 @@ class VoiceConversationTest {
                 val setup = owner.prepareLocal().setup
                 assertFalse(setup.tools.any { it.name == "read_notifications" })
                 // Notification access connects with an app selected; the next model session declares the tool.
-                store.connect(setOf("com.example.chat"), emptyList()) { "Chat" }
+                store.connect(setOf("com.example.chat"), emptyList(), {}) { "Chat" }
                 assertTrue(owner.restartLocal(setup).tools.any { it.name == "read_notifications" })
             } finally {
                 owner.finish()

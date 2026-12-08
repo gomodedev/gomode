@@ -736,7 +736,8 @@ class VoiceSessionLifecycleTest {
                 val settings = ServiceSettingsClient().fetch(url)
                 val mcp = prepareServiceMcp(url, settings, { null }, { null })
                 assertEquals(listOf("host_tool"), mcp.tools.map { it.name })
-                for (name in listOf("hang_up", "mute", "read_notifications", "switch_server")) {
+                val reserved = listOf("dismiss_notification", "hang_up", "mute", "read_notifications", "switch_server")
+                for (name in reserved) {
                     hostTool = name
                     val error =
                         runCatching { prepareServiceMcp(url, settings, { null }, { null }) }.exceptionOrNull()

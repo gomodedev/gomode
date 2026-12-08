@@ -10,7 +10,9 @@
 // Between onListenerConnected and onListenerDisconnected it follows the saved app selection and forwards
 // posts and removals; the system delivers those callbacks and this collector on the main thread. A revoked
 // grant or an unbind disconnects the listener, which empties the store; the platform's onDestroy disconnects
-// too. Android refuses the listener's calls as soon as it drops it, before onListenerDisconnected arrives.
+// too. While connected it lends the store its cancelNotification, through which voice dismisses a notification
+// as a swipe would; it logs no notification content. Android refuses the listener's calls as soon as it drops
+// it, before onListenerDisconnected arrives.
 package com.fghbuild.gomode.notifications
 
 import android.content.ComponentName
@@ -61,7 +63,7 @@ class NotificationCaptureService : NotificationListenerService() {
                                     endConnection()
                                     return@collect
                                 }
-                            app.phoneNotifications.connect(apps, active, ::appName)
+                            app.phoneNotifications.connect(apps, active, ::cancelNotification, ::appName)
                         }
                 }
             }

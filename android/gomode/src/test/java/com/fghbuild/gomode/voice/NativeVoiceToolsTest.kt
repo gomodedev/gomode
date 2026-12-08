@@ -27,7 +27,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeVoiceToolsTest {
-    private val notifications = PhoneNotifications("com.fghbuild.gomode")
+    private val notifications = ConversationNotifications(PhoneNotifications("com.fghbuild.gomode"))
 
     @Test
     fun `conversational tools offer hang up and require multiple servers for switching`() {
@@ -81,19 +81,19 @@ class NativeVoiceToolsTest {
     }
 
     @Test
-    fun `read_notifications is declared only when the session's readNotifications flag says the store captures`() {
+    fun `the notification tools are declared only when the session's readNotifications flag says the store captures`() {
         val settings = SettingsState()
         assertFalse(
-            "read_notifications" in nativeVoiceTools(settings, emptyList(), readNotifications = false).map { it.name },
+            nativeVoiceTools(settings, emptyList(), readNotifications = false).any { "notification" in it.name },
         )
         assertEquals(
-            listOf("hang_up", "mute", "read_notifications"),
+            listOf("hang_up", "mute", "read_notifications", "dismiss_notification"),
             nativeVoiceTools(settings, emptyList(), readNotifications = true).map { it.name },
         )
     }
 
     @Test
-    fun `read_notifications takes no arguments and answers without notification access`() =
+    fun `the notification tools check their arguments and answer without notification access`() =
         runTest {
             val repository = SettingsRepository(MemoryPreferences())
 
@@ -103,12 +103,30 @@ class NativeVoiceToolsTest {
                     args(payload),
                     repository,
                     notifications,
+                    "conversation",
                     { _, _ -> error("Reading must not switch servers") },
                     onMute = { error("Reading must not mute") },
                     onDisconnect = { error("Reading must keep the conversation connected") },
                 )
             assertEquals(setOf("unavailable"), read("{}")?.keys)
             assertTrue(runCatching { read("""{"app":"chat"}""") }.exceptionOrNull() is IllegalArgumentException)
+            for (payload in listOf("{}", """{"id":""}""", """{"id":1}""", """{"id":"n1","extra":true}""")) {
+                assertTrue(
+                    payload,
+                    runCatching {
+                        executeNativeVoiceTool(
+                            "dismiss_notification",
+                            args(payload),
+                            repository,
+                            notifications,
+                            "conversation",
+                            { _, _ -> error("Dismissing must not switch servers") },
+                            onMute = { error("Dismissing must not mute") },
+                            onDisconnect = { error("Dismissing must keep the conversation connected") },
+                        )
+                    }.exceptionOrNull() is IllegalArgumentException,
+                )
+            }
         }
 
     @Test
@@ -125,6 +143,7 @@ class NativeVoiceToolsTest {
                     args("""{"server_id":"$first"}"""),
                     repository,
                     notifications,
+                    "conversation",
                     { id, _ -> repository.switchService(id) },
                     {},
                 ) {
@@ -140,6 +159,7 @@ class NativeVoiceToolsTest {
                 args("""{"server_id":"$first"}"""),
                 repository,
                 notifications,
+                "conversation",
                 { id, _ -> repository.switchService(id) },
                 {},
             ) {
@@ -177,6 +197,7 @@ class NativeVoiceToolsTest {
                         args("""{"server_id":"$first","handoff":"The user wants the cedar report."}"""),
                         repository,
                         notifications,
+                        "conversation",
                         switch,
                         {},
                     ) {}
@@ -191,6 +212,7 @@ class NativeVoiceToolsTest {
                 args("""{"server_id":"$first","handoff":" The user wants the cedar report. "}"""),
                 repository,
                 notifications,
+                "conversation",
                 switch,
                 {},
             ) {}
@@ -200,6 +222,7 @@ class NativeVoiceToolsTest {
                 args("""{"server_id":"$second","handoff":" "}"""),
                 repository,
                 notifications,
+                "conversation",
                 switch,
                 {},
             ) {}
@@ -213,6 +236,7 @@ class NativeVoiceToolsTest {
                         args("""{"server_id":"$first","handoff":"$oversized"}"""),
                         repository,
                         notifications,
+                        "conversation",
                         switch,
                         {},
                     ) {}
@@ -242,6 +266,7 @@ class NativeVoiceToolsTest {
                             args(payload),
                             repository,
                             notifications,
+                            "conversation",
                             { _, _ -> error("Invalid arguments must not reach the switch") },
                             {},
                         ) {}
@@ -257,6 +282,7 @@ class NativeVoiceToolsTest {
                     ),
                     repository,
                     notifications,
+                    "conversation",
                     { id, _ -> repository.switchService(id) },
                     {
                     },
@@ -291,6 +317,7 @@ class NativeVoiceToolsTest {
                         args("{}"),
                         repository,
                         notifications,
+                        "conversation",
                         { id, _ -> repository.switchService(id) },
                         onMute = { mode = MicrophoneMode.MUTE_ONCE },
                         onDisconnect = { error("Mute must keep the conversation connected") },
@@ -306,6 +333,7 @@ class NativeVoiceToolsTest {
                         args("""{"extra":true}"""),
                         repository,
                         notifications,
+                        "conversation",
                         { id, _ -> repository.switchService(id) },
                         onMute = { mode = MicrophoneMode.MUTE_ONCE },
                         onDisconnect = {},

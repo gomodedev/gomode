@@ -42,8 +42,8 @@ internal abstract class ConversationVoiceSession(
     protected val languageTag: String,
     final override val issues: VoiceIssues,
     protected val callController: VoiceCallController,
-    // The store read_notifications reads.
-    private val phoneNotifications: PhoneNotifications,
+    // The store the notification tools read and dismiss from.
+    phoneNotifications: PhoneNotifications,
     // Runs before switch_server changes the active server.
     private val beforeServerSwitch: suspend () -> Unit,
     private val logTag: String,
@@ -63,6 +63,9 @@ internal abstract class ConversationVoiceSession(
     private val attemptGeneration = AtomicLong()
     private var toolWork = SupervisorJob()
     private val pendingGatewayTools = mutableMapOf<Long, Int>()
+
+    // The notification tools of this session's conversation, with the IDs its reads returned.
+    private val notifications = ConversationNotifications(phoneNotifications)
 
     /** Context and alerts waiting for the model to take them; see [flushPendingNotifications]. */
     protected val pendingNotifications = PendingVoiceContext { joinedConversation?.takeIf { it.isCurrent() } }
@@ -180,7 +183,8 @@ internal abstract class ConversationVoiceSession(
                     name,
                     call.args,
                     settingsRepository,
-                    phoneNotifications,
+                    notifications,
+                    sessionID,
                     switchServer = ::switchServer,
                     onMute = ::muteNextUtterance,
                     onDisconnect = { disconnect("assistant hang_up tool") },

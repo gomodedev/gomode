@@ -1,4 +1,4 @@
-// A WebRTC call through the controlled gateway reads the selected app's shell notifications with read_notifications.
+// A WebRTC call through the controlled gateway reads the selected app's shell notifications and dismisses one.
 package com.fghbuild.gomode.voice
 
 import android.Manifest
@@ -58,7 +58,7 @@ class NotificationsVoiceToolTest {
     }
 
     @Test
-    fun theModelReadsNotificationsAndTheyStayOnThePhone() =
+    fun theModelReadsNotificationsAndDismissesOne() =
         runBlocking<Unit> {
             ShellNotifications.post("parcel", "Delivered at the door")
             ShellNotifications.postConversation("Lunch", listOf("Ana" to "Noon at the cafe", "Me" to "Sure"))
@@ -97,14 +97,10 @@ class NotificationsVoiceToolTest {
                     }
                     val setup = fixture.setupMessages.single()
                     val tools = setup.getJSONArray("tools")
+                    val names = (0 until tools.length()).map { tools.getJSONObject(it).getString("name") }
                     assertTrue(
-                        tools.toString(),
-                        (0 until tools.length()).any {
-                            tools
-                                .getJSONObject(
-                                    it,
-                                ).getString("name") == "read_notifications"
-                        },
+                        names.toString(),
+                        names.containsAll(listOf("read_notifications", "dismiss_notification")),
                     )
                     assertTrue("notifications never enter the context unasked", "Delivered" !in setup.toString())
 
@@ -139,6 +135,20 @@ class NotificationsVoiceToolTest {
                     )
                     val shade = ShellNotifications.shell("cmd notification list")
                     assertTrue(shade, "gomode-parcel" in shade && "gomode-Lunch" in shade)
+
+                    val id = parcel.getString("id")
+                    val dismissed = call(fixture, "dismiss-1", "dismiss_notification", """{"id":"$id"}""")
+                    assertEquals(id, dismissed.getString("dismissed"))
+                    composeRule.waitUntil(TIMEOUT_MS) {
+                        "gomode-parcel" !in ShellNotifications.shell("cmd notification list")
+                    }
+                    assertTrue("gomode-Lunch" in ShellNotifications.shell("cmd notification list"))
+                    // The shade drops it before the listener hears; the store's answer needs the listener.
+                    withTimeout(TIMEOUT_MS) {
+                        app.phoneNotifications.notifications.first { list -> list.none { it.id == id } }
+                    }
+                    val repeated = call(fixture, "dismiss-2", "dismiss_notification", """{"id":"$id"}""")
+                    assertTrue(repeated.toString(), "no longer on the phone" in repeated.getString("error"))
                 } finally {
                     composeRule.runOnIdle { mounted.value = false }
                     composeRule.waitForIdle()
@@ -154,14 +164,21 @@ class NotificationsVoiceToolTest {
         withTimeout(TIMEOUT_MS) { captured.first { list -> titles.all { title -> list.any { it.title == title } } } }
     }
 
-    // The gateway asks for the tool as a model would and returns Go Mode's result.
     private fun read(
         fixture: ServerVoiceSwitchTest.HostedVoiceFixture,
         id: String,
+    ): JSONObject = call(fixture, id, "read_notifications", "{}")
+
+    // The gateway asks for the tool as a model would and returns Go Mode's result.
+    private fun call(
+        fixture: ServerVoiceSwitchTest.HostedVoiceFixture,
+        id: String,
+        name: String,
+        args: String,
     ): JSONObject {
         fixture.sessions
             .single()
-            .send("""{"kind":"tool.call","id":"$id","name":"read_notifications","args":{}}""")
+            .send("""{"kind":"tool.call","id":"$id","name":"$name","args":$args}""")
         composeRule.waitUntil(TIMEOUT_MS) { fixture.toolResults.any { it.optString("id") == id } }
         return fixture.toolResults.single { it.optString("id") == id }.getJSONObject("result")
     }

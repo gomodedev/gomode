@@ -328,7 +328,7 @@ class GlassesNotificationsTest {
             settings.settings.first { it.loadState == SettingsLoadState.Ready }
             connectHalo()
             app.attachGlasses(owner)
-            app.phoneNotifications.connect(setOf(CHAT), emptyList()) { "Chat" }
+            app.phoneNotifications.connect(setOf(CHAT), emptyList(), {}) { "Chat" }
             runCurrent()
             val halo = halo()
             app.phoneNotifications.post(statusBarNotification(1, "Ana", "On") {}) { "Chat" }
@@ -371,7 +371,7 @@ class GlassesNotificationsTest {
         body: suspend TestScope.() -> Unit,
     ) = runTest {
         store.value = initial.toList()
-        captured.connect(setOf(CHAT), emptyList()) { "Chat" }
+        captured.connect(setOf(CHAT), emptyList(), {}) { "Chat" }
         connectHalo()
         backgroundScope.launch { owner.trackVoice(voice) }
         backgroundScope.launch { showPhoneNotifications(notifications, enabled, owner) }

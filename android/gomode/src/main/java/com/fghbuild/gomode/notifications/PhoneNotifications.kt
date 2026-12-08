@@ -18,9 +18,13 @@
 // Each notification also records whether the user can swipe it away (clearable: neither ongoing nor
 // FLAG_NO_CLEAR) and, for a Notification.MessagingStyle notification, its last MESSAGES_LIMIT messages.
 //
+// dismiss() cancels a clearable notification by ID through the connected listener, as a swipe does; connect()
+// receives the listener's cancel and disconnect() drops it. The listener's removal callback then removes the
+// notification from the store.
+//
 // The store is the app's only copy: nothing in the Android app writes a notification to disk, a log, or
 // analytics, and a consumer that does must not exist. The read_notifications voice tool sends them to the
-// model; see ReadNotificationsTool for where its results go. The store skips Go Mode's own notifications, group
+// model; see NotificationTools for where its results go. The store skips Go Mode's own notifications, group
 // summaries, which repeat their children, and notifications with neither title nor text.
 package com.fghbuild.gomode.notifications
 
@@ -59,12 +63,29 @@ data class PhoneMessage(
     val text: String,
 )
 
+/** What [PhoneNotifications.dismiss] did. */
+enum class Dismissal {
+    DISMISSED,
+
+    /** The store does not hold the ID: the notification left the phone, or its app replaced it. */
+    GONE,
+
+    /** The user cannot swipe it away. */
+    NOT_CLEARABLE,
+
+    /** No listener is connected: notification access is off or no app is selected. */
+    NOT_CONNECTED,
+}
+
 class PhoneNotifications(
     private val ownPackage: String,
 ) {
     private val lock = Any()
     private var apps: Set<String> = emptySet()
     private var serial = 0L
+
+    // The connected listener's cancelNotification; null while disconnected.
+    private var cancel: ((key: String) -> Unit)? = null
     private val mutableNotifications = MutableStateFlow<List<PhoneNotification>>(emptyList())
 
     /** The captured notifications, newest first; empty without access or without selected apps. */
@@ -73,13 +94,18 @@ class PhoneNotifications(
     /** Whether the store captures: Go Mode has notification access and the user selected an app. */
     val capturing: Boolean get() = synchronized(lock) { apps.isNotEmpty() }
 
-    /** Captures from [selected] apps only, starting from [active], the notifications in the shade now. */
+    /**
+     * Captures from [selected] apps only, starting from [active], the notifications in the shade now. [cancel]
+     * cancels a notification by key through the connected listener.
+     */
     fun connect(
         selected: Set<String>,
         active: List<StatusBarNotification>,
+        cancel: (key: String) -> Unit,
         appName: (String) -> String,
     ) = synchronized(lock) {
         apps = selected - ownPackage
+        this.cancel = cancel
         val held = mutableNotifications.value.associateBy { it.key }
         mutableNotifications.value =
             active
@@ -113,8 +139,30 @@ class PhoneNotifications(
     fun disconnect() =
         synchronized(lock) {
             apps = emptySet()
+            cancel = null
             mutableNotifications.value = emptyList()
         }
+
+    /**
+     * Dismisses the notification with [id] as a swipe would, when the store holds it and the user can swipe it
+     * away. The store drops it when the listener reports the removal.
+     */
+    fun dismiss(id: String): Dismissal {
+        val (cancelling, key) =
+            synchronized(lock) {
+                val cancelling = cancel ?: return Dismissal.NOT_CONNECTED
+                val notification = mutableNotifications.value.firstOrNull { it.id == id } ?: return Dismissal.GONE
+                if (!notification.clearable) return Dismissal.NOT_CLEARABLE
+                cancelling to notification.key
+            }
+        return try {
+            cancelling(key)
+            Dismissal.DISMISSED
+        } catch (_: SecurityException) {
+            // Android dropped the listener before onListenerDisconnected arrived.
+            Dismissal.NOT_CONNECTED
+        }
+    }
 
     private fun capture(
         posted: StatusBarNotification,
