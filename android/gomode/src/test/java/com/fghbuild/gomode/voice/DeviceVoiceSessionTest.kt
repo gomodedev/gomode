@@ -26,7 +26,6 @@ import com.fghbuild.voicegateway.sdk.v2.UserMessage
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Message
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -222,7 +221,7 @@ class DeviceVoiceSessionTest {
                 runCurrent()
                 assertTrue(session.state.value.connected)
                 val conversation =
-                    DeviceVoiceSession::class.java.getDeclaredField("conversationID").run {
+                    ConversationVoiceSession::class.java.getDeclaredField("conversationID").run {
                         isAccessible = true
                         get(session)
                     }
@@ -252,7 +251,7 @@ class DeviceVoiceSessionTest {
                 assertTrue(session.state.value.connected)
                 assertEquals(
                     conversation,
-                    DeviceVoiceSession::class.java.getDeclaredField("conversationID").run {
+                    ConversationVoiceSession::class.java.getDeclaredField("conversationID").run {
                         isAccessible = true
                         get(session)
                     },
@@ -2171,7 +2170,6 @@ class DeviceVoiceSessionTest {
                 createSession(
                     speech = speech,
                     settingsRepo = repo,
-                    ioDispatcher = dispatcher,
                     localModelOwner = owner,
                     conversation = conversation,
                 )
@@ -2243,7 +2241,6 @@ class DeviceVoiceSessionTest {
                 createSession(
                     speech = speech,
                     settingsRepo = repo,
-                    ioDispatcher = dispatcher,
                     calls = calls,
                     localModelOwner = owner,
                     conversation = conversation,
@@ -2362,7 +2359,6 @@ class DeviceVoiceSessionTest {
                     speech = speech,
                     calls = calls,
                     settingsRepo = repo,
-                    ioDispatcher = dispatcher,
                     localModelOwner = owner,
                     conversation = conversation,
                 )
@@ -2454,7 +2450,6 @@ class DeviceVoiceSessionTest {
                 createSession(
                     speech = speech,
                     settingsRepo = repo,
-                    ioDispatcher = dispatcher,
                     localModelOwner = owner,
                     conversation = conversation,
                 )
@@ -2476,6 +2471,108 @@ class DeviceVoiceSessionTest {
             session.close()
             owner.close()
             testScheduler.runCurrent()
+        }
+
+    @Test
+    fun `sign-in change while the local model loads fails voice before the call starts`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            // The engine loads on its own scheduler, so the load stays in progress until the test runs it.
+            val loading = kotlinx.coroutines.test.TestCoroutineScheduler()
+            val repo = SettingsRepository(MemoryPreferences())
+            selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
+            val serviceID = repo.addService("Home", "https://home.example")
+            repo.settings.first { it.activeServiceId == serviceID }
+            val key = ServiceShellKey(serviceID, repo.settings.value.activeServiceURL)
+            val page = readyPage(key)
+            val conversation = localConversation(repo, mapOf(key to page))
+            val owner =
+                LocalModelOwner(
+                    RuntimeEnvironment.getApplication(),
+                    localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
+                    dispatcher,
+                ) {
+                    LocalLlmEngine(RuntimeEnvironment.getApplication(), { _, _ ->
+                        object : EdgeLlmRunner {
+                            override val isModelLoaded = true
+                            override val backendName = "test"
+
+                            override fun getUsage(): EngineUsage? = null
+
+                            override suspend fun generateStream(message: Message) = flowOf(Message.model("Hello"))
+
+                            override fun replaceConversation(config: ConversationConfig) = Unit
+
+                            override fun close() = Unit
+                        }
+                    }, StandardTestDispatcher(loading))
+                }
+            owner.select(
+                LocalModelSelection("en-US", conversation::prepareLocal, { true }, model = LocalLlmModel.GEMMA_4_E2B),
+            )
+            val calls = FakeVoiceCallController()
+            val session =
+                createSession(
+                    speech = FakeSpeech(),
+                    calls = calls,
+                    settingsRepo = repo,
+                    localModelOwner = owner,
+                    conversation = conversation,
+                )
+            try {
+                session.connect()
+                testScheduler.runCurrent()
+                assertEquals(LocalModelState.Preparing, owner.state.value)
+                // Another account signs in on the page; the prepared conversation admitted the previous one.
+                assertTrue(
+                    page.bearerStore.receive(
+                        Uri.parse(key.url),
+                        true,
+                        key.url,
+                        """{"authChanged":true,"nativeAccess":true}""",
+                    ),
+                )
+                assertFalse("Waiting for the model checks only authority", session.conversationChanged())
+                // Both schedulers use virtual time; a bounded number of rounds finishes the load and connect.
+                for (round in 1..20) {
+                    if (session.state.value.failure != null) break
+                    loading.advanceUntilIdle()
+                    testScheduler.runCurrent()
+                }
+                assertEquals(VOICE_CONVERSATION_ENDED_ERROR, session.state.value.failure)
+                assertEquals(0, calls.started)
+                assertEquals(0, calls.activated)
+            } finally {
+                session.close()
+                owner.close()
+                loading.advanceUntilIdle()
+                testScheduler.runCurrent()
+            }
+        }
+
+    @Test
+    fun `idle session reports an idle preparation whose conversation changed and leaves it to its owner`() =
+        runTest {
+            val repo = SettingsRepository(MemoryPreferences())
+            selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
+            val conversation = localConversation(repo)
+            val session = createSession(FakeSpeech(), settingsRepo = repo, conversation = conversation)
+            try {
+                assertFalse("No preparation began a conversation", session.conversationChanged())
+                val prepared = conversation.prepareLocal()
+                assertFalse(session.conversationChanged())
+                // LocalModelOwner ends its preparation's lifetime when it prepares again.
+                prepared.lifetime.finish()
+                assertTrue(session.conversationChanged())
+                // The idle session neither ends itself nor finishes the preparation's conversation.
+                session.announce("Build is waiting")
+                session.disconnect("test")
+                assertNull(session.state.value.failure)
+                assertNotNull(conversation.state.value)
+            } finally {
+                session.close()
+            }
         }
 
     @Test
@@ -2519,7 +2616,6 @@ class DeviceVoiceSessionTest {
                 createSession(
                     speech = speech,
                     settingsRepo = repo,
-                    ioDispatcher = dispatcher,
                     localModelOwner = owner,
                     conversation = conversation,
                 )
@@ -2619,7 +2715,6 @@ class DeviceVoiceSessionTest {
                 createSession(
                     speech = speech,
                     settingsRepo = repo,
-                    ioDispatcher = dispatcher,
                     localModelOwner = owner,
                     conversation = conversation,
                 )
@@ -2709,7 +2804,6 @@ class DeviceVoiceSessionTest {
                 createSession(
                     speech = speech,
                     settingsRepo = repo,
-                    ioDispatcher = dispatcher,
                     localModelOwner = owner,
                     conversation = conversation,
                 )
@@ -2803,7 +2897,6 @@ class DeviceVoiceSessionTest {
                 createSession(
                     speech = FakeSpeech(),
                     settingsRepo = repo,
-                    ioDispatcher = dispatcher,
                     localModelOwner = owner,
                     conversation = conversation,
                 )
@@ -2929,7 +3022,6 @@ class DeviceVoiceSessionTest {
         calls: VoiceCallController = NoopVoiceCallController(),
         languageTag: String = "en-US",
         settingsRepo: SettingsRepository = SettingsRepository(MemoryPreferences()),
-        ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
         conversation: VoiceConversation = defaultConversation(settingsRepo),
         localModelOwner: LocalModelOwner = (RuntimeEnvironment.getApplication() as GoModeApplication).localModelOwner,
         thinkingEarcon: ThinkingEarcon = RecordingThinkingEarcon(),
@@ -2952,7 +3044,6 @@ class DeviceVoiceSessionTest {
             webSocketFactory = { request, listener ->
                 factory(request, listener).also { transports.update { it + 1 } }
             },
-            ioDispatcher = ioDispatcher,
         )
 
     // Local-model sessions join a begun local conversation; others run against a gateway fixture.

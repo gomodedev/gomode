@@ -36,30 +36,22 @@ import com.fghbuild.voicegateway.sdk.v2.TurnState
 import com.fghbuild.voicegateway.sdk.v2.TurnStatus
 import com.fghbuild.voicegateway.sdk.v2.UserMessage
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -112,35 +104,41 @@ internal fun textSessionWebSocketURL(
  */
 internal class DeviceVoiceSession(
     private val appContext: Context,
-    private val settingsRepository: SettingsRepository,
+    settingsRepository: SettingsRepository,
     // Prepares each gateway connection from the ServiceCatalog, whose MCP clients declare the display.
-    private val conversation: VoiceConversation,
-    private val isAuthorityCurrent: () -> Boolean = { true },
-    private val languageTag: String,
-    override val issues: VoiceIssues,
+    conversation: VoiceConversation,
+    languageTag: String,
+    issues: VoiceIssues,
     private val localModelOwner: LocalModelOwner = (appContext.applicationContext as GoModeApplication).localModelOwner,
     private val speech: DeviceSpeech =
         settingsRepository.settings.value.voiceSetup.let {
             AndroidDeviceSpeech(appContext, languageTag, it.deviceSpeechVoice, it.deviceSpeechRate)
         },
     private val thinkingEarcon: ThinkingEarcon = AndroidThinkingEarcon(appContext),
-    private val callController: VoiceCallController = NoopVoiceCallController(),
-    // Runs before switch_server changes the active server.
-    private val beforeServerSwitch: suspend () -> Unit = {},
+    callController: VoiceCallController = NoopVoiceCallController(),
+    beforeServerSwitch: suspend () -> Unit = {},
     private val startupTiming: () -> VoiceStartupTiming? = { null },
+    // Tests replace the gateway transport: they deliver its frames on the test thread through the listener,
+    // read the frames sent, and refuse or throw on a send, which a socket to a local server does not do on
+    // demand.
+    // TODO: Production never varies this factory. Moving DeviceVoiceSessionTest's gateway cases and
+    // VoiceRecordingReplayTest to a MockWebServer WebSocket would deliver frames on OkHttp threads and need
+    // the cross-thread waits that commit a6357f08 removed, so it was left out of the session-core refactor.
+    // Remove the parameter, or narrow it to an internal transport interface, once the tests have a signal
+    // for frames that real threads deliver; then delete the RuntimeException catch in sendOn, which only the
+    // throwing fakes reach, since OkHttp's WebSocket.send returns false instead of throwing.
     private val webSocketFactory: (Request, WebSocketListener) -> WebSocket = { request, listener ->
         deviceWebSocketClient.newWebSocket(request, listener)
     },
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-) : VoiceSessionController {
-    // The session's part in [conversation]. While voice is off the session never touches it:
-    // LocalModelOwner may have begun it for a prepared local model. From connect until voice ends, the
-    // session ends it with voice. Its currency checks apply once the attempt holds it: after begin() for
-    // the gateway, or once LocalModelOwner.acquire returns, which may wait for a model load. Until then,
-    // service alerts and context changes stay pending, and conversationChanged() reports only a lost authority.
-    private var conversationRole = ConversationRole.NONE
-    private val voiceConversation: VoiceConversation?
-        get() = conversation.takeIf { conversationRole == ConversationRole.JOINED }
+) : ConversationVoiceSession(
+        settingsRepository,
+        conversation,
+        languageTag,
+        issues,
+        callController,
+        beforeServerSwitch,
+        TAG,
+    ) {
     private val foreground = VoiceForegroundLease(appContext)
     private val json =
         Json {
@@ -148,9 +146,6 @@ internal class DeviceVoiceSession(
             ignoreUnknownKeys = true
         }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var toolWork = SupervisorJob()
-    private val attemptGeneration = AtomicLong()
-    private val pendingGatewayTools = mutableMapOf<Long, Int>()
     private var awaitingModelTurn = false
 
     // Inference drain ownership survives output cancellation and is transferred
@@ -163,8 +158,6 @@ internal class DeviceVoiceSession(
     private val voiceModeChime =
         VoiceModeChime((appContext.applicationContext as GoModeApplication).voiceChimes.player())
 
-    private val _state = MutableStateFlow(VoiceState())
-    override val state: StateFlow<VoiceState> = _state.asStateFlow()
     val speechLanguageState = speech.languageState
     private var languageJob: Job? = null
 
@@ -203,7 +196,6 @@ internal class DeviceVoiceSession(
         get() = preparedLocalModel?.setup ?: gatewaySetup
     private val sessionTools: List<ToolDescriptor>
         get() = setup?.tools.orEmpty()
-    private var conversationID = UUID.randomUUID().toString()
 
     // Track reply completion across gaps between streamed speech fragments.
     private var turnIdle = false
@@ -213,7 +205,7 @@ internal class DeviceVoiceSession(
             speech,
             onSpeaking = {
                 thinkingEarcon.setThinking(false)
-                _state.update { it.copy(speaking = true) }
+                voiceState.update { it.copy(speaking = true) }
                 applyMicrophoneMode()
             },
             onDrained = ::onSpeechDrained,
@@ -225,21 +217,19 @@ internal class DeviceVoiceSession(
     private var awaitingReply = false
     private var pendingCancellations = 0
     private var remoteTurnActive = false
-    private val pendingNotifications =
-        PendingVoiceContext { voiceConversation?.takeIf { it.isCurrent() } }
 
     init {
         scope.launch {
             launch { issues.followAudioRoute(callController.audioState) }
             callController.audioState.collect { audio ->
-                _state.update {
+                voiceState.update {
                     it.withCallAudio(audio)
                 }
             }
         }
         scope.launch {
             speech.microphoneRms.collect { rms ->
-                _state.update {
+                voiceState.update {
                     val level =
                         if (it.connected && !it.muted) microphoneLevelFromRms(rms) else 0f
                     it.copy(micLevel = level)
@@ -258,7 +248,7 @@ internal class DeviceVoiceSession(
         }
         val timing = startupTimingOwner
         thinkingEarcon.setThinking(false)
-        _state.update {
+        voiceState.update {
             it.copy(turnState = TurnState.Idle, connected = false, listening = false, speaking = false, micLevel = 0f)
         }
         val attempt = invalidateAttempt()
@@ -286,18 +276,18 @@ internal class DeviceVoiceSession(
             pinnedVoice = null
             this.conversationID = conversationID ?: UUID.randomUUID().toString()
             clearTranscript()
-            _state.update { it.copy(usage = null, toolHistory = emptyList()) }
+            voiceState.update { it.copy(usage = null, toolHistory = emptyList()) }
         }
         if (!speech.isAvailable()) {
             setError("On-device speech recognition is not available")
             return
         }
         val engineType = settingsRepository.settings.value.voiceSetup.effectiveLanguageModel
-        conversationRole = ConversationRole.JOINING
+        startJoining()
         try {
             if (engineType == VoiceLanguageModel.GATEWAY) {
                 conversation.begin(preserveTranscript, this.conversationID)
-                conversationRole = ConversationRole.JOINED
+                finishJoining()
                 this.conversationID = conversation.sessionID
             }
         } catch (e: VoiceSetupException) {
@@ -324,7 +314,9 @@ internal class DeviceVoiceSession(
                         setStatus("Preparing local model…")
                         timing?.enter(VoiceStartupStage.MODEL)
                         preparedLocalModel = localModelOwner.acquire()
-                        conversationRole = ConversationRole.JOINED
+                        finishJoining()
+                        // An account change during the load leaves its prepared conversation stale.
+                        if (endIfConversationChanged()) return@launch
                         this@DeviceVoiceSession.conversationID = checkNotNull(preparedLocalModel).lifetime.sessionID
                     }
                     timing?.enter(VoiceStartupStage.TOOLS)
@@ -394,7 +386,7 @@ internal class DeviceVoiceSession(
         if (!ownsAttempt(attempt)) return
         // Changes since setup reach the model with its next turn.
         pendingNotifications.markContextChanged()
-        _state.update {
+        voiceState.update {
             it.copy(connectStatus = null, connected = true, failure = null)
         }
         issues.resolve(VoiceIssueKey.CONNECTION, VoiceIssueKey.GATEWAY)
@@ -474,7 +466,7 @@ internal class DeviceVoiceSession(
                         if (ownsAttempt(attempt) && (current == null || current === webSocket)) {
                             val transient =
                                 if (response == null) t is IOException else isTransientHTTPStatus(response.code)
-                            if (transient && (_state.value.connected || recoveryPolicy.recovering)) {
+                            if (transient && (voiceState.value.connected || recoveryPolicy.recovering)) {
                                 scheduleReconnect("Network connection lost")
                                 return@launch
                             }
@@ -495,7 +487,7 @@ internal class DeviceVoiceSession(
                     scope.launch {
                         if (ownsAttempt(attempt) && this@DeviceVoiceSession.webSocket === webSocket) {
                             if (code in setOf(1001, 1011, 1012, 1013, 1014) &&
-                                (_state.value.connected || recoveryPolicy.recovering)
+                                (voiceState.value.connected || recoveryPolicy.recovering)
                             ) {
                                 scheduleReconnect("Voice gateway restarting")
                             } else {
@@ -561,7 +553,7 @@ internal class DeviceVoiceSession(
         abandoned?.cancel()
         speech.stopListening()
         thinkingEarcon.setThinking(false)
-        _state.update {
+        voiceState.update {
             it.copy(
                 connected = false,
                 listening = false,
@@ -581,7 +573,7 @@ internal class DeviceVoiceSession(
                 }
                 reconnectJob = null
                 if (ownsAttempt(attempt) && recoveryPolicy.beginScheduledRecovery()) {
-                    recoveryContext = buildNetworkRecoveryContext(_state.value.transcript)
+                    recoveryContext = buildNetworkRecoveryContext(voiceState.value.transcript)
                     connect(preserveTranscript = true)
                 }
             }
@@ -615,9 +607,9 @@ internal class DeviceVoiceSession(
             val env = json.decodeFromString(MessageEnvelope.serializer(), text)
             when (env.kind) {
                 MessageKind.SessionStatus -> {
-                    if (!_state.value.connected) {
+                    if (!voiceState.value.connected) {
                         val status = json.decodeFromString(SessionStatus.serializer(), text)
-                        _state.update {
+                        voiceState.update {
                             it.copy(
                                 connectStatus = status.message,
                                 startupProgressAtMillis = SystemClock.elapsedRealtime(),
@@ -630,7 +622,7 @@ internal class DeviceVoiceSession(
                     Log.i(TAG, "session.ready received")
                     cancelReadinessTimeout()
                     recoveryPolicy.ready()
-                    _state.update {
+                    voiceState.update {
                         it.copy(connectStatus = null, connected = true, failure = null)
                     }
                     issues.resolve(VoiceIssueKey.CONNECTION, VoiceIssueKey.GATEWAY)
@@ -649,7 +641,7 @@ internal class DeviceVoiceSession(
 
                 MessageKind.SessionUsage -> {
                     val report = json.decodeFromString(SessionUsage.serializer(), text)
-                    _state.update { it.withUsageReport(report) }
+                    voiceState.update { it.withUsageReport(report) }
                 }
 
                 MessageKind.AssistantTextDelta -> {
@@ -670,10 +662,10 @@ internal class DeviceVoiceSession(
                     }
                     if (!suppressReply) {
                         if (msg.state != TurnState.Thinking) thinkingEarcon.setThinking(false)
-                        _state.update { it.copy(turnState = msg.state) }
+                        voiceState.update { it.copy(turnState = msg.state) }
                     }
                     if (msg.state == TurnState.Idle && !awaitingReply && pendingCancellations == 0) {
-                        if (!pendingGatewayTools.containsKey(attempt)) awaitingModelTurn = false
+                        if (!gatewayToolPending(attempt)) awaitingModelTurn = false
                         flushPendingNotifications()
                         if (!ownsAttempt(attempt) || webSocket !== origin) return
                         finalizeAssistantReply()
@@ -707,7 +699,7 @@ internal class DeviceVoiceSession(
                     turnIdle = !remoteTurnActive
                     flushAfterRemoteInterruption()
                     if (!ownsAttempt(attempt) || webSocket !== origin) return
-                    _state.update {
+                    voiceState.update {
                         it.copy(
                             speaking = false,
                             activeTool = null,
@@ -746,7 +738,7 @@ internal class DeviceVoiceSession(
     ) {
         if (delta.isEmpty() || suppressReply) return
         turnIdle = false
-        _state.update {
+        voiceState.update {
             it.withTranscriptChunk(TranscriptSpeaker.ASSISTANT, delta, responseID = responseID)
         }
         if (!silent) output.append(delta)
@@ -754,7 +746,7 @@ internal class DeviceVoiceSession(
 
     // Generation owns transcript boundaries; playback can finish between streamed fragments.
     private fun finalizeAssistantReply() {
-        _state.update { state ->
+        voiceState.update { state ->
             val last = state.transcript.lastOrNull()
             if (last?.speaker != TranscriptSpeaker.ASSISTANT || last.final) {
                 state
@@ -766,8 +758,8 @@ internal class DeviceVoiceSession(
 
     // Every attempt change stops the output, so a drained callback belongs to the current attempt.
     private fun onSpeechDrained() {
-        val attempt = attemptGeneration.get()
-        _state.update { it.copy(speaking = false) }
+        val attempt = currentAttempt
+        voiceState.update { it.copy(speaking = false) }
         flushPendingNotifications()
         if (!ownsAttempt(attempt)) return
         finishReply()
@@ -776,7 +768,7 @@ internal class DeviceVoiceSession(
     // A playback gap between streamed fragments does not finish the reply.
     private fun finishReply() {
         if (!turnIdle || output.active || remoteTurnActive || pendingUserUtterance != null) return
-        _state.update { it.copy(microphoneMode = it.microphoneMode.afterReply()) }
+        voiceState.update { it.copy(microphoneMode = it.microphoneMode.afterReply()) }
         maybeStartListening()
     }
 
@@ -784,18 +776,19 @@ internal class DeviceVoiceSession(
         attempt: Long,
         message: String,
     ) {
-        if (attempt != attemptGeneration.get()) return
+        if (attempt != currentAttempt) return
         setError(message)
     }
 
     private fun maybeStartListening() {
-        if (!_state.value.connected || _state.value.muted) return
-        if (_state.value.listening) return
-        val attempt = attemptGeneration.get()
+        if (!voiceState.value.connected || voiceState.value.muted) return
+        if (voiceState.value.listening) return
+        val attempt = currentAttempt
         val recognition = ++listeningGeneration
 
-        fun currentRecognition() = ownsAttempt(attempt) && recognition == listeningGeneration && _state.value.listening
-        _state.update { it.copy(listening = true) }
+        fun currentRecognition() =
+            ownsAttempt(attempt) && recognition == listeningGeneration && voiceState.value.listening
+        voiceState.update { it.copy(listening = true) }
         speech.startListening(
             onResult = { text -> if (currentRecognition()) handleUserUtterance(attempt, text) },
             onPartial = { text ->
@@ -805,7 +798,7 @@ internal class DeviceVoiceSession(
                         if (!ignoreNextRecognizedUtterance) interruptReply()
                     }
                     if (!ignoreNextRecognizedUtterance && currentRecognition()) {
-                        _state.update { it.withDeviceUserText(text, final = false) }
+                        voiceState.update { it.withDeviceUserText(text, final = false) }
                     }
                 }
             },
@@ -827,9 +820,9 @@ internal class DeviceVoiceSession(
     }
 
     private fun handleListeningIdle(attempt: Long) {
-        if (attempt != attemptGeneration.get()) return
+        if (attempt != currentAttempt) return
         userSpeechActive = false
-        _state.update { it.copy(listening = false, transcript = it.transcript.withoutUserDraft()) }
+        voiceState.update { it.copy(listening = false, transcript = it.transcript.withoutUserDraft()) }
         flushPendingNotifications()
         maybeStartListening()
     }
@@ -838,7 +831,7 @@ internal class DeviceVoiceSession(
         attempt: Long,
         text: String,
     ) {
-        if (attempt != attemptGeneration.get()) return
+        if (attempt != currentAttempt) return
         if (ignoreNextRecognizedUtterance) {
             ignoreNextRecognizedUtterance = false
             handleListeningIdle(attempt)
@@ -850,7 +843,7 @@ internal class DeviceVoiceSession(
         if (!ownsAttempt(attempt)) return
         turnIdle = false
         output.clear()
-        _state.update {
+        voiceState.update {
             it
                 .copy(
                     listening = false,
@@ -879,16 +872,16 @@ internal class DeviceVoiceSession(
 
     private fun stopPlayback() {
         output.stop()
-        _state.update { it.copy(speaking = false) }
+        voiceState.update { it.copy(speaking = false) }
     }
 
     private fun interruptReply() {
-        val attempt = attemptGeneration.get()
+        val attempt = currentAttempt
         val remote = preparedLocalModel == null
         if (suppressReply && (!remote || !remoteTurnActive)) return
         val generating =
             if (remote) {
-                remoteTurnActive || awaitingModelTurn || pendingGatewayTools.containsKey(attemptGeneration.get())
+                remoteTurnActive || awaitingModelTurn || gatewayToolPending()
             } else {
                 !turnIdle
             }
@@ -900,7 +893,7 @@ internal class DeviceVoiceSession(
         localTurnGeneration.incrementAndGet()
         finalizeAssistantReply()
         output.clear()
-        _state.update { it.copy(turnState = TurnState.Idle, activeTool = null) }
+        voiceState.update { it.copy(turnState = TurnState.Idle, activeTool = null) }
         if (!activeReply) return
         stopPlayback()
         // Playback may be the last owner holding context after generation finishes.
@@ -937,7 +930,7 @@ internal class DeviceVoiceSession(
                 }
                 if (endIfConversationChanged()) return@withLock
                 awaitingModelTurn = true
-                _state.update { it.copy(turnState = TurnState.Thinking) }
+                voiceState.update { it.copy(turnState = TurnState.Thinking) }
                 // Engine callbacks arrive in order; join the last Main delivery before
                 // tools or completion so finalization cannot overtake a queued text delta.
                 var lastDelta: Job? = null
@@ -965,7 +958,7 @@ internal class DeviceVoiceSession(
                                             inputTokens = usage.inputTokens,
                                             outputTokens = usage.outputTokens,
                                         )
-                                    _state.update {
+                                    voiceState.update {
                                         it.withUsageReport(
                                             SessionUsage(
                                                 MessageKind.SessionUsage,
@@ -1001,7 +994,7 @@ internal class DeviceVoiceSession(
                         finalizeAssistantReply()
                         output.finish()
                         turnIdle = true
-                        _state.update { it.copy(turnState = TurnState.Idle) }
+                        voiceState.update { it.copy(turnState = TurnState.Idle) }
                         finishReply()
                     }
                 } catch (e: CancellationException) {
@@ -1026,58 +1019,12 @@ internal class DeviceVoiceSession(
         turn: Long,
     ): JsonElement {
         if (!ownsAttempt(attempt)) return errorJson("Voice session ended.")
-        return coroutineScope {
-            val invocation = currentCoroutineContext().job
-            val cancellation = toolWork.invokeOnCompletion { invocation.cancel() }
-            try {
-                handleToolCallLocalOwned(msg, attempt, turn)
-            } finally {
-                cancellation.dispose()
-            }
-        }
-    }
-
-    private suspend fun handleToolCallLocalOwned(
-        msg: ToolCall,
-        attempt: Long,
-        turn: Long,
-    ): JsonElement {
-        fun currentTurn() = ownsAttempt(attempt) && turn == localTurnGeneration.get()
-        if (!currentTurn()) return errorJson("Turn was interrupted")
-        if (endIfConversationChanged()) return errorJson("Conversation authorization changed")
-        val name = msg.name
-        // Pin this call to its conversation before native/frontend dispatch can suspend.
-        val sessionID = conversationID
-        try {
-            _state.update { it.withToolCall(name) }
-            val serverResult =
-                executeNativeVoiceTool(
-                    name,
-                    msg.args,
-                    settingsRepository,
-                    switchServer = ::switchServer,
-                    onMute = ::muteNextUtterance,
-                    onDisconnect = { disconnect("assistant hang_up tool") },
-                )
-            if (serverResult != null) {
-                if (!currentTurn()) return errorJson("Turn was interrupted")
-                _state.update { it.copy(activeTool = null) }
-                return serverResult
-            }
-            val args = msg.args as? JsonObject ?: JsonObject(emptyMap())
-            val result = conversation.execute(name, args, sessionID, languageTag) { currentTurn() }
-            if (!currentTurn()) return errorJson("Turn was interrupted")
-            _state.update { it.copy(activeTool = null).withUserContent(result?.userContent, result?.input) }
-            return result?.structuredContent ?: errorJson("Unknown catalog tool")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!currentTurn()) return errorJson("Turn was interrupted")
-            if (endIfConversationChanged()) return errorJson("Conversation authorization changed")
-            _state.update { it.copy(activeTool = null) }
-            val errMsg = e.message ?: "Unknown error"
-            Log.e(TAG, "Tool $name threw: $errMsg", e)
-            return errorJson(errMsg)
+        val outcome = asToolWork { runTool(msg) { ownsAttempt(attempt) && turn == localTurnGeneration.get() } }
+        return when (outcome) {
+            is ToolOutcome.Result -> outcome.result
+            is ToolOutcome.Failed -> errorJson(outcome.message)
+            ToolOutcome.Stale -> errorJson("Turn was interrupted")
+            ToolOutcome.Ended -> errorJson("Conversation authorization changed")
         }
     }
 
@@ -1085,100 +1032,22 @@ internal class DeviceVoiceSession(
         msg: ToolCall,
         attempt: Long,
         origin: WebSocket,
-    ) {
-        if (!ownsAttempt(attempt)) return
-        coroutineScope {
-            val invocation = currentCoroutineContext().job
-            val cancellation = toolWork.invokeOnCompletion { invocation.cancel() }
-            try {
-                handleToolCallOwned(msg, attempt, origin)
-            } finally {
-                cancellation.dispose()
-            }
+    ) = runGatewayTool(attempt, ::flushAfterRemoteInterruption) {
+        awaitingModelTurn = true
+        when (val outcome = runTool(msg) { ownsAttempt(attempt) && webSocket === origin }) {
+            is ToolOutcome.Result -> sendToolResult(msg.id, msg.name, outcome.result)
+            is ToolOutcome.Failed -> sendToolResult(msg.id, msg.name, errorJson(outcome.message))
+            ToolOutcome.Stale, ToolOutcome.Ended -> Unit
         }
     }
 
-    private suspend fun handleToolCallOwned(
-        msg: ToolCall,
-        attempt: Long,
-        origin: WebSocket,
-    ) {
-        if (voiceConversation != null) awaitingModelTurn = true
-        pendingGatewayTools[attempt] = (pendingGatewayTools[attempt] ?: 0) + 1
-        try {
-            dispatchToolCall(msg, attempt, origin)
-        } finally {
-            val pending = (pendingGatewayTools[attempt] ?: 1) - 1
-            if (pending == 0) pendingGatewayTools.remove(attempt) else pendingGatewayTools[attempt] = pending
-            if (voiceConversation != null && ownsAttempt(attempt)) flushAfterRemoteInterruption()
-        }
-    }
-
-    private suspend fun dispatchToolCall(
-        msg: ToolCall,
-        attempt: Long,
-        origin: WebSocket,
-    ) {
-        if (!ownsAttempt(attempt) || webSocket !== origin) return
-        if (endIfConversationChanged()) return
-        val id = msg.id
-        val name = msg.name
-        // Pin this call to its conversation before native/frontend dispatch can suspend.
-        val sessionID = conversationID
-        try {
-            _state.update { it.withToolCall(name) }
-            val serverResult =
-                executeNativeVoiceTool(
-                    name,
-                    msg.args,
-                    settingsRepository,
-                    switchServer = ::switchServer,
-                    onMute = ::muteNextUtterance,
-                    onDisconnect = { disconnect("assistant hang_up tool") },
-                )
-            if (serverResult != null) {
-                if (!ownsAttempt(attempt) || webSocket !== origin) return
-                _state.update { it.copy(activeTool = null) }
-                sendToolResult(id, name, serverResult)
-                return
-            }
-            val result =
-                conversation.execute(
-                    name,
-                    msg.args as? JsonObject ?: JsonObject(emptyMap()),
-                    sessionID,
-                    languageTag,
-                ) {
-                    ownsAttempt(attempt) && webSocket === origin
-                }
-            if (!ownsAttempt(attempt) || webSocket !== origin) return
-            _state.update { it.copy(activeTool = null).withUserContent(result?.userContent, result?.input) }
-            sendToolResult(id, name, result?.structuredContent ?: errorJson("Unknown catalog tool"))
-        } catch (e: VoiceMcpAuthChangedException) {
-            if (ownsAttempt(attempt) && webSocket === origin) {
-                Log.i(TAG, "Service authentication changed before MCP tool call", e)
-                endForConversationChange()
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!ownsAttempt(attempt) || webSocket !== origin) return
-            _state.update { it.copy(activeTool = null) }
-            val errMsg = e.message ?: "Unknown error"
-            Log.e(TAG, "Tool $name threw: $errMsg", e)
-            sendToolResult(id, name, errorJson(errMsg))
-        }
-    }
-
-    override fun disconnect(reason: String) {
-        Log.i(TAG, "Voice ended: $reason")
+    override fun stopAfterDisconnect() {
         stopNetworkMonitoring()
         recoveryPolicy.reset()
         recoveryContext = ""
         pinnedVoice = null
         languageJob?.cancel()
         languageJob = null
-        leaveConversation()
         thinkingEarcon.setThinking(false)
         invalidateAttempt()
         connectJob?.cancel()
@@ -1196,33 +1065,11 @@ internal class DeviceVoiceSession(
         callController.endLocal()
         foreground.stop()
         gatewaySetup = null
-        // Preserve transcript so the user can review it after disconnecting. The failure stays
-        // until the next attempt starts, whatever ends the session; its issue stays listed.
-        issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY)
-        _state.value =
-            VoiceState(
-                failure = _state.value.failure,
-                usage = _state.value.usage,
-                toolHistory = _state.value.toolHistory,
-                transcript =
-                    _state.value.transcript
-                        .withoutUserDraft()
-                        .map { it.copy(final = true) },
-            ).withCallAudio(callController.audioState.value)
+        voiceState.update { it.copy(transcript = it.transcript.withoutUserDraft()) }
     }
 
-    override fun conversationChanged() =
-        when (conversationRole) {
-            ConversationRole.NONE -> false
-            ConversationRole.JOINING -> !conversation.hasAuthority()
-            ConversationRole.JOINED -> !conversation.isCurrent()
-        }
-
-    override fun setError(message: String) {
+    override fun stopAfterFailure() {
         stopNetworkMonitoring()
-        issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY)
-        issues.raise(VoiceIssueKey.CONNECTION, message)
-        leaveConversation()
         thinkingEarcon.setThinking(false)
         invalidateAttempt()
         connectJob?.cancel()
@@ -1235,36 +1082,23 @@ internal class DeviceVoiceSession(
         callController.endLocal()
         foreground.stop()
         gatewaySetup = null
-        Log.e(TAG, "setError: $message")
-        _state.update {
-            it.copy(
-                connectStatus = null,
-                connected = false,
-                listening = false,
-                speaking = false,
-                turnState = TurnState.Idle,
-                activeTool = null,
-                failure = message,
-                micLevel = 0f,
-                transcript = it.transcript.withoutUserDraft(),
-            )
-        }
+        voiceState.update { it.copy(micLevel = 0f, transcript = it.transcript.withoutUserDraft()) }
     }
 
     override fun setMicrophoneMode(mode: MicrophoneMode) {
-        _state.update { it.copy(microphoneMode = mode) }
+        voiceState.update { it.copy(microphoneMode = mode) }
         applyMicrophoneMode()
     }
 
-    private fun muteNextUtterance() {
+    override fun muteNextUtterance() {
         ignoreNextRecognizedUtterance = true
         setMicrophoneMode(MicrophoneMode.MUTE_ONCE)
     }
 
     private fun applyMicrophoneMode() {
-        if (_state.value.muted) {
+        if (voiceState.value.muted) {
             speech.stopListening()
-            _state.update { it.copy(listening = false, micLevel = 0f) }
+            voiceState.update { it.copy(listening = false, micLevel = 0f) }
         } else {
             maybeStartListening()
         }
@@ -1275,22 +1109,7 @@ internal class DeviceVoiceSession(
     }
 
     override fun clearTranscript() {
-        _state.update { it.copy(transcript = emptyList(), userContent = null) }
-    }
-
-    override fun announce(text: String) {
-        if (_state.value.failure != null) return
-        if (!pendingNotifications.addAlert(text)) {
-            setError("Too many pending service alerts. Reconnect voice.")
-            return
-        }
-        flushPendingNotifications()
-    }
-
-    override fun contextChanged() {
-        if (_state.value.failure != null) return
-        pendingNotifications.markContextChanged()
-        flushPendingNotifications()
+        voiceState.update { it.copy(transcript = emptyList(), userContent = null) }
     }
 
     override fun close() {
@@ -1301,24 +1120,11 @@ internal class DeviceVoiceSession(
         speech.close()
     }
 
-    private fun leaveConversation() {
-        if (conversationRole != ConversationRole.NONE) conversation.finish()
-        conversationRole = ConversationRole.NONE
-    }
+    override fun contextUpdateBlocked() =
+        userSpeechActive || output.active || awaitingModelTurn || !voiceState.value.connected || gatewayToolPending()
 
-    private fun flushPendingNotifications(allowResponse: Boolean = true) {
-        if (userSpeechActive || output.active || awaitingModelTurn) return
-        val attempt = attemptGeneration.get()
-        if (endIfConversationChanged()) return
-        if (!_state.value.connected ||
-            (voiceConversation != null && pendingGatewayTools.containsKey(attemptGeneration.get()))
-        ) {
-            return
-        }
-        voiceConversation?.takeModelRestart()?.let { handoff ->
-            restartModelSession(attempt, handoff)
-            return
-        }
+    override fun deliverPendingContext(allowResponse: Boolean) {
+        val attempt = currentAttempt
         val local = preparedLocalModel
         if (local != null) {
             // A local model takes context only with a turn, so quiet changes wait for the next one.
@@ -1344,21 +1150,11 @@ internal class DeviceVoiceSession(
         }
     }
 
-    private suspend fun switchServer(
-        id: String,
-        handoff: String?,
-    ) {
-        beforeServerSwitch()
-        conversation.switchTo(id, handoff)
-    }
-
     // A new model session declares the active server's tools; the call, transcript, and pending alerts
     // stay. The new session hears only [handoff].
-    private fun restartModelSession(
-        attempt: Long,
-        handoff: String,
-    ) {
-        val conversation = checkNotNull(voiceConversation)
+    override fun restartModelSession(handoff: String) {
+        val attempt = currentAttempt
+        val conversation = checkNotNull(joinedConversation)
         val prepared = preparedLocalModel
         if (prepared == null) {
             Log.i(TAG, "Restarting the gateway session with the active server's tools")
@@ -1409,7 +1205,7 @@ internal class DeviceVoiceSession(
             !remoteTurnActive &&
             !awaitingReply &&
             pendingCancellations == 0 &&
-            !pendingGatewayTools.containsKey(attemptGeneration.get())
+            !gatewayToolPending()
         ) {
             awaitingModelTurn = false
         }
@@ -1418,7 +1214,7 @@ internal class DeviceVoiceSession(
 
     private fun setStatus(status: String) {
         Log.i(TAG, status)
-        _state.update { it.copy(connectStatus = status, failure = null) }
+        voiceState.update { it.copy(connectStatus = status, failure = null) }
     }
 
     private fun send(text: String) {
@@ -1493,10 +1289,8 @@ internal class DeviceVoiceSession(
     }
 
     private fun invalidateAttempt(): Long {
-        val attempt = attemptGeneration.incrementAndGet()
+        val attempt = nextAttempt()
         ignoreNextRecognizedUtterance = false
-        toolWork.cancel()
-        toolWork = SupervisorJob()
         pendingUserUtterance = null
         userSpeechActive = false
         output.stop()
@@ -1504,7 +1298,7 @@ internal class DeviceVoiceSession(
         return attempt
     }
 
-    private fun ownsAttempt(attempt: Long): Boolean = attemptGeneration.get() == attempt && isAuthorityCurrent()
+    // An attempt also ends once the conversation's owner withdraws authority, as a car call does when its
+    // page stops being ready.
+    override fun ownsAttempt(attempt: Long): Boolean = super.ownsAttempt(attempt) && conversation.hasAuthority()
 }
-
-private enum class ConversationRole { NONE, JOINING, JOINED }

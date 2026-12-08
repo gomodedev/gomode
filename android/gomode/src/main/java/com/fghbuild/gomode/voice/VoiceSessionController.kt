@@ -55,7 +55,9 @@ internal interface VoiceSessionController {
     /**
      * conversationChanged reports whether the VoiceConversation of the attempt that [connect] started is
      * no longer current. While the attempt waits to begin or acquire that conversation, it reports only
-     * whether the conversation's owner withdrew its authority.
+     * whether the conversation's owner withdrew its authority. While voice is off, it reports whether a
+     * VoiceConversation that another owner began, such as an idle local model preparation, is no longer
+     * current.
      */
     fun conversationChanged(): Boolean
 
@@ -138,13 +140,3 @@ internal fun VoiceSessionController.endForSignInChange() {
  * conversation changed underneath it, with an error naming the cause.
  */
 internal fun VoiceSessionController.endForConversationChange() = setError(VOICE_CONVERSATION_ENDED_ERROR)
-
-/**
- * endIfConversationChanged ends the session when [VoiceSessionController.conversationChanged]
- * and reports whether it did.
- */
-internal fun VoiceSessionController.endIfConversationChanged(): Boolean {
-    if (!conversationChanged()) return false
-    endForConversationChange()
-    return true
-}

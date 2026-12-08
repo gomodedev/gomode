@@ -97,7 +97,6 @@ class SpeechTextFilterSessionTest {
                         ready.complete(listener)
                         socket
                     },
-                    ioDispatcher = Dispatchers.Unconfined,
                 )
 
             suspend fun connect(): WebSocketListener {

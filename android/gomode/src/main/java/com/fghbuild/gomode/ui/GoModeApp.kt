@@ -380,7 +380,7 @@ internal fun GoModeApp(
                 VoiceSession(
                     context.applicationContext,
                     settingsRepository,
-                    voiceConversation = voiceConversation,
+                    conversation = voiceConversation,
                     languageTag = settings.voiceLanguageTag,
                     issues = voiceIssues,
                     callController = voiceCallController,
@@ -536,7 +536,7 @@ internal fun GoModeApp(
     val voiceSessionActive = voiceState.active
     LaunchedEffect(voiceConversation, gatewayState, catalogState, activeKey, voiceState.connected) {
         if (!carVoiceBusy && gatewayState != null) {
-            if (!voiceConversation.isCurrent()) {
+            if (voiceSession.conversationChanged()) {
                 voiceSession.endForSignInChange()
                 if (localSelection != null) localModelOwner.restartConversation()
             } else if (voiceSessionActive) {
@@ -758,7 +758,7 @@ internal fun GoModeApp(
                     catalogState = catalogState,
                     onRetryService = serviceCatalog::retry,
                     onAuthInvalidated = {
-                        if (!carVoiceBusy && !voiceConversation.isCurrent()) {
+                        if (!carVoiceBusy && manualVoiceSession.conversationChanged()) {
                             manualVoiceSession.endForSignInChange()
                             if (localSelection != null) localModelOwner.restartConversation()
                         }

@@ -353,7 +353,7 @@ class CarDialVoiceOwnerTest {
                 VoiceSession(
                     context,
                     repository,
-                    voiceConversation =
+                    conversation =
                         VoiceConversation(
                             repository,
                             ServiceSettingsClient(),

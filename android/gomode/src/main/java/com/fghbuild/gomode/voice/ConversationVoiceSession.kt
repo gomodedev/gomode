@@ -1,0 +1,307 @@
+// Joins a voice session to its VoiceConversation: attempts, tool dispatch, pending context, and teardown.
+package com.fghbuild.gomode.voice
+
+import android.util.Log
+import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.voicegateway.sdk.v2.ToolCall
+import com.fghbuild.voicegateway.sdk.v2.TurnState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * ConversationVoiceSession owns what DeviceVoiceSession and VoiceSession share about the
+ * VoiceConversation they join; each subclass owns its transport.
+ *
+ * Role: while voice is off the session never finishes [conversation] or ends itself because of it;
+ * LocalModelOwner may have begun it for a prepared local model, and [conversationChanged] only reports
+ * whether that conversation is no longer current. From connect until voice ends, the session ends it with
+ * voice. Its currency checks apply once the attempt holds it, after begin() for the gateway or once
+ * LocalModelOwner.acquire returns, which may wait for a model load. Until then, service alerts and context
+ * changes stay pending, and [conversationChanged] reports only a lost authority. Disconnect and setError
+ * finish the conversation once.
+ *
+ * Attempts: each connect starts an attempt; a callback acts only while its attempt owns the session,
+ * and starting another cancels the tool work of earlier ones. Gateway tool calls of the current attempt
+ * hold back context updates until they end.
+ */
+internal abstract class ConversationVoiceSession(
+    protected val settingsRepository: SettingsRepository,
+    protected val conversation: VoiceConversation,
+    protected val languageTag: String,
+    final override val issues: VoiceIssues,
+    protected val callController: VoiceCallController,
+    // Runs before switch_server changes the active server.
+    private val beforeServerSwitch: suspend () -> Unit,
+    private val logTag: String,
+) : VoiceSessionController {
+    protected val voiceState = MutableStateFlow(VoiceState())
+    final override val state: StateFlow<VoiceState> = voiceState.asStateFlow()
+
+    // The client-owned identity every model session of one conversation sends.
+    protected var conversationID = UUID.randomUUID().toString()
+
+    private var role = Role.NONE
+
+    /** The VoiceConversation once the attempt holds it; null while voice is off or joining. */
+    protected val joinedConversation: VoiceConversation?
+        get() = conversation.takeIf { role == Role.JOINED }
+
+    private val attemptGeneration = AtomicLong()
+    private var toolWork = SupervisorJob()
+    private val pendingGatewayTools = mutableMapOf<Long, Int>()
+
+    /** Context and alerts waiting for the model to take them; see [flushPendingNotifications]. */
+    protected val pendingNotifications = PendingVoiceContext { joinedConversation?.takeIf { it.isCurrent() } }
+
+    /** Marks that connect started; teardown now finishes [conversation]. */
+    protected fun startJoining() {
+        role = Role.JOINING
+    }
+
+    /** Marks that the attempt holds [conversation]; its currency checks now apply. */
+    protected fun finishJoining() {
+        role = Role.JOINED
+    }
+
+    private fun leaveConversation() {
+        if (role != Role.NONE) conversation.finish()
+        role = Role.NONE
+    }
+
+    final override fun conversationChanged() =
+        when (role) {
+            Role.NONE -> conversation.state.value != null && !conversation.isCurrent()
+            Role.JOINING -> !conversation.hasAuthority()
+            Role.JOINED -> !conversation.isCurrent()
+        }
+
+    /** Ends the session when the conversation it joined changed, and reports whether it did. */
+    protected fun endIfConversationChanged(): Boolean {
+        if (role == Role.NONE || !conversationChanged()) return false
+        endForConversationChange()
+        return true
+    }
+
+    protected val currentAttempt: Long
+        get() = attemptGeneration.get()
+
+    /** Starts an attempt: earlier ones stop owning the session and their tool work is cancelled. */
+    protected fun nextAttempt(): Long {
+        val attempt = attemptGeneration.incrementAndGet()
+        toolWork.cancel()
+        toolWork = SupervisorJob()
+        return attempt
+    }
+
+    protected open fun ownsAttempt(attempt: Long): Boolean = attemptGeneration.get() == attempt
+
+    /** Runs [block] as tool work of the current attempt, which the next attempt cancels. */
+    protected suspend fun <T> asToolWork(block: suspend () -> T): T =
+        coroutineScope {
+            val invocation = currentCoroutineContext().job
+            val cancellation = toolWork.invokeOnCompletion { invocation.cancel() }
+            try {
+                block()
+            } finally {
+                cancellation.dispose()
+            }
+        }
+
+    /** Runs a gateway tool call of [attempt] as tool work, then [afterEach] if the attempt still owns the session. */
+    protected suspend fun runGatewayTool(
+        attempt: Long,
+        afterEach: () -> Unit,
+        dispatch: suspend () -> Unit,
+    ) {
+        if (!ownsAttempt(attempt)) return
+        asToolWork {
+            pendingGatewayTools[attempt] = (pendingGatewayTools[attempt] ?: 0) + 1
+            try {
+                dispatch()
+            } finally {
+                val pending = (pendingGatewayTools[attempt] ?: 1) - 1
+                if (pending == 0) pendingGatewayTools.remove(attempt) else pendingGatewayTools[attempt] = pending
+                if (ownsAttempt(attempt)) afterEach()
+            }
+        }
+    }
+
+    protected fun gatewayToolPending(attempt: Long = currentAttempt) = pendingGatewayTools.containsKey(attempt)
+
+    protected sealed interface ToolOutcome {
+        /** The tool's result; [native] when a native voice tool produced it. */
+        data class Result(
+            val result: JsonElement,
+            val native: Boolean,
+        ) : ToolOutcome
+
+        data class Failed(
+            val message: String,
+        ) : ToolOutcome
+
+        /** The call's attempt or turn ended; nothing reaches the model. */
+        data object Stale : ToolOutcome
+
+        /** The conversation changed and the session ended. */
+        data object Ended : ToolOutcome
+    }
+
+    /**
+     * Dispatches [call] to the native voice tools, then to [conversation], while [isCurrent] holds.
+     * A conversation that changed ends the session.
+     */
+    protected suspend fun runTool(
+        call: ToolCall,
+        isCurrent: () -> Boolean,
+    ): ToolOutcome {
+        if (!isCurrent()) return ToolOutcome.Stale
+        if (endIfConversationChanged()) return ToolOutcome.Ended
+        val name = call.name
+        // Pin this call to its conversation before native/frontend dispatch can suspend.
+        val sessionID = conversationID
+        try {
+            voiceState.update { it.withToolCall(name) }
+            val native =
+                executeNativeVoiceTool(
+                    name,
+                    call.args,
+                    settingsRepository,
+                    switchServer = ::switchServer,
+                    onMute = ::muteNextUtterance,
+                    onDisconnect = { disconnect("assistant hang_up tool") },
+                )
+            if (native != null) {
+                if (!isCurrent()) return ToolOutcome.Stale
+                voiceState.update { it.copy(activeTool = null) }
+                return ToolOutcome.Result(native, native = true)
+            }
+            val args = call.args as? JsonObject ?: JsonObject(emptyMap())
+            val result = conversation.execute(name, args, sessionID, languageTag, isCurrent)
+            if (!isCurrent()) return ToolOutcome.Stale
+            voiceState.update { it.copy(activeTool = null).withUserContent(result?.userContent, result?.input) }
+            return ToolOutcome.Result(result?.structuredContent ?: errorJson("Unknown catalog tool"), native = false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isCurrent()) return ToolOutcome.Stale
+            if (e is VoiceSetupException || e is VoiceMcpAuthChangedException) {
+                Log.i(logTag, "Conversation identity changed during tool call", e)
+                endForConversationChange()
+                return ToolOutcome.Ended
+            }
+            if (endIfConversationChanged()) return ToolOutcome.Ended
+            voiceState.update { it.copy(activeTool = null) }
+            val message = e.message ?: "Unknown error"
+            Log.e(logTag, "Tool $name threw: $message", e)
+            return ToolOutcome.Failed(message)
+        }
+    }
+
+    private suspend fun switchServer(
+        id: String,
+        handoff: String?,
+    ) {
+        beforeServerSwitch()
+        conversation.switchTo(id, handoff)
+    }
+
+    /** Ignores the next utterance, for the mute tool. */
+    protected abstract fun muteNextUtterance()
+
+    final override fun announce(text: String) {
+        if (voiceState.value.failure != null) return
+        if (!pendingNotifications.addAlert(text)) {
+            setError("Too many pending service alerts. Reconnect voice.")
+            return
+        }
+        flushPendingNotifications()
+    }
+
+    final override fun contextChanged() {
+        if (voiceState.value.failure != null) return
+        pendingNotifications.markContextChanged()
+        flushPendingNotifications()
+    }
+
+    /**
+     * Delivers pending context once the model can take it. A model session that declared another server's
+     * tools is replaced first; the replacement hears the handoff and takes what stays pending.
+     * [allowResponse] false delivers alerts as context when a user utterance about to be sent already
+     * requests the next response.
+     */
+    protected fun flushPendingNotifications(allowResponse: Boolean = true) {
+        if (endIfConversationChanged() || contextUpdateBlocked()) return
+        joinedConversation?.takeModelRestart()?.let { handoff ->
+            restartModelSession(handoff)
+            return
+        }
+        deliverPendingContext(allowResponse)
+    }
+
+    /** Whether the active model, tool, playback, or user turn holds pending context back. */
+    protected abstract fun contextUpdateBlocked(): Boolean
+
+    /** Starts a new model session that declares the active server's tools and hears [handoff]. */
+    protected abstract fun restartModelSession(handoff: String)
+
+    /** Sends what [pendingNotifications] holds to the model. */
+    protected abstract fun deliverPendingContext(allowResponse: Boolean)
+
+    final override fun setError(message: String) {
+        issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY)
+        issues.raise(VoiceIssueKey.CONNECTION, message)
+        leaveConversation()
+        Log.e(logTag, "setError: $message")
+        stopAfterFailure()
+        voiceState.update {
+            it.copy(
+                connectStatus = null,
+                connected = false,
+                listening = false,
+                speaking = false,
+                turnState = TurnState.Idle,
+                activeTool = null,
+                failure = message,
+            )
+        }
+    }
+
+    final override fun disconnect(reason: String) {
+        Log.i(logTag, "Voice ended: $reason")
+        leaveConversation()
+        stopAfterDisconnect()
+        // Preserve transcript so the user can review it after disconnecting. The failure stays
+        // until the next attempt starts, whatever ends the session; its issue stays listed.
+        issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY)
+        val ended = voiceState.value
+        voiceState.value =
+            VoiceState(
+                failure = ended.failure,
+                usage = ended.usage,
+                toolHistory = ended.toolHistory,
+                transcript = ended.transcript.map { it.copy(final = true) },
+            ).withCallAudio(callController.audioState.value)
+    }
+
+    /** Stops the transport and the attempt after a failure; the failure state follows. */
+    protected abstract fun stopAfterFailure()
+
+    /**
+     * Stops the transport and the attempt and resets what recovery keeps; the idle state follows, with the
+     * transcript's entries made final.
+     */
+    protected abstract fun stopAfterDisconnect()
+
+    private enum class Role { NONE, JOINING, JOINED }
+}

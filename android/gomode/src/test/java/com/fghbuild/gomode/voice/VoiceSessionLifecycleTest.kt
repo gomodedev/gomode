@@ -274,7 +274,7 @@ class VoiceSessionLifecycleTest {
                 val session = createCloudSession(settings)
                 val channel = RecordingDataChannel()
                 attachAuthorizedChannel(session, channel)
-                VoiceSession::class.java.getDeclaredField("_state").apply {
+                ConversationVoiceSession::class.java.getDeclaredField("voiceState").apply {
                     isAccessible = true
                     @Suppress("UNCHECKED_CAST") // Preserve the controller's exposed state flow.
                     val state = get(session) as MutableStateFlow<VoiceState>
@@ -330,7 +330,7 @@ class VoiceSessionLifecycleTest {
             val session = createCloudSession(settings)
             val channel = RecordingDataChannel()
             attachAuthorizedChannel(session, channel)
-            VoiceSession::class.java.getDeclaredField("_state").apply {
+            ConversationVoiceSession::class.java.getDeclaredField("voiceState").apply {
                 isAccessible = true
                 @Suppress("UNCHECKED_CAST") // Preserve the controller's exposed state flow.
                 val state = get(session) as MutableStateFlow<VoiceState>
@@ -387,7 +387,7 @@ class VoiceSessionLifecycleTest {
             session.disconnect("test")
             runCurrent()
             val generation =
-                VoiceSession::class.java
+                ConversationVoiceSession::class.java
                     .getDeclaredField("attemptGeneration")
                     .apply { isAccessible = true }
                     .get(session) as java.util.concurrent.atomic.AtomicLong
@@ -532,7 +532,7 @@ class VoiceSessionLifecycleTest {
                     isAccessible = true
                     set(session, peer)
                 }
-                VoiceSession::class.java.getDeclaredField("_state").apply {
+                ConversationVoiceSession::class.java.getDeclaredField("voiceState").apply {
                     isAccessible = true
                     @Suppress("UNCHECKED_CAST") // Keep the flow exposed by the controller's read-only state.
                     val current = get(session) as MutableStateFlow<VoiceState>
@@ -881,6 +881,32 @@ class VoiceSessionLifecycleTest {
         }
 
     @Test
+    fun idleSessionLeavesAConversationAnotherOwnerBegan() {
+        val settings = SettingsRepository(MemoryPreferences())
+        runBlocking {
+            settings.addService(label = "Work", url = "https://work.example")
+            settings.settings.first { it.activeServiceURL.isNotBlank() }
+        }
+        val session = createCloudSession(settings, beginConversation = true)
+        val conversation =
+            ConversationVoiceSession::class.java.getDeclaredField("conversation").run {
+                isAccessible = true
+                get(session) as VoiceConversation
+            }
+        try {
+            assertTrue(conversation.isCurrent())
+            session.announce("Build is waiting")
+            session.contextChanged()
+            session.disconnect("test")
+            assertNull(session.state.value.failure)
+            assertTrue("an idle session must not finish another owner's conversation", conversation.isCurrent())
+            assertFalse(session.conversationChanged())
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun recoveryKeepsAdvertisedCallerNameDuringDiscovery() =
         runBlocking {
             val server = MockWebServer()
@@ -1197,7 +1223,7 @@ class VoiceSessionLifecycleTest {
             val session = createCloudSession(settings)
             val channel = RecordingDataChannel()
             attachAuthorizedChannel(session, channel)
-            VoiceSession::class.java.getDeclaredField("_state").apply {
+            ConversationVoiceSession::class.java.getDeclaredField("voiceState").apply {
                 isAccessible = true
                 set(session, MutableStateFlow(VoiceState(connected = true)))
             }
@@ -1358,7 +1384,7 @@ class VoiceSessionLifecycleTest {
             isAccessible = true
             set(session, peer)
         }
-        VoiceSession::class.java.getDeclaredField("_state").apply {
+        ConversationVoiceSession::class.java.getDeclaredField("voiceState").apply {
             isAccessible = true
             @Suppress("UNCHECKED_CAST") // Keep the controller's exposed state flow.
             val state = get(session) as MutableStateFlow<VoiceState>
@@ -1400,9 +1426,13 @@ class VoiceSessionLifecycleTest {
         session: VoiceSession,
         channel: RecordingDataChannel,
     ) {
-        VoiceSession::class.java.getDeclaredField("voiceConversation").apply {
+        ConversationVoiceSession::class.java.getDeclaredField("conversation").apply {
             isAccessible = true
             (get(session) as VoiceConversation).begin(false)
+        }
+        ConversationVoiceSession::class.java.getDeclaredMethod("finishJoining").apply {
+            isAccessible = true
+            invoke(session)
         }
         VoiceSession::class.java.getDeclaredField("dataChannel").apply {
             isAccessible = true
@@ -1472,7 +1502,7 @@ class VoiceSessionLifecycleTest {
         return VoiceSession(
             RuntimeEnvironment.getApplication(),
             settings,
-            voiceConversation = owner,
+            conversation = owner,
             languageTag = "en-US",
             issues = issues,
             startupTiming = startupTiming,

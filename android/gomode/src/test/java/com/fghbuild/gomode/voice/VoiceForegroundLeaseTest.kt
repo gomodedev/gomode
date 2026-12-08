@@ -52,7 +52,7 @@ class VoiceForegroundLeaseTest {
             VoiceSession(
                 context,
                 repository,
-                voiceConversation =
+                conversation =
                     VoiceConversation(
                         repository,
                         ServiceSettingsClient(),

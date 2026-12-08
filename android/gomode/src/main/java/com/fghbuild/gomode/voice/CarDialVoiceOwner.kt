@@ -464,7 +464,7 @@ internal class CarDialVoiceOwner(
                 VoiceSession(
                     context,
                     settingsRepository,
-                    voiceConversation = voiceConversation,
+                    conversation = voiceConversation,
                     languageTag = settings.voiceLanguageTag,
                     issues = VoiceIssues(),
                     callController = call,
@@ -479,7 +479,6 @@ internal class CarDialVoiceOwner(
                     issues = VoiceIssues(),
                     localModelOwner = localModelOwner,
                     callController = call,
-                    isAuthorityCurrent = authorityCurrent,
                     startupTiming = { next.timing },
                 )
             }
