@@ -63,6 +63,8 @@
 - Android car contacts reuse the number of a removed server for the next server added, so 99 numbers are never
   used up by removed servers. The car's next contact sync picks up the change.
 - Android no longer crashes when a call ends before its microphone service finishes starting.
+- Android local-model voice no longer ends with "Voice ended because the service sign-in changed." when a
+  service alert arrives while the model loads; the model answers the alert once the session connects.
 - Android answers a dial to a Go Mode car number before Android's 5-second redirection deadline when Go Mode
   starts cold. A late answer showed Android's call redirection timeout dialog over the call. The wait for saved
   settings now counts from Android's request and leaves time to answer; settings that load later pass a server's

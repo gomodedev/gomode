@@ -2476,6 +2476,78 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
+    fun `alert during a reconnect while the local model loads reaches the model once it is ready`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            // The engine loads on its own scheduler, so the load stays in progress until the test runs it.
+            val loading = kotlinx.coroutines.test.TestCoroutineScheduler()
+            val speech = FakeSpeech()
+            val repo = SettingsRepository(MemoryPreferences())
+            selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
+            val requests = mutableListOf<String>()
+            val conversation = localConversation(repo)
+            val owner =
+                LocalModelOwner(
+                    RuntimeEnvironment.getApplication(),
+                    localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
+                    dispatcher,
+                ) {
+                    LocalLlmEngine(RuntimeEnvironment.getApplication(), { _, _ ->
+                        object : EdgeLlmRunner {
+                            override val isModelLoaded = true
+                            override val backendName = "test"
+
+                            override fun getUsage(): EngineUsage? = null
+
+                            override suspend fun generateStream(message: Message) =
+                                flowOf(Message.model("Noted")).also { requests += message.text() }
+
+                            override fun replaceConversation(config: ConversationConfig) = Unit
+
+                            override fun close() = Unit
+                        }
+                    }, StandardTestDispatcher(loading))
+                }
+            owner.select(
+                LocalModelSelection("en-US", conversation::prepareLocal, { true }, model = LocalLlmModel.GEMMA_4_E2B),
+            )
+            val session =
+                createSession(
+                    speech = speech,
+                    settingsRepo = repo,
+                    ioDispatcher = dispatcher,
+                    localModelOwner = owner,
+                    conversation = conversation,
+                )
+            try {
+                session.connect()
+                testScheduler.runCurrent()
+                assertEquals(LocalModelState.Preparing, owner.state.value)
+                // Disconnect ends the conversation the loading preparation began. The reconnect waits for
+                // that load, then prepares a new conversation.
+                session.disconnect("test")
+                session.connect()
+                testScheduler.runCurrent()
+                session.announce("Build is waiting")
+                assertNull(session.state.value.failure)
+                // The connected session sends the alert to the model as a turn, on the engine's scheduler.
+                while (requests.isEmpty() && session.state.value.failure == null) {
+                    loading.advanceUntilIdle()
+                    testScheduler.runCurrent()
+                }
+                assertNull(session.state.value.failure)
+                assertTrue(session.state.value.connected)
+                assertTrue(requests.single().contains("Build is waiting"))
+            } finally {
+                session.close()
+                owner.close()
+                loading.advanceUntilIdle()
+                testScheduler.runCurrent()
+            }
+        }
+
+    @Test
     fun `selection before disconnect invalidates native turn before async disposal`() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
@@ -2747,7 +2819,7 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
-    fun `closing a session that never connected leaves the shared conversation current`() =
+    fun `closing a session that never connected leaves the conversation current`() =
         runTest {
             val repo = SettingsRepository(MemoryPreferences())
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)

@@ -133,11 +133,14 @@ internal class DeviceVoiceSession(
     },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : VoiceSessionController {
-    // A session joins the shared conversation at its first connect. Until then teardown must not finish
-    // it: LocalModelOwner may already have begun it for a prepared local model.
-    private var joinedConversation = false
+    // The session's part in [conversation]. While voice is off the session never touches it:
+    // LocalModelOwner may have begun it for a prepared local model. From connect until voice ends, the
+    // session ends it with voice. Its currency checks apply once the attempt holds it: after begin() for
+    // the gateway, or once LocalModelOwner.acquire returns, which may wait for a model load. Until then,
+    // service alerts and context changes stay pending.
+    private var conversationRole = ConversationRole.NONE
     private val voiceConversation: VoiceConversation?
-        get() = conversation.takeIf { joinedConversation }
+        get() = conversation.takeIf { conversationRole == ConversationRole.JOINED }
     private val foreground = VoiceForegroundLease(appContext)
     private val json =
         Json {
@@ -290,11 +293,12 @@ internal class DeviceVoiceSession(
             return
         }
         val engineType = settingsRepository.settings.value.voiceSetup.effectiveLanguageModel
-        joinedConversation = true
+        conversationRole = ConversationRole.JOINING
         try {
             if (engineType == VoiceLanguageModel.GATEWAY) {
-                voiceConversation?.begin(preserveTranscript, this.conversationID)
-                voiceConversation?.let { this.conversationID = it.sessionID }
+                conversation.begin(preserveTranscript, this.conversationID)
+                conversationRole = ConversationRole.JOINED
+                this.conversationID = conversation.sessionID
             }
         } catch (e: VoiceSetupException) {
             setError(e.message ?: "Gateway conversation is unavailable")
@@ -320,6 +324,7 @@ internal class DeviceVoiceSession(
                         setStatus("Preparing local model…")
                         timing?.enter(VoiceStartupStage.MODEL)
                         preparedLocalModel = localModelOwner.acquire()
+                        conversationRole = ConversationRole.JOINED
                         this@DeviceVoiceSession.conversationID = checkNotNull(preparedLocalModel).lifetime.sessionID
                     }
                     timing?.enter(VoiceStartupStage.TOOLS)
@@ -1173,7 +1178,7 @@ internal class DeviceVoiceSession(
         pinnedVoice = null
         languageJob?.cancel()
         languageJob = null
-        voiceConversation?.finish()
+        leaveConversation()
         thinkingEarcon.setThinking(false)
         invalidateAttempt()
         connectJob?.cancel()
@@ -1210,7 +1215,7 @@ internal class DeviceVoiceSession(
         stopNetworkMonitoring()
         issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY)
         issues.raise(VoiceIssueKey.CONNECTION, message)
-        voiceConversation?.finish()
+        leaveConversation()
         thinkingEarcon.setThinking(false)
         invalidateAttempt()
         connectJob?.cancel()
@@ -1287,6 +1292,11 @@ internal class DeviceVoiceSession(
         // drains its native inference (LocalLlmEngine.generateReply).
         scope.cancel()
         speech.close()
+    }
+
+    private fun leaveConversation() {
+        if (conversationRole != ConversationRole.NONE) conversation.finish()
+        conversationRole = ConversationRole.NONE
     }
 
     private fun flushPendingNotifications(allowResponse: Boolean = true) {
@@ -1489,3 +1499,5 @@ internal class DeviceVoiceSession(
 
     private fun ownsAttempt(attempt: Long): Boolean = attemptGeneration.get() == attempt && isAuthorityCurrent()
 }
+
+private enum class ConversationRole { NONE, JOINING, JOINED }
