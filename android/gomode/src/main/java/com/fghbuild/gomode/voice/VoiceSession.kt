@@ -334,7 +334,8 @@ internal class VoiceSession(
     private val pendingGatewayTools = mutableMapOf<Long, Int>()
     private var awaitingGatewayTurn = false
     private val recoveryPolicy = VoiceRecoveryPolicy()
-    private val voiceModeChime = VoiceModeChime(AndroidVoiceChime())
+    private val voiceModeChime =
+        VoiceModeChime((appContext.applicationContext as GoModeApplication).voiceChimes.player())
     private val audioInput = (appContext.applicationContext as GoModeApplication).voiceAudioInput
     private var streamCaptureJob: Job? = null
     private var disconnectAudioAttempt: Long? = null

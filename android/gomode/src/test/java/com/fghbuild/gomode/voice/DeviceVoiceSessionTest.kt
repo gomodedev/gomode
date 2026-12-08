@@ -59,6 +59,7 @@ import okio.ByteString
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -67,6 +68,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowSpeechRecognizer
@@ -374,6 +376,8 @@ class DeviceVoiceSessionTest {
 
     @After
     fun tearDown() {
+        // Stops the chimes this test's sessions played, releasing their tracks.
+        (RuntimeEnvironment.getApplication() as GoModeApplication).voiceChimes.close()
         Dispatchers.resetMain()
     }
 
@@ -1267,25 +1271,18 @@ class DeviceVoiceSessionTest {
     }
 
     @Test
+    @Config(shadows = [VoiceChimeTest.StaticAudioTracks::class])
     fun `speech off shows gateway replies without speaking or chimes`() =
         runTest {
+            VoiceChimeTest.StaticAudioTracks.played.clear()
             val repository = SettingsRepository(MemoryPreferences())
             repository.updateSavedVoiceSetup(null) { it.copy(preference = it.preference.withSpeechOff()) }
             repository.settings.first { it.voiceSetup.speechOff }
-            var connectedChimes = 0
-            val chime =
-                object : VoiceChimePlayer {
-                    override fun playConnected() {
-                        connectedChimes++
-                    }
-
-                    override fun playDisconnected(onComplete: () -> Unit) = onComplete()
-                }
             val speech = FakeSpeech()
             val socket = FakeWebSocket()
             var listener: WebSocketListener? = null
             val session =
-                createSession(speech, settingsRepo = repository, chime = chime) { _, captured ->
+                createSession(speech, settingsRepo = repository) { _, captured ->
                     listener = captured
                     socket
                 }
@@ -1301,8 +1298,13 @@ class DeviceVoiceSessionTest {
             assertEquals("Silent reply.", reply.text)
             assertTrue(reply.final)
             assertTrue(speech.spoken.isEmpty())
-            assertEquals(0, connectedChimes)
             session.close()
+            // Chimes play on background threads, so absence is checked against a probe chime started after the
+            // session closed: exactly one track may play. A session chime fails the test whichever plays first,
+            // unless it plays more than a second after the probe.
+            (RuntimeEnvironment.getApplication() as GoModeApplication).voiceChimes.player().playConnected()
+            assertNotNull(VoiceChimeTest.StaticAudioTracks.played.poll(5, TimeUnit.SECONDS))
+            assertNull(VoiceChimeTest.StaticAudioTracks.played.poll(1, TimeUnit.SECONDS))
         }
 
     @Test
@@ -3121,25 +3123,17 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
+    @Config(shadows = [VoiceChimeTest.StaticAudioTracks::class])
     fun `offline fallback runs on-device engine when remote gateway setup fails`() =
         runTest {
+            VoiceChimeTest.StaticAudioTracks.played.clear()
             val speech = FakeSpeech()
             val repo = SettingsRepository(MemoryPreferences())
             selectEngine(repo, VoiceLanguageModel.NEEDLE_WHISTLE)
 
-            var connectedChimes = 0
-            val chime =
-                object : VoiceChimePlayer {
-                    override fun playConnected() {
-                        connectedChimes++
-                    }
-
-                    override fun playDisconnected(onComplete: () -> Unit) = onComplete()
-                }
             val session =
                 createSession(
                     speech = speech,
-                    chime = chime,
                     settingsRepo = repo,
                     setupSource =
                         DeviceVoiceSetupSource.SelectedService {
@@ -3151,7 +3145,10 @@ class DeviceVoiceSessionTest {
             assertTrue("connects using standalone offline setup", session.state.value.connected)
             assertNull("no error reported", session.state.value.failure)
             assertTrue(speech.spoken.isEmpty())
-            assertEquals(1, connectedChimes)
+            assertNotNull(
+                "plays the connection chime",
+                VoiceChimeTest.StaticAudioTracks.played.poll(5, TimeUnit.SECONDS),
+            )
 
             session.disconnect("test")
             session.close()
@@ -3202,7 +3199,6 @@ class DeviceVoiceSessionTest {
         setupSource: DeviceVoiceSetupSource = defaultSetupSource(settingsRepo),
         localModelOwner: LocalModelOwner = (RuntimeEnvironment.getApplication() as GoModeApplication).localModelOwner,
         thinkingEarcon: ThinkingEarcon = RecordingThinkingEarcon(),
-        chime: VoiceChimePlayer = NoopChime(),
         startupTiming: () -> VoiceStartupTiming? = { null },
         frontendTools: FrontendVoiceTools = FrontendVoiceTools(),
         issues: VoiceIssues = VoiceIssues(),
@@ -3217,7 +3213,6 @@ class DeviceVoiceSessionTest {
             languageTag = languageTag,
             issues = issues,
             localModelOwner = localModelOwner,
-            voiceChimePlayer = chime,
             thinkingEarcon = thinkingEarcon,
             startupTiming = startupTiming,
             callController = calls,
@@ -3569,12 +3564,6 @@ class DeviceVoiceSessionTest {
         override fun cancel() {
             closed = true
         }
-    }
-
-    private class NoopChime : VoiceChimePlayer {
-        override fun playConnected() = Unit
-
-        override fun playDisconnected(onComplete: () -> Unit) = Unit
     }
 
     private class FakeVoiceCallController(

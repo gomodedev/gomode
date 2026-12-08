@@ -23,6 +23,7 @@ import com.fghbuild.gomode.voice.LocalModelDownloads
 import com.fghbuild.gomode.voice.LocalModelLoadDiagnostics
 import com.fghbuild.gomode.voice.LocalModelOwner
 import com.fghbuild.gomode.voice.VoiceAudioInput
+import com.fghbuild.gomode.voice.VoiceChimes
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.ble.HaloConnection
 import kotlinx.coroutines.CoroutineScope
@@ -75,6 +76,9 @@ class GoModeApplication :
 
     // Whether one of this process's Activities is started: only then may it start a microphone foreground service.
     internal val activityStarted: StateFlow<Boolean> = mutableActivityStarted.asStateFlow()
+
+    // Voice-mode chimes, which outlive the session that plays them; see VoiceChimes.
+    internal val voiceChimes = VoiceChimes()
 
     override fun onCreate() {
         super.onCreate()
@@ -181,6 +185,7 @@ class GoModeApplication :
         if (serviceShellOwnerDelegate.isInitialized()) serviceShellOwner.close()
         if (modelDownloadsDelegate.isInitialized()) modelDownloads.close()
         if (localModelOwnerDelegate.isInitialized()) localModelOwner.close()
+        voiceChimes.close()
         scope.cancel()
         super.onTerminate()
     }

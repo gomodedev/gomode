@@ -17,6 +17,7 @@ import com.fghbuild.eveng2.G2Pair
 import com.fghbuild.eveng2.G2Scanner
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
+import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsRepository
@@ -130,6 +131,7 @@ class CarDialVoiceOwnerTest {
         glassesScope.cancel()
         pages.close()
         model.close()
+        (context as GoModeApplication).voiceChimes.close()
         Dispatchers.resetMain()
     }
 

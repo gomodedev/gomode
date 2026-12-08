@@ -19,6 +19,7 @@ package com.fghbuild.gomode.voice
 
 import android.net.Uri
 import android.os.Looper
+import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
@@ -63,6 +64,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -84,6 +86,12 @@ private const val SETTLE_TIMEOUT_MS = 10_000L
 class VoiceRecordingReplayTest(
     private val name: String,
 ) {
+    // Stops the chimes the replayed session played, releasing their tracks.
+    @After
+    fun tearDown() {
+        (RuntimeEnvironment.getApplication() as GoModeApplication).voiceChimes.close()
+    }
+
     @Test
     fun replay() {
         val recording = checkedInVoiceRecordings().single { it.name == name }

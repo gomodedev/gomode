@@ -7,6 +7,7 @@ import android.net.LinkAddress
 import android.net.LinkProperties
 import android.net.RouteInfo
 import android.net.Uri
+import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeakingVoiceOwner
 import com.fghbuild.gomode.data.SpeechOutput
@@ -97,6 +98,8 @@ class VoiceSessionLifecycleTest {
     @After
     fun tearDown() {
         cleanup.asReversed().forEach { it() }
+        // Stops the chimes this test's sessions played, releasing their tracks.
+        (RuntimeEnvironment.getApplication() as GoModeApplication).voiceChimes.close()
         Dispatchers.resetMain()
     }
 

@@ -57,7 +57,6 @@ class SpeechTextFilterSessionTest {
                     languageTag = "en-US",
                     issues = VoiceIssues(),
                     speech = speech,
-                    voiceChimePlayer = SilentChime(),
                     thinkingEarcon =
                         object : ThinkingEarcon {
                             override fun setThinking(active: Boolean) = Unit
@@ -186,12 +185,6 @@ class SpeechTextFilterSessionTest {
         override fun stopSpeaking() = Unit
 
         override fun close() = Unit
-    }
-
-    private class SilentChime : VoiceChimePlayer {
-        override fun playConnected() = Unit
-
-        override fun playDisconnected(onComplete: () -> Unit) = onComplete()
     }
 
     private class ControlledSocket : WebSocket {

@@ -230,7 +230,6 @@ class ControlledLocalConversationTest {
                                 issues = VoiceIssues(),
                                 speech = speech,
                                 localModelOwner = owner,
-                                voiceChimePlayer = QuietChime(),
                             )
                         }
                     val settings by repository.settings.collectAsState()
@@ -374,7 +373,6 @@ class ControlledLocalConversationTest {
                                 issues = VoiceIssues(),
                                 speech = speech,
                                 localModelOwner = owner,
-                                voiceChimePlayer = QuietChime(),
                             )
                         }
                     val settings by repository.settings.collectAsState()
@@ -499,7 +497,6 @@ class ControlledLocalConversationTest {
                                     issues = VoiceIssues(),
                                     speech = speech,
                                     localModelOwner = owner,
-                                    voiceChimePlayer = QuietChime(),
                                 )
                             }
                         DisposableEffect(session) {
@@ -771,14 +768,6 @@ class ControlledLocalConversationTest {
         override fun stopSpeaking() = Unit
 
         override fun close() = Unit
-    }
-
-    private class QuietChime : VoiceChimePlayer {
-        override fun playConnected() = Unit
-
-        override fun playDisconnected(onComplete: () -> Unit) {
-            onComplete()
-        }
     }
 
     private class LocalHost(

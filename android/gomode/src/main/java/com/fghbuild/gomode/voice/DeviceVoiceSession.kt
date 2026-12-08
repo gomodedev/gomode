@@ -160,7 +160,6 @@ internal class DeviceVoiceSession(
         settingsRepository.settings.value.voiceSetup.let {
             AndroidDeviceSpeech(appContext, languageTag, it.deviceSpeechVoice, it.deviceSpeechRate)
         },
-    voiceChimePlayer: VoiceChimePlayer = AndroidVoiceChime(),
     private val thinkingEarcon: ThinkingEarcon = AndroidThinkingEarcon(appContext),
     private val callController: VoiceCallController = NoopVoiceCallController(),
     // Runs before switch_server changes the active server.
@@ -198,7 +197,8 @@ internal class DeviceVoiceSession(
     private var pendingUserUtterance: String? = null
     private var userSpeechActive = false
     private var listeningGeneration = 0L
-    private val voiceModeChime = VoiceModeChime(voiceChimePlayer)
+    private val voiceModeChime =
+        VoiceModeChime((appContext.applicationContext as GoModeApplication).voiceChimes.player())
 
     private val _state = MutableStateFlow(VoiceState())
     override val state: StateFlow<VoiceState> = _state.asStateFlow()
