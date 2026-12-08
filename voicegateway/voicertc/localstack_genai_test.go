@@ -29,6 +29,7 @@ import (
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/base"
+	"github.com/maruel/genai/httprecord"
 	"github.com/maruel/genai/providers/openairesponses"
 )
 
@@ -380,31 +381,36 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 			send(voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Context: voicev2.Context{SystemInstruction: "Follow latest intent; do not replay tools."}, Tools: []voicev2.ToolDeclaration{{Name: "task_status", Description: "Read a task state", Parameters: jsontext.Value(`{"type":"object","properties":{"task_id":{"type":"integer"}}}`)}}})
 			readKind(voicev2.MessageKindSessionReady)
 			utterance("Check task 3.")
-			initial := nextRequest()
-			release(initial, `{"tool_calls":[{"index":0,"id":"A","type":"function","function":{"name":"task_status","arguments":"{\"task_id\":3}"}},{"index":1,"id":"C","type":"function","function":{"name":"task_status","arguments":"{\"task_id\":9}"}}]}`)
-			readKind(voicev2.MessageKindToolCall)
-			readKind(voicev2.MessageKindToolCall)
-			utterance("Actually, check task 7 instead.")
 			superseded := nextRequest()
-			utterance("Only status and reference. Do not change anything.")
+			utterance("Actually, check task 7 instead.")
 			latest := nextRequest()
 			select {
 			case <-superseded.cancelled:
 			case <-ctx.Done():
 				t.Fatal("generation was not cancelled")
 			}
-			wantUsers := []string{"Check task 3.", "Actually, check task 7 instead.", "Only status and reference. Do not change anything."}
-			assertChronologicalUsers(t, latest.messages, wantUsers)
+			wantUsers := []string{"Check task 3.", "Actually, check task 7 instead.", "Only status and reference. Do not change anything.", "Thanks."}
+			assertChronologicalUsers(t, latest.messages, wantUsers[:2])
 			// An active request's snapshot is unchanged by later event admission.
-			assertChronologicalUsers(t, superseded.messages, wantUsers[:2])
-			release(latest, `{"tool_calls":[{"index":0,"id":"B","type":"function","function":{"name":"task_status","arguments":"{\"task_id\":7}"}}]}`)
-			data := readKind(voicev2.MessageKindToolCall)
-			var b voicev2.ToolCall
-			if err := json.Unmarshal(data, &b); err != nil {
-				t.Fatal(err)
-			}
-			if b.ID != "B" || b.Name != "task_status" || string(b.Args) != `{"task_id":7}` {
-				t.Fatalf("latest call = %+v", b)
+			assertChronologicalUsers(t, superseded.messages, wantUsers[:1])
+			release(latest, `{"tool_calls":[{"index":0,"id":"A","type":"function","function":{"name":"task_status","arguments":"{\"task_id\":7}"}},{"index":1,"id":"C","type":"function","function":{"name":"task_status","arguments":"{\"task_id\":9}"}}]}`)
+			readKind(voicev2.MessageKindToolCall)
+			readKind(voicev2.MessageKindToolCall)
+			// Input during host tools waits for the whole batch: providers reject
+			// a user turn between a tool call and its result.
+			utterance(wantUsers[2])
+			if path == "voice" {
+				// A live transcript is admitted asynchronously, under the event lock
+				// that tool results take after its final transcript is emitted.
+				for {
+					var d voicev2.TranscriptDelta
+					if err := json.Unmarshal(readKind(voicev2.MessageKindTranscriptDelta), &d); err != nil {
+						t.Fatal(err)
+					}
+					if d.Speaker == voicev2.SpeakerUser && d.Text == wantUsers[2] {
+						break
+					}
+				}
 			}
 			result := func(id, name, state string) {
 				send(voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: id, Name: name, Result: jsontext.Value(fmt.Sprintf(`{"state":%q}`, state))})
@@ -413,18 +419,34 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 				result(invalid.id, invalid.name, "invalid")
 				readKind(voicev2.MessageKindError)
 			}
-			result("B", "task_status", "waiting-violet")
-			partial := nextRequest()
-			assertChronologicalUsers(t, partial.messages, wantUsers)
-			assertWireResults(t, partial.messages, []string{"B"})
-			roles := make([]string, 0, len(partial.messages))
-			for _, msg := range partial.messages {
+			result("C", "task_status", "paused-cobalt")
+			result("A", "task_status", "running-amber")
+			batch := nextRequest()
+			assertChronologicalUsers(t, batch.messages, wantUsers[:3])
+			assertWireResults(t, batch.messages, []string{"C", "A"})
+			roles := make([]string, 0, len(batch.messages))
+			for _, msg := range batch.messages {
 				roles = append(roles, msg.Role)
 			}
-			if !slices.Equal(roles, []string{"system", "user", "assistant", "user", "user", "assistant", "tool"}) {
+			if !slices.Equal(roles, []string{"system", "user", "user", "assistant", "tool", "tool", "user"}) {
 				t.Fatalf("event chronology = %v", roles)
 			}
-			release(partial, `{"content":"Waiting, violet."}`)
+			release(batch, `{"tool_calls":[{"index":0,"id":"B","type":"function","function":{"name":"task_status","arguments":"{\"task_id\":3}"}}]}`)
+			data := readKind(voicev2.MessageKindToolCall)
+			var b voicev2.ToolCall
+			if err := json.Unmarshal(data, &b); err != nil {
+				t.Fatal(err)
+			}
+			if b.ID != "B" || b.Name != "task_status" || string(b.Args) != `{"task_id":3}` {
+				t.Fatalf("latest call = %+v", b)
+			}
+			// Interruption neither cancels the host tool nor drops its late result.
+			send(voicev2.TurnCancel{Kind: voicev2.MessageKindTurnCancel})
+			readKind(voicev2.MessageKindInterrupted)
+			result("B", "task_status", "waiting-violet")
+			late := nextRequest()
+			assertWireResults(t, late.messages, []string{"C", "A", "B"})
+			release(late, `{"content":"Waiting, violet."}`)
 			if path == "voice" {
 				select {
 				case <-speech.started:
@@ -444,14 +466,8 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 			readKind(voicev2.MessageKindInterrupted)
 			result("B", "task_status", "duplicate")
 			readKind(voicev2.MessageKindError)
-			result("A", "task_status", "running-amber")
-			late := nextRequest()
-			assertWireResults(t, late.messages, []string{"B", "A"})
-			release(late, `{"content":"Waiting, violet."}`)
-			readKind(voicev2.MessageKindAssistantTextDelta)
-			result("C", "task_status", "paused-cobalt")
+			utterance(wantUsers[3])
 			final := nextRequest()
-			assertWireResults(t, final.messages, []string{"B", "A", "C"})
 			assertChronologicalUsers(t, final.messages, wantUsers)
 			var callIDs []string
 			for _, msg := range final.messages {
@@ -482,7 +498,7 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 			}
 			select {
 			case req := <-requests:
-				t.Fatalf("invalid/duplicate event started extra generation: %+v", req.messages)
+				t.Fatalf("deferred, invalid or duplicate event started extra generation: %+v", req.messages)
 			default:
 			}
 		})
@@ -631,34 +647,99 @@ func TestGenaiConversationConsecutiveResults(t *testing.T) {
 			t.Fatal("invalid result admitted")
 		}
 	}
-	partial, err := conv.toolResult(t.Context(), "B", "task_status", jsontext.Value(`{"state":"waiting-violet"}`))
-	if err != nil {
-		t.Fatal(err)
+	held := func(step llmStep, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply, _ := finishLLMStep(t, step); reply.text != "" || len(reply.toolCalls) != 0 {
+			t.Fatalf("pending batch generated %+v", reply)
+		}
 	}
-	// Drain the request, then supersede it before its history commit.
-	for range partial.stream {
-	}
+	held(conv.toolResult(t.Context(), "B", "task_status", jsontext.Value(`{"state":"waiting-violet"}`)))
+	held(conv.user(t.Context(), "Only the status."))
 	final, err := conv.toolResult(t.Context(), "A", "task_status", jsontext.Value(`{"state":"running-amber"}`))
 	if err != nil {
 		t.Fatal(err)
-	}
-	if _, err := partial.finish(); err == nil {
-		t.Fatal("superseded generation committed")
 	}
 	finishLLMStep(t, final)
 	if _, err := conv.toolResult(t.Context(), "B", "task_status", jsontext.Value(`{}`)); err == nil {
 		t.Fatal("duplicate admitted")
 	}
 	calls := p.callsSnapshot()
-	if len(calls) != 3 {
+	if len(calls) != 2 {
 		t.Fatalf("provider requests = %d", len(calls))
 	}
-	history := calls[2].messages
-	if len(history) != 4 || len(history[2].ToolCallResults) != 1 || len(history[3].ToolCallResults) != 1 || history[2].ToolCallResults[0].ID != "B" || history[3].ToolCallResults[0].ID != "A" {
-		t.Fatalf("consecutive results lost arrival identity: %+v", history)
+	// Results follow their calls in arrival order, then the deferred input.
+	h := calls[1].messages
+	if len(h) != 5 || len(h[2].ToolCallResults) != 1 || h[2].ToolCallResults[0].ID != "B" ||
+		len(h[3].ToolCallResults) != 1 || h[3].ToolCallResults[0].ID != "A" || h[4].String() != "Only the status." {
+		t.Fatalf("history = %+v", h)
 	}
-	if len(calls[1].messages) != 3 {
-		t.Fatal("active request snapshot mutated by late result")
+}
+
+// TestGenaiConversationAnthropic replays a recorded Claude conversation in which
+// the user speaks while a host tool runs. Anthropic rejects a history where a
+// tool_use is not followed by its tool_result in the next message.
+func TestGenaiConversationAnthropic(t *testing.T) {
+	t.Parallel()
+	opts := []genai.ProviderOption{genai.ProviderOptionTransportWrapper(httprecord.Wrap(t))}
+	if os.Getenv("ANTHROPIC_API_KEY") == "" {
+		opts = append(opts, genai.ProviderOptionAPIKey("<insert_api_key_here>"))
+	}
+	cfg := voicegateway.ModelConfig{Provider: "anthropic", Model: "claude-haiku-5-5"}
+	p, err := cfg.NewProvider(t.Context(), opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := p.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	tools := []voicev2.ToolDeclaration{{
+		Name:        "task_create",
+		Description: "Create a coding task that an agent works on in the background.",
+		Parameters:  jsontext.Value(`{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"],"additionalProperties":false}`),
+	}}
+	a := &genaiLLMAdapter{provider: p, effort: genai.EffortLow}
+	conv := a.newConversation("You are a terse voice assistant. Call task_create when the user asks for a new task.", tools, true).(*genaiConversation)
+	step, err := conv.user(t.Context(), "Create a new task to investigate Android speech recognition error code 5.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, _ := finishLLMStep(t, step)
+	if len(call.toolCalls) != 1 || call.toolCalls[0].name != "task_create" {
+		t.Fatalf("reply = %+v", call)
+	}
+	step, err = conv.user(t.Context(), "Do it.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, _ := finishLLMStep(t, step); held.text != "" || len(held.toolCalls) != 0 {
+		t.Fatalf("input during a pending tool generated %+v", held)
+	}
+	step, err = conv.toolResult(t.Context(), call.toolCalls[0].id, "task_create", jsontext.Value(`{"taskNumber":15}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer, _ := finishLLMStep(t, step); answer.text == "" || len(answer.toolCalls) != 0 {
+		t.Fatalf("answer = %+v", answer)
+	}
+	step, err = conv.user(t.Context(), "What is its task number?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer, _ := finishLLMStep(t, step); !strings.Contains(answer.text, "15") {
+		t.Fatalf("answer = %+v", answer)
+	}
+	roles := make([]string, 0, len(conv.messages))
+	for i := range conv.messages {
+		m := &conv.messages[i]
+		roles = append(roles, m.Role())
+		if slices.ContainsFunc(m.Replies, func(r genai.Reply) bool { return !r.ToolCall.IsZero() }) &&
+			(i+1 == len(conv.messages) || len(conv.messages[i+1].ToolCallResults) == 0) {
+			t.Fatalf("message #%d: tool call not followed by its result; roles %v", i, roles)
+		}
 	}
 }
 

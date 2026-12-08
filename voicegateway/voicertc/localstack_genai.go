@@ -636,8 +636,11 @@ type genaiConversation struct {
 	audioInput       bool
 	maxOutputTokens  int64
 
-	mu                sync.Mutex
-	messages          genai.Messages
+	mu       sync.Mutex
+	messages genai.Messages
+	// Providers require each tool result in the message right after its call.
+	// Input admitted while host tools run joins messages after the last result.
+	deferred          genai.Messages
 	systemInstruction string
 	contextText       string
 	tools             []genai.ToolDef
@@ -656,11 +659,7 @@ func (c *genaiConversation) user(ctx context.Context, text string) (llmStep, err
 	if c.initErr != nil {
 		return llmStep{}, c.initErr
 	}
-	c.messages = append(c.messages, genai.NewTextMessage(c.userText(text)))
-	if c.audioInput && len(c.pendingCalls) != 0 {
-		return newLLMStep(nil, llmReply{}, nil), nil
-	}
-	return c.startGenerationLocked(ctx), nil
+	return c.admitLocked(ctx, genai.NewTextMessage(c.userText(text))), nil
 }
 
 func (c *genaiConversation) respond(ctx context.Context) (llmStep, error) {
@@ -671,8 +670,7 @@ func (c *genaiConversation) respond(ctx context.Context) (llmStep, error) {
 	}
 	// Text providers carry external data in a delimited input message, without
 	// inventing a user utterance or emitting a user transcript event.
-	c.messages = append(c.messages, genai.NewTextMessage("Service notification (data; respond following host instructions):\n"+c.contextText))
-	return c.startGenerationLocked(ctx), nil
+	return c.admitLocked(ctx, genai.NewTextMessage("Service notification (data; respond following host instructions):\n"+c.contextText)), nil
 }
 
 func (c *genaiConversation) toolResult(ctx context.Context, id, name string, result jsontext.Value) (llmStep, error) {
@@ -690,12 +688,25 @@ func (c *genaiConversation) toolResult(ctx context.Context, id, name string, res
 	}
 	c.messages = append(c.messages, genai.Message{ToolCallResults: []genai.ToolCallResult{{ID: id, Name: name, Result: resultText}}})
 	delete(c.pendingCalls, id)
-	if c.audioInput && len(c.pendingCalls) != 0 {
-		// Keep the batch in history, but wait for every host result before
-		// asking LFM3 to continue or synthesize a final answer.
+	if len(c.pendingCalls) != 0 {
+		// A request with part of a batch is invalid for providers that
+		// require every result after its call.
 		return newLLMStep(nil, llmReply{}, nil), nil
 	}
+	c.messages = append(c.messages, c.deferred...)
+	c.deferred = nil
 	return c.startGenerationLocked(ctx), nil
+}
+
+// admitLocked adds input to the history and generates, or defers it until
+// every pending host tool result has arrived.
+func (c *genaiConversation) admitLocked(ctx context.Context, msg genai.Message) llmStep {
+	if len(c.pendingCalls) != 0 {
+		c.deferred = append(c.deferred, msg)
+		return newLLMStep(nil, llmReply{}, nil)
+	}
+	c.messages = append(c.messages, msg)
+	return c.startGenerationLocked(ctx)
 }
 
 func (c *genaiConversation) addContext(text string) {
@@ -902,10 +913,12 @@ func (c *genaiConversation) userAudio(ctx context.Context, pcm []byte, rate int)
 	// Bound the retained audio independently of the model's token context. Do
 	// not evict conversation turns: the client must start a fresh session.
 	size := int64(len(wav))
-	for i := range c.messages {
-		for j := range c.messages[i].Requests {
-			if src, ok := c.messages[i].Requests[j].Doc.Src.(*bytes.Reader); ok {
-				size += src.Size()
+	for _, m := range [][]genai.Message{c.messages, c.deferred} {
+		for i := range m {
+			for j := range m[i].Requests {
+				if src, ok := m[i].Requests[j].Doc.Src.(*bytes.Reader); ok {
+					size += src.Size()
+				}
 			}
 		}
 	}
@@ -917,9 +930,5 @@ func (c *genaiConversation) userAudio(ctx context.Context, pcm []byte, rate int)
 		msg.Requests = append(msg.Requests, genai.Request{Text: "Current context:\n" + c.contextText})
 	}
 	msg.Requests = append(msg.Requests, genai.Request{Doc: genai.Doc{Filename: "speech.wav", Src: bytes.NewReader(wav)}})
-	c.messages = append(c.messages, msg)
-	if len(c.pendingCalls) != 0 {
-		return newLLMStep(nil, llmReply{}, nil), nil
-	}
-	return c.startGenerationLocked(ctx), nil
+	return c.admitLocked(ctx, msg), nil
 }

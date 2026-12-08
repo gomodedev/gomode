@@ -59,6 +59,10 @@
 - Voice gateway text sessions accept messages sent as soon as `session.ready` arrives. A client that answered
   readiness at once with two messages, such as `context.update` then `user.message`, could end the session with
   "too many messages during local stack startup".
+- Voice gateway conversations with a remote language model, such as Claude Haiku, no longer fail with
+  `tool_use ids were found without tool_result blocks immediately after` when the user speaks while a tool
+  runs. Until then, every later turn failed the same way. Speech or a `context.update` that arrives while tools
+  run is answered after the last tool result, and the model answers once per batch of tool calls.
 
 ## Documentation updates
 
