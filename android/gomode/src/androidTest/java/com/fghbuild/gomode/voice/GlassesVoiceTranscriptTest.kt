@@ -118,7 +118,7 @@ class GlassesVoiceTranscriptTest {
                         FakeG2Firmware().connector,
                         VoiceIssues(),
                     )
-                val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+                val models = uninstalledLocalModels()
                 val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
                 try {
                     composeRule.runOnUiThread { glasses.connect(GlassesDevice.Halo(HALO_ADDRESS)) }
@@ -198,7 +198,7 @@ class GlassesVoiceTranscriptTest {
                         FakeG2Firmware().connector,
                         VoiceIssues(),
                     )
-                val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+                val models = uninstalledLocalModels()
                 val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
                 try {
                     composeRule.runOnUiThread { glasses.connect(GlassesDevice.Halo(HALO_ADDRESS)) }
@@ -307,7 +307,7 @@ class GlassesVoiceTranscriptTest {
                         firmware.connector,
                         VoiceIssues(),
                     )
-                val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+                val models = uninstalledLocalModels()
                 val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
                 try {
                     composeRule.runOnUiThread { glasses.connect(GlassesDevice.EvenG2(G2_PAIR)) }
@@ -552,7 +552,7 @@ class GlassesVoiceTranscriptTest {
                     firmware.connector,
                     VoiceIssues(),
                 )
-            val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+            val models = uninstalledLocalModels()
             val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
             try {
                 composeRule.runOnUiThread { glasses.connect(device) }
@@ -705,7 +705,7 @@ class GlassesVoiceTranscriptTest {
                     firmware.connector,
                     VoiceIssues(),
                 )
-            val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+            val models = uninstalledLocalModels()
             val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
             val carDial =
                 CarDialVoiceOwner(

@@ -125,7 +125,7 @@ class ServerVoiceSwitchTest {
                             it.serverTools == ServerTools.DECLARE
                     }
                     val context = InstrumentationRegistry.getInstrumentation().targetContext
-                    val owner = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+                    val owner = uninstalledLocalModels()
                     val shellOwner = ServiceShellOwner(context, repository, glassesExtensions = { null })
                     val mounted = mutableStateOf(true)
                     try {
@@ -233,7 +233,7 @@ class ServerVoiceSwitchTest {
                         it.showReasoning
                 }
                 val context = InstrumentationRegistry.getInstrumentation().targetContext
-                val owner = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+                val owner = uninstalledLocalModels()
                 val shellOwner = ServiceShellOwner(context, repository, glassesExtensions = { null })
                 val mounted = mutableStateOf(true)
                 try {
@@ -307,7 +307,7 @@ class ServerVoiceSwitchTest {
                             it.voiceSetup.deviceSpeech == (mode == SpeechOwner.DEVICE)
                     }
                     val context = InstrumentationRegistry.getInstrumentation().targetContext
-                    val owner = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+                    val owner = uninstalledLocalModels()
                     val shellOwner = ServiceShellOwner(context, repository, glassesExtensions = { null })
                     val mounted = mutableStateOf(true)
                     try {
@@ -819,7 +819,7 @@ class ServerVoiceSwitchTest {
                 repository.selectSpeech(SpeechOwner.GATEWAY)
                 repository.settings.first { it.activeServiceId == sourceID && !it.voiceSetup.deviceSpeech }
                 val context = InstrumentationRegistry.getInstrumentation().targetContext
-                val owner = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+                val owner = uninstalledLocalModels()
                 val shellOwner = ServiceShellOwner(context, repository, glassesExtensions = { null })
                 val mounted = mutableStateOf(true)
                 try {
@@ -888,7 +888,7 @@ class ServerVoiceSwitchTest {
                     val secondID = repository.addService("Second", secondServer.url("/").toString())
                     repository.addService("First", firstServer.url("/").toString())
                     val context = InstrumentationRegistry.getInstrumentation().targetContext
-                    val owner = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+                    val owner = uninstalledLocalModels()
                     val shellOwner = ServiceShellOwner(context, repository, glassesExtensions = { null })
                     val mounted = mutableStateOf(true)
                     try {

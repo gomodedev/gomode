@@ -22,7 +22,7 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "com.fghbuild.gomode.GoModeTestRunner"
 
         ndk {
             abiFilters += setOf("arm64-v8a", "x86_64")
@@ -84,7 +84,7 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 
-    // MemoryPreferences for this module's unit and instrumented tests.
+    // Fakes shared by this module's unit and instrumented tests.
     testFixtures {
         enable = true
     }

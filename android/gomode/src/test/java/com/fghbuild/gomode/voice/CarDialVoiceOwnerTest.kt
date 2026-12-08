@@ -120,7 +120,7 @@ class CarDialVoiceOwnerTest {
             PackageManager.DONT_KILL_APP,
         )
         ShadowRoleManager.addRoleHolder(RoleManager.ROLE_CALL_REDIRECTION, context.packageName, Process.myUserHandle())
-        model = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+        model = uninstalledLocalModels()
         repository = SettingsRepository(MemoryPreferences())
         pages = ServiceShellOwner(context, repository, glassesExtensions = { null })
         glasses =
@@ -557,7 +557,6 @@ class CarDialVoiceOwnerTest {
         val loading = TestCoroutineScheduler()
         val localModel =
             LocalModelOwner(
-                context,
                 localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                 StandardTestDispatcher(testScheduler),
             ) { LocalLlmEngine(context, { _, _ -> IdleRunner() }, StandardTestDispatcher(loading)) }

@@ -139,7 +139,6 @@ class ControlledLocalConversationTest {
                 val configurations = CopyOnWriteArrayList<ConversationConfig>()
                 val owner =
                     LocalModelOwner(
-                        context,
                         localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     ) {
                         LocalLlmEngine(context, { _, config ->
@@ -197,7 +196,6 @@ class ControlledLocalConversationTest {
                 val runner = ControlledRunner(configs, ids.first, ids.second)
                 val owner =
                     LocalModelOwner(
-                        context,
                         localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     ) {
                         LocalLlmEngine(context, { _, config ->
@@ -343,7 +341,6 @@ class ControlledLocalConversationTest {
                 val runner = DeclaredRunner(configs)
                 val owner =
                     LocalModelOwner(
-                        context,
                         localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     ) {
                         LocalLlmEngine(context, { _, config ->
@@ -464,7 +461,6 @@ class ControlledLocalConversationTest {
                 val speech = ControlledSpeech()
                 val owner =
                     LocalModelOwner(
-                        context,
                         localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     ) {
                         LocalLlmEngine(context, { _, config ->

@@ -33,10 +33,8 @@ import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.GoModeApp
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
-import com.fghbuild.gomode.voice.LocalModelOwner
-import com.fghbuild.gomode.voice.ModelDownloadState
 import com.fghbuild.gomode.voice.VoiceIssues
-import com.fghbuild.gomode.voice.localModelInstallation
+import com.fghbuild.gomode.voice.uninstalledLocalModels
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -92,7 +90,7 @@ class GlassesPairingTest {
                     firmware.connector,
                     VoiceIssues(),
                 )
-            val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+            val models = uninstalledLocalModels()
             val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
             try {
                 // Without a service, Go Mode opens on its settings.

@@ -261,7 +261,7 @@ class GlassesGestureNoticeTest {
                     firmware.connector,
                     (context.applicationContext as GoModeApplication).voiceIssues,
                 )
-            val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+            val models = uninstalledLocalModels()
             val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
             val app = context.applicationContext as GoModeApplication
             // The app's own GlassesVoiceOwner serves the app's glasses owner, not this one.

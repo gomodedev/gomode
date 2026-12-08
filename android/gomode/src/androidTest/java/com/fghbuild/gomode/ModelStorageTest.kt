@@ -1,4 +1,4 @@
-// Exercises installed-size display and real background deletion using bounded app-owned model fixtures.
+// Exercises installed-size display and real background deletion of a loaded model using bounded app-owned fixtures.
 package com.fghbuild.gomode
 
 import android.content.Intent
@@ -15,7 +15,15 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import com.fghbuild.gomode.data.LocalLlmModel
 import com.fghbuild.gomode.data.VoiceLanguageModel
+import com.fghbuild.gomode.voice.EdgeLlmRunner
+import com.fghbuild.gomode.voice.EngineUsage
+import com.fghbuild.gomode.voice.LocalLlmEngine
+import com.fghbuild.gomode.voice.LocalModelState
 import com.fghbuild.gomode.voice.ModelDownloadState
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Message
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,6 +63,9 @@ class ModelStorageTest {
         val file = File(downloads.directory, model.fileName)
         file.parentFile?.mkdirs()
         check(file.createNewFile())
+        // Settings prepare the selected installed model at once; a controlled runner stands in for its weights.
+        val guard = app.localLlmEngines
+        app.localLlmEngines = { selected -> LocalLlmEngine(app, { _, _ -> LoadedRunner() }, model = selected) }
         try {
             file.writeBytes(ByteArray(128))
             // An already-published file is discovered by the normal durable worker without fetching weights.
@@ -70,6 +81,7 @@ class ModelStorageTest {
                         .onNodeWithTag("gomode-model-download-status")
                         .performScrollTo()
                         .assertTextContains("Installed · 128 byte")
+                    compose.waitUntil(30_000) { app.localModelOwner.state.value == LocalModelState.Ready }
                     capture("installed")
                     compose.onNodeWithTag("gomode-model-delete").performScrollTo().performClick()
                     compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
@@ -85,6 +97,7 @@ class ModelStorageTest {
         } finally {
             // The test owns this bounded fixture, never a user's downloaded model.
             file.delete()
+            app.localLlmEngines = guard
         }
     }
 
@@ -95,5 +108,18 @@ class ModelStorageTest {
         device.waitForIdle()
         val file = File(instrumentation.targetContext.getExternalFilesDir(null), "model-storage-$name.png")
         assertTrue(device.takeScreenshot(file))
+    }
+
+    private class LoadedRunner : EdgeLlmRunner {
+        override val isModelLoaded = true
+        override val backendName = "controlled"
+
+        override suspend fun generateStream(message: Message): Flow<Message> = emptyFlow()
+
+        override fun getUsage(): EngineUsage? = null
+
+        override fun replaceConversation(config: ConversationConfig) = Unit
+
+        override fun close() = Unit
     }
 }

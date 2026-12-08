@@ -1,0 +1,61 @@
+// Runs instrumented tests with a local model engine that fails every test not marked @ModelAcceptance.
+//
+// Ordinary tests must never load a local model: on a device holding real weights, one that selects
+// the local language model would load them, and the app's preparation turns any engine failure into
+// a voice status that no assertion sees. The guard therefore crashes the app process, which fails
+// the running test with the guard's message and ends the run. A test that needs an engine sets a
+// controlled one on GoModeApplication.localLlmEngines and restores the guard afterwards.
+package com.fghbuild.gomode
+
+import android.app.Application
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.test.runner.AndroidJUnitRunner
+import org.junit.runner.Description
+import org.junit.runner.notification.RunListener
+
+class GoModeTestRunner : AndroidJUnitRunner() {
+    override fun onCreate(arguments: Bundle) {
+        val listeners = listOfNotNull(arguments.getString("listener"), ModelAcceptanceListener::class.java.name)
+        arguments.putString("listener", listeners.joinToString(","))
+        super.onCreate(arguments)
+    }
+
+    override fun callApplicationOnCreate(app: Application) {
+        val goMode = app as GoModeApplication
+        val real = goMode.localLlmEngines
+        goMode.localLlmEngines = { model ->
+            if (!ModelAcceptanceListener.running) {
+                val failure =
+                    IllegalStateException(
+                        "An ordinary instrumented test created the real $model engine. Only @ModelAcceptance " +
+                            "tests may load a model; set a controlled engine on GoModeApplication.localLlmEngines.",
+                    )
+                Handler(Looper.getMainLooper()).post { throw failure }
+                throw failure
+            }
+            real(model)
+        }
+        super.callApplicationOnCreate(app)
+    }
+}
+
+// Tracks whether the running test is marked @ModelAcceptance; the runner registers it by class name.
+class ModelAcceptanceListener : RunListener() {
+    override fun testStarted(description: Description) {
+        running =
+            description.getAnnotation(ModelAcceptance::class.java) != null ||
+            description.testClass?.isAnnotationPresent(ModelAcceptance::class.java) == true
+    }
+
+    override fun testFinished(description: Description) {
+        running = false
+    }
+
+    companion object {
+        @Volatile
+        var running = false
+            private set
+    }
+}

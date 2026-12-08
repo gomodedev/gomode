@@ -6,6 +6,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Bundle
 import android.util.AtomicFile
+import androidx.annotation.VisibleForTesting
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.work.Configuration
 import com.fghbuild.eveng2.G2GattConnector
@@ -22,6 +23,7 @@ import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.gomode.voice.CarDialVoiceOwner
 import com.fghbuild.gomode.voice.GlassesVoiceOwner
+import com.fghbuild.gomode.voice.LocalLlmEngine
 import com.fghbuild.gomode.voice.LocalModelDownloads
 import com.fghbuild.gomode.voice.LocalModelLoadDiagnostics
 import com.fghbuild.gomode.voice.LocalModelOwner
@@ -52,9 +54,15 @@ class GoModeApplication :
     private val scope = MainScope()
 
     internal val settingsRepository by lazy { SettingsRepository(goModeSettingsDataStore) }
+
+    // Creates the engine of each local model preparation, which loads real weights. Only instrumentation
+    // replaces it; see GoModeTestRunner.
+    @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
+    @Volatile
+    internal var localLlmEngines: (LocalLlmModel) -> LocalLlmEngine = { model -> LocalLlmEngine(this, model = model) }
     private val localModelOwnerDelegate: Lazy<LocalModelOwner> =
         lazy {
-            LocalModelOwner(this, installation = modelDownloads.states)
+            LocalModelOwner(modelDownloads.states) { model -> localLlmEngines(model) }
         }
     internal val localModelOwner by localModelOwnerDelegate
     private val modelDownloadsDelegate: Lazy<LocalModelDownloads> =

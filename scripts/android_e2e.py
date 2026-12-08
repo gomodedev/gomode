@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Run all model-free Android tests with owned hosted and gateway fixtures.
 
-Real model inference/transfers and documentation captures are excluded. Use
+Real model inference/transfers and documentation captures are excluded; run
+@ModelAcceptance through Gradle. The script refuses a device holding model files
+and fails a run whose logcat shows a local model load. Use
 --module and --class for focused app or independent Telecom instrumentation, and
 --ci for the subset that skips @LocalEmulatorOnly variants. Without --class, the
 debug app's locked-voice scenario runs last, outside instrumentation, on a
@@ -110,7 +112,7 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
 
 
 APP_PACKAGE = "com.fghbuild.gomode"
-APP_RUNNER = APP_PACKAGE + ".test/androidx.test.runner.AndroidJUnitRunner"
+APP_RUNNER = APP_PACKAGE + ".test/" + APP_PACKAGE + ".GoModeTestRunner"
 TELECOM_PACKAGE = "com.fghbuild.gomode.cardialfixture"
 TELECOM_RUNNER = TELECOM_PACKAGE + ".test/androidx.test.runner.AndroidJUnitRunner"
 EXCLUDED = [APP_PACKAGE + ".DocumentationCapture", APP_PACKAGE + ".ModelAcceptance"]
@@ -136,6 +138,12 @@ LOCKED_VOICE_NAME = APP_PACKAGE + ".glasses.LockedVoiceScenarioActivity#lockedVo
 LOCKED_VOICE_STEP = re.compile(r"GoModeLockedVoice: SCENARIO (ready|talking|passed|failed)$")
 LOCKED_VOICE_PIN = "1234"
 LOCKED_VOICE_TIMEOUT_SECONDS = 180
+# Where the app finds model weights; see selectedModelPaths in LocalLlmEngine.kt. Any file there
+# lets a test that selects the local language model load real weights.
+DEVICE_MODEL_DIRECTORY = "/data/local/tmp/llm"
+APP_MODEL_DIRECTORIES = ("no_backup/models", "files/models")
+# Logcat lines of a LiteRT-LM model load; only LiteRtLmRunner records LocalModelLoad diagnostics.
+MODEL_LOAD = re.compile(r"LocalModelLoad: local_load |liblitertlm_jni\.so|Initialized Google AI Edge LiteRT-LM")
 
 
 @dataclasses.dataclass
@@ -171,6 +179,35 @@ def require_emulator(adb: str, serial: str) -> None:
     credentials = re.findall(r"^\s+CredentialType: ([A-Z_]+)$", primary[1], re.MULTILINE) if primary else []
     if credentials != ["NONE"]:
         raise RuntimeError("Android tests require an emulator without a secure credential; device was not changed")
+
+
+def require_no_models(adb: str, serial: str) -> None:
+    """Refuse a device holding model files, which ordinary tests could load, before changing it."""
+    found = [
+        line
+        for command in (
+            ["find", DEVICE_MODEL_DIRECTORY, "-type", "f"],
+            # Fails without output when the app is not installed.
+            ["run-as", APP_PACKAGE, "find", *APP_MODEL_DIRECTORIES, "-type", "f"],
+        )
+        for line in subprocess.run(
+            [adb, "-s", serial, "shell", *command], capture_output=True, text=True, check=False
+        ).stdout.splitlines()
+    ]
+    if found:
+        raise RuntimeError(
+            f"Model-free tests refuse a device holding model files: {', '.join(found)}; "
+            "remove them or use another emulator; device was not changed"
+        )
+
+
+def model_loads(results: pathlib.Path) -> list[str]:
+    """Return the logcat lines in [results] that show a real local model load."""
+    loads = []
+    for path in sorted(results.glob("*logcat.log")):
+        with path.open(errors="replace") as lines:
+            loads.extend(f"{path.name}: {line.strip()}" for line in lines if MODEL_LOAD.search(line))
+    return loads
 
 
 def gradle(arguments: list[str], verbose: bool, environment: dict[str, str]) -> None:
@@ -703,6 +740,7 @@ def main() -> int:
             raise RuntimeError(f"Expected one ready emulator, found {len(emulators)}; set ANDROID_SERIAL")
         serial = emulators[0]
     require_emulator(adb, serial)
+    require_no_models(adb, serial)
     signal.signal(signal.SIGTERM, exit_on_signal)
     results_dir = new_results()
     started = time.monotonic()
@@ -765,9 +803,12 @@ def main() -> int:
             ensure_emulator_ipv4_route(adb, serial, 2.0)
             results.append(run_locked_voice(adb, serial, results_dir, gateway))
     count = sum(len(result.tests) for result in results)
-    passed = all(result.passed for result in results) and count > 0
+    loads = model_loads(results_dir)
+    passed = all(result.passed for result in results) and count > 0 and not loads
     if not count:
         print("No model-free tests matched the selection.", file=sys.stderr)
+    if loads:
+        print("A model-free run loaded a local model:", *loads, sep="\n  ", file=sys.stderr)
     print(
         f"Android model-free run: {count} tests in {time.monotonic() - started:.2f}s; "
         f"passed={passed}; results: {results_dir}",

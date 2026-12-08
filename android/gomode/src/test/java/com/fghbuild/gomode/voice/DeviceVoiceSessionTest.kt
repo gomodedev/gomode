@@ -2165,11 +2165,7 @@ class DeviceVoiceSessionTest {
 
             val conversation = localConversation(repo)
             val owner =
-                LocalModelOwner(
-                    RuntimeEnvironment.getApplication(),
-                    localModelInstallation(ModelDownloadState.Missing(0)),
-                    dispatcher,
-                )
+                uninstalledLocalModels(dispatcher)
             owner.select(
                 LocalModelSelection("en-US", { localSetup(conversation) }, { true }, model = LocalLlmModel.GEMMA_4_E2B),
             )
@@ -2214,7 +2210,6 @@ class DeviceVoiceSessionTest {
             val conversation = localConversation(repo)
             val owner =
                 LocalModelOwner(
-                    RuntimeEnvironment.getApplication(),
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -2334,7 +2329,6 @@ class DeviceVoiceSessionTest {
             val conversation = localConversation(repo)
             val owner =
                 LocalModelOwner(
-                    RuntimeEnvironment.getApplication(),
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -2411,7 +2405,6 @@ class DeviceVoiceSessionTest {
             val conversation = localConversation(repo)
             val owner =
                 LocalModelOwner(
-                    RuntimeEnvironment.getApplication(),
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -2496,7 +2489,6 @@ class DeviceVoiceSessionTest {
             val conversation = localConversation(repo, mapOf(key to page))
             val owner =
                 LocalModelOwner(
-                    RuntimeEnvironment.getApplication(),
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -2596,7 +2588,6 @@ class DeviceVoiceSessionTest {
             val conversation = localConversation(repo)
             val owner =
                 LocalModelOwner(
-                    RuntimeEnvironment.getApplication(),
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -2667,7 +2658,6 @@ class DeviceVoiceSessionTest {
             val conversation = localConversation(repo)
             val owner =
                 LocalModelOwner(
-                    RuntimeEnvironment.getApplication(),
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -2755,7 +2745,6 @@ class DeviceVoiceSessionTest {
             val conversation = localConversation(repo)
             val owner =
                 LocalModelOwner(
-                    RuntimeEnvironment.getApplication(),
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -2877,7 +2866,6 @@ class DeviceVoiceSessionTest {
             val conversation = localConversation(repo)
             val owner =
                 LocalModelOwner(
-                    RuntimeEnvironment.getApplication(),
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -2973,7 +2961,6 @@ class DeviceVoiceSessionTest {
         val app = RuntimeEnvironment.getApplication()
         val owner =
             LocalModelOwner(
-                app,
                 localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                 Dispatchers.Unconfined,
             ) {

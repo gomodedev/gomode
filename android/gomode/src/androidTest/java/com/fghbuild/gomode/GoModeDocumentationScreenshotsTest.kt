@@ -33,10 +33,8 @@ import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.GoModeApp
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
-import com.fghbuild.gomode.voice.LocalModelOwner
-import com.fghbuild.gomode.voice.ModelDownloadState
 import com.fghbuild.gomode.voice.VoiceIssues
-import com.fghbuild.gomode.voice.localModelInstallation
+import com.fghbuild.gomode.voice.uninstalledLocalModels
 import com.fghbuild.halo.testing.FakeHaloTransport
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -248,7 +246,7 @@ class GoModeDocumentationScreenshotsTest : GoModeE2eTestBase() {
                     FakeG2Firmware().connector,
                     VoiceIssues(),
                 )
-            val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+            val models = uninstalledLocalModels()
             val shell = ServiceShellOwner(context, repository, glasses::connectedExtensions)
             try {
                 composeRule.runOnUiThread {

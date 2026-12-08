@@ -9,7 +9,6 @@
 // conversation before a fresh preparation admits new context.
 package com.fghbuild.gomode.voice
 
-import android.content.Context
 import android.util.Log
 import com.fghbuild.gomode.data.LocalLlmModel
 import kotlinx.coroutines.CancellationException
@@ -54,13 +53,11 @@ internal sealed interface LocalModelState {
     ) : LocalModelState
 }
 
+/** Prepares the selected model's engines, each created by [engineFactory], on [ioDispatcher]. */
 internal class LocalModelOwner(
-    context: Context,
     private val installation: StateFlow<Map<LocalLlmModel, ModelDownloadState>>,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val engineFactory: (LocalLlmModel) -> LocalLlmEngine = { model ->
-        LocalLlmEngine(context, ioDispatcher = ioDispatcher, model = model)
-    },
+    private val engineFactory: (LocalLlmModel) -> LocalLlmEngine,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val operations = Mutex()

@@ -41,7 +41,6 @@ class LocalModelOwnerTest {
             val prepared = setup()
             val owner =
                 LocalModelOwner(
-                    app,
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -70,7 +69,6 @@ class LocalModelOwnerTest {
             var prefill = ""
             val owner =
                 LocalModelOwner(
-                    app,
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -112,7 +110,6 @@ class LocalModelOwnerTest {
             val events = mutableListOf<String>()
             val owner =
                 LocalModelOwner(
-                    app,
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) { model ->
@@ -170,7 +167,7 @@ class LocalModelOwnerTest {
             var allocations = 0
             var discoveries = 0
             val owner =
-                LocalModelOwner(app, installation, dispatcher) {
+                LocalModelOwner(installation, dispatcher) {
                     LocalLlmEngine(app, { _, _ ->
                         allocations++
                         Runner()
@@ -206,7 +203,6 @@ class LocalModelOwnerTest {
             var installed = false
             val owner =
                 LocalModelOwner(
-                    app,
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -245,7 +241,6 @@ class LocalModelOwnerTest {
             var fail = true
             val owner =
                 LocalModelOwner(
-                    app,
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -280,7 +275,6 @@ class LocalModelOwnerTest {
             var brokenRuntime = true
             val owner =
                 LocalModelOwner(
-                    app,
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -310,7 +304,6 @@ class LocalModelOwnerTest {
             var credentialsReady = true
             val owner =
                 LocalModelOwner(
-                    app,
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -347,7 +340,6 @@ class LocalModelOwnerTest {
             var number = 0
             val owner =
                 LocalModelOwner(
-                    app,
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -414,7 +406,6 @@ class LocalModelOwnerTest {
             var disposed = false
             val owner =
                 LocalModelOwner(
-                    app,
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -461,7 +452,6 @@ class LocalModelOwnerTest {
             var ownerRef: LocalModelOwner? = null
             val owner =
                 LocalModelOwner(
-                    app,
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -497,7 +487,6 @@ class LocalModelOwnerTest {
             var allocations = 0
             val owner =
                 LocalModelOwner(
-                    app,
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -532,7 +521,6 @@ class LocalModelOwnerTest {
             var allocations = 0
             val owner =
                 LocalModelOwner(
-                    app,
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -561,7 +549,6 @@ class LocalModelOwnerTest {
             var allocations = 0
             val owner =
                 LocalModelOwner(
-                    app,
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {
@@ -595,7 +582,6 @@ class LocalModelOwnerTest {
             val events = mutableListOf<String>()
             val owner =
                 LocalModelOwner(
-                    app,
                     localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
                     dispatcher,
                 ) {

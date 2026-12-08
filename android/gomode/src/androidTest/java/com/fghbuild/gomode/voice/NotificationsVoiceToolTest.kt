@@ -74,7 +74,7 @@ class NotificationsVoiceToolTest {
                 }
                 repository.settings.first { it.services.isNotEmpty() && !it.voiceSetup.deviceSpeech }
                 val context = InstrumentationRegistry.getInstrumentation().targetContext
-                val models = LocalModelOwner(context, localModelInstallation(ModelDownloadState.Missing(0)))
+                val models = uninstalledLocalModels()
                 val shellOwner = ServiceShellOwner(context, repository, glassesExtensions = { null })
                 val mounted = mutableStateOf(true)
                 try {
