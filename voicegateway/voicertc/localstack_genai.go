@@ -464,7 +464,7 @@ func (r *managedLlamaReleaseCache) executable(ctx context.Context, cache, versio
 	}
 	// DownloadVersion may overwrite the executable even when it is already
 	// running. Reuse the release for both managed model servers in this process.
-	exe, err := llamacppsrv.DownloadVersion(ctx, cache, version)
+	exe, err := llamacppsrv.DownloadVersion(ctx, http.DefaultClient, cache, version)
 	if err != nil {
 		return "", err
 	}

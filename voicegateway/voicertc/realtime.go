@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -61,7 +62,7 @@ func newLlamaRealtimeBackend(ctx context.Context, log *slog.Logger, cfg voicegat
 			return nil, err
 		}
 		reportStartupStage(ctx, "Server is preparing llama.cpp "+llamacppsrv.Version+"…")
-		exe, err := llamacppsrv.DownloadVersion(ctx, cache, llamacppsrv.Version)
+		exe, err := llamacppsrv.DownloadVersion(ctx, http.DefaultClient, cache, llamacppsrv.Version)
 		if err != nil {
 			return nil, fmt.Errorf("download realtime runtime: %w", err)
 		}

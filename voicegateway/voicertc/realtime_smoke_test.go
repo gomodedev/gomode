@@ -10,6 +10,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -172,7 +173,7 @@ func generateSmokeAudio(ctx context.Context, t *testing.T, cacheRoot string) ([]
 	if err := os.MkdirAll(cache, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	exe, err := llamacppsrv.DownloadTTSVersion(ctx, cache, llamacppsrv.Version)
+	exe, err := llamacppsrv.DownloadTTSVersion(ctx, http.DefaultClient, cache, llamacppsrv.Version)
 	if err != nil {
 		t.Fatalf("download llama-tts: %v", err)
 	}
