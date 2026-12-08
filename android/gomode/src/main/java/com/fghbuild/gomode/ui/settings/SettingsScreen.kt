@@ -195,6 +195,12 @@ internal fun SettingsScreen(
                     enabled = settings.loadState == SettingsLoadState.Ready,
                     tag = "gomode-show-transcript-on-glasses",
                 ) { value -> scope.launch { edits.setShowTranscriptOnGlasses(value) } }
+                SwitchRow(
+                    "Show notifications on glasses",
+                    checked = settings.showNotificationsOnGlasses,
+                    enabled = settings.loadState == SettingsLoadState.Ready,
+                    tag = "gomode-show-notifications-on-glasses",
+                ) { value -> scope.launch { edits.setShowNotificationsOnGlasses(value) } }
             }
             HorizontalDivider()
             CarDialSetting(settings, enabled = !voiceSessionActive)

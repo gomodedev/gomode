@@ -185,6 +185,12 @@ internal class SettingsEdits(
             true
         }
 
+    suspend fun setShowNotificationsOnGlasses(enabled: Boolean): Boolean =
+        persist {
+            repository.updateShowNotificationsOnGlasses(enabled)
+            true
+        }
+
     suspend fun setGlassesMicrophoneForVoice(enabled: Boolean): Boolean =
         persist {
             repository.updateGlassesMicrophoneForVoice(enabled)

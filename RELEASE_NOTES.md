@@ -53,8 +53,16 @@
 
 - Android **Settings → Phone notifications** grants Go Mode notification access and selects the apps whose
   notifications it reads; none are selected by default. Go Mode keeps the active notifications of the selected
-  apps in memory only, never its own, and nothing uses them yet. Apps installed outside an app store must first
-  allow restricted settings: **App info → ⋮ → Allow restricted settings**.
+  apps in memory only, never its own. Apps installed outside an app store must first allow restricted settings:
+  **App info → ⋮ → Allow restricted settings**.
+
+- Connected glasses show each new notification of the apps selected under **Settings → Phone notifications**:
+  the app and title, then the text, cut to one screen, for five seconds. An update shows again only when Android
+  alerts for it, so progress and media updates do not. Up to three notifications that arrive together show in
+  turn, oldest first. During a voice session the transcript and tool content keep the glasses; new notifications
+  show after the session, unless they leave the shade first. Notifications posted while no glasses are
+  connected, or already in the shade when their app is selected, do not show. **Settings → Display → Show
+  notifications on glasses**, on by default, turns this off.
 
 ## Fixes
 
@@ -103,3 +111,6 @@
   opens Android's access page for Go Mode, and **Apps** picks the apps whose notifications Go Mode reads, none by
   default. For an install from outside an app store, Android first blocks the access page as a restricted
   setting: open **App info**, tap **⋮**, choose **Allow restricted settings**, then allow access.
+- In `docs.gomode.dev/guide/android.md`, under Glasses, say that connected glasses show each new notification of
+  the selected apps for five seconds, up to three in turn, and hold them during a voice session until it ends.
+  Describe **Settings → Display → Show notifications on glasses**, on by default.

@@ -60,6 +60,22 @@ class PhoneNotificationsTest {
     }
 
     @Test
+    fun anUpdateAlertsUnlessItAlertsOnceOrItsNotificationIsOngoing() {
+        store.connect(setOf(CHAT), listOf(posted(CHAT, 1, "Shade", onlyAlertOnce = true)), ::label)
+        store.post(posted(CHAT, 2, "Ana"), ::label)
+        store.post(posted(CHAT, 2, "Ana", text = "Again"), ::label)
+        store.post(posted(CHAT, 3, "Download", onlyAlertOnce = true), ::label)
+        store.post(posted(CHAT, 3, "Download", text = "50%", onlyAlertOnce = true), ::label)
+        store.post(posted(CHAT, 4, "Song", ongoing = true), ::label)
+        store.post(posted(CHAT, 4, "Song", text = "Next", ongoing = true), ::label)
+        store.post(posted(CHAT, 5, "Fresh", onlyAlertOnce = true), ::label)
+        assertEquals(
+            mapOf("Shade" to true, "Ana" to true, "Download" to false, "Song" to false, "Fresh" to true),
+            store.notifications.value.associate { it.title to it.alerts },
+        )
+    }
+
+    @Test
     fun anUpdateTheStoreSkipsRemovesWhatItReplaces() {
         store.connect(setOf(CHAT), emptyList(), ::label)
         store.post(posted(CHAT, 1, "Ana"), ::label)
@@ -122,6 +138,8 @@ class PhoneNotificationsTest {
         text: String = "Body",
         postTime: Long = 0,
         summary: Boolean = false,
+        onlyAlertOnce: Boolean = false,
+        ongoing: Boolean = false,
     ): StatusBarNotification {
         val notification =
             Notification
@@ -130,6 +148,8 @@ class PhoneNotificationsTest {
                 .setContentText(text)
                 .setGroup("group")
                 .setGroupSummary(summary)
+                .setOnlyAlertOnce(onlyAlertOnce)
+                .setOngoing(ongoing)
                 .build()
         // The system builds these; the only public constructor, deprecated with its score, is the test's way in.
         @Suppress("DEPRECATION")

@@ -30,6 +30,7 @@ import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.ble.HaloConnection
 import com.fghbuild.halo.ble.HaloDeviceType
 import com.fghbuild.halo.ble.HaloScannedDevice
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -176,17 +177,17 @@ internal data class GlassesState(
  * a permanent failure. This is the only reconnection policy for either model: each attempt is one
  * session of the model's SDK. Auto-connect starts that connection when [start] first sees the saved
  * settings, and when [updateAutoConnect] turns it on while no connection runs. Every connection
- * shows the latest [show] frame, or a [notify] notice over it, reports its [actions] and swipes, keeps its
- * battery readings in [state] for every screen that shows them, and offers its [microphone] and
- * [sensing], if it has them, and recognizes nods and shakes during input inspection or active voice.
- * Swipes, nods, and shakes are its [wearerInputs]. While that frame
- * is blank, a connection first plays a short greeting that confirms it on the glasses, and plays it
- * again when a voice session that [trackVoice] follows starts while none runs; when the last such
- * session ends, the logo collapses like a picture tube switching off. Content that is not blank, or a
- * notice, ends either animation. Each problem that the voiceIssues list gains becomes a notice (see
- * showVoiceIssues). Callers hold
- * BLUETOOTH_SCAN before [startScan] and BLUETOOTH_CONNECT before [connect]; the owner checks
- * BLUETOOTH_CONNECT again before connecting on its own.
+ * shows the latest [show] frame, a [showNotification] phone notification over it, or a [notify] notice
+ * over both, reports its [actions] and swipes, keeps its battery readings in [state] for every screen
+ * that shows them, and offers its [microphone] and [sensing], if it has them, and recognizes nods and
+ * shakes during input inspection or active voice. Swipes, nods, and shakes are its [wearerInputs].
+ * While that frame is blank, a connection first plays a short greeting that confirms it on the
+ * glasses, and plays it again when a voice session that [trackVoice] follows starts while none runs;
+ * when the last such session ends, the logo collapses like a picture tube switching off. Content that
+ * is not blank, or a notice, ends either animation; a notification only draws over it. Each problem
+ * that the voiceIssues list gains becomes a notice (see showVoiceIssues). Callers hold BLUETOOTH_SCAN
+ * before [startScan] and BLUETOOTH_CONNECT before [connect]; the owner checks BLUETOOTH_CONNECT again
+ * before connecting on its own.
  *
  * The first attempt of a [connect] is direct, so a pair just scanned or chosen connects at once or
  * fails within the SDK's deadline. Every later attempt is a background connection: one pending GATT
@@ -237,6 +238,9 @@ internal class GlassesOwner(
     private val scanned = mutableMapOf<String, BluetoothDevice>()
     private val frame = MutableStateFlow<GlassesFrame>(GlassesFrame.Text(""))
     private val notice = MutableStateFlow<Notice?>(null)
+
+    // The phone notification that [showNotification] shows, below [notice], until [endNotification].
+    private val notification = MutableStateFlow<ShownNotification?>(null)
 
     // Takes [notice] down its reading time after the glasses first draw it.
     private var noticeJob: Job? = null
@@ -315,6 +319,9 @@ internal class GlassesOwner(
      * [claimVoice] holds before its session exists. Main thread only.
      */
     val voiceActive: Boolean get() = activeVoiceObservers.value.isNotEmpty() || voiceClaims.isNotEmpty()
+
+    /** Whether a voice session that [trackVoice] follows starts or runs. */
+    val voiceRuns: Flow<Boolean> = activeVoiceObservers.map { it.isNotEmpty() }.distinctUntilChanged()
 
     /** Holds [voiceActive] for [owner]'s call while [claimed]. Main thread only. */
     fun claimVoice(
@@ -566,6 +573,29 @@ internal class GlassesOwner(
         if (state.value.link !is GlassesLink.Connected) return
         endAnimation()
         notice.value = Notice(message)
+    }
+
+    /**
+     * Shows each of [text], one phone notification's latest text, over the [show] frame and the logo
+     * animation on the glasses, below a notice and input inspection, and returns [GLASSES_NOTIFICATION_MS] after
+     * the glasses first draw any of it; a new text does not restart that time. When the call returns or
+     * its caller cancels it to show another, the last text stays up until the next call's first text
+     * replaces it or [endNotification] takes it down, so consecutive notifications never flash the frame
+     * between them. Never logs [text]:
+     * see PhoneNotifications. Main thread only; one caller, showPhoneNotifications.
+     */
+    suspend fun showNotification(text: Flow<String>) =
+        coroutineScope {
+            val drawn = CompletableDeferred<Unit>()
+            val updates = launch { text.collect { notification.value = ShownNotification(it, drawn) } }
+            drawn.await()
+            delay(GLASSES_NOTIFICATION_MS)
+            updates.cancel()
+        }
+
+    /** Takes down the phone notification that [showNotification] left up. Main thread only. */
+    fun endNotification() {
+        notification.value = null
     }
 
     // Starts [drawn]'s reading time once, if it is still the notice.
@@ -837,14 +867,21 @@ internal class GlassesOwner(
                     launch {
                         val inspected =
                             combine(inspections, mutableInputs) { count, inputs -> inputs.takeIf { count > 0 } }
-                        combine(frame, animation, notice, inspected) { frame, animation, notice, inputs ->
+                        combine(frame, animation, notice, notification, inspected) {
+                            frame,
+                            animation,
+                            notice,
+                            phone,
+                            inputs,
+                            ->
                             when {
                                 inputs != null -> Drawn(GlassesFrame.Text(inspectionText(inputs, glasses.screenFit)))
                                 notice != null -> Drawn(GlassesFrame.Text(notice.message), notice)
+                                phone != null -> Drawn(GlassesFrame.Text(phone.text), notification = phone)
                                 else -> Drawn(animation ?: frame)
                             }
                         }.distinctUntilChanged()
-                            .collect { (shown, drawnNotice) ->
+                            .collect { (shown, drawnNotice, drawnNotification) ->
                                 when (shown) {
                                     is GlassesFrame.Text -> {
                                         glasses.showText(shown.text)
@@ -862,6 +899,7 @@ internal class GlassesOwner(
                                     }
                                 }
                                 drawnNotice?.let(::noticeDrawn)
+                                drawnNotification?.drawn?.complete(Unit)
                             }
                     }
                 val acting =
@@ -963,10 +1001,18 @@ private class Notice(
     val message: String,
 )
 
-// A frame the connection draws, and the notice it shows, if any.
+// One text of a [GlassesOwner.showNotification] call; [drawn], shared by the call's texts, completes when
+// the glasses first draw one. Identity tells texts apart, so each one draws.
+private class ShownNotification(
+    val text: String,
+    val drawn: CompletableDeferred<Unit>,
+)
+
+// A frame the connection draws, and the notice or phone notification it shows, if any.
 private data class Drawn(
     val frame: GlassesFrame,
     val notice: Notice? = null,
+    val notification: ShownNotification? = null,
 )
 
 // A transport's own close cause, such as a dropped Halo link, is a retryable loss of reach.

@@ -11,10 +11,12 @@ import androidx.work.Configuration
 import com.fghbuild.eveng2.G2GattConnector
 import com.fghbuild.eveng2.G2Scanner
 import com.fghbuild.gomode.data.LocalLlmModel
+import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.followGlassesMicrophone
 import com.fghbuild.gomode.glasses.holdProcessWhileLinked
+import com.fghbuild.gomode.glasses.showPhoneNotifications
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
@@ -166,8 +168,9 @@ class GoModeApplication :
     internal val glassesVoiceOwner: GlassesVoiceOwner get() = glassesDelegate.value.voice
 
     /**
-     * Makes voice follow [owner]'s microphone, holds the process with a foreground service while [owner]
-     * runs a link, and returns the owner of the voice its gesture starts while no Activity is started.
+     * Makes voice follow [owner]'s microphone, shows the selected apps' new notifications on its glasses
+     * while the setting asks for it, holds the process with a foreground service while [owner] runs a link,
+     * and returns the owner of the voice its gesture starts while no Activity is started.
      */
     internal fun attachGlasses(owner: GlassesOwner): GlassesVoiceOwner {
         val enabled = settingsRepository.settings.map { it.glassesMicrophoneForVoice }
@@ -175,6 +178,7 @@ class GoModeApplication :
         val streams = CoroutineScope(scope.coroutineContext + Dispatchers.Default)
         scope.launch { followGlassesMicrophone(voiceAudioInput, enabled, owner.microphone, streams) }
         scope.launch { holdProcessWhileLinked(this@GoModeApplication, owner) }
+        scope.launch { relayPhoneNotifications(owner) }
         return GlassesVoiceOwner(
             this,
             settingsRepository,
@@ -183,6 +187,16 @@ class GoModeApplication :
             voiceIssues,
             activityStarted,
         )
+    }
+
+    /**
+     * Shows the selected apps' new notifications on [owner]'s glasses while the saved setting asks for it,
+     * off until the settings load. Returns only when cancelled.
+     */
+    internal suspend fun relayPhoneNotifications(owner: GlassesOwner) {
+        val on =
+            settingsRepository.settings.map { it.loadState == SettingsLoadState.Ready && it.showNotificationsOnGlasses }
+        showPhoneNotifications(phoneNotifications.notifications, on, owner)
     }
 
     // An owner that does not exist yet has no glasses connected; reading the glasses must not create one.

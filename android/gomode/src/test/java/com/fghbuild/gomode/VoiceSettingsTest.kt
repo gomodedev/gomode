@@ -322,6 +322,36 @@ class VoiceSettingsTest {
     }
 
     @Test
+    fun glassesNotificationsToggleStartsOnPersistsAndStaysAvailableDuringCalls() {
+        val active = mutableStateOf(false)
+        val store = MemoryPreferences()
+        val repository = SettingsRepository(store)
+        composeRule.setContent {
+            val settings by repository.settings.collectAsState()
+            GoModeTheme {
+                SettingsScreen(
+                    settings = settings,
+                    settingsRepository = repository,
+                    edits = rememberSettingsEdits(repository, settings),
+                    voiceSessionActive = active.value,
+                    voiceHearsGlasses = false,
+                    onDone = {},
+                    onOpenGlasses = {},
+                )
+            }
+        }
+        val toggle = composeRule.onNodeWithTag("gomode-show-notifications-on-glasses")
+        toggle.performScrollTo().assertIsOn()
+        composeRule.runOnIdle { active.value = true }
+        toggle.performScrollTo().assertIsEnabled().performClick()
+        composeRule.waitUntil { !repository.settings.value.showNotificationsOnGlasses }
+        toggle.performScrollTo().assertIsOff()
+        val reopened = SettingsRepository(store)
+        composeRule.waitUntil { reopened.settings.value.loadState == SettingsLoadState.Ready }
+        assertFalse(reopened.settings.value.showNotificationsOnGlasses)
+    }
+
+    @Test
     fun glassesMicrophoneToggleStartsOffPersistsSaysWhatVoiceHearsAndStaysAvailableDuringCalls() {
         val active = mutableStateOf(false)
         val hearsGlasses = mutableStateOf(false)

@@ -37,7 +37,8 @@
 // voice hear any connected glasses that have a microphone.
 //
 // NOTIFICATION_APPS, a string set of package names, empty by default, lists the apps whose notifications
-// Go Mode captures while it has notification access.
+// Go Mode captures while it has notification access. SHOW_NOTIFICATIONS_ON_GLASSES, on by default, shows each
+// new one on connected glasses.
 //
 // A JSON value that no longer decodes, such as an enum value a release removed, or that breaks its
 // invariants, reads as that key's default and logs the key name; other keys load as saved, and the
@@ -417,6 +418,7 @@ data class SettingsState(
     val serverTools: ServerTools = ServerTools.DISCOVER,
     val showUsageStats: Boolean = false,
     val showTranscriptOnGlasses: Boolean = true,
+    val showNotificationsOnGlasses: Boolean = true,
     val localLlmModel: LocalLlmModel = LocalLlmModel.GEMMA_4_E2B,
     val voiceAudioDeviceType: Int? = null,
     /** Saved selections per normalized gateway URL. */
@@ -458,6 +460,7 @@ class SettingsRepository(
         val SERVER_TOOLS = stringPreferencesKey("SERVER_TOOLS")
         val SHOW_USAGE_STATS = booleanPreferencesKey("SHOW_USAGE_STATS")
         val SHOW_TRANSCRIPT_ON_GLASSES = booleanPreferencesKey("SHOW_TRANSCRIPT_ON_GLASSES")
+        val SHOW_NOTIFICATIONS_ON_GLASSES = booleanPreferencesKey("SHOW_NOTIFICATIONS_ON_GLASSES")
         val LEGACY_ON_DEVICE_VOICE_ENGINE = stringPreferencesKey("ON_DEVICE_VOICE_ENGINE")
         val LOCAL_LLM_MODEL = stringPreferencesKey("LOCAL_LLM_MODEL")
         val VOICE_AUDIO_DEVICE_TYPE = intPreferencesKey("VOICE_AUDIO_DEVICE_TYPE")
@@ -493,6 +496,7 @@ class SettingsRepository(
                         ServerTools.entries.firstOrNull { it.name == prefs[Keys.SERVER_TOOLS] } ?: ServerTools.DISCOVER,
                     showUsageStats = prefs[Keys.SHOW_USAGE_STATS] ?: false,
                     showTranscriptOnGlasses = prefs[Keys.SHOW_TRANSCRIPT_ON_GLASSES] ?: true,
+                    showNotificationsOnGlasses = prefs[Keys.SHOW_NOTIFICATIONS_ON_GLASSES] ?: true,
                     localLlmModel = decodeLocalLlmModel(prefs),
                     notificationApps = prefs[Keys.NOTIFICATION_APPS] ?: emptySet(),
                 )
@@ -673,6 +677,10 @@ class SettingsRepository(
 
     suspend fun updateShowTranscriptOnGlasses(enabled: Boolean) {
         dataStore.edit { it[Keys.SHOW_TRANSCRIPT_ON_GLASSES] = enabled }
+    }
+
+    suspend fun updateShowNotificationsOnGlasses(enabled: Boolean) {
+        dataStore.edit { it[Keys.SHOW_NOTIFICATIONS_ON_GLASSES] = enabled }
     }
 
     /** Adds [packageName] to the apps whose notifications Go Mode captures, or removes it. */
