@@ -20,6 +20,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,6 +45,8 @@ import kotlinx.coroutines.launch
  *
  * A new service draft opens directly below the heading's add action. [finish] flushes the open
  * draft before running its action; [commitURL] saves a completed URL when its field loses focus.
+ * While [voiceSessionActive], services cannot be added or deleted: the conversation declares the
+ * saved server IDs once, when its model session starts.
  */
 @Composable
 internal fun ServicesSetting(
@@ -59,19 +62,22 @@ internal fun ServicesSetting(
     val scope = rememberCoroutineScope()
     var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
     val draft = edits.service
+    // A voice session that starts while the dialog is open closes it.
+    LaunchedEffect(voiceSessionActive) { if (voiceSessionActive) pendingDelete = null }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Services", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             if (settings.services.isNotEmpty()) {
                 IconButton(
                     onClick = { finish { edits.editService(null) } },
-                    enabled = draft == null || draft.id != null,
+                    enabled = !voiceSessionActive && (draft == null || draft.id != null),
                     modifier = Modifier.testTag("gomode-add-service"),
                 ) {
                     Icon(painterResource(R.drawable.ic_add), contentDescription = "New service")
                 }
             }
         }
+        if (voiceSessionActive) Text("End the voice session to add or delete services.")
         if (draft != null && draft.id == null) {
             ServiceEditor(
                 draft = draft,
@@ -89,7 +95,8 @@ internal fun ServicesSetting(
                     IconButton(
                         onClick = { finish { if (edits.addService()) onAdded() } },
                         enabled =
-                            draft.normalizedURL != null &&
+                            !voiceSessionActive &&
+                                draft.normalizedURL != null &&
                                 !edits.aliasTaken &&
                                 !edits.urlTaken &&
                                 settings.loadState == SettingsLoadState.Ready,
@@ -121,34 +128,26 @@ internal fun ServicesSetting(
                     status = status[service.id] ?: ServiceStatus(),
                     onRetry = { onRetry(service.id) },
                     onEdit = { finish { edits.editService(service) } },
+                    deletable = !voiceSessionActive,
                     onDelete = { pendingDelete = service.id },
                 )
             }
         }
     }
-    val deleting = settings.services.firstOrNull { it.id == pendingDelete }
+    val deleting = settings.services.firstOrNull { it.id == pendingDelete }?.takeUnless { voiceSessionActive }
     if (deleting != null) {
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             // Dialogs open their own window, which does not inherit the screen's flag.
             modifier = Modifier.semantics { testTagsAsResourceId = true },
             title = { Text("Delete ${deleting.label}?") },
-            text = {
-                Text(
-                    if (voiceSessionActive) {
-                        "End the voice session to delete this service."
-                    } else {
-                        "Go Mode forgets ${deleting.url} on this device."
-                    },
-                )
-            },
+            text = { Text("Go Mode forgets ${deleting.url} on this device.") },
             confirmButton = {
                 TextButton(
                     onClick = {
                         pendingDelete = null
                         scope.launch { edits.removeService(deleting.id) }
                     },
-                    enabled = !voiceSessionActive,
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("gomode-confirm-delete-service"),
                 ) { Text("Delete") }
@@ -218,6 +217,7 @@ private fun ServiceCard(
     status: ServiceStatus,
     onRetry: () -> Unit,
     onEdit: () -> Unit,
+    deletable: Boolean,
     onDelete: () -> Unit,
 ) {
     // The URL and error use the full card width; only the title and status rows hold actions.
@@ -248,7 +248,11 @@ private fun ServiceCard(
                 IconButton(onClick = onEdit, modifier = Modifier.testTag("gomode-edit-service-${service.id}")) {
                     Icon(painterResource(R.drawable.ic_edit), contentDescription = "Edit service")
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.testTag("gomode-delete-service-${service.id}")) {
+                IconButton(
+                    onClick = onDelete,
+                    enabled = deletable,
+                    modifier = Modifier.testTag("gomode-delete-service-${service.id}"),
+                ) {
                     Icon(painterResource(R.drawable.ic_delete_filled), contentDescription = "Delete service")
                 }
             }

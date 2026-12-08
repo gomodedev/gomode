@@ -14,11 +14,9 @@
 // suppressed for every participant while shared voice is active.
 //
 // Each model session declares the enum from the servers saved when it starts. Neither the gateway
-// protocol nor the local engines can change declarations within a session, and replacing a
-// session to redeclare would drop everything the model heard. So a server saved or deleted
-// mid-session reaches the model as a context update at once, and in the enum at the next model
-// session: a Declare-all switch, a transport recovery, or the next call. Until then the dispatch
-// below rejects an ID that is no longer saved, and the user can pick a newly saved server natively.
+// protocol nor the local engines can change declarations within a session, so native settings do
+// not add or delete a service during voice (ServicesSetting). A rename keeps the ID and reaches the
+// model as a context update.
 //
 // In ServerTools.DECLARE mode a switch starts a new model session that does not see this one, so
 // switch_server also takes an optional handoff: the context the model chooses to carry to the new
@@ -174,7 +172,7 @@ internal suspend fun executeNativeVoiceTool(
     require(args["handoff"] == null || (handoff != null && handoff.length <= HANDOFF_MAX_CHARS)) {
         "handoff must be text of at most $HANDOFF_MAX_CHARS characters"
     }
-    // The declared enum can lag the saved servers until the next model session.
+    // Models do not always honor the declared enum.
     require(settings.services.any { it.id == id }) { "Unknown server ID: $id. Use a server ID from the context." }
     switchServer(id, handoff?.trim()?.takeIf { it.isNotEmpty() })
     return buildJsonObject { put("server_id", id) }

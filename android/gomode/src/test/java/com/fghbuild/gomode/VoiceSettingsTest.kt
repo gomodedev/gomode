@@ -620,6 +620,37 @@ class VoiceSettingsTest {
     }
 
     @Test
+    fun servicesCannotBeAddedOrDeletedDuringASession() {
+        val active = mutableStateOf(false)
+        val repository = SettingsRepository(MemoryPreferences())
+        val id = runBlocking { repository.addService("Quick", "https://quick.example.net") }
+        showSettings(repository) { active.value }
+        val add = composeRule.onNodeWithTag("gomode-add-service")
+        val delete = composeRule.onNodeWithTag("gomode-delete-service-$id")
+
+        // A session that starts while deletion asks for confirmation closes the dialog.
+        delete.performClick()
+        composeRule.onNodeWithTag("gomode-confirm-delete-service").assertExists()
+        composeRule.runOnIdle { active.value = true }
+        composeRule.onNodeWithTag("gomode-confirm-delete-service").assertDoesNotExist()
+        add.assertIsNotEnabled()
+        delete.assertIsNotEnabled()
+        composeRule.onNodeWithText("End the voice session to add or delete services.").assertExists()
+
+        // A draft opened before the session cannot be created until it ends.
+        composeRule.runOnIdle { active.value = false }
+        add.performClick()
+        composeRule.onNodeWithTag("gomode-service-url").performTextReplacement("https://second.example.net")
+        val create = composeRule.onNodeWithTag("gomode-create-service")
+        create.assertIsEnabled()
+        composeRule.runOnIdle { active.value = true }
+        create.assertIsNotEnabled()
+        composeRule.runOnIdle { active.value = false }
+        create.performClick()
+        composeRule.waitUntil(5000) { repository.settings.value.services.size == 2 }
+    }
+
+    @Test
     fun backFlushesLanguageWithoutWaitingForAutosave() {
         val store = MemoryPreferences()
         val repository = SettingsRepository(store)

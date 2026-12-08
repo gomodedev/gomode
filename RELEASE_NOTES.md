@@ -38,12 +38,11 @@
   sessions can be joined. A setup without it still works.
 - Android voice conversations with a gateway or local language model tell the model every saved server, not
   only the active one: an `Other servers:` line after `Active server:` lists up to ten others by name and ID.
-  The model receives the new list when a server is renamed, added, or removed during a conversation; that
-  update does not announce a server change. The native `list_servers` tool is gone: `switch_server` takes a
-  `server_id` from that list, and its schema declares every saved server ID as an `enum`. Each model session
-  declares the IDs saved when it starts; a server added mid-session enters the `enum` at the next model session,
-  and a `server_id` that is no longer saved returns an error. Hosted MCP and frontend tools may now use the name
-  `list_servers`.
+  The model receives the new list when a server is renamed during a conversation; that update does not
+  announce a server change. The native `list_servers` tool is gone: `switch_server` takes a `server_id` from
+  that list, and its schema declares every saved server ID as an `enum`. Native settings no longer add or
+  delete a service during a voice session, so the `enum` stays current for the whole conversation. Hosted MCP
+  and frontend tools may now use the name `list_servers`.
 - Android shows the Go Mode logo on connected glasses when a voice session starts, as it does when the glasses
   connect. Glasses without images type "Go Mode connected". It stays about two seconds, less when speech or tool
   content replaces it. When voice ends, the logo collapses like a picture tube switching off: into a line, then a
