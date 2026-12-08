@@ -204,6 +204,8 @@ class PendingMicrophoneVoiceStartTest {
 
         override fun setError(message: String) = Unit
 
+        override fun conversationChanged() = false
+
         override fun close() = Unit
     }
 }

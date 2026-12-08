@@ -260,7 +260,7 @@ internal class CarDialVoiceOwner(
                         changed ||
                         ended ||
                         pageRevoked ||
-                        conversation?.isCurrent() == false ||
+                        session.value?.conversationChanged() == true ||
                         (!next.starting && SystemClock.elapsedRealtime() >= next.expiresAt)
                     ) {
                         // CoroutineScope.cancel(String) would cancel only this watcher.

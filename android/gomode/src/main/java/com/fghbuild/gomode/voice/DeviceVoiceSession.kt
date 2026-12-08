@@ -137,7 +137,7 @@ internal class DeviceVoiceSession(
     // LocalModelOwner may have begun it for a prepared local model. From connect until voice ends, the
     // session ends it with voice. Its currency checks apply once the attempt holds it: after begin() for
     // the gateway, or once LocalModelOwner.acquire returns, which may wait for a model load. Until then,
-    // service alerts and context changes stay pending.
+    // service alerts and context changes stay pending, and conversationChanged() reports only a lost authority.
     private var conversationRole = ConversationRole.NONE
     private val voiceConversation: VoiceConversation?
         get() = conversation.takeIf { conversationRole == ConversationRole.JOINED }
@@ -935,7 +935,7 @@ internal class DeviceVoiceSession(
                     }
                     return@withLock
                 }
-                if (endIfConversationChanged(voiceConversation)) return@withLock
+                if (endIfConversationChanged()) return@withLock
                 awaitingModelTurn = true
                 _state.update { it.copy(turnState = TurnState.Thinking) }
                 // Engine callbacks arrive in order; join the last Main delivery before
@@ -1044,7 +1044,7 @@ internal class DeviceVoiceSession(
     ): JsonElement {
         fun currentTurn() = ownsAttempt(attempt) && turn == localTurnGeneration.get()
         if (!currentTurn()) return errorJson("Turn was interrupted")
-        if (endIfConversationChanged(voiceConversation)) return errorJson("Conversation authorization changed")
+        if (endIfConversationChanged()) return errorJson("Conversation authorization changed")
         val name = msg.name
         // Pin this call to its conversation before native/frontend dispatch can suspend.
         val sessionID = conversationID
@@ -1073,7 +1073,7 @@ internal class DeviceVoiceSession(
             throw e
         } catch (e: Exception) {
             if (!currentTurn()) return errorJson("Turn was interrupted")
-            if (endIfConversationChanged(voiceConversation)) return errorJson("Conversation authorization changed")
+            if (endIfConversationChanged()) return errorJson("Conversation authorization changed")
             _state.update { it.copy(activeTool = null) }
             val errMsg = e.message ?: "Unknown error"
             Log.e(TAG, "Tool $name threw: $errMsg", e)
@@ -1120,7 +1120,7 @@ internal class DeviceVoiceSession(
         origin: WebSocket,
     ) {
         if (!ownsAttempt(attempt) || webSocket !== origin) return
-        if (endIfConversationChanged(voiceConversation)) return
+        if (endIfConversationChanged()) return
         val id = msg.id
         val name = msg.name
         // Pin this call to its conversation before native/frontend dispatch can suspend.
@@ -1210,6 +1210,13 @@ internal class DeviceVoiceSession(
                         .map { it.copy(final = true) },
             ).withCallAudio(callController.audioState.value)
     }
+
+    override fun conversationChanged() =
+        when (conversationRole) {
+            ConversationRole.NONE -> false
+            ConversationRole.JOINING -> !conversation.hasAuthority()
+            ConversationRole.JOINED -> !conversation.isCurrent()
+        }
 
     override fun setError(message: String) {
         stopNetworkMonitoring()
@@ -1302,7 +1309,7 @@ internal class DeviceVoiceSession(
     private fun flushPendingNotifications(allowResponse: Boolean = true) {
         if (userSpeechActive || output.active || awaitingModelTurn) return
         val attempt = attemptGeneration.get()
-        if (endIfConversationChanged(voiceConversation)) return
+        if (endIfConversationChanged()) return
         if (!_state.value.connected ||
             (voiceConversation != null && pendingGatewayTools.containsKey(attemptGeneration.get()))
         ) {

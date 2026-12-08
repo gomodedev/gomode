@@ -193,9 +193,12 @@ internal class VoiceConversation(
         return entries()[ServiceShellKey(selected.activeServiceId, selected.activeServiceURL)]?.isFrontendReady == true
     }
 
+    /** hasAuthority reports whether the owner still authorizes this conversation, begun or not. */
+    fun hasAuthority(): Boolean = authorityCurrent()
+
     // Page availability can revoke dispatch without changing the gateway sponsor's authenticated identity.
     fun isCurrent(): Boolean {
-        if (!authorityCurrent()) return false
+        if (!hasAuthority()) return false
         val current = conversation ?: return false
         if (!current.lifetime.isCurrent) return false
         val sponsor = current.sponsor

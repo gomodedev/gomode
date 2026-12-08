@@ -52,6 +52,13 @@ internal interface VoiceSessionController {
     /** setError ends the session with [message], which [VoiceState.failure] and the CONNECTION issue carry. */
     fun setError(message: String)
 
+    /**
+     * conversationChanged reports whether the VoiceConversation of the attempt that [connect] started is
+     * no longer current. While the attempt waits to begin or acquire that conversation, it reports only
+     * whether the conversation's owner withdrew its authority.
+     */
+    fun conversationChanged(): Boolean
+
     /** close ends the session and releases resources the controller owns. */
     fun close()
 }
@@ -133,11 +140,11 @@ internal fun VoiceSessionController.endForSignInChange() {
 internal fun VoiceSessionController.endForConversationChange() = setError(VOICE_CONVERSATION_ENDED_ERROR)
 
 /**
- * endIfConversationChanged ends the session when [conversation] is no longer
- * current and reports whether it did. A null conversation never changes.
+ * endIfConversationChanged ends the session when [VoiceSessionController.conversationChanged]
+ * and reports whether it did.
  */
-internal fun VoiceSessionController.endIfConversationChanged(conversation: VoiceConversation?): Boolean {
-    if (conversation?.isCurrent() != false) return false
+internal fun VoiceSessionController.endIfConversationChanged(): Boolean {
+    if (!conversationChanged()) return false
     endForConversationChange()
     return true
 }

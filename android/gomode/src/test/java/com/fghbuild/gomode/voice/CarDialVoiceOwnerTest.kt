@@ -21,6 +21,10 @@ import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.data.SpeechOutput
+import com.fghbuild.gomode.data.SpeechStageLocation
+import com.fghbuild.gomode.data.VoiceLanguageModel
+import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.glasses.GlassesAction
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
@@ -32,19 +36,25 @@ import com.fghbuild.gomode.ui.web.HostedWebViewFeatures
 import com.fghbuild.gomode.ui.web.ServiceCallStage
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
+import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.completeFrontendPreparation
 import com.fghbuild.halo.ble.HaloConnection
 import com.fghbuild.halo.testing.FakeHaloTransport
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Message
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -73,6 +83,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowRoleManager
+import org.robolectric.shadows.ShadowSpeechRecognizer
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
@@ -494,6 +505,141 @@ class CarDialVoiceOwnerTest {
             }
         }
 
+    // A car call's local VoiceConversation begins only once LocalModelOwner's worker prepares it. A shell
+    // load still in progress holds that worker, so the call's session connects before its conversation begins.
+    @Test
+    @Config(
+        shadows = [ShadowTransactionalTelecomManager::class, HostedWebViewFeatures::class, HostedWebViewCompat::class],
+    )
+    fun aLocalCarCallWaitingForTheShellsModelLoadConnectsOnceTheLoadEnds() =
+        runTest {
+            whileALocalCarCallWaitsForTheShellsModelLoad { carDial, _, loading ->
+                // The shell's load ends; the call's preparation begins its conversation and loads the model.
+                runCurrentUntil({ "The call never connected: ${carDial.session.value?.state?.value}" }) {
+                    check(carDial.isBusy) { "The call ended while it connected: ${carDial.state.value}" }
+                    loading.advanceUntilIdle()
+                    carDial.state.value.status == CarDialStatus.CONNECTED
+                }
+                advanceTimeBy(1_000)
+                runCurrent()
+                assertEquals(CarDialStatus.CONNECTED, carDial.state.value.status)
+            }
+        }
+
+    // Losing the conversation's authority hangs up a call whose session has not begun its conversation yet.
+    @Test
+    @Config(
+        shadows = [ShadowTransactionalTelecomManager::class, HostedWebViewFeatures::class, HostedWebViewCompat::class],
+    )
+    fun aLocalCarCallWaitingForTheShellsModelLoadHangsUpWhenItsPageStopsBeingReady() =
+        runTest {
+            whileALocalCarCallWaitsForTheShellsModelLoad { carDial, page, _ ->
+                page.updateLoad(WebShellLoadState.Loading)
+                // The watcher polls every 250 ms.
+                advanceTimeBy(1_000)
+                runCurrent()
+                assertFalse("The call kept waiting: ${carDial.state.value}", carDial.isBusy)
+            }
+        }
+
+    // Starts a local car call whose session waits while the shell's model load holds the model worker, then
+    // runs [then] with the call, its page, and the scheduler that runs engine loads.
+    private suspend fun TestScope.whileALocalCarCallWaitsForTheShellsModelLoad(
+        then: suspend (CarDialVoiceOwner, ServiceShellSession, TestCoroutineScheduler) -> Unit,
+    ) {
+        shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+        ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
+        // Engines load on their own scheduler, so a load stays in progress until the test runs it.
+        val loading = TestCoroutineScheduler()
+        val localModel =
+            LocalModelOwner(
+                context,
+                localModelInstallation(ModelDownloadState.Ready(1, true, removalError = null)),
+                StandardTestDispatcher(testScheduler),
+            ) { LocalLlmEngine(context, { _, _ -> IdleRunner() }, StandardTestDispatcher(loading)) }
+        val server = DiscoveryOnlyServer()
+        val carDial =
+            CarDialVoiceOwner(
+                context,
+                repository,
+                lazyOf(localModel),
+                lazyOf(pages),
+                lazyOf(glasses),
+                VoiceIssues(),
+            )
+        var identity: String? = null
+        try {
+            val id = repository.addService("Saved server", server.url)
+            repository.updateSavedVoiceSetup(null) {
+                it.copy(
+                    preference =
+                        it.preference.copy(
+                            mode = VoiceSetupMode.SEPARATE_STAGES,
+                            recognition = SpeechStageLocation.DEVICE,
+                            speech = SpeechOutput.DEVICE,
+                            languageModel = VoiceLanguageModel.LOCAL_LLM,
+                        ),
+                )
+            }
+            val settings =
+                repository.settings.first {
+                    it.activeServiceId == id && it.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.LOCAL_LLM
+                }
+            // The shell's idle preparation starts loading the model.
+            val shell =
+                VoiceConversation(repository, ServiceSettingsClient(), pages.catalog) { pages.entries }
+            localModel.select(
+                LocalModelSelection(
+                    settings.voiceLanguageTag,
+                    shell::prepareLocal,
+                    { true },
+                    settings.localLlmModel,
+                ),
+            )
+            runCurrent()
+            assertEquals(LocalModelState.Preparing, localModel.state.value)
+            pages.start()
+            val key = ServiceShellKey(id, settings.activeServiceURL)
+            val page =
+                pages.state
+                    .first { key in it.entries }
+                    .entries
+                    .getValue(key)
+            page.bearerStore.onNavigation(key.url)
+            assertTrue(page.bearerStore.receive(Uri.parse(key.url), true, key.url, """{"bearerToken":"fixture"}"""))
+            page.updateLoad(WebShellLoadState.Ready)
+            identity = carDial.request(settings.services.single { it.id == id })
+            val activity = Any()
+            assertTrue(carDial.attach(identity, activity))
+            carDial.start(identity, activity)
+            runCurrentUntil({ "Startup never waited on the frontend: ${startupRecords()}" }) {
+                startupRecords().any { "event=stage_started stage=FRONTEND" in it }
+            }
+            completeFrontendPreparation(page)
+            runCurrentUntil({ "The call never built its session: ${carDial.state.value}" }) {
+                check(
+                    carDial.state.value.status != CarDialStatus.FAILED,
+                ) { "The call failed: ${carDial.state.value}" }
+                carDial.session.value != null
+            }
+            // The call's watcher polls every 250 ms while the shell's load holds the model worker. The speech
+            // language check, which no recognizer answers, gives up after 10 s and lets voice continue.
+            advanceTimeBy(11_000)
+            runCurrent()
+            assertTrue("The call ended while it connected: ${carDial.state.value}", carDial.isBusy)
+            assertEquals(CarDialStatus.PREPARING, carDial.state.value.status)
+            then(carDial, page, loading)
+        } finally {
+            carDial.cancel(identity)
+            carDial.close()
+            localModel.close()
+            runCurrent()
+            loading.advanceUntilIdle()
+            runCurrent()
+            server.close()
+        }
+    }
+
     // A mute before the call's session exists acts on nothing: the shell would say voice is off.
     @Test
     fun aMuteWhileACallWaitsForItsSessionActsOnNothing() =
@@ -632,4 +778,18 @@ private class DiscoveryOnlyServer : AutoCloseable {
             """{"service":"fixture","apiVersion":1,"webShell":{"bridgeVersion":3,"toolGroups":[],
             "voiceGateway":{"required":false,"url":"/"}}}"""
     }
+}
+
+// A loaded model that answers nothing; these tests never take a turn.
+private class IdleRunner : EdgeLlmRunner {
+    override val isModelLoaded = true
+    override val backendName = "test"
+
+    override fun getUsage(): EngineUsage? = null
+
+    override suspend fun generateStream(message: Message): Flow<Message> = flowOf()
+
+    override fun replaceConversation(config: ConversationConfig) = Unit
+
+    override fun close() = Unit
 }

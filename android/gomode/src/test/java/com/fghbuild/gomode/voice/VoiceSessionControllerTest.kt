@@ -50,6 +50,8 @@ class VoiceSessionControllerTest {
             calls += "error: $message"
         }
 
+        override fun conversationChanged() = false
+
         override fun close() = Unit
     }
 }

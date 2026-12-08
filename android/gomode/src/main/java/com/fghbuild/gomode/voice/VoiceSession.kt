@@ -389,6 +389,9 @@ internal class VoiceSession(
         }
     }
 
+    // connect() begins the conversation before it returns, so no attempt waits to hold it.
+    override fun conversationChanged() = !voiceConversation.isCurrent()
+
     override fun setError(message: String) {
         stopNetworkMonitoring()
         issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY)
@@ -1456,7 +1459,7 @@ internal class VoiceSession(
     // A user utterance about to be sent already requests the next response, so its alerts
     // become context without a competing turn.
     private fun flushPendingNotifications(allowResponse: Boolean = true) {
-        if (endIfConversationChanged(voiceConversation)) return
+        if (endIfConversationChanged()) return
         if (contextUpdateBlocked()) return
         voiceConversation.takeModelRestart()?.let { handoff ->
             // The new gateway session declares the active server's tools.
@@ -1977,7 +1980,7 @@ internal class VoiceSession(
         originChannel: DataChannel,
     ) {
         if (!ownsAttempt(attempt) || dataChannel !== originChannel) return
-        if (endIfConversationChanged(voiceConversation)) return
+        if (endIfConversationChanged()) return
         val id = msg.id
         val name = msg.name
         val sessionID = conversationID
