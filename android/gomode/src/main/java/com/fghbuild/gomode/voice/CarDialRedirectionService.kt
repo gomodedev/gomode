@@ -61,15 +61,17 @@ class CarDialRedirectionService : CallRedirectionService() {
         }
         val placed = SystemClock.elapsedRealtime()
         val bound = telecomBoundAt(placed, Process.getStartRequestedElapsedRealtime())
+        val repository = (application as GoModeApplication).settingsRepository
         scope.launch {
             // Only reserved Go Mode numbers wait for local settings; ordinary numbers above never do.
-            // Host discovery and voice setup remain outside this local-storage wait.
+            // Host discovery and voice setup remain outside this local-storage wait. Loaded settings
+            // need no wait: telecomBoundAt also bounds a warm process younger than Telecom's timeout
+            // at its start, which leaves no budget once that process is 4 s old.
             val settings =
-                withTimeoutOrNull(SETTINGS_BUDGET_MS - (placed - bound)) {
-                    (application as GoModeApplication).settingsRepository.settings.first {
-                        it.loadState != SettingsLoadState.Loading
+                repository.settings.value.takeIf { it.loadState != SettingsLoadState.Loading }
+                    ?: withTimeoutOrNull(SETTINGS_BUDGET_MS - (placed - bound)) {
+                        repository.settings.first { it.loadState != SettingsLoadState.Loading }
                     }
-                }
             val loaded = SystemClock.elapsedRealtime()
             if (settings == null) {
                 // A saved server's number then passes through to the phone; a cold start can cause it.

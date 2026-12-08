@@ -3,6 +3,8 @@ package com.fghbuild.gomode.voice
 
 import android.content.ComponentName
 import android.net.Uri
+import android.os.Process
+import android.os.SystemClock
 import android.telecom.CallRedirectionService
 import android.telecom.PhoneAccountHandle
 import androidx.datastore.preferences.core.edit
@@ -145,6 +147,29 @@ class CarDialRedirectionServiceTest {
             advanceTimeBy(5_000)
             runCurrent()
             assertTrue(responses.isEmpty())
+        }
+
+    @Test
+    fun loadedSettingsResolveAWarmDialInAProcessYoungerThanTelecomsTimeout() =
+        runTest(dispatcher) {
+            runBlocking(Dispatchers.Default) {
+                releaseSettings.complete(Unit)
+                withTimeout(5_000) { repository.settings.first { it.loadState == SettingsLoadState.Ready } }
+            }
+            // An Activity started this process 4.5 s before the dial, so its start bounds Telecom's binding
+            // and leaves the settings wait no budget. A full e2e run redialed into such a process.
+            ReflectionHelpers.setStaticField(
+                Process::class.java,
+                "sStartRequestedElapsedRealtime",
+                SystemClock.elapsedRealtime() - 4_500,
+            )
+            try {
+                dial(carCallerNumber(1))
+                runCurrent()
+            } finally {
+                ReflectionHelpers.setStaticField(Process::class.java, "sStartRequestedElapsedRealtime", 0L)
+            }
+            assertEquals(listOf("cancelled"), responses)
         }
 
     @Test

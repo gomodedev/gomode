@@ -98,7 +98,8 @@
 - Android answers a dial to a Go Mode car number before Android's 5-second redirection deadline when Go Mode
   starts cold. A late answer showed Android's call redirection timeout dialog over the call. The wait for saved
   settings now counts from Android's request and leaves time to answer; settings that load later pass a server's
-  number through to the phone, as before.
+  number through to the phone, as before. Settings already loaded skip that wait, so a dial 4 to 5 seconds after
+  Go Mode started, by opening it or by an earlier dial, reaches its server instead of the phone.
 - Android on-device recognition retries once after 250 ms when the speech service reports itself busy
   (`Speech recognition error 8`), instead of ending voice. A second busy reply reports "Speech recognition is busy".
 - Voice gateway text sessions accept messages sent as soon as `session.ready` arrives. A client that answered
