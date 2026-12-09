@@ -1601,9 +1601,20 @@ class CarDialInterceptionTest {
 
     private fun callRecordID(record: String): String = record.substringBefore(' ')
 
-    private fun hasActiveRedirectionBinding(dump: String): Boolean =
-        (dump.contains(REDIRECTION) || dump.contains(PROBE_REDIRECTION)) &&
-            (dump.contains("requested=true") || dump.contains("hasBound=true"))
+    // A binding also lives while ActivityManager starts the process for it ("Pending") or
+    // waits to restart a killed service for it ("Restarting"). Both list the binding as
+    // requested=false and the UID as cached or nonexistent, as if Telecom had unbound.
+    private fun hasActiveRedirectionBinding(dump: String): Boolean {
+        val bound =
+            (dump.contains(REDIRECTION) || dump.contains(PROBE_REDIRECTION)) &&
+                (dump.contains("requested=true") || dump.contains("hasBound=true"))
+        val awaitingProcess =
+            dump.lines().map(String::trim).any { line ->
+                (line.startsWith("* Pending ServiceRecord{") || line.startsWith("* Restarting ServiceRecord{")) &&
+                    (line.contains(REDIRECTION) || line.contains(PROBE_REDIRECTION))
+            }
+        return bound || awaitingProcess
+    }
 
     private fun wakeAndDismissKeyguard() {
         val keyguard = context.getSystemService(KeyguardManager::class.java)
@@ -1647,7 +1658,8 @@ class CarDialInterceptionTest {
             uidState = shell("am get-uid-state $uid").trim()
             val processState = uidState.substringBefore(' ').toIntOrNull()
             // Cached ConnectionRecord indexes and inactive ServiceRecords can outlive
-            // unbinding. Only a requested/bound service owns this transition.
+            // unbinding. Only a requested, bound, pending, or restarting service owns this
+            // transition; see hasActiveRedirectionBinding.
             var bound = hasActiveRedirectionBinding(services)
             val ownedCall = calls.lines().any { it.contains("[Call id=") && it.contains(APP) }
             // Telecom binds the redirection service only while a call awaits its answer. Its timeout
