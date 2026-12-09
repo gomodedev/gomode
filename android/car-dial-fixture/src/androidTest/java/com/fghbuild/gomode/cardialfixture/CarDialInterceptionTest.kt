@@ -7,6 +7,7 @@ import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -1530,30 +1531,40 @@ class CarDialInterceptionTest {
         assertNotNull("Native settings did not open", awaitFresh(By.res("gomode-settings")))
     }
 
-    private fun scrollToText(text: String): androidx.test.uiautomator.UiObject2 {
-        fun visible(): androidx.test.uiautomator.UiObject2? =
-            findFresh(By.text(text))?.takeIf {
-                val bounds = it.visibleBounds
-                bounds.height() > 0
+    // Compose reports only on-screen rows, so page the settings column through its accessibility
+    // scroll actions, down until it reports no further page and then up, until the text shows. The
+    // text may also await a state change, such as a role grant. A page scroll leaves every row it
+    // reveals on screen, so the text can be returned as soon as it shows, mid-animation.
+    private fun scrollToText(text: String) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        var action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD
+        var previousLayout: String? = null
+        while (findFresh(By.text(text))?.visibleBounds?.isEmpty != false) {
+            if (System.nanoTime() > deadline) {
+                throw AssertionError("Native control not shown: $text; visible: ${visibleText()}")
             }
-        // Use the settings margin so a voice-language text field cannot consume the gesture.
-        for (forward in listOf(true, false)) {
-            repeat(24) {
-                visible()?.let { return it }
-                val center = device.displayHeight / 2
-                val distance = if (forward) 200 else -200
-                device.swipe(
-                    device.displayWidth - 15,
-                    center + distance,
-                    device.displayWidth - 15,
-                    center - distance,
-                    30,
-                )
-                device.waitForIdle(1_000)
+            val settings = findNode { it.viewIdResourceName == "gomode-settings" }
+            // An animated page scroll moves the rows between polls; the next page starts once they stop.
+            val layout = settings?.let(::childBounds)
+            if (settings != null && layout == previousLayout && !settings.performAction(action.id)) {
+                action =
+                    if (action == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD) {
+                        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD
+                    } else {
+                        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD
+                    }
             }
+            previousLayout = layout
+            Thread.sleep(50)
         }
-        throw AssertionError("Native control not found: $text; visible: ${visibleText()}")
     }
+
+    private fun childBounds(node: AccessibilityNodeInfo): String =
+        (0 until node.childCount).joinToString { index ->
+            val bounds = Rect()
+            node.getChild(index)?.getBoundsInScreen(bounds)
+            bounds.toShortString()
+        }
 
     private fun findNode(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         fun find(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
