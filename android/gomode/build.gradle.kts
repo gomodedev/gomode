@@ -129,7 +129,19 @@ val stageRobolectricSdkJar =
         into(robolectricSdkJarDir)
     }
 
+// When its timeout fires, runTest prints every live coroutine and where it suspended to the test's
+// standard error, kept in build/test-results, but only while debug probes are installed.
+// kotlinx-coroutines-core is their Java agent; CoroutineDumpConfigurer shares them with Robolectric.
+class CoroutineDebugProbes(
+    @get:Classpath val classpath: FileCollection,
+) : CommandLineArgumentProvider {
+    override fun asArguments() =
+        listOf("-javaagent:" + classpath.first { it.name.startsWith("kotlinx-coroutines-core-jvm-") }.path)
+}
+
 tasks.withType<Test>().configureEach {
+    // AGP sets the classpath after this action runs.
+    jvmArgumentProviders.add(CoroutineDebugProbes(files({ classpath })))
     dependsOn(stageRobolectricSdkJar)
     systemProperty("robolectric.dependency.dir", robolectricSdkJarDir.get().asFile.absolutePath)
     // HaloEmulatorRenderingTest runs this bridge script, so a change to it or its lock reruns the tests.
