@@ -24,7 +24,7 @@ import (
 	"github.com/gomodedev/gomode/internal/voicetest"
 	"github.com/gomodedev/gomode/voicegateway"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
-	configdata "github.com/gomodedev/gomode/voicegateway/data/v1"
+	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 	"github.com/gomodedev/gomode/voicegateway/voicertc"
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 )
@@ -76,7 +76,7 @@ func playProductionGateway(t *testing.T, s *voicetest.Scenario, rec voicetest.Re
 	model := httptest.NewServer(newScriptedModel(t, rec))
 	t.Cleanup(model.Close)
 	cfg := voicegateway.Config{LLM: []voicegateway.LLMConfig{{
-		ID: "eval", Label: "Eval", Provider: "openaicompatible", Remote: model.URL + "/v1/chat/completions", Model: "scripted",
+		ID: "eval", Label: "Eval", Provider: "openaicompatible", Server: voicegateway.ModelServer(model.URL + "/v1/chat/completions"), Model: "scripted",
 	}}}
 	resolved, err := cfg.Resolve()
 	if err != nil {

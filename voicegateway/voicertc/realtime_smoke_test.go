@@ -55,7 +55,7 @@ func TestSmokeLlamaRealtimeGateway(t *testing.T) {
 	t.Logf("runtime log: %s", logFile.Name())
 	start := time.Now()
 	pool := newLocalStackPool(log, testRuntime)
-	b, err := backendForConfig(log, &voicegateway.RealtimeConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: llamaRealtimeSmokeModel, CacheDir: cache, Threads: 8, MaxOutputTokens: 256}, pool)
+	b, err := backendForConfig(log, &voicegateway.RealtimeConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: llamaRealtimeSmokeModel, CacheDir: cache, Threads: 8, MaxOutputTokens: 256}, pool)
 	if err != nil {
 		t.Fatal(err)
 	}

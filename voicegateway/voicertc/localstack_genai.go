@@ -22,14 +22,14 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/maruel/genaipy/providers/crispasr"
+	"github.com/maruel/genaipy/providers/crispasr/crispasrsrv"
 	"github.com/maruel/genaipy/providers/kittentts"
 	"github.com/maruel/genaipy/providers/kittentts/kittenttssrv"
 	"github.com/maruel/genaipy/providers/nemospeech"
 	"github.com/maruel/genaipy/providers/nemospeech/nemospeechsrv"
 	"github.com/maruel/genaipy/providers/vosk"
 	"github.com/maruel/genaipy/providers/vosk/vosksrv"
-	"github.com/maruel/genaipy/providers/whistle"
-	"github.com/maruel/genaipy/providers/whistle/whistlesrv"
 
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/providers/gemini"
@@ -75,61 +75,21 @@ func localStackModelsForConfigWithStarter(
 	if err != nil {
 		return localStackModels{}, err
 	}
-	var asr localStackEndpoint
 	var liveASR *liveASR
+	var asrRuntime io.Closer
 	if !cfg.TextOnly && cfg.ASR != (voicegateway.ASRConfig{}) {
-		switch cfg.ASR.Engine {
-		case voicegateway.ASREngineWhistle:
-			// genaipy owns the isolated uv/Python 3.12 Needle worker and disables
-			// telemetry. Needle downloads a prebuilt native engine and weights
-			// into its own cache, rather than building the runtime from source.
-			// Its sessions buffer the utterance until Commit and yield only the
-			// final transcript, with automatic language detection; session.setup
-			// rejects a language outside whistle.Languages. The worker
-			// normalizes 16 kHz PCM to float samples, serializes native calls,
-			// and splits utterances into consecutive 30-second windows; words
-			// crossing a window boundary may lose accuracy. Cancellation
-			// preserves the model for subsequent requests.
-			srv, err := launch(ctx, serverSpec{engine: engineWhistle, model: cfg.ASR.Model})
-			if err != nil {
-				return localStackModels{}, errors.Join(err, llm.runtime.Close())
-			}
-			c, err := whistle.New(http.DefaultClient, srv.URL(), cfg.ASR.Model)
-			if err != nil {
-				return localStackModels{}, errors.Join(err, srv.Close(), llm.runtime.Close())
-			}
-			asr.runtime = srv
-			liveASR = newLiveASR(c, c.ModelID())
-		case voicegateway.ASREngineNemoSpeech:
-			var err error
-			asr, err = nemoSpeechEndpoint(ctx, cfg.ASR.Remote, nemospeech.Model(cfg.ASR.Model), launch)
-			if err != nil {
-				return localStackModels{}, errors.Join(err, llm.runtime.Close())
-			}
-			liveASR = newLiveASR(asr.provider, cfg.ASR.Model)
-		case voicegateway.ASREngineVosk:
-			var err error
-			asr, err = voskEndpoint(ctx, cfg.ASR.Remote, vosk.Model(cfg.ASR.Model), launch)
-			if err != nil {
-				return localStackModels{}, errors.Join(err, llm.runtime.Close())
-			}
-			liveASR = newLiveASR(asr.provider, cfg.ASR.Model)
-		default:
-			var err error
-			asr, err = resolveLocalStackEndpoint(ctx, &voicegateway.ModelConfig{Provider: cfg.ASR.Provider, Remote: cfg.ASR.Remote, Model: cfg.ASR.Model}, cfg.ASR.ContextSize, cfg.ASR.Slots, launch)
-			if err != nil {
-				return localStackModels{}, errors.Join(err, llm.runtime.Close())
-			}
-			liveASR = newLiveASR(asr.provider, cfg.ASR.Model)
+		if liveASR, asrRuntime, err = newLocalStackASR(ctx, &cfg.ASR, launch); err != nil {
+			return localStackModels{}, errors.Join(err, llm.runtime.Close())
 		}
 	}
-	runtime := joinClosers(asr.runtime, llm.runtime)
+	runtime := joinClosers(asrRuntime, llm.runtime)
 	var tts ttsAdapter
 	var ttsRuntime io.Closer
 	if !cfg.TextOnly && cfg.TTS != (voicegateway.TTSConfig{}) {
 		switch cfg.TTS.Engine {
 		case voicegateway.TTSEngineGenAI:
-			endpoint, err := resolveLocalStackEndpoint(ctx, &voicegateway.ModelConfig{Provider: cfg.TTS.Provider, Remote: cfg.TTS.Remote, Model: cfg.TTS.Model}, cfg.TTS.ContextSize, cfg.TTS.Slots, launch)
+			m := cfg.TTS.ModelConfig()
+			endpoint, err := resolveLocalStackEndpoint(ctx, &m, cfg.TTS.ContextSize, cfg.TTS.Slots, launch)
 			if err != nil {
 				return localStackModels{}, errors.Join(err, runtime.Close())
 			}
@@ -149,15 +109,15 @@ func localStackModelsForConfigWithStarter(
 		case voicegateway.TTSEngineKittenTTS:
 			// genaipy owns Python setup and caches. Cancellation preserves its
 			// worker for later fragments; runtime eviction closes the process.
-			srv, err := launch(ctx, serverSpec{engine: engineKittenTTS, model: cfg.TTS.Model})
+			srv, err := startSpeechServer(ctx, cfg.TTS.Server, engineKittenTTS, cfg.TTS.Model, launch)
 			if err != nil {
 				return localStackModels{}, errors.Join(err, runtime.Close())
 			}
-			kitten, err := newKittenTTSAdapter(srv.URL(), cfg.TTS.Model, cfg.TTS.Voice)
+			kitten, err := newKittenTTSAdapter(srv.url, cfg.TTS.Model, cfg.TTS.Voice)
 			if err != nil {
-				return localStackModels{}, errors.Join(err, srv.Close(), runtime.Close())
+				return localStackModels{}, errors.Join(err, joinClosers(srv.runtime).Close(), runtime.Close())
 			}
-			tts, ttsRuntime = kitten, srv
+			tts, ttsRuntime = kitten, joinClosers(srv.runtime)
 		}
 	}
 	return localStackModels{
@@ -168,77 +128,25 @@ func localStackModelsForConfigWithStarter(
 	}, nil
 }
 
-// nemoSpeechEndpoint recognizes with model on the NeMo-Speech.cpp server at
-// remote. Without remote, it installs the pinned NeMo-Speech.cpp release into
-// the gateway cache and starts a dedicated loopback server, which downloads the
-// model into NeMo-Speech.cpp's own cache ($NEMO_SPEECH_MODEL_DIR, else
-// $XDG_CACHE_HOME/nemo-speech/models); its runtime closes the server.
-//
-// Sessions are genai transcription sessions over nemospeech.Client. Nemotron
-// and Parakeet CTC stream the server's partials as drafts; Parakeet TDT buffers
-// the utterance until Commit and yields only the final transcript. The client
-// has no qualified scoreboard, so liveASR sends the session language: Nemotron
-// is forced to the closest of its 32 locales and the others detect the
-// language. session.setup rejects a language outside nemospeech.Model.Languages.
-//
-// Measured on 2026-11-15 with TestSmokeLiveASR on the managed NeMo-Speech.cpp
-// 0.3.0 Linux x86-64 CPU build with q8_0 models, in two runs: English and
-// French sentences from gemini-3.8-flash-lite-tts, paced at real time, in
-// English and French sessions. Each final transcript arrived 3.3 to 3.9 s
-// after the utterance started (3.5 to 6.3 s for parakeet-ctc).
-//
-//   - nemotron-3.5 streamed 14 to 17 drafts, the first after one or two
-//     words, and transcribed matching sessions' words exactly, without final
-//     punctuation. Forced to en-US, French speech stayed French without
-//     accents ("reserver"). Forced to fr-FR, English speech returned "" with
-//     no drafts in one run and the exact English words in the other.
-//   - nemotron-en streamed 15 drafts and transcribed English words exactly;
-//     French speech in an English session returned "" in both runs.
-//   - parakeet-ctc streamed 4 drafts and transcribed English words exactly,
-//     lowercase without punctuation; French speech in an English session
-//     became different English-sounding fragments in each run ("thevoutre
-//     reserv in table poreaux soir", "j wouldre reser vent table or do as
-//     war").
-//   - parakeet-tdt yielded no drafts and transcribed each sentence exactly in
-//     its spoken language, with punctuation, in either session.
-func nemoSpeechEndpoint(ctx context.Context, remote string, model nemospeech.Model, launch serverLauncher) (localStackEndpoint, error) {
-	var runtime io.Closer
-	if remote == "" {
-		srv, err := launch(ctx, serverSpec{engine: engineNemoSpeech, model: string(model)})
-		if err != nil {
-			return localStackEndpoint{}, err
-		}
-		remote, runtime = srv.URL(), srv
-	}
-	c, err := nemospeech.New(http.DefaultClient, remote, model)
-	if err != nil {
-		return localStackEndpoint{}, errors.Join(err, joinClosers(runtime).Close())
-	}
-	return localStackEndpoint{provider: c, runtime: joinClosers(c, runtime)}, nil
+// speechServer is the speech recognition or synthesis server at url.
+// runtime, nil for an operator-owned server, closes the managed server.
+type speechServer struct {
+	url     string
+	runtime io.Closer
 }
 
-// voskEndpoint recognizes with model on the vosk-server at remote. Without
-// remote, it starts a dedicated genaipy worker, which downloads the model into
-// the genaipy cache; its runtime closes the worker.
-//
-// Sessions are genai transcription sessions over vosk.Client: each 20 ms
-// message yields a draft or, at a pause Vosk detects, a phrase. The client has
-// no qualified scoreboard, so liveASR feeds defaultInputSampleRate and sends
-// the session language, which the model's single language must match.
-func voskEndpoint(ctx context.Context, remote string, model vosk.Model, launch serverLauncher) (localStackEndpoint, error) {
-	var runtime io.Closer
-	if remote == "" {
-		srv, err := launch(ctx, serverSpec{engine: engineVosk, model: string(model)})
-		if err != nil {
-			return localStackEndpoint{}, err
-		}
-		remote, runtime = srv.URL(), srv
+// startSpeechServer launches the engine's managed server for model when
+// server is voicegateway.ModelServerManaged, and otherwise selects the
+// operator-owned server at that URL.
+func startSpeechServer(ctx context.Context, server voicegateway.ModelServer, engine serverEngine, model string, launch serverLauncher) (speechServer, error) {
+	if server != voicegateway.ModelServerManaged {
+		return speechServer{url: string(server)}, nil
 	}
-	c, err := vosk.New(http.DefaultClient, remote, model)
+	srv, err := launch(ctx, serverSpec{engine: engine, model: model})
 	if err != nil {
-		return localStackEndpoint{}, errors.Join(err, joinClosers(runtime).Close())
+		return speechServer{}, err
 	}
-	return localStackEndpoint{provider: c, runtime: joinClosers(c, runtime)}, nil
+	return speechServer{url: srv.URL(), runtime: srv}, nil
 }
 
 // resolveLocalStackEndpoint wires one local stack adapter to its configured
@@ -246,26 +154,26 @@ func voskEndpoint(ctx context.Context, remote string, model vosk.Model, launch s
 // voicegateway.DefaultSlots, size a managed llama.cpp server.
 func resolveLocalStackEndpoint(ctx context.Context, cfg *voicegateway.ModelConfig, contextSize, slots int, launch serverLauncher) (localStackEndpoint, error) {
 	if cfg.Provider == "llamacpp" {
-		return localStackLlamaEndpoint(ctx, cfg.Remote, cfg.Model, contextSize, slots, launch)
+		return localStackLlamaEndpoint(ctx, cfg.Server, cfg.Model, contextSize, slots, launch)
 	}
 	return localStackGenAIEndpoint(ctx, cfg)
 }
 
-// localStackLlamaEndpoint wires the managed (or remote) llama.cpp runtime. A
-// managed server was just started by us, so it is known to be reachable; a
-// user-supplied remote is pinged to fail fast on misconfiguration.
-func localStackLlamaEndpoint(ctx context.Context, remote, model string, contextSize, slots int, launch serverLauncher) (localStackEndpoint, error) {
+// localStackLlamaEndpoint wires the managed or operator-owned llama.cpp
+// runtime. A managed server was just started by us, so it is known to be
+// reachable; an operator server is pinged to fail fast on misconfiguration.
+func localStackLlamaEndpoint(ctx context.Context, server voicegateway.ModelServer, model string, contextSize, slots int, launch serverLauncher) (localStackEndpoint, error) {
 	var runtime io.Closer
-	if remote == "" {
+	if server == voicegateway.ModelServerManaged {
 		srv, err := launch(ctx, serverSpec{engine: engineLlamaCPP, model: model, contextSize: contextSize, slots: cmp.Or(slots, voicegateway.DefaultSlots)})
 		if err != nil {
 			return localStackEndpoint{}, err
 		}
-		remote = srv.URL()
+		server = voicegateway.ModelServer(srv.URL())
 		runtime = srv
 		model = "" // The managed server is already pinned to the configured model.
 	}
-	cfg := voicegateway.ModelConfig{Provider: "llamacpp", Remote: remote, Model: model}
+	cfg := voicegateway.ModelConfig{Provider: "llamacpp", Server: server, Model: model}
 	p, err := cfg.NewProvider(ctx)
 	if err != nil {
 		return localStackEndpoint{}, errors.Join(err, joinClosers(runtime).Close())
@@ -351,11 +259,71 @@ type managedServer interface {
 type serverEngine string
 
 const (
-	engineKittenTTS  serverEngine = "kittentts"
-	engineLlamaCPP   serverEngine = "llamacpp"
+	// engineCrispASR is a CrispASR server serving a Cohere Transcribe 2 build.
+	// The managed server installs the pinned CPU release and the model into
+	// the gateway cache and listens on loopback.
+	//
+	// crispasr.Client transcribes each complete utterance, a
+	// defaultInputSampleRate WAV file, in the session language and yields only
+	// the final transcript; session.setup rejects a language outside
+	// crispasr.Languages.
+	//
+	// Measured on 2026-12-08 with TestSmokeLiveASR on the managed CrispASR 0.8.57
+	// Linux arm64 CPU build: English and French sentences from
+	// gemini-3.8-flash-lite-tts, paced at real time, in English and French
+	// sessions. Both models transcribed each sentence exactly in its spoken
+	// language in either session, with punctuation and accents. Over three
+	// runs, each final transcript arrived 2.5 to 4.6 s after the utterance
+	// started; the server transcribed 2 s of audio in 0.07 to 0.14 s. A first start
+	// downloaded the model in 16 s for Nano and 51 s for Transcribe2.
+	engineCrispASR serverEngine = "crispasr"
+
+	engineKittenTTS serverEngine = "kittentts"
+	engineLlamaCPP  serverEngine = "llamacpp"
+
+	// engineNemoSpeech is a NeMo-Speech.cpp server. The managed server
+	// installs the pinned release into the gateway cache, listens on loopback,
+	// and downloads the model into NeMo-Speech.cpp's own cache
+	// ($NEMO_SPEECH_MODEL_DIR, else $XDG_CACHE_HOME/nemo-speech/models).
+	//
+	// Nemotron and Parakeet CTC stream each utterance through genai
+	// transcription sessions over nemospeech.Client and publish the server's
+	// partials as drafts; Parakeet TDT transcribes each complete utterance and
+	// yields only the final transcript. The client has no qualified scoreboard,
+	// so liveASR sends the session language: Nemotron is forced to the closest
+	// of its 32 locales and the others detect the language. session.setup
+	// rejects a language outside nemospeech.Model.Languages.
+	//
+	// Measured on 2026-11-15 with TestSmokeLiveASR on the managed NeMo-Speech.cpp
+	// 0.3.0 Linux x86-64 CPU build with q8_0 models, in two runs: English and
+	// French sentences from gemini-3.8-flash-lite-tts, paced at real time, in
+	// English and French sessions. Each final transcript arrived 3.3 to 3.9 s
+	// after the utterance started (3.5 to 6.3 s for parakeet-ctc).
+	//
+	//   - nemotron-3.5 streamed 14 to 17 drafts, the first after one or two
+	//     words, and transcribed matching sessions' words exactly, without final
+	//     punctuation. Forced to en-US, French speech stayed French without
+	//     accents ("reserver"). Forced to fr-FR, English speech returned "" with
+	//     no drafts in one run and the exact English words in the other.
+	//   - nemotron-en streamed 15 drafts and transcribed English words exactly;
+	//     French speech in an English session returned "" in both runs.
+	//   - parakeet-ctc streamed 4 drafts and transcribed English words exactly,
+	//     lowercase without punctuation; French speech in an English session
+	//     became different English-sounding fragments in each run ("thevoutre
+	//     reserv in table poreaux soir", "j wouldre reser vent table or do as
+	//     war").
+	//   - parakeet-tdt yielded no drafts and transcribed each sentence exactly in
+	//     its spoken language, with punctuation, in either session.
 	engineNemoSpeech serverEngine = "nemospeech"
-	engineVosk       serverEngine = "vosk"
-	engineWhistle    serverEngine = "whistle"
+
+	// engineVosk is a vosk-server. The managed server is a genaipy worker,
+	// which downloads the model into the genaipy cache.
+	//
+	// Sessions are genai transcription sessions over vosk.Client: each 20 ms
+	// message yields a draft or, at a pause Vosk detects, a phrase. The client has
+	// no qualified scoreboard, so liveASR feeds defaultInputSampleRate and sends
+	// the session language, which the model's single language must match.
+	engineVosk serverEngine = "vosk"
 )
 
 // serverSpec identifies a managed server: stacks needing equal specs can share
@@ -380,32 +348,17 @@ func startServer(ctx context.Context, log *slog.Logger, spec serverSpec) (manage
 	switch spec.engine {
 	case engineLlamaCPP:
 		return startManagedLlamaServer(ctx, log, spec.model, spec.contextSize, spec.slots)
-	case engineWhistle:
-		// genaipy owns the isolated uv/Python 3.12 Needle worker and disables
-		// telemetry. Needle downloads a prebuilt native engine and weights
-		// into its own cache, rather than building the runtime from source.
-		// Its sessions buffer the utterance until Commit and yield only the
-		// final transcript, with automatic language detection; session.setup
-		// rejects a language outside whistle.Languages. The worker
-		// normalizes 16 kHz PCM to float samples, serializes native calls,
-		// and splits utterances into consecutive 30-second windows; words
-		// crossing a window boundary may lose accuracy. Cancellation
-		// preserves the model for subsequent requests.
-		reportStartupStage(ctx, "Server is starting Whistle "+spec.model+"…")
-		srv, err := whistlesrv.New(ctx, spec.model)
-		if err != nil {
-			return nil, err
-		}
-		return srv, nil
 	case engineKittenTTS:
 		// genaipy owns Python setup and caches. Cancellation preserves its
 		// worker for later fragments; closing the server stops the process.
 		reportStartupStage(ctx, "Server is starting KittenTTS "+spec.model+"…")
-		srv, err := kittenttssrv.New(ctx, kittenttssrv.Config{Model: spec.model})
+		srv, err := kittenttssrv.New(ctx, log, kittenttssrv.Config{Model: spec.model})
 		if err != nil {
 			return nil, err
 		}
 		return srv, nil
+	case engineCrispASR:
+		return startCrispASRServer(ctx, log, crispasr.Model(spec.model))
 	case engineNemoSpeech:
 		return startNemoSpeechServer(ctx, log, nemospeech.Model(spec.model))
 	case engineVosk:
@@ -413,7 +366,7 @@ func startServer(ctx context.Context, log *slog.Logger, spec serverSpec) (manage
 		// vosk package. Each session decodes with its own recognizer over the
 		// shared model; cancellation leaves the model loaded.
 		reportStartupStage(ctx, "Server is downloading or loading Vosk "+spec.model+"…")
-		srv, err := vosksrv.New(ctx, vosk.Model(spec.model))
+		srv, err := vosksrv.New(ctx, log, vosk.Model(spec.model))
 		if err != nil {
 			return nil, err
 		}
@@ -422,20 +375,44 @@ func startServer(ctx context.Context, log *slog.Logger, spec serverSpec) (manage
 	return nil, fmt.Errorf("unknown managed server engine %q", spec.engine)
 }
 
+func startCrispASRServer(ctx context.Context, log *slog.Logger, model crispasr.Model) (managedServer, error) {
+	cache, err := gatewayCacheDir("crispasr")
+	if err != nil {
+		return nil, err
+	}
+	reportStartupStage(ctx, "Server is preparing CrispASR "+crispasrsrv.Version+"…")
+	exe, err := crispasrsrv.Download(ctx, log, cache)
+	if err != nil {
+		return nil, fmt.Errorf("install CrispASR: %w", err)
+	}
+	reportStartupStage(ctx, "Server is downloading "+string(model)+"…")
+	gguf, err := crispasrsrv.DownloadModel(ctx, log, cache, model)
+	if err != nil {
+		return nil, fmt.Errorf("download CrispASR model: %w", err)
+	}
+	log.InfoContext(ctx, "voicertc: starting managed CrispASR", "model", model, "version", crispasrsrv.Version)
+	reportStartupStage(ctx, "Server is loading "+string(model)+"…")
+	srv, err := crispasrsrv.New(ctx, log, exe, gguf)
+	if err != nil {
+		return nil, fmt.Errorf("start managed CrispASR: %w", err)
+	}
+	return srv, nil
+}
+
 // TODO: Expose a GPU backend setting for the managed NeMo-Speech.cpp server.
 func startNemoSpeechServer(ctx context.Context, log *slog.Logger, model nemospeech.Model) (managedServer, error) {
-	cacheBase, err := os.UserCacheDir()
+	cache, err := gatewayCacheDir("nemo-speech")
 	if err != nil {
-		return nil, fmt.Errorf("get user cache dir: %w", err)
+		return nil, err
 	}
 	reportStartupStage(ctx, "Server is preparing NeMo-Speech.cpp "+nemospeechsrv.Version+"…")
-	exe, err := nemospeechsrv.Download(ctx, filepath.Join(cacheBase, "gomode", "nemo-speech"), "")
+	exe, err := nemospeechsrv.Download(ctx, log, cache, "")
 	if err != nil {
 		return nil, fmt.Errorf("install NeMo-Speech.cpp: %w", err)
 	}
 	log.InfoContext(ctx, "voicertc: starting managed NeMo-Speech.cpp", "model", model, "version", nemospeechsrv.Version)
 	reportStartupStage(ctx, "Server is downloading or loading "+string(model)+"…")
-	srv, err := nemospeechsrv.New(ctx, exe, model)
+	srv, err := nemospeechsrv.New(ctx, log, exe, model)
 	if err != nil {
 		return nil, fmt.Errorf("start managed NeMo-Speech.cpp: %w", err)
 	}
@@ -477,7 +454,7 @@ var managedLlamaRelease = newManagedLlamaReleaseCache()
 
 func startManagedLlamaServer(ctx context.Context, log *slog.Logger, model string, contextSize, slots int) (managedServer, error) {
 	version := llamacppsrv.Version
-	cache, err := localStackLlamaCacheDir()
+	cache, err := gatewayCacheDir("llama-server")
 	if err != nil {
 		return nil, err
 	}
@@ -526,12 +503,14 @@ func localStackLlamaHostPort(ctx context.Context) (string, error) {
 	return net.JoinHostPort(host, strconv.Itoa(addr.Port)), nil
 }
 
-func localStackLlamaCacheDir() (string, error) {
-	cacheBase, err := os.UserCacheDir()
+// gatewayCacheDir is the directory of the gateway's managed runtime name in
+// the user cache.
+func gatewayCacheDir(name string) (string, error) {
+	base, err := os.UserCacheDir()
 	if err != nil {
 		return "", fmt.Errorf("get user cache dir: %w", err)
 	}
-	return filepath.Join(cacheBase, "gomode", "llama-server"), nil
+	return filepath.Join(base, "gomode", name), nil
 }
 
 // kittenTTSAdapter speaks through KittenTTS, whose voices each speak one
@@ -886,16 +865,11 @@ func (c *genaiConversation) userText(text string) string {
 	return "Current context:\n" + c.contextText + "\n\nUser said:\n" + text
 }
 
-// userAudio sends pcm, mono PCM16LE at rate, as a WAV message; llama.cpp
-// resamples it to the model's audio encoder rate.
-func (c *genaiConversation) userAudio(ctx context.Context, pcm []byte, rate int) (llmStep, error) {
-	// Whole-utterance inference is bounded to thirty seconds per user message.
-	if len(pcm) == 0 || len(pcm)%2 != 0 || len(pcm) > 30*rate*2 {
-		return llmStep{}, errors.New("staged audio input must contain at most 30 seconds of mono PCM16")
-	}
+// pcmWAV wraps pcm, mono PCM16LE at rate and below 4 GiB, in a WAV file.
+func pcmWAV(pcm []byte, rate int) []byte {
 	wav := make([]byte, 44+len(pcm))
 	copy(wav, "RIFF")
-	binary.LittleEndian.PutUint32(wav[4:], uint32(len(wav)-8)) //nolint:gosec // bounded above
+	binary.LittleEndian.PutUint32(wav[4:], uint32(len(wav)-8)) //nolint:gosec // callers bound pcm
 	copy(wav[8:], "WAVEfmt ")
 	binary.LittleEndian.PutUint32(wav[16:], 16)
 	binary.LittleEndian.PutUint16(wav[20:], 1)
@@ -905,8 +879,19 @@ func (c *genaiConversation) userAudio(ctx context.Context, pcm []byte, rate int)
 	binary.LittleEndian.PutUint16(wav[32:], 2)
 	binary.LittleEndian.PutUint16(wav[34:], 16)
 	copy(wav[36:], "data")
-	binary.LittleEndian.PutUint32(wav[40:], uint32(len(pcm))) //nolint:gosec // bounded above
+	binary.LittleEndian.PutUint32(wav[40:], uint32(len(pcm))) //nolint:gosec // callers bound pcm
 	copy(wav[44:], pcm)
+	return wav
+}
+
+// userAudio sends pcm, mono PCM16LE at rate, as a WAV message; llama.cpp
+// resamples it to the model's audio encoder rate.
+func (c *genaiConversation) userAudio(ctx context.Context, pcm []byte, rate int) (llmStep, error) {
+	// Whole-utterance inference is bounded to thirty seconds per user message.
+	if len(pcm) == 0 || len(pcm)%2 != 0 || len(pcm) > 30*rate*2 {
+		return llmStep{}, errors.New("staged audio input must contain at most 30 seconds of mono PCM16")
+	}
+	wav := pcmWAV(pcm, rate)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.initErr != nil {

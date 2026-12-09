@@ -23,9 +23,13 @@ import (
 
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/providers"
+	"github.com/maruel/genai/providers/cohere"
+	"github.com/maruel/genai/providers/groq"
+	"github.com/maruel/genai/providers/ollama"
 	"github.com/maruel/genai/providers/openairesponses"
 	"github.com/maruel/genai/providers/openrouter"
 	"github.com/maruel/genai/scoreboard"
+	"github.com/maruel/genaipy/providers/crispasr"
 	"github.com/maruel/genaipy/providers/kittentts"
 	"github.com/maruel/genaipy/providers/nemospeech"
 	"github.com/maruel/genaipy/providers/vosk"
@@ -35,7 +39,7 @@ import (
 	"github.com/gomodedev/gomode/autoupdate"
 	"github.com/gomodedev/gomode/httpserver"
 	"github.com/gomodedev/gomode/httpserver/geoip"
-	configdata "github.com/gomodedev/gomode/voicegateway/data/v1"
+	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 )
 
 // Config declares reusable voice stages and presets. ReadConfig loads it from
@@ -92,11 +96,19 @@ func parseConfig(data []byte, name string) (Config, error) {
 	dec := toml.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&choices); err != nil {
+		hint := ""
+		if e, ok := errors.AsType[*toml.StrictMissingError](err); ok {
+			for i := range e.Errors {
+				if k := e.Errors[i].Key(); len(k) != 0 && (k[len(k)-1] == "remote" || k[len(k)-1] == "llamacppsrv") {
+					hint = `; server replaces remote and llamacppsrv: set server = "managed" or a server URL`
+				}
+			}
+		}
 		if e, ok := errors.AsType[*toml.DecodeError](err); ok {
 			line, column := e.Position()
-			return Config{}, fmt.Errorf("parse %s:%d:%d: %w", name, line, column, err)
+			return Config{}, fmt.Errorf("parse %s:%d:%d: %w%s", name, line, column, err, hint)
 		}
-		return Config{}, fmt.Errorf("parse %s: %w", name, err)
+		return Config{}, fmt.Errorf("parse %s: %w%s", name, err, hint)
 	}
 	return configFromTOML(&choices), nil
 }
@@ -112,13 +124,13 @@ func configFromTOML(c *configdata.Choices) Config {
 			}
 		}),
 		ASR: convertSlice(c.ASR, func(a *configdata.ASR) ASRConfig {
-			return ASRConfig{ID: a.ID, Label: a.Label, Engine: ASREngine(a.Engine), Provider: a.Provider, Remote: a.Remote, Model: a.Model, ContextSize: a.ContextSize, Slots: a.Slots}
+			return ASRConfig{ID: a.ID, Label: a.Label, Engine: ASREngine(a.Engine), Provider: a.Provider, Server: ModelServer(a.Server), Model: a.Model, ContextSize: a.ContextSize, Slots: a.Slots}
 		}),
 		LLM: convertSlice(c.LLM, func(l *configdata.LLM) LLMConfig {
 			return LLMConfig{ID: l.ID, Label: l.Label, ModelConfig: modelFromTOML(&l.ModelSettings), ContextSize: l.ContextSize, Slots: l.Slots}
 		}),
 		TTS: convertSlice(c.TTS, func(t *configdata.TTS) TTSConfig {
-			return TTSConfig{ID: t.ID, Label: t.Label, Engine: TTSEngine(t.Engine), Provider: t.Provider, Remote: t.Remote, Model: t.Model, Voice: t.Voice, ContextSize: t.ContextSize, Slots: t.Slots}
+			return TTSConfig{ID: t.ID, Label: t.Label, Engine: TTSEngine(t.Engine), Provider: t.Provider, Server: ModelServer(t.Server), Model: t.Model, Voice: t.Voice, ContextSize: t.ContextSize, Slots: t.Slots}
 		}),
 		Voice: convertSlice(c.Voice, func(v *configdata.Voice) VoiceConfig {
 			return VoiceConfig{ID: v.ID, Label: v.Label, ASR: v.ASR, LLM: v.LLM, TTS: v.TTS}
@@ -268,14 +280,14 @@ func (c *ResolvedConfig) Available(ctx context.Context, log *slog.Logger) Resolv
 		add(&c.LLM[i].ModelConfig)
 	}
 	for _, a := range c.Recognition {
-		m := a.modelConfig()
+		m := a.ModelConfig()
 		if a.Engine == ASREngineGenAI {
 			add(&m)
 		}
 	}
 	for i := range c.Synthesis {
 		t := &c.Synthesis[i]
-		m := t.modelConfig()
+		m := t.ModelConfig()
 		if t.Engine == TTSEngineGenAI {
 			add(&m)
 		}
@@ -284,11 +296,11 @@ func (c *ResolvedConfig) Available(ctx context.Context, log *slog.Logger) Resolv
 		c := &c.Pipelines[i]
 		add(&c.LLM.ModelConfig)
 		if !c.TextOnly && c.ASR.Engine == ASREngineGenAI {
-			asr := c.ASR.modelConfig()
+			asr := c.ASR.ModelConfig()
 			add(&asr)
 		}
 		if !c.TextOnly && c.TTS.Engine == TTSEngineGenAI {
-			tts := c.TTS.modelConfig()
+			tts := c.TTS.ModelConfig()
 			add(&tts)
 		}
 	}
@@ -344,7 +356,7 @@ func (c *ResolvedConfig) Available(ctx context.Context, log *slog.Logger) Resolv
 	}
 	out.Recognition = nil
 	for _, a := range c.Recognition {
-		m := a.modelConfig()
+		m := a.ModelConfig()
 		if a.Engine != ASREngineGenAI || !unavailable(a.Label, &m) {
 			out.Recognition = append(out.Recognition, a)
 		}
@@ -352,7 +364,7 @@ func (c *ResolvedConfig) Available(ctx context.Context, log *slog.Logger) Resolv
 	out.Synthesis = nil
 	for i := range c.Synthesis {
 		t := &c.Synthesis[i]
-		m := t.modelConfig()
+		m := t.ModelConfig()
 		if t.Engine != TTSEngineGenAI || !unavailable(t.Label, &m) {
 			out.Synthesis = append(out.Synthesis, *t)
 		}
@@ -363,12 +375,12 @@ func (c *ResolvedConfig) Available(ctx context.Context, log *slog.Logger) Resolv
 		llmUnavailable := unavailable(c.Label, &c.LLM.ModelConfig)
 		asrUnavailable := false
 		if !c.TextOnly && c.ASR.Engine == ASREngineGenAI {
-			asr := c.ASR.modelConfig()
+			asr := c.ASR.ModelConfig()
 			asrUnavailable = unavailable(c.Label, &asr)
 		}
 		ttsUnavailable := false
 		if !c.TextOnly && c.TTS.Engine == TTSEngineGenAI {
-			tts := c.TTS.modelConfig()
+			tts := c.TTS.ModelConfig()
 			ttsUnavailable = unavailable(c.Label, &tts)
 		}
 		if !llmUnavailable {
@@ -439,21 +451,83 @@ type ChoiceName struct {
 	Label string
 }
 
-// ModelConfig selects a provider, model, and managed or remote endpoint.
+// ModelServer selects where a stage's model runs: [ModelServerManaged], an
+// operator-owned server or endpoint URL, or empty for a hosted provider's own
+// API.
+//
+// Local engines (ASR crispasr, nemospeech and vosk; TTS kittentts) and
+// provider llamacpp require [ModelServerManaged] or a URL. A hosted genai
+// provider uses its own API when Server is empty, and a URL overrides its
+// endpoint; it rejects [ModelServerManaged]. Provider openaicompatible requires
+// the complete chat completions endpoint URL. Other URLs are origins, except
+// for crispasr, whose base URL may carry a path prefix. Settings that size a
+// managed server require [ModelServerManaged]: context_size and slots, and on
+// [[realtime]] context_size, threads and cache_dir.
+type ModelServer string
+
+// ModelServerManaged makes the gateway download or install the engine and
+// model and run a dedicated server for them.
+const ModelServerManaged ModelServer = "managed"
+
+// validate checks s against rule; field is the TOML key path in errors.
+func (s *ModelServer) validate(field string, rule modelServerRule) error {
+	var forms string
+	switch rule {
+	case hostedServer:
+		forms = "a URL that overrides the hosted endpoint, or omit it for the hosted API"
+	case localServer, localServerPath:
+		forms = `"managed" or a server URL`
+	case endpointServer:
+		forms = "the complete chat completions endpoint URL"
+	}
+	local := rule == localServer || rule == localServerPath
+	switch *s {
+	case "":
+		if rule == hostedServer {
+			return nil
+		}
+		return fmt.Errorf("%s is required: use %s", field, forms)
+	case ModelServerManaged:
+		if local {
+			return nil
+		}
+		return fmt.Errorf(`%s = "managed" needs a local engine or provider llamacpp: use %s`, field, forms)
+	}
+	if err := validateURL(field, string(*s), rule == localServerPath || rule == endpointServer); err != nil {
+		return fmt.Errorf("%w: use %s", err, forms)
+	}
+	return nil
+}
+
+// modelServerRule selects the forms a stage's ModelServer accepts.
+type modelServerRule int
+
+const (
+	// hostedServer accepts empty for the hosted API or an origin URL.
+	hostedServer modelServerRule = iota
+	// localServer requires ModelServerManaged or an origin URL.
+	localServer
+	// localServerPath requires ModelServerManaged or a base URL that may carry
+	// a path prefix.
+	localServerPath
+	// endpointServer requires a complete endpoint URL.
+	endpointServer
+)
+
+// ModelConfig selects a provider, model, and where the model runs.
 //
 // Model is required. Providers use their native API-key environment variables
 // unless Auth selects the Codex subscription or APIKeyName selects a token for
 // an openaicompatible endpoint.
 type ModelConfig struct {
-	// LlamaCPPServer starts a managed llama.cpp server instead of connecting to Remote.
-	LlamaCPPServer bool
-	Provider       string
+	Provider string
 	// Auth selects the existing Codex subscription when set to "codex" on
 	// openai or openairesponses. Empty preserves API-key authentication.
 	Auth openairesponses.Auth
-	// Remote is a server origin, except for openaicompatible, which requires the
-	// complete chat completions endpoint URL, including its path.
-	Remote string
+	// Server is [ModelServerManaged] for a managed llama.cpp server, an
+	// operator-owned server or endpoint URL, or empty for a hosted provider's
+	// API; [ModelServer] lists the forms each provider accepts.
+	Server ModelServer
 	Model  string
 	// Effort selects off, minimal, low, medium, high, xhigh, or max. Empty
 	// omits the effort option, preserving provider defaults. Supported levels
@@ -465,13 +539,13 @@ type ModelConfig struct {
 	// APIKeyName names the environment variable containing the bearer token
 	// for an openaicompatible endpoint. The credential is never stored in TOML.
 	// A named variable must be nonempty in the gateway process environment.
-	// Authenticated requests, including redirects, are confined to Remote.
+	// Authenticated requests, including redirects, are confined to Server.
 	APIKeyName string
 }
 
 func modelFromTOML(m *configdata.ModelSettings) ModelConfig {
 	return ModelConfig{
-		LlamaCPPServer: m.LlamaCPPServer, Provider: m.Provider, Auth: openairesponses.Auth(m.Auth), Remote: m.Remote, Model: m.Model,
+		Provider: m.Provider, Auth: openairesponses.Auth(m.Auth), Server: ModelServer(m.Server), Model: m.Model,
 		Effort: genai.EffortLevel(m.Effort), OpenRouterSort: openrouter.ProviderSort(m.OpenRouterSort), APIKeyName: m.APIKeyName,
 	}
 }
@@ -485,7 +559,7 @@ func (c *ModelConfig) NewProvider(ctx context.Context, opts ...genai.ProviderOpt
 	if err := c.validateAuthentication("model"); err != nil {
 		return nil, err
 	}
-	if c.LlamaCPPServer {
+	if c.Server == ModelServerManaged {
 		return nil, errors.New("start the managed llama.cpp runtime before constructing its client")
 	}
 	entry, ok := providers.All[c.Provider]
@@ -495,8 +569,8 @@ func (c *ModelConfig) NewProvider(ctx context.Context, opts ...genai.ProviderOpt
 	if c.Model != "" {
 		opts = append(opts, genai.ProviderOptionModel(c.Model))
 	}
-	if c.Remote != "" {
-		opts = append(opts, genai.ProviderOptionRemote(c.Remote))
+	if c.Server != "" {
+		opts = append(opts, genai.ProviderOptionRemote(string(c.Server)))
 	}
 	if c.Provider == "openai" || c.Provider == "openairesponses" {
 		opts = append(opts, &openairesponses.ProviderOption{Auth: c.Auth, AppName: "gomode"})
@@ -507,7 +581,7 @@ func (c *ModelConfig) NewProvider(ctx context.Context, opts ...genai.ProviderOpt
 			return nil, fmt.Errorf("environment variable %s named by api_key_name is empty", c.APIKeyName)
 		}
 		opts = append(opts, genai.ProviderOptionTransportWrapper(func(t http.RoundTripper) http.RoundTripper {
-			return &modelBearerTransport{remote: c.Remote, key: key, transport: t}
+			return &modelBearerTransport{remote: string(c.Server), key: key, transport: t}
 		}))
 	}
 	p, err := entry.Factory(ctx, opts...)
@@ -519,7 +593,7 @@ func (c *ModelConfig) NewProvider(ctx context.Context, opts ...genai.ProviderOpt
 
 func (c *ModelConfig) usesDefaultProviderEndpoint() bool {
 	e := providers.All[c.Provider]
-	return !c.LlamaCPPServer && (c.Remote == "" || e.APIKeyEnvVar != "" && !e.APIKeyOptional)
+	return c.Server != ModelServerManaged && (c.Server == "" || e.APIKeyEnvVar != "" && !e.APIKeyOptional)
 }
 
 func (c *ModelConfig) validateAuthentication(prefix string) error {
@@ -531,8 +605,8 @@ func (c *ModelConfig) validateAuthentication(prefix string) error {
 		if c.Provider != "openai" && c.Provider != "openairesponses" {
 			errs = append(errs, fmt.Errorf("%s.auth=codex requires provider openai or openairesponses", prefix))
 		}
-		if c.Remote != "" {
-			errs = append(errs, fmt.Errorf("%s.auth=codex cannot be combined with remote", prefix))
+		if c.Server != "" {
+			errs = append(errs, fmt.Errorf("%s.auth=codex cannot be combined with server", prefix))
 		}
 	}
 	if c.APIKeyName != "" && c.Provider != "openaicompatible" {
@@ -561,16 +635,14 @@ func (c *ModelConfig) validate(prefix string) error {
 	} else if entry, ok := providers.All[c.Provider]; !ok || entry.Factory == nil {
 		errs = append(errs, fmt.Errorf("%s.provider %q is not supported", prefix, c.Provider))
 	}
-	errs = append(errs, validateURL(prefix+".remote", c.Remote, c.Provider == "openaicompatible"))
-	if c.Provider == "llamacpp" && c.Remote == "" && !c.LlamaCPPServer {
-		errs = append(errs, fmt.Errorf("%s.provider llamacpp requires remote or llamacppsrv = true", prefix))
+	rule := hostedServer
+	switch c.Provider {
+	case "llamacpp":
+		rule = localServer
+	case "openaicompatible":
+		rule = endpointServer
 	}
-	if c.LlamaCPPServer && (c.Provider != "llamacpp" || c.Remote != "") {
-		errs = append(errs, fmt.Errorf("%s.llamacppsrv requires provider llamacpp and no remote", prefix))
-	}
-	if c.Provider == "openaicompatible" && c.Remote == "" {
-		errs = append(errs, fmt.Errorf("%s.remote is required for openaicompatible", prefix))
-	}
+	errs = append(errs, c.Server.validate(prefix+".server", rule))
 	return errors.Join(errs...)
 }
 
@@ -615,7 +687,7 @@ func (c *LLMConfig) validate() error {
 }
 
 func (c *LLMConfig) validateAs(prefix string) error {
-	return errors.Join(c.ModelConfig.validate(prefix), validateManagedServer(prefix, c.ContextSize, c.Slots, c.LlamaCPPServer))
+	return errors.Join(c.ModelConfig.validate(prefix), validateManagedServer(prefix, c.ContextSize, c.Slots, c.Server == ModelServerManaged))
 }
 
 // configFile holds standalone listeners and issuer policy beside the voice
@@ -833,7 +905,7 @@ func NewWebRTCConfig() configdata.WebRTC {
 
 // RuntimeConfig bounds loaded pipelines, LLMs, and native llama.cpp
 // audio choices, including all their providers and managed workers. Active sessions pin their choice;
-// capacity waits never evict active sessions. Remote servers remain host-owned.
+// capacity waits never evict active sessions. Operator servers remain operator-owned.
 type RuntimeConfig struct {
 	// IdleTimeoutSeconds starts when the last session closes. Resolve selects
 	// 3600 when omitted.
@@ -887,14 +959,15 @@ func (c *PipelineConfig) validate() error {
 
 // ASRConfig configures a speech-to-text adapter.
 //
-// Provider is used only by the genai engine, and Remote only by the genai,
-// nemospeech and vosk engines.
+// Provider is used only by the genai engine. Server follows [ModelServer]:
+// the crispasr, nemospeech and vosk engines require it, and the genai engine
+// takes it as its provider does.
 type ASRConfig struct {
 	ID       string
 	Label    string
 	Engine   ASREngine
 	Provider string
-	Remote   string
+	Server   ModelServer
 	Model    string
 	// ContextSize is the managed llama.cpp context per slot in tokens, 512 to
 	// 262144, and is required for a managed server. Each session carries one
@@ -908,21 +981,13 @@ type ASRConfig struct {
 	Slots int
 }
 
-func (c *ASRConfig) modelConfig() ModelConfig {
-	return ModelConfig{
-		Provider:       c.Provider,
-		Remote:         c.Remote,
-		Model:          c.Model,
-		LlamaCPPServer: c.Provider == "llamacpp" && c.Remote == "",
-	}
-}
-
-func (c *ASRConfig) managedLlama() bool {
-	return c.Engine == ASREngineGenAI && c.modelConfig().LlamaCPPServer
+// ModelConfig selects the genai provider of the genai engine.
+func (c *ASRConfig) ModelConfig() ModelConfig {
+	return ModelConfig{Provider: c.Provider, Server: c.Server, Model: c.Model}
 }
 
 func (c *ASRConfig) validate() error {
-	return errors.Join(c.validateEngine(), validateManagedServer("voice.asr", c.ContextSize, c.Slots, c.managedLlama()))
+	return errors.Join(c.validateEngine(), validateManagedServer("voice.asr", c.ContextSize, c.Slots, c.Engine == ASREngineGenAI && c.Server == ModelServerManaged))
 }
 
 // DefaultSlots is the number of concurrent requests of a managed llama.cpp
@@ -963,46 +1028,72 @@ func TranscriptionSampleRate(score *scoreboard.Score, model string) int {
 	return rate
 }
 
-// validateLiveTranscription requires provider's genai scoreboard to qualify a
-// transcription session at a ValidOpusRate. The check is per provider, not
-// per model: a llama.cpp model is an arbitrary GGUF, and a cloud model without
-// a live session fails when an utterance connects. An unregistered provider is
-// reported by ModelConfig.validate.
-func validateLiveTranscription(provider string) error {
-	entry, ok := providers.All[provider]
-	if !ok || transcribes(&entry) {
+// Transcriber transcribes one complete recording in a BCP 47 language, empty
+// to detect it, and returns the trimmed transcript. An unsupported language
+// returns base.ErrNotSupported.
+//
+// The gateway transcribes each complete utterance through it when the ASR
+// engine has no live session: the genai cohere, groq and ollama clients, the
+// crispasr engine, and NeMo-Speech models without a realtime capability.
+type Transcriber interface {
+	Transcribe(ctx context.Context, audio genai.Doc, language string) (string, error)
+}
+
+// batchTranscriptionProviders are the genai providers whose client is a
+// [Transcriber], sorted. genai has no registry of them, so the assertions below
+// keep the list honest. Immutable.
+var batchTranscriptionProviders = []string{"cohere", "groq", "ollama"}
+
+var (
+	_ Transcriber = (*cohere.Client)(nil)
+	_ Transcriber = (*groq.Client)(nil)
+	_ Transcriber = (*ollama.Client)(nil)
+)
+
+// transcribesLive reports whether provider's genai scoreboard qualifies a
+// transcription session at a ValidOpusRate. The check is per provider, not per
+// model: a llama.cpp model is an arbitrary GGUF, and a cloud model without a
+// live session fails when an utterance connects.
+func transcribesLive(provider string) bool {
+	e, ok := providers.All[provider]
+	if !ok || e.Scoreboard == nil {
+		return false
+	}
+	score := e.Scoreboard()
+	return TranscriptionSampleRate(&score, "") != 0
+}
+
+// validateTranscription requires provider to transcribe live or in batch. An
+// unregistered provider is reported by ModelConfig.validate.
+func validateTranscription(provider string) error {
+	if _, ok := providers.All[provider]; !ok || transcribesLive(provider) || slices.Contains(batchTranscriptionProviders, provider) {
 		return nil
 	}
-	var names []string
-	for name, e := range providers.All {
-		if transcribes(&e) {
+	names := slices.Clone(batchTranscriptionProviders)
+	for name := range providers.All {
+		if transcribesLive(name) {
 			names = append(names, name)
 		}
 	}
 	slices.Sort(names)
-	return fmt.Errorf("voice.asr.provider %q has no live transcription session at an Opus rate: use %s", provider, strings.Join(names, ", "))
-}
-
-func transcribes(c *providers.Config) bool {
-	if c.Scoreboard == nil {
-		return false
-	}
-	score := c.Scoreboard()
-	return TranscriptionSampleRate(&score, "") != 0
+	return fmt.Errorf("voice.asr.provider %q has neither a live transcription session at an Opus rate nor batch transcription: use one of %s", provider, strings.Join(slices.Compact(names), ", "))
 }
 
 func (c *ASRConfig) validateEngine() error {
 	switch c.Engine {
 	case "":
-		return errors.New("voice.asr.engine is required")
+		return fmt.Errorf("voice.asr.engine is required: use one of %q", asrEngines)
 	case ASREngineGenAI:
-		model := c.modelConfig()
-		return errors.Join(model.validate("voice.asr"), validateLiveTranscription(c.Provider))
-	case ASREngineWhistle:
-		if c.Provider != "" || c.Remote != "" {
-			return errors.New("voice.asr.whistle is managed locally; provider and remote must be empty")
+		model := c.ModelConfig()
+		return errors.Join(model.validate("voice.asr"), validateTranscription(c.Provider))
+	case ASREngineCrispASR:
+		if c.Provider != "" {
+			return errors.New("voice.asr.provider is only used with the genai engine")
 		}
-		return nil
+		if !slices.Contains(crispasr.Models, crispasr.Model(c.Model)) {
+			return fmt.Errorf("voice.asr.model %q is not a CrispASR model: use one of %q", c.Model, crispasr.Models)
+		}
+		return c.Server.validate("voice.asr.server", localServerPath)
 	case ASREngineNemoSpeech:
 		if c.Provider != "" {
 			return errors.New("voice.asr.provider is only used with the genai engine")
@@ -1010,7 +1101,7 @@ func (c *ASRConfig) validateEngine() error {
 		if !slices.Contains(nemospeech.Models, nemospeech.Model(c.Model)) {
 			return fmt.Errorf("voice.asr.model %q is not a NeMo-Speech model: use one of %q", c.Model, nemospeech.Models)
 		}
-		return validateURL("voice.asr.remote", c.Remote, false)
+		return c.Server.validate("voice.asr.server", localServer)
 	case ASREngineVosk:
 		if c.Provider != "" {
 			return errors.New("voice.asr.provider is only used with the genai engine")
@@ -1018,9 +1109,9 @@ func (c *ASRConfig) validateEngine() error {
 		if !slices.Contains(vosk.Models, vosk.Model(c.Model)) {
 			return fmt.Errorf("voice.asr.model %q is not a Vosk model: use one of %q", c.Model, vosk.Models)
 		}
-		return validateURL("voice.asr.remote", c.Remote, false)
+		return c.Server.validate("voice.asr.server", localServer)
 	default:
-		return fmt.Errorf("voice.asr.engine %q is not supported", c.Engine)
+		return fmt.Errorf("voice.asr.engine %q is not supported: use one of %q", c.Engine, asrEngines)
 	}
 }
 
@@ -1028,41 +1119,54 @@ func (c *ASRConfig) validateEngine() error {
 type ASREngine string
 
 const (
-	// ASREngineGenAI uses a genai provider's live transcription session, one
-	// per utterance, fed at the rate TranscriptionSampleRate selects.
-	// Provider's genai scoreboard must qualify a transcription session at a
-	// ValidOpusRate, and Model is required. With llamacpp and no Remote, the
-	// gateway starts a dedicated managed server; other providers use their
-	// configured endpoint.
+	// ASREngineGenAI transcribes through a genai provider, the default when
+	// Provider is set. Model is required. When the provider's genai scoreboard
+	// qualifies a transcription session at a ValidOpusRate, each utterance
+	// streams through one, fed at the rate TranscriptionSampleRate selects.
+	// Otherwise the provider's client must be a [Transcriber], as cohere, groq
+	// and ollama are, and each complete utterance goes to its Transcribe once.
+	// Validation rejects any other provider. Provider llamacpp with
+	// [ModelServerManaged] starts a dedicated managed server; hosted providers
+	// read their native API-key environment variable.
 	ASREngineGenAI ASREngine = "genai"
-	// ASREngineWhistle runs the managed Cactus Whistle recognizer.
-	// Model optionally names local .cact weights; empty downloads the dedicated
-	// Whistle model. Provider and Remote must be empty.
-	ASREngineWhistle ASREngine = "whistle"
+	// ASREngineCrispASR transcribes each complete utterance with Cohere
+	// Transcribe 2 on CrispASR. Model is required and is one of
+	// [crispasr.Models]. [ModelServerManaged] downloads the pinned CPU release
+	// and the model into the gateway cache and starts a dedicated server; a
+	// base URL, which may include a path prefix, selects an operator-owned
+	// server that loaded Model. Provider must be empty.
+	ASREngineCrispASR ASREngine = "crispasr"
 	// ASREngineNemoSpeech runs NVIDIA NeMo-Speech.cpp. Model is required and
-	// is one of [nemospeech.Models]. Without Remote, the gateway installs the
-	// pinned release and starts a dedicated server, which downloads the model
-	// into NeMo-Speech.cpp's own cache; Remote selects an operator-owned server
-	// that loaded Model. Provider must be empty.
+	// is one of [nemospeech.Models]. Nemotron and Parakeet CTC stream each
+	// utterance; Parakeet TDT transcribes it once complete.
+	// [ModelServerManaged] installs the pinned release and starts a dedicated
+	// server, which downloads the model into NeMo-Speech.cpp's own cache; an
+	// origin URL selects an operator-owned server that loaded Model. Provider
+	// must be empty.
 	ASREngineNemoSpeech ASREngine = "nemospeech"
 	// ASREngineVosk runs a Vosk recognizer. Model is required and is one of
-	// [vosk.Models]. Without Remote, the gateway downloads the model into the
-	// genaipy cache and starts a dedicated worker; Remote selects an
+	// [vosk.Models]. [ModelServerManaged] downloads the model into the genaipy
+	// cache and starts a dedicated worker; an origin URL selects an
 	// operator-owned vosk-server that loaded Model. Provider must be empty.
 	ASREngineVosk ASREngine = "vosk"
 )
+
+// asrEngines are the supported ASR engines, sorted. Immutable.
+var asrEngines = []ASREngine{ASREngineCrispASR, ASREngineGenAI, ASREngineNemoSpeech, ASREngineVosk}
 
 // TTSConfig selects a speech synthesis engine.
 //
 // Engine and Model are required. Voice may be omitted for provider synthesis;
 // fixed-voice models and model defaults then select the speaker.
-// Provider and Remote are used only by the genai engine.
+// Provider is used only by the genai engine. Server follows [ModelServer]: the
+// kittentts engine requires it, and the genai engine takes it as its provider
+// does.
 type TTSConfig struct {
 	ID       string
 	Label    string
 	Engine   TTSEngine
 	Provider string
-	Remote   string
+	Server   ModelServer
 	Model    string
 	Voice    string
 	// ContextSize is the managed llama.cpp context per slot in tokens, 512 to
@@ -1075,58 +1179,29 @@ type TTSConfig struct {
 	Slots int
 }
 
-func (c *TTSConfig) managedLlama() bool {
-	return c.Engine == TTSEngineGenAI && c.modelConfig().LlamaCPPServer
-}
-
-// validateManagedServer checks context_size and slots, which size a managed
-// llama.cpp server and nothing else.
-func validateManagedServer(prefix string, size, slots int, managed bool) error {
-	var errs []error
-	switch {
-	case !managed:
-		if size != 0 {
-			errs = append(errs, fmt.Errorf("%s.context_size requires a managed llama.cpp server", prefix))
-		}
-		if slots != 0 {
-			errs = append(errs, fmt.Errorf("%s.slots requires a managed llama.cpp server", prefix))
-		}
-	case size == 0:
-		errs = append(errs, fmt.Errorf("%s.context_size is required for a managed llama.cpp server", prefix))
-	case size < 512 || size > 262144:
-		errs = append(errs, fmt.Errorf("%s.context_size must be between 512 and 262144", prefix))
-	}
-	if managed && (slots < 0 || slots > 16) {
-		errs = append(errs, fmt.Errorf("%s.slots must be between 1 and 16", prefix))
-	}
-	return errors.Join(errs...)
-}
-
-func (c *TTSConfig) modelConfig() ModelConfig {
-	return ModelConfig{
-		Provider:       c.Provider,
-		Remote:         c.Remote,
-		Model:          c.Model,
-		LlamaCPPServer: c.Provider == "llamacpp" && c.Remote == "",
-	}
+// ModelConfig selects the genai provider of the genai engine.
+func (c *TTSConfig) ModelConfig() ModelConfig {
+	return ModelConfig{Provider: c.Provider, Server: c.Server, Model: c.Model}
 }
 
 // TTSEngine selects how assistant text is synthesized.
 type TTSEngine string
 
 const (
-	// TTSEngineGenAI uses a registered provider's dedicated speech endpoint.
-	// llama.cpp starts a managed server when Remote is omitted.
+	// TTSEngineGenAI uses a registered provider's dedicated speech endpoint,
+	// the default when Provider is set. Provider llamacpp with
+	// [ModelServerManaged] starts a dedicated managed server.
 	TTSEngineGenAI TTSEngine = "genai"
-	// TTSEngineKittenTTS runs the managed KittenTTS worker.
-	// Remote must be empty; the shared genaipy runtime owns Python and caches.
-	// Model must be one whose voices genaipy lists; each voice speaks one
-	// language, and Voice is the voice of sessions in its language.
+	// TTSEngineKittenTTS runs KittenTTS. [ModelServerManaged] starts a worker
+	// whose shared genaipy runtime owns Python and caches; an origin URL
+	// selects an operator-owned KittenTTS server that loaded Model. Model must
+	// be one whose voices genaipy lists; each voice speaks one language, and
+	// Voice is the voice of sessions in its language.
 	TTSEngineKittenTTS TTSEngine = "kittentts"
 )
 
 func (c *TTSConfig) validate() error {
-	return errors.Join(c.validateEngine(), validateManagedServer("voice.tts", c.ContextSize, c.Slots, c.managedLlama()))
+	return errors.Join(c.validateEngine(), validateManagedServer("voice.tts", c.ContextSize, c.Slots, c.Engine == TTSEngineGenAI && c.Server == ModelServerManaged))
 }
 
 func (c *TTSConfig) validateEngine() error {
@@ -1140,7 +1215,7 @@ func (c *TTSConfig) validateEngine() error {
 		if c.Provider != "llamacpp" && c.Provider != "gemini" {
 			return fmt.Errorf("voice.tts.provider %q does not support dedicated speech synthesis", c.Provider)
 		}
-		model := c.modelConfig()
+		model := c.ModelConfig()
 		return model.validate("voice.tts")
 	case TTSEngineKittenTTS:
 		if strings.TrimSpace(c.Model) == "" {
@@ -1149,9 +1224,6 @@ func (c *TTSConfig) validateEngine() error {
 		if strings.TrimSpace(c.Voice) == "" {
 			return errors.New("voice.tts.voice is required")
 		}
-		if c.Remote != "" {
-			return errors.New("voice.tts.remote is only used with the genai engine")
-		}
 		voices, err := kittentts.Voices(c.Model)
 		if err != nil {
 			return fmt.Errorf("voice.tts.model: %w", err)
@@ -1159,10 +1231,33 @@ func (c *TTSConfig) validateEngine() error {
 		if !slices.ContainsFunc(voices, func(v kittentts.Voice) bool { return v.Name == c.Voice }) {
 			return fmt.Errorf("voice.tts.voice %q is not a %s voice", c.Voice, c.Model)
 		}
-		return nil
+		return c.Server.validate("voice.tts.server", localServer)
 	default:
 		return fmt.Errorf("voice.tts.engine %q is not supported", c.Engine)
 	}
+}
+
+// validateManagedServer checks context_size and slots, which size a managed
+// llama.cpp server and nothing else.
+func validateManagedServer(prefix string, size, slots int, managed bool) error {
+	var errs []error
+	switch {
+	case !managed:
+		if size != 0 {
+			errs = append(errs, fmt.Errorf(`%s.context_size requires provider llamacpp with server = "managed"`, prefix))
+		}
+		if slots != 0 {
+			errs = append(errs, fmt.Errorf(`%s.slots requires provider llamacpp with server = "managed"`, prefix))
+		}
+	case size == 0:
+		errs = append(errs, fmt.Errorf("%s.context_size is required for a managed llama.cpp server", prefix))
+	case size < 512 || size > 262144:
+		errs = append(errs, fmt.Errorf("%s.context_size must be between 512 and 262144", prefix))
+	}
+	if managed && (slots < 0 || slots > 16) {
+		errs = append(errs, fmt.Errorf("%s.slots must be between 1 and 16", prefix))
+	}
+	return errors.Join(errs...)
 }
 
 // DefaultVoiceScope is the OAuth scope a gateway requires on an OAuth access

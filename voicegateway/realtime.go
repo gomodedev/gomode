@@ -24,12 +24,16 @@ type RealtimeConfig struct {
 	// Resolve selects effort "medium" when omitted.
 	Staged bool
 
+	// CacheDir and Threads apply to a [ModelServerManaged] server only.
 	CacheDir string
 	Threads  int
-	// Slots is 1 to 16; Resolve selects [DefaultSlots] when omitted.
+	// Slots is 1 to 16; Resolve selects [DefaultSlots] when omitted. It sizes
+	// a managed server and, with either server form, bounds the sessions the
+	// gateway reserves on it.
 	Slots int
 	// ContextSize is tokens per slot, 512 to 131072, and is required for a
-	// managed server. A realtime conversation that outgrows it ends.
+	// [ModelServerManaged] server and rejected otherwise. A realtime
+	// conversation that outgrows it ends.
 	ContextSize     int
 	MaxOutputTokens int64
 }
@@ -65,9 +69,15 @@ func (c *RealtimeConfig) validate() error {
 		}
 		return errors.Join(errs...)
 	}
-	if c.Remote != "" {
-		if c.Threads != 0 || c.CacheDir != "" || c.ContextSize != 0 {
-			errs = append(errs, errors.New("realtime.remote cannot be combined with managed runtime settings"))
+	if c.Server != ModelServerManaged {
+		if c.Threads != 0 {
+			errs = append(errs, errors.New(`realtime.threads requires server = "managed"`))
+		}
+		if c.CacheDir != "" {
+			errs = append(errs, errors.New(`realtime.cache_dir requires server = "managed"`))
+		}
+		if c.ContextSize != 0 {
+			errs = append(errs, errors.New(`realtime.context_size requires server = "managed"`))
 		}
 	} else {
 		if !validRealtimeModel(c.Model) {

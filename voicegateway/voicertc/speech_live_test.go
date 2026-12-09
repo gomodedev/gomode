@@ -5,6 +5,7 @@ package voicertc
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -13,9 +14,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,16 +26,18 @@ import (
 	"github.com/coder/websocket"
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/base"
+	"github.com/maruel/genai/providers/cohere"
 	"github.com/maruel/genai/providers/gemini"
 	"github.com/maruel/genai/providers/llamacpp"
 	"github.com/maruel/genai/providers/mistral"
 	"github.com/maruel/genai/providers/openairesponses"
 	"github.com/maruel/genai/scoreboard"
+	"github.com/maruel/genaipy/providers/crispasr"
 	"github.com/maruel/genaipy/providers/nemospeech"
 	"github.com/maruel/genaipy/providers/vosk"
-	"github.com/maruel/genaipy/providers/whistle"
 
 	"github.com/gomodedev/gomode/internal/testlog"
+	"github.com/gomodedev/gomode/voicegateway"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 )
 
@@ -247,6 +252,88 @@ func endSpeech(t *testing.T, s *localStackSession) {
 	}
 }
 
+// newTestLocalStackASR builds cfg's recognizer, whose Server must be a URL;
+// the recognizer's runtime closes when t ends.
+func newTestLocalStackASR(t *testing.T, cfg *voicegateway.ASRConfig) *liveASR {
+	a, runtime, err := newLocalStackASR(t.Context(), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := runtime.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return a
+}
+
+// fakeBatch is a transcriber that records each call and answers with text or
+// err.
+type fakeBatch struct {
+	text string
+	err  error
+
+	mu    sync.Mutex
+	calls []batchCall
+}
+
+func (b *fakeBatch) Transcribe(_ context.Context, audio genai.Doc, language string) (string, error) {
+	wav, err := io.ReadAll(audio.Src)
+	if err != nil {
+		return "", err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, batchCall{filename: audio.Filename, language: language, wav: wav})
+	return b.text, b.err
+}
+
+func (b *fakeBatch) received() []batchCall {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.calls)
+}
+
+type batchCall struct {
+	filename, language string
+	wav                []byte
+}
+
+// uploadServer answers each multipart transcription upload at path with the
+// transcript " Bonjour. ".
+// It reports each upload's text fields, plus "rate", the sample rate of its WAV
+// file.
+func uploadServer(t *testing.T, path string) (srv *httptest.Server, received <-chan map[string]string) {
+	uploads := make(chan map[string]string, 1)
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+		form, err := r.MultipartReader()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		fields := map[string]string{}
+		for part, err := form.NextPart(); err == nil; part, err = form.NextPart() {
+			data, err := io.ReadAll(part)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if part.FormName() != "file" {
+				fields[part.FormName()] = string(data)
+			} else if len(data) >= 28 {
+				fields["rate"] = strconv.Itoa(int(binary.LittleEndian.Uint32(data[24:28])))
+			}
+		}
+		uploads <- fields
+		_, _ = io.WriteString(w, `{"text":" Bonjour. "}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, uploads
+}
+
 // liveTexts returns the nonempty texts of the captured messages of kind.
 func liveTexts(t *testing.T, sink *captureSink, kind voicev2.MessageKind) []string {
 	sink.mu.Lock()
@@ -431,66 +518,109 @@ func TestLiveASR(t *testing.T) {
 			}
 		})
 	})
+	t.Run("batch", func(t *testing.T) {
+		t.Parallel()
+		t.Run("valid", func(t *testing.T) {
+			t.Parallel()
+			b := &fakeBatch{text: "Bonjour."}
+			s, sink, conv := newLiveTestSession(t, newBatchASR(b, "batch-model", nil), "fr")
+			startSpeech(t, s)
+			endSpeech(t, s)
+			waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Bonjour.", 1)
+			if err := s.turns.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			calls := b.received()
+			if len(calls) != 1 {
+				t.Fatalf("%d Transcribe calls, want 1", len(calls))
+			}
+			c := calls[0]
+			// The utterance is speech then the silence that ended it.
+			if c.filename != "utterance.wav" || c.language != "fr" || len(c.wav) <= 44 || string(c.wav[:4]) != "RIFF" || string(c.wav[8:16]) != "WAVEfmt " || string(c.wav[36:40]) != "data" ||
+				binary.LittleEndian.Uint32(c.wav[24:28]) != defaultInputSampleRate || int(binary.LittleEndian.Uint32(c.wav[40:44])) != len(c.wav)-44 {
+				t.Errorf("Transcribe(%q, %d bytes, %q), want one %d Hz WAV utterance in French", c.filename, len(c.wav), c.language, defaultInputSampleRate)
+			}
+			if drafts := liveTexts(t, sink, voicev2.MessageKindTranscriptDraft); len(drafts) != 0 {
+				t.Errorf("batch session published drafts %q", drafts)
+			}
+			if conv.userCalls() != 1 {
+				t.Errorf("committed turns: %d", conv.userCalls())
+			}
+		})
+		t.Run("error", func(t *testing.T) {
+			t.Parallel()
+			t.Run("oversize", func(t *testing.T) {
+				t.Parallel()
+				b := &fakeBatch{}
+				a := newBatchASR(b, "batch-model", nil)
+				s, _, _ := newLiveTestSession(t, a, "fr")
+				// A client can send audio faster than real time, so the
+				// buffered bytes, not the utterance deadline, bound memory.
+				u := &liveUtterance{id: "oversize", ctx: t.Context(), audio: make(chan liveASRAudio, 1)}
+				var wg sync.WaitGroup
+				wg.Go(func() {
+					second := make([]byte, a.rate*2)
+					for i := range maxBatchSeconds + 1 {
+						select {
+						case u.audio <- liveASRAudio{pcm: second, end: i == maxBatchSeconds}:
+						case <-t.Context().Done():
+							return
+						}
+					}
+				})
+				t.Cleanup(wg.Wait)
+				want := fmt.Sprintf("utterance exceeds %d seconds", maxBatchSeconds)
+				if _, err := a.transcribe(s, u, "fr"); err == nil || err.Error() != want {
+					t.Errorf("transcribe = %v, want %q", err, want)
+				}
+				if n := len(b.received()); n != 0 {
+					t.Errorf("%d Transcribe calls, want 0", n)
+				}
+			})
+			for _, tc := range []struct {
+				err  error
+				want string
+			}{
+				{errors.New("engine failed"), "asr: engine failed"},
+				{fmt.Errorf("input language: %w", &base.ErrNotSupported{Options: []string{"language"}}), "asr: batch-model does not support French"},
+			} {
+				t.Run(tc.want, func(t *testing.T) {
+					t.Parallel()
+					b := &fakeBatch{err: tc.err}
+					s, sink, conv := newLiveTestSession(t, newBatchASR(b, "batch-model", nil), "fr")
+					startSpeech(t, s)
+					endSpeech(t, s)
+					waitLiveMessage(t, sink, voicev2.MessageKindError, "", 1)
+					if err := s.turns.Wait(); err != nil {
+						t.Fatal(err)
+					}
+					sink.mu.Lock()
+					var got []string
+					for _, raw := range sink.msgs {
+						var msg voicev2.Error
+						if err := json.Unmarshal(raw, &msg); err != nil {
+							t.Fatal(err)
+						}
+						if msg.Kind == voicev2.MessageKindError {
+							got = append(got, msg.Message)
+						}
+					}
+					sink.mu.Unlock()
+					if !slices.Equal(got, []string{tc.want}) {
+						t.Errorf("errors %q, want %q", got, tc.want)
+					}
+					if n := len(b.received()); n != 1 {
+						t.Errorf("%d Transcribe calls, want 1", n)
+					}
+					if conv.userCalls() != 0 {
+						t.Fatal("failed recognition reached the LLM")
+					}
+				})
+			}
+		})
+	})
 	t.Run("providers", func(t *testing.T) {
 		t.Parallel()
-		t.Run("whistle", func(t *testing.T) {
-			t.Parallel()
-			// worker is a fake Whistle worker: raw 16 kHz PCM in, JSON out.
-			worker := func(t *testing.T, status int, body string) (*liveASR, <-chan int) {
-				received := make(chan int, 1)
-				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					pcm, err := io.ReadAll(r.Body)
-					if err != nil {
-						t.Error(err)
-					}
-					received <- len(pcm)
-					w.WriteHeader(status)
-					if _, err := io.WriteString(w, body); err != nil {
-						t.Error(err)
-					}
-				}))
-				t.Cleanup(srv.Close)
-				c, err := whistle.New(srv.Client(), srv.URL, "")
-				if err != nil {
-					t.Fatal(err)
-				}
-				return newLiveASR(c, c.ModelID()), received
-			}
-			t.Run("valid", func(t *testing.T) {
-				t.Parallel()
-				a, received := worker(t, http.StatusOK, `{"text":" hello there "}`)
-				s, sink, conv := newLiveTestSession(t, a, "fr")
-				startSpeech(t, s)
-				endSpeech(t, s)
-				waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "hello there", 1)
-				if err := s.turns.Wait(); err != nil {
-					t.Fatal(err)
-				}
-				if n := <-received; n == 0 {
-					t.Error("worker received no audio")
-				}
-				if drafts := liveTexts(t, sink, voicev2.MessageKindTranscriptDraft); len(drafts) != 0 {
-					t.Errorf("final-only session published drafts %q", drafts)
-				}
-				if conv.userCalls() != 1 {
-					t.Errorf("committed turns: %d", conv.userCalls())
-				}
-			})
-			t.Run("error", func(t *testing.T) {
-				t.Parallel()
-				a, _ := worker(t, http.StatusInternalServerError, `{"error":"engine failed"}`)
-				s, sink, conv := newLiveTestSession(t, a, "en")
-				startSpeech(t, s)
-				endSpeech(t, s)
-				waitLiveMessage(t, sink, voicev2.MessageKindError, "", 1)
-				if err := s.turns.Wait(); err != nil {
-					t.Fatal(err)
-				}
-				if conv.userCalls() != 0 {
-					t.Fatal("failed recognition reached the LLM")
-				}
-			})
-		})
 		// The native peers prove that each concrete client accepts the
 		// adapter's options and delivers its transcript.
 		peer := func(t *testing.T, run func(context.Context, *websocket.Conn)) string {
@@ -547,6 +677,100 @@ func TestLiveASR(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+		t.Run("cohere", func(t *testing.T) {
+			t.Parallel()
+			srv, uploads := uploadServer(t, "/v2/audio/transcriptions")
+			target, err := url.Parse(srv.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, model := range []string{"cohere-transcribe-2.0", "cohere-transcribe-2.0-nano"} {
+				p, err := cohere.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel(model), genai.ProviderOptionTransportWrapper(func(next http.RoundTripper) http.RoundTripper {
+					return &geminiTestTransport{base: next, endpoint: target}
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := p.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				s, sink, _ := newLiveTestSession(t, newBatchASR(p, p.ModelID(), nil), "fr")
+				startSpeech(t, s)
+				endSpeech(t, s)
+				waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Bonjour.", 1)
+				if err := s.turns.Wait(); err != nil {
+					t.Fatal(err)
+				}
+				if got, want := <-uploads, map[string]string{"language": "fr", "model": model, "rate": "16000"}; !reflect.DeepEqual(got, want) {
+					t.Errorf("%s upload %v, want %v", model, got, want)
+				}
+				if drafts := liveTexts(t, sink, voicev2.MessageKindTranscriptDraft); len(drafts) != 0 {
+					t.Errorf("%s published drafts %q", model, drafts)
+				}
+			}
+		})
+		t.Run("genai provider without a live session", func(t *testing.T) {
+			t.Parallel()
+			// Ollama's scoreboard qualifies no transcription session, and its
+			// client transcribes complete files, so the genai engine batches.
+			upload, uploads := uploadServer(t, "/v1/audio/transcriptions")
+			target, err := url.Parse(upload.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, `{"version":"0.40.14"}`)
+			})
+			mux.Handle("POST /v1/audio/transcriptions", httputil.NewSingleHostReverseProxy(target))
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+			a := newTestLocalStackASR(t, &voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "ollama", Server: voicegateway.ModelServer(srv.URL), Model: "lfm3-audio"})
+			if a.batch == nil {
+				t.Fatal("ollama did not route to batch transcription")
+			}
+			s, sink, _ := newLiveTestSession(t, a, "fr")
+			startSpeech(t, s)
+			endSpeech(t, s)
+			waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Bonjour.", 1)
+			if err := s.turns.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			// genai owns Ollama's other form fields.
+			if got := <-uploads; got["language"] != "fr" || got["model"] != "lfm3-audio" || got["rate"] != strconv.Itoa(defaultInputSampleRate) {
+				t.Errorf("upload %v, want French lfm3-audio at %d Hz", got, defaultInputSampleRate)
+			}
+		})
+		t.Run("crispasr", func(t *testing.T) {
+			t.Parallel()
+			srv, uploads := uploadServer(t, "/v1/audio/transcriptions")
+			a := newTestLocalStackASR(t, &voicegateway.ASRConfig{Engine: voicegateway.ASREngineCrispASR, Model: string(crispasr.Nano), Server: voicegateway.ModelServer(srv.URL)})
+			t.Run("valid", func(t *testing.T) {
+				t.Parallel()
+				s, sink, _ := newLiveTestSession(t, a, "fr")
+				startSpeech(t, s)
+				endSpeech(t, s)
+				waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Bonjour.", 1)
+				if err := s.turns.Wait(); err != nil {
+					t.Fatal(err)
+				}
+				if got, want := <-uploads, map[string]string{"language": "fr", "rate": strconv.Itoa(defaultInputSampleRate), "response_format": "json"}; !reflect.DeepEqual(got, want) {
+					t.Errorf("upload %v, want %v", got, want)
+				}
+				if drafts := liveTexts(t, sink, voicev2.MessageKindTranscriptDraft); len(drafts) != 0 {
+					t.Errorf("final-only session published drafts %q", drafts)
+				}
+			})
+			t.Run("error", func(t *testing.T) {
+				t.Parallel()
+				err := a.checkLanguage("th")
+				if _, ok := errors.AsType[*unsupportedLanguageError](err); !ok {
+					t.Errorf("Thai session: %v, want an unsupported language", err)
+				}
+			})
+		})
 		t.Run("nemospeech", func(t *testing.T) {
 			t.Parallel()
 			t.Run("streaming", func(t *testing.T) {
@@ -579,11 +803,11 @@ func TestLiveASR(t *testing.T) {
 					writeGeminiFixture(t, ctx, ws, `{"type":"input_audio_buffer.committed"}`)
 					_, _, _ = ws.Read(ctx)
 				})
-				c, err := nemospeech.New(http.DefaultClient, remote, nemospeech.NemotronASR)
-				if err != nil {
-					t.Fatal(err)
+				a := newTestLocalStackASR(t, &voicegateway.ASRConfig{Engine: voicegateway.ASREngineNemoSpeech, Model: string(nemospeech.NemotronASR), Server: voicegateway.ModelServer(remote)})
+				if a.provider == nil {
+					t.Fatal("Nemotron does not stream")
 				}
-				s, sink, _ := newLiveTestSession(t, newLiveASR(c, string(nemospeech.NemotronASR)), "fr")
+				s, sink, _ := newLiveTestSession(t, a, "fr")
 				startSpeech(t, s)
 				waitLiveDraft(t, sink, "Bonjour")
 				endSpeech(t, s)
@@ -594,36 +818,21 @@ func TestLiveASR(t *testing.T) {
 			})
 			t.Run("final only", func(t *testing.T) {
 				t.Parallel()
-				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Path != "/v1/audio/transcriptions" {
-						t.Errorf("unexpected request %s", r.URL.Path)
-					}
-					form, err := r.MultipartReader()
-					if err != nil {
-						t.Error(err)
-						return
-					}
-					var fields []string
-					for part, err := form.NextPart(); err == nil; part, err = form.NextPart() {
-						fields = append(fields, part.FormName())
-					}
-					// Parakeet TDT detects the language; none is sent.
-					if !slices.Equal(fields, []string{"file", "response_format"}) {
-						t.Errorf("form fields %q, want audio without a language", fields)
-					}
-					_, _ = io.WriteString(w, `{"text":" Bonjour. "}`)
-				}))
-				t.Cleanup(srv.Close)
-				c, err := nemospeech.New(srv.Client(), srv.URL, nemospeech.ParakeetTDT)
-				if err != nil {
-					t.Fatal(err)
+				srv, uploads := uploadServer(t, "/v1/audio/transcriptions")
+				a := newTestLocalStackASR(t, &voicegateway.ASRConfig{Engine: voicegateway.ASREngineNemoSpeech, Model: string(nemospeech.ParakeetTDT), Server: voicegateway.ModelServer(srv.URL)})
+				if a.batch == nil {
+					t.Fatal("Parakeet TDT does not transcribe in batch")
 				}
-				s, sink, _ := newLiveTestSession(t, newLiveASR(c, string(nemospeech.ParakeetTDT)), "fr")
+				s, sink, _ := newLiveTestSession(t, a, "fr")
 				startSpeech(t, s)
 				endSpeech(t, s)
 				waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Bonjour.", 1)
 				if err := s.turns.Wait(); err != nil {
 					t.Fatal(err)
+				}
+				// Parakeet TDT detects the language; none is sent.
+				if got, want := <-uploads, map[string]string{"rate": strconv.Itoa(defaultInputSampleRate), "response_format": "json"}; !reflect.DeepEqual(got, want) {
+					t.Errorf("upload %v, want %v", got, want)
 				}
 				if drafts := liveTexts(t, sink, voicev2.MessageKindTranscriptDraft); len(drafts) != 0 {
 					t.Errorf("final-only session published drafts %q", drafts)

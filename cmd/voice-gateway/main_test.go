@@ -628,7 +628,7 @@ func writeTestVoiceConfig(t *testing.T, dir string) {
 id = "test"
 label = "Test"
 provider = "openaicompatible"
-remote = "http://127.0.0.1:1/v1/chat/completions"
+server = "http://127.0.0.1:1/v1/chat/completions"
 model = "test"
 `
 	if err := os.WriteFile(filepath.Join(dir, voicegateway.ConfigFileName), []byte(data), 0o600); err != nil {

@@ -24,7 +24,7 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/internal/testlog"
-	configdata "github.com/gomodedev/gomode/voicegateway/data/v1"
+	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/base"
@@ -34,9 +34,9 @@ import (
 	"github.com/maruel/genai/providers/mistral"
 	"github.com/maruel/genai/providers/openrouter"
 	"github.com/maruel/genai/scoreboard"
+	"github.com/maruel/genaipy/providers/crispasr"
 	"github.com/maruel/genaipy/providers/nemospeech"
 	"github.com/maruel/genaipy/providers/vosk"
-	"github.com/maruel/genaipy/providers/whistle"
 
 	"github.com/gomodedev/gomode/voicegateway"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
@@ -59,10 +59,10 @@ func newTestLocalStackBackend(t *testing.T, asr *liveASR, llm llmAdapter, tts tt
 	p := newLocalStackPool(testlog.New(t), testRuntime)
 	cfg := voicegateway.PipelineConfig{TextOnly: asr == nil && tts == nil}
 	if asr != nil {
-		cfg.ASR = voicegateway.ASRConfig{Engine: voicegateway.ASREngineWhistle}
+		cfg.ASR = voicegateway.ASRConfig{Engine: voicegateway.ASREngineVosk, Server: voicegateway.ModelServerManaged, Model: string(vosk.English)}
 	}
 	if tts != nil {
-		cfg.TTS = voicegateway.TTSConfig{Engine: voicegateway.TTSEngineKittenTTS, Model: "test", Voice: "test"}
+		cfg.TTS = voicegateway.TTSConfig{Engine: voicegateway.TTSEngineKittenTTS, Server: voicegateway.ModelServerManaged, Model: "test", Voice: "test"}
 	}
 	b := p.backend(&cfg)
 	for _, variant := range b.variants {
@@ -1371,7 +1371,7 @@ func TestLocalStackModelsForConfig(t *testing.T) {
 		var startedModels []string
 		var contextSizes, slots []int
 		var servers []*fakeManagedLlamaServer
-		models, err := localStackModelsForConfigWithStarter(t.Context(), testlog.New(t), &voicegateway.PipelineConfig{ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Model: "owner/asr", ContextSize: 8192, Slots: 4}, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "owner/chat"}, ContextSize: 65536}, TTS: voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Model: "owner/tts", ContextSize: 32768}}, func(_ context.Context, spec serverSpec) (managedServer, error) {
+		models, err := localStackModelsForConfigWithStarter(t.Context(), testlog.New(t), &voicegateway.PipelineConfig{ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/asr", ContextSize: 8192, Slots: 4}, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/chat"}, ContextSize: 65536}, TTS: voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/tts", ContextSize: 32768}}, func(_ context.Context, spec serverSpec) (managedServer, error) {
 			if spec.engine != engineLlamaCPP {
 				return nil, fmt.Errorf("unexpected managed server %+v", spec)
 			}
@@ -1430,9 +1430,9 @@ func TestLocalStackModelsForConfig(t *testing.T) {
 		sentinel := errors.New("TTS process failed")
 		var servers []*fakeManagedLlamaServer
 		cfg := voicegateway.PipelineConfig{
-			ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Model: "owner/asr", ContextSize: 32768},
-			LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "owner/chat"}, ContextSize: 65536},
-			TTS: voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Model: "owner/tts", ContextSize: 32768},
+			ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/asr", ContextSize: 32768},
+			LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/chat"}, ContextSize: 65536},
+			TTS: voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/tts", ContextSize: 32768},
 		}
 		_, err := localStackModelsForConfigWithStarter(t.Context(), testlog.New(t), &cfg, llamaLauncher(func(_ context.Context, model string, _ int) (managedServer, error) {
 			if model == "owner/tts" {
@@ -1466,7 +1466,7 @@ func TestLocalStackGeminiSpeech(t *testing.T) { //nolint:paralleltest // Replace
 		ID:    "gemini-speech",
 		Label: "Gemini speech with local reasoning",
 		ASR:   voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "gemini", Model: "gemini-3.5-transcribe-live"},
-		LLM:   voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "owner/chat"}, ContextSize: 65536},
+		LLM:   voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/chat"}, ContextSize: 65536},
 		TTS:   voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "gemini", Model: "gemini-3.8-flash-lite-tts", Voice: "Kore"},
 	}
 	config := voicegateway.ResolvedConfig{Runtime: testRuntime, Pipelines: []voicegateway.PipelineConfig{cfg}}
@@ -1524,7 +1524,7 @@ func (tr geminiSpeechTestTransport) RoundTrip(r *http.Request) (*http.Response, 
 
 func TestLocalStackTextOnly(t *testing.T) {
 	t.Parallel()
-	cfg := &voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "owner/chat"}, ContextSize: 65536}}
+	cfg := &voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/chat"}, ContextSize: 65536}}
 	var started []string
 	server := &fakeManagedLlamaServer{url: "http://127.0.0.1:12345"}
 	models, err := localStackModelsForConfigWithStarter(t.Context(), testlog.New(t), cfg, llamaLauncher(func(_ context.Context, model string, _ int) (managedServer, error) {
@@ -1569,7 +1569,7 @@ data: [DONE]
 		ID:       "local",
 		Label:    "Local",
 		TextOnly: true,
-		LLM:      voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Remote: llmServer.URL + "/v1/chat/completions", Model: "test-model"}},
+		LLM:      voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Server: voicegateway.ModelServer(llmServer.URL + "/v1/chat/completions"), Model: "test-model"}},
 	}}
 	bridge, err := NewBridge(t.Context(), testlog.New(t), &config, configdata.WebRTC{DisableUPnP: true}, t.TempDir())
 	if err != nil {
@@ -1786,8 +1786,8 @@ func TestLocalStackModelsForConfigOpenAICompatible(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 			cfg := &voicegateway.PipelineConfig{
-				ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "openaicompatible", Remote: srv.URL + "/asr", Model: "asr"},
-				LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Remote: srv.URL + "/v1/chat/completions", Model: "qwen3-8-27b", APIKeyName: envName}},
+				ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "openaicompatible", Server: voicegateway.ModelServer(srv.URL + "/asr"), Model: "asr"},
+				LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Server: voicegateway.ModelServer(srv.URL + "/v1/chat/completions"), Model: "qwen3-8-27b", APIKeyName: envName}},
 			}
 			models, err := localStackModelsForConfigWithStarter(t.Context(), testlog.New(t), cfg, llamaLauncher(func(context.Context, string, int) (managedServer, error) {
 				t.Fatal("remote LLM must not start a managed model")
@@ -1836,7 +1836,7 @@ func TestLocalStackModelsForConfigOpenAICompatible(t *testing.T) {
 	}
 	t.Run("missing key fails before starting models", func(t *testing.T) {
 		t.Setenv(envName, "")
-		cfg := &voicegateway.PipelineConfig{LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Remote: "https://example.com/v1/chat/completions", APIKeyName: envName}}}
+		cfg := &voicegateway.PipelineConfig{LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Server: "https://example.com/v1/chat/completions", APIKeyName: envName}}}
 		_, err := localStackModelsForConfigWithStarter(t.Context(), testlog.New(t), cfg, llamaLauncher(func(context.Context, string, int) (managedServer, error) {
 			t.Fatal("missing key must fail before starting a managed model")
 			return nil, errors.New("unexpected managed model startup")
@@ -2571,11 +2571,7 @@ func testLocalStackSessionLanguage(t *testing.T) {
 				t.Fatal(err)
 			}
 			qwen := newQwen3TTSFake(t, filepath.Join(t.TempDir(), "speech.gguf"))
-			whistleASR, err := whistle.New(http.DefaultClient, "http://127.0.0.1:1", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			localWhistle, err := whistle.New(http.DefaultClient, "http://127.0.0.1:1", filepath.Join(t.TempDir(), "whistle.cact"))
+			crisp, err := crispasr.New(http.DefaultClient, "http://127.0.0.1:1")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2588,24 +2584,20 @@ func testLocalStackSessionLanguage(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, tc := range []struct {
-				asr              genai.Provider
+				asr              *liveASR
 				tts              ttsAdapter
 				tag, voice, want string
 			}{
 				{nil, kitten, "fr-FR", "Luna", "KittenML/kitten-tts-2 voice Luna does not speak French"},
 				{nil, kitten, "el-GR", "", "KittenML/kitten-tts-2 does not support Greek"},
 				{nil, qwen, "el-GR", "", "speech.gguf does not support Greek"},
-				{whistleASR, nil, "ja-JP", "", "Cactus-Compute/whistle does not support Japanese"},
-				{localWhistle, nil, "ja-JP", "", "whistle.cact does not support Japanese"},
-				{nemotronEN, nil, "fr-FR", "", "nemotron-en does not support French"},
-				{voskEN, nil, "fr-FR", "", "vosk-model-en-us-0.22 does not support French"},
+				{newBatchASR(crisp, string(crispasr.Nano), crispasr.Languages), nil, "th-TH", "", "cohere-transcribe-2-nano-q8_0 does not support Thai"},
+				{newLiveASR(nemotronEN, nemotronEN.ModelID()), nil, "fr-FR", "", "nemotron-en does not support French"},
+				{newLiveASR(voskEN, voskEN.ModelID()), nil, "fr-FR", "", "vosk-model-en-us-0.22 does not support French"},
 			} {
 				t.Run(tc.want, func(t *testing.T) {
 					t.Parallel()
-					runtime := &localStackRuntime{log: testlog.New(t), llm: echoLLM{}, tts: tc.tts}
-					if tc.asr != nil {
-						runtime.liveASR = newLiveASR(tc.asr, tc.asr.ModelID())
-					}
+					runtime := &localStackRuntime{log: testlog.New(t), llm: echoLLM{}, tts: tc.tts, liveASR: tc.asr}
 					s := runtime.newSession(t.Context(), "voice", &captureSink{}, false)
 					t.Cleanup(func() { _ = s.close() })
 					setup := voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Voice: voicev2.VoiceConfig{Name: tc.voice, Language: tc.tag}}

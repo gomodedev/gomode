@@ -22,7 +22,7 @@ import (
 	"github.com/gomodedev/gomode/oauth"
 	oauthv6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
-	configv1 "github.com/gomodedev/gomode/voicegateway/data/v1"
+	configv2 "github.com/gomodedev/gomode/voicegateway/data/v2"
 	"github.com/gomodedev/gomode/voicegateway/policy"
 	activityv2 "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 	"github.com/maruel/apisdkgen"
@@ -51,7 +51,7 @@ func run() error {
 	schemas := []apisdkgen.StorageSchema{
 		apisdkgen.NewStorageSchema("httpserver/geoip/data/v2/schema.json", geoipv2.Storage),
 		apisdkgen.NewStorageSchema("oauth/oauthserver/data/v6/schema.json", oauthv6.Storage),
-		apisdkgen.NewStorageSchema("voicegateway/data/v1/schema.json", configv1.Storage),
+		apisdkgen.NewStorageSchema("voicegateway/data/v2/schema.json", configv2.Storage),
 		apisdkgen.NewStorageSchema("voicegateway/voicertc/data/v2/schema.json", activityv2.Storage),
 	}
 	const destination = "android/gomode/src/main/assets/voice-policy.txt"

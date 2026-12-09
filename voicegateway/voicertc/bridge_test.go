@@ -27,7 +27,7 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/internal/testlog"
-	configdata "github.com/gomodedev/gomode/voicegateway/data/v1"
+	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
@@ -1010,9 +1010,9 @@ func TestBridge(t *testing.T) {
 		t.Run("existing audio default", func(t *testing.T) {
 			t.Parallel()
 			cfg := voicegateway.ResolvedConfig{Runtime: testRuntime,
-				LLM:         []voicegateway.LLMConfig{{ID: "llm", Label: "LLM", Provider: "openaicompatible", Remote: "http://localhost:1/chat", Model: "llm"}},
-				Recognition: []voicegateway.ASRConfig{{ID: "recognition", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Remote: "http://localhost:1", Model: "recognition"}},
-				Pipelines:   []voicegateway.PipelineConfig{{ID: "preset", Label: "Preset", ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Remote: "http://localhost:1", Model: "preset-recognition"}, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Remote: "http://localhost:1/chat", Model: "preset-llm"}}}},
+				LLM:         []voicegateway.LLMConfig{{ID: "llm", Label: "LLM", Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "llm"}},
+				Recognition: []voicegateway.ASRConfig{{ID: "recognition", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: "http://localhost:1", Model: "recognition"}},
+				Pipelines:   []voicegateway.PipelineConfig{{ID: "preset", Label: "Preset", ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: "http://localhost:1", Model: "preset-recognition"}, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "preset-llm"}}}},
 			}
 			b, err := NewBridge(t.Context(), testlog.New(t), &cfg, configdata.WebRTC{DisableUPnP: true}, t.TempDir())
 			if err != nil {
@@ -1034,11 +1034,11 @@ func TestBridge(t *testing.T) {
 		t.Run("independent catalog", func(t *testing.T) {
 			t.Parallel()
 			cfg := voicegateway.ResolvedConfig{Runtime: testRuntime,
-				LLM:         []voicegateway.LLMConfig{{ID: "llm", Label: "LLM", Provider: "openaicompatible", Remote: "http://localhost:1/chat", Model: "llm"}},
-				Recognition: []voicegateway.ASRConfig{{ID: "recognition", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Remote: "http://localhost:1", Model: "recognition"}},
+				LLM:         []voicegateway.LLMConfig{{ID: "llm", Label: "LLM", Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "llm"}},
+				Recognition: []voicegateway.ASRConfig{{ID: "recognition", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: "http://localhost:1", Model: "recognition"}},
 				Synthesis: []voicegateway.TTSConfig{
-					{ID: "speech", Label: "Speech", Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Remote: "http://localhost:1", Model: "speech", Voice: "speaker"},
-					{ID: "kitten", Engine: voicegateway.TTSEngineKittenTTS, Model: "KittenML/kitten-tts-2", Voice: "Luna"},
+					{ID: "speech", Label: "Speech", Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: "http://localhost:1", Model: "speech", Voice: "speaker"},
+					{ID: "kitten", Engine: voicegateway.TTSEngineKittenTTS, Server: voicegateway.ModelServerManaged, Model: "KittenML/kitten-tts-2", Voice: "Luna"},
 				},
 			}
 			b, err := NewBridge(t.Context(), testlog.New(t), &cfg, configdata.WebRTC{DisableUPnP: true}, t.TempDir())
@@ -1233,7 +1233,7 @@ func TestBridge(t *testing.T) {
 				}
 			}))
 			t.Cleanup(llmServer.Close)
-			endpoint, err := localStackGenAIEndpoint(t.Context(), &voicegateway.ModelConfig{Provider: "openaicompatible", Remote: llmServer.URL + "/v1/chat/completions", Model: "test-model"})
+			endpoint, err := localStackGenAIEndpoint(t.Context(), &voicegateway.ModelConfig{Provider: "openaicompatible", Server: voicegateway.ModelServer(llmServer.URL + "/v1/chat/completions"), Model: "test-model"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1872,7 +1872,7 @@ func TestBackendForConfigChat(t *testing.T) {
 		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\ndata: [DONE]\n\n")
 	}))
 	t.Cleanup(server.Close)
-	cfg := voicegateway.ResolvedConfig{Runtime: testRuntime, LLM: []voicegateway.LLMConfig{{ID: "chat", Label: "Chat", Provider: "openaicompatible", Remote: server.URL + "/v1/chat/completions", Model: "custom-model", APIKeyName: "CHAT_TEST_KEY"}}} //nolint:gosec // Environment variable name, not a credential.
+	cfg := voicegateway.ResolvedConfig{Runtime: testRuntime, LLM: []voicegateway.LLMConfig{{ID: "chat", Label: "Chat", Provider: "openaicompatible", Server: voicegateway.ModelServer(server.URL + "/v1/chat/completions"), Model: "custom-model", APIKeyName: "CHAT_TEST_KEY"}}} //nolint:gosec // Environment variable name, not a credential.
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -1915,7 +1915,7 @@ func testBridgeConfiguredChoices(t *testing.T) {
 			{ID: "live", Label: "Live", Provider: "gemini", Model: "gemini-3.8-live"},
 			{ID: "other-live", Label: "Other live", Provider: "openai", Model: "gpt-realtime-2.1-mini"},
 		},
-		LLM: []voicegateway.LLMConfig{{ID: "chat", Label: "Chat", Provider: "openaicompatible", Remote: "https://example.com/v1/chat/completions", Model: "model-a"}},
+		LLM: []voicegateway.LLMConfig{{ID: "chat", Label: "Chat", Provider: "openaicompatible", Server: "https://example.com/v1/chat/completions", Model: "model-a"}},
 	}
 	bridge, err := NewBridge(t.Context(), testlog.New(t), &cfg, configdata.WebRTC{DisableUPnP: true}, t.TempDir())
 	if err != nil {

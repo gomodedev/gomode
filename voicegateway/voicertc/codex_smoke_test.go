@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/internal/testlog"
-	configdata "github.com/gomodedev/gomode/voicegateway/data/v1"
+	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 
 	"github.com/coder/websocket"
 	"github.com/gomodedev/gomode/voicegateway"

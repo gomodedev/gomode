@@ -32,7 +32,7 @@ func TestEval(t *testing.T) {
 	}))
 	t.Cleanup(model.Close)
 	dir := t.TempDir()
-	choices := fmt.Sprintf("[[llm]]\nid = \"fake\"\nlabel = \"Fake\"\nprovider = \"openaicompatible\"\nremote = %q\nmodel = \"fake\"\n", model.URL+"/v1/chat/completions")
+	choices := fmt.Sprintf("[[llm]]\nid = \"fake\"\nlabel = \"Fake\"\nprovider = \"openaicompatible\"\nserver = %q\nmodel = \"fake\"\n", model.URL+"/v1/chat/completions")
 	if err := os.WriteFile(filepath.Join(dir, "voice-choices.toml"), []byte(choices), 0o600); err != nil {
 		t.Fatal(err)
 	}

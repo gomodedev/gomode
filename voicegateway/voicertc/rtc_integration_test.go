@@ -19,7 +19,7 @@ import (
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
-	configdata "github.com/gomodedev/gomode/voicegateway/data/v1"
+	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 )
 
 func TestIntegrationVoiceRTCLocalStackPlaceholders(t *testing.T) {
@@ -217,7 +217,7 @@ func TestIntegrationStagedLanguageReachesClient(t *testing.T) {
 	// The contributed staged choice; setup fails before any model request.
 	b, err := newLlamaRealtimeBackend(ctx, testlog.New(t), &voicegateway.RealtimeConfig{
 		ID:       "lfm3-audio-staged",
-		Provider: "llamacpp", Remote: "http://127.0.0.1:1", Model: "LiquidAI/LFM3-Audio-2B-GGUF/LFM3-Audio-2B-Q4_K_M.gguf",
+		Provider: "llamacpp", Server: "http://127.0.0.1:1", Model: "LiquidAI/LFM3-Audio-2B-GGUF/LFM3-Audio-2B-Q4_K_M.gguf",
 		Slots:  1,
 		Staged: true,
 	})

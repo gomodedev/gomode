@@ -1,9 +1,9 @@
-// Package v1 defines version 1 of the voice gateway config.toml and voice-choices.toml schemas.
+// Package v2 defines version 2 of the voice gateway config.toml and voice-choices.toml schemas.
 //
 // The gateway only reads these files; package voicegateway converts them to its
 // runtime configuration and validates the result. WebRTC is also the fragment a
 // host embeds in its own TOML section.
-package v1
+package v2
 
 import (
 	"fmt"
@@ -120,10 +120,10 @@ type Runtime struct {
 
 // ModelSettings are the model keys shared by [[realtime]] and [[llm]] entries.
 type ModelSettings struct {
-	LlamaCPPServer bool   `toml:"llamacppsrv"`
-	Provider       string `toml:"provider"`
-	Auth           string `toml:"auth"`
-	Remote         string `toml:"remote"`
+	Provider string `toml:"provider"`
+	Auth     string `toml:"auth"`
+	// Server is "managed" or a URL; see voicegateway.ModelServer.
+	Server         string `toml:"server"`
 	Model          string `toml:"model"`
 	Effort         string `toml:"effort"`
 	OpenRouterSort string `toml:"openrouter_sort"`
@@ -156,11 +156,12 @@ type LLM struct {
 
 // ASR is one [[asr]] entry.
 type ASR struct {
-	ID          string `toml:"id"`
-	Label       string `toml:"label"`
-	Engine      string `toml:"engine"`
-	Provider    string `toml:"provider"`
-	Remote      string `toml:"remote"`
+	ID       string `toml:"id"`
+	Label    string `toml:"label"`
+	Engine   string `toml:"engine"`
+	Provider string `toml:"provider"`
+	// Server is "managed" or a URL; see voicegateway.ModelServer.
+	Server      string `toml:"server"`
 	Model       string `toml:"model"`
 	ContextSize int    `toml:"context_size"`
 	Slots       int    `toml:"slots"`
@@ -168,11 +169,12 @@ type ASR struct {
 
 // TTS is one [[tts]] entry.
 type TTS struct {
-	ID          string `toml:"id"`
-	Label       string `toml:"label"`
-	Engine      string `toml:"engine"`
-	Provider    string `toml:"provider"`
-	Remote      string `toml:"remote"`
+	ID       string `toml:"id"`
+	Label    string `toml:"label"`
+	Engine   string `toml:"engine"`
+	Provider string `toml:"provider"`
+	// Server is "managed" or a URL; see voicegateway.ModelServer.
+	Server      string `toml:"server"`
 	Model       string `toml:"model"`
 	Voice       string `toml:"voice"`
 	ContextSize int    `toml:"context_size"`

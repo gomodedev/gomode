@@ -32,7 +32,7 @@ var testRuntime = voicegateway.RuntimeConfig{IdleTimeoutSeconds: 3600, MaxInstan
 
 func poolTestConfig(model string) *voicegateway.PipelineConfig {
 	return &voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{
-		Provider: "openaicompatible", Remote: "http://localhost:1/completions", Model: model,
+		Provider: "openaicompatible", Server: "http://localhost:1/completions", Model: model,
 	}}}
 }
 
@@ -54,7 +54,7 @@ func TestLocalStackPool(t *testing.T) {
 		t.Parallel()
 		p := newLocalStackPool(testlog.New(t), testRuntime)
 		b, err := backendForConfig(testlog.New(t), &voicegateway.RealtimeConfig{
-			Provider: "llamacpp", Remote: "http://localhost:1", Model: "audio-model"}, p)
+			Provider: "llamacpp", Server: "http://localhost:1", Model: "audio-model"}, p)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +71,7 @@ func TestLocalStackPool(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			p := newLocalStackPool(testlog.New(t), voicegateway.RuntimeConfig{IdleTimeoutSeconds: 10, MaxInstances: 1})
 			b := p.realtimeBackend(&voicegateway.RealtimeConfig{
-				Provider: "llamacpp", Remote: "http://localhost:1", Model: "audio-model", Slots: 1})
+				Provider: "llamacpp", Server: "http://localhost:1", Model: "audio-model", Slots: 1})
 			t.Cleanup(func() { _ = b.Close() })
 			var logs bytes.Buffer
 			b.lazy.log = slog.New(slog.NewJSONHandler(&logs, nil))
@@ -118,7 +118,7 @@ func TestLocalStackPool(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			p := newLocalStackPool(testlog.New(t), testRuntime)
 			a := p.realtimeBackend(&voicegateway.RealtimeConfig{
-				Provider: "llamacpp", Remote: "http://localhost:1", Model: "audio-model", Slots: 1})
+				Provider: "llamacpp", Server: "http://localhost:1", Model: "audio-model", Slots: 1})
 			b := p.backend(poolTestConfig("text"))
 			t.Cleanup(func() { _ = a.Close(); _ = b.Close() })
 			if _, err := a.lazy.acquire(t.Context()); err != nil {
@@ -323,7 +323,7 @@ func TestLocalStackPool(t *testing.T) {
 				}))
 				t.Cleanup(model.Close)
 				p := newLocalStackPool(testlog.New(t), testRuntime)
-				b := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: model.URL, Model: "chat"}}})
+				b := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServer(model.URL), Model: "chat"}}})
 				t.Cleanup(func() { _ = b.Close() })
 				done := make(chan error, 1)
 				logDir := t.TempDir()
@@ -390,7 +390,7 @@ func TestLocalStackPool(t *testing.T) {
 		}))
 		t.Cleanup(model.Close)
 		p := newLocalStackPool(testlog.New(t), testRuntime)
-		b := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: model.URL, Model: "chat"}}})
+		b := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServer(model.URL), Model: "chat"}}})
 		t.Cleanup(func() { _ = b.Close() })
 		l := stackVariant(t, b, clientSpeechConfig())
 		sessionCtx, leave := context.WithCancel(ctx)
@@ -442,7 +442,7 @@ func TestLocalStackPool(t *testing.T) {
 		}))
 		t.Cleanup(model.Close)
 		p := newLocalStackPool(testlog.New(t), testRuntime)
-		slow := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: model.URL, Model: "chat"}}})
+		slow := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServer(model.URL), Model: "chat"}}})
 		other := p.backend(poolTestConfig("other"))
 		t.Cleanup(func() { _ = slow.Close(); _ = other.Close() })
 		l, next := stackVariant(t, slow, clientSpeechConfig()), stackVariant(t, other, clientSpeechConfig())
@@ -543,7 +543,7 @@ func TestLocalStackPool(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 		p := newLocalStackPool(testlog.New(t), voicegateway.RuntimeConfig{IdleTimeoutSeconds: 3600, MaxInstances: 2})
-		cfg := voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: server.URL, Model: "chat"}}}
+		cfg := voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServer(server.URL), Model: "chat"}}}
 		a, b := p.backend(&cfg), p.backend(&cfg)
 		t.Cleanup(func() { _ = a.Close(); _ = b.Close() })
 		select {
@@ -707,7 +707,7 @@ func TestLocalStackPool(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 		p := newLocalStackPool(testlog.New(t), testRuntime)
-		b := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: server.URL, Model: "chat"}}})
+		b := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServer(server.URL), Model: "chat"}}})
 		t.Cleanup(func() { _ = b.Close() })
 		if _, err := stackVariant(t, b, clientSpeechConfig()).acquire(t.Context()); err == nil {
 			t.Fatal("unavailable provider loaded")
@@ -800,9 +800,9 @@ func TestLocalStackBackend(t *testing.T) {
 	t.Run("unused workers never initialize", func(t *testing.T) {
 		t.Parallel()
 		cfg := voicegateway.PipelineConfig{
-			ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Model: "asr", ContextSize: 32768},
-			LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "llm"}, ContextSize: 65536},
-			TTS: voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Model: "tts", ContextSize: 32768},
+			ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "asr", ContextSize: 32768},
+			LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "llm"}, ContextSize: 65536},
+			TTS: voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "tts", ContextSize: 32768},
 		}
 		p := newLocalStackPool(testlog.New(t), testRuntime)
 		b := p.backend(&cfg)
@@ -852,7 +852,7 @@ func TestLocalStackBackend(t *testing.T) {
 		t.Parallel()
 		p := newLocalStackPool(testlog.New(t), testRuntime)
 		local := p.backend(poolTestConfig("text"))
-		native := p.realtimeBackend(&voicegateway.RealtimeConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "must-not-start"})
+		native := p.realtimeBackend(&voicegateway.RealtimeConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "must-not-start"})
 		t.Cleanup(func() { _ = local.Close(); _ = native.Close() })
 		for _, backend := range []backendConnector{local, native} {
 			var s backendSession
@@ -894,8 +894,8 @@ func TestLocalStackBackend(t *testing.T) {
 		t.Cleanup(health.Close)
 		cfg := poolTestConfig("mixed")
 		cfg.TextOnly = false
-		cfg.ASR = voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "openaicompatible", Remote: "http://localhost:1/chat", Model: "asr"}
-		cfg.TTS = voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Remote: health.URL, Model: "tts", Voice: "voice"}
+		cfg.ASR = voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "asr"}
+		cfg.TTS = voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServer(health.URL), Model: "tts", Voice: "voice"}
 		p := newLocalStackPool(testlog.New(t), voicegateway.RuntimeConfig{IdleTimeoutSeconds: 3600, MaxInstances: 1})
 		b := p.backend(cfg)
 		t.Cleanup(func() { _ = b.Close() })
@@ -941,9 +941,9 @@ func TestLocalStackBackend(t *testing.T) {
 func TestMixedSpeechCapabilities(t *testing.T) {
 	t.Parallel()
 	cfg := voicegateway.PipelineConfig{
-		ASR:            voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "openaicompatible", Remote: "http://localhost:1/chat", Model: "asr"},
-		LLM:            voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Remote: "http://localhost:1/chat", Model: "llm"}},
-		TTS:            voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Remote: "http://localhost:1", Model: "tts", Voice: "voice"},
+		ASR:            voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "asr"},
+		LLM:            voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "llm"}},
+		TTS:            voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: "http://localhost:1", Model: "tts", Voice: "voice"},
 		UnavailableTTS: true,
 	}
 	p := newLocalStackPool(testlog.New(t), testRuntime)
@@ -1099,11 +1099,11 @@ func TestIndependentSpeechStages(t *testing.T) {
 		t.Cleanup(server.Close)
 		p := newLocalStackPool(testlog.New(t), voicegateway.RuntimeConfig{IdleTimeoutSeconds: 3600, MaxInstances: 1})
 		p.recognition = []voicegateway.ASRConfig{
-			{ID: "asr-a", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Remote: recognizer("asr-a"), Model: "asr-a"},
-			{ID: "asr-b", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Remote: recognizer("asr-b"), Model: "asr-b"},
+			{ID: "asr-a", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServer(recognizer("asr-a")), Model: "asr-a"},
+			{ID: "asr-b", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServer(recognizer("asr-b")), Model: "asr-b"},
 		}
 		for _, model := range []string{"llm-a", "llm-b"} {
-			b := p.llmBackend(&voicegateway.LLMConfig{Provider: "openaicompatible", Remote: server.URL + "/chat", Model: model})
+			b := p.llmBackend(&voicegateway.LLMConfig{Provider: "openaicompatible", Server: voicegateway.ModelServer(server.URL + "/chat"), Model: model})
 			t.Cleanup(func() {
 				if err := b.Close(); err != nil {
 					t.Error(err)
@@ -1154,8 +1154,8 @@ func TestIndependentSpeechStages(t *testing.T) {
 	t.Run("indivisible choices reject overrides before startup", func(t *testing.T) {
 		t.Parallel()
 		p := newLocalStackPool(testlog.New(t), testRuntime)
-		fixed := p.backend(&voicegateway.PipelineConfig{ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Model: "asr", ContextSize: 32768}, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "llm"}, ContextSize: 65536}})
-		native := p.realtimeBackend(&voicegateway.RealtimeConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "audio"})
+		fixed := p.backend(&voicegateway.PipelineConfig{ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "asr", ContextSize: 32768}, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "llm"}, ContextSize: 65536}})
+		native := p.realtimeBackend(&voicegateway.RealtimeConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "audio"})
 		t.Cleanup(func() { _ = fixed.Close(); _ = native.Close() })
 		for _, b := range []backendConnector{fixed, native} {
 			s, err := b.connect(t.Context(), "invalid", &captureSink{})
@@ -1178,8 +1178,8 @@ func TestIndependentSpeechStages(t *testing.T) {
 	t.Run("canceled startup releases dynamic reservation", func(t *testing.T) {
 		t.Parallel()
 		p := newLocalStackPool(testlog.New(t), testRuntime)
-		p.recognition = []voicegateway.ASRConfig{{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Model: "asr", ContextSize: 32768}}
-		b := p.llmBackend(&voicegateway.LLMConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "llm", ContextSize: 65536})
+		p.recognition = []voicegateway.ASRConfig{{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "asr", ContextSize: 32768}}
+		b := p.llmBackend(&voicegateway.LLMConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "llm", ContextSize: 65536})
 		t.Cleanup(func() { _ = b.Close() })
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
@@ -1200,9 +1200,9 @@ func TestIndependentSpeechStages(t *testing.T) {
 	t.Run("invalid selection never loads models", func(t *testing.T) {
 		t.Parallel()
 		p := newLocalStackPool(testlog.New(t), testRuntime)
-		p.recognition = []voicegateway.ASRConfig{{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Model: "must-not-start", ContextSize: 32768}}
-		p.synthesis = []voicegateway.TTSConfig{{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Model: "must-not-start", ContextSize: 32768}}
-		b := p.llmBackend(&voicegateway.LLMConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "must-not-start", ContextSize: 65536})
+		p.recognition = []voicegateway.ASRConfig{{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "must-not-start", ContextSize: 32768}}
+		p.synthesis = []voicegateway.TTSConfig{{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "must-not-start", ContextSize: 32768}}
+		b := p.llmBackend(&voicegateway.LLMConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "must-not-start", ContextSize: 65536})
 		t.Cleanup(func() { _ = b.Close() })
 		for _, setup := range []voicev2.SessionSetup{
 			{RecognitionModelID: "unknown"},
@@ -1230,10 +1230,10 @@ func TestIndependentSpeechStages(t *testing.T) {
 		t.Parallel()
 		p := newLocalStackPool(testlog.New(t), testRuntime)
 		p.synthesis = []voicegateway.TTSConfig{
-			{ID: "tts-a", Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Remote: "http://localhost:1", Model: "tts-a", Voice: "a"},
-			{ID: "tts-b", Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Remote: "http://localhost:1", Model: "tts-b", Voice: "b"},
+			{ID: "tts-a", Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: "http://localhost:1", Model: "tts-a", Voice: "a"},
+			{ID: "tts-b", Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: "http://localhost:1", Model: "tts-b", Voice: "b"},
 		}
-		b := p.llmBackend(&voicegateway.LLMConfig{Provider: "openaicompatible", Remote: "http://localhost:1/chat", Model: "llm"})
+		b := p.llmBackend(&voicegateway.LLMConfig{Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "llm"})
 		t.Cleanup(func() { _ = b.Close() })
 		speech := voicev2.SpeechConfig{Input: voicev2.SpeechLocationClient, Output: voicev2.SpeechLocationGateway}
 		for _, a := range p.synthesis {
@@ -1335,9 +1335,9 @@ func TestLocalStackPoolSharedServers(t *testing.T) {
 		}
 		choice := func(llm string) *lazyLocalStack {
 			cfg := voicegateway.PipelineConfig{
-				ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Model: "voxtral", ContextSize: 32768},
-				LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: llm}, ContextSize: 32768},
-				TTS: voicegateway.TTSConfig{Engine: voicegateway.TTSEngineKittenTTS, Model: "KittenML/kitten-tts-2-mini", Voice: "Eleanor"},
+				ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "voxtral", ContextSize: 32768},
+				LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: llm}, ContextSize: 32768},
+				TTS: voicegateway.TTSConfig{Engine: voicegateway.TTSEngineKittenTTS, Server: voicegateway.ModelServerManaged, Model: "KittenML/kitten-tts-2-mini", Voice: "Eleanor"},
 			}
 			b := p.backend(&cfg)
 			t.Cleanup(func() { _ = b.Close() })

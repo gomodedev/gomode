@@ -25,7 +25,7 @@ import (
 type realtimeBridgeBackend struct {
 	log      *slog.Logger
 	provider string
-	remote   string
+	server   voicegateway.ModelServer
 	apiKey   string
 	model    string
 	effort   genai.EffortLevel
@@ -100,7 +100,7 @@ func (b *realtimeBridgeBackend) newProvider(ctx context.Context) (genai.Provider
 	if b.provider == "gemini" {
 		opts = append(opts, genai.ProviderOptionModalities{genai.ModalityAudio})
 	}
-	cfg := voicegateway.ModelConfig{Provider: b.provider, Remote: b.remote, Model: b.model}
+	cfg := voicegateway.ModelConfig{Provider: b.provider, Server: b.server, Model: b.model}
 	return cfg.NewProvider(ctx, opts...)
 }
 

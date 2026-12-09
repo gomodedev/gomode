@@ -3,6 +3,7 @@
 package voicegateway
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 
@@ -22,12 +23,12 @@ func TestRealtimeConfig(t *testing.T) {
 	})
 	t.Run("Resolve", func(t *testing.T) {
 		t.Parallel()
-		managed := ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: testRealtimeModel}
+		managed := ModelConfig{Provider: "llamacpp", Server: ModelServerManaged, Model: testRealtimeModel}
 		t.Run("defaults", func(t *testing.T) {
 			t.Parallel()
 			cfg := Config{Realtime: []RealtimeConfig{
 				{ID: "managed", Label: "Managed", ModelConfig: managed, Staged: true, ContextSize: 32768},
-				{ID: "remote", Label: "Remote", Provider: "llamacpp", Remote: "http://127.0.0.1:8080", Model: "remote"},
+				{ID: "remote", Label: "Remote", Provider: "llamacpp", Server: "http://127.0.0.1:8080", Model: "remote"},
 				{ID: "cloud", Label: "Cloud", Provider: "gemini", Model: "gemini-3.8-live"},
 			}}
 			out, err := cfg.Resolve()
@@ -39,7 +40,7 @@ func TestRealtimeConfig(t *testing.T) {
 				t.Fatalf("managed = %+v", got[0])
 			}
 			if got[1].Slots != DefaultSlots || got[1].ContextSize != 0 {
-				t.Fatalf("remote = %+v", got[1])
+				t.Fatalf("operator server = %+v", got[1])
 			}
 			if got[2].Slots != 0 || got[2].ContextSize != 0 {
 				t.Fatalf("cloud = %+v", got[2])
@@ -71,11 +72,11 @@ func TestRealtimeConfig(t *testing.T) {
 				c     RealtimeConfig
 				model string
 			}{
-				{RealtimeConfig{Remote: "http://127.0.0.1:8080", Slots: 1}, testRealtimeModel},
+				{RealtimeConfig{Server: "http://127.0.0.1:8080", Slots: 1}, testRealtimeModel},
 				{RealtimeConfig{Slots: 2, ContextSize: 8192}, testRealtimeModel},
 				{RealtimeConfig{Slots: 1, ContextSize: 65536}, "LiquidAI/LFM3-Audio-2B-GGUF"},
 			} {
-				tc.c.ModelConfig = ModelConfig{Provider: "llamacpp", LlamaCPPServer: tc.c.Remote == "", Remote: tc.c.Remote, Model: tc.model}
+				tc.c.ModelConfig = ModelConfig{Provider: "llamacpp", Server: cmp.Or(tc.c.Server, ModelServerManaged), Model: tc.model}
 				if err := tc.c.validate(); err != nil {
 					t.Fatalf("rejected configuration %+v model %q: %v", tc.c, tc.model, err)
 				}
@@ -94,14 +95,14 @@ func TestRealtimeConfig(t *testing.T) {
 				{RealtimeConfig{Slots: 1, ContextSize: 65536}, "LiquidAI/LFM3-Audio-2B-GGUF/sub/file.gguf"},
 				{RealtimeConfig{Slots: 1}, testRealtimeModel},
 				{RealtimeConfig{Slots: 1, ContextSize: 131073}, testRealtimeModel},
-				{RealtimeConfig{Remote: "ftp://localhost", Slots: 1}, ""},
-				{RealtimeConfig{Remote: "http://localhost", Slots: 1, ContextSize: 8192}, ""},
-				{RealtimeConfig{Remote: "http://localhost"}, ""},
-				{RealtimeConfig{Remote: "http://localhost", Slots: 17}, ""},
+				{RealtimeConfig{Server: "ftp://localhost", Slots: 1}, ""},
+				{RealtimeConfig{Server: "http://localhost", Slots: 1, ContextSize: 8192}, ""},
+				{RealtimeConfig{Server: "http://localhost"}, ""},
+				{RealtimeConfig{Server: "http://localhost", Slots: 17}, ""},
 				{RealtimeConfig{Slots: 1, ContextSize: 65536, CacheDir: "relative"}, testRealtimeModel},
-				{RealtimeConfig{Remote: "http://localhost", Slots: 1, MaxOutputTokens: 2147483648}, ""},
+				{RealtimeConfig{Server: "http://localhost", Slots: 1, MaxOutputTokens: 2147483648}, ""},
 			} {
-				tc.c.ModelConfig = ModelConfig{Provider: "llamacpp", LlamaCPPServer: tc.c.Remote == "", Remote: tc.c.Remote, Model: tc.model}
+				tc.c.ModelConfig = ModelConfig{Provider: "llamacpp", Server: cmp.Or(tc.c.Server, ModelServerManaged), Model: tc.model}
 				if err := tc.c.validate(); err == nil {
 					t.Fatalf("accepted invalid configuration: %+v model %q", tc.c, tc.model)
 				}

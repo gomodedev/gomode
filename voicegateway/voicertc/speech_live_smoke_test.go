@@ -5,7 +5,6 @@
 package voicertc
 
 import (
-	"context"
 	"encoding/json/v2"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/providers/gemini"
+	"github.com/maruel/genaipy/providers/crispasr"
 	"github.com/maruel/genaipy/providers/nemospeech"
 	"github.com/maruel/genaipy/providers/vosk"
 
@@ -24,9 +24,9 @@ import (
 // TestSmokeLiveASR logs, per model, whether the session language is sent, the
 // drafts and the final transcript of English and French speech in matching
 // and mismatched sessions. Gemini TTS synthesizes the speech, so
-// GEMINI_API_KEY is required, and OPENAI_API_KEY for OpenAI; managed llama.cpp
-// and NeMo-Speech.cpp models download on first use. Each model hears the
-// speech at its recognizer's rate.
+// GEMINI_API_KEY is required, OPENAI_API_KEY for OpenAI and COHERE_API_KEY for
+// Cohere; managed llama.cpp, NeMo-Speech.cpp and CrispASR models download on
+// first use. Each model hears the speech at its recognizer's rate.
 //
 //nolint:paralleltest // Smoke tests isolate host directories with t.Setenv and share real model runtimes.
 func TestSmokeLiveASR(t *testing.T) {
@@ -56,19 +56,20 @@ func TestSmokeLiveASR(t *testing.T) {
 		}
 		speech[lang] = pcm
 	}
-	resolve := func(provider, model string) func(context.Context) (localStackEndpoint, error) {
-		return func(ctx context.Context) (localStackEndpoint, error) {
-			return resolveLocalStackEndpoint(ctx, &voicegateway.ModelConfig{Provider: provider, Model: model}, 32768, 1, startTestServer(t))
+	genAI := func(provider, model string) voicegateway.ASRConfig {
+		c := voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: provider, Model: model}
+		if provider == "llamacpp" {
+			c.Server = voicegateway.ModelServerManaged
+			c.ContextSize = 32768
+			c.Slots = 1
 		}
+		return c
 	}
-	nemo := func(model nemospeech.Model) func(context.Context) (localStackEndpoint, error) {
-		return func(ctx context.Context) (localStackEndpoint, error) {
-			return nemoSpeechEndpoint(ctx, "", model, startTestServer(t))
-		}
+	engine := func(engine voicegateway.ASREngine, model string) voicegateway.ASRConfig {
+		return voicegateway.ASRConfig{Engine: engine, Server: voicegateway.ModelServerManaged, Model: model}
 	}
 	for _, row := range []struct {
-		model    string
-		endpoint func(context.Context) (localStackEndpoint, error)
+		cfg voicegateway.ASRConfig
 		// finalOnly models yield no drafts.
 		finalOnly bool
 		// Speech in a language other than the session's is only logged for
@@ -76,29 +77,30 @@ func TestSmokeLiveASR(t *testing.T) {
 		// degrades other speech, or they transcribe English only.
 		mismatched bool
 	}{
-		{model: "gemini-3.5-transcribe-live", endpoint: resolve("gemini", "gemini-3.5-transcribe-live")},
-		{model: "gpt-live-transcribe", endpoint: resolve("openai", "gpt-live-transcribe")},
-		{model: "ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF:Q4_K_M", endpoint: resolve("llamacpp", "ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF:Q4_K_M")},
-		{model: "LiquidAI/LFM3-Audio-2B-GGUF:Q4_K_M", endpoint: resolve("llamacpp", "LiquidAI/LFM3-Audio-2B-GGUF:Q4_K_M")},
-		{model: string(nemospeech.NemotronASR), endpoint: nemo(nemospeech.NemotronASR), mismatched: true},
-		{model: string(nemospeech.NemotronASREnglish), endpoint: nemo(nemospeech.NemotronASREnglish), mismatched: true},
-		{model: string(nemospeech.ParakeetCTC), endpoint: nemo(nemospeech.ParakeetCTC), mismatched: true},
-		{model: string(nemospeech.ParakeetTDT), endpoint: nemo(nemospeech.ParakeetTDT), finalOnly: true},
-		{model: string(vosk.English), endpoint: func(ctx context.Context) (localStackEndpoint, error) {
-			return voskEndpoint(ctx, "", vosk.English, startTestServer(t))
-		}},
+		{cfg: genAI("gemini", "gemini-3.5-transcribe-live")},
+		{cfg: genAI("openai", "gpt-live-transcribe")},
+		{cfg: genAI("llamacpp", "ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF:Q4_K_M")},
+		{cfg: genAI("llamacpp", "LiquidAI/LFM3-Audio-2B-GGUF:Q4_K_M")},
+		{cfg: genAI("cohere", "cohere-transcribe-2.0"), finalOnly: true},
+		{cfg: genAI("cohere", "cohere-transcribe-2.0-nano"), finalOnly: true},
+		{cfg: engine(voicegateway.ASREngineCrispASR, string(crispasr.Nano)), finalOnly: true},
+		{cfg: engine(voicegateway.ASREngineCrispASR, string(crispasr.Transcribe2)), finalOnly: true},
+		{cfg: engine(voicegateway.ASREngineNemoSpeech, string(nemospeech.NemotronASR)), mismatched: true},
+		{cfg: engine(voicegateway.ASREngineNemoSpeech, string(nemospeech.NemotronASREnglish)), mismatched: true},
+		{cfg: engine(voicegateway.ASREngineNemoSpeech, string(nemospeech.ParakeetCTC)), mismatched: true},
+		{cfg: engine(voicegateway.ASREngineNemoSpeech, string(nemospeech.ParakeetTDT)), finalOnly: true},
+		{cfg: engine(voicegateway.ASREngineVosk, string(vosk.English))},
 	} {
-		t.Run(row.model, func(t *testing.T) {
-			endpoint, err := row.endpoint(t.Context())
+		t.Run(row.cfg.Model, func(t *testing.T) {
+			a, runtime, err := newLocalStackASR(t.Context(), &row.cfg, startTestServer(t))
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				if err := endpoint.runtime.Close(); err != nil {
+				if err := runtime.Close(); err != nil {
 					t.Error(err)
 				}
 			})
-			a := newLiveASR(endpoint.provider, row.model)
 			heard := func(pcm []byte) []byte {
 				switch a.rate {
 				case backendOutputSampleRate:
@@ -121,7 +123,7 @@ func TestSmokeLiveASR(t *testing.T) {
 					if failed != "" {
 						t.Fatalf("utterance failed: %s", failed)
 					}
-					t.Logf("%s speech, %s session: language sent %t, %d drafts, first %q, last %q, final %q after %s", tc.speech, tc.session, a.inputLanguage, len(drafts), firstOr(drafts), lastOr(drafts), final, time.Since(start).Round(time.Millisecond))
+					t.Logf("%s speech, %s session: language sent %t, %d drafts, first %q, last %q, final %q after %s", tc.speech, tc.session, a.inputLanguage || a.batch != nil, len(drafts), firstOr(drafts), lastOr(drafts), final, time.Since(start).Round(time.Millisecond))
 					if row.mismatched && tc.speech != tc.session {
 						return
 					}

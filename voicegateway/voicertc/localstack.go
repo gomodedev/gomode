@@ -540,7 +540,7 @@ func (s *localStackSession) checkLanguage(lang string) error {
 // defaultInputSampleRate is the microphone rate where no model fixes one: the
 // energy VAD with staged audio, whose WAV header carries the rate for
 // llama.cpp to resample, and a live recognizer without a qualified
-// transcription session rate, such as Whistle, NeMo-Speech or Vosk, which all
+// transcription session rate, such as a batch engine, NeMo-Speech or Vosk, which all
 // accept it. 16 kHz matches LFM3's audio encoder and keeps buffered utterances
 // a third of their size at Opus's native 48 kHz.
 const defaultInputSampleRate = 16000

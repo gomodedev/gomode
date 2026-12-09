@@ -31,6 +31,7 @@ import (
 	"github.com/maruel/genai/base"
 	"github.com/maruel/genai/httprecord"
 	"github.com/maruel/genai/providers/openairesponses"
+	"github.com/maruel/genaipy/providers/crispasr"
 )
 
 func TestLocalStackModelsForConfigCodex(t *testing.T) {
@@ -209,36 +210,59 @@ func (s *interruptibleSpeech) synthesize(ctx context.Context, _, _, _ string) it
 	}
 }
 
-func TestNemoSpeechEndpoint(t *testing.T) {
+//nolint:tparallel // The managed case sets process environment variables with t.Setenv, which forbids t.Parallel.
+func TestStartSpeechServer(t *testing.T) {
 	t.Run("managed server starts when a session selects it", func(t *testing.T) {
-		// Without a user cache directory, a managed start fails before it
-		// downloads anything, which makes each attempt observable offline.
-		for _, name := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
-			t.Setenv(name, "")
+		for _, asr := range []voicegateway.ASRConfig{
+			{ID: "cohere-nano", Engine: voicegateway.ASREngineCrispASR, Server: voicegateway.ModelServerManaged, Model: string(crispasr.Nano)},
+			{ID: "parakeet", Engine: voicegateway.ASREngineNemoSpeech, Server: voicegateway.ModelServerManaged, Model: "parakeet-tdt"},
+		} {
+			t.Run(string(asr.Engine), func(t *testing.T) {
+				// Without a user cache directory, a managed start fails before it
+				// downloads anything, which makes each attempt observable offline.
+				for _, name := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
+					t.Setenv(name, "")
+				}
+				p := newLocalStackPool(testlog.New(t), testRuntime)
+				p.recognition = []voicegateway.ASRConfig{asr}
+				b := p.llmBackend(&poolTestConfig("llm").LLM)
+				t.Cleanup(func() {
+					if err := b.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				text := b.newTextSession(t.Context(), "text", &captureSink{})
+				if err := text.acceptClientMessage(t.Context(), mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})); err != nil {
+					t.Fatalf("client speech session: %v", err)
+				}
+				if err := text.close(); err != nil {
+					t.Fatal(err)
+				}
+				s, err := b.connect(t.Context(), "audio", &captureSink{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = s.close() })
+				setup := voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, RecognitionModelID: asr.ID, Speech: &voicev2.SpeechConfig{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationClient}}
+				if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err == nil || !strings.Contains(err.Error(), "get user cache dir") {
+					t.Fatalf("selecting session = %v, want the managed start to fail on the cache directory", err)
+				}
+			})
 		}
-		p := newLocalStackPool(testlog.New(t), testRuntime)
-		p.recognition = []voicegateway.ASRConfig{{ID: "parakeet", Engine: voicegateway.ASREngineNemoSpeech, Model: "parakeet-tdt"}}
-		b := p.llmBackend(&poolTestConfig("llm").LLM)
-		t.Cleanup(func() {
-			if err := b.Close(); err != nil {
-				t.Error(err)
-			}
-		})
-		text := b.newTextSession(t.Context(), "text", &captureSink{})
-		if err := text.acceptClientMessage(t.Context(), mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})); err != nil {
-			t.Fatalf("client speech session: %v", err)
+	})
+	t.Run("operator server", func(t *testing.T) {
+		t.Parallel()
+		launch := func(context.Context, serverSpec) (managedServer, error) {
+			t.Error("an operator server started a managed server")
+			return nil, errors.New("unexpected launch")
 		}
-		if err := text.close(); err != nil {
-			t.Fatal(err)
-		}
-		s, err := b.connect(t.Context(), "audio", &captureSink{})
+		const operator = "http://127.0.0.1:8080/asr"
+		srv, err := startSpeechServer(t.Context(), operator, engineCrispASR, string(crispasr.Transcribe2), launch)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = s.close() })
-		setup := voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, RecognitionModelID: "parakeet", Speech: &voicev2.SpeechConfig{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationClient}}
-		if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err == nil || !strings.Contains(err.Error(), "get user cache dir") {
-			t.Fatalf("selecting session = %v, want the managed NeMo-Speech.cpp start to fail on the cache directory", err)
+		if srv != (speechServer{url: operator}) {
+			t.Fatalf("server %+v, want the operator server at %s", srv, operator)
 		}
 	})
 }
@@ -278,7 +302,7 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			endpoint, err := localStackGenAIEndpoint(ctx, &voicegateway.ModelConfig{Provider: "openaicompatible", Remote: server.URL + "/v1/chat/completions", Model: "fake-supported"})
+			endpoint, err := localStackGenAIEndpoint(ctx, &voicegateway.ModelConfig{Provider: "openaicompatible", Server: voicegateway.ModelServer(server.URL + "/v1/chat/completions"), Model: "fake-supported"})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -29,7 +29,7 @@ for this stack.
 | [Qwen3-ASR-0.6B](https://github.com/QwenLM/Qwen3-ASR) | Its `qwen_asr` package streams through vLLM. | llama.cpp transcribes only completed utterances, which the gateway does not accept. |
 | [Parakeet Redux](https://huggingface.co/moondream/parakeet-redux) | 207 MB 1.58-bit variant of v3. | Modest English/noise WER regression; wait for its fast path before depending on it. |
 | [Phonon-2](https://www.fermionresearch.com/research/phonon-2/) | English-only 2.1-bit Parakeet derivative; HTTP transcription route. | Each streaming partial re-decodes the buffered phrase, and a CPU fixture held about 1.5 GiB resident. |
-| Whistle | Shipped as an opt-in engine; it returns only the final transcript. | The native runtime ships as a prebuilt binary with no source, which blocks auditing and source builds. |
+| Whistle | Removed: upstream cactus-needle no longer publishes its engine. | The native runtime shipped as a prebuilt binary with no source, which blocked auditing and source builds. |
 | [Audio8-ASR-0.1B](https://huggingface.co/Edge0/Audio8-ASR-0.1B) | ONNX CPU runner, plus a Swift/Core ML package for macOS and iOS. | Its `/asr` endpoint does not match the gateway adapters, it truncates input at 30 seconds with a 512-token cache, and the weights are noncommercial. |
 | Whisper family ([whisper.cpp](https://github.com/ggml-org/whisper.cpp), [WhisperKit](https://github.com/argmaxinc/WhisperKit), [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper)) | Mature Apple Silicon routes with wide language coverage. | Windowed by nature: repeated inference on short live chunks costs latency and invites revision. |
 | [mlx-audio](https://github.com/Blaizzy/mlx-audio), [Voxtral Mini Realtime](https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602), [Moonshine](https://github.com/usefulsensors/moonshine) | Apple streaming experiments, up to 13 languages. | Each adds a Python service boundary to the Go gateway. |
@@ -73,8 +73,9 @@ control to the Go gateway is the likely integration.
 ## Conversation
 
 `resolveLocalStackEndpoint` accepts any provider registered in genai's
-`providers.All` with an explicit model and optional remote URL; local stages can use a managed
-llama.cpp server. Tool calls are preserved and assistant text streams into
+`providers.All` with an explicit model; `server` selects a managed llama.cpp
+server, an operator URL, or, when omitted, the hosted API
+(`voicegateway.ModelServer`). Tool calls are preserved and assistant text streams into
 sentence fragments for synthesis. Provider-specific options are added only for
 the provider that defines them, so a remote provider is a configuration change
 rather than a gateway change. Prefer a selected remote LLM while judging

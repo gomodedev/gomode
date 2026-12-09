@@ -1,6 +1,6 @@
 // Storage schema specification for config.toml and voice-choices.toml.
 
-package v1
+package v2
 
 import (
 	"log/slog"

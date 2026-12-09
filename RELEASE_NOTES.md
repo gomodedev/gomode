@@ -81,7 +81,22 @@
   notification the conversation has read and the user can swipe away, without a confirmation; otherwise the
   model hears why, such as that the notification already left the phone. Replying and marking as read are not
   supported.
-- `voicegateway.TranscriptionSampleRate` takes a `*scoreboard.Score`; hosts that call it pass the score's address.
+
+- The voice gateway recognizes speech with Cohere Transcribe 2, in 14 languages. It sends each utterance once
+  it ends and shows only the final transcript, with no drafts while the user speaks. The new
+  **Cohere Transcribe 2** choice uses Cohere's hosted API through `provider = "cohere"`, with `model` set to
+  `cohere-transcribe-2.0` or `cohere-transcribe-2.0-nano`. `COHERE_API_KEY` authenticates it, and the choice is
+  hidden while that variable is empty. The new **Cohere Transcribe Nano 0.45B** choice runs the model locally on a
+  CPU through the new `engine = "crispasr"`: with `server = "managed"`, the gateway installs the pinned CrispASR
+  release and downloads the 504 MB model into its cache on first use. `model` selects
+  `cohere-transcribe-2-nano-q8_0` or the 1.5 GB `cohere-transcribe-2-q5_k`, and a `server` URL selects a running
+  CrispASR server that loaded that model. A customized `voice-choices.toml` gains neither choice; copy the
+  `[[asr]]` entries from the embedded file to add them.
+- A voice gateway `[[asr]]` entry with a genai `provider` whose scoreboard qualifies no live transcription
+  session now transcribes each complete utterance once it ends, when the provider's client can: `cohere`,
+  `groq` and `ollama`. Another provider without a live session fails to load, and the error lists the
+  providers that work.
+- KittenTTS accepts a `server` URL to use a running KittenTTS server that loaded the model.
 
 ## Fixes
 
@@ -108,6 +123,32 @@
   `tool_use ids were found without tool_result blocks immediately after` when the user speaks while a tool
   runs. Until then, every later turn failed the same way. Speech or a `context.update` that arrives while tools
   run is answered after the last tool result, and the model answers once per batch of tool calls.
+
+## Upgrading
+
+- `voice-choices.toml` states where each stage runs in one `server` key, which replaces `remote` and
+  `llamacppsrv` in `[[realtime]]`, `[[llm]]`, `[[asr]]` and `[[tts]]`. A file that still uses them fails to
+  load. To upgrade a customized file:
+  1. Rename each `remote = "<url>"` to `server = "<url>"`.
+  2. Replace each `llamacppsrv = true` with `server = "managed"`.
+  3. Add `server = "managed"` to each entry that ran a managed server because it had no `remote`: every
+     `provider = "llamacpp"` `[[asr]]` and `[[tts]]` entry, and every `engine = "crispasr"`, `"nemospeech"`,
+     `"vosk"` and `"kittentts"` entry. These engines and provider `llamacpp` now require `server`.
+  4. Replace `engine = "cohere"`, from a pre-release build, with `provider = "cohere"`.
+  5. Keep `context_size`, `slots`, `threads` and `cache_dir` only on entries with `server = "managed"`; they
+     size the managed server and fail to load elsewhere. A `[[realtime]]` `slots` remains valid with a `server`
+     URL, where it bounds the sessions the gateway reserves.
+
+  Hosted providers keep their API when `server` is omitted and reject `server = "managed"`. Go hosts replace
+  `ModelConfig.Remote`, `ASRConfig.Remote` and `TTSConfig.Remote` with `Server` of type
+  `voicegateway.ModelServer`, and `ModelConfig.LlamaCPPServer` with `Server: voicegateway.ModelServerManaged`.
+  The TOML schema package moved to `github.com/gomodedev/gomode/voicegateway/data/v2`; hosts that embed
+  `WebRTC` import it from there, with the same keys.
+- `voicegateway.TranscriptionSampleRate` takes a `*scoreboard.Score`; hosts that call it pass the score's address.
+- The voice gateway no longer supports `engine = "whistle"`: upstream no longer publishes the Cactus Whistle
+  engine. A `voice-choices.toml` with such an `[[asr]]` entry fails to load. Remove the entry and any `[[voice]]`
+  `asr` reference to it, or point them at another recognizer, such as `engine = "nemospeech"` with
+  `model = "parakeet-tdt"`, which also transcribes complete utterances in European languages.
 
 ## Documentation updates
 
@@ -141,3 +182,12 @@
   Say that Halo and Even G2 on Faceclaw firmware show the app's icon beside the app and title, and that other
   glasses show a bullet in its place. Show `e2e/screenshots/glasses/notification.webp` there. Describe
   **Settings → Display → Show notifications on glasses**, on by default.
+- In `docs.gomode.dev/guide/voice.md`, list the Cohere Transcribe 2 recognition choices: hosted through
+  `provider = "cohere"` with `COHERE_API_KEY`, and local through `engine = "crispasr"` with its two models, its
+  download sizes, and a `server` URL for an operator-owned CrispASR server. Say that these and Parakeet TDT
+  transcribe each utterance once it ends, without drafts, as do the groq and ollama providers, and remove the
+  Whistle engine.
+- In `docs.gomode.dev/guide/voice.md` and every `voice-choices.toml` example, replace `remote` and
+  `llamacppsrv` with `server`: `"managed"` for a gateway-run engine or llama.cpp server, a URL for an
+  operator-owned server or hosted endpoint override, omitted for a hosted provider's API. Say that
+  `context_size`, `slots`, `threads` and `cache_dir` require `server = "managed"`.

@@ -59,7 +59,7 @@ import (
 	"github.com/gomodedev/gomode/internal/voiceeval"
 	"github.com/gomodedev/gomode/internal/voicetest"
 	"github.com/gomodedev/gomode/voicegateway"
-	configdata "github.com/gomodedev/gomode/voicegateway/data/v1"
+	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 	"github.com/gomodedev/gomode/voicegateway/voicertc"
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 )

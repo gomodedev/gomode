@@ -1126,7 +1126,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 				writeGeminiFixture(t, ctx, ws, `{"type":"error","error":{"code":"PRIVATE_RESULT","message":"bad tool output: PRIVATE_RESULT"}}`)
 			}))
 			t.Cleanup(srv.Close)
-			b, err := newLlamaRealtimeBackend(t.Context(), slog.New(slog.NewTextHandler(&logs, nil)), &voicegateway.RealtimeConfig{Provider: "llamacpp", Remote: srv.URL, Slots: 1})
+			b, err := newLlamaRealtimeBackend(t.Context(), slog.New(slog.NewTextHandler(&logs, nil)), &voicegateway.RealtimeConfig{Provider: "llamacpp", Server: voicegateway.ModelServer(srv.URL), Slots: 1})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1241,7 +1241,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 							close(closed)
 						}))
 						t.Cleanup(srv.Close)
-						b, err := newLlamaRealtimeBackend(t.Context(), testlog.New(t), &voicegateway.RealtimeConfig{Provider: "llamacpp", Remote: srv.URL, Slots: 1})
+						b, err := newLlamaRealtimeBackend(t.Context(), testlog.New(t), &voicegateway.RealtimeConfig{Provider: "llamacpp", Server: voicegateway.ModelServer(srv.URL), Slots: 1})
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -1366,7 +1366,7 @@ func TestLlamaRealtimeBackend(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 		b, err := newLlamaRealtimeBackend(t.Context(), testlog.New(t), &voicegateway.RealtimeConfig{
-			Provider: "llamacpp", Remote: srv.URL, Effort: "medium", Slots: 1, Staged: true,
+			Provider: "llamacpp", Server: voicegateway.ModelServer(srv.URL), Effort: "medium", Slots: 1, Staged: true,
 		})
 		if err != nil {
 			t.Fatal(err)

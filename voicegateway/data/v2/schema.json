@@ -24,8 +24,9 @@
         "provider": {
           "type": "string"
         },
-        "remote": {
-          "type": "string"
+        "server": {
+          "type": "string",
+          "description": "Server is \"managed\" or a URL; see voicegateway.ModelServer."
         },
         "slots": {
           "type": "integer",
@@ -125,9 +126,6 @@
         "label": {
           "type": "string"
         },
-        "llamacppsrv": {
-          "type": "boolean"
-        },
         "model": {
           "type": "string"
         },
@@ -137,8 +135,9 @@
         "provider": {
           "type": "string"
         },
-        "remote": {
-          "type": "string"
+        "server": {
+          "type": "string",
+          "description": "Server is \"managed\" or a URL; see voicegateway.ModelServer."
         },
         "slots": {
           "type": "integer",
@@ -172,9 +171,6 @@
         "label": {
           "type": "string"
         },
-        "llamacppsrv": {
-          "type": "boolean"
-        },
         "max_output_tokens": {
           "type": "integer",
           "format": "int64"
@@ -188,8 +184,9 @@
         "provider": {
           "type": "string"
         },
-        "remote": {
-          "type": "string"
+        "server": {
+          "type": "string",
+          "description": "Server is \"managed\" or a URL; see voicegateway.ModelServer."
         },
         "slots": {
           "type": "integer",
@@ -296,8 +293,9 @@
         "provider": {
           "type": "string"
         },
-        "remote": {
-          "type": "string"
+        "server": {
+          "type": "string",
+          "description": "Server is \"managed\" or a URL; see voicegateway.ModelServer."
         },
         "slots": {
           "type": "integer",

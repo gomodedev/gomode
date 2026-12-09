@@ -16,7 +16,7 @@ import (
 	"os"
 	"time"
 
-	configdata "github.com/gomodedev/gomode/voicegateway/data/v1"
+	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 
 	"github.com/gomodedev/gomode/voicegateway"
 	"github.com/gomodedev/gomode/voicegateway/voicertc"
@@ -50,12 +50,12 @@ func newProductionGateway(ctx context.Context, f *fixture) (*productionGateway, 
 	go func() { _ = model.Serve(listener) }()
 	origin := "http://" + listener.Addr().String()
 	cfg := voicegateway.Config{
-		ASR: []voicegateway.ASRConfig{{ID: "production-asr", Label: "Fixture recognition", Provider: "llamacpp", Remote: origin, Model: "fixture/asr"}},
+		ASR: []voicegateway.ASRConfig{{ID: "production-asr", Label: "Fixture recognition", Provider: "llamacpp", Server: voicegateway.ModelServer(origin), Model: "fixture/asr"}},
 		LLM: []voicegateway.LLMConfig{{ID: "production", Label: "Production gateway",
-			Provider: "openaicompatible", Remote: origin + "/v1/chat/completions", Model: "fixture-llm"}},
+			Provider: "openaicompatible", Server: voicegateway.ModelServer(origin + "/v1/chat/completions"), Model: "fixture-llm"}},
 		TTS: []voicegateway.TTSConfig{{
 			ID: "production-tts", Label: "Fixture speech", Engine: voicegateway.TTSEngineGenAI,
-			Provider: "llamacpp", Remote: origin, Model: "fixture/tts",
+			Provider: "llamacpp", Server: voicegateway.ModelServer(origin), Model: "fixture/tts",
 		}},
 	}
 	resolved, err := cfg.Resolve()

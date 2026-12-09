@@ -47,8 +47,8 @@ type llamaRealtimeBackend struct {
 
 func newLlamaRealtimeBackend(ctx context.Context, log *slog.Logger, cfg *voicegateway.RealtimeConfig) (*llamaRealtimeBackend, error) {
 	b := &llamaRealtimeBackend{log: log, cfg: *cfg, slots: make(chan struct{}, cfg.Slots)}
-	remote := cfg.Remote
-	if remote == "" {
+	server := cfg.Server
+	if server == voicegateway.ModelServerManaged {
 		parts := strings.SplitN(cfg.Model, "/", 3)
 		if len(parts) < 2 || parts[0] == "" || parts[1] == "" || (len(parts) == 3 && (parts[2] == "" || strings.Contains(parts[2], "/"))) {
 			return nil, errors.New("realtime model must be a HuggingFace Author/Repo or Author/Repo/Filename")
@@ -67,7 +67,7 @@ func newLlamaRealtimeBackend(ctx context.Context, log *slog.Logger, cfg *voicega
 			return nil, fmt.Errorf("download realtime runtime: %w", err)
 		}
 		reportStartupStage(ctx, "Server is downloading or loading "+cfg.Model+"…")
-		server, err := llamacppsrv.New(ctx, exe, &llamacppsrv.Config{
+		srv, err := llamacppsrv.New(ctx, exe, &llamacppsrv.Config{
 			HostPort:    "127.0.0.1:0",
 			Threads:     cfg.Threads,
 			Slots:       cfg.Slots,
@@ -78,10 +78,10 @@ func newLlamaRealtimeBackend(ctx context.Context, log *slog.Logger, cfg *voicega
 		if err != nil {
 			return nil, fmt.Errorf("start realtime runtime: %w", err)
 		}
-		b.runtime = server
-		remote = server.URL()
+		b.runtime = srv
+		server = voicegateway.ModelServer(srv.URL())
 	}
-	model := voicegateway.ModelConfig{Provider: "llamacpp", Remote: remote}
+	model := voicegateway.ModelConfig{Provider: "llamacpp", Server: server}
 	provider, err := model.NewProvider(ctx)
 	if err != nil {
 		if b.runtime != nil {

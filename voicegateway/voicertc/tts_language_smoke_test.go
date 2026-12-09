@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gomodedev/gomode/internal/testlog"
+	"github.com/gomodedev/gomode/voicegateway"
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/providers/gemini"
 	"github.com/maruel/genaipy/providers/kittentts/kittenttssrv"
@@ -25,16 +26,15 @@ import (
 func TestSmokeTTSLanguage(t *testing.T) {
 	isolateSmokeHost(t)
 	const text = "Je voudrais réserver une table pour deux ce soir."
-	endpoint, err := nemoSpeechEndpoint(t.Context(), "", nemospeech.ParakeetTDT, startTestServer(t))
+	asr, runtime, err := newLocalStackASR(t.Context(), &voicegateway.ASRConfig{Engine: voicegateway.ASREngineNemoSpeech, Server: voicegateway.ModelServerManaged, Model: string(nemospeech.ParakeetTDT)}, startTestServer(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := endpoint.runtime.Close(); err != nil {
+		if err := runtime.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	asr := newLiveASR(endpoint.provider, string(nemospeech.ParakeetTDT))
 	for _, row := range []struct {
 		name string
 		tts  func(t *testing.T) ttsAdapter
@@ -93,7 +93,7 @@ func geminiSmokeTTS(model string) func(t *testing.T) ttsAdapter {
 // model, configured with voice.
 func kittenSmokeTTS(model, voice string) func(t *testing.T) ttsAdapter {
 	return func(t *testing.T) ttsAdapter {
-		srv, err := kittenttssrv.New(t.Context(), kittenttssrv.Config{Model: model})
+		srv, err := kittenttssrv.New(t.Context(), testlog.New(t), kittenttssrv.Config{Model: model})
 		if err != nil {
 			t.Fatal(err)
 		}

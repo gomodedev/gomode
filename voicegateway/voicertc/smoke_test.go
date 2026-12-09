@@ -35,7 +35,7 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/internal/testlog"
-	configdata "github.com/gomodedev/gomode/voicegateway/data/v1"
+	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 
 	"github.com/maruel/apisdkgen/apidto"
 	"github.com/maruel/genai"
@@ -68,7 +68,7 @@ func TestSmokeVoiceRTCLocalAudio(t *testing.T) {
 	t.Run("Audio", func(t *testing.T) {
 		t.Run("TTS", func(t *testing.T) {
 			startup := time.Now()
-			srv, err := kittenttssrv.New(runtimeCtx, kittenttssrv.Config{Model: "KittenML/kitten-tts-2"})
+			srv, err := kittenttssrv.New(runtimeCtx, testlog.New(root), kittenttssrv.Config{Model: "KittenML/kitten-tts-2"})
 			t.Logf("KittenTTS startup setup time, excluded from latency measurements: %s", smokeElapsed(startup))
 			if err != nil {
 				t.Fatal(err)
@@ -113,17 +113,18 @@ func TestSmokeVoiceRTCLocalAudio(t *testing.T) {
 				t.Fatal("TTS did not produce ASR input")
 			}
 			startup := time.Now()
-			endpoint, err := nemoSpeechEndpoint(runtimeCtx, "", nemospeech.ParakeetTDT, startTestServer(t))
+			var runtime io.Closer
+			var err error
+			asr, runtime, err = newLocalStackASR(runtimeCtx, &voicegateway.ASRConfig{Engine: voicegateway.ASREngineNemoSpeech, Server: voicegateway.ModelServerManaged, Model: string(nemospeech.ParakeetTDT)}, startTestServer(t))
 			t.Logf("managed Parakeet TDT startup setup time, excluded from latency measurements: %s", smokeElapsed(startup))
 			if err != nil {
 				t.Fatal(err)
 			}
 			root.Cleanup(func() {
-				if err := endpoint.runtime.Close(); err != nil {
+				if err := runtime.Close(); err != nil {
 					root.Fatal(err)
 				}
 			})
-			asr = newLiveASR(endpoint.provider, string(nemospeech.ParakeetTDT))
 
 			// The utterance is spoken at real time; latency includes its duration.
 			transcription := time.Now()
@@ -271,7 +272,7 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 
 	// Synthesize the microphone input before the gateway starts its own
 	// KittenTTS worker, so only one worker runs at a time.
-	worker, err := kittenttssrv.New(runtimeCtx, kittenttssrv.Config{Model: "KittenML/kitten-tts-2"})
+	worker, err := kittenttssrv.New(runtimeCtx, testlog.New(t), kittenttssrv.Config{Model: "KittenML/kitten-tts-2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,9 +317,9 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 	cfg.Pipelines = []voicegateway.PipelineConfig{{
 		ID:    "local",
 		Label: "Local",
-		ASR:   voicegateway.ASRConfig{Engine: voicegateway.ASREngineNemoSpeech, Model: string(nemospeech.ParakeetTDT)},
-		LLM:   voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "unsloth/gemma-4-E2B-it-GGUF:UD-Q4_K_XL"}, ContextSize: 65536},
-		TTS:   voicegateway.TTSConfig{Engine: voicegateway.TTSEngineKittenTTS, Voice: "Jasper", Model: "KittenML/kitten-tts-2"},
+		ASR:   voicegateway.ASRConfig{Engine: voicegateway.ASREngineNemoSpeech, Server: voicegateway.ModelServerManaged, Model: string(nemospeech.ParakeetTDT)},
+		LLM:   voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "unsloth/gemma-4-E2B-it-GGUF:UD-Q4_K_XL"}, ContextSize: 65536},
+		TTS:   voicegateway.TTSConfig{Engine: voicegateway.TTSEngineKittenTTS, Voice: "Jasper", Server: voicegateway.ModelServerManaged, Model: "KittenML/kitten-tts-2"},
 	}}
 	issuers := []voicegateway.TrustedIssuerConfig{{Service: service.Kind, Issuer: service.BaseURL, PublicKey: encodedPublicKey}}
 	if err := cfg.Validate(); err != nil {

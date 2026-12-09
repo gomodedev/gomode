@@ -15,6 +15,19 @@
 # Ids are unique among [[realtime]], [[llm]], and [[voice]] together, among
 # [[asr]], and among [[tts]]; [[voice]] refers to its stages by id.
 #
+# server says where a stage runs:
+# - "managed": the gateway downloads or installs the engine and model and runs
+#   a dedicated server. Local engines (asr crispasr, nemospeech and vosk; tts
+#   kittentts) and provider llamacpp require "managed" or a URL.
+# - A URL: an operator-owned server, or an endpoint override for a hosted
+#   provider. URLs are origins, except crispasr, whose base URL may carry a
+#   path prefix, and openaicompatible, which requires the complete chat
+#   completions endpoint URL.
+# - Omitted: a hosted provider's own API.
+# context_size, slots, threads and cache_dir size a managed server and require
+# server = "managed". A [[realtime]] slots also bounds the sessions reserved on
+# an operator llama.cpp server.
+#
 # Set effort on [[realtime]] or named [[llm]] entries:
 # Omit effort to send no effort option; "off" requests minimal thinking;
 # "minimal", "low", "medium", "high", "xhigh", and "max" request increasing
@@ -72,17 +85,18 @@ provider = "openai"
 model = "gpt-realtime-2.1"
 effort = "low"
 
-# Native audio-to-audio LFM3, independent of the ASR/LLM/TTS stack.
-# llamacppsrv downloads and starts the managed llama.cpp audio server.
+# Native audio-to-audio LFM3, independent of the ASR/LLM/TTS stack. The
+# managed server downloads llama.cpp and the model. Set server to a URL such
+# as "http://127.0.0.1:8080" to use a running llama-server instead, without
+# context_size.
 [[realtime]]
 id = "lfm3-audio"
 label = "LFM3 audio"
 provider = "llamacpp"
-llamacppsrv = true
+server = "managed"
 model = "LiquidAI/LFM3-Audio-2B-GGUF/LFM3-Audio-2B-Q4_K_M.gguf"
 context_size = 128000
 #slots = 2
-# remote = "http://127.0.0.1:8080" directly on the choice.
 
 # Single-model alternative: speech input -> text thinking/tools -> LFM3 speech.
 # Chat generation completes before synthesis, sharing one loaded model and slot.
@@ -90,14 +104,14 @@ context_size = 128000
 id = "lfm3-audio-staged"
 label = "LFM3 audio thinking (staged)"
 provider = "llamacpp"
-llamacppsrv = true
+server = "managed"
 model = "LiquidAI/LFM3-Audio-2B-GGUF/LFM3-Audio-2B-Q4_K_M.gguf"
 context_size = 128000
 #slots = 2
 staged = true
 effort = "medium"
 
-# Remote LLMs
+# Hosted LLMs
 # Recognition, language, and synthesis models are offered in file declaration order.
 # Select recognition and synthesis independently for named LLMs. Credentials are listed in
 # https://github.com/gomodedev/gomode/blob/main/contrib/voice-gateway.env, using genai's provider environment variables.
@@ -208,7 +222,7 @@ effort = "low"
 # id = "remote"
 # label = "Remote compatible LLM"
 # provider = "openaicompatible"
-# remote = "https://llm.example/v1/chat/completions"
+# server = "https://llm.example/v1/chat/completions"
 # model = "your-model"
 # api_key_name = "REMOTE_LLM_API_KEY"
 
@@ -217,7 +231,7 @@ effort = "low"
 id = "gemma-4-26b"
 label = "Gemma 4 26B A4B"
 provider = "llamacpp"
-llamacppsrv = true
+server = "managed"
 model = "unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q4_K_XL"
 # Supports up to 262144 tokens.
 context_size = 131072
@@ -230,18 +244,20 @@ effort = "low"
 id = "gemma-4-e2b"
 label = "Gemma 4 E2B"
 provider = "llamacpp"
-llamacppsrv = true
+server = "managed"
 model = "unsloth/gemma-4-E2B-it-GGUF:UD-Q4_K_XL"
 context_size = 131072
 effort = "low"
 
 # Each KittenTTS voice speaks one language. voice serves sessions in its
 # language; other sessions use the voice the client picks, by default the
-# first voice of the session language. The ONNX mini model runs on CPU.
+# first voice of the session language. The ONNX mini model runs on CPU. Set
+# server to the URL of a running KittenTTS server that loaded the model.
 [[tts]]
 id = "kitten"
 label = "Kitten TTS 1.7B"
 engine = "kittentts"
+server = "managed"
 model = "KittenML/kitten-tts-2"
 voice = "Luna"
 
@@ -249,18 +265,22 @@ voice = "Luna"
 id = "kitten-mini"
 label = "Kitten TTS mini 82M"
 engine = "kittentts"
+server = "managed"
 model = "KittenML/kitten-tts-2-mini"
 voice = "Eleanor"
 
-# Recognition streams each utterance through a live transcription session:
-# engine nemospeech, vosk or whistle, or a genai provider whose scoreboard
-# qualifies one at a rate Opus decodes to, such as OpenAI's 24 kHz
-# gpt-live-transcribe.
-# Provider speech uses its native endpoint. Omit remote to start a managed model.
+# Recognition streams each utterance through a live transcription session, or
+# transcribes it once it ends. Streaming: engine nemospeech (Nemotron, Parakeet
+# CTC) or vosk, or a genai provider whose scoreboard qualifies a session at a
+# rate Opus decodes to, such as OpenAI's 24 kHz gpt-live-transcribe. Complete
+# utterances: engine crispasr, nemospeech with parakeet-tdt, or a genai
+# provider without a live session whose client transcribes files: cohere, groq
+# or ollama.
 [[asr]]
 id = "voxtral"
 label = "Voxtral 4B"
 provider = "llamacpp"
+server = "managed"
 model = "ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF:Q4_K_M"
 # A slot holds one utterance until its final transcript. Voxtral encodes at
 # most 50 audio tokens per second and an utterance lasts at most a minute, so
@@ -270,31 +290,47 @@ slots = 4
 
 # NVIDIA NeMo-Speech.cpp: the gateway installs its pinned release and starts a
 # server per model, which downloads the model into $NEMO_SPEECH_MODEL_DIR, else
-# ~/.cache/nemo-speech/models. Set remote to use a running server that loaded
-# the model. Models: parakeet-tdt (25 European languages, final transcript
+# ~/.cache/nemo-speech/models. Set server to the URL of a running server that
+# loaded the model. Models: parakeet-tdt (25 European languages, final transcript
 # only), nemotron-3.5 (32 locales, drafts while speaking), and the English-only
 # nemotron-en and parakeet-ctc (drafts while speaking).
 [[asr]]
 id = "parakeet-tdt"
 label = "Parakeet TDT 0.6B"
 engine = "nemospeech"
+server = "managed"
 model = "parakeet-tdt"
 
 [[asr]]
 id = "nemotron"
 label = "Nemotron 3.5 0.6B"
 engine = "nemospeech"
+server = "managed"
 model = "nemotron-3.5"
 
 # Vosk: the gateway downloads the 1.8 GB US English model into the genaipy
-# cache and starts a worker using about 7 GB of memory. Set remote to a running
-# vosk-server, such as http://127.0.0.1:2700, that loaded the model. English
+# cache and starts a worker using about 7 GB of memory. Set server to the URL
+# of a running vosk-server, such as http://127.0.0.1:2700, that loaded the
+# model. English
 # only, drafts while speaking.
 [[asr]]
 id = "vosk-en"
 label = "Vosk English"
 engine = "vosk"
+server = "managed"
 model = "vosk-model-en-us-0.22"
+
+# Cohere Transcribe 2 on CrispASR: the gateway installs the pinned CrispASR CPU
+# release, downloads the model into its cache and starts a server per model. Set
+# server to the base URL of a running CrispASR server that loaded the model. Models:
+# cohere-transcribe-2-nano-q8_0 (0.45B, 504 MB) and cohere-transcribe-2-q5_k
+# (2B, 1.5 GB). 14 languages, final transcript only.
+[[asr]]
+id = "cohere-transcribe-nano-local"
+label = "Cohere Transcribe Nano 0.45B"
+engine = "crispasr"
+server = "managed"
+model = "cohere-transcribe-2-nano-q8_0"
 
 [[asr]]
 id = "gemini-transcribe-live"
@@ -308,6 +344,15 @@ id = "openai-transcribe-live"
 label = "GPT Transcribe"
 provider = "openai"
 model = "gpt-live-transcribe"
+
+# Cohere's hosted API: COHERE_API_KEY authenticates it, and each utterance
+# uploads as a 16 kHz WAV file once it ends. 14 languages. Models:
+# cohere-transcribe-2.0 and the smaller cohere-transcribe-2.0-nano.
+[[asr]]
+id = "cohere-transcribe"
+label = "Cohere Transcribe 2"
+provider = "cohere"
+model = "cohere-transcribe-2.0"
 
 # GEMINI_API_KEY authenticates these independent speech stages. Google
 # publishes no parameter counts; Flash Lite is the smaller tier.
@@ -329,6 +374,7 @@ voice = "Kore"
 id = "lfm3"
 label = "LFM3 TTS 2B"
 provider = "llamacpp"
+server = "managed"
 model = "LiquidAI/LFM3-Audio-2B-GGUF:Q4_K_M"
 voice = "female"
 context_size = 32768

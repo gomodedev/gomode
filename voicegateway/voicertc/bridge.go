@@ -23,7 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	configdata "github.com/gomodedev/gomode/voicegateway/data/v1"
+	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 
 	"github.com/maruel/genai/providers"
 	"github.com/maruel/genaipy/providers/kittentts"
@@ -913,7 +913,7 @@ func backendForConfig(log *slog.Logger, cfg voicegateway.Choice, pool *localStac
 		if entry.APIKeyEnvVar != "" && !entry.APIKeyOptional && key == "" {
 			return nil, fmt.Errorf("%s not configured", entry.APIKeyEnvVar)
 		}
-		return &realtimeBridgeBackend{log: log, provider: c.Provider, remote: c.Remote, apiKey: key, model: c.Model, effort: c.Effort}, nil
+		return &realtimeBridgeBackend{log: log, provider: c.Provider, server: c.Server, apiKey: key, model: c.Model, effort: c.Effort}, nil
 	default:
 		return nil, fmt.Errorf("unsupported pipeline configuration %T", cfg)
 	}

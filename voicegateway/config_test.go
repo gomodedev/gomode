@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/internal/testlog"
-	configdata "github.com/gomodedev/gomode/voicegateway/data/v1"
+	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 
 	"github.com/gomodedev/gomode/httpserver/geoip"
 	"github.com/maruel/genai"
@@ -30,6 +30,7 @@ import (
 	"github.com/maruel/genai/providers"
 	"github.com/maruel/genai/providers/openairesponses"
 	"github.com/maruel/genai/providers/openrouter"
+	"github.com/maruel/genaipy/providers/crispasr"
 	"github.com/maruel/genaipy/providers/nemospeech"
 	"github.com/maruel/genaipy/providers/vosk"
 )
@@ -140,10 +141,10 @@ tts = "speech"
 					c.TTS = append(c.TTS, TTSConfig{ID: "unused", Provider: "gemini"})
 				}, "voice.tts.model is required"},
 				{"unsupported KittenTTS model", func(c *Config) {
-					c.TTS = append(c.TTS, TTSConfig{ID: "unused", Engine: TTSEngineKittenTTS, Model: "KittenML/kitten-tts-mini-0.8", Voice: "Jasper"})
+					c.TTS = append(c.TTS, TTSConfig{ID: "unused", Engine: TTSEngineKittenTTS, Server: ModelServerManaged, Model: "KittenML/kitten-tts-mini-0.8", Voice: "Jasper"})
 				}, `voice.tts.model: KittenTTS model "KittenML/kitten-tts-mini-0.8" is not supported`},
 				{"unknown KittenTTS voice", func(c *Config) {
-					c.TTS = append(c.TTS, TTSConfig{ID: "unused", Engine: TTSEngineKittenTTS, Model: "KittenML/kitten-tts-2", Voice: "Nobody"})
+					c.TTS = append(c.TTS, TTSConfig{ID: "unused", Engine: TTSEngineKittenTTS, Server: ModelServerManaged, Model: "KittenML/kitten-tts-2", Voice: "Nobody"})
 				}, `voice.tts.voice "Nobody" is not a KittenML/kitten-tts-2 voice`},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
@@ -208,8 +209,8 @@ func testConfigIDs(t *testing.T) {
 		t.Run("settings changes keep ids", func(t *testing.T) {
 			t.Parallel()
 			cfg := testConfig()
-			cfg.Realtime[0] = RealtimeConfig{ID: "live", Label: "Live", Provider: "llamacpp", LlamaCPPServer: true, Model: "owner/repo", ContextSize: 4096}
-			cfg.LLM[0].ModelConfig = ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "reasoning"}
+			cfg.Realtime[0] = RealtimeConfig{ID: "live", Label: "Live", Provider: "llamacpp", Server: ModelServerManaged, Model: "owner/repo", ContextSize: 4096}
+			cfg.LLM[0].ModelConfig = ModelConfig{Provider: "llamacpp", Server: ModelServerManaged, Model: "reasoning"}
 			cfg.LLM[0].ContextSize = 8192
 			before, err := cfg.Resolve()
 			if err != nil {
@@ -331,18 +332,20 @@ func TestLoadConfig(t *testing.T) {
 id = "reasoning"
 label = "Reasoning"
 provider = "llamacpp"
-llamacppsrv = true
+server = "managed"
 model = "reasoning"
 context_size = 65536
 [[asr]]
 id = "recognition"
 label = "Recognition"
 provider = "llamacpp"
+server = "managed"
 model = "recognition"
 context_size = 32768
 [[tts]]
 id = "speech"
 provider = "llamacpp"
+server = "managed"
 model = "speech"
 context_size = 32768`
 		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
@@ -414,11 +417,12 @@ model = "gpt-6-luna"
 [[asr]]
 id = "recognition"
 provider = "llamacpp"
-remote = "http://localhost:8081"
+server = "http://localhost:8081"
 model = "recognition"
 [[tts]]
 id = "speech"
 engine = "kittentts"
+server = "managed"
 model = "KittenML/kitten-tts-2"
 voice = "Luna"
 [[voice]]
@@ -457,11 +461,12 @@ openrouter_sort = %q
 [[asr]]
 id = "recognition"
 provider = "llamacpp"
-remote = "http://localhost:8081"
+server = "http://localhost:8081"
 model = "recognition"
 [[tts]]
 id = "speech"
 engine = "kittentts"
+server = "managed"
 model = "KittenML/kitten-tts-2"
 voice = "Luna"
 [[voice]]
@@ -507,24 +512,26 @@ tts = "speech"
 		const definitions = `[[asr]]
 id = "recognition"
 provider = "llamacpp"
-remote = "http://localhost:8081"
+server = "http://localhost:8081"
 model = "recognition"
 [[llm]]
 id = "reasoning"
 label = "Client speech"
 provider = "openaicompatible"
-remote = "https://llm.example/v1/chat/completions"
+server = "https://llm.example/v1/chat/completions"
 model = "reasoning"
 api_key_name = "GOMODE_NAMED_STAGE_TEST_KEY"
 effort = "low"
 [[tts]]
 id = "speech"
 engine = "kittentts"
+server = "managed"
 model = "KittenML/kitten-tts-2"
 voice = "Luna"
 [[tts]]
 id = "alternative"
 engine = "kittentts"
+server = "managed"
 model = "KittenML/kitten-tts-2"
 voice = "Bella"
 `
@@ -540,7 +547,7 @@ voice = "Bella"
 			cfg, err := load(definitions + `[[asr]]
 id = "alternate"
 provider = "llamacpp"
-remote = "http://localhost:8082"
+server = "http://localhost:8082"
 model = "alternate-recognition"`)
 			if err != nil {
 				t.Fatal(err)
@@ -553,7 +560,7 @@ model = "alternate-recognition"`)
 			}
 		})
 
-		t.Run("live transcription providers", func(t *testing.T) {
+		t.Run("transcription providers", func(t *testing.T) {
 			t.Setenv("GOMODE_NAMED_STAGE_TEST_KEY", "test-key")
 			loadLive := func(provider string) (ResolvedConfig, error) {
 				data := strings.Replace(definitions, `provider = "llamacpp"`, `provider = "`+provider+`"`, 1)
@@ -570,7 +577,8 @@ tts = "speech"`)
 			}
 			t.Run("valid", func(t *testing.T) {
 				t.Parallel()
-				for _, provider := range []string{"gemini", "llamacpp", "mistral", "openai"} {
+				// cohere and groq transcribe in batch, the others live.
+				for _, provider := range []string{"cohere", "gemini", "groq", "llamacpp", "mistral", "openai"} {
 					cfg, err := loadLive(provider)
 					if err != nil {
 						t.Fatal(err)
@@ -582,9 +590,9 @@ tts = "speech"`)
 			})
 			t.Run("error", func(t *testing.T) {
 				t.Parallel()
-				want := `voice.asr.provider "groq" has no live transcription session at an Opus rate`
-				if _, err := loadLive("groq"); err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("groq recognition: %v, want %q", err, want)
+				want := `voice.asr.provider "deepseek" has neither a live transcription session at an Opus rate nor batch transcription: use one of cohere, gemini, groq,`
+				if _, err := loadLive("deepseek"); err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("deepseek recognition: %v, want %q", err, want)
 				}
 			})
 		})
@@ -594,18 +602,20 @@ tts = "speech"`)
 id = "local"
 label = "Local chat"
 provider = "llamacpp"
-llamacppsrv = true
+server = "managed"
 model = "unsloth/gemma-4-E2B-it-GGUF:UD-Q4_K_XL"
 context_size = 131072
 [[asr]]
 id = "local_asr"
 provider = "llamacpp"
+server = "managed"
 model = "ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF:Q4_K_M"
 context_size = 8192
 slots = 4
 [[tts]]
 id = "local_tts"
 provider = "llamacpp"
+server = "managed"
 model = "owner/tts"
 context_size = 16384
 [[voice]]
@@ -633,9 +643,9 @@ tts = "local_tts"`
 			})
 			t.Run("error", func(t *testing.T) {
 				t.Parallel()
-				remote := strings.Replace(definitions, `effort = "low"`, "effort = \"low\"\ncontext_size = 4096", 1)
-				if _, err := load(remote); err == nil || !strings.Contains(err.Error(), "chat.context_size requires a managed llama.cpp server") {
-					t.Fatalf("remote context size: %v", err)
+				endpoint := strings.Replace(definitions, `effort = "low"`, "effort = \"low\"\ncontext_size = 4096", 1)
+				if _, err := load(endpoint); err == nil || !strings.Contains(err.Error(), "chat.context_size requires provider llamacpp with server = \"managed\"") {
+					t.Fatalf("operator server context size: %v", err)
 				}
 				for _, tc := range []struct{ old, want string }{
 					{"context_size = 131072\n", "chat.context_size is required"},
@@ -654,10 +664,10 @@ tts = "local_tts"`
 						t.Fatalf("slots %s: %v", slots, err)
 					}
 				}
-				// recognition is a remote server and speech uses kittentts.
+				// recognition uses an operator server and speech uses kittentts.
 				for _, tc := range []struct{ old, want string }{
-					{`remote = "http://localhost:8081"`, "voice.asr.context_size requires a managed llama.cpp server"},
-					{`engine = "kittentts"`, "voice.tts.context_size requires a managed llama.cpp server"},
+					{`server = "http://localhost:8081"`, "voice.asr.context_size requires provider llamacpp with server = \"managed\""},
+					{`engine = "kittentts"`, "voice.tts.context_size requires provider llamacpp with server = \"managed\""},
 				} {
 					data := strings.Replace(definitions, tc.old, tc.old+"\ncontext_size = 4096", 1)
 					if _, err := load(data); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -665,8 +675,8 @@ tts = "local_tts"`
 					}
 				}
 				for _, tc := range []struct{ old, want string }{
-					{`remote = "http://localhost:8081"`, "voice.asr.slots requires a managed llama.cpp server"},
-					{`engine = "kittentts"`, "voice.tts.slots requires a managed llama.cpp server"},
+					{`server = "http://localhost:8081"`, "voice.asr.slots requires provider llamacpp with server = \"managed\""},
+					{`engine = "kittentts"`, "voice.tts.slots requires provider llamacpp with server = \"managed\""},
 				} {
 					data := strings.Replace(definitions, tc.old, tc.old+"\nslots = 2", 1)
 					if _, err := load(data); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -800,7 +810,7 @@ tts = "speech"`)
 id = "reasoning"
 label = "Reasoning"
 provider = "llamacpp"
-llamacppsrv = true
+server = "managed"
 model = "reasoning"
 context_size = 65536
 [[asr]]
@@ -868,6 +878,13 @@ openrouter_sort = "latency"
 			t.Fatalf("syntax error = %v", err)
 		}
 	})
+	t.Run("replaced remote key", func(t *testing.T) {
+		t.Parallel()
+		_, err := parseConfig([]byte("[[llm]]\nprovider = \"llamacpp\"\nremote = \"http://127.0.0.1:8080\"\n"), "voice-choices.toml")
+		if err == nil || !strings.Contains(err.Error(), `server replaces remote and llamacppsrv: set server = "managed" or a server URL`) {
+			t.Fatalf("remote key = %v", err)
+		}
+	})
 	t.Run("embedded choices", func(t *testing.T) {
 		t.Parallel()
 		cfg := loadResolvedConfig(t, ConfigFileName)
@@ -878,7 +895,7 @@ openrouter_sort = "latency"
 		for _, chat := range cfg.LLM {
 			if chat.Label == "Gemma 4 26B A4B" {
 				found = true
-				if chat.Provider != "llamacpp" || !chat.LlamaCPPServer || chat.Model != "unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q4_K_XL" || chat.Effort != "low" {
+				if chat.Provider != "llamacpp" || chat.Server != ModelServerManaged || chat.Model != "unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q4_K_XL" || chat.Effort != "low" {
 					t.Fatalf("Gemma choice = %+v", chat)
 				}
 			}
@@ -1112,7 +1129,7 @@ func TestReadConfig(t *testing.T) {
 
 func TestRuntimeConfig(t *testing.T) {
 	t.Parallel()
-	llm := []LLMConfig{{ID: "test", Label: "test", Provider: "openaicompatible", Remote: "http://localhost/completions", Model: "test"}}
+	llm := []LLMConfig{{ID: "test", Label: "test", Provider: "openaicompatible", Server: "http://localhost/completions", Model: "test"}}
 	cfg := Config{LLM: llm}
 	out, err := cfg.Resolve()
 	if err != nil {
@@ -1146,20 +1163,20 @@ tts = "speech"
 id = "reasoning"
 label = "Client speech"
 provider = "llamacpp"
-llamacppsrv = true
+server = "managed"
 model = "chat-model"
 context_size = 65536
 [[asr]]
 id = "recognition"
 engine = "genai"
 provider = "llamacpp"
-remote = "http://127.0.0.1:8000"
+server = "http://127.0.0.1:8000"
 model = "ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF:Q4_K_M"
 [[tts]]
 id = "speech"
 engine = "genai"
 provider = "llamacpp"
-remote = "http://127.0.0.1:8001"
+server = "http://127.0.0.1:8001"
 model = "LiquidAI/LFM3-Audio-2B-GGUF:Q4_K_M"
 voice = "female"
 `
@@ -1178,12 +1195,12 @@ voice = "female"
 		edit func(*ResolvedConfig)
 		want string
 	}{
-		{"ASR remote", func(c *ResolvedConfig) { c.Pipelines[0].ASR.Remote = "bad" }, "voice.asr.remote"},
+		{"ASR server", func(c *ResolvedConfig) { c.Pipelines[0].ASR.Server = "bad" }, "voice.asr.server"},
 		{"ASR model", func(c *ResolvedConfig) { c.Pipelines[0].ASR.Model = "" }, "voice.asr.model"},
 		{"ASR engine", func(c *ResolvedConfig) { c.Pipelines[0].ASR.Engine = "unknown" }, "voice.asr.engine"},
 		{"ASR provider", func(c *ResolvedConfig) { c.Pipelines[0].ASR.Provider = "unknown" }, "voice.asr.provider"},
 		{"TTS provider", func(c *ResolvedConfig) { c.Pipelines[0].TTS.Provider = "groq" }, "voice.tts.provider"},
-		{"TTS URL", func(c *ResolvedConfig) { c.Pipelines[0].TTS.Remote = "bad" }, "voice.tts.remote"},
+		{"TTS server", func(c *ResolvedConfig) { c.Pipelines[0].TTS.Server = "bad" }, "voice.tts.server"},
 		{"TTS engine", func(c *ResolvedConfig) { c.Pipelines[0].TTS.Engine, c.Pipelines[0].TTS.Provider = "unknown", "" }, "voice.tts.engine"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1203,11 +1220,13 @@ func TestResolvedConfig(t *testing.T) {
 		t.Run("authentication", testResolvedConfigAvailableAuthentication) //nolint:paralleltest // The subtests set process environment variables with t.Setenv.
 		t.Run("independent speech catalogs filter unavailable providers", func(t *testing.T) {
 			t.Setenv("GEMINI_API_KEY", "")
+			t.Setenv("COHERE_API_KEY", "")
 			cfg := ResolvedConfig{Runtime: testRuntime,
-				LLM: []LLMConfig{{ID: "llm", Label: "LLM", Provider: "llamacpp", LlamaCPPServer: true, Model: "llm", ContextSize: 65536}},
+				LLM: []LLMConfig{{ID: "llm", Label: "LLM", Provider: "llamacpp", Server: ModelServerManaged, Model: "llm", ContextSize: 65536}},
 				Recognition: []ASRConfig{
+					{ID: "cohere", Engine: ASREngineGenAI, Provider: "cohere", Model: "cohere-transcribe-2.0"},
 					{ID: "transcribe", Engine: ASREngineGenAI, Provider: "gemini", Model: "transcribe"},
-					{ID: "asr", Engine: ASREngineGenAI, Provider: "llamacpp", Model: "asr", ContextSize: 32768},
+					{ID: "asr", Engine: ASREngineGenAI, Provider: "llamacpp", Server: ModelServerManaged, Model: "asr", ContextSize: 32768},
 				},
 				Synthesis: []TTSConfig{{ID: "tts", Engine: TTSEngineGenAI, Provider: "gemini", Model: "tts", Voice: "Kore"}},
 			}
@@ -1215,7 +1234,7 @@ func TestResolvedConfig(t *testing.T) {
 			if len(got.LLM) != 1 || len(got.Recognition) != 1 || got.Recognition[0].Provider != "llamacpp" || len(got.Synthesis) != 0 {
 				t.Fatalf("available stages = %+v", got)
 			}
-			if len(cfg.Recognition) != 2 || len(cfg.Synthesis) != 1 {
+			if len(cfg.Recognition) != 3 || len(cfg.Synthesis) != 1 {
 				t.Fatal("availability mutated source catalogs")
 			}
 		})
@@ -1226,14 +1245,14 @@ func TestResolvedConfig(t *testing.T) {
 				return &availabilityProbe{}, nil
 			}}
 			t.Cleanup(func() { providers.All["mistral"] = previous })
-			cfg := ResolvedConfig{Runtime: testRuntime, Pipelines: []PipelineConfig{{ID: "mixed", Label: "Mixed", LLM: LLMConfig{ModelConfig: ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "reasoning"}, ContextSize: 65536}, ASR: ASRConfig{Engine: ASREngineGenAI, Provider: "mistral", Model: "voxtral-mini-transcribe-realtime-3"}, TTS: TTSConfig{Engine: TTSEngineGenAI, Provider: "gemini", Model: "gemini-3.8-flash-lite-tts", Voice: "Kore"}}}}
+			cfg := ResolvedConfig{Runtime: testRuntime, Pipelines: []PipelineConfig{{ID: "mixed", Label: "Mixed", LLM: LLMConfig{ModelConfig: ModelConfig{Provider: "llamacpp", Server: ModelServerManaged, Model: "reasoning"}, ContextSize: 65536}, ASR: ASRConfig{Engine: ASREngineGenAI, Provider: "mistral", Model: "voxtral-mini-transcribe-realtime-3"}, TTS: TTSConfig{Engine: TTSEngineGenAI, Provider: "gemini", Model: "gemini-3.8-flash-lite-tts", Voice: "Kore"}}}}
 			available := cfg.Available(t.Context(), testlog.New(t))
 			if len(available.Pipelines) != 1 || available.Pipelines[0].UnavailableASR || !available.Pipelines[0].UnavailableTTS {
 				t.Fatalf("available speech = %+v", available.Pipelines)
 			}
 		})
 
-		t.Run("remote with an optional API key is not probed", func(t *testing.T) { //nolint:paralleltest // Replaces a process-wide provider factory.
+		t.Run("server with an optional API key is not probed", func(t *testing.T) { //nolint:paralleltest // Replaces a process-wide provider factory.
 			previous := providers.All["ollama"]
 			entry := previous
 			entry.Factory = func(context.Context, ...genai.ProviderOption) (genai.Provider, error) {
@@ -1241,7 +1260,7 @@ func TestResolvedConfig(t *testing.T) {
 			}
 			providers.All["ollama"] = entry
 			t.Cleanup(func() { providers.All["ollama"] = previous })
-			cfg := ResolvedConfig{Runtime: testRuntime, LLM: []LLMConfig{{ID: "hosted", Label: "Hosted", Provider: "ollama", Remote: "https://ollama.com", Model: "model"}}}
+			cfg := ResolvedConfig{Runtime: testRuntime, LLM: []LLMConfig{{ID: "hosted", Label: "Hosted", Provider: "ollama", Server: "https://ollama.com", Model: "model"}}}
 			if err := cfg.Validate(); err != nil {
 				t.Fatal(err)
 			}
@@ -1302,11 +1321,11 @@ func TestResolvedConfig(t *testing.T) {
 		}{
 			{"Gemini", ResolvedConfig{Runtime: testRuntime, Realtime: []RealtimeConfig{{Label: "Live", Provider: "gemini"}}}, "realtime.model"},
 			{"OpenAI", ResolvedConfig{Runtime: testRuntime, Realtime: []RealtimeConfig{{Label: "Live", Provider: "openai"}}}, "realtime.model"},
-			{"remote realtime", ResolvedConfig{Runtime: testRuntime, Realtime: []RealtimeConfig{{Label: "Local", Provider: "llamacpp", Remote: "http://localhost:8080"}}}, "realtime.model"},
+			{"operator realtime", ResolvedConfig{Runtime: testRuntime, Realtime: []RealtimeConfig{{Label: "Local", Provider: "llamacpp", Server: "http://localhost:8080"}}}, "realtime.model"},
 			{"chat", ResolvedConfig{Runtime: testRuntime, LLM: []LLMConfig{{Label: "Chat", Provider: "deepseek", Model: "   "}}}, "chat.model"},
 			{"local LLM", ResolvedConfig{Runtime: testRuntime, Pipelines: []PipelineConfig{{Label: "Stack", TextOnly: true}}}, "voice.llm.model"},
-			{"local ASR", ResolvedConfig{Runtime: testRuntime, Pipelines: []PipelineConfig{{Label: "Stack", LLM: LLMConfig{ModelConfig: ModelConfig{Provider: "deepseek", Model: "deepseek-flash"}}, ASR: ASRConfig{Engine: ASREngineGenAI}, TTS: TTSConfig{Engine: TTSEngineKittenTTS, Voice: "Jasper", Model: "KittenML/kitten-tts-2"}}}}, "voice.asr.model"},
-			{"local TTS", ResolvedConfig{Runtime: testRuntime, Pipelines: []PipelineConfig{{Label: "Stack", LLM: LLMConfig{ModelConfig: ModelConfig{Provider: "deepseek", Model: "deepseek-flash"}}, ASR: ASRConfig{Engine: ASREngineGenAI, Provider: "llamacpp", Model: "asr-model", ContextSize: 32768}, TTS: TTSConfig{Engine: TTSEngineKittenTTS, Voice: "Jasper"}}}}, "voice.tts.model"},
+			{"local ASR", ResolvedConfig{Runtime: testRuntime, Pipelines: []PipelineConfig{{Label: "Stack", LLM: LLMConfig{ModelConfig: ModelConfig{Provider: "deepseek", Model: "deepseek-flash"}}, ASR: ASRConfig{Engine: ASREngineGenAI}, TTS: TTSConfig{Engine: TTSEngineKittenTTS, Voice: "Jasper", Server: ModelServerManaged, Model: "KittenML/kitten-tts-2"}}}}, "voice.asr.model"},
+			{"local TTS", ResolvedConfig{Runtime: testRuntime, Pipelines: []PipelineConfig{{Label: "Stack", LLM: LLMConfig{ModelConfig: ModelConfig{Provider: "deepseek", Model: "deepseek-flash"}}, ASR: ASRConfig{Engine: ASREngineGenAI, Provider: "llamacpp", Server: ModelServerManaged, Model: "asr-model", ContextSize: 32768}, TTS: TTSConfig{Engine: TTSEngineKittenTTS, Voice: "Jasper", Server: ModelServerManaged}}}}, "voice.tts.model"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
@@ -1374,7 +1393,7 @@ func TestResolvedConfig(t *testing.T) {
 						stack.ASR.Provider = ""
 					} else {
 						stack.LLM.Provider = ""
-						stack.LLM.LlamaCPPServer = false
+						stack.LLM.Server = ""
 					}
 					cfg.Pipelines = []PipelineConfig{stack}
 					if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "voice."+stage+".provider is required") {
@@ -1384,13 +1403,13 @@ func TestResolvedConfig(t *testing.T) {
 			}
 		})
 
-		t.Run("rejects local stack asr remote without provider", func(t *testing.T) {
+		t.Run("rejects local stack asr server without provider", func(t *testing.T) {
 			t.Parallel()
 			cfg := testGatewayConfig()
 			cfg.Pipelines = []PipelineConfig{testPipelineConfig()}
 			cfg.Pipelines[0].ASR.Provider = ""
 			cfg.Pipelines[0].ASR.ContextSize = 0
-			cfg.Pipelines[0].ASR.Remote = "http://localhost:8090"
+			cfg.Pipelines[0].ASR.Server = "http://localhost:8090"
 			err := cfg.Validate()
 			if err == nil {
 				t.Fatal("expected error")
@@ -1400,30 +1419,30 @@ func TestResolvedConfig(t *testing.T) {
 			}
 		})
 
-		t.Run("allows local stack asr remote with explicit provider", func(t *testing.T) {
+		t.Run("allows local stack asr server with explicit provider", func(t *testing.T) {
 			t.Parallel()
 			cfg := testGatewayConfig()
 			cfg.Pipelines = []PipelineConfig{testPipelineConfig()}
 			cfg.Pipelines[0].ASR.Provider = "llamacpp"
 			cfg.Pipelines[0].ASR.ContextSize = 0
-			cfg.Pipelines[0].ASR.Remote = "http://localhost:8090"
+			cfg.Pipelines[0].ASR.Server = "http://localhost:8090"
 			if err := cfg.Validate(); err != nil {
 				t.Fatal(err)
 			}
 		})
 
-		t.Run("rejects invalid local stack asr remote", func(t *testing.T) {
+		t.Run("rejects invalid local stack asr server", func(t *testing.T) {
 			t.Parallel()
 			cfg := testGatewayConfig()
 			cfg.Pipelines = []PipelineConfig{testPipelineConfig()}
 			cfg.Pipelines[0].ASR.Provider = "llamacpp"
 			cfg.Pipelines[0].ASR.ContextSize = 0
-			cfg.Pipelines[0].ASR.Remote = "not a url"
+			cfg.Pipelines[0].ASR.Server = "not a url"
 			err := cfg.Validate()
 			if err == nil {
 				t.Fatal("expected error")
 			}
-			if !strings.Contains(err.Error(), "voice.asr.remote") {
+			if !strings.Contains(err.Error(), "voice.asr.server") {
 				t.Fatalf("unexpected error: %v", err)
 			}
 		})
@@ -1443,14 +1462,13 @@ func TestResolvedConfig(t *testing.T) {
 			}
 		})
 
-		t.Run("rejects local stack llm remote without provider", func(t *testing.T) {
+		t.Run("rejects local stack llm server without provider", func(t *testing.T) {
 			t.Parallel()
 			cfg := testGatewayConfig()
 			cfg.Pipelines = []PipelineConfig{testPipelineConfig()}
 			cfg.Pipelines[0].LLM.Provider = ""
 			cfg.Pipelines[0].LLM.ContextSize = 0
-			cfg.Pipelines[0].LLM.LlamaCPPServer = false
-			cfg.Pipelines[0].LLM.Remote = "http://localhost:8080"
+			cfg.Pipelines[0].LLM.Server = "http://localhost:8080"
 			err := cfg.Validate()
 			if err == nil {
 				t.Fatal("expected error")
@@ -1460,32 +1478,30 @@ func TestResolvedConfig(t *testing.T) {
 			}
 		})
 
-		t.Run("allows local stack llm remote with explicit provider", func(t *testing.T) {
+		t.Run("allows local stack llm server with explicit provider", func(t *testing.T) {
 			t.Parallel()
 			cfg := testGatewayConfig()
 			cfg.Pipelines = []PipelineConfig{testPipelineConfig()}
 			cfg.Pipelines[0].LLM.Provider = "llamacpp"
 			cfg.Pipelines[0].LLM.ContextSize = 0
-			cfg.Pipelines[0].LLM.LlamaCPPServer = false
-			cfg.Pipelines[0].LLM.Remote = "http://localhost:8080"
+			cfg.Pipelines[0].LLM.Server = "http://localhost:8080"
 			if err := cfg.Validate(); err != nil {
 				t.Fatal(err)
 			}
 		})
 
-		t.Run("rejects invalid local stack llm remote", func(t *testing.T) {
+		t.Run("rejects invalid local stack llm server", func(t *testing.T) {
 			t.Parallel()
 			cfg := testGatewayConfig()
 			cfg.Pipelines = []PipelineConfig{testPipelineConfig()}
 			cfg.Pipelines[0].LLM.Provider = "llamacpp"
 			cfg.Pipelines[0].LLM.ContextSize = 0
-			cfg.Pipelines[0].LLM.LlamaCPPServer = false
-			cfg.Pipelines[0].LLM.Remote = "not a url"
+			cfg.Pipelines[0].LLM.Server = "not a url"
 			err := cfg.Validate()
 			if err == nil {
 				t.Fatal("expected error")
 			}
-			if !strings.Contains(err.Error(), "voice.llm.remote") {
+			if !strings.Contains(err.Error(), "voice.llm.server") {
 				t.Fatalf("unexpected error: %v", err)
 			}
 		})
@@ -1511,8 +1527,7 @@ func TestResolvedConfig(t *testing.T) {
 			cfg.Pipelines = []PipelineConfig{testPipelineConfig()}
 			cfg.Pipelines[0].LLM.Provider = "openaicompatible"
 			cfg.Pipelines[0].LLM.ContextSize = 0
-			cfg.Pipelines[0].LLM.LlamaCPPServer = false
-			cfg.Pipelines[0].LLM.Remote = "http://localhost:8080/v1/chat/completions"
+			cfg.Pipelines[0].LLM.Server = "http://localhost:8080/v1/chat/completions"
 			if err := cfg.Validate(); err != nil {
 				t.Fatal(err)
 			}
@@ -1525,9 +1540,11 @@ func TestResolvedConfig(t *testing.T) {
 				llm  ModelConfig
 				want string
 			}{
-				{"missing endpoint", ModelConfig{Provider: "openaicompatible"}, "voice.llm.remote"},
+				{"missing endpoint", ModelConfig{Provider: "openaicompatible"}, "voice.llm.server is required: use the complete chat completions endpoint URL"},
 				{"key with managed llama", ModelConfig{APIKeyName: "LLM_KEY"}, "voice.llm.api_key_name"},
-				{"path with llama", ModelConfig{Provider: "llamacpp", Remote: "http://localhost:8080/v1/chat/completions"}, "must not contain a path"},
+				{"path with llama", ModelConfig{Provider: "llamacpp", Server: "http://localhost:8080/v1/chat/completions"}, "must not contain a path"},
+				{"llama without server", ModelConfig{Provider: "llamacpp", Model: "chat"}, `voice.llm.server is required: use "managed" or a server URL`},
+				{"managed hosted", ModelConfig{Provider: "deepseek", Model: "chat", Server: ModelServerManaged}, `voice.llm.server = "managed" needs a local engine or provider llamacpp`},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					t.Parallel()
@@ -1549,11 +1566,9 @@ func TestResolvedConfig(t *testing.T) {
 		t.Parallel()
 		for _, model := range []ModelConfig{
 			{Provider: "llamacpp"},
-			{Provider: "deepseek", LlamaCPPServer: true},
-			{Provider: "llamacpp", LlamaCPPServer: true, Remote: "http://localhost:8080"},
 			{Provider: "openai", Auth: "invalid", Model: "gpt-6-luna"},
 			{Provider: "deepseek", Auth: openairesponses.AuthCodex, Model: "deepseek-flash"},
-			{Provider: "openai", Auth: openairesponses.AuthCodex, Model: "gpt-6-luna", Remote: "https://example.com"},
+			{Provider: "openai", Auth: openairesponses.AuthCodex, Model: "gpt-6-luna", Server: "https://example.com"},
 			{Provider: "openai", Auth: openairesponses.AuthCodex, Model: "gpt-6-luna", APIKeyName: "UNUSED_KEY"},
 		} {
 			cfg := ResolvedConfig{Runtime: testRuntime, LLM: []LLMConfig{{Label: "Bad", ModelConfig: model}}}
@@ -1578,7 +1593,7 @@ func TestModelConfig(t *testing.T) {
 		t.Parallel()
 		t.Run("managed runtime must resolve its endpoint", func(t *testing.T) {
 			t.Parallel()
-			cfg := ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "test/model"}
+			cfg := ModelConfig{Provider: "llamacpp", Server: ModelServerManaged, Model: "test/model"}
 			if _, err := cfg.NewProvider(t.Context()); err == nil {
 				t.Fatal("constructed unresolved managed runtime")
 			}
@@ -1677,18 +1692,20 @@ tts = "speech"
 id = "reasoning"
 label = "Client speech"
 provider = "llamacpp"
-llamacppsrv = true
+server = "managed"
 model = "chat-model"
 context_size = 65536
 [[asr]]
 id = "recognition"
 engine = "genai"
 provider = "llamacpp"
+server = "managed"
 model = "asr-model"
 context_size = 32768
 [[tts]]
 id = "speech"
 engine = "kittentts"
+server = "managed"
 model = "KittenML/kitten-tts-2"
 voice = "Luna"
 `
@@ -1702,9 +1719,13 @@ voice = "Luna"
 	if cfg.Pipelines[0].TTS.Model != "KittenML/kitten-tts-2" || cfg.Pipelines[0].TTS.Voice != "Luna" {
 		t.Fatalf("TTS = %#v", cfg.Pipelines[0].TTS)
 	}
-	cfg.Pipelines[0].TTS.Remote = "http://127.0.0.1:8000"
-	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "remote") {
-		t.Fatalf("managed remote error = %v", err)
+	cfg.Pipelines[0].TTS.Server = "http://127.0.0.1:8000"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("operator KittenTTS server: %v", err)
+	}
+	cfg.Pipelines[0].TTS.Server = ""
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), `voice.tts.server is required: use "managed" or a server URL`) {
+		t.Fatalf("KittenTTS without server = %v", err)
 	}
 }
 
@@ -1712,17 +1733,19 @@ func testValidateASR(t *testing.T) {
 	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
 		t.Parallel()
-		cfgs := make([]ASRConfig, 0, 4+len(nemospeech.Models)+len(vosk.Models))
+		cfgs := make([]ASRConfig, 0, 3+len(crispasr.Models)+len(nemospeech.Models)+len(vosk.Models))
 		cfgs = append(cfgs,
-			ASRConfig{Engine: ASREngineWhistle},
-			ASRConfig{Engine: ASREngineWhistle, Model: "/tmp/whistle.cact"},
-			ASRConfig{Engine: ASREngineNemoSpeech, Model: "parakeet-tdt", Remote: "http://127.0.0.1:8080"},
-			ASRConfig{Engine: ASREngineVosk, Model: string(vosk.English), Remote: "http://127.0.0.1:2700"})
+			ASRConfig{Engine: ASREngineCrispASR, Model: string(crispasr.Nano), Server: "http://127.0.0.1:8080/crispasr"},
+			ASRConfig{Engine: ASREngineNemoSpeech, Model: "parakeet-tdt", Server: "http://127.0.0.1:8080"},
+			ASRConfig{Engine: ASREngineVosk, Model: string(vosk.English), Server: "http://127.0.0.1:2700"})
+		for _, m := range crispasr.Models {
+			cfgs = append(cfgs, ASRConfig{Engine: ASREngineCrispASR, Server: ModelServerManaged, Model: string(m)})
+		}
 		for _, m := range nemospeech.Models {
-			cfgs = append(cfgs, ASRConfig{Engine: ASREngineNemoSpeech, Model: string(m)})
+			cfgs = append(cfgs, ASRConfig{Engine: ASREngineNemoSpeech, Server: ModelServerManaged, Model: string(m)})
 		}
 		for _, m := range vosk.Models {
-			cfgs = append(cfgs, ASRConfig{Engine: ASREngineVosk, Model: string(m)})
+			cfgs = append(cfgs, ASRConfig{Engine: ASREngineVosk, Server: ModelServerManaged, Model: string(m)})
 		}
 		for _, cfg := range cfgs {
 			if err := cfg.validate(); err != nil {
@@ -1736,17 +1759,25 @@ func testValidateASR(t *testing.T) {
 			cfg  ASRConfig
 			want string
 		}{
-			{ASRConfig{Engine: ASREngineWhistle, Remote: "http://localhost:8000"}, "provider and remote must be empty"},
-			{ASRConfig{Engine: ASREngineWhistle, Provider: "llamacpp"}, "provider and remote must be empty"},
-			{ASRConfig{Engine: ASREngineNemoSpeech}, `voice.asr.model "" is not a NeMo-Speech model`},
-			{ASRConfig{Engine: ASREngineNemoSpeech, Model: "nvidia/parakeet-tdt-0.6b-v3"}, "is not a NeMo-Speech model"},
-			{ASRConfig{Engine: ASREngineNemoSpeech, Model: "parakeet-tdt", Provider: "llamacpp"}, "voice.asr.provider is only used with the genai engine"},
-			{ASRConfig{Engine: ASREngineNemoSpeech, Model: "parakeet-tdt", Remote: "http://127.0.0.1:8080/v1"}, "voice.asr.remote must not contain a path"},
-			{ASRConfig{Engine: ASREngineNemoSpeech, Model: "parakeet-tdt", ContextSize: 32768}, "voice.asr.context_size requires a managed llama.cpp server"},
-			{ASRConfig{Engine: ASREngineVosk}, `voice.asr.model "" is not a Vosk model`},
-			{ASRConfig{Engine: ASREngineVosk, Model: "vosk-model-fr-0.22"}, "is not a Vosk model"},
-			{ASRConfig{Engine: ASREngineVosk, Model: string(vosk.English), Provider: "llamacpp"}, "voice.asr.provider is only used with the genai engine"},
-			{ASRConfig{Engine: ASREngineVosk, Model: string(vosk.English), Remote: "ws://127.0.0.1:2700"}, "voice.asr.remote must use http:// or https://"},
+			{ASRConfig{}, "voice.asr.engine is required"},
+			{ASRConfig{Engine: "parakeet"}, `voice.asr.engine "parakeet" is not supported`},
+			{ASRConfig{Engine: ASREngineCrispASR, Server: ModelServerManaged}, `voice.asr.model "" is not a CrispASR model`},
+			{ASRConfig{Engine: ASREngineCrispASR, Server: ModelServerManaged, Model: "cohere-transcribe-2.0-nano"}, "is not a CrispASR model"},
+			{ASRConfig{Engine: ASREngineCrispASR, Server: ModelServerManaged, Model: string(crispasr.Nano), Provider: "cohere"}, "voice.asr.provider is only used with the genai engine"},
+			{ASRConfig{Engine: ASREngineCrispASR, Model: string(crispasr.Nano), Server: "ws://127.0.0.1:8080"}, "voice.asr.server must use http:// or https://"},
+			{ASRConfig{Engine: ASREngineCrispASR, Server: ModelServerManaged, Model: string(crispasr.Nano), ContextSize: 32768}, "voice.asr.context_size requires provider llamacpp with server = \"managed\""},
+			{ASRConfig{Engine: "whistle"}, `voice.asr.engine "whistle" is not supported`},
+			{ASRConfig{Engine: ASREngineGenAI, Provider: "gemini", Server: ModelServerManaged, Model: "gemini-3.5-transcribe-live"}, `voice.asr.server = "managed" needs a local engine or provider llamacpp: use a URL that overrides the hosted endpoint, or omit it for the hosted API`},
+			{ASRConfig{Engine: ASREngineNemoSpeech, Server: ModelServerManaged}, `voice.asr.model "" is not a NeMo-Speech model`},
+			{ASRConfig{Engine: ASREngineNemoSpeech, Model: "parakeet-tdt"}, `voice.asr.server is required: use "managed" or a server URL`},
+			{ASRConfig{Engine: ASREngineNemoSpeech, Server: ModelServerManaged, Model: "nvidia/parakeet-tdt-0.6b-v3"}, "is not a NeMo-Speech model"},
+			{ASRConfig{Engine: ASREngineNemoSpeech, Server: ModelServerManaged, Model: "parakeet-tdt", Provider: "llamacpp"}, "voice.asr.provider is only used with the genai engine"},
+			{ASRConfig{Engine: ASREngineNemoSpeech, Model: "parakeet-tdt", Server: "http://127.0.0.1:8080/v1"}, "voice.asr.server must not contain a path"},
+			{ASRConfig{Engine: ASREngineNemoSpeech, Server: ModelServerManaged, Model: "parakeet-tdt", ContextSize: 32768}, "voice.asr.context_size requires provider llamacpp with server = \"managed\""},
+			{ASRConfig{Engine: ASREngineVosk, Server: ModelServerManaged}, `voice.asr.model "" is not a Vosk model`},
+			{ASRConfig{Engine: ASREngineVosk, Server: ModelServerManaged, Model: "vosk-model-fr-0.22"}, "is not a Vosk model"},
+			{ASRConfig{Engine: ASREngineVosk, Server: ModelServerManaged, Model: string(vosk.English), Provider: "llamacpp"}, "voice.asr.provider is only used with the genai engine"},
+			{ASRConfig{Engine: ASREngineVosk, Model: string(vosk.English), Server: "ws://127.0.0.1:2700"}, "voice.asr.server must use http:// or https://"},
 		}
 		for i := range cases {
 			tc := &cases[i]
@@ -1762,8 +1793,8 @@ func testResolvedConfigChoices(t *testing.T) {
 	cfg := ResolvedConfig{Runtime: testRuntime,
 		Realtime: []RealtimeConfig{{ID: "live", Label: "Gemini Live", Provider: "gemini", Model: "gemini-3.8-live"}},
 		LLM: []LLMConfig{
-			{ID: "remote", Label: "Remote LLM", Provider: "openaicompatible", Remote: "https://example.com/v1/chat/completions", APIKeyName: "REMOTE_KEY", Model: "chat-model"},
-			{ID: "local", Label: "Local LLM", Provider: "llamacpp", LlamaCPPServer: true, Model: "chat-model", ContextSize: 65536},
+			{ID: "remote", Label: "Remote LLM", Provider: "openaicompatible", Server: "https://example.com/v1/chat/completions", APIKeyName: "REMOTE_KEY", Model: "chat-model"},
+			{ID: "local", Label: "Local LLM", Provider: "llamacpp", Server: ModelServerManaged, Model: "chat-model", ContextSize: 65536},
 		},
 	}
 	if err := cfg.Validate(); err != nil {
@@ -1807,7 +1838,7 @@ func TestPipelineConfig(t *testing.T) {
 				c.TTS = TTSConfig{Engine: TTSEngineGenAI, Provider: "unknown", Model: "speech"}
 			}, "voice.tts.provider"},
 			{"missing provider TTS model", func(c *PipelineConfig) {
-				c.TTS = TTSConfig{Engine: TTSEngineGenAI, Provider: "llamacpp", ContextSize: 32768}
+				c.TTS = TTSConfig{Engine: TTSEngineGenAI, Provider: "llamacpp", ContextSize: 32768, Server: ModelServerManaged}
 			}, "voice.tts.model"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1833,9 +1864,9 @@ func testPipelineConfig() PipelineConfig {
 	return PipelineConfig{
 		ID:    "local",
 		Label: "Local",
-		ASR:   ASRConfig{Engine: ASREngineGenAI, Provider: "llamacpp", Model: "ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF:Q4_K_M", ContextSize: 32768},
-		LLM:   LLMConfig{ModelConfig: ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "unsloth/gemma-4-E2B-it-GGUF:UD-Q4_K_XL"}, ContextSize: 65536},
-		TTS:   TTSConfig{Engine: TTSEngineKittenTTS, Voice: "Jasper", Model: "KittenML/kitten-tts-2"},
+		ASR:   ASRConfig{Engine: ASREngineGenAI, Provider: "llamacpp", Server: ModelServerManaged, Model: "ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF:Q4_K_M", ContextSize: 32768},
+		LLM:   LLMConfig{ModelConfig: ModelConfig{Provider: "llamacpp", Server: ModelServerManaged, Model: "unsloth/gemma-4-E2B-it-GGUF:UD-Q4_K_XL"}, ContextSize: 65536},
+		TTS:   TTSConfig{Engine: TTSEngineKittenTTS, Voice: "Jasper", Server: ModelServerManaged, Model: "KittenML/kitten-tts-2"},
 	}
 }
 
@@ -2029,10 +2060,9 @@ max_instances = 2
 [[realtime]]
 id = "native"
 label = "Native"
-llamacppsrv = true
 provider = "llamacpp"
 auth = "codex"
-remote = "http://127.0.0.1:8081"
+server = "http://127.0.0.1:8081"
 model = "org/model"
 effort = "high"
 openrouter_sort = "latency"
@@ -2056,7 +2086,7 @@ id = "ears"
 label = "Ears"
 engine = "vosk"
 provider = "p"
-remote = "ws://127.0.0.1:2700"
+server = "ws://127.0.0.1:2700"
 model = "vosk-model"
 context_size = 1024
 slots = 6
@@ -2065,7 +2095,7 @@ id = "mouth"
 label = "Mouth"
 engine = "kittentts"
 provider = "p"
-remote = "r"
+server = "r"
 model = "kitten"
 voice = "Kore"
 context_size = 2048
@@ -2092,13 +2122,13 @@ tts = "mouth"
 			Runtime: RuntimeConfig{IdleTimeoutSeconds: 60, MaxInstances: 2},
 			Realtime: []RealtimeConfig{{
 				ID: "native", Label: "Native",
-				LlamaCPPServer: true, Provider: "llamacpp", Auth: "codex", Remote: "http://127.0.0.1:8081", Model: "org/model",
+				Provider: "llamacpp", Auth: "codex", Server: "http://127.0.0.1:8081", Model: "org/model",
 				Effort: "high", OpenRouterSort: "latency", APIKeyName: "REALTIME_KEY",
 				Staged: true, CacheDir: "cache", Threads: 4, Slots: 3, ContextSize: 4096, MaxOutputTokens: 512,
 			}},
-			ASR:   []ASRConfig{{ID: "ears", Label: "Ears", Engine: ASREngineVosk, Provider: "p", Remote: "ws://127.0.0.1:2700", Model: "vosk-model", ContextSize: 1024, Slots: 6}},
+			ASR:   []ASRConfig{{ID: "ears", Label: "Ears", Engine: ASREngineVosk, Provider: "p", Server: "ws://127.0.0.1:2700", Model: "vosk-model", ContextSize: 1024, Slots: 6}},
 			LLM:   []LLMConfig{{ID: "chat", Label: "Chat", Provider: "openaicompatible", Model: "chat-model", APIKeyName: "CHAT_KEY", ContextSize: 8192, Slots: 5}},
-			TTS:   []TTSConfig{{ID: "mouth", Label: "Mouth", Engine: TTSEngineKittenTTS, Provider: "p", Remote: "r", Model: "kitten", Voice: "Kore", ContextSize: 2048, Slots: 7}},
+			TTS:   []TTSConfig{{ID: "mouth", Label: "Mouth", Engine: TTSEngineKittenTTS, Provider: "p", Server: "r", Model: "kitten", Voice: "Kore", ContextSize: 2048, Slots: 7}},
 			Voice: []VoiceConfig{{ID: "preset", Label: "Preset", ASR: "ears", LLM: "chat", TTS: "mouth"}},
 		},
 		AutoUpdate: "10 3 * * *",
