@@ -866,6 +866,7 @@ it("publishes invocation-only context without following later manual selections"
 
 it("bounds a non-cooperating context publication and permits a later same-item retry", async () => {
   vi.useFakeTimers();
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
   const signals: AbortSignal[] = [];
   const publish = vi.fn((_key: string | null, _current: () => boolean, signal: AbortSignal) => {
     signals.push(signal);
@@ -886,9 +887,14 @@ it("bounds a non-cooperating context publication and permits a later same-item r
     expect(scope.contextPublication()).toEqual({ failure: null, pending: false });
     expect(publish).toHaveBeenCalledTimes(2);
     expect(createPublisher).toHaveBeenCalledOnce();
+    expect(warning).toHaveBeenCalledExactlyOnceWith("Voice context operation failed", {
+      operation: "publish",
+      failure: "timeout",
+    });
   } finally {
     scope.dispose();
     vi.useRealTimers();
+    warning.mockRestore();
   }
 });
 

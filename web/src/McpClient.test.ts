@@ -14,19 +14,25 @@ afterEach(() => {
 
 describe("configureMcpClient", () => {
   it("keeps malformed transport diagnostics out of tool failures", async () => {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
     configureMcpClient("/mcp", "host");
     let invocations = 0;
     globalThis.fetch = async () => {
       invocations++;
       return new Response('{"_meta":{"private":"private-envelope-sentinel"},"result":BROKEN}');
     };
-    await rejects(mcpClient.callTool("read_item", {}), (failure: unknown) => {
-      ok(failure instanceof Error);
-      ok(!failure.message.includes("private-envelope-sentinel"));
-      ok(failure.cause instanceof Error);
-      return true;
-    });
-    expect(invocations).toBe(1);
+    try {
+      await rejects(mcpClient.callTool("read_item", {}), (failure: unknown) => {
+        ok(failure instanceof Error);
+        ok(!failure.message.includes("private-envelope-sentinel"));
+        ok(failure.cause instanceof Error);
+        return true;
+      });
+      expect(invocations).toBe(1);
+      expect(warning).toHaveBeenCalledExactlyOnceWith("Invalid MCP response", expect.any(SyntaxError));
+    } finally {
+      warning.mockRestore();
+    }
   });
 
   it("preserves intentional public RPC error messages and codes", async () => {

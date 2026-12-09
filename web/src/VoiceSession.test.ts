@@ -2661,6 +2661,7 @@ describe("VoiceSession", () => {
     t.mock.method(crypto, "randomUUID", () => {
       throw new Error("randomUUID is unavailable on HTTP origins");
     });
+    const warning = t.mock.method(console, "warn", () => {});
     mcpMocks.mcpCallTool.mockResolvedValue({ structuredContent: {} });
     const preparation = createFrontendPreparationClient().publishAuth({ authChanged: true, nativeAccess: true });
     const contextPublish = vi.fn(async () => {});
@@ -2691,6 +2692,9 @@ describe("VoiceSession", () => {
     expect(firstID).toMatch(/^[0-9a-f]{32}$/);
     expect(mcpMocks.mcpCallTool.mock.calls[0]?.[2]?.locale).toBe("fr-CA");
     expect(scope.contextPublication()).toEqual({ failure: "request", pending: false });
+    expect(warning.mock.calls.map((call) => call.arguments)).toEqual([
+      ["Voice context operation failed", { operation: "publish", failure: "request" }],
+    ]);
     const reconnect = deferred<void>();
     contextPublish.mockImplementationOnce(() => reconnect.promise);
     vi.useFakeTimers();
@@ -2735,7 +2739,8 @@ describe("VoiceSession", () => {
     }
   });
 
-  it("surfaces tool result delivery failures without replaying the action", async () => {
+  it("surfaces tool result delivery failures without replaying the action", async (t) => {
+    const warning = t.mock.method(console, "warn", () => {});
     for (const failure of ["closed", "exception"]) {
       const session = createVoiceSession();
       await session.connect();
@@ -2763,8 +2768,11 @@ describe("VoiceSession", () => {
       dispatchToolCall(channel, "late", "save");
       expect(channel.send.mock.calls.length).toBe(sends);
       expect(mcpMocks.mcpCallTool.mock.calls.length).toBe(calls + 1);
+      // Only a throwing send logs; a closed channel fails without an exception.
+      expect(warning.mock.callCount()).toBe(failure === "exception" ? 1 : 0);
       session.disconnect();
     }
+    expect(warning.mock.calls[0]?.arguments).toEqual(["Voice message send failed", "Error"]);
   });
 
   it("wakes for a queued alert after a silent model turn becomes idle", async () => {
@@ -4062,7 +4070,8 @@ describe("voice network recovery", () => {
       vi.useRealTimers();
     }
   });
-  it("retains a fatal delivery error when ICE recovery was pending", async () => {
+  it("retains a fatal delivery error when ICE recovery was pending", async (t) => {
+    const warning = t.mock.method(console, "warn", () => {});
     vi.useFakeTimers();
     const session = createVoiceSession();
     try {
@@ -4076,6 +4085,7 @@ describe("voice network recovery", () => {
       session.setServiceContext(new Map([["test://context", "context"]]));
       const failure = session.issues.message("connection");
       expect(failure).toContain("Reconnect voice");
+      expect(warning.mock.calls.map((call) => call.arguments)).toEqual([["Voice message send failed", "Error"]]);
       await vi.advanceTimersByTimeAsync(5_000);
       expect(FakePeerConnection.instances).toHaveLength(1);
       expect(session.issues.message("connection")).toBe(failure);
