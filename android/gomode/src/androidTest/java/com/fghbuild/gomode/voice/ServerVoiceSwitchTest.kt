@@ -40,8 +40,10 @@ import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.GoModeApp
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.Dispatcher
@@ -161,7 +163,18 @@ class ServerVoiceSwitchTest {
                         ) { cookie.toolResults.any { it.optString("id") == "direct-cookie" } }
                         // A declared tool's result arrives without the catalog envelope.
                         assertEquals("cookie", cookie.toolResult("direct-cookie").getString("source"))
-                        composeRule.waitUntil(30_000) { bearer.pageReady }
+                        // The bearer page publishes its tools before its sign-in reaches the app, and the
+                        // catalog prepares its MCP tools after that. A switch before both complete declares
+                        // only native tools, then restarts once the bearer is ready; await what the
+                        // declaration requires instead of the page's publication.
+                        val bearerSettings =
+                            repository.settings.value.let { settings ->
+                                settings.copy(
+                                    activeServiceId = bearerID,
+                                    activeServiceURL = settings.services.single { it.id == bearerID }.url,
+                                )
+                            }
+                        withContext(Dispatchers.Main) { shellOwner.prepareCall(bearerSettings) {} }
 
                         first.send(
                             """{"kind":"tool.call","id":"switch","name":"switch_server",""" +
