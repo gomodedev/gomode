@@ -1162,6 +1162,10 @@ describe("VoiceOverlay notifications", () => {
   });
 });
 
+// shownCount formats a count in the host locale as getByText sees it: the
+// default normalizer collapses the no-break spaces some locales group with.
+const shownCount = (value: number) => value.toLocaleString().replace(/\s+/g, " ");
+
 it("discloses reported usage after disconnect with zero distinct from unavailable", async () => {
   voiceSession.issues.raise("connection", "Gateway offline", null);
   voiceSession.setState((state) => ({
@@ -1209,20 +1213,24 @@ it("discloses reported usage after disconnect with zero distinct from unavailabl
   expect(toggle).not.toBeChecked();
   await user.click(toggle);
   expect(localStorage.getItem("gomode.voiceUsageStats")).toBe("on");
-  expect(within(screen.getByRole("region", { name: "Usage" })).getByText("1,234")).toBeVisible();
+  expect(within(screen.getByRole("region", { name: "Usage" })).getByText(shownCount(1234))).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Close voice settings" }));
   const table = screen.getByRole("region", { name: "Usage" });
-  expect(within(table).getByText("1,234")).toBeVisible();
+  expect(within(table).getByText(shownCount(1234))).toBeVisible();
   expect(within(table).getByText("0")).toBeVisible();
   expect(within(table).getByText("128")).toBeVisible();
   expect(
-    within(table).getByRole("img", { name: "Input tokens: 1,234" }).querySelector('[data-icon="arrowUpward"]'),
+    within(table)
+      .getByRole("img", { name: `Input tokens: ${(1234).toLocaleString()}` })
+      .querySelector('[data-icon="arrowUpward"]'),
   ).not.toBeNull();
   expect(
     within(table).getByRole("img", { name: "Cached input tokens: 128" }).querySelector('[data-icon="cached"]'),
   ).not.toBeNull();
   expect(
-    within(table).getByRole("img", { name: "Context tokens: 2,048 / 8,192" }).querySelector('[data-icon="dataUsage"]'),
+    within(table)
+      .getByRole("img", { name: `Context tokens: ${(2048).toLocaleString()} / ${(8192).toLocaleString()}` })
+      .querySelector('[data-icon="dataUsage"]'),
   ).not.toBeNull();
   const inputMetric = screen.getByRole("img", { name: "Input tokens: 234" });
   expect(inputMetric).toBeVisible();
@@ -1260,7 +1268,7 @@ it("discloses reported usage after disconnect with zero distinct from unavailabl
   expect(toggle).not.toBeChecked();
   await user.click(toggle);
   await user.keyboard("{Escape}");
-  expect(within(screen.getByRole("region", { name: "Usage" })).getByText("1,234")).toBeVisible();
+  expect(within(screen.getByRole("region", { name: "Usage" })).getByText(shownCount(1234))).toBeVisible();
   voiceSession.issues.resolve("connection");
   voiceSession.setState((state) => ({ ...state, usage: null, connected: true }));
   expect(within(screen.getByRole("region", { name: "Usage" })).getByText("Not reported")).toBeVisible();
