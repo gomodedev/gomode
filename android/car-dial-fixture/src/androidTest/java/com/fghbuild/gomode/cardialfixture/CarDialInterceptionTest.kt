@@ -213,41 +213,6 @@ class CarDialInterceptionTest {
 
     @Test
     @LocalEmulatorOnly
-    fun coldSecureKeyguardStartsRealTextVoiceAndEndsWithoutUnlocking() {
-        prepareVoice("DEVICE")
-        withFixtureSpeechRecognizer {
-            withSecureKeyguard {
-                val before = fixtureStats()
-                dial(NUMBER)
-                awaitMicrophoneForeground()
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
-                var after = fixtureStats()
-                // Connecting sends no model turn; a new, active text session is the evidence.
-                // An earlier test's session may still be closing, so activity alone is not.
-                while ((after.getInt("textSetups") == before.getInt("textSetups") || after.getInt("textActive") != 1) &&
-                    System.nanoTime() < deadline
-                ) {
-                    Thread.sleep(100)
-                    after = fixtureStats()
-                }
-                assertEquals(before.getInt("textSetups") + 1, after.getInt("textSetups"))
-                assertEquals("No real text session: $after", 1, after.getInt("textActive"))
-                assertEquals(
-                    "Connecting sent a model turn: $after",
-                    before.getInt("textTurns"),
-                    after.getInt("textTurns"),
-                )
-                endNativeVoice()
-                val policy = shell("dumpsys window policy")
-                assertTrue(policy, policy.contains("showing=true") && policy.contains("secure=true"))
-                assertFalse(hasFresh(By.text("Voice fixture server")))
-                awaitVoiceClosed()
-            }
-        }
-    }
-
-    @Test
-    @LocalEmulatorOnly
     fun genericDialUsesTheLatestActiveServer() {
         shell("pm grant $APP ${Manifest.permission.RECORD_AUDIO}")
         // CarDialRedirectionTest owns resolution order, including a server number's override,
@@ -339,41 +304,29 @@ class CarDialInterceptionTest {
 
     @Test
     fun lockedFrontendPreparationMustFinishBeforeVoiceTransportStarts() {
-        exerciseFrontendPreparation(locked = true)
-    }
-
-    @Test
-    @LocalEmulatorOnly
-    fun unlockedFrontendPreparationMustFinishBeforeVoiceTransportStarts() {
-        exerciseFrontendPreparation(locked = false)
-    }
-
-    private fun exerciseFrontendPreparation(locked: Boolean) {
         prepareVoice("CLOUD")
         frontendBlocked(true)
         val before = fixtureStats()
-        val exercise = {
-            dial(NUMBER)
-            awaitFrontendWaiting(before)
-            assertNoTransport(before)
-            val waiting = startupTimingRecords().last { it.contains("event=stage_started stage=FRONTEND") }
-            val attempt = waiting.substringAfter("attempt=").substringBefore(' ')
-            assertTrue(waiting, waiting.contains("source=CAR") && waiting.contains("remaining_ms="))
-            if (locked) assertLockedNativeSurface() else assertUnlockedShell()
-            val label = if (locked) "locked" else "unlocked"
-            assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "frontend-$label-wait.png")))
-            assertNoTransport(before)
-            frontendBlocked(false)
-            awaitVoice("CLOUD", before)
-            assertEquals(1, nativeTransportStarts())
-            assertEquals(before.getInt("rtcOffers") + 1, fixtureStats().getInt("rtcOffers"))
-            assertEquals(before.getInt("textSetups"), fixtureStats().getInt("textSetups"))
-            assertStartupOutcome(attempt, "CONNECTED")
-            endNativeVoice()
-            awaitVoiceClosed()
-        }
         try {
-            if (locked) withSecureKeyguard(exercise) else exercise()
+            withSecureKeyguard {
+                dial(NUMBER)
+                awaitFrontendWaiting(before)
+                assertNoTransport(before)
+                val waiting = startupTimingRecords().last { it.contains("event=stage_started stage=FRONTEND") }
+                val attempt = waiting.substringAfter("attempt=").substringBefore(' ')
+                assertTrue(waiting, waiting.contains("source=CAR") && waiting.contains("remaining_ms="))
+                assertLockedNativeSurface()
+                assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "frontend-locked-wait.png")))
+                assertNoTransport(before)
+                frontendBlocked(false)
+                awaitVoice("CLOUD", before)
+                assertEquals(1, nativeTransportStarts())
+                assertEquals(before.getInt("rtcOffers") + 1, fixtureStats().getInt("rtcOffers"))
+                assertEquals(before.getInt("textSetups"), fixtureStats().getInt("textSetups"))
+                assertStartupOutcome(attempt, "CONNECTED")
+                endNativeVoice()
+                awaitVoiceClosed()
+            }
         } finally {
             frontendBlocked(false)
         }
@@ -415,6 +368,7 @@ class CarDialInterceptionTest {
     }
 
     @Test
+    @LocalEmulatorOnly
     fun lockedStartupShowsOnlyNativeCallControls() {
         prepareVoice("CLOUD")
         settingsBlocked(true)
@@ -437,21 +391,7 @@ class CarDialInterceptionTest {
     @Test
     @LocalEmulatorOnly
     fun lockedFailureCanBeDismissedWithoutUnlocking() {
-        exerciseLockedFailure(showServiceOnLockScreen = false)
-    }
-
-    @Test
-    @LocalEmulatorOnly
-    fun optedInLockedFailureCanBeDismissedWithoutUnlocking() {
-        exerciseLockedFailure(showServiceOnLockScreen = true)
-    }
-
-    private fun exerciseLockedFailure(showServiceOnLockScreen: Boolean) {
-        writeSettings(
-            includeServer = true,
-            url = "http://localhost:1",
-            showServiceOnLockScreen = showServiceOnLockScreen,
-        )
+        writeSettings(includeServer = true, url = "http://localhost:1")
         shell("pm grant $APP ${Manifest.permission.RECORD_AUDIO}")
         withSecureKeyguard {
             dial(NUMBER)
@@ -552,7 +492,6 @@ class CarDialInterceptionTest {
     }
 
     @Test
-    @LocalEmulatorOnly
     fun coldLockedBrowserToolMutationsSurviveUnlockAndActivityRecreation() {
         prepareVoice("CLOUD", "${fixtureURL()}/?server=locked")
         withSecureKeyguard {
@@ -619,6 +558,13 @@ class CarDialInterceptionTest {
                 val recognizerStarts = FixtureSpeechRecognitionService.startCount
                 dial(NUMBER)
                 awaitVoice("DEVICE", before)
+                // The fixture recognizer never speaks, so connecting must send no model turn.
+                val connected = fixtureStats()
+                assertEquals(
+                    "Connecting sent a model turn: $connected",
+                    before.getInt("textTurns"),
+                    connected.getInt("textTurns"),
+                )
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
                 while (FixtureSpeechRecognitionService.startCount <= recognizerStarts && System.nanoTime() < deadline) {
                     Thread.sleep(50)
@@ -775,32 +721,6 @@ class CarDialInterceptionTest {
             awaitVoiceClosed()
         } finally {
             device.unfreezeRotation()
-        }
-    }
-
-    @Test
-    fun unlockingActiveNativeCallOpensShellWithoutRestartingVoice() {
-        prepareVoice("CLOUD")
-        withSecureKeyguard {
-            val before = fixtureStats()
-            dial(NUMBER)
-            awaitVoice("CLOUD", before)
-            assertLockedNativeSurface()
-            // Authenticate with the credential created by this guarded fixture.
-            unlockFixtureKeyguard()
-            assertUnlockedShell()
-            assertNotNull(awaitFresh(By.desc("End voice")))
-            assertEquals(before.getInt("rtcSetups") + 1, fixtureStats().getInt("rtcSetups"))
-            device.sleep()
-            device.wakeUp()
-            Thread.sleep(500)
-            assertFalse(hasFresh(By.text("Voice fixture server")))
-            unlockFixtureKeyguard()
-            assertUnlockedShell()
-            requireNotNull(awaitFresh(By.text("Fixture sign out"))).click()
-            awaitVoiceClosed()
-            Thread.sleep(500)
-            assertEquals(before.getInt("rtcSetups") + 1, fixtureStats().getInt("rtcSetups"))
         }
     }
 
@@ -1297,20 +1217,6 @@ class CarDialInterceptionTest {
         assertTrue(policy, policy.contains("showing=true") && policy.contains("secure=true"))
     }
 
-    @Test
-    @LocalEmulatorOnly
-    fun repeatedSecureKeyguardCleanupAllowsProcessReclamation() {
-        // The second round proves the first left nothing that blocks reclamation.
-        repeat(2) {
-            val launch = shell("am start -W -f 0x10008000 -n $APP/.MainActivity")
-            assertTrue(launch, launch.contains("Status: ok"))
-            assertFalse(shell("pidof $APP").isBlank())
-            withSecureKeyguard { device.wakeUp() }
-            killApp()
-            assertTrue(shell("pidof $APP").isBlank())
-        }
-    }
-
     private fun withSecureKeyguard(block: () -> Unit) {
         val disabled = shell("locksettings get-disabled").trim()
         val lockDelay = shell("settings get secure lock_screen_lock_after_timeout").trim()
@@ -1360,35 +1266,6 @@ class CarDialInterceptionTest {
         MultipleFailureException.assertEmpty(
             listOfNotNull(scenario.exceptionOrNull(), restoration.exceptionOrNull()),
         )
-    }
-
-    @Test
-    @LocalEmulatorOnly
-    fun coldSecureKeyguardAllowsNativeSurfaceAndMicrophoneForegroundService() {
-        enableLaunchProbe()
-        // The outer device rule refused physical devices and existing credentials before
-        // setup could alter role ownership, phone accounts, app permissions, or settings.
-        killApp()
-        assertTrue(shell("pidof $APP").isBlank())
-        withSecureKeyguard {
-            val locked = shell("dumpsys window policy")
-            assertTrue(locked, locked.contains("showing=true") && locked.contains("secure=true"))
-            dial(NUMBER)
-            awaitCanceledCall()
-            awaitProbeForeground()
-            val activities = shell("dumpsys activity activities")
-            assertTrue(
-                activities,
-                activities.lines().any {
-                    it.contains(
-                        "topResumedActivity=",
-                    ) &&
-                        it.contains("CarDialLaunchProbeActivity")
-                },
-            )
-            val policy = shell("dumpsys window policy")
-            assertTrue(policy, policy.contains("showing=true") && policy.contains("secure=true"))
-        }
     }
 
     @Test

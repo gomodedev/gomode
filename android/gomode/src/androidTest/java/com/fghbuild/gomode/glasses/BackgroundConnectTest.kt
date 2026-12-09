@@ -22,14 +22,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 // Documentation-range addresses that no glasses answer to.
 private const val ABSENT_HALO = "00:00:5E:00:53:11"
 private val ABSENT_ARM = G2Arm(G2Side.RIGHT, "00:00:5E:00:53:12", "Even G2_8_R_005312")
 private val ABSENT_DIRECT_ARM = G2Arm(G2Side.LEFT, "00:00:5E:00:53:13", "Even G2_8_L_005313")
 
-// AOSP's connection manager ends a direct connection after 30 s; this waits past it.
-private const val PAST_DIRECT_DEADLINE_MS = 40_000L
+// AOSP's connection manager ends a direct connection after 30 s.
+private val DIRECT_DEADLINE = 30.seconds
+
+// Bounds the wait for the stack to end the direct connection.
+private val DIRECT_DEADLINE_TIMEOUT = 35.seconds
+
+// How long the background connections must outlive the direct connection's end.
+private val PAST_DIRECT_DEADLINE = 2.seconds
 
 @RunWith(AndroidJUnit4::class)
 class BackgroundConnectTest {
@@ -43,6 +51,7 @@ class BackgroundConnectTest {
     @Test
     fun backgroundConnectionsToAbsentGlassesWaitPastTheDirectDeadlineUntilCancelled() =
         runBlocking(Dispatchers.Default) {
+            val started = TimeSource.Monotonic.markNow()
             val adapter = context.getSystemService(BluetoothManager::class.java).adapter
             val connector = G2GattConnector(context)
             val halo =
@@ -53,9 +62,12 @@ class BackgroundConnectTest {
             // The same stack ends a direct connection to an absent arm on its own.
             val direct = async { runCatching { connector.connect(ABSENT_DIRECT_ARM, background = false) } }
 
-            delay(PAST_DIRECT_DEADLINE_MS)
-            val directFailure = withTimeout(1) { direct.await() }.exceptionOrNull()
+            val directFailure = withTimeout(DIRECT_DEADLINE_TIMEOUT) { direct.await() }.exceptionOrNull()
+            val directEnded = started.elapsedNow()
             assertTrue("$directFailure", directFailure is G2LinkLostException)
+            // An earlier failure would not prove the background connections outlive the deadline.
+            assertTrue("Direct connection ended after $directEnded", directEnded >= DIRECT_DEADLINE)
+            delay(PAST_DIRECT_DEADLINE)
             assertTrue(halo.isActive)
             assertTrue(arm.isActive)
 

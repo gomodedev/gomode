@@ -73,7 +73,7 @@ func (f *fixture) routes() http.Handler {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(`<!doctype html><html lang="en"><title>Voice fixture</title>
-<h1>Voice fixture server</h1><button onclick="revokeFrontend()">Fixture sign out</button>
+<h1>Voice fixture server</h1>
 <p id="counter">Tool count: 0</p><script>
 document.body.append(document.createTextNode(location.href));
 const binding = window.goModeFrontendDocument;
