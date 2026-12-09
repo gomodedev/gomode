@@ -1,7 +1,8 @@
-"""Locate Android adb, select connected devices, and ensure stock emulator IPv4 routing."""
+"""Locate Android adb, select connected devices, and ensure stock emulator IPv4 routing and an unlocked screen."""
 
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,9 @@ from android_sdk import AVD_NAME
 
 _IPV4_RECOVERY_ATTEMPTS = 3
 _IPV4_ATTEMPT_WAIT_SECONDS = 15.0
+# A freshly booted emulator's SystemUI and a pending sleep transition can each take seconds to
+# accept a dismissal.
+_UNLOCK_SECONDS = 30.0
 
 
 def adb_path() -> str:
@@ -180,3 +184,43 @@ def ensure_emulator_ipv4_route(adb: str, serial: str, initial_wait_seconds: floa
         f"AndroidWifi did not provision an IPv4 default route after {_IPV4_RECOVERY_ATTEMPTS} attempts: "
         f"route={detail!r}; wifi={wifi_status!r}; wlan0={wlan_addr!r}"
     )
+
+
+def _screen_state(adb: str, serial: str) -> tuple[str, bool]:
+    """Return the device's power wakefulness and whether its keyguard shows."""
+    power = subprocess.run(
+        [adb, "-s", serial, "shell", "dumpsys", "power"], capture_output=True, text=True, timeout=10, check=True
+    ).stdout
+    window = subprocess.run(
+        [adb, "-s", serial, "shell", "dumpsys", "window"], capture_output=True, text=True, timeout=10, check=True
+    ).stdout
+    wakefulness = re.search(r"^\s*mWakefulness=(\w+)$", power, re.MULTILINE)
+    keyguard = re.search(r"\bisKeyguardShowing=(true|false)\b", window)
+    if wakefulness is None or keyguard is None:
+        raise RuntimeError(f"Could not read the screen state of {serial}")
+    return wakefulness[1], keyguard[1] == "true"
+
+
+def unlock_screen(adb: str, serial: str) -> None:
+    """Wake [serial] and dismiss its keyguard, returning once Android reports both.
+
+    Android ignores a wake or dismissal that arrives during a pending sleep or keyguard
+    transition, so both are reissued until dumpsys confirms them. A secure credential keeps the
+    keyguard until the deadline.
+    """
+    deadline = time.monotonic() + _UNLOCK_SECONDS
+    while True:
+        wakefulness, keyguard = _screen_state(adb, serial)
+        if wakefulness == "Awake" and not keyguard:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"{serial} did not wake and dismiss its keyguard in {_UNLOCK_SECONDS:.0f}s: "
+                f"wakefulness={wakefulness}, keyguard showing={keyguard}; "
+                "remove a secure credential with 'adb shell locksettings clear --old <PIN>'"
+            )
+        shell = [adb, "-s", serial, "shell"]
+        if wakefulness != "Awake":
+            subprocess.run([*shell, "input", "keyevent", "KEYCODE_WAKEUP"], capture_output=True, timeout=10, check=True)
+        subprocess.run([*shell, "wm", "dismiss-keyguard"], capture_output=True, timeout=10, check=True)
+        time.sleep(0.25)

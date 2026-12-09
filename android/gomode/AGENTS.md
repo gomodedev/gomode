@@ -51,7 +51,8 @@ existing secure credential and refuses unsupported devices before mutation.
 Without `--class`, it last runs the debug build's locked-voice scenario
 (`LockedVoiceScenarioActivity`) outside instrumentation, which would grant the
 microphone; `--module locked-voice` runs it alone. It sets a PIN, always
-removes it, and clears the app's data.
+removes it, restores the lock screen setting it found, and clears the app's
+data. Each run first waits until Android reports the screen awake and unlocked.
 A failed run ends with one command per module that reruns only its failed
 tests on the installed APKs.
 

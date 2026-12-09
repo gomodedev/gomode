@@ -6,10 +6,12 @@ Real model inference/transfers and documentation captures are excluded; run
 and fails a run whose logcat shows a local model load. Use
 --module and --class for focused app or independent Telecom instrumentation, and
 --ci for the subset that skips @LocalEmulatorOnly variants. --shard splits one
-module's instrumentation across emulators, so CI runs it in parallel jobs. Without --class, the
-debug app's locked-voice scenario runs last, outside instrumentation, on a
-PIN-locked screen whose PIN it always removes. A failed run ends with one command per
-module that reruns only its failed tests on the APKs it installed.
+module's instrumentation across emulators, so CI runs it in parallel jobs. A run
+starts once Android reports the screen awake and its keyguard dismissed. Without
+--class, the debug app's locked-voice scenario runs last, outside
+instrumentation, on a PIN-locked screen; it always removes the PIN, restores the
+lock screen setting it found, and leaves the screen awake and unlocked. A failed run ends with one command
+per module that reruns only its failed tests on the APKs it installed.
 """
 
 import argparse
@@ -35,6 +37,7 @@ from android_devices import (
     print_failure,
     ready_device_serials,
     selected_device_serial,
+    unlock_screen,
 )
 from android_sdk import find_sdkmanager
 
@@ -592,15 +595,19 @@ def run_suite(
 
 @contextlib.contextmanager
 def locked_screen(adb: str, serial: str) -> Iterator[None]:
-    """Lock the screen behind a PIN, turned off, and always remove the PIN."""
+    """Lock the screen behind a PIN, turned off, then restore the unlocked screen it found."""
+    # Setting a PIN enables the lock screen and clearing it disables it, whatever it was before.
+    disabled = shell(adb, serial, "locksettings", "get-disabled")
+    if disabled not in ("true", "false"):
+        raise RuntimeError(f"Could not read whether the lock screen is disabled: {disabled}")
     try:
         shell(adb, serial, "locksettings", "set-pin", LOCKED_VOICE_PIN)
         shell(adb, serial, "input", "keyevent", "KEYCODE_SLEEP")
         yield
     finally:
         shell(adb, serial, "locksettings", "clear", "--old", LOCKED_VOICE_PIN)
-        shell(adb, serial, "input", "keyevent", "KEYCODE_WAKEUP")
-        shell(adb, serial, "wm", "dismiss-keyguard")
+        shell(adb, serial, "locksettings", "set-disabled", disabled)
+        unlock_screen(adb, serial)
 
 
 def locked_voice_check(adb: str, serial: str, results: pathlib.Path, step: str) -> None:
@@ -635,8 +642,7 @@ def run_locked_voice(adb: str, serial: str, results: pathlib.Path, gateway: int)
         shell(adb, serial, "pm", "clear", APP_PACKAGE)
         for permission in ("BLUETOOTH_CONNECT", "POST_NOTIFICATIONS", "RECORD_AUDIO"):
             shell(adb, serial, "pm", "grant", APP_PACKAGE, "android.permission." + permission)
-        shell(adb, serial, "input", "keyevent", "KEYCODE_WAKEUP")
-        shell(adb, serial, "wm", "dismiss-keyguard")
+        unlock_screen(adb, serial)
         shell(adb, serial, "logcat", "-c")
         with (
             logcat_path.open("w") as logcat,
@@ -795,6 +801,8 @@ def main() -> int:
         serial = emulators[0]
     require_emulator(adb, serial)
     require_no_models(adb, serial)
+    # A previous run or a person can leave the screen off or locked, which fails UI tests.
+    unlock_screen(adb, serial)
     signal.signal(signal.SIGTERM, exit_on_signal)
     results_dir = new_results()
     started = time.monotonic()
