@@ -7,7 +7,8 @@ and fails a run whose logcat shows a local model load. Use
 --module and --class for focused app or independent Telecom instrumentation, and
 --ci for the subset that skips @LocalEmulatorOnly variants. Without --class, the
 debug app's locked-voice scenario runs last, outside instrumentation, on a
-PIN-locked screen whose PIN it always removes.
+PIN-locked screen whose PIN it always removes. A failed run ends with one command per
+module that reruns only its failed tests on the APKs it installed.
 """
 
 import argparse
@@ -18,6 +19,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -144,6 +146,9 @@ DEVICE_MODEL_DIRECTORY = "/data/local/tmp/llm"
 APP_MODEL_DIRECTORIES = ("no_backup/models", "files/models")
 # Logcat lines of a LiteRT-LM model load; only LiteRtLmRunner records LocalModelLoad diagnostics.
 MODEL_LOAD = re.compile(r"LocalModelLoad: local_load |liblitertlm_jni\.so|Initialized Google AI Edge LiteRT-LM")
+# AndroidJUnitRunner's status codes for an error and a failure. The watchdog and the locked-voice
+# scenario report theirs as a failure.
+FAILED_STATUSES = (-1, -2)
 
 
 @dataclasses.dataclass
@@ -158,6 +163,8 @@ class InstrumentationResult:
     passed: bool
     seconds: float
     tests: list[TestResult]
+    # Discovered tests that did not report a result, such as those after an instrumentation crash.
+    missing: list[str]
 
 
 def shell(adb: str, serial: str, *arguments: str) -> str:
@@ -511,7 +518,7 @@ def instrument(
             flush=True,
         )
     result = InstrumentationResult(
-        status == 0 and summary and completed and not failed, time.monotonic() - started, tests
+        status == 0 and summary and completed and not failed, time.monotonic() - started, tests, []
     )
     if not discovery and not result.passed:
         pull_device_external_files(adb, serial, target, results / f"{name}-device-files")
@@ -559,11 +566,13 @@ def run_suite(
             all(run.passed for run in runs),
             sum(run.seconds for run in runs),
             [test for run in runs for test in run.tests],
+            [],
         )
     else:
         result = instrument(adb, serial, results, name, runner, arguments, False)
     expected = {test.name for test in discovered.tests}
     actual = {test.name for test in result.tests}
+    result.missing = sorted(expected - actual)
     complete = expected == actual and len(result.tests) == len(discovered.tests)
     print(
         f"{name}: {len(result.tests)}/{len(discovered.tests)} tests in {result.seconds:.2f}s; "
@@ -572,7 +581,7 @@ def run_suite(
     )
     if not complete:
         print(
-            f"Missing tests: {sorted(expected - actual)}; unexpected tests: {sorted(actual - expected)}",
+            f"Missing tests: {result.missing}; unexpected tests: {sorted(actual - expected)}",
             file=sys.stderr,
         )
     result.passed &= complete
@@ -686,10 +695,33 @@ def run_locked_voice(adb: str, serial: str, results: pathlib.Path, gateway: int)
         shell(adb, serial, "am", "force-stop", APP_PACKAGE)
         shell(adb, serial, "pm", "clear", APP_PACKAGE)
     seconds = time.monotonic() - started
-    result = InstrumentationResult(passed, seconds, [TestResult(LOCKED_VOICE_NAME, seconds, 0 if passed else -2)])
+    result = InstrumentationResult(passed, seconds, [TestResult(LOCKED_VOICE_NAME, seconds, 0 if passed else -2)], [])
     print(f"locked-voice: passed={passed} in {seconds:.2f}s; logcat: {logcat_path}", flush=True)
     (results / "locked-voice.json").write_text(json.dumps(dataclasses.asdict(result), indent=2) + "\n")
     return result
+
+
+def failed_tests(result: InstrumentationResult) -> list[str]:
+    """Return the tests in [result] that failed or never reported a result."""
+    return [test.name for test in result.tests if test.status in FAILED_STATUSES] + result.missing
+
+
+def rerun_commands(failed: dict[str, list[str]], ci: bool) -> list[str]:
+    """Return one command per --module in [failed] that reruns only its tests on the installed APKs."""
+    commands = []
+    for module, tests in failed.items():
+        if not tests:
+            continue
+        command = ["uv", "run", "--locked", "python", "scripts/android_e2e.py", "--module", module]
+        if module != "locked-voice":
+            # AndroidJUnitRunner's class argument takes a comma-separated list. Each suite keeps its
+            # annotation filters, so a @DeniedMicrophonePermission case still runs in its own process.
+            command.extend(("--class", ",".join(dict.fromkeys(tests))))
+        if ci:
+            command.append("--ci")
+        command.append("--skip-build")
+        commands.append(shlex.join(command))
+    return commands
 
 
 def new_results() -> pathlib.Path:
@@ -748,7 +780,8 @@ def main() -> int:
     selection = {"class": args.test_class} if args.test_class else {}
     app_excluded = [*EXCLUDED, APP_LOCAL_ONLY] if args.ci else EXCLUDED
     telecom_excluded = {"notAnnotation": TELECOM_LOCAL_ONLY} if args.ci else {}
-    results: list[InstrumentationResult] = []
+    # Each suite's result, keyed by the --module that reruns it.
+    results: list[tuple[str, InstrumentationResult]] = []
     with (
         hosted_fixture() as hosted,
         gateway_fixture(results_dir) as (gateway, production),
@@ -762,49 +795,46 @@ def main() -> int:
                 "productionGatewayBaseUrl": f"http://localhost:{production}",
                 **selection,
             }
-            results.append(
-                run_suite(
-                    adb,
-                    serial,
-                    results_dir,
-                    "app-microphone-denied",
-                    APP_RUNNER,
-                    {**arguments, "annotation": DENIED_MICROPHONE, "notAnnotation": ",".join(app_excluded)},
-                    True,
-                )
+            denied = run_suite(
+                adb,
+                serial,
+                results_dir,
+                "app-microphone-denied",
+                APP_RUNNER,
+                {**arguments, "annotation": DENIED_MICROPHONE, "notAnnotation": ",".join(app_excluded)},
+                True,
             )
+            results.append(("app", denied))
             ensure_emulator_ipv4_route(adb, serial, 2.0)
-            results.append(
-                run_suite(
-                    adb,
-                    serial,
-                    results_dir,
-                    "app",
-                    APP_RUNNER,
-                    {**arguments, "notAnnotation": ",".join([*app_excluded, DENIED_MICROPHONE])},
-                    False,
-                )
+            app = run_suite(
+                adb,
+                serial,
+                results_dir,
+                "app",
+                APP_RUNNER,
+                {**arguments, "notAnnotation": ",".join([*app_excluded, DENIED_MICROPHONE])},
+                False,
             )
+            results.append(("app", app))
         if module in (None, "telecom"):
             ensure_emulator_ipv4_route(adb, serial, 2.0)
-            results.append(
-                run_suite(
-                    adb,
-                    serial,
-                    results_dir,
-                    "telecom",
-                    TELECOM_RUNNER,
-                    {"baseUrl": f"http://localhost:{gateway}", **telecom_excluded, **selection},
-                    False,
-                )
+            telecom = run_suite(
+                adb,
+                serial,
+                results_dir,
+                "telecom",
+                TELECOM_RUNNER,
+                {"baseUrl": f"http://localhost:{gateway}", **telecom_excluded, **selection},
+                False,
             )
+            results.append(("telecom", telecom))
         # Last: its app data clear also clears the roles and grants that the suites above set up.
         if module in (None, "locked-voice") and not args.test_class:
             ensure_emulator_ipv4_route(adb, serial, 2.0)
-            results.append(run_locked_voice(adb, serial, results_dir, gateway))
-    count = sum(len(result.tests) for result in results)
+            results.append(("locked-voice", run_locked_voice(adb, serial, results_dir, gateway)))
+    count = sum(len(result.tests) for _, result in results)
     loads = model_loads(results_dir)
-    passed = all(result.passed for result in results) and count > 0 and not loads
+    passed = all(result.passed for _, result in results) and count > 0 and not loads
     if not count:
         print("No model-free tests matched the selection.", file=sys.stderr)
     if loads:
@@ -814,6 +844,12 @@ def main() -> int:
         f"passed={passed}; results: {results_dir}",
         flush=True,
     )
+    failed: dict[str, list[str]] = {}
+    for name, result in results:
+        failed.setdefault(name, []).extend(failed_tests(result))
+    commands = rerun_commands(failed, args.ci)
+    if commands:
+        print("Rerun the failed tests:", *commands, sep="\n  ", flush=True)
     return 0 if passed else 1
 
 

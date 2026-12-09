@@ -52,6 +52,8 @@ Without `--class`, it last runs the debug build's locked-voice scenario
 (`LockedVoiceScenarioActivity`) outside instrumentation, which would grant the
 microphone; `--module locked-voice` runs it alone. It sets a PIN, always
 removes it, and clears the app's data.
+A failed run ends with one command per module that reruns only its failed
+tests on the installed APKs.
 
 Ordinary tests need no inclusion annotation. Mark real inference or large model
 transfers with `@ModelAcceptance` and documentation captures with
