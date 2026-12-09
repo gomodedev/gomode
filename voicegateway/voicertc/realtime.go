@@ -45,8 +45,8 @@ type llamaRealtimeBackend struct {
 	staged   *localStackRuntime
 }
 
-func newLlamaRealtimeBackend(ctx context.Context, log *slog.Logger, cfg voicegateway.RealtimeConfig) (*llamaRealtimeBackend, error) {
-	b := &llamaRealtimeBackend{log: log, cfg: cfg, slots: make(chan struct{}, cfg.Slots)}
+func newLlamaRealtimeBackend(ctx context.Context, log *slog.Logger, cfg *voicegateway.RealtimeConfig) (*llamaRealtimeBackend, error) {
+	b := &llamaRealtimeBackend{log: log, cfg: *cfg, slots: make(chan struct{}, cfg.Slots)}
 	remote := cfg.Remote
 	if remote == "" {
 		parts := strings.SplitN(cfg.Model, "/", 3)
@@ -91,13 +91,14 @@ func newLlamaRealtimeBackend(ctx context.Context, log *slog.Logger, cfg voicegat
 	}
 	b.provider = provider
 	if cfg.Staged {
+		client := provider.(*llamacpp.Client) //nolint:forcetypeassert // The llamacpp provider is a *llamacpp.Client.
 		b.staged = &localStackRuntime{
 			log:         log,
 			stagedAudio: true,
 			llm:         &genaiLLMAdapter{provider: provider, effort: cfg.Effort, audioInput: true, maxOutputTokens: cfg.MaxOutputTokens},
 			// Staged sessions support English only: the fixed TTS language
 			// rejects any other at session.setup.
-			tts: &llamaTTSAdapter{log: log, client: provider.(*llamacpp.Client), model: cmp.Or(cfg.Model, cfg.ID), lang: "en"},
+			tts: &llamaTTSAdapter{log: log, client: client, model: cmp.Or(cfg.Model, cfg.ID), lang: "en"},
 		}
 	}
 	return b, nil
@@ -330,7 +331,7 @@ func (s *llamaRealtimeSession) acceptClientMessage(ctx context.Context, data []b
 				return err
 			}
 		}
-		if err := s.enqueueLocked(genai.RealtimeInputContent{Text: msg.Text, Generate: true}, nil); err != nil {
+		if err := s.enqueueLocked(&genai.RealtimeInputContent{Text: msg.Text, Generate: true}, nil); err != nil {
 			return err
 		}
 	case voicev2.MessageKindContextUpdate:
@@ -338,7 +339,7 @@ func (s *llamaRealtimeSession) acceptClientMessage(ctx context.Context, data []b
 		if err := decodeGatewayMessage(data, env.Kind, &msg); err != nil {
 			return err
 		}
-		if err := s.enqueueLocked(genai.RealtimeInputContent{Text: msg.Context.Text, Generate: msg.Generate}, nil); err != nil {
+		if err := s.enqueueLocked(&genai.RealtimeInputContent{Text: msg.Context.Text, Generate: msg.Generate}, nil); err != nil {
 			return err
 		}
 	default:
@@ -408,20 +409,20 @@ func (s *llamaRealtimeSession) enqueueMicrophoneLocked(chunk realtimeAudioChunk)
 		defer func() { s.microphone = nil }()
 	}
 	if len(chunk.audio) > 0 {
-		if err := s.enqueueLocked(genai.RealtimeInputContent{Audio: chunk.audio}, turn); err != nil {
+		if err := s.enqueueLocked(&genai.RealtimeInputContent{Audio: chunk.audio}, turn); err != nil {
 			return err
 		}
 	}
 	if chunk.end {
-		if err := s.enqueueLocked(genai.RealtimeInputContent{Commit: true}, turn); err != nil {
+		if err := s.enqueueLocked(&genai.RealtimeInputContent{Commit: true}, turn); err != nil {
 			return err
 		}
-		return s.enqueueLocked(genai.RealtimeInputContent{Generate: true}, turn)
+		return s.enqueueLocked(&genai.RealtimeInputContent{Generate: true}, turn)
 	}
 	return nil
 }
 
-func (s *llamaRealtimeSession) enqueueLocked(input genai.RealtimeInputContent, turn *realtimeMicrophoneTurn) error {
+func (s *llamaRealtimeSession) enqueueLocked(input *genai.RealtimeInputContent, turn *realtimeMicrophoneTurn) error {
 	if turn != nil && turn.dropped {
 		return nil
 	}
@@ -454,7 +455,7 @@ func (s *llamaRealtimeSession) enqueueLocked(input genai.RealtimeInputContent, t
 	if input.Generate && turn == nil && s.microphone != nil {
 		afterMicrophone = s.microphone
 	}
-	s.pending = append(s.pending, realtimePendingInput{input: input, bytes: size, microphone: turn, afterMicrophone: afterMicrophone})
+	s.pending = append(s.pending, realtimePendingInput{input: *input, bytes: size, microphone: turn, afterMicrophone: afterMicrophone})
 	s.pendingBytes += size
 	return nil
 }
@@ -498,9 +499,9 @@ func (s *llamaRealtimeSession) flushLocked(ctx context.Context) error {
 				head.afterMicrophone = s.microphone
 				// An active capture can extend the speech barrier, but older
 				// queued utterances must reach their own commit and response first.
-				for _, queued := range s.pending {
-					if queued.microphone != nil {
-						head.afterMicrophone = queued.microphone
+				for i := range s.pending {
+					if mic := s.pending[i].microphone; mic != nil {
+						head.afterMicrophone = mic
 						break
 					}
 				}
@@ -583,7 +584,7 @@ func (s *llamaRealtimeSession) resultLocked(ctx context.Context, msg *voicev2.To
 	}
 	s.resultBytes += len(value)
 	s.results[msg.ID] = genai.ToolCallResult{ID: msg.ID, Name: msg.Name, Result: value}
-	s.backend.log.InfoContext(s.ctx, "llama.cpp realtime: tool result received", "session", s.id, "id", msg.ID, "name", msg.Name, "bytes", len(value), "received", len(s.results), "expected", len(s.tools))
+	s.backend.log.InfoContext(ctx, "llama.cpp realtime: tool result received", "session", s.id, "id", msg.ID, "name", msg.Name, "bytes", len(value), "received", len(s.results), "expected", len(s.tools))
 	return s.finishToolsLocked(ctx)
 }
 
@@ -598,7 +599,7 @@ func (s *llamaRealtimeSession) finishToolsLocked(ctx context.Context) error {
 	if err := s.rt.Send(ctx, genai.RealtimeInputContent{ToolResults: results}); err != nil {
 		return err
 	}
-	s.backend.log.InfoContext(s.ctx, "llama.cpp realtime: continuing after tool results", "session", s.id, "count", len(results), "bytes", s.resultBytes)
+	s.backend.log.InfoContext(ctx, "llama.cpp realtime: continuing after tool results", "session", s.id, "count", len(results), "bytes", s.resultBytes)
 	s.tools = nil
 	s.results = nil
 	s.resultBytes = 0
@@ -695,6 +696,7 @@ func (s *llamaRealtimeSession) eventLocked(event *genai.RealtimeEvent) error {
 		if !s.generating {
 			return s.sendLocked(&voicev2.TurnStatus{Kind: voicev2.MessageKindTurnStatus, State: voicev2.TurnStateIdle})
 		}
+	default:
 	}
 	return nil
 }

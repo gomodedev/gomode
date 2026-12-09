@@ -52,6 +52,8 @@ import (
 
 // TestSmokeVoiceRTCLocalAudio verifies the managed local-stack ASR, LLM, and
 // TTS paths with direct queries, managed tool calls, and WebRTC turns.
+//
+//nolint:paralleltest,contextcheck // Smoke tests isolate host directories with t.Setenv and share real model runtimes; each step bounds its calls by t.Context while runtimeCtx owns the runtimes.
 func TestSmokeVoiceRTCLocalAudio(t *testing.T) {
 	isolateSmokeHost(t)
 	runtimeCtx, runtimeCancel := context.WithCancel(context.WithoutCancel(t.Context()))
@@ -258,6 +260,8 @@ func TestSmokeVoiceRTCLocalAudio(t *testing.T) {
 // TestSmokeVoiceGatewayToolCall serves the standalone gateway API over HTTP
 // with an explicitly configured local stack, speaks a request that needs a client tool
 // through WebRTC, and answers the resulting tool call.
+//
+//nolint:paralleltest // Smoke tests isolate host directories with t.Setenv and share real model runtimes.
 func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 	isolateSmokeHost(t)
 	runtimeCtx, runtimeCancel := context.WithCancel(context.WithoutCancel(t.Context()))

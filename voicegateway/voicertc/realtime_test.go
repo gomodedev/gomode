@@ -156,8 +156,8 @@ func (p *realtimePeer) Receive(ctx context.Context) iter.Seq2[genai.RealtimeEven
 	}
 }
 
-func (p *realtimePeer) deliver(event genai.RealtimeEvent) {
-	p.events <- realtimePeerFrame{event: event}
+func (p *realtimePeer) deliver(event *genai.RealtimeEvent) {
+	p.events <- realtimePeerFrame{event: *event}
 }
 func (p *realtimePeer) synchronize(t *testing.T) {
 	barrier := make(chan struct{})
@@ -211,6 +211,7 @@ func newRealtimePolicySession(t *testing.T, paused bool) (*llamaRealtimeSession,
 // realtimePacedSink uses the common PCM owner while retaining test messages.
 type realtimePacedSink struct {
 	realtimeEventSink
+
 	output session
 }
 
@@ -232,7 +233,9 @@ func (stalledRealtimeProvider) ConnectRealtime(ctx context.Context, _ ...genai.R
 func TestLlamaRealtimeSession(t *testing.T) {
 	t.Parallel()
 	t.Run("acceptMicPCM", func(t *testing.T) {
+		t.Parallel()
 		t.Run("streams before utterance end", func(t *testing.T) {
+			t.Parallel()
 			s, p, _ := newRealtimePolicySession(t, false)
 			if err := s.acceptMicPCM(t.Context(), testPCM(120, 2000)); err != nil {
 				t.Fatal(err)
@@ -260,12 +263,13 @@ func TestLlamaRealtimeSession(t *testing.T) {
 			}
 		})
 		t.Run("barge in preserves microphone until cancel completes", func(t *testing.T) {
+			t.Parallel()
 			s, p, sink := newRealtimePolicySession(t, false)
 			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"start"}`)); err != nil {
 				t.Fatal(err)
 			}
 			p.next(t)
-			p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventContentAudio, Content: genai.RealtimeContent{Audio: []byte{1, 0}}})
+			p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventContentAudio, Content: genai.RealtimeContent{Audio: []byte{1, 0}}})
 			sink.waitForKind(t, voicev2.MessageKindSpeechStarted, 1)
 			if err := s.acceptMicPCM(t.Context(), testPCM(120, 2000)); err != nil {
 				t.Fatal(err)
@@ -281,8 +285,8 @@ func TestLlamaRealtimeSession(t *testing.T) {
 				t.Fatalf("sent before terminal cancellation: %+v", in)
 			default:
 			}
-			p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventContentAudio, Content: genai.RealtimeContent{Audio: []byte{2, 0}}})
-			p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+			p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventContentAudio, Content: genai.RealtimeContent{Audio: []byte{2, 0}}})
+			p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 			if in := p.next(t); len(in.audio) != 5*realtimeFrameBytes {
 				t.Fatalf("lost new microphone: %+v", in)
 			}
@@ -292,9 +296,10 @@ func TestLlamaRealtimeSession(t *testing.T) {
 		})
 	})
 	t.Run("barge in clears PCM after generation completion", func(t *testing.T) {
+		t.Parallel()
 		ctx, cancel := context.WithCancel(t.Context())
 		peer := newRealtimePeer()
-		sink := &realtimePacedSink{realtimeEventSink: realtimeEventSink{events: make(chan struct{}, 1)}}
+		sink := &realtimePacedSink{events: make(chan struct{}, 1)}
 		backend := &llamaRealtimeBackend{log: testlog.New(t), slots: make(chan struct{}, 1)}
 		backend.slots <- struct{}{}
 		s := &llamaRealtimeSession{backend: backend, ctx: ctx, cancel: cancel, sink: sink, playback: sink, rt: peer, gate: newRealtimeAudioGate(defaultInputSampleRate, realtimeAudioManual)}
@@ -308,9 +313,9 @@ func TestLlamaRealtimeSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		peer.next(t)
-		peer.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventContentAudio, Content: genai.RealtimeContent{Audio: make([]byte, 2*backendOutputFrameBytes)}})
-		peer.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
-		peer.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventTurnDone})
+		peer.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventContentAudio, Content: genai.RealtimeContent{Audio: make([]byte, 2*backendOutputFrameBytes)}})
+		peer.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+		peer.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventTurnDone})
 		peer.synchronize(t)
 		if !sink.assistantAudioPending() {
 			t.Fatal("GenerationDone discarded pending playback")
@@ -331,6 +336,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 	})
 
 	t.Run("generated text follows active captured microphone", func(t *testing.T) {
+		t.Parallel()
 		s, p, _ := newRealtimePolicySession(t, false)
 		if err := s.acceptMicPCM(t.Context(), testPCM(130, 2000)); err != nil {
 			t.Fatal(err)
@@ -362,15 +368,17 @@ func TestLlamaRealtimeSession(t *testing.T) {
 			t.Fatalf("text overlapped audio response: %+v", input)
 		default:
 		}
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 		if input := p.next(t); input.text != "Ready" || !input.generate {
 			t.Fatalf("ordered text turn: %+v", input)
 		}
 	})
 
 	t.Run("context generation follows active microphone and its response", func(t *testing.T) {
+		t.Parallel()
 		for _, phase := range []string{"idle", "cancellation"} {
 			t.Run(phase, func(t *testing.T) {
+				t.Parallel()
 				s, p, _ := newRealtimePolicySession(t, false)
 				if phase == "cancellation" {
 					if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"start"}`)); err != nil {
@@ -413,7 +421,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 					t.Fatal(err)
 				}
 				if phase == "cancellation" {
-					p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+					p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 				}
 				var audio []byte
 				for {
@@ -438,7 +446,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 					t.Fatalf("alert overlapped microphone response: %+v", in)
 				default:
 				}
-				p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+				p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 				if in := p.next(t); in.text != "task needs attention" || !in.generate {
 					t.Fatalf("deferred alert was not generated after microphone response: %+v", in)
 				}
@@ -447,6 +455,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 	})
 
 	t.Run("later speech preserves the earlier microphone boundary during cancellation", func(t *testing.T) {
+		t.Parallel()
 		s, p, _ := newRealtimePolicySession(t, false)
 		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"start"}`)); err != nil {
 			t.Fatal(err)
@@ -467,7 +476,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 		if err := s.acceptMicPCM(t.Context(), testPCM(120, 3000)); err != nil {
 			t.Fatal(err)
 		}
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 		var first []byte
 		for {
 			in := p.next(t)
@@ -492,11 +501,11 @@ func TestLlamaRealtimeSession(t *testing.T) {
 		if err := s.acceptMicPCM(t.Context(), testPCM(200, 0)); err != nil {
 			t.Fatal(err)
 		}
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 		if in := p.next(t); in.text != "queued alert" || !in.generate {
 			t.Fatalf("alert was not preserved between microphone turns: %+v", in)
 		}
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 		var second []byte
 		for {
 			in := p.next(t)
@@ -518,6 +527,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 	})
 
 	t.Run("queued microphone turns stay FIFO when later capture extends an alert barrier", func(t *testing.T) {
+		t.Parallel()
 		s, p, _ := newRealtimePolicySession(t, false)
 		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"start"}`)); err != nil {
 			t.Fatal(err)
@@ -538,7 +548,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 			}
 		}
 		for _, sample := range []uint16{2000, 3000, 4000} {
-			p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+			p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 			first := p.next(t)
 			if !bytes.Contains(first.audio, testPCM(20, sample)) {
 				t.Fatalf("expected microphone sample %d next, got %d audio bytes", sample, len(first.audio))
@@ -572,20 +582,21 @@ func TestLlamaRealtimeSession(t *testing.T) {
 				t.Fatalf("expected microphone %d generation, got %+v", sample, in)
 			}
 		}
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 		if in := p.next(t); in.text != "queued alert" || !in.generate {
 			t.Fatalf("expected retained alert after microphone turns, got %+v", in)
 		}
 	})
 
 	t.Run("dropped microphone releases alert at its speech boundary", func(t *testing.T) {
+		t.Parallel()
 		s, p, sink := newRealtimePolicySession(t, false)
 		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"start"}`)); err != nil {
 			t.Fatal(err)
 		}
 		p.next(t)
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventContentToolCalls, Content: genai.RealtimeContent{ToolCalls: []genai.ToolCall{{ID: "pending", Name: "slow", Arguments: "{}"}}}})
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventContentToolCalls, Content: genai.RealtimeContent{ToolCalls: []genai.ToolCall{{ID: "pending", Name: "slow", Arguments: "{}"}}}})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 		p.synchronize(t)
 		if err := s.acceptMicPCM(t.Context(), testPCM(120, 2000)); err != nil {
 			t.Fatal(err)
@@ -606,7 +617,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 		if in := p.next(t); len(in.toolResults) != 1 {
 			t.Fatalf("lost tool result: %+v", in)
 		}
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 		p.synchronize(t)
 		select {
 		case in := <-p.sent:
@@ -622,12 +633,13 @@ func TestLlamaRealtimeSession(t *testing.T) {
 	})
 
 	t.Run("empty tool call arguments reach the client as an empty object", func(t *testing.T) {
+		t.Parallel()
 		s, p, sink := newRealtimePolicySession(t, false)
 		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"start"}`)); err != nil {
 			t.Fatal(err)
 		}
 		p.next(t)
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventContentToolCalls, Content: genai.RealtimeContent{ToolCalls: []genai.ToolCall{{ID: "a", Name: "lookup"}}}})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventContentToolCalls, Content: genai.RealtimeContent{ToolCalls: []genai.ToolCall{{ID: "a", Name: "lookup"}}}})
 		sink.waitForKind(t, voicev2.MessageKindToolCall, 1)
 		sink.mu.Lock()
 		msgs := slices.Clone(sink.msgs)
@@ -641,12 +653,13 @@ func TestLlamaRealtimeSession(t *testing.T) {
 	})
 
 	t.Run("tool call arguments with duplicate member names end the session", func(t *testing.T) {
+		t.Parallel()
 		s, p, sink := newRealtimePolicySession(t, false)
 		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"start"}`)); err != nil {
 			t.Fatal(err)
 		}
 		p.next(t)
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventContentToolCalls, Content: genai.RealtimeContent{ToolCalls: []genai.ToolCall{{ID: "a", Name: "lookup", Arguments: `{"q":1,"q":2}`}}}})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventContentToolCalls, Content: genai.RealtimeContent{ToolCalls: []genai.ToolCall{{ID: "a", Name: "lookup", Arguments: `{"q":1,"q":2}`}}}})
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		t.Cleanup(cancel)
 		for !sink.wasCanceled() {
@@ -662,6 +675,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 	})
 
 	t.Run("acceptMicPCM error", func(t *testing.T) {
+		t.Parallel()
 		s, p, sink := newRealtimePolicySession(t, false)
 		transport := errors.New("socket write failed")
 		p.cancelError = transport
@@ -679,17 +693,19 @@ func TestLlamaRealtimeSession(t *testing.T) {
 	})
 
 	t.Run("cancel after terminal normalization before delivery", func(t *testing.T) {
+		t.Parallel()
 		for _, tools := range []bool{false, true} {
 			t.Run(map[bool]string{false: "ordinary", true: "tools"}[tools], func(t *testing.T) {
+				t.Parallel()
 				s, p, sink := newRealtimePolicySession(t, true)
 				if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"start"}`)); err != nil {
 					t.Fatal(err)
 				}
 				p.next(t)
 				if tools {
-					p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventContentToolCalls, Content: genai.RealtimeContent{ToolCalls: []genai.ToolCall{{ID: "a", Name: "lookup", Arguments: "{}"}}}})
+					p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventContentToolCalls, Content: genai.RealtimeContent{ToolCalls: []genai.ToolCall{{ID: "a", Name: "lookup", Arguments: "{}"}}}})
 				} else {
-					p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+					p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 				}
 				waitRealtimeSignal(t, p.terminalRead)
 				if err := s.acceptMicPCM(t.Context(), testPCM(120, 2000)); err != nil {
@@ -706,14 +722,14 @@ func TestLlamaRealtimeSession(t *testing.T) {
 					if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"tool.result","id":"a","name":"lookup","result":{}}`)); err != nil {
 						t.Fatal(err)
 					}
-					p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+					p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 
 					if in := p.next(t); in.toolResults == nil {
 						t.Fatalf("tools must precede preserved mic: %+v", in)
 					}
 					// The result batch starts another response. Its completion must
 					// precede the microphone input preserved during cancellation.
-					p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+					p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 				}
 				if in := p.next(t); len(in.audio) == 0 {
 					t.Fatalf("lost microphone after terminal delivery: %+v", in)
@@ -723,9 +739,12 @@ func TestLlamaRealtimeSession(t *testing.T) {
 	})
 
 	t.Run("tools", func(t *testing.T) {
+		t.Parallel()
 		t.Run("oversized microphone turn is dropped and session recovers", func(t *testing.T) {
+			t.Parallel()
 			for _, boundary := range []string{"silence", "typed text"} {
 				t.Run(boundary, func(t *testing.T) {
+					t.Parallel()
 					s, p, sink := newRealtimePolicySession(t, false)
 					s.mu.Lock()
 					s.tools = []genai.ToolCall{{ID: "pending", Name: "slow"}}
@@ -770,11 +789,11 @@ func TestLlamaRealtimeSession(t *testing.T) {
 					if in := p.next(t); len(in.toolResults) != 1 {
 						t.Fatalf("lost tool result: %+v", in)
 					}
-					p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+					p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 					if in := p.next(t); in.text != "Ready" || !in.generate || in.commit || len(in.audio) != 0 {
 						t.Fatalf("discarded microphone left audio or control records: %+v", in)
 					}
-					p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+					p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 					p.synchronize(t)
 					if err := s.acceptMicPCM(t.Context(), testPCM(120, 3000)); err != nil {
 						t.Fatal(err)
@@ -786,6 +805,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 			}
 		})
 		t.Run("old unsent microphone turns yield to newer speech", func(t *testing.T) {
+			t.Parallel()
 			s, p, sink := newRealtimePolicySession(t, false)
 			s.mu.Lock()
 			s.tools = []genai.ToolCall{{ID: "pending", Name: "slow"}}
@@ -810,14 +830,14 @@ func TestLlamaRealtimeSession(t *testing.T) {
 			if in := p.next(t); len(in.toolResults) != 1 {
 				t.Fatalf("lost tool result: %+v", in)
 			}
-			p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+			p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 			if in := p.next(t); in.text != "keep context" || in.generate {
 				t.Fatalf("lost context or retained old microphone: %+v", in)
 			}
 			if in := p.next(t); in.text != "keep text" || !in.generate {
 				t.Fatalf("lost typed turn: %+v", in)
 			}
-			p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+			p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 			var audio []byte
 			var commits int
 			for {
@@ -836,13 +856,14 @@ func TestLlamaRealtimeSession(t *testing.T) {
 			}
 		})
 		t.Run("complete batch before pending microphone", func(t *testing.T) {
+			t.Parallel()
 			s, p, _ := newRealtimePolicySession(t, false)
 			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"start"}`)); err != nil {
 				t.Fatal(err)
 			}
 			p.next(t)
-			p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventContentToolCalls, Content: genai.RealtimeContent{ToolCalls: []genai.ToolCall{{ID: "a", Name: "first", Arguments: "{}"}, {ID: "b", Name: "second", Arguments: "{}"}}}})
-			p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+			p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventContentToolCalls, Content: genai.RealtimeContent{ToolCalls: []genai.ToolCall{{ID: "a", Name: "first", Arguments: "{}"}, {ID: "b", Name: "second", Arguments: "{}"}}}})
+			p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 			p.synchronize(t)
 			if err := s.acceptMicPCM(t.Context(), testPCM(30000, 0)); err != nil {
 				t.Fatal(err)
@@ -868,13 +889,15 @@ func TestLlamaRealtimeSession(t *testing.T) {
 				t.Fatalf("input passed active tool continuation: %+v", in)
 			default:
 			}
-			p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+			p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 			if in = p.next(t); len(in.audio) == 0 {
 				t.Fatalf("mic must follow results: %+v", in)
 			}
 		})
 		t.Run("error", func(t *testing.T) {
+			t.Parallel()
 			t.Run("partially streamed microphone cannot be evicted", func(t *testing.T) {
+				t.Parallel()
 				s, p, sink := newRealtimePolicySession(t, false)
 				if err := s.acceptMicPCM(t.Context(), testPCM(120, 2000)); err != nil {
 					t.Fatal(err)
@@ -897,6 +920,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 				}
 			})
 			t.Run("pending client message overflow ends the session once", func(t *testing.T) {
+				t.Parallel()
 				s, _, sink := newRealtimePolicySession(t, false)
 				s.mu.Lock()
 				s.tools = []genai.ToolCall{{ID: "pending", Name: "slow"}}
@@ -917,7 +941,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 				if !sink.wasCanceled() {
 					t.Fatal("overflow did not stop the session")
 				}
-				var errors int
+				var failures int
 				for _, data := range sink.msgs {
 					var env voicev2.MessageEnvelope
 					if err := json.Unmarshal(data, &env); err != nil {
@@ -926,7 +950,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 					if env.Kind != voicev2.MessageKindError {
 						continue
 					}
-					errors++
+					failures++
 					var msg voicev2.Error
 					if err := json.Unmarshal(data, &msg); err != nil {
 						t.Fatal(err)
@@ -935,11 +959,12 @@ func TestLlamaRealtimeSession(t *testing.T) {
 						t.Fatalf("error = %+v, want one fatal scoped queue error", msg)
 					}
 				}
-				if errors != 1 {
-					t.Fatalf("error frames = %d, want 1", errors)
+				if failures != 1 {
+					t.Fatalf("error frames = %d, want 1", failures)
 				}
 			})
 			t.Run("correlation", func(t *testing.T) {
+				t.Parallel()
 				s, _, _ := newRealtimePolicySession(t, false)
 				s.mu.Lock()
 				s.tools = []genai.ToolCall{{ID: "a", Name: "right"}}
@@ -953,6 +978,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 		})
 	})
 	t.Run("tool continuation after microphone turn", func(t *testing.T) {
+		t.Parallel()
 		s, p, sink := newRealtimePolicySession(t, false)
 		if err := s.acceptMicPCM(t.Context(), testPCM(120, 2000)); err != nil {
 			t.Fatal(err)
@@ -963,8 +989,8 @@ func TestLlamaRealtimeSession(t *testing.T) {
 		for !p.next(t).generate {
 
 		}
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventContentToolCalls, Content: genai.RealtimeContent{ToolCalls: []genai.ToolCall{{ID: "a", Name: "lookup", Arguments: "{}"}}}})
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventContentToolCalls, Content: genai.RealtimeContent{ToolCalls: []genai.ToolCall{{ID: "a", Name: "lookup", Arguments: "{}"}}}})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 		sink.waitForKind(t, voicev2.MessageKindToolCall, 1)
 		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"tool.result","id":"a","name":"lookup","result":{}}`)); err != nil {
 			t.Fatal(err)
@@ -978,14 +1004,16 @@ func TestLlamaRealtimeSession(t *testing.T) {
 		if in := p.next(t); !in.cancel {
 			t.Fatalf("barge-in must cancel the tool continuation before sending microphone input: %+v", in)
 		}
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
 		if in := p.next(t); len(in.audio) == 0 {
 			t.Fatalf("lost microphone input after cancelling tool continuation: %+v", in)
 		}
 	})
 
 	t.Run("result error", func(t *testing.T) {
+		t.Parallel()
 		t.Run("duplicate", func(t *testing.T) {
+			t.Parallel()
 			s, _, _ := newRealtimePolicySession(t, false)
 			s.mu.Lock()
 			s.tools = []genai.ToolCall{{ID: "a", Name: "one"}, {ID: "b", Name: "two"}}
@@ -999,6 +1027,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 			}
 		})
 		t.Run("aggregate result budget", func(t *testing.T) {
+			t.Parallel()
 			s, _, _ := newRealtimePolicySession(t, false)
 			s.mu.Lock()
 			s.tools = []genai.ToolCall{{ID: "a", Name: "one"}, {ID: "b", Name: "two"}}
@@ -1013,8 +1042,9 @@ func TestLlamaRealtimeSession(t *testing.T) {
 		})
 	})
 	t.Run("provider failure stops session", func(t *testing.T) {
+		t.Parallel()
 		_, p, sink := newRealtimePolicySession(t, false)
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventError})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventError})
 		sink.waitForKind(t, voicev2.MessageKindError, 1)
 		// Error delivery and cancellation are separate notifications; wait for the
 		// cancellation notification rather than assuming delivery schedules both.
@@ -1030,12 +1060,13 @@ func TestLlamaRealtimeSession(t *testing.T) {
 	})
 
 	t.Run("output and shutdown", func(t *testing.T) {
+		t.Parallel()
 		s, p, sink := newRealtimePolicySession(t, false)
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventContentText, Content: genai.RealtimeContent{Text: "hello"}})
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventContentText, Content: genai.RealtimeContent{Text: "hello there", Final: true}})
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventContentAudio, Content: genai.RealtimeContent{Audio: []byte{1, 0}}})
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
-		p.deliver(genai.RealtimeEvent{Kind: genai.RealtimeEventTurnDone})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventContentText, Content: genai.RealtimeContent{Text: "hello"}})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventContentText, Content: genai.RealtimeContent{Text: "hello there", Final: true}})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventContentAudio, Content: genai.RealtimeContent{Audio: []byte{1, 0}}})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventGenerationDone})
+		p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventTurnDone})
 		sink.waitForKind(t, voicev2.MessageKindSpeechEnded, 1)
 		if sink.assistantText() != "hello there" || sink.pcmLen() != 2 {
 			t.Fatal("output translation failed")
@@ -1047,7 +1078,9 @@ func TestLlamaRealtimeSession(t *testing.T) {
 		}
 	})
 	t.Run("setup", func(t *testing.T) {
+		t.Parallel()
 		t.Run("valid", func(t *testing.T) {
+			t.Parallel()
 			var logs bytes.Buffer
 			accepted := make(chan struct{})
 			release := make(chan struct{})
@@ -1072,7 +1105,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 				case <-ctx.Done():
 					return
 				}
-				session := setup["session"].(map[string]any)
+				session := as[map[string]any](t, setup["session"])
 				if mode, ok := session["output_modalities"]; !ok || mode != nil {
 					t.Errorf("output mode must let the model choose tool calls or speech: %v", session)
 				}
@@ -1093,7 +1126,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 				writeGeminiFixture(t, ctx, ws, `{"type":"error","error":{"code":"PRIVATE_RESULT","message":"bad tool output: PRIVATE_RESULT"}}`)
 			}))
 			t.Cleanup(srv.Close)
-			b, err := newLlamaRealtimeBackend(t.Context(), slog.New(slog.NewTextHandler(&logs, nil)), voicegateway.RealtimeConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: srv.URL}, Slots: 1})
+			b, err := newLlamaRealtimeBackend(t.Context(), slog.New(slog.NewTextHandler(&logs, nil)), &voicegateway.RealtimeConfig{Provider: "llamacpp", Remote: srv.URL, Slots: 1})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1112,7 +1145,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			s := session.(*llamaRealtimeSession)
+			s := as[*llamaRealtimeSession](t, session)
 			done := make(chan error, 1)
 			var workers sync.WaitGroup
 			workers.Go(func() {
@@ -1160,12 +1193,15 @@ func TestLlamaRealtimeSession(t *testing.T) {
 			}
 		})
 		t.Run("error", func(t *testing.T) {
+			t.Parallel()
 			t.Run("native formats", func(t *testing.T) {
+				t.Parallel()
 				for _, rates := range []struct {
 					name          string
 					input, output int
 				}{{"input", 22050, 24000}, {"output", 16000, 48000}} {
 					t.Run(rates.name, func(t *testing.T) {
+						t.Parallel()
 						closed := make(chan struct{})
 						srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 							ws, err := websocket.Accept(w, r, nil)
@@ -1188,7 +1224,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 							}
 							writeGeminiFixture(t, ctx, ws, string(data))
 							update := readGeminiFixture(t, ctx, ws)
-							session := update["session"].(map[string]any)
+							session := as[map[string]any](t, update["session"])
 							session["id"] = "native"
 							data, err = json.Marshal(map[string]any{"type": "session.updated", "session": session})
 							if err != nil {
@@ -1205,7 +1241,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 							close(closed)
 						}))
 						t.Cleanup(srv.Close)
-						b, err := newLlamaRealtimeBackend(t.Context(), testlog.New(t), voicegateway.RealtimeConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: srv.URL}, Slots: 1})
+						b, err := newLlamaRealtimeBackend(t.Context(), testlog.New(t), &voicegateway.RealtimeConfig{Provider: "llamacpp", Remote: srv.URL, Slots: 1})
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -1240,6 +1276,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 			})
 
 			t.Run("unsupported policy", func(t *testing.T) {
+				t.Parallel()
 				s, _, _ := newRealtimePolicySession(t, false)
 				for _, raw := range []string{`{"kind":"session.setup","voice":{"name":"Orus"},"context":{"systemInstruction":"System"}}`, `{"kind":"session.setup","voice":{"language":"fr-CA"},"context":{"systemInstruction":"System"}}`} {
 					if err := s.acceptClientMessage(t.Context(), []byte(raw)); err == nil {
@@ -1248,6 +1285,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 				}
 			})
 			t.Run("setup deadline", func(t *testing.T) {
+				t.Parallel()
 				synctest.Test(t, func(t *testing.T) {
 					b := &llamaRealtimeBackend{log: testlog.New(t), provider: stalledRealtimeProvider{}, slots: make(chan struct{}, 1)}
 					sink := &realtimeEventSink{events: make(chan struct{}, 1)}
@@ -1279,6 +1317,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 func TestLlamaRealtimeBackend(t *testing.T) {
 	t.Parallel()
 	t.Run("staged audio thinking and tools", func(t *testing.T) {
+		t.Parallel()
 		requests := make(chan llamacpp.ChatRequest, 2)
 		speech := make(chan llamacpp.SpeechRequest, 1)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1326,8 +1365,8 @@ func TestLlamaRealtimeBackend(t *testing.T) {
 			}
 		}))
 		t.Cleanup(srv.Close)
-		b, err := newLlamaRealtimeBackend(t.Context(), testlog.New(t), voicegateway.RealtimeConfig{
-			ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: srv.URL, Effort: "medium"}, Slots: 1, Staged: true,
+		b, err := newLlamaRealtimeBackend(t.Context(), testlog.New(t), &voicegateway.RealtimeConfig{
+			Provider: "llamacpp", Remote: srv.URL, Effort: "medium", Slots: 1, Staged: true,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -1421,6 +1460,7 @@ func TestLlamaRealtimeBackend(t *testing.T) {
 		})
 	})
 	t.Run("connect", func(t *testing.T) {
+		t.Parallel()
 		b := &llamaRealtimeBackend{log: testlog.New(t), slots: make(chan struct{}, 1)}
 		s, err := b.connect(t.Context(), "one", &realtimeEventSink{events: make(chan struct{}, 1)})
 		if err != nil {

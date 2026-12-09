@@ -11,7 +11,9 @@ import (
 )
 
 func TestLimiter(t *testing.T) {
+	t.Parallel()
 	t.Run("a rejection waits for the next token", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			l := New(60, time.Minute, 2)
 			for range 2 {
@@ -37,6 +39,7 @@ func TestLimiter(t *testing.T) {
 	})
 
 	t.Run("update applies to existing buckets and zero is unlimited", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			l := New(1, time.Hour, 1)
 			l.Allow("k")
@@ -55,6 +58,7 @@ func TestLimiter(t *testing.T) {
 	})
 
 	t.Run("a full bucket table rejects new keys until a prune frees one", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			l := New(1, time.Hour, 1)
 			for i := range maxBuckets {
@@ -72,6 +76,7 @@ func TestLimiter(t *testing.T) {
 }
 
 func TestSetRetryAfter(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		wait time.Duration
 		want string
@@ -90,7 +95,9 @@ func TestSetRetryAfter(t *testing.T) {
 }
 
 func TestWriteHeaders(t *testing.T) {
+	t.Parallel()
 	t.Run("an allowed request reports its budget without Retry-After", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			h := http.Header{}
 			WriteHeaders(h, New(60, time.Minute, 10).Allow("k"))
@@ -109,6 +116,7 @@ func TestWriteHeaders(t *testing.T) {
 		})
 	})
 	t.Run("a rejection adds Retry-After", func(t *testing.T) {
+		t.Parallel()
 		h := http.Header{}
 		WriteHeaders(h, Result{Limit: 1, ResetAt: time.Now(), RetryAfter: 1500 * time.Millisecond})
 		if got := h.Get("Retry-After"); got != "2" {
@@ -116,6 +124,7 @@ func TestWriteHeaders(t *testing.T) {
 		}
 	})
 	t.Run("an unlimited result writes nothing", func(t *testing.T) {
+		t.Parallel()
 		h := http.Header{}
 		WriteHeaders(h, New(0, time.Minute, 0).Allow("k"))
 		if len(h) != 0 {

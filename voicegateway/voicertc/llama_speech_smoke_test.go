@@ -15,6 +15,8 @@ import (
 
 // TestSmokeLlamaSpeech exercises separate llama.cpp live ASR and TTS around the
 // production language adapter.
+//
+//nolint:paralleltest // Smoke tests isolate host directories with t.Setenv and share real model runtimes.
 func TestSmokeLlamaSpeech(t *testing.T) {
 	isolateSmokeHost(t)
 	cfg := voicegateway.PipelineConfig{

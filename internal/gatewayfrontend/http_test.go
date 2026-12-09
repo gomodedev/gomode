@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -31,11 +32,12 @@ func TestNewHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := func(method, target, body string) *http.Request {
-		r := httptest.NewRequest(method, "http://127.0.0.1:3480"+target, strings.NewReader(body))
+		r := httptest.NewRequestWithContext(t.Context(), method, "http://127.0.0.1:3480"+target, strings.NewReader(body))
 		r.RemoteAddr = "127.0.0.1:12345"
 		return r
 	}
 	t.Run("access policy", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct{ name, host, peer, origin, site string }{
 			{name: "DNS rebinding", host: "attacker.example:3480"},
 			{name: "different local service", host: "127.0.0.1:3481"},
@@ -45,6 +47,7 @@ func TestNewHandler(t *testing.T) {
 			{name: "cross site fetch", site: "cross-site"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				r := request("GET", "/.well-known/gomode.json", "")
 				if tc.host != "" {
 					r.Host = tc.host
@@ -73,6 +76,7 @@ func TestNewHandler(t *testing.T) {
 		}
 	})
 	t.Run("discovery and MCP", func(t *testing.T) {
+		t.Parallel()
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, request("GET", "/.well-known/gomode.json", ""))
 		var settings struct {
@@ -148,6 +152,7 @@ func TestNewHandler(t *testing.T) {
 		}
 	})
 	t.Run("assets", func(t *testing.T) {
+		t.Parallel()
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, request("GET", "/", ""))
 		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-cache" || w.Header().Get("Content-Encoding") != "" {
@@ -196,6 +201,7 @@ func TestNewHandler(t *testing.T) {
 		}
 	})
 	t.Run("host API remains separate", func(t *testing.T) {
+		t.Parallel()
 		api, err := voicegateway.NewHandler(testlog.New(t), nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -219,6 +225,7 @@ func TestRemoteFrontend(t *testing.T) {
 	t.Parallel()
 	for _, origin := range []string{"http://192.0.2.1:3480", "https://voice.example.com", "https://[2001:db8::1]:8443"} {
 		t.Run(origin, func(t *testing.T) {
+			t.Parallel()
 			var lc net.ListenConfig
 			ln, err := lc.Listen(t.Context(), "tcp", "0.0.0.0:0")
 			if err != nil {
@@ -230,7 +237,7 @@ func TestRemoteFrontend(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, target := range []string{"/", "/.well-known/gomode.json", "/test/api/voicegateway/v2/voice/choices"} {
-				r := httptest.NewRequest("GET", origin+target, nil)
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, origin+target, http.NoBody)
 				r.RemoteAddr = "192.0.2.2:12345"
 				r.Header.Set("Origin", origin)
 				w := httptest.NewRecorder()
@@ -247,7 +254,8 @@ func TestRemoteFrontend(t *testing.T) {
 				{name: "cross site", site: "cross-site"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					r := httptest.NewRequest("GET", origin+"/", nil)
+					t.Parallel()
+					r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, origin+"/", http.NoBody)
 					r.RemoteAddr = "192.0.2.2:12345"
 					if tc.host != "" {
 						r.Host = tc.host
@@ -263,7 +271,7 @@ func TestRemoteFrontend(t *testing.T) {
 				})
 			}
 			// Navigation and non-browser clients may omit Origin.
-			r := httptest.NewRequest("GET", origin+"/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, origin+"/", http.NoBody)
 			r.RemoteAddr = "192.0.2.2:12345"
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, r)
@@ -279,7 +287,9 @@ func TestRegistry(t *testing.T) {
 	var logs bytes.Buffer
 	r := newRegistry(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Run("CallTool", func(t *testing.T) {
+		t.Parallel()
 		t.Run("valid Unicode boundary", func(t *testing.T) {
+			t.Parallel()
 			text := strings.Repeat("😀", 2000)
 			args, err := json.Marshal(echoInput{Text: text})
 			if err != nil {
@@ -289,11 +299,12 @@ func TestRegistry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if result.IsError || result.Structured.(echoOutput).Text != text {
+			if out, ok := result.Structured.(echoOutput); result.IsError || !ok || out.Text != text {
 				t.Fatalf("valid Unicode text rejected: %+v", result)
 			}
 		})
 		t.Run("error beyond Unicode boundary", func(t *testing.T) {
+			t.Parallel()
 			args, err := json.Marshal(echoInput{Text: strings.Repeat("😀", 2001)})
 			if err != nil {
 				t.Fatal(err)
@@ -308,6 +319,7 @@ func TestRegistry(t *testing.T) {
 		})
 	})
 	t.Run("show_cards", func(t *testing.T) {
+		t.Parallel()
 		h := &mcp.Handler{Log: testlog.New(t), Registry: r}
 		// post sends method with params through h, declaring input when withInput holds.
 		post := func(t *testing.T, method mcp.Method, params map[string]any, withInput bool) (mcp.InputResult, *mcp.JSONRPCError) {
@@ -315,6 +327,7 @@ func TestRegistry(t *testing.T) {
 			if withInput {
 				capabilities["extensions"] = map[string]any{gomode.InputExtension: map[string]any{"inputs": []string{"down", "no", "up", "yes"}}}
 			}
+			params = maps.Clone(params)
 			params["_meta"] = map[string]any{"io.modelcontextprotocol/protocolVersion": mcp.ProtocolVersion, "io.modelcontextprotocol/clientInfo": map[string]string{"name": "test", "version": "1"}, "io.modelcontextprotocol/clientCapabilities": capabilities}
 			body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 			if err != nil {
@@ -360,6 +373,7 @@ func TestRegistry(t *testing.T) {
 		}
 		call := map[string]any{"name": "show_cards", "arguments": map[string]any{"count": 2}}
 		t.Run("valid", func(t *testing.T) {
+			t.Parallel()
 			res, rpcErr := post(t, mcp.MethodToolsCall, call, true)
 			text, handle := shown(t, res)
 			if rpcErr != nil || text != "Card 1/2" || handle == "" {
@@ -409,6 +423,7 @@ func TestRegistry(t *testing.T) {
 			}
 		})
 		t.Run("error", func(t *testing.T) {
+			t.Parallel()
 			res, _ := post(t, mcp.MethodToolsCall, call, true)
 			_, handle := shown(t, res)
 			for _, h := range []string{"2.2.forged", "2.2", strings.Replace(handle, "1.2", "2.2", 1)} {

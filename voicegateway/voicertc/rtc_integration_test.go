@@ -9,6 +9,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -214,11 +215,11 @@ func TestIntegrationStagedLanguageReachesClient(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 	// The contributed staged choice; setup fails before any model request.
-	b, err := newLlamaRealtimeBackend(ctx, testlog.New(t), voicegateway.RealtimeConfig{
-		ID:          "lfm3-audio-staged",
-		ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: "http://127.0.0.1:1", Model: "LiquidAI/LFM3-Audio-2B-GGUF/LFM3-Audio-2B-Q4_K_M.gguf"},
-		Slots:       1,
-		Staged:      true,
+	b, err := newLlamaRealtimeBackend(ctx, testlog.New(t), &voicegateway.RealtimeConfig{
+		ID:       "lfm3-audio-staged",
+		Provider: "llamacpp", Remote: "http://127.0.0.1:1", Model: "LiquidAI/LFM3-Audio-2B-GGUF/LFM3-Audio-2B-Q4_K_M.gguf",
+		Slots:  1,
+		Staged: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -259,6 +260,7 @@ func TestIntegrationStagedLanguageReachesClient(t *testing.T) {
 // sessionContextConnector exposes the session context each connection receives.
 type sessionContextConnector struct {
 	fakeBackendConnector
+
 	ctx chan context.Context
 }
 
@@ -374,6 +376,7 @@ func TestIntegrationVoiceRTCRenegotiation(t *testing.T) {
 // receive.
 type kindRecordingConnector struct {
 	fakeBackendConnector
+
 	kinds chan voicev2.MessageKind
 }
 
@@ -382,11 +385,16 @@ func (b *kindRecordingConnector) connect(ctx context.Context, id string, sink ba
 	if err != nil {
 		return nil, err
 	}
-	return &kindRecordingSession{fakeBackendSession: s.(*fakeBackendSession), kinds: b.kinds}, nil
+	fs, ok := s.(*fakeBackendSession)
+	if !ok {
+		return nil, errors.Join(fmt.Errorf("session is %T", s), s.close())
+	}
+	return &kindRecordingSession{fakeBackendSession: fs, kinds: b.kinds}, nil
 }
 
 type kindRecordingSession struct {
 	*fakeBackendSession
+
 	kinds chan voicev2.MessageKind
 }
 

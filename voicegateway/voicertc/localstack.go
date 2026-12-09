@@ -230,8 +230,8 @@ func (b *localStackBackend) speechModes() []voicev2.SpeechConfig {
 }
 
 // newTextSession creates a client-speech session that shares this backend's LLM.
-func (b *localStackBackend) newTextSession(ctx context.Context, sessionID string, sink backendSink) (backendSession, error) {
-	return newNegotiatedStackSession(ctx, b, nil, sessionID, sink, true), nil
+func (b *localStackBackend) newTextSession(ctx context.Context, sessionID string, sink backendSink) backendSession {
+	return newNegotiatedStackSession(ctx, b, nil, sessionID, sink, true)
 }
 
 func (b *localStackBackend) selectStages(speech voicev2.SpeechConfig, setup *voicev2.SessionSetup) (*lazyLocalStack, error) {
@@ -258,9 +258,9 @@ func (b *localStackBackend) selectStages(speech voicev2.SpeechConfig, setup *voi
 	}
 	if speech.Output == voicev2.SpeechLocationGateway {
 		found := false
-		for _, a := range c.pool.synthesis {
-			if setup.SynthesisModelID == "" || setup.SynthesisModelID == a.ID {
-				cfg.TTS = a
+		for i := range c.pool.synthesis {
+			if a := &c.pool.synthesis[i]; setup.SynthesisModelID == "" || setup.SynthesisModelID == a.ID {
+				cfg.TTS = *a
 				found = true
 				break
 			}
@@ -279,7 +279,7 @@ func (b *localStackBackend) selectStages(speech voicev2.SpeechConfig, setup *voi
 		return nil, errStackClosed
 	}
 	for _, l := range p.entries {
-		if l.owner == b && *l.cfg.(*voicegateway.PipelineConfig) == cfg {
+		if l.owner == b && *l.cfg.(*voicegateway.PipelineConfig) == cfg { //nolint:forcetypeassert // Entries a backend owns are its pipeline compositions.
 			l.references++
 			return l, nil
 		}
@@ -357,7 +357,7 @@ func (b *localStackRuntime) newSession(ctx context.Context, sessionID string, si
 	case s.liveASR != nil:
 		s.liveGate = newRealtimeAudioGate(s.liveASR.rate, s.microphoneAudioMode())
 	case s.stagedAudio:
-		s.vad = newEnergyVAD(defaultInputSampleRate)
+		s.vad = newEnergyVAD()
 	}
 	return s
 }
@@ -567,7 +567,7 @@ func (s *localStackSession) acceptMicPCM(ctx context.Context, pcm []byte) error 
 		return errors.New("microphone audio is not accepted with client recognition")
 	}
 	if s.liveASR != nil {
-		return s.acceptLiveMicPCM(pcm)
+		return s.acceptLiveMicPCM(pcm) //nolint:contextcheck // Live utterances run under the session context, beyond this frame.
 	}
 	utterance, speechActive := s.vad.push(pcm)
 	onset := speechActive && !s.micActive
@@ -672,7 +672,7 @@ func (s *localStackSession) startTurn(ctx context.Context, utterance []byte) {
 		s.mu.Unlock()
 		return
 	}
-	conv := s.conv.(*genaiConversation)
+	conv := s.conv.(*genaiConversation) //nolint:forcetypeassert // Staged audio runs only on genaiLLMAdapter, whose conversations are *genaiConversation.
 	s.mu.Unlock()
 	turnCtx, cancel := context.WithCancel(ctx)
 	step, err := conv.userAudio(turnCtx, utterance, s.inputSampleRate())
@@ -1039,7 +1039,7 @@ func (s *localStackSession) reportTurnError(scope string, err error) {
 	if detail := turnErrorDetail(err); detail != "" {
 		message += ": " + detail
 	}
-	s.sink.sendTurnError(s.baseCtx, message) //nolint:contextcheck // turn goroutines run on the session lifetime context
+	s.sink.sendTurnError(s.baseCtx, message)
 }
 
 func (s *localStackSession) acceptLiveMicPCM(pcm []byte) error {
@@ -1296,9 +1296,9 @@ type energyVAD struct {
 	silenceMS         int
 }
 
-// newEnergyVAD returns a detector for S16LE mono PCM at rate.
-func newEnergyVAD(rate int) *energyVAD {
-	return &energyVAD{frameBytes: rate * 2 * vadFrameMS / 1000, maxUtteranceBytes: rate * 2 * vadMaxUtteranceMS / 1000}
+// newEnergyVAD returns a detector for S16LE mono PCM at defaultInputSampleRate.
+func newEnergyVAD() *energyVAD {
+	return &energyVAD{frameBytes: defaultInputSampleRate * 2 * vadFrameMS / 1000, maxUtteranceBytes: defaultInputSampleRate * 2 * vadMaxUtteranceMS / 1000}
 }
 
 // push consumes S16LE mono PCM at the detector's rate. It returns a completed

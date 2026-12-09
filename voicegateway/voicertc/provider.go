@@ -857,9 +857,7 @@ func (t *gatewayRealtimeTools) sendResult(ctx context.Context, send func(context
 	if t.sending == nil {
 		t.sending = make(map[string]string)
 	}
-	for id, callName := range names {
-		t.sending[id] = callName
-	}
+	maps.Copy(t.sending, names)
 	t.mu.Unlock()
 	err := send(ctx, genai.RealtimeInputContent{ToolResults: results})
 	return t.finishSend(batch.order, names, batchID, err)

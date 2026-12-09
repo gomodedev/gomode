@@ -49,6 +49,7 @@ func writeReport(w io.Writer, results []result) error {
 // result is one run of the matrix.
 type result struct {
 	cell
+
 	repeat int
 	// run is nil when no activity log could be measured.
 	run *voiceeval.Run

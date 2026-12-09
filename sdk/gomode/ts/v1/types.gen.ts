@@ -116,7 +116,7 @@ export interface Settings {
 /**
  * Display describes one connected display so a server can fit its content to
  * it. It is the settings object of the com.fghbuild.gomode/display client
- * capability extension, whose contract the Go constant DisplayExtension
+ * capability extension, whose contract the Go constant [DisplayExtension]
  * documents. Servers must ignore fields they do not know.
  */
 export interface Display {
@@ -217,12 +217,12 @@ export interface ConversationResultMeta {
 /**
  * InputTarget routes the wearer's inputs on held glasses content to the
  * server that sent it. It is the value of _meta["com.fghbuild.gomode/input"]
- * on a tool result or an input result, as InputExtension documents.
+ * on a tool result or an input result, as [InputExtension] documents.
  */
 export interface InputTarget {
   /**
    * Handle is opaque to the client, which returns it verbatim in the next
-   * input request. It holds 1 to MaxInputHandleBytes bytes.
+   * input request. It holds 1 to [MaxInputHandleBytes] bytes.
    */
   handle: string;
   /**

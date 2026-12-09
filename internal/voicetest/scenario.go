@@ -25,7 +25,7 @@ import (
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 )
 
-// ScenarioVersion is the only [Scenario.Version] this package reads.
+// ScenarioVersion is the only [Scenario] Version this package reads.
 const ScenarioVersion = 1
 
 // ServerTools names how a recorded client declared the active server's tools to the gateway.
@@ -83,9 +83,9 @@ type Checks struct {
 
 // CallCheck names one tool of one scenario service.
 type CallCheck struct {
-	// Service is a [Service.ID].
+	// Service is the ID of a [Service].
 	Service string `json:"service"`
-	// Tool is a [Tool.Name] of that service.
+	// Tool is the Name of a [Tool] of that service.
 	Tool string `json:"tool"`
 }
 

@@ -39,7 +39,7 @@ import (
 )
 
 // Config declares reusable voice stages and presets. ReadConfig loads it from
-// ConfigFileName or the defaults embedded in this module. Stage entries
+// [ConfigFileName] or the defaults embedded in this module. Stage entries
 // retain declaration order. Resolve validates references and produces runtime
 // configuration without changing declarations.
 //
@@ -54,11 +54,11 @@ import (
 //
 // An embedding host calls ReadConfig with its configuration directory and
 // Resolve during configuration validation, and passes the result through
-// startup. It restarts or reloads when ConfigFileName appears, changes, or
+// startup. It restarts or reloads when [ConfigFileName] appears, changes, or
 // disappears. Before creating the bridge it calls
 // Available, checks caller cancellation, and validates the filtered result; an
 // empty catalog prevents startup. It passes the resolved configuration and a
-// validated configdata.WebRTC to voicertc.NewBridge. The host owns its listener,
+// validated [configdata.WebRTC] to voicertc.NewBridge. The host owns its listener,
 // deployment mode, authentication, session admission, and the private
 // directory and lifetime of transcript activity logs.
 type Config struct {
@@ -129,7 +129,7 @@ func configFromTOML(c *configdata.Choices) Config {
 // Resolve validates declarations, selects omitted defaults, and expands preset
 // references into effective runtime settings. A [[voice]] entry resolves each
 // stage id in its own table; an entry without an id resolves no reference.
-// Reference errors join ResolvedConfig.Validate errors, so a missing id is
+// Reference errors join [ResolvedConfig.Validate] errors, so a missing id is
 // reported beside the reference that fails because of it.
 // It owns its result slices and leaves declarations unchanged.
 // Recognition, language, and synthesis choices retain declaration order in standalone
@@ -159,7 +159,8 @@ func (c *Config) Resolve() (ResolvedConfig, error) {
 		out.Recognition = append(out.Recognition, a)
 	}
 	tts := make(map[string]TTSConfig, len(c.TTS))
-	for _, t := range c.TTS {
+	for i := range c.TTS {
+		t := c.TTS[i]
 		if t.Engine == "" && t.Provider != "" {
 			t.Engine = TTSEngineGenAI
 		}
@@ -170,11 +171,11 @@ func (c *Config) Resolve() (ResolvedConfig, error) {
 		out.Synthesis = append(out.Synthesis, t)
 	}
 	llms := make(map[string]LLMConfig, len(c.LLM))
-	for _, l := range c.LLM {
-		if l.ID != "" {
-			llms[l.ID] = l
+	for i := range c.LLM {
+		if id := c.LLM[i].ID; id != "" {
+			llms[id] = c.LLM[i]
 		}
-		out.LLM = append(out.LLM, l)
+		out.LLM = append(out.LLM, c.LLM[i])
 	}
 	for _, v := range c.Voice {
 		a, asrOK := asr[v.ASR]
@@ -207,7 +208,7 @@ type VoiceConfig struct {
 	TTS   string
 }
 
-// ResolvedConfig holds effective runtime settings produced by Config.Resolve.
+// ResolvedConfig holds effective runtime settings produced by [Config.Resolve].
 // Choices are offered in realtime, LLM, then pipeline order. Listeners and
 // authentication policy are owned by the caller.
 type ResolvedConfig struct {
@@ -260,11 +261,11 @@ func (c *ResolvedConfig) Available(ctx context.Context, log *slog.Logger) Resolv
 			configured[providerProbeKey{c.Provider, c.Auth}] = struct{}{}
 		}
 	}
-	for _, c := range c.Realtime {
-		add(&c.ModelConfig)
+	for i := range c.Realtime {
+		add(&c.Realtime[i].ModelConfig)
 	}
-	for _, c := range c.LLM {
-		add(&c.ModelConfig)
+	for i := range c.LLM {
+		add(&c.LLM[i].ModelConfig)
 	}
 	for _, a := range c.Recognition {
 		m := a.modelConfig()
@@ -272,13 +273,15 @@ func (c *ResolvedConfig) Available(ctx context.Context, log *slog.Logger) Resolv
 			add(&m)
 		}
 	}
-	for _, t := range c.Synthesis {
+	for i := range c.Synthesis {
+		t := &c.Synthesis[i]
 		m := t.modelConfig()
 		if t.Engine == TTSEngineGenAI {
 			add(&m)
 		}
 	}
-	for _, c := range c.Pipelines {
+	for i := range c.Pipelines {
+		c := &c.Pipelines[i]
 		add(&c.LLM.ModelConfig)
 		if !c.TextOnly && c.ASR.Engine == ASREngineGenAI {
 			asr := c.ASR.modelConfig()
@@ -328,15 +331,15 @@ func (c *ResolvedConfig) Available(ctx context.Context, log *slog.Logger) Resolv
 	}
 	out := *c
 	out.Realtime = nil
-	for _, c := range c.Realtime {
-		if !unavailable(c.Label, &c.ModelConfig) {
-			out.Realtime = append(out.Realtime, c)
+	for i := range c.Realtime {
+		if r := &c.Realtime[i]; !unavailable(r.Label, &r.ModelConfig) {
+			out.Realtime = append(out.Realtime, *r)
 		}
 	}
 	out.LLM = nil
-	for _, c := range c.LLM {
-		if !unavailable(c.Label, &c.ModelConfig) {
-			out.LLM = append(out.LLM, c)
+	for i := range c.LLM {
+		if l := &c.LLM[i]; !unavailable(l.Label, &l.ModelConfig) {
+			out.LLM = append(out.LLM, *l)
 		}
 	}
 	out.Recognition = nil
@@ -347,14 +350,16 @@ func (c *ResolvedConfig) Available(ctx context.Context, log *slog.Logger) Resolv
 		}
 	}
 	out.Synthesis = nil
-	for _, t := range c.Synthesis {
+	for i := range c.Synthesis {
+		t := &c.Synthesis[i]
 		m := t.modelConfig()
 		if t.Engine != TTSEngineGenAI || !unavailable(t.Label, &m) {
-			out.Synthesis = append(out.Synthesis, t)
+			out.Synthesis = append(out.Synthesis, *t)
 		}
 	}
 	out.Pipelines = nil
-	for _, c := range c.Pipelines {
+	for i := range c.Pipelines {
+		c := c.Pipelines[i]
 		llmUnavailable := unavailable(c.Label, &c.LLM.ModelConfig)
 		asrUnavailable := false
 		if !c.TextOnly && c.ASR.Engine == ASREngineGenAI {
@@ -383,11 +388,11 @@ func (c *ResolvedConfig) Validate() error {
 	if len(c.Realtime)+len(c.LLM)+len(c.Pipelines) == 0 {
 		errs = append(errs, errors.New("at least one realtime, llm, or voice entry is required"))
 	}
-	for _, a := range c.Recognition {
-		errs = append(errs, validateASR(a))
+	for i := range c.Recognition {
+		errs = append(errs, c.Recognition[i].validate())
 	}
-	for _, a := range c.Synthesis {
-		errs = append(errs, validateTTS(a))
+	for i := range c.Synthesis {
+		errs = append(errs, c.Synthesis[i].validate())
 	}
 	choices, recognition, synthesis := ids{}, ids{}, ids{}
 	for i := range c.Realtime {
@@ -471,11 +476,6 @@ func modelFromTOML(m *configdata.ModelSettings) ModelConfig {
 	}
 }
 
-func (c *ModelConfig) usesDefaultProviderEndpoint() bool {
-	e := providers.All[c.Provider]
-	return !c.LlamaCPPServer && (c.Remote == "" || e.APIKeyEnvVar != "" && !e.APIKeyOptional)
-}
-
 // NewProvider constructs the configured client and identifies subscription
 // requests as gomode. Model may be omitted for discovery. Managed llama.cpp
 // runtimes must resolve their endpoint before constructing their client.
@@ -515,6 +515,11 @@ func (c *ModelConfig) NewProvider(ctx context.Context, opts ...genai.ProviderOpt
 		return nil, errors.Join(err, p.Close())
 	}
 	return p, err
+}
+
+func (c *ModelConfig) usesDefaultProviderEndpoint() bool {
+	e := providers.All[c.Provider]
+	return !c.LlamaCPPServer && (c.Remote == "" || e.APIKeyEnvVar != "" && !e.APIKeyOptional)
 }
 
 func (c *ModelConfig) validateAuthentication(prefix string) error {
@@ -591,9 +596,10 @@ func (t *modelBearerTransport) RoundTrip(req *http.Request) (*http.Response, err
 // Clients may provide speech or select independently configured gateway stages.
 // Only selected gateway stages initialize their models and workers.
 type LLMConfig struct {
+	ModelConfig
+
 	ID    string
 	Label string
-	ModelConfig
 	// ContextSize is the managed llama.cpp context per slot in tokens, 512 to
 	// 262144, and is required for a managed server. Conversation history is
 	// kept whole, so requests that outgrow it fail.
@@ -625,7 +631,7 @@ type configFile struct {
 // LoadConfig reads standalone gateway settings with listener defaults, and the
 // voice declarations from ReadConfig in the same directory; call Resolve
 // before startup. Relative geo_db paths resolve beside this file; leading ~
-// expands to home. Hosts call ReadConfig and Config.Resolve instead.
+// expands to home. Hosts call ReadConfig and [Config.Resolve] instead.
 func LoadConfig(path string) (configFile, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // config path is selected by the operator.
 	if err != nil {
@@ -789,6 +795,7 @@ type DebugConfig struct {
 type ServerConfig struct {
 	geoip.Config
 	configdata.WebRTC
+
 	HTTP string
 	// ExternalURL is the expected public HTTP(S) origin. Empty accepts the request authority.
 	ExternalURL string
@@ -870,10 +877,10 @@ func (c *PipelineConfig) validate() error {
 	}
 	var speechErr error
 	if c.ASR != (ASRConfig{}) {
-		speechErr = validateASR(c.ASR)
+		speechErr = c.ASR.validate()
 	}
 	if c.TTS != (TTSConfig{}) {
-		speechErr = errors.Join(speechErr, validateTTS(c.TTS))
+		speechErr = errors.Join(speechErr, c.TTS.validate())
 	}
 	return errors.Join(speechErr, c.LLM.validateAs("voice.llm"))
 }
@@ -914,6 +921,109 @@ func (c *ASRConfig) managedLlama() bool {
 	return c.Engine == ASREngineGenAI && c.modelConfig().LlamaCPPServer
 }
 
+func (c *ASRConfig) validate() error {
+	return errors.Join(c.validateEngine(), validateManagedServer("voice.asr", c.ContextSize, c.Slots, c.managedLlama()))
+}
+
+// DefaultSlots is the number of concurrent requests of a managed llama.cpp
+// server whose slots are omitted.
+const DefaultSlots = 2
+
+// ValidOpusRate reports whether Opus decodes natively to rate, so the gateway
+// can feed a stage at rate without resampling.
+func ValidOpusRate(rate int) bool {
+	switch rate {
+	case 8000, 12000, 16000, 24000, 48000:
+		return true
+	default:
+		return false
+	}
+}
+
+// TranscriptionSampleRate returns the input rate of the live transcription
+// session that score qualifies for model at a ValidOpusRate, or 0 when score
+// qualifies none. A row listing model wins; otherwise the provider's first
+// qualifying row stands for every model, since a llama.cpp model is an
+// arbitrary GGUF and providers fix the transcription rate in their client.
+func TranscriptionSampleRate(score *scoreboard.Score, model string) int {
+	rate := 0
+	for i := range score.Realtime {
+		r := &score.Realtime[i]
+		f := r.Realtime
+		if f == nil || f.Transcription == nil || !ValidOpusRate(f.InputSampleRate) {
+			continue
+		}
+		if slices.Contains(r.Models, model) {
+			return f.InputSampleRate
+		}
+		if rate == 0 {
+			rate = f.InputSampleRate
+		}
+	}
+	return rate
+}
+
+// validateLiveTranscription requires provider's genai scoreboard to qualify a
+// transcription session at a ValidOpusRate. The check is per provider, not
+// per model: a llama.cpp model is an arbitrary GGUF, and a cloud model without
+// a live session fails when an utterance connects. An unregistered provider is
+// reported by ModelConfig.validate.
+func validateLiveTranscription(provider string) error {
+	entry, ok := providers.All[provider]
+	if !ok || transcribes(&entry) {
+		return nil
+	}
+	var names []string
+	for name, e := range providers.All {
+		if transcribes(&e) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return fmt.Errorf("voice.asr.provider %q has no live transcription session at an Opus rate: use %s", provider, strings.Join(names, ", "))
+}
+
+func transcribes(c *providers.Config) bool {
+	if c.Scoreboard == nil {
+		return false
+	}
+	score := c.Scoreboard()
+	return TranscriptionSampleRate(&score, "") != 0
+}
+
+func (c *ASRConfig) validateEngine() error {
+	switch c.Engine {
+	case "":
+		return errors.New("voice.asr.engine is required")
+	case ASREngineGenAI:
+		model := c.modelConfig()
+		return errors.Join(model.validate("voice.asr"), validateLiveTranscription(c.Provider))
+	case ASREngineWhistle:
+		if c.Provider != "" || c.Remote != "" {
+			return errors.New("voice.asr.whistle is managed locally; provider and remote must be empty")
+		}
+		return nil
+	case ASREngineNemoSpeech:
+		if c.Provider != "" {
+			return errors.New("voice.asr.provider is only used with the genai engine")
+		}
+		if !slices.Contains(nemospeech.Models, nemospeech.Model(c.Model)) {
+			return fmt.Errorf("voice.asr.model %q is not a NeMo-Speech model: use one of %q", c.Model, nemospeech.Models)
+		}
+		return validateURL("voice.asr.remote", c.Remote, false)
+	case ASREngineVosk:
+		if c.Provider != "" {
+			return errors.New("voice.asr.provider is only used with the genai engine")
+		}
+		if !slices.Contains(vosk.Models, vosk.Model(c.Model)) {
+			return fmt.Errorf("voice.asr.model %q is not a Vosk model: use one of %q", c.Model, vosk.Models)
+		}
+		return validateURL("voice.asr.remote", c.Remote, false)
+	default:
+		return fmt.Errorf("voice.asr.engine %q is not supported", c.Engine)
+	}
+}
+
 // ASREngine selects how utterances are transcribed.
 type ASREngine string
 
@@ -930,13 +1040,13 @@ const (
 	// Whistle model. Provider and Remote must be empty.
 	ASREngineWhistle ASREngine = "whistle"
 	// ASREngineNemoSpeech runs NVIDIA NeMo-Speech.cpp. Model is required and
-	// is one of nemospeech.Models. Without Remote, the gateway installs the
+	// is one of [nemospeech.Models]. Without Remote, the gateway installs the
 	// pinned release and starts a dedicated server, which downloads the model
 	// into NeMo-Speech.cpp's own cache; Remote selects an operator-owned server
 	// that loaded Model. Provider must be empty.
 	ASREngineNemoSpeech ASREngine = "nemospeech"
 	// ASREngineVosk runs a Vosk recognizer. Model is required and is one of
-	// vosk.Models. Without Remote, the gateway downloads the model into the
+	// [vosk.Models]. Without Remote, the gateway downloads the model into the
 	// genaipy cache and starts a dedicated worker; Remote selects an
 	// operator-owned vosk-server that loaded Model. Provider must be empty.
 	ASREngineVosk ASREngine = "vosk"
@@ -1015,109 +1125,11 @@ const (
 	TTSEngineKittenTTS TTSEngine = "kittentts"
 )
 
-func validateASR(c ASRConfig) error {
-	return errors.Join(validateASREngine(c), validateManagedServer("voice.asr", c.ContextSize, c.Slots, c.managedLlama()))
+func (c *TTSConfig) validate() error {
+	return errors.Join(c.validateEngine(), validateManagedServer("voice.tts", c.ContextSize, c.Slots, c.managedLlama()))
 }
 
-// DefaultSlots is the number of concurrent requests of a managed llama.cpp
-// server whose slots are omitted.
-const DefaultSlots = 2
-
-// ValidOpusRate reports whether Opus decodes natively to rate, so the gateway
-// can feed a stage at rate without resampling.
-func ValidOpusRate(rate int) bool {
-	switch rate {
-	case 8000, 12000, 16000, 24000, 48000:
-		return true
-	default:
-		return false
-	}
-}
-
-// TranscriptionSampleRate returns the input rate of the live transcription
-// session that score qualifies for model at a ValidOpusRate, or 0 when score
-// qualifies none. A row listing model wins; otherwise the provider's first
-// qualifying row stands for every model, since a llama.cpp model is an
-// arbitrary GGUF and providers fix the transcription rate in their client.
-func TranscriptionSampleRate(score scoreboard.Score, model string) int {
-	rate := 0
-	for _, r := range score.Realtime {
-		f := r.Realtime
-		if f == nil || f.Transcription == nil || !ValidOpusRate(f.InputSampleRate) {
-			continue
-		}
-		if slices.Contains(r.Models, model) {
-			return f.InputSampleRate
-		}
-		if rate == 0 {
-			rate = f.InputSampleRate
-		}
-	}
-	return rate
-}
-
-// validateLiveTranscription requires provider's genai scoreboard to qualify a
-// transcription session at a ValidOpusRate. The check is per provider, not
-// per model: a llama.cpp model is an arbitrary GGUF, and a cloud model without
-// a live session fails when an utterance connects. An unregistered provider is
-// reported by ModelConfig.validate.
-func validateLiveTranscription(provider string) error {
-	entry, ok := providers.All[provider]
-	if !ok || transcribes(entry) {
-		return nil
-	}
-	var names []string
-	for name, e := range providers.All {
-		if transcribes(e) {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
-	return fmt.Errorf("voice.asr.provider %q has no live transcription session at an Opus rate: use %s", provider, strings.Join(names, ", "))
-}
-
-func transcribes(c providers.Config) bool {
-	return c.Scoreboard != nil && TranscriptionSampleRate(c.Scoreboard(), "") != 0
-}
-
-func validateASREngine(c ASRConfig) error {
-	switch c.Engine {
-	case "":
-		return errors.New("voice.asr.engine is required")
-	case ASREngineGenAI:
-		model := c.modelConfig()
-		return errors.Join(model.validate("voice.asr"), validateLiveTranscription(c.Provider))
-	case ASREngineWhistle:
-		if c.Provider != "" || c.Remote != "" {
-			return errors.New("voice.asr.whistle is managed locally; provider and remote must be empty")
-		}
-		return nil
-	case ASREngineNemoSpeech:
-		if c.Provider != "" {
-			return errors.New("voice.asr.provider is only used with the genai engine")
-		}
-		if !slices.Contains(nemospeech.Models, nemospeech.Model(c.Model)) {
-			return fmt.Errorf("voice.asr.model %q is not a NeMo-Speech model: use one of %q", c.Model, nemospeech.Models)
-		}
-		return validateURL("voice.asr.remote", c.Remote, false)
-	case ASREngineVosk:
-		if c.Provider != "" {
-			return errors.New("voice.asr.provider is only used with the genai engine")
-		}
-		if !slices.Contains(vosk.Models, vosk.Model(c.Model)) {
-			return fmt.Errorf("voice.asr.model %q is not a Vosk model: use one of %q", c.Model, vosk.Models)
-		}
-		return validateURL("voice.asr.remote", c.Remote, false)
-	default:
-		return fmt.Errorf("voice.asr.engine %q is not supported", c.Engine)
-	}
-}
-
-func validateTTS(c TTSConfig) error {
-	return errors.Join(validateTTSEngine(c), validateManagedServer("voice.tts", c.ContextSize, c.Slots, c.managedLlama()))
-}
-
-func validateTTSEngine(c TTSConfig) error {
+func (c *TTSConfig) validateEngine() error {
 	if c.Provider != "" && c.Engine != TTSEngineGenAI {
 		return errors.New("voice.tts.provider is only used with the genai engine")
 	}
@@ -1171,12 +1183,12 @@ type TrustedIssuerConfig struct {
 	Issuer string
 	// PublicKey is the imported Ed25519 public key used to verify scoped tokens from issuer.
 	//
-	// The expected format is the value returned by gomode.EncodeServiceSigningPublicKey.
+	// The expected format is the value returned by [gomode.EncodeServiceSigningPublicKey].
 	PublicKey string
 	// OAuth enables OAuth 2.0 access token verification through discovery and JWKS.
 	OAuth bool
 	// Scope is the OAuth scope a token must carry. It defaults to
-	// DefaultVoiceScope when empty.
+	// [DefaultVoiceScope] when empty.
 	Scope string
 }
 

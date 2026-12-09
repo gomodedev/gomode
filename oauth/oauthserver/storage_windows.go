@@ -41,7 +41,7 @@ func checkStorePrivacy(f *os.File) error {
 	if acl == nil {
 		return errors.New("signing state has an unrestricted DACL")
 	}
-	for i := uint32(0); i < uint32(acl.AceCount); i++ {
+	for i := range uint32(acl.AceCount) {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(acl, i, &ace); err != nil {
 			return err
@@ -136,7 +136,7 @@ func storeFileIdentity(path string) (id storeIdentity, err error) {
 	}
 	defer func() { err = errors.Join(err, windows.CloseHandle(h)) }()
 	var info windows.ByHandleFileInformation
-	if err = windows.GetFileInformationByHandle(h, &info); err != nil {
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
 		return id, err
 	}
 	return storeIdentity{info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow}, nil

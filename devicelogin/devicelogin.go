@@ -25,12 +25,12 @@ import (
 // Methods must support concurrent calls.
 type Host interface {
 	Enabled() bool
-	ClientIP(*http.Request) netip.Addr
-	VerificationURL(*http.Request) string
-	Identify(*http.Request) (string, error)
-	Eligible(context.Context, string) error
-	CreateSession(*http.Request, string) (Session, error)
-	Audit(context.Context, *AuditEvent) error
+	ClientIP(r *http.Request) netip.Addr
+	VerificationURL(r *http.Request) string
+	Identify(r *http.Request) (subject string, err error)
+	Eligible(ctx context.Context, subject string) error
+	CreateSession(r *http.Request, subject string) (Session, error)
+	Audit(ctx context.Context, event *AuditEvent) error
 }
 
 // Session is a newly persisted host session. The host retains its credential and
@@ -38,8 +38,8 @@ type Host interface {
 // Revoke must durably invalidate the session even when the original request was cancelled.
 type Session interface {
 	SessionID() string
-	WriteResponse(http.ResponseWriter) error
-	Revoke(context.Context) error
+	WriteResponse(w http.ResponseWriter) error
+	Revoke(ctx context.Context) error
 }
 
 // AuditKind identifies a pairing or session-completion outcome. ResponseWritten
@@ -166,7 +166,7 @@ func (s *Server) Poll(w http.ResponseWriter, r *http.Request) {
 			event.Kind = AuditSessionCreationUncertain
 		}
 		if s.host.Audit(ctx, &event) != nil {
-			s.revoke(ctx, session, event)
+			s.revoke(ctx, session, &event)
 			s.fail(r.Context(), w, http.StatusInternalServerError, "audit_failed")
 			return
 		}
@@ -175,7 +175,7 @@ func (s *Server) Poll(w http.ResponseWriter, r *http.Request) {
 		event.Kind = AuditSessionFailed
 		auditErr := s.host.Audit(ctx, &event)
 		if session != nil {
-			s.revoke(ctx, session, event)
+			s.revoke(ctx, session, &event)
 		}
 		if auditErr != nil {
 			s.fail(r.Context(), w, http.StatusInternalServerError, "audit_failed")
@@ -195,7 +195,7 @@ func (s *Server) Poll(w http.ResponseWriter, r *http.Request) {
 		s.log.ErrorContext(ctx, "Device session response audit failed", "requestID", event.RequestID, "sessionID", event.SessionID)
 	}
 	if event.Kind == AuditResponseFailed || auditErr != nil || r.Context().Err() != nil {
-		s.revoke(ctx, session, event)
+		s.revoke(ctx, session, &event)
 		// Once a response starts, appending an error would corrupt its host format.
 		// Revocation failures remain explicit audit/log outcomes; client receipt is unknown.
 		if !out.started {
@@ -248,7 +248,7 @@ func (s *Server) Approve(w http.ResponseWriter, r *http.Request) {
 		s.fail(r.Context(), w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	p, err := s.engine.reserveDecision(s.host.ClientIP(r), in.UserCode, subject, r.Header.Get("X-Device-Login-CSRF"))
+	p, err := s.engine.reserveDecision(s.host.ClientIP(r), in.UserCode, subject, r.Header.Get("X-Device-Login-Csrf"))
 	if err != nil {
 		s.failProtocol(r.Context(), w, err)
 		return
@@ -326,6 +326,7 @@ func (s *Server) failProtocol(ctx context.Context, w http.ResponseWriter, err *p
 		status = http.StatusConflict
 	case errCSRF:
 		status = http.StatusForbidden
+	default:
 	}
 	if err.code == errSlowDown {
 		s.write(ctx, w, status, errorResponse{Error: string(err.code), Interval: err.interval})
@@ -357,7 +358,7 @@ func (s *Server) write(ctx context.Context, w http.ResponseWriter, status int, v
 	}
 }
 
-func (s *Server) revoke(ctx context.Context, session Session, event AuditEvent) {
+func (s *Server) revoke(ctx context.Context, session Session, event *AuditEvent) {
 	// A blocked delivery may have exhausted its audit deadline. Cleanup gets its own.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -366,7 +367,7 @@ func (s *Server) revoke(ctx context.Context, session Session, event AuditEvent) 
 		event.Kind = AuditRevocationFailed
 		s.log.ErrorContext(ctx, "Device session revocation failed", "requestID", event.RequestID, "sessionID", event.SessionID)
 	}
-	if s.host.Audit(ctx, &event) != nil {
+	if s.host.Audit(ctx, event) != nil {
 		s.log.ErrorContext(ctx, "Device session cleanup audit failed", "requestID", event.RequestID, "sessionID", event.SessionID)
 	}
 }
@@ -374,6 +375,7 @@ func (s *Server) revoke(ctx context.Context, session Session, event AuditEvent) 
 // sessionWriter observes errors even if a host encoder accidentally ignores them.
 type sessionWriter struct {
 	http.ResponseWriter
+
 	started bool
 	err     error
 }

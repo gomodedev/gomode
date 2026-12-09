@@ -16,9 +16,12 @@ import (
 )
 
 func TestMeasure(t *testing.T) {
+	t.Parallel()
 	scenario := voicetest.Scenarios()["garden_to_library"]
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		t.Run("recordings", func(t *testing.T) {
+			t.Parallel()
 			// The recordings answer each turn after 4, 4, and 4 ms in declare, 6 and 8 ms in discover.
 			// They span 13 and 20 ms, and their sessions report no usage.
 			want := map[voicetest.ServerTools]*Run{
@@ -36,6 +39,7 @@ func TestMeasure(t *testing.T) {
 					continue
 				}
 				t.Run(string(rec.ServerTools), func(t *testing.T) {
+					t.Parallel()
 					got, err := Measure(scenario, &rec)
 					if err != nil {
 						t.Fatal(err)
@@ -51,6 +55,7 @@ func TestMeasure(t *testing.T) {
 			}
 		})
 		t.Run("failures", func(t *testing.T) {
+			t.Parallel()
 			// A declare conversation: an invalid call and its retry, a switch whose handoff lacks the
 			// fact, then a session that never searches the library or names the book, and whose usage
 			// lacks the output total.
@@ -96,6 +101,7 @@ func TestMeasure(t *testing.T) {
 		})
 	})
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		rec := voicetest.Recording{Scenario: "garden_to_library", ServerTools: voicetest.ServerToolsDiscover, Sessions: [][]activitydata.Record{{
 			record(t, 1, activitydata.SourceClient, `{"kind":"tool.result","id":"1","name":"search","result":{}}`),
 		}}}

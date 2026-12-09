@@ -89,7 +89,7 @@
       },
       "Display": {
         "type": "object",
-        "description": "Display describes one connected display so a server can fit its content to\nit. It is the settings object of the com.fghbuild.gomode/display client\ncapability extension, whose contract the Go constant DisplayExtension\ndocuments. Servers must ignore fields they do not know.",
+        "description": "Display describes one connected display so a server can fit its content to\nit. It is the settings object of the com.fghbuild.gomode/display client\ncapability extension, whose contract the Go constant [DisplayExtension]\ndocuments. Servers must ignore fields they do not know.",
         "properties": {
           "bitsPerPixel": {
             "type": "integer",
@@ -260,11 +260,11 @@
       },
       "InputTarget": {
         "type": "object",
-        "description": "InputTarget routes the wearer's inputs on held glasses content to the\nserver that sent it. It is the value of _meta[\"com.fghbuild.gomode/input\"]\non a tool result or an input result, as InputExtension documents.",
+        "description": "InputTarget routes the wearer's inputs on held glasses content to the\nserver that sent it. It is the value of _meta[\"com.fghbuild.gomode/input\"]\non a tool result or an input result, as [InputExtension] documents.",
         "properties": {
           "handle": {
             "type": "string",
-            "description": "Handle is opaque to the client, which returns it verbatim in the next\ninput request. It holds 1 to MaxInputHandleBytes bytes."
+            "description": "Handle is opaque to the client, which returns it verbatim in the next\ninput request. It holds 1 to [MaxInputHandleBytes] bytes."
           },
           "inputs": {
             "type": "array",

@@ -1,8 +1,11 @@
-# Static Go analysis and formatting for the standalone Go Mode repository.
+# Static analysis and formatting rules for the Go code.
 version: "2"
 run:
+  allow-parallel-runners: true
   # Lint opt-in integration and smoke tests too.
-  build-tags: [integration, smoke]
+  build-tags:
+    - integration
+    - smoke
   tests: true
 linters:
   enable:
@@ -10,20 +13,27 @@ linters:
     - asciicheck
     - bidichk
     - bodyclose
+    - canonicalheader
     - commentcheck
+    - contextcheck
     - copyloopvar
     - dupl
     - dupword
     - durationcheck
-    - errcheck
+    - embeddedstructfieldcheck
     - errchkjson
     - errname
     - errorlint
+    - exhaustive
     - exptostd
     - fatcontext
+    - forcetypeassert
+    - funcorder
     - gocheckcompilerdirectives
     - gochecksumtype
     - gocritic
+    - godoclint
+    - godot
     - gomoddirectives
     - goprintffuncname
     - gosec
@@ -32,46 +42,64 @@ linters:
     - idiomcheck
     - iface
     - importas
-    - ineffassign
+    - inamedparam
+    - intrange
     - iotamixing
     - loggercheck
     - makezero
     - methodfilecheck
     - mirror
+    - modernize
+    - musttag
     - nakedret
     - nilerr
     - nilnesserr
     - nilnil
+    - noctx
+    - nolintlint
     - nosprintfhostport
+    - paralleltest
+    - perfsprint
     - prealloc
+    - predeclared
     - reassign
+    - recvcheck
     - revive
     - sloglint
     - sqlclosecheck
-    - staticcheck
+    - tparallel
     - unconvert
-    - unused
+    - unparam
+    - usestdlibvars
+    - usetesting
+    - wastedassign
     - whitespace
   settings:
     custom:
       commentcheck:
         type: module
-        description: Exported declarations need attached comments starting with their name.
+        description: Exported declarations need doc comments starting with their name; doc comments must attach to their declaration.
         settings: {}
       idiomcheck:
         type: module
-        description: Test and set idioms of the owner's Go rules.
+        description: Owner Go idioms for test helpers, sets, test defers and sleeps, method tests, typed constants and test logs.
         settings: {}
       methodfilecheck:
         type: module
-        description: Methods belong in the same file as their receiver type.
+        description: Methods must be declared in the same file as their receiver type, in one contiguous block.
         settings: {}
+    exhaustive:
+      default-signifies-exhaustive: true
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
     revive:
       rules:
         - name: exported
           disabled: false
   exclusions:
-    generated: lax
     rules:
       # These JWK helpers still use coordinate APIs deprecated by Go 1.27.
       # Keep staticcheck active elsewhere until the conversion is modernized.
@@ -84,12 +112,7 @@ linters:
       - path: voicegateway/oauth_http_test\.go$
         linters: [staticcheck]
         text: SA1019
-      - path: (.+)\.go$
-        text: should have a package comment
 formatters:
   enable:
     - gofmt
     - goimports
-  settings:
-    gofmt:
-      simplify: true

@@ -10,8 +10,11 @@ import (
 )
 
 func TestAssistantSpeechPlayback(t *testing.T) {
+	t.Parallel()
 	t.Run("tick", func(t *testing.T) {
+		t.Parallel()
 		t.Run("completion follows last full and partial frame", func(t *testing.T) {
+			t.Parallel()
 			var p assistantSpeechPlayback
 			p.append(2*backendOutputFrameBytes + 2)
 			if pad := p.finish(); pad != backendOutputFrameBytes-2 {
@@ -42,6 +45,7 @@ func TestAssistantSpeechPlayback(t *testing.T) {
 			}
 		})
 		t.Run("queued generations retain distinct playback boundaries", func(t *testing.T) {
+			t.Parallel()
 			var p assistantSpeechPlayback
 			for range 2 {
 				p.append(backendOutputFrameBytes)
@@ -58,6 +62,7 @@ func TestAssistantSpeechPlayback(t *testing.T) {
 			}
 		})
 		t.Run("generation gap does not finish open speech", func(t *testing.T) {
+			t.Parallel()
 			var p assistantSpeechPlayback
 			p.append(backendOutputFrameBytes)
 			p.tick(true)

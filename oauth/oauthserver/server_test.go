@@ -1754,6 +1754,7 @@ func TestServer(t *testing.T) {
 		t.Parallel()
 
 		t.Run("current account authority", func(t *testing.T) {
+			t.Parallel()
 			host := &accountAuthorityHost{user: testUser()}
 			host.retire()
 			var handler http.Handler
@@ -1786,6 +1787,7 @@ func TestServer(t *testing.T) {
 			}
 		})
 		t.Run("retired account authority", func(t *testing.T) {
+			t.Parallel()
 			host := &accountAuthorityHost{user: testUser()}
 			stale := host.user
 			s := newTestServer(t, &ServerConfig{Log: testlog.New(t), Session: host})
@@ -5925,6 +5927,7 @@ func (h *accountAuthorityHost) retire() {
 // accountAuthorityGate pauses before entering the real host barrier.
 type accountAuthorityGate struct {
 	SessionManager
+
 	active  atomic.Bool
 	once    sync.Once
 	entered chan struct{}

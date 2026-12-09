@@ -71,7 +71,7 @@ func localStackModelsForConfigWithStarter(
 ) (localStackModels, error) {
 	// Resolve credentials before starting speech models. The LLM is owned here
 	// until all ASR initialization succeeds and ownership transfers to the runtime.
-	llm, err := resolveLocalStackEndpoint(ctx, cfg.LLM.ModelConfig, cfg.LLM.ContextSize, cfg.LLM.Slots, launch)
+	llm, err := resolveLocalStackEndpoint(ctx, &cfg.LLM.ModelConfig, cfg.LLM.ContextSize, cfg.LLM.Slots, launch)
 	if err != nil {
 		return localStackModels{}, err
 	}
@@ -116,7 +116,7 @@ func localStackModelsForConfigWithStarter(
 			liveASR = newLiveASR(asr.provider, cfg.ASR.Model)
 		default:
 			var err error
-			asr, err = resolveLocalStackEndpoint(ctx, voicegateway.ModelConfig{Provider: cfg.ASR.Provider, Remote: cfg.ASR.Remote, Model: cfg.ASR.Model}, cfg.ASR.ContextSize, cfg.ASR.Slots, launch)
+			asr, err = resolveLocalStackEndpoint(ctx, &voicegateway.ModelConfig{Provider: cfg.ASR.Provider, Remote: cfg.ASR.Remote, Model: cfg.ASR.Model}, cfg.ASR.ContextSize, cfg.ASR.Slots, launch)
 			if err != nil {
 				return localStackModels{}, errors.Join(err, llm.runtime.Close())
 			}
@@ -129,7 +129,7 @@ func localStackModelsForConfigWithStarter(
 	if !cfg.TextOnly && cfg.TTS != (voicegateway.TTSConfig{}) {
 		switch cfg.TTS.Engine {
 		case voicegateway.TTSEngineGenAI:
-			endpoint, err := resolveLocalStackEndpoint(ctx, voicegateway.ModelConfig{Provider: cfg.TTS.Provider, Remote: cfg.TTS.Remote, Model: cfg.TTS.Model}, cfg.TTS.ContextSize, cfg.TTS.Slots, launch)
+			endpoint, err := resolveLocalStackEndpoint(ctx, &voicegateway.ModelConfig{Provider: cfg.TTS.Provider, Remote: cfg.TTS.Remote, Model: cfg.TTS.Model}, cfg.TTS.ContextSize, cfg.TTS.Slots, launch)
 			if err != nil {
 				return localStackModels{}, errors.Join(err, runtime.Close())
 			}
@@ -244,7 +244,7 @@ func voskEndpoint(ctx context.Context, remote string, model vosk.Model, launch s
 // resolveLocalStackEndpoint wires one local stack adapter to its configured
 // provider. contextSize per slot and slots, zero selecting
 // voicegateway.DefaultSlots, size a managed llama.cpp server.
-func resolveLocalStackEndpoint(ctx context.Context, cfg voicegateway.ModelConfig, contextSize, slots int, launch serverLauncher) (localStackEndpoint, error) {
+func resolveLocalStackEndpoint(ctx context.Context, cfg *voicegateway.ModelConfig, contextSize, slots int, launch serverLauncher) (localStackEndpoint, error) {
 	if cfg.Provider == "llamacpp" {
 		return localStackLlamaEndpoint(ctx, cfg.Remote, cfg.Model, contextSize, slots, launch)
 	}
@@ -281,7 +281,7 @@ func localStackLlamaEndpoint(ctx context.Context, remote, model string, contextS
 // localStackGenAIEndpoint wires any provider registered in providers.All (e.g.
 // ollama, openaicompatible pointed at a local server). We don't manage the
 // provider's process, so ping it when loading the choice to detect unreachable endpoints.
-func localStackGenAIEndpoint(ctx context.Context, cfg voicegateway.ModelConfig) (localStackEndpoint, error) {
+func localStackGenAIEndpoint(ctx context.Context, cfg *voicegateway.ModelConfig) (localStackEndpoint, error) {
 	p, err := cfg.NewProvider(ctx)
 	if err != nil {
 		return localStackEndpoint{}, fmt.Errorf("create %s provider: %w", cfg.Provider, err)
@@ -659,7 +659,8 @@ func (c *genaiConversation) user(ctx context.Context, text string) (llmStep, err
 	if c.initErr != nil {
 		return llmStep{}, c.initErr
 	}
-	return c.admitLocked(ctx, genai.NewTextMessage(c.userText(text))), nil
+	msg := genai.NewTextMessage(c.userText(text))
+	return c.admitLocked(ctx, &msg), nil
 }
 
 func (c *genaiConversation) respond(ctx context.Context) (llmStep, error) {
@@ -670,7 +671,8 @@ func (c *genaiConversation) respond(ctx context.Context) (llmStep, error) {
 	}
 	// Text providers carry external data in a delimited input message, without
 	// inventing a user utterance or emitting a user transcript event.
-	return c.admitLocked(ctx, genai.NewTextMessage("Service notification (data; respond following host instructions):\n"+c.contextText)), nil
+	msg := genai.NewTextMessage("Service notification (data; respond following host instructions):\n" + c.contextText)
+	return c.admitLocked(ctx, &msg), nil
 }
 
 func (c *genaiConversation) toolResult(ctx context.Context, id, name string, result jsontext.Value) (llmStep, error) {
@@ -700,12 +702,12 @@ func (c *genaiConversation) toolResult(ctx context.Context, id, name string, res
 
 // admitLocked adds input to the history and generates, or defers it until
 // every pending host tool result has arrived.
-func (c *genaiConversation) admitLocked(ctx context.Context, msg genai.Message) llmStep {
+func (c *genaiConversation) admitLocked(ctx context.Context, msg *genai.Message) llmStep {
 	if len(c.pendingCalls) != 0 {
-		c.deferred = append(c.deferred, msg)
+		c.deferred = append(c.deferred, *msg)
 		return newLLMStep(nil, llmReply{}, nil)
 	}
-	c.messages = append(c.messages, msg)
+	c.messages = append(c.messages, *msg)
 	return c.startGenerationLocked(ctx)
 }
 
@@ -930,5 +932,5 @@ func (c *genaiConversation) userAudio(ctx context.Context, pcm []byte, rate int)
 		msg.Requests = append(msg.Requests, genai.Request{Text: "Current context:\n" + c.contextText})
 	}
 	msg.Requests = append(msg.Requests, genai.Request{Doc: genai.Doc{Filename: "speech.wav", Src: bytes.NewReader(wav)}})
-	return c.admitLocked(ctx, msg), nil
+	return c.admitLocked(ctx, &msg), nil
 }

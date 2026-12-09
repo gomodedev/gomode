@@ -99,13 +99,7 @@ func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWrit
 		}
 	})
 	defer func() { cancel(); reader.Wait() }()
-	sess, err := backend.newTextSession(sessionCtx, sessionID, sink)
-	if err != nil {
-		if sessionCtx.Err() == nil {
-			sink.sendGatewayError(sessionCtx, "local stack: "+err.Error())
-		}
-		return err
-	}
+	sess := backend.newTextSession(sessionCtx, sessionID, sink)
 	defer func() {
 		if err := sess.close(); err != nil {
 			log.WarnContext(sessionCtx, "voicertc: close text session", "err", err)

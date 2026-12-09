@@ -167,9 +167,9 @@ tts = "speech"
 // testConfig declares one entry of every kind and one preset composing them.
 func testConfig() Config {
 	return Config{
-		Realtime: []RealtimeConfig{{ID: "live", Label: "Live", ModelConfig: ModelConfig{Provider: "gemini", Model: "gemini-3.8-live"}}},
+		Realtime: []RealtimeConfig{{ID: "live", Label: "Live", Provider: "gemini", Model: "gemini-3.8-live"}},
 		ASR:      []ASRConfig{{ID: "recognition", Provider: "mistral", Model: "voxtral-mini-transcribe-realtime-3"}},
-		LLM:      []LLMConfig{{ID: "reasoning", Label: "Reasoning", ModelConfig: ModelConfig{Provider: "deepseek", Model: "reasoning"}}},
+		LLM:      []LLMConfig{{ID: "reasoning", Label: "Reasoning", Provider: "deepseek", Model: "reasoning"}},
 		TTS:      []TTSConfig{{ID: "speech", Provider: "gemini", Model: "speech", Voice: "Kore"}},
 		Voice:    []VoiceConfig{{ID: "preset", Label: "Preset", ASR: "recognition", LLM: "reasoning", TTS: "speech"}},
 	}
@@ -184,8 +184,8 @@ func advertisedIDs(c *ResolvedConfig) []string {
 	for _, a := range c.Recognition {
 		out = append(out, "asr:"+a.ID)
 	}
-	for _, t := range c.Synthesis {
-		out = append(out, "tts:"+t.ID)
+	for i := range c.Synthesis {
+		out = append(out, "tts:"+c.Synthesis[i].ID)
 	}
 	return out
 }
@@ -208,7 +208,7 @@ func testConfigIDs(t *testing.T) {
 		t.Run("settings changes keep ids", func(t *testing.T) {
 			t.Parallel()
 			cfg := testConfig()
-			cfg.Realtime[0] = RealtimeConfig{ID: "live", Label: "Live", ModelConfig: ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "owner/repo"}, ContextSize: 4096}
+			cfg.Realtime[0] = RealtimeConfig{ID: "live", Label: "Live", Provider: "llamacpp", LlamaCPPServer: true, Model: "owner/repo", ContextSize: 4096}
 			cfg.LLM[0].ModelConfig = ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "reasoning"}
 			cfg.LLM[0].ContextSize = 8192
 			before, err := cfg.Resolve()
@@ -270,7 +270,7 @@ func testConfigIDs(t *testing.T) {
 			{"leading underscore tts", func(c *Config) { c.TTS[0].ID, c.Voice[0].TTS = "_tts", "_tts" }, `tts entry 1 ("speech"): id "_tts" ` + format},
 			{"long", func(c *Config) { c.Realtime[0].ID = strings.Repeat("x", 65) }, "is longer than 64 characters"},
 			{"duplicate realtime", func(c *Config) {
-				c.Realtime = append(c.Realtime, RealtimeConfig{ID: "live", Label: "Other", ModelConfig: ModelConfig{Provider: "gemini", Model: "other"}})
+				c.Realtime = append(c.Realtime, RealtimeConfig{ID: "live", Label: "Other", Provider: "gemini", Model: "other"})
 			}, `realtime entry 2 ("Other"): id "live" is already used by realtime entry 1 ("Live")`},
 			{"llm shares realtime id", func(c *Config) { c.LLM[0].ID, c.Voice[0].LLM = "live", "live" }, `llm entry 1 ("Reasoning"): id "live" is already used by realtime entry 1 ("Live")`},
 			{"voice shares llm id", func(c *Config) { c.Voice[0].ID = "reasoning" }, `voice entry 1 ("Preset"): id "reasoning" is already used by llm entry 1 ("Reasoning")`},
@@ -289,16 +289,19 @@ func testConfigIDs(t *testing.T) {
 	})
 }
 
+//nolint:tparallel // Subtests set process environment variables with t.Setenv, which forbids a parallel ancestor.
 func TestLoadConfig(t *testing.T) {
 	t.Run("auto update", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct{ name, data, want string }{
 			{"default", "", "50 4 * * *"},
 			{"disabled", `auto_update = ""`, ""},
 			{"custom", `auto_update = "0 3 * * *"`, "0 3 * * *"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				path := filepath.Join(t.TempDir(), "config.toml")
-				if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+				if err := os.WriteFile(path, []byte(tc.data), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				cfg, err := LoadConfig(path)
@@ -311,8 +314,9 @@ func TestLoadConfig(t *testing.T) {
 			})
 		}
 		t.Run("error", func(t *testing.T) {
+			t.Parallel()
 			path := filepath.Join(t.TempDir(), "config.toml")
-			if err := os.WriteFile(path, []byte(`auto_update = "not a schedule"`), 0600); err != nil {
+			if err := os.WriteFile(path, []byte(`auto_update = "not a schedule"`), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := LoadConfig(path); err == nil || !strings.HasPrefix(err.Error(), "auto_update:") {
@@ -321,6 +325,7 @@ func TestLoadConfig(t *testing.T) {
 		})
 	})
 	t.Run("unbundled speech stages", func(t *testing.T) {
+		t.Parallel()
 		path := filepath.Join(t.TempDir(), "config.toml")
 		data := `[[llm]]
 id = "reasoning"
@@ -356,6 +361,7 @@ context_size = 32768`
 		}
 	})
 	t.Run("LLM choices in declaration order", func(t *testing.T) {
+		t.Parallel()
 		for _, data := range []string{
 			`[[llm]]
 id = "zulu"
@@ -391,6 +397,7 @@ llm = [
 		}
 	})
 	t.Run("Codex authentication", func(t *testing.T) {
+		t.Parallel()
 		path := filepath.Join(t.TempDir(), "config.toml")
 		if err := os.WriteFile(path, []byte(`[[llm]]
 id = "subscription"
@@ -434,9 +441,12 @@ tts = "speech"
 		}
 	})
 	t.Run("OpenRouter sorting", func(t *testing.T) {
+		t.Parallel()
 		t.Run("valid", func(t *testing.T) {
+			t.Parallel()
 			for _, sort := range []string{"", "latency", "price", "throughput"} {
 				t.Run(sort, func(t *testing.T) {
+					t.Parallel()
 					path := filepath.Join(t.TempDir(), "config.toml")
 					data := fmt.Sprintf(`[[llm]]
 id = "shared"
@@ -477,14 +487,15 @@ tts = "speech"
 			}
 		})
 		t.Run("error", func(t *testing.T) {
+			t.Parallel()
 			for _, tc := range []struct{ provider, sort, want string }{
 				{"openrouter", "fastest", "openrouter_sort: invalid provider sort"},
 				{"openai", "latency", "openrouter_sort requires provider openrouter"},
 			} {
 				t.Run(tc.provider+"/"+tc.sort, func(t *testing.T) {
-					cfg := ResolvedConfig{Runtime: testRuntime, LLM: []LLMConfig{{ID: "chat", Label: "Chat", ModelConfig: ModelConfig{
-						Provider: tc.provider, Model: "test/model", OpenRouterSort: openrouter.ProviderSort(tc.sort),
-					}}}}
+					t.Parallel()
+					cfg := ResolvedConfig{Runtime: testRuntime, LLM: []LLMConfig{{ID: "chat", Label: "Chat",
+						Provider: tc.provider, Model: "test/model", OpenRouterSort: openrouter.ProviderSort(tc.sort)}}}
 					if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
 						t.Fatalf("validation = %v, want %q", err, tc.want)
 					}
@@ -558,6 +569,7 @@ tts = "speech"`)
 				return cfg, err
 			}
 			t.Run("valid", func(t *testing.T) {
+				t.Parallel()
 				for _, provider := range []string{"gemini", "llamacpp", "mistral", "openai"} {
 					cfg, err := loadLive(provider)
 					if err != nil {
@@ -569,6 +581,7 @@ tts = "speech"`)
 				}
 			})
 			t.Run("error", func(t *testing.T) {
+				t.Parallel()
 				want := `voice.asr.provider "groq" has no live transcription session at an Opus rate`
 				if _, err := loadLive("groq"); err == nil || !strings.Contains(err.Error(), want) {
 					t.Errorf("groq recognition: %v, want %q", err, want)
@@ -602,6 +615,7 @@ asr = "local_asr"
 llm = "local"
 tts = "local_tts"`
 			t.Run("valid", func(t *testing.T) {
+				t.Parallel()
 				cfg, err := load(managed)
 				if err != nil {
 					t.Fatal(err)
@@ -618,6 +632,7 @@ tts = "local_tts"`
 				}
 			})
 			t.Run("error", func(t *testing.T) {
+				t.Parallel()
 				remote := strings.Replace(definitions, `effort = "low"`, "effort = \"low\"\ncontext_size = 4096", 1)
 				if _, err := load(remote); err == nil || !strings.Contains(err.Error(), "chat.context_size requires a managed llama.cpp server") {
 					t.Fatalf("remote context size: %v", err)
@@ -733,6 +748,7 @@ tts = "alternative"
 			}
 		})
 		t.Run("error", func(t *testing.T) {
+			t.Parallel()
 			for _, tc := range []struct{ name, data, want string }{
 				{"unknown ASR", `[[voice]]
 id = "voice"
@@ -757,12 +773,14 @@ id = "voice"
 label = "Voice"`, `unknown llm ""`},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
 					if _, err := load(definitions + tc.data); err == nil || !strings.Contains(err.Error(), tc.want) {
 						t.Fatalf("load error = %v, want %q", err, tc.want)
 					}
 				})
 			}
 			t.Run("invalid stage", func(t *testing.T) {
+				t.Parallel()
 				_, err := load(strings.ReplaceAll(definitions, `engine = "kittentts"`, `engine = "unsupported"`) + `[[voice]]
 id = "voice"
 label = "Voice"
@@ -776,6 +794,7 @@ tts = "speech"`)
 		})
 	})
 	t.Run("optional speech stages", func(t *testing.T) {
+		t.Parallel()
 		path := filepath.Join(t.TempDir(), "config.toml")
 		data := `[[llm]]
 id = "reasoning"
@@ -816,8 +835,10 @@ tts = "speech"
 		}
 	})
 	t.Run("model options", func(t *testing.T) {
+		t.Parallel()
 		for _, effort := range []genai.EffortLevel{"", "off", "low", "medium", "high", "xhigh", "max"} {
 			t.Run(string(effort), func(t *testing.T) {
+				t.Parallel()
 				path := filepath.Join(t.TempDir(), "config.toml")
 				data := fmt.Sprintf(`[[llm]]
 id = "reasoning"
@@ -841,12 +862,14 @@ openrouter_sort = "latency"
 		}
 	})
 	t.Run("syntax error location", func(t *testing.T) {
+		t.Parallel()
 		_, err := parseConfig([]byte("[server]\nhttp = ':3479'\n[realtime]]\n"), "config.toml")
 		if err == nil || !strings.HasPrefix(err.Error(), "parse config.toml:3:11: ") {
 			t.Fatalf("syntax error = %v", err)
 		}
 	})
 	t.Run("embedded choices", func(t *testing.T) {
+		t.Parallel()
 		cfg := loadResolvedConfig(t, ConfigFileName)
 		if err := cfg.Validate(); err != nil {
 			t.Fatal(err)
@@ -865,12 +888,14 @@ openrouter_sort = "latency"
 		}
 	})
 	t.Run("file required", func(t *testing.T) {
+		t.Parallel()
 		_, err := LoadConfig(filepath.Join(t.TempDir(), "config.toml"))
 		if !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("missing file = %v", err)
 		}
 	})
 	t.Run("server and voice files", func(t *testing.T) {
+		t.Parallel()
 		dir := t.TempDir()
 		path := filepath.Join(dir, "config.toml")
 		data := fmt.Sprintf(`[server]
@@ -905,6 +930,7 @@ public_key = %q
 		}
 	})
 	t.Run("GeoIP configuration", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name, settings string
 			db             string
@@ -915,9 +941,10 @@ public_key = %q
 			{name: "filter", settings: `allow_origins = ["local", "tailscale", "192.0.2.0/24"]`, allow: []string{"local", "tailscale", "192.0.2.0/24"}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				dir := t.TempDir()
 				path := filepath.Join(dir, "config.toml")
-				if err := os.WriteFile(path, []byte("[server]\n"+tc.settings), 0600); err != nil {
+				if err := os.WriteFile(path, []byte("[server]\n"+tc.settings), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				cfg, err := LoadConfig(path)
@@ -937,6 +964,7 @@ public_key = %q
 			})
 		}
 		t.Run("home paths", func(t *testing.T) {
+			t.Parallel()
 			home, err := os.UserHomeDir()
 			if err != nil {
 				t.Fatal(err)
@@ -944,7 +972,7 @@ public_key = %q
 			for _, db := range []string{"~", "~/country.mmdb", `~\country.mmdb`} {
 				path := filepath.Join(t.TempDir(), "config.toml")
 				raw := fmt.Sprintf("[server]\ngeo_db = '%s'\n", db)
-				if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+				if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				cfg, err := LoadConfig(path)
@@ -961,9 +989,10 @@ public_key = %q
 			}
 		})
 		t.Run("invalid settings", func(t *testing.T) {
+			t.Parallel()
 			for _, raw := range []string{`allow_origins = ["GB"]`, `allow_origins = ["bogus"]`, `allow_origins = [""]`, `geo_db = ' '`} {
 				path := filepath.Join(t.TempDir(), "config.toml")
-				if err := os.WriteFile(path, []byte("[server]\n"+raw), 0600); err != nil {
+				if err := os.WriteFile(path, []byte("[server]\n"+raw), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := LoadConfig(path); err == nil || !strings.HasPrefix(err.Error(), "server.") {
@@ -973,6 +1002,7 @@ public_key = %q
 		})
 	})
 	t.Run("STUN servers", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name, settings string
 			want           []string
@@ -982,6 +1012,7 @@ public_key = %q
 			{name: "explicit", settings: `stun_servers = ["stun:stun.example:3478", "stuns:stun.example", "stun:[2001:db8::1]:3478"]`, want: []string{"stun:stun.example:3478", "stuns:stun.example", "stun:[2001:db8::1]:3478"}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				path := filepath.Join(t.TempDir(), "config.toml")
 				if err := os.WriteFile(path, []byte("[server]\n"+tc.settings), 0o600); err != nil {
 					t.Fatal(err)
@@ -999,8 +1030,9 @@ public_key = %q
 			})
 		}
 		t.Run("invalid", func(t *testing.T) {
+			t.Parallel()
 			for _, raw := range []string{"turn:relay.example:3478", "stun.example:3478", "stun:", "stun:host:0", "stun:host:x", "stun://host"} {
-				cfg := ServerConfig{WebRTC: configdata.WebRTC{STUNServers: []string{raw}}}
+				cfg := ServerConfig{STUNServers: []string{raw}}
 				if err := cfg.Validate(); err == nil || !strings.HasPrefix(err.Error(), "server.stun_servers[0]: ") {
 					t.Errorf("%q: error = %v", raw, err)
 				}
@@ -1008,6 +1040,7 @@ public_key = %q
 		})
 	})
 	t.Run("unknown fields", func(t *testing.T) {
+		t.Parallel()
 		// Voice tables belong in ConfigFileName, not in config.toml.
 		for _, data := range []string{"bogus = 1", "[[realtime]]\nid = \"live\""} {
 			path := filepath.Join(t.TempDir(), "config.toml")
@@ -1032,8 +1065,11 @@ public_key = %q
 }
 
 func TestReadConfig(t *testing.T) {
+	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		t.Run("embedded default", func(t *testing.T) {
+			t.Parallel()
 			cfg, err := ReadConfig(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -1047,6 +1083,7 @@ func TestReadConfig(t *testing.T) {
 			}
 		})
 		t.Run("file replaces default", func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			data := "[[realtime]]\nid = \"live\"\nlabel = \"Live\"\nprovider = \"gemini\"\nmodel = \"gemini-live-test\"\n"
 			if err := os.WriteFile(filepath.Join(dir, ConfigFileName), []byte(data), 0o600); err != nil {
@@ -1062,6 +1099,7 @@ func TestReadConfig(t *testing.T) {
 		})
 	})
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		dir := t.TempDir()
 		if err := os.Mkdir(filepath.Join(dir, ConfigFileName), 0o700); err != nil {
 			t.Fatal(err)
@@ -1074,7 +1112,7 @@ func TestReadConfig(t *testing.T) {
 
 func TestRuntimeConfig(t *testing.T) {
 	t.Parallel()
-	llm := []LLMConfig{{ID: "test", Label: "test", ModelConfig: ModelConfig{Provider: "openaicompatible", Remote: "http://localhost/completions", Model: "test"}}}
+	llm := []LLMConfig{{ID: "test", Label: "test", Provider: "openaicompatible", Remote: "http://localhost/completions", Model: "test"}}
 	cfg := Config{LLM: llm}
 	out, err := cfg.Resolve()
 	if err != nil {
@@ -1162,11 +1200,11 @@ voice = "female"
 
 func TestResolvedConfig(t *testing.T) {
 	t.Run("Available", func(t *testing.T) {
-		t.Run("authentication", testResolvedConfigAvailableAuthentication)
+		t.Run("authentication", testResolvedConfigAvailableAuthentication) //nolint:paralleltest // The subtests set process environment variables with t.Setenv.
 		t.Run("independent speech catalogs filter unavailable providers", func(t *testing.T) {
 			t.Setenv("GEMINI_API_KEY", "")
 			cfg := ResolvedConfig{Runtime: testRuntime,
-				LLM: []LLMConfig{{ID: "llm", Label: "LLM", ModelConfig: ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "llm"}, ContextSize: 65536}},
+				LLM: []LLMConfig{{ID: "llm", Label: "LLM", Provider: "llamacpp", LlamaCPPServer: true, Model: "llm", ContextSize: 65536}},
 				Recognition: []ASRConfig{
 					{ID: "transcribe", Engine: ASREngineGenAI, Provider: "gemini", Model: "transcribe"},
 					{ID: "asr", Engine: ASREngineGenAI, Provider: "llamacpp", Model: "asr", ContextSize: 32768},
@@ -1195,7 +1233,7 @@ func TestResolvedConfig(t *testing.T) {
 			}
 		})
 
-		t.Run("remote with an optional API key is not probed", func(t *testing.T) {
+		t.Run("remote with an optional API key is not probed", func(t *testing.T) { //nolint:paralleltest // Replaces a process-wide provider factory.
 			previous := providers.All["ollama"]
 			entry := previous
 			entry.Factory = func(context.Context, ...genai.ProviderOption) (genai.Provider, error) {
@@ -1203,7 +1241,7 @@ func TestResolvedConfig(t *testing.T) {
 			}
 			providers.All["ollama"] = entry
 			t.Cleanup(func() { providers.All["ollama"] = previous })
-			cfg := ResolvedConfig{Runtime: testRuntime, LLM: []LLMConfig{{ID: "hosted", Label: "Hosted", ModelConfig: ModelConfig{Provider: "ollama", Remote: "https://ollama.com", Model: "model"}}}}
+			cfg := ResolvedConfig{Runtime: testRuntime, LLM: []LLMConfig{{ID: "hosted", Label: "Hosted", Provider: "ollama", Remote: "https://ollama.com", Model: "model"}}}
 			if err := cfg.Validate(); err != nil {
 				t.Fatal(err)
 			}
@@ -1219,7 +1257,7 @@ func TestResolvedConfig(t *testing.T) {
 			{name: "stalled provider"},
 			{name: "earlier caller deadline", callerTimeout: time.Second},
 		} {
-			t.Run(tc.name, func(t *testing.T) {
+			t.Run(tc.name, func(t *testing.T) { //nolint:paralleltest // Registers process-wide provider factories.
 				synctest.Test(t, func(t *testing.T) {
 					stalled := &availabilityProbe{wait: true}
 					healthy := &availabilityProbe{}
@@ -1228,8 +1266,8 @@ func TestResolvedConfig(t *testing.T) {
 					t.Cleanup(func() { delete(providers.All, "gomode-stalled") })
 					t.Cleanup(func() { delete(providers.All, "gomode-healthy") })
 					cfg := ResolvedConfig{Runtime: testRuntime, LLM: []LLMConfig{
-						{ID: "stalled", Label: "Stalled", ModelConfig: ModelConfig{Provider: "gomode-stalled", Model: "model"}},
-						{ID: "healthy", Label: "Healthy", ModelConfig: ModelConfig{Provider: "gomode-healthy", Model: "model"}},
+						{ID: "stalled", Label: "Stalled", Provider: "gomode-stalled", Model: "model"},
+						{ID: "healthy", Label: "Healthy", Provider: "gomode-healthy", Model: "model"},
 					}}
 					if err := cfg.Validate(); err != nil {
 						t.Fatal(err)
@@ -1256,20 +1294,22 @@ func TestResolvedConfig(t *testing.T) {
 		}
 	})
 	t.Run("explicit models", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name  string
 			cfg   ResolvedConfig
 			field string
 		}{
-			{"Gemini", ResolvedConfig{Runtime: testRuntime, Realtime: []RealtimeConfig{{Label: "Live", ModelConfig: ModelConfig{Provider: "gemini"}}}}, "realtime.model"},
-			{"OpenAI", ResolvedConfig{Runtime: testRuntime, Realtime: []RealtimeConfig{{Label: "Live", ModelConfig: ModelConfig{Provider: "openai"}}}}, "realtime.model"},
-			{"remote realtime", ResolvedConfig{Runtime: testRuntime, Realtime: []RealtimeConfig{{Label: "Local", ModelConfig: ModelConfig{Provider: "llamacpp", Remote: "http://localhost:8080"}}}}, "realtime.model"},
-			{"chat", ResolvedConfig{Runtime: testRuntime, LLM: []LLMConfig{{Label: "Chat", ModelConfig: ModelConfig{Provider: "deepseek", Model: "   "}}}}, "chat.model"},
+			{"Gemini", ResolvedConfig{Runtime: testRuntime, Realtime: []RealtimeConfig{{Label: "Live", Provider: "gemini"}}}, "realtime.model"},
+			{"OpenAI", ResolvedConfig{Runtime: testRuntime, Realtime: []RealtimeConfig{{Label: "Live", Provider: "openai"}}}, "realtime.model"},
+			{"remote realtime", ResolvedConfig{Runtime: testRuntime, Realtime: []RealtimeConfig{{Label: "Local", Provider: "llamacpp", Remote: "http://localhost:8080"}}}, "realtime.model"},
+			{"chat", ResolvedConfig{Runtime: testRuntime, LLM: []LLMConfig{{Label: "Chat", Provider: "deepseek", Model: "   "}}}, "chat.model"},
 			{"local LLM", ResolvedConfig{Runtime: testRuntime, Pipelines: []PipelineConfig{{Label: "Stack", TextOnly: true}}}, "voice.llm.model"},
 			{"local ASR", ResolvedConfig{Runtime: testRuntime, Pipelines: []PipelineConfig{{Label: "Stack", LLM: LLMConfig{ModelConfig: ModelConfig{Provider: "deepseek", Model: "deepseek-flash"}}, ASR: ASRConfig{Engine: ASREngineGenAI}, TTS: TTSConfig{Engine: TTSEngineKittenTTS, Voice: "Jasper", Model: "KittenML/kitten-tts-2"}}}}, "voice.asr.model"},
 			{"local TTS", ResolvedConfig{Runtime: testRuntime, Pipelines: []PipelineConfig{{Label: "Stack", LLM: LLMConfig{ModelConfig: ModelConfig{Provider: "deepseek", Model: "deepseek-flash"}}, ASR: ASRConfig{Engine: ASREngineGenAI, Provider: "llamacpp", Model: "asr-model", ContextSize: 32768}, TTS: TTSConfig{Engine: TTSEngineKittenTTS, Voice: "Jasper"}}}}, "voice.tts.model"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				if err := tc.cfg.Validate(); err == nil || !strings.Contains(err.Error(), tc.field+" is required") {
 					t.Fatalf("validation = %v, want %s is required", err, tc.field)
 				}
@@ -1324,8 +1364,10 @@ func TestResolvedConfig(t *testing.T) {
 		})
 
 		t.Run("requires local stack providers", func(t *testing.T) {
+			t.Parallel()
 			for _, stage := range []string{"asr", "llm"} {
 				t.Run(stage, func(t *testing.T) {
+					t.Parallel()
 					cfg := testGatewayConfig()
 					stack := testPipelineConfig()
 					if stage == "asr" {
@@ -1504,6 +1546,7 @@ func TestResolvedConfig(t *testing.T) {
 		t.Run("local stack ASR", testValidateASR)
 	})
 	t.Run("invalid chat settings", func(t *testing.T) {
+		t.Parallel()
 		for _, model := range []ModelConfig{
 			{Provider: "llamacpp"},
 			{Provider: "deepseek", LlamaCPPServer: true},
@@ -1520,6 +1563,7 @@ func TestResolvedConfig(t *testing.T) {
 		}
 	})
 	t.Run("requires a pipeline", func(t *testing.T) {
+		t.Parallel()
 		cfg := ResolvedConfig{Runtime: testRuntime}
 		if err := cfg.Validate(); err == nil {
 			t.Fatal("accepted configuration without a pipeline")
@@ -1529,8 +1573,11 @@ func TestResolvedConfig(t *testing.T) {
 }
 
 func TestModelConfig(t *testing.T) {
+	t.Parallel()
 	t.Run("NewProvider", func(t *testing.T) {
+		t.Parallel()
 		t.Run("managed runtime must resolve its endpoint", func(t *testing.T) {
+			t.Parallel()
 			cfg := ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "test/model"}
 			if _, err := cfg.NewProvider(t.Context()); err == nil {
 				t.Fatal("constructed unresolved managed runtime")
@@ -1566,7 +1613,7 @@ func testResolvedConfigAvailableAuthentication(t *testing.T) {
 				var body string
 				switch r.URL.Host {
 				case "chatgpt.com":
-					if r.Header.Get("Originator") != "gomode" || r.Header.Get("User-Agent") != "gomode" || r.Header.Get("ChatGPT-Account-ID") != "test-account" {
+					if r.Header.Get("Originator") != "gomode" || r.Header.Get("User-Agent") != "gomode" || r.Header.Get("Chatgpt-Account-Id") != "test-account" {
 						t.Error("subscription request lost gomode or account identity")
 					}
 					body = `{"models":[{"slug":"gpt-6-luna","display_name":"Luna"}]}`
@@ -1584,9 +1631,9 @@ func testResolvedConfigAvailableAuthentication(t *testing.T) {
 			var logs bytes.Buffer
 			cfg := loadResolvedConfig(t, ConfigFileName)
 			var luna []LLMConfig
-			for _, choice := range cfg.LLM {
-				if choice.Provider == "openai" && choice.Model == "gpt-6-luna" {
-					luna = append(luna, choice)
+			for i := range cfg.LLM {
+				if c := &cfg.LLM[i]; c.Provider == "openai" && c.Model == "gpt-6-luna" {
+					luna = append(luna, *c)
 				}
 			}
 			cfg.Realtime, cfg.Pipelines, cfg.LLM = nil, nil, luna
@@ -1678,14 +1725,14 @@ func testValidateASR(t *testing.T) {
 			cfgs = append(cfgs, ASRConfig{Engine: ASREngineVosk, Model: string(m)})
 		}
 		for _, cfg := range cfgs {
-			if err := validateASR(cfg); err != nil {
+			if err := cfg.validate(); err != nil {
 				t.Errorf("%+v: %v", cfg, err)
 			}
 		}
 	})
 	t.Run("error", func(t *testing.T) {
 		t.Parallel()
-		for _, tc := range []struct {
+		cases := []struct {
 			cfg  ASRConfig
 			want string
 		}{
@@ -1700,8 +1747,10 @@ func testValidateASR(t *testing.T) {
 			{ASRConfig{Engine: ASREngineVosk, Model: "vosk-model-fr-0.22"}, "is not a Vosk model"},
 			{ASRConfig{Engine: ASREngineVosk, Model: string(vosk.English), Provider: "llamacpp"}, "voice.asr.provider is only used with the genai engine"},
 			{ASRConfig{Engine: ASREngineVosk, Model: string(vosk.English), Remote: "ws://127.0.0.1:2700"}, "voice.asr.remote must use http:// or https://"},
-		} {
-			if err := validateASR(tc.cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
+		}
+		for i := range cases {
+			tc := &cases[i]
+			if err := tc.cfg.validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("%+v: %v, want %q", tc.cfg, err, tc.want)
 			}
 		}
@@ -1711,10 +1760,10 @@ func testValidateASR(t *testing.T) {
 func testResolvedConfigChoices(t *testing.T) {
 	t.Parallel()
 	cfg := ResolvedConfig{Runtime: testRuntime,
-		Realtime: []RealtimeConfig{{ID: "live", Label: "Gemini Live", ModelConfig: ModelConfig{Provider: "gemini", Model: "gemini-3.8-live"}}},
+		Realtime: []RealtimeConfig{{ID: "live", Label: "Gemini Live", Provider: "gemini", Model: "gemini-3.8-live"}},
 		LLM: []LLMConfig{
-			{ID: "remote", Label: "Remote LLM", ModelConfig: ModelConfig{Provider: "openaicompatible", Remote: "https://example.com/v1/chat/completions", APIKeyName: "REMOTE_KEY", Model: "chat-model"}},
-			{ID: "local", Label: "Local LLM", ModelConfig: ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "chat-model"}, ContextSize: 65536},
+			{ID: "remote", Label: "Remote LLM", Provider: "openaicompatible", Remote: "https://example.com/v1/chat/completions", APIKeyName: "REMOTE_KEY", Model: "chat-model"},
+			{ID: "local", Label: "Local LLM", Provider: "llamacpp", LlamaCPPServer: true, Model: "chat-model", ContextSize: 65536},
 		},
 	}
 	if err := cfg.Validate(); err != nil {
@@ -1743,6 +1792,7 @@ func testResolvedConfigChoices(t *testing.T) {
 func TestPipelineConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("required speech settings", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name  string
 			edit  func(*PipelineConfig)
@@ -1761,6 +1811,7 @@ func TestPipelineConfig(t *testing.T) {
 			}, "voice.tts.model"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				cfg := ResolvedConfig{Runtime: testRuntime, Pipelines: []PipelineConfig{testPipelineConfig()}}
 				tc.edit(&cfg.Pipelines[0])
 				if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), tc.field) {
@@ -1774,7 +1825,7 @@ func TestPipelineConfig(t *testing.T) {
 // testGatewayConfig supplies an explicitly selected model for configuration tests.
 func testGatewayConfig() ResolvedConfig {
 	cfg := ResolvedConfig{Runtime: testRuntime}
-	cfg.Realtime = []RealtimeConfig{{ID: "gemini", Label: "Gemini", ModelConfig: ModelConfig{Provider: "gemini", Model: "gemini-3.8-live"}}}
+	cfg.Realtime = []RealtimeConfig{{ID: "gemini", Label: "Gemini", Provider: "gemini", Model: "gemini-3.8-live"}}
 	return cfg
 }
 
@@ -1791,6 +1842,7 @@ func testPipelineConfig() PipelineConfig {
 // availabilityProbe models a provider that waits for its caller's deadline.
 type availabilityProbe struct {
 	genai.Provider
+
 	wait   bool
 	closed bool
 }
@@ -1922,7 +1974,7 @@ func TestConfigFile(t *testing.T) {
 
 func testStandaloneConfig() configFile {
 	return configFile{
-		Config: Config{Realtime: []RealtimeConfig{{ID: "gemini", Label: "Gemini", ModelConfig: ModelConfig{Provider: "gemini", Model: "gemini-3.8-live"}}}},
+		Config: Config{Realtime: []RealtimeConfig{{ID: "gemini", Label: "Gemini", Provider: "gemini", Model: "gemini-3.8-live"}}},
 		Server: ServerConfig{HTTP: ":3479"},
 	}
 }
@@ -2040,14 +2092,12 @@ tts = "mouth"
 			Runtime: RuntimeConfig{IdleTimeoutSeconds: 60, MaxInstances: 2},
 			Realtime: []RealtimeConfig{{
 				ID: "native", Label: "Native",
-				ModelConfig: ModelConfig{
-					LlamaCPPServer: true, Provider: "llamacpp", Auth: "codex", Remote: "http://127.0.0.1:8081", Model: "org/model",
-					Effort: "high", OpenRouterSort: "latency", APIKeyName: "REALTIME_KEY",
-				},
+				LlamaCPPServer: true, Provider: "llamacpp", Auth: "codex", Remote: "http://127.0.0.1:8081", Model: "org/model",
+				Effort: "high", OpenRouterSort: "latency", APIKeyName: "REALTIME_KEY",
 				Staged: true, CacheDir: "cache", Threads: 4, Slots: 3, ContextSize: 4096, MaxOutputTokens: 512,
 			}},
 			ASR:   []ASRConfig{{ID: "ears", Label: "Ears", Engine: ASREngineVosk, Provider: "p", Remote: "ws://127.0.0.1:2700", Model: "vosk-model", ContextSize: 1024, Slots: 6}},
-			LLM:   []LLMConfig{{ID: "chat", Label: "Chat", ModelConfig: ModelConfig{Provider: "openaicompatible", Model: "chat-model", APIKeyName: "CHAT_KEY"}, ContextSize: 8192, Slots: 5}},
+			LLM:   []LLMConfig{{ID: "chat", Label: "Chat", Provider: "openaicompatible", Model: "chat-model", APIKeyName: "CHAT_KEY", ContextSize: 8192, Slots: 5}},
 			TTS:   []TTSConfig{{ID: "mouth", Label: "Mouth", Engine: TTSEngineKittenTTS, Provider: "p", Remote: "r", Model: "kitten", Voice: "Kore", ContextSize: 2048, Slots: 7}},
 			Voice: []VoiceConfig{{ID: "preset", Label: "Preset", ASR: "ears", LLM: "chat", TTS: "mouth"}},
 		},

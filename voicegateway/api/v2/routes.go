@@ -13,7 +13,7 @@ import (
 // /api/voicegateway/v2/voice/text and /api/voicegateway/v2/voice/text/browser,
 // which carry no JSON request or response body.
 //
-// Immutable
+// Immutable.
 var Routes = []apispec.Route{
 	{Name: "voiceChoices", Doc: "Lists available voice choices and their supported transports.", Method: "GET", Path: "/api/voicegateway/v2/voice/choices", Resp: reflect.TypeFor[VoiceChoicesResp](), Category: "Voice", HeadersArg: true},
 	{

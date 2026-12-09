@@ -51,9 +51,8 @@ func newProductionGateway(ctx context.Context, f *fixture) (*productionGateway, 
 	origin := "http://" + listener.Addr().String()
 	cfg := voicegateway.Config{
 		ASR: []voicegateway.ASRConfig{{ID: "production-asr", Label: "Fixture recognition", Provider: "llamacpp", Remote: origin, Model: "fixture/asr"}},
-		LLM: []voicegateway.LLMConfig{{ID: "production", Label: "Production gateway", ModelConfig: voicegateway.ModelConfig{
-			Provider: "openaicompatible", Remote: origin + "/v1/chat/completions", Model: "fixture-llm",
-		}}},
+		LLM: []voicegateway.LLMConfig{{ID: "production", Label: "Production gateway",
+			Provider: "openaicompatible", Remote: origin + "/v1/chat/completions", Model: "fixture-llm"}},
 		TTS: []voicegateway.TTSConfig{{
 			ID: "production-tts", Label: "Fixture speech", Engine: voicegateway.TTSEngineGenAI,
 			Provider: "llamacpp", Remote: origin, Model: "fixture/tts",
@@ -108,6 +107,7 @@ func productionTone() []int16 {
 // read from /fixture/stats. Recording does not depend on the handler's level.
 type productionRecorder struct {
 	slog.Handler
+
 	fixture *fixture
 }
 
@@ -115,7 +115,7 @@ func (h productionRecorder) Enabled(ctx context.Context, level slog.Level) bool 
 	return level >= slog.LevelInfo || h.Handler.Enabled(ctx, level)
 }
 
-func (h productionRecorder) Handle(ctx context.Context, r slog.Record) error {
+func (h productionRecorder) Handle(ctx context.Context, r slog.Record) error { //nolint:gocritic // slog.Handler passes the record by value.
 	if r.Message == "voicertc: microphone rate renegotiated" {
 		h.fixture.mu.Lock()
 		h.fixture.stats.ProductionRenegotiations++

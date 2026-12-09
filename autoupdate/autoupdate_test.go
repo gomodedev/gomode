@@ -27,7 +27,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func response(body []byte) *http.Response {
-	return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(body))}
+	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(body))}
 }
 func testUpdater(t *testing.T, version string, rel release, data []byte) *Updater {
 	encoded, err := json.Marshal(rel)
@@ -46,7 +46,7 @@ func testUpdater(t *testing.T, version string, rel release, data []byte) *Update
 		t.Fatal(err)
 	}
 	u.exe = filepath.Join(t.TempDir(), "app")
-	if err := os.WriteFile(u.exe, []byte("old binary"), 0755); err != nil { //nolint:gosec // Exercises preservation of executable permissions.
+	if err := os.WriteFile(u.exe, []byte("old binary"), 0o755); err != nil { //nolint:gosec // Exercises preservation of executable permissions.
 		t.Fatal(err)
 	}
 	u.download.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -74,8 +74,11 @@ func assertUnchanged(t *testing.T, u *Updater) {
 	}
 }
 func TestUpdater(t *testing.T) {
+	t.Parallel()
 	t.Run("Restart", func(t *testing.T) {
+		t.Parallel()
 		t.Run("error", func(t *testing.T) {
+			t.Parallel()
 			if runtime.GOOS != "windows" {
 				t.Skip("Windows task launch context")
 			}
@@ -91,6 +94,7 @@ func TestUpdater(t *testing.T) {
 		})
 	})
 	t.Run("Latest", func(t *testing.T) {
+		t.Parallel()
 		u := testUpdater(t, "devel", testRelease(), nil)
 		v, err := u.Latest(t.Context())
 		if err != nil || v != "1.1.0" {
@@ -98,7 +102,9 @@ func TestUpdater(t *testing.T) {
 		}
 	})
 	t.Run("Update", func(t *testing.T) {
+		t.Parallel()
 		t.Run("valid", func(t *testing.T) {
+			t.Parallel()
 			data := makeArchive(t, "tar.gz", []archiveEntry{{"config.toml", "do not install"}, {"app", "new binary"}})
 			u := testUpdater(t, "1.0.0", testRelease(), data)
 			original, err := os.Stat(u.exe)
@@ -150,8 +156,10 @@ func TestUpdater(t *testing.T) {
 			}
 		})
 		t.Run("ineligible", func(t *testing.T) {
+			t.Parallel()
 			for _, v := range []string{"devel", "1.0.0+dirty", "0.0.0-20261109120000-abcdef123456", "1.2.0", "1.1.0"} {
 				t.Run(v, func(t *testing.T) {
+					t.Parallel()
 					u := testUpdater(t, v, testRelease(), nil)
 					version, err := u.Update(t.Context())
 					if err != nil || version != "" {
@@ -162,6 +170,7 @@ func TestUpdater(t *testing.T) {
 			}
 		})
 		t.Run("error", func(t *testing.T) {
+			t.Parallel()
 			for _, tc := range []struct {
 				name    string
 				change  func(*release)
@@ -180,6 +189,7 @@ func TestUpdater(t *testing.T) {
 				{"pseudo", func(r *release) { r.Tag = "v0.0.0-20261109120000-abcdef123456" }, nil},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
 					rel := testRelease()
 					tc.change(&rel)
 					u := testUpdater(t, "1.0.0", rel, tc.archive)
@@ -191,6 +201,7 @@ func TestUpdater(t *testing.T) {
 				})
 			}
 			t.Run("download", func(t *testing.T) {
+				t.Parallel()
 				u := testUpdater(t, "1.0.0", testRelease(), nil)
 				u.download.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("network failed") })
 				v, err := u.Update(t.Context())
@@ -200,6 +211,7 @@ func TestUpdater(t *testing.T) {
 				assertUnchanged(t, u)
 			})
 			t.Run("oversize download", func(t *testing.T) {
+				t.Parallel()
 				u := testUpdater(t, "1.0.0", testRelease(), nil)
 				u.download.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
 					r := response(nil)
@@ -212,6 +224,7 @@ func TestUpdater(t *testing.T) {
 				assertUnchanged(t, u)
 			})
 			t.Run("redirect downgrade", func(t *testing.T) {
+				t.Parallel()
 				u := testUpdater(t, "1.0.0", testRelease(), nil)
 				u.download.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 					if r.URL.Scheme != "https" {
@@ -229,6 +242,7 @@ func TestUpdater(t *testing.T) {
 			})
 		})
 		t.Run("cancellation", func(t *testing.T) {
+			t.Parallel()
 			u := testUpdater(t, "1.0.0", testRelease(), nil)
 			started := make(chan struct{})
 			stopped := make(chan struct{})
@@ -255,7 +269,9 @@ func TestUpdater(t *testing.T) {
 		})
 	})
 	t.Run("Run", func(t *testing.T) {
+		t.Parallel()
 		t.Run("jitter timing", func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				s, err := ParseSchedule("* * * * *")
 				if err != nil {
@@ -291,6 +307,7 @@ func TestUpdater(t *testing.T) {
 			})
 		})
 		t.Run("cancel waiting", func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				u := testUpdater(t, "1.0.0", testRelease(), nil)
 				var calls atomic.Int32

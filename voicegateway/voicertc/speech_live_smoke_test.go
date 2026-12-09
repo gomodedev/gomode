@@ -27,6 +27,8 @@ import (
 // GEMINI_API_KEY is required, and OPENAI_API_KEY for OpenAI; managed llama.cpp
 // and NeMo-Speech.cpp models download on first use. Each model hears the
 // speech at its recognizer's rate.
+//
+//nolint:paralleltest // Smoke tests isolate host directories with t.Setenv and share real model runtimes.
 func TestSmokeLiveASR(t *testing.T) {
 	isolateSmokeHost(t)
 	tts, err := gemini.New(t.Context(), genai.ProviderOptionModel("gemini-3.8-flash-lite-tts"), genai.ProviderOptionModalities{genai.ModalityAudio})
@@ -56,7 +58,7 @@ func TestSmokeLiveASR(t *testing.T) {
 	}
 	resolve := func(provider, model string) func(context.Context) (localStackEndpoint, error) {
 		return func(ctx context.Context) (localStackEndpoint, error) {
-			return resolveLocalStackEndpoint(ctx, voicegateway.ModelConfig{Provider: provider, Model: model}, 32768, 1, startTestServer(t))
+			return resolveLocalStackEndpoint(ctx, &voicegateway.ModelConfig{Provider: provider, Model: model}, 32768, 1, startTestServer(t))
 		}
 	}
 	nemo := func(model nemospeech.Model) func(context.Context) (localStackEndpoint, error) {
@@ -138,7 +140,7 @@ func TestSmokeLiveASR(t *testing.T) {
 // smokeLiveUtterance speaks pcm at a.rate in real time through a live session in lang
 // and returns its drafts and final transcript, or the client error that
 // rejected the utterance. The session closes when t ends.
-func smokeLiveUtterance(t *testing.T, a *liveASR, lang string, pcm []byte) ([]string, string, string) {
+func smokeLiveUtterance(t *testing.T, a *liveASR, lang string, pcm []byte) (drafts []string, final, failed string) {
 	sink := &captureSink{changed: make(chan struct{}, 1)}
 	s := (&localStackRuntime{log: testlog.New(t), liveASR: a}).newSession(t.Context(), "smoke", sink, true)
 	s.conv = &fakeConversation{}
@@ -163,8 +165,8 @@ func smokeLiveUtterance(t *testing.T, a *liveASR, lang string, pcm []byte) ([]st
 	speak(make([]byte, a.rate*2*(vadSilenceHangoverMS+10*vadFrameMS)/1000))
 	deadline := time.After(2 * time.Minute)
 	for {
-		var drafts []string
-		final, done, failed := "", false, ""
+		drafts, final, failed = nil, "", ""
+		done := false
 		sink.mu.Lock()
 		for _, raw := range sink.msgs {
 			var msg struct {

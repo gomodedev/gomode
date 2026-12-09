@@ -129,13 +129,13 @@ type Bridge struct {
 }
 
 // NewBridge creates a Bridge that multiplexes WebRTC traffic through a single
-// UDP port and, unless webrtc.DisableUPnP, eagerly verifies its UPnP
+// UDP port and, unless rtc disables UPnP, eagerly verifies its UPnP
 // publication.
 //
 // Credentials use each provider's native environment variables or, for OpenAI
 // Codex authentication, the file-backed Codex login. Configured choices share
-// the UDP listener on webrtc.UDPPort and advertise webrtc.STUNServers to
-// clients; the caller validates webrtc with its configuration.
+// the UDP listener on the UDP port of rtc and advertise its STUN servers to
+// clients; the caller validates rtc with its configuration.
 //
 // Choice discovery and transport setup happen during construction. Managed local
 // model runtimes load on first use through the shared capacity and idle-eviction
@@ -145,7 +145,7 @@ type Bridge struct {
 // activityLogDir holds session audit logs. Closing a session archives its log
 // as Zstandard-compressed JSON Lines. The bridge prunes logs older than 90 days
 // at startup and daily.
-func NewBridge(ctx context.Context, log *slog.Logger, cfg *voicegateway.ResolvedConfig, webrtc configdata.WebRTC, activityLogDir string) (*Bridge, error) {
+func NewBridge(ctx context.Context, log *slog.Logger, cfg *voicegateway.ResolvedConfig, rtc configdata.WebRTC, activityLogDir string) (*Bridge, error) {
 	if activityLogDir == "" {
 		return nil, errors.New("voice activity log directory is required")
 	}
@@ -156,11 +156,12 @@ func NewBridge(ctx context.Context, log *slog.Logger, cfg *voicegateway.Resolved
 	pool := newLocalStackPool(log, cfg.Runtime)
 	pool.recognition, pool.synthesis = slices.Clone(cfg.Recognition), slices.Clone(cfg.Synthesis)
 	backends := make(map[string]backendConnector, count)
-	advertised := voicev2.VoiceChoicesResp{Choices: make([]voicev2.VoiceChoice, 0, count), STUNServers: slices.Clone(webrtc.STUNServers)}
+	advertised := voicev2.VoiceChoicesResp{Choices: make([]voicev2.VoiceChoice, 0, count), STUNServers: slices.Clone(rtc.STUNServers)}
 	for _, a := range cfg.Recognition {
 		advertised.RecognitionModels = append(advertised.RecognitionModels, voicev2.RecognitionModel{ID: a.ID, Label: cmp.Or(a.Label, a.Model, string(a.Engine))})
 	}
-	for _, t := range cfg.Synthesis {
+	for i := range cfg.Synthesis {
+		t := &cfg.Synthesis[i]
 		model := voicev2.SynthesisModel{ID: t.ID, Label: cmp.Or(t.Label, t.Model, string(t.Engine))}
 		// KittenTTS voices each speak one language; the other engines' voices
 		// are not advertised.
@@ -210,7 +211,7 @@ func NewBridge(ctx context.Context, log *slog.Logger, cfg *voicegateway.Resolved
 		}
 	}
 	advertised.Defaults = voicev2.DefaultChoices(advertised.Choices, preferred)
-	b, err := newBridgeWithBackend(ctx, log, backends[defaultID], webrtc, activityLogDir)
+	b, err := newBridgeWithBackend(ctx, log, backends[defaultID], rtc, activityLogDir)
 	if err != nil {
 		return nil, errors.Join(err, cleanup())
 	}
@@ -225,7 +226,7 @@ func NewBridge(ctx context.Context, log *slog.Logger, cfg *voicegateway.Resolved
 	return b, nil
 }
 
-func newBridgeWithBackend(ctx context.Context, log *slog.Logger, backend backendConnector, webrtc configdata.WebRTC, activityLogDir string) (*Bridge, error) {
+func newBridgeWithBackend(ctx context.Context, log *slog.Logger, backend backendConnector, rtc configdata.WebRTC, activityLogDir string) (*Bridge, error) {
 	if backend == nil {
 		return nil, errors.New("voice backend is required")
 	}
@@ -240,9 +241,9 @@ func newBridgeWithBackend(ctx context.Context, log *slog.Logger, backend backend
 		return nil, fmt.Errorf("detect host IP: %w", err)
 	}
 	var lc net.ListenConfig
-	conn, err := lc.ListenPacket(ctx, "udp4", fmt.Sprintf(":%d", webrtc.UDPPort))
+	conn, err := lc.ListenPacket(ctx, "udp4", fmt.Sprintf(":%d", rtc.UDPPort))
 	if err != nil {
-		return nil, fmt.Errorf("listen UDP4 :%d: %w", webrtc.UDPPort, err)
+		return nil, fmt.Errorf("listen UDP4 :%d: %w", rtc.UDPPort, err)
 	}
 	addr, ok := conn.LocalAddr().(*net.UDPAddr)
 	if !ok {
@@ -264,65 +265,11 @@ func newBridgeWithBackend(ctx context.Context, log *slog.Logger, backend backend
 		hostIP:              append(net.IP(nil), hostIP...),
 		advertisedEndpoints: udpCandidates(candidateIPs, addr.Port),
 		udpPort:             addr.Port,
-		disableUPnP:         webrtc.DisableUPnP,
+		disableUPnP:         rtc.DisableUPnP,
 		sessions:            make(map[string]*session),
 		textCtx:             textCtx,
 		textCancel:          textCancel,
 	}, nil
-}
-
-func (b *Bridge) maintainActivityLogs() {
-	ticker := time.NewTicker(24 * time.Hour)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-b.textCtx.Done():
-			return
-		case <-ticker.C:
-			b.pruneActivityLogs(b.textCtx)
-		}
-	}
-}
-
-func (b *Bridge) pruneActivityLogs(ctx context.Context) {
-	if err := pruneActivityLogs(b.activityLogDir); err != nil {
-		b.log.WarnContext(ctx, "voicertc: prune activity logs", "err", err)
-	}
-}
-
-func defaultBackendChoices(ctx context.Context, backend backendConnector) (voicev2.VoiceChoicesResp, error) {
-	ch, err := backendChoice(ctx, backend, "default", "Default")
-	if err != nil {
-		return voicev2.VoiceChoicesResp{}, err
-	}
-	choices := []voicev2.VoiceChoice{ch}
-	return voicev2.VoiceChoicesResp{Choices: choices, Defaults: voicev2.DefaultChoices(choices, nil)}, nil
-}
-
-func backendChoice(ctx context.Context, backend backendConnector, id, label string) (voicev2.VoiceChoice, error) {
-	ch := voicev2.VoiceChoice{ID: id, Label: label, Transports: backendTransports(backend), SpeechModes: []voicev2.SpeechConfig{gatewaySpeechConfig()}}
-	if local, ok := backend.(*localStackBackend); ok {
-		ch.SpeechModes = local.speechModes()
-		ch.Composable = local.composition != nil
-	}
-	if provider, ok := backend.(*realtimeBridgeBackend); ok {
-		voices, err := provider.voices(ctx)
-		if err != nil {
-			return voicev2.VoiceChoice{}, err
-		}
-		ch.Voices = voices
-	}
-	return ch, nil
-}
-
-func backendTransports(backend backendConnector) []voicev2.VoiceTransport {
-	if local, ok := backend.(*localStackBackend); ok {
-		if len(local.speechModes()) == 1 {
-			return []voicev2.VoiceTransport{voicev2.VoiceTransportText}
-		}
-		return []voicev2.VoiceTransport{voicev2.VoiceTransportText, voicev2.VoiceTransportWebRTC}
-	}
-	return []voicev2.VoiceTransport{voicev2.VoiceTransportWebRTC}
 }
 
 // HandleOffer processes a WebRTC SDP offer and returns the SDP answer.
@@ -348,22 +295,6 @@ func (b *Bridge) VoiceChoices() voicev2.VoiceChoicesResp {
 	out.Defaults = slices.Clone(b.choices.Defaults)
 	out.STUNServers = slices.Clone(b.choices.STUNServers)
 	return out
-}
-
-func (b *Bridge) choiceBackend(id string, transport voicev2.VoiceTransport) (backendConnector, error) {
-	if id == "" {
-		id = b.choices.DefaultChoiceID(transport)
-		if id == "" && len(b.choices.Choices) != 0 {
-			// No choice serves this transport. Resolve the first one so the caller
-			// rejects the session with its transport-specific reason.
-			id = b.choices.Choices[0].ID
-		}
-	}
-	backend, ok := b.backends[id]
-	if !ok {
-		return nil, fmt.Errorf("unknown voice choice %q", id)
-	}
-	return backend, nil
 }
 
 // HandleChoiceOffer opens a session bound to the selected backend.
@@ -782,6 +713,41 @@ func (b *Bridge) ServeTextChoice(ctx context.Context, w http.ResponseWriter, r *
 	return serveTextSession(sessionCtx, b.log, w, r, generateSessionID(), b.activityLogDir, backend)
 }
 
+func (b *Bridge) maintainActivityLogs() {
+	ticker := time.NewTicker(24 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-b.textCtx.Done():
+			return
+		case <-ticker.C:
+			b.pruneActivityLogs(b.textCtx)
+		}
+	}
+}
+
+func (b *Bridge) pruneActivityLogs(ctx context.Context) {
+	if err := pruneActivityLogs(b.activityLogDir); err != nil {
+		b.log.WarnContext(ctx, "voicertc: prune activity logs", "err", err)
+	}
+}
+
+func (b *Bridge) choiceBackend(id string, transport voicev2.VoiceTransport) (backendConnector, error) {
+	if id == "" {
+		id = b.choices.DefaultChoiceID(transport)
+		if id == "" && len(b.choices.Choices) != 0 {
+			// No choice serves this transport. Resolve the first one so the caller
+			// rejects the session with its transport-specific reason.
+			id = b.choices.Choices[0].ID
+		}
+	}
+	backend, ok := b.backends[id]
+	if !ok {
+		return nil, fmt.Errorf("unknown voice choice %q", id)
+	}
+	return backend, nil
+}
+
 func (b *Bridge) registerSession(ctx context.Context, sess *session) bool {
 	b.sessionsMu.Lock()
 	defer b.sessionsMu.Unlock()
@@ -888,6 +854,41 @@ func (b *Bridge) rewriteMappedCandidatePort(sdp string) string {
 	return rewriteSDPMappedCandidates(sdp, mapping.ip.String(), int(mapping.externalPort))
 }
 
+func defaultBackendChoices(ctx context.Context, backend backendConnector) (voicev2.VoiceChoicesResp, error) {
+	ch, err := backendChoice(ctx, backend, "default", "Default")
+	if err != nil {
+		return voicev2.VoiceChoicesResp{}, err
+	}
+	choices := []voicev2.VoiceChoice{ch}
+	return voicev2.VoiceChoicesResp{Choices: choices, Defaults: voicev2.DefaultChoices(choices, nil)}, nil
+}
+
+func backendChoice(ctx context.Context, backend backendConnector, id, label string) (voicev2.VoiceChoice, error) {
+	ch := voicev2.VoiceChoice{ID: id, Label: label, Transports: backendTransports(backend), SpeechModes: []voicev2.SpeechConfig{gatewaySpeechConfig()}}
+	if local, ok := backend.(*localStackBackend); ok {
+		ch.SpeechModes = local.speechModes()
+		ch.Composable = local.composition != nil
+	}
+	if provider, ok := backend.(*realtimeBridgeBackend); ok {
+		voices, err := provider.voices(ctx)
+		if err != nil {
+			return voicev2.VoiceChoice{}, err
+		}
+		ch.Voices = voices
+	}
+	return ch, nil
+}
+
+func backendTransports(backend backendConnector) []voicev2.VoiceTransport {
+	if local, ok := backend.(*localStackBackend); ok {
+		if len(local.speechModes()) == 1 {
+			return []voicev2.VoiceTransport{voicev2.VoiceTransportText}
+		}
+		return []voicev2.VoiceTransport{voicev2.VoiceTransportText, voicev2.VoiceTransportWebRTC}
+	}
+	return []voicev2.VoiceTransport{voicev2.VoiceTransportWebRTC}
+}
+
 type udpCandidate struct {
 	host net.IP
 	port int
@@ -897,12 +898,12 @@ type udpCandidate struct {
 func backendForConfig(log *slog.Logger, cfg voicegateway.Choice, pool *localStackPool) (backendConnector, error) {
 	switch c := cfg.(type) {
 	case *voicegateway.PipelineConfig:
-		return pool.backend(*c), nil
+		return pool.backend(c), nil
 	case *voicegateway.LLMConfig:
-		return pool.llmBackend(*c), nil
+		return pool.llmBackend(c), nil
 	case *voicegateway.RealtimeConfig:
 		if c.Provider == "llamacpp" {
-			return pool.realtimeBackend(*c), nil
+			return pool.realtimeBackend(c), nil
 		}
 		entry, ok := providers.All[c.Provider]
 		if !ok || entry.Factory == nil {
@@ -1129,6 +1130,7 @@ func (s *session) acceptClientMessage(ctx context.Context, backend backendSessio
 		if result.IgnoreNextMicrophoneTurn {
 			s.ignoreNextMicrophoneTurn.Store(true)
 		}
+	default:
 	}
 	return backend.acceptClientMessage(ctx, data)
 }

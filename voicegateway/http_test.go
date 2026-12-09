@@ -533,6 +533,7 @@ func newTestPublicKey(t *testing.T) string {
 // choiceBridge exercises HTTP selection independently of model providers.
 type choiceBridge struct {
 	fakeMediaBridge
+
 	rtcChoice  string
 	textChoice string
 	choices    *voicev2.VoiceChoicesResp
@@ -550,7 +551,7 @@ func (b *choiceBridge) VoiceChoices() voicev2.VoiceChoicesResp {
 		{Transport: voicev2.VoiceTransportWebRTC, ID: "live"},
 	}}
 }
-func (b *choiceBridge) HandleChoiceOffer(ctx context.Context, sdp, id string) (string, string, error) {
+func (b *choiceBridge) HandleChoiceOffer(ctx context.Context, sdp, id string) (sdpAnswer, sessionID string, err error) {
 	b.rtcChoice = id
 	return b.HandleOffer(ctx, sdp)
 }

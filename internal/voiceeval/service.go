@@ -19,6 +19,7 @@ import (
 // service is a saved server whose MCP endpoint the conversation prepared at its start.
 type service struct {
 	Server
+
 	endpoint        string
 	protocolVersion string
 	// instructions are the server/discover instructions.

@@ -16,13 +16,15 @@ func TestFetchOpenAICIDRsFrom(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.MarshalWrite(w, map[string]any{
+			if err := json.MarshalWrite(w, map[string]any{
 				"creationTime": "2026-06-03T17:15:21.316989",
 				"prefixes": []map[string]string{
 					{"ipv4Prefix": "20.0.53.96/28"},
 					{"ipv6Prefix": "2001:db8::/48"},
 				},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		}))
 		t.Cleanup(srv.Close)
 
@@ -44,9 +46,11 @@ func TestFetchOpenAICIDRsFrom(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.MarshalWrite(w, map[string]any{
+			if err := json.MarshalWrite(w, map[string]any{
 				"prefixes": []map[string]string{{"ipv4Prefix": "not-a-cidr"}},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		}))
 		t.Cleanup(srv.Close)
 

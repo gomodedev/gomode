@@ -26,7 +26,7 @@ func newHostPolicy(t *testing.T, origin string, local bool) *httpserver.HostPoli
 }
 
 func policyHandler(t *testing.T, p *httpserver.HostPolicy, proxies []netip.Prefix) http.Handler {
-	h, err := httpserver.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }), httpserver.Options{Logger: testlog.New(t), Hosts: p, TrustedProxies: proxies})
+	h, err := httpserver.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }), httpserver.Options{Logger: testlog.New(t), Hosts: p, TrustedProxies: proxies})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,6 +36,7 @@ func policyHandler(t *testing.T, p *httpserver.HostPolicy, proxies []netip.Prefi
 func TestNewHostPolicy(t *testing.T) {
 	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct{ in, want string }{{"", ""}, {"https://Voice.Example:0443/", "https://voice.example"}, {"http://localhost:8080", "http://localhost:8080"}} {
 			p := newHostPolicy(t, tc.in, false)
 			if got := p.ExternalURL(); got != tc.want {
@@ -44,6 +45,7 @@ func TestNewHostPolicy(t *testing.T) {
 		}
 	})
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		for _, origin := range []string{"auto", "ftp://voice.example", "https://user:secret@voice.example", "https://voice.example/path"} {
 			if p, err := httpserver.NewHostPolicy(httpserver.HostPolicyOptions{ExternalURL: origin}); p != nil || err == nil {
 				t.Errorf("invalid URL accepted: %v", err)
@@ -56,6 +58,7 @@ func TestHostPolicy(t *testing.T) {
 	t.Parallel()
 	trusted := []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
 	t.Run("forwarded origin and address share trust", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name, peer, host, forwarded, xfh, xfp, xff string
 			trusted                                    bool
@@ -77,6 +80,7 @@ func TestHostPolicy(t *testing.T) {
 			{name: "invalid peer untrusted", peer: "192.0.2.10:notaport", host: "direct.example", xfh: "poison.example", xfp: "https", trusted: true, status: 204, origin: "http://direct.example", ip: ""},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				p := newHostPolicy(t, "", false)
 				var proxies []netip.Prefix
 				if tc.trusted {
@@ -86,7 +90,7 @@ func TestHostPolicy(t *testing.T) {
 				h, err := httpserver.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					gotIP = httpserver.ClientIP(r.Context())
 					gotRequestOrigin = httpserver.RequestOrigin(r.Context())
-					w.WriteHeader(204)
+					w.WriteHeader(http.StatusNoContent)
 				}), httpserver.Options{Logger: testlog.New(t), Hosts: p, TrustedProxies: proxies})
 				if err != nil {
 					t.Fatal(err)
@@ -110,6 +114,7 @@ func TestHostPolicy(t *testing.T) {
 		}
 	})
 	t.Run("repeated forwarding headers use final values", func(t *testing.T) {
+		t.Parallel()
 		for _, standard := range []bool{false, true} {
 			p := newHostPolicy(t, "", false)
 			h := policyHandler(t, p, trusted)
@@ -142,6 +147,7 @@ func TestHostPolicy(t *testing.T) {
 		}
 	})
 	t.Run("unrestricted host policy still resolves trusted metadata", func(t *testing.T) {
+		t.Parallel()
 		h, err := httpserver.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if got := httpserver.RequestOrigin(r.Context()); got != "https://public.example" {
 				t.Errorf("request origin=%q", got)
@@ -149,7 +155,7 @@ func TestHostPolicy(t *testing.T) {
 			if got := httpserver.ClientIP(r.Context()); got != "203.0.113.5" {
 				t.Errorf("client IP=%q", got)
 			}
-			w.WriteHeader(204)
+			w.WriteHeader(http.StatusNoContent)
 		}), httpserver.Options{Logger: testlog.New(t), TrustedProxies: trusted})
 		if err != nil {
 			t.Fatal(err)
@@ -167,6 +173,7 @@ func TestHostPolicy(t *testing.T) {
 	})
 
 	t.Run("fixed authority through proxy", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name, host, xfh, xfp string
 			proxy                bool
@@ -181,6 +188,7 @@ func TestHostPolicy(t *testing.T) {
 			{"trusted forwarded mismatch", "voice.example", "evil.example", "https", true, 403},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				p := newHostPolicy(t, "https://voice.example", false)
 				h := policyHandler(t, p, trusted)
 				r := httptest.NewRequestWithContext(t.Context(), "GET", "http://"+tc.host+"/", http.NoBody)
@@ -203,6 +211,7 @@ func TestHostPolicy(t *testing.T) {
 		}
 	})
 	t.Run("local exceptions", func(t *testing.T) {
+		t.Parallel()
 		for _, origin := range []string{"", "https://voice.example"} {
 			for _, host := range []string{"localhost", "host123:8080", "127.0.0.1:8080", "[::1]", "[::ffff:127.0.0.1]"} {
 				for _, allow := range []bool{false, true} {
@@ -222,6 +231,7 @@ func TestHostPolicy(t *testing.T) {
 		}
 	})
 	t.Run("discovery locks once and getter is read only", func(t *testing.T) {
+		t.Parallel()
 		p := newHostPolicy(t, "", true)
 		h := policyHandler(t, p, nil)
 		if p.ExternalURL() != "" {
@@ -240,6 +250,7 @@ func TestHostPolicy(t *testing.T) {
 		}
 	})
 	t.Run("concurrent discovery", func(t *testing.T) {
+		t.Parallel()
 		p := newHostPolicy(t, "", false)
 		h := policyHandler(t, p, nil)
 		start := make(chan struct{})
@@ -264,6 +275,7 @@ func TestHostPolicy(t *testing.T) {
 		}
 	})
 	t.Run("blocked origin cannot establish public URL", func(t *testing.T) {
+		t.Parallel()
 		p := newHostPolicy(t, "", true)
 		checker, err := geoip.NewChecker(t.Context(), testlog.New(t), "tailscale", "", "")
 		if err != nil {

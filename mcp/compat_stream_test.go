@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
@@ -33,6 +34,7 @@ type compatPostResponse struct {
 
 type compatStreamRegistry struct {
 	mcptest.FakeRegistry
+
 	mu                  sync.Mutex
 	changed             chan struct{}
 	stopped             chan struct{}
@@ -53,20 +55,12 @@ func (r *compatStreamRegistry) Resources(ctx context.Context) iter.Seq2[mcp.Reso
 			yield(mcp.ResourceDescriptor{}, err)
 			return
 		}
-		for _, resource := range resources.Resources {
-			if !yield(resource, nil) {
+		for i := range resources.Resources {
+			if !yield(resources.Resources[i], nil) {
 				return
 			}
 		}
 	}
-}
-
-func (r *compatStreamRegistry) change() {
-	r.mu.Lock()
-	r.version++
-	close(r.changed)
-	r.changed = make(chan struct{})
-	r.mu.Unlock()
 }
 
 func (r *compatStreamRegistry) ReadResource(ctx context.Context, p *mcp.ResourcesReadParams) (mcp.ResourcesReadResult, error) {
@@ -107,13 +101,27 @@ func (r *compatStreamRegistry) SubscribeResourceUpdates(ctx context.Context, p *
 	}, nil
 }
 
+func (r *compatStreamRegistry) change() {
+	r.mu.Lock()
+	r.version++
+	close(r.changed)
+	r.changed = make(chan struct{})
+	r.mu.Unlock()
+}
+
 func TestReleasedResourceNotifications(t *testing.T) {
 	t.Parallel()
 	for _, version := range []string{"2025-06-18", "2025-11-25"} {
 		t.Run(version, func(t *testing.T) {
 			t.Parallel()
 			registry := &compatStreamRegistry{changed: make(chan struct{}), stopped: make(chan struct{}, 4)}
-			sessions := mcp.NewSessionStore(func(ctx context.Context) (string, error) { return ctx.Value(compatOwnerKey{}).(string), nil })
+			sessions := mcp.NewSessionStore(func(ctx context.Context) (string, error) {
+				owner, ok := ctx.Value(compatOwnerKey{}).(string)
+				if !ok {
+					return "", errors.New("missing owner")
+				}
+				return owner, nil
+			})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				h := &mcp.Handler{Log: testlog.New(t), Registry: registry, Sessions: sessions}
 				h.HandleMCP(w, r.WithContext(context.WithValue(r.Context(), compatOwnerKey{}, r.Header.Get("Authorization"))))
@@ -166,8 +174,8 @@ func TestReleasedResourceNotifications(t *testing.T) {
 			if session == "" {
 				t.Fatal("initialize did not establish a push session")
 			}
-			result := out.Result.(map[string]any)
-			resources := result["capabilities"].(map[string]any)["resources"].(map[string]any)
+			result := as[map[string]any](t, out.Result)
+			resources := as[map[string]any](t, as[map[string]any](t, result["capabilities"])["resources"])
 			if resources["subscribe"] != true {
 				t.Fatalf("resources capability = %#v", resources)
 			}
@@ -192,7 +200,7 @@ func TestReleasedResourceNotifications(t *testing.T) {
 			if subscriptionSession != "conversation" {
 				t.Fatalf("subscription conversation = %q", subscriptionSession)
 			}
-			resp, out = post("alice", session, "resources/subscribe", map[string]string{"uri": "private://other"})
+			_, out = post("alice", session, "resources/subscribe", map[string]string{"uri": "private://other"})
 			if out.Error == nil {
 				t.Fatal("unauthorized resource subscribed")
 			}
@@ -202,7 +210,7 @@ func TestReleasedResourceNotifications(t *testing.T) {
 			}
 			open := func() (*http.Response, *bufio.Scanner, context.CancelFunc) {
 				ctx, cancel := context.WithCancel(t.Context())
-				req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, http.NoBody)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -255,7 +263,7 @@ func TestReleasedResourceNotifications(t *testing.T) {
 			}
 			registry.change()
 			notification := read()
-			if notification["method"] != "notifications/resources/updated" || notification["params"].(map[string]any)["uri"] != "fixture://catalog" {
+			if notification["method"] != "notifications/resources/updated" || as[map[string]any](t, notification["params"])["uri"] != "fixture://catalog" {
 				t.Fatalf("resource change = %#v", notification)
 			}
 			cancel()
@@ -291,7 +299,7 @@ func TestReleasedResourceNotifications(t *testing.T) {
 			if got := read(); got["method"] != "notifications/resources/list_changed" {
 				t.Fatalf("resource list change = %#v", got)
 			}
-			req, _ := http.NewRequestWithContext(t.Context(), http.MethodDelete, server.URL, nil)
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodDelete, server.URL, http.NoBody)
 			req.Header.Set("Authorization", "alice")
 			req.Header.Set("Mcp-Session-Id", session)
 			deleted, err := client.Do(req)
@@ -318,4 +326,13 @@ func TestReleasedResourceNotifications(t *testing.T) {
 			}
 		})
 	}
+}
+
+// as returns v as a T and fails the test when v holds another type.
+func as[T any](t testing.TB, v any) T {
+	x, ok := v.(T)
+	if !ok {
+		t.Fatalf("got %T, want %T", v, x)
+	}
+	return x
 }

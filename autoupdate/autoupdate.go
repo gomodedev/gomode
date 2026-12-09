@@ -51,7 +51,7 @@ type Updater struct {
 // startup removes the previous image left by a committed update. Development
 // identities may discover releases but never replace the binary. Client
 // authentication stays on api.github.com.
-func New(cfg Config) (*Updater, error) {
+func New(cfg Config) (*Updater, error) { //nolint:gocritic // Hosts build Config inline; New copies it once.
 	if cfg.TaskName != "" && runtime.GOOS != "windows" {
 		return nil, errors.New("TaskName is only supported on Windows")
 	}
@@ -163,7 +163,7 @@ func (u *Updater) Update(ctx context.Context) (version string, err error) {
 	}
 	archive := f.Name()
 	defer func() { err = errors.Join(err, removeTemp(archive)) }()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, expected, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, expected, http.NoBody)
 	if err != nil {
 		return "", errors.Join(err, f.Close())
 	}
@@ -200,13 +200,13 @@ func (u *Updater) Update(ctx context.Context) (version string, err error) {
 	if err != nil {
 		return "", err
 	}
-	if err = os.Chmod(staged, info.Mode().Perm()); err != nil {
+	if err := os.Chmod(staged, info.Mode().Perm()); err != nil {
 		return "", err
 	}
-	if err = ctx.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err = replaceExecutable(staged, u.exe); err != nil {
+	if err := replaceExecutable(staged, u.exe); err != nil {
 		return "", err
 	}
 	u.installed = true
@@ -256,7 +256,7 @@ func (u *Updater) Run(ctx context.Context, sched Schedule) (string, error) {
 func (u *Updater) Restart() error { return restart(u.exe, os.Args, os.Environ(), u.cfg.TaskName) }
 
 func (u *Updater) latest(ctx context.Context) (release, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+u.cfg.Repository+"/releases/latest", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+u.cfg.Repository+"/releases/latest", http.NoBody)
 	if err != nil {
 		return release{}, err
 	}

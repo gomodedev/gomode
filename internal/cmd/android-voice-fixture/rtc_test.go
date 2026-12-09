@@ -12,6 +12,7 @@ import (
 )
 
 func TestToneHz(t *testing.T) {
+	t.Parallel()
 	tone := func(hz, amplitude float64) []int16 {
 		pcm := make([]int16, 960)
 		for i := range pcm {
@@ -20,17 +21,19 @@ func TestToneHz(t *testing.T) {
 		return pcm
 	}
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		for _, hz := range []int{600, 900} {
-			if got := toneHz(tone(float64(hz), 12000), 48000); got != hz {
+			if got := toneHz(tone(float64(hz), 12000)); got != hz {
 				t.Errorf("toneHz(%d Hz) = %d", hz, got)
 			}
 		}
 	})
 	t.Run("quiet", func(t *testing.T) {
-		if got := toneHz(tone(600, 2000), 48000); got != 0 {
+		t.Parallel()
+		if got := toneHz(tone(600, 2000)); got != 0 {
 			t.Errorf("toneHz(-24 dBFS) = %d", got)
 		}
-		if got := toneHz(make([]int16, 960), 48000); got != 0 {
+		if got := toneHz(make([]int16, 960)); got != 0 {
 			t.Errorf("toneHz(silence) = %d", got)
 		}
 	})

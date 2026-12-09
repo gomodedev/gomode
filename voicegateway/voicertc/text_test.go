@@ -358,7 +358,7 @@ func TestServeTextSessionReasoningAndUsage(t *testing.T) {
 			address := "ws" + strings.TrimPrefix(prefix, "http")
 			var options *websocket.DialOptions
 			if transport == "browser" {
-				request, err := http.NewRequestWithContext(ctx, "POST", prefix+"/ticket", strings.NewReader(`{}`))
+				request, err := http.NewRequestWithContext(ctx, http.MethodPost, prefix+"/ticket", strings.NewReader(`{}`))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -509,6 +509,7 @@ func TestServeTextSession(t *testing.T) {
 // received it, until the test releases it or the session closes the conn.
 type readyGateConn struct {
 	net.Conn
+
 	release chan struct{}
 	closed  chan struct{}
 }

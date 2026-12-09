@@ -64,7 +64,7 @@ func newTestLocalStackBackend(t *testing.T, asr *liveASR, llm llmAdapter, tts tt
 	if tts != nil {
 		cfg.TTS = voicegateway.TTSConfig{Engine: voicegateway.TTSEngineKittenTTS, Model: "test", Voice: "test"}
 	}
-	b := p.backend(cfg)
+	b := p.backend(&cfg)
 	for _, variant := range b.variants {
 		_, cancel := context.WithCancelCause(t.Context())
 		runtime := &localStackRuntime{log: testlog.New(t), llm: llm}
@@ -90,7 +90,7 @@ func TestEnergyVAD(t *testing.T) {
 
 	t.Run("speech then silence yields an utterance", func(t *testing.T) {
 		t.Parallel()
-		v := newEnergyVAD(defaultInputSampleRate)
+		v := newEnergyVAD()
 		utt, active := v.push(loudPCM(200))
 		if utt != nil {
 			t.Fatalf("utterance during speech = %d bytes, want nil", len(utt))
@@ -109,7 +109,7 @@ func TestEnergyVAD(t *testing.T) {
 
 	t.Run("too-short speech is discarded", func(t *testing.T) {
 		t.Parallel()
-		v := newEnergyVAD(defaultInputSampleRate)
+		v := newEnergyVAD()
 		v.push(loudPCM(vadFrameMS * 2)) // 40ms < vadMinSpeechMS
 		utt, _ := v.push(silencePCM(vadSilenceHangoverMS + vadFrameMS))
 		if utt != nil {
@@ -119,7 +119,7 @@ func TestEnergyVAD(t *testing.T) {
 
 	t.Run("leading silence is dropped", func(t *testing.T) {
 		t.Parallel()
-		v := newEnergyVAD(defaultInputSampleRate)
+		v := newEnergyVAD()
 		utt, active := v.push(silencePCM(200))
 		if utt != nil || active {
 			t.Fatalf("silence produced utterance=%v active=%v, want nil/false", utt != nil, active)
@@ -810,6 +810,7 @@ func TestLocalStackResponseCorrelation(t *testing.T) {
 				if err := json.Unmarshal(data, &transcript); err != nil {
 					t.Fatal(err)
 				}
+			default:
 			}
 		}
 		if usage.ResponseID == "" || usage.ResponseID != text.ResponseID || text.ResponseID != transcript.ResponseID || usage.ResponseUsage == nil || *usage.ResponseUsage.InputTokens != 12 {
@@ -821,6 +822,7 @@ func TestLocalStackResponseCorrelation(t *testing.T) {
 // correlationSink notifies asynchronous correlation tests after recording events.
 type correlationSink struct {
 	captureSink
+
 	events chan struct{}
 }
 
@@ -864,6 +866,7 @@ func (s *correlationSink) waitKindCount(t *testing.T, kind voicev2.MessageKind, 
 type delayedCorrelationTTS struct {
 	anyLanguage
 	noVoiceSelection
+
 	release <-chan struct{}
 }
 
@@ -944,6 +947,7 @@ func TestLocalStackReasoning(t *testing.T) {
 // failingConversation fails admission before any generation step exists.
 type failingConversation struct {
 	fakeConversation
+
 	userErr       error
 	toolResultErr error
 }
@@ -1162,6 +1166,7 @@ func TestGenaiConversation(t *testing.T) {
 		t.Parallel()
 		for _, sort := range []openrouter.ProviderSort{"", "latency", "price", "throughput"} {
 			t.Run(string(sort), func(t *testing.T) {
+				t.Parallel()
 				p := &fakeGenAIProvider{firstReplies: []genai.Reply{{Text: "Hello."}}}
 				conv := (&genaiLLMAdapter{provider: p, openRouterSort: sort}).newConversation("Answer briefly.", nil, false)
 				for range 2 {
@@ -1612,6 +1617,7 @@ data: [DONE]
 	expectTurnStatus(t, ctx, conn, voicev2.TurnStateIdle)
 }
 
+//nolint:paralleltest // Registers process-wide provider factories.
 func TestLocalStackProviderCleanup(t *testing.T) {
 	const llmName, asrName = "gomode-test-llm-cleanup", "gomode-test-asr-cleanup"
 	t.Cleanup(func() { delete(providers.All, llmName); delete(providers.All, asrName) })
@@ -2041,6 +2047,15 @@ func mustAcceptMic(t *testing.T, sess backendSession, pcm []byte) {
 	}
 }
 
+// as returns v as a T and fails the test when v holds another type.
+func as[T any](t testing.TB, v any) T {
+	x, ok := v.(T)
+	if !ok {
+		t.Fatalf("got %T, want %T", v, x)
+	}
+	return x
+}
+
 func mustJSON(t *testing.T, v any) []byte {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -2116,6 +2131,7 @@ func (l *blockingLLM) respond(ctx context.Context) (llmStep, error) { return l.u
 type longTTS struct {
 	anyLanguage
 	noVoiceSelection
+
 	ms int
 }
 
@@ -2128,6 +2144,7 @@ func (t longTTS) synthesize(context.Context, string, string, string) iter.Seq2[[
 type failingTTS struct {
 	anyLanguage
 	noVoiceSelection
+
 	called chan struct{}
 }
 
@@ -2141,6 +2158,7 @@ func (t failingTTS) synthesize(context.Context, string, string, string) iter.Seq
 type blockingTTS struct {
 	anyLanguage
 	noVoiceSelection
+
 	firstChunk         chan struct{}
 	releaseSecondChunk chan struct{}
 }
@@ -2159,6 +2177,7 @@ func (t blockingTTS) synthesize(context.Context, string, string, string) iter.Se
 type recordingTTS struct {
 	anyLanguage
 	noVoiceSelection
+
 	mu    sync.Mutex
 	texts []string
 }
@@ -2646,6 +2665,7 @@ func newQwen3TTSFake(t *testing.T, model string) *llamaTTSAdapter {
 type languageTTS struct {
 	anyLanguage
 	noVoiceSelection
+
 	got chan string
 }
 

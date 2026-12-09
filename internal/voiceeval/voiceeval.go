@@ -478,8 +478,8 @@ func (v *conversation) callTool(ctx context.Context, svc *service, name string, 
 	if len(result.StructuredContent) != 0 && result.StructuredContent.Kind() == '{' {
 		return result.StructuredContent, nil
 	}
-	for _, block := range result.Content {
-		if block.Type == mcp.ContentTypeText && !slices.Equal(block.Annotations.Audience, []mcp.Role{mcp.RoleUser}) {
+	for i := range result.Content {
+		if block := &result.Content[i]; block.Type == mcp.ContentTypeText && !slices.Equal(block.Annotations.Audience, []mcp.Role{mcp.RoleUser}) {
 			return errorResult(block.Text), nil
 		}
 	}
@@ -489,9 +489,9 @@ func (v *conversation) callTool(ctx context.Context, svc *service, name string, 
 // call sends one MCP request to svc, naming the tool in Mcp-Name when there is one, and decodes its result.
 func (v *conversation) call(ctx context.Context, svc *service, method mcp.Method, name string, params map[string]any, result any) error {
 	params["_meta"] = mcp.RequestMeta{
-		ProtocolVersion:   svc.protocolVersion,
-		ClientInfo:        mcp.Implementation{Name: "voiceeval", Version: "1"},
-		OpenAIRequestMeta: mcp.OpenAIRequestMeta{Locale: v.c.Language, Session: v.id},
+		ProtocolVersion: svc.protocolVersion,
+		ClientInfo:      mcp.Implementation{Name: "voiceeval", Version: "1"},
+		Locale:          v.c.Language, Session: v.id,
 	}
 	encoded, err := json.Marshal(params, json.Deterministic(true))
 	if err != nil {

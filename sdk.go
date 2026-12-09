@@ -12,7 +12,7 @@ import (
 
 // SDKAPI is the SDK generation specification for the Go Mode service discovery API.
 //
-// Immutable
+// Immutable.
 var SDKAPI = apispec.Config[string]{
 	Routes: []apispec.Route{
 		{

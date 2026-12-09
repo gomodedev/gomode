@@ -8,7 +8,9 @@ import (
 )
 
 func TestMicAudioClock(t *testing.T) {
+	t.Parallel()
 	t.Run("continuous and DTX", func(t *testing.T) {
+		t.Parallel()
 		c := micAudioClock{rate: defaultInputSampleRate}
 		now := time.Now()
 		if c.idle(now) != 0 {
@@ -33,6 +35,7 @@ func TestMicAudioClock(t *testing.T) {
 		}
 	})
 	t.Run("wraparound and late packets", func(t *testing.T) {
+		t.Parallel()
 		c := micAudioClock{rate: defaultInputSampleRate}
 		now := time.Now()
 		c.receive(65535, 0xffffff00, 320, now)
@@ -50,6 +53,7 @@ func TestMicAudioClock(t *testing.T) {
 		}
 	})
 	t.Run("bounded gaps", func(t *testing.T) {
+		t.Parallel()
 		c := micAudioClock{rate: defaultInputSampleRate}
 		now := time.Now()
 		c.receive(0, 0, 320, now)
@@ -64,13 +68,14 @@ func TestMicAudioClock(t *testing.T) {
 		}
 	})
 	t.Run("turn endings during sparse packets", func(t *testing.T) {
+		t.Parallel()
 		c := micAudioClock{rate: defaultInputSampleRate}
 		g := newRealtimeAudioGate(defaultInputSampleRate, realtimeAudioServer)
-		v := newEnergyVAD(defaultInputSampleRate)
+		v := newEnergyVAD()
 		now := time.Now()
 		for i := range 10 {
 			pcm := testPCM(20, 2000)
-			c.receive(uint16(i), uint32(i*960), 320, now.Add(time.Duration(i)*20*time.Millisecond)) //nolint:gosec // Bounded fixture indices.
+			c.receive(uint16(i), uint32(i*960), 320, now.Add(time.Duration(i)*20*time.Millisecond))
 			v.push(pcm)
 			for range g.push(pcm) {
 			}

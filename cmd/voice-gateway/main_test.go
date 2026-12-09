@@ -273,7 +273,8 @@ func TestRestartWatchProcess(t *testing.T) { //nolint:paralleltest // Subprocess
 	}
 }
 
-func TestLoadEnvFiles(t *testing.T) { //nolint:paralleltest // Setenv mutates the process environment.
+//nolint:tparallel // Subtests set process environment variables with t.Setenv, which forbids a parallel ancestor.
+func TestLoadEnvFiles(t *testing.T) {
 	const name = "GOMODE_TEST_LOAD_ENV_FILE"
 	t.Run("valid", func(t *testing.T) {
 		t.Run("missing default", func(t *testing.T) {
@@ -325,13 +326,16 @@ func TestLoadEnvFiles(t *testing.T) { //nolint:paralleltest // Setenv mutates th
 		})
 	})
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		t.Run("missing explicit", func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			if err := loadEnvFiles(t.Context(), testlog.New(t), filepath.Join(dir, "config.toml"), filepath.Join(dir, "other.env")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("err = %v, want not exist", err)
 			}
 		})
 		t.Run("UTF-16 default", func(t *testing.T) {
+			t.Parallel()
 			// Windows PowerShell 5.1 redirection writes UTF-16LE with a BOM.
 			dir := t.TempDir()
 			units := utf16.Encode([]rune("\uFEFF" + name + "=secret\r\n"))
@@ -372,27 +376,27 @@ func TestIsNormalShutdown(t *testing.T) {
 }
 
 func TestMainImpl(t *testing.T) {
-	t.Run("version without configuration", func(t *testing.T) {
-		if err := mainImpl([]string{"-version", "-config", filepath.Join(t.TempDir(), "missing.toml")}); err != nil {
-			t.Fatal(err)
-		}
-	})
+	t.Parallel()
 	if path := os.Getenv("GOMODE_GATEWAY_HTTP_TEST_CONFIG"); path != "" {
 		if err := mainImpl([]string{"-config", path}); !isNormalShutdown(err) {
 			t.Fatal(err)
 		}
 		return
 	}
-	t.Parallel()
-	// Each invocation owns the process-wide named Windows shutdown event.
-	t.Run("database failure precedes provider startup", func(t *testing.T) {
+	t.Run("version without configuration", func(t *testing.T) {
+		t.Parallel()
+		if err := mainImpl([]string{"-version", "-config", filepath.Join(t.TempDir(), "missing.toml")}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("database failure precedes provider startup", func(t *testing.T) { //nolint:paralleltest // Each invocation owns the process-wide named Windows shutdown event.
 		dir := t.TempDir()
 		path := filepath.Join(dir, "config.toml")
 		raw := `[server]
 http = "invalid-listen-address"
 geo_db = "missing.mmdb"
 `
-		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		writeTestVoiceConfig(t, dir)
@@ -400,10 +404,10 @@ geo_db = "missing.mmdb"
 			t.Errorf("startup failure=%v", err)
 		}
 	})
-	t.Run("configured proxy origin policy", func(t *testing.T) {
+	t.Run("configured proxy origin policy", func(t *testing.T) { //nolint:paralleltest // Each invocation owns the process-wide named Windows shutdown event.
 		dir := t.TempDir()
 		path := filepath.Join(dir, "config.toml")
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -421,7 +425,7 @@ webrtc_udp_port = 0
 disable_upnp = true
 log_level = "debug"
 `, addr)
-		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		writeTestVoiceConfig(t, dir)
@@ -450,7 +454,7 @@ log_level = "debug"
 		// Readiness waits on the actual listener; the model is never invoked.
 		deadline := time.Now().Add(10 * time.Second)
 		for {
-			req, err := http.NewRequestWithContext(ctx, "GET", "http://"+addr+"/", http.NoBody)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/", http.NoBody)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -486,7 +490,7 @@ log_level = "debug"
 			{"voice.example", "", 403},
 			{"evil.example", "192.0.2.8", 403},
 		} {
-			req, err := http.NewRequestWithContext(ctx, "GET", "http://"+addr+"/", http.NoBody)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/", http.NoBody)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -509,7 +513,7 @@ log_level = "debug"
 		// Release pooled and in-flight unused dials before asking the server to
 		// shut down: a connection awaiting its first request delays Shutdown.
 		transport.CloseIdleConnections()
-		if err := os.WriteFile(path, []byte(raw+"\n# stop gateway after policy assertions\n"), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(raw+"\n# stop gateway after policy assertions\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		select {
@@ -525,7 +529,7 @@ log_level = "debug"
 		found := false
 		for line := range strings.SplitSeq(output.String(), "\n") {
 			attrs := map[string]string{}
-			for _, field := range strings.Fields(line) {
+			for field := range strings.FieldsSeq(line) {
 				if key, value, ok := strings.Cut(field, "="); ok {
 					attrs[key] = value
 				}
@@ -561,7 +565,7 @@ func TestServeHTTP(t *testing.T) {
 			wg.Go(func() { done <- serveHTTP(ctx, cancel, server, ln) })
 			t.Cleanup(func() { cancel(nil); wg.Wait() })
 			{
-				req, err := http.NewRequestWithContext(ctx, "GET", "http://"+ln.Addr().String(), nil)
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+ln.Addr().String(), http.NoBody)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -572,12 +576,16 @@ func TestServeHTTP(t *testing.T) {
 				if err := resp.Body.Close(); err != nil {
 					t.Fatal(err)
 				}
-				if resp.StatusCode != 204 {
+				if resp.StatusCode != http.StatusNoContent {
 					t.Fatalf("status=%d", resp.StatusCode)
 				}
 			}
 			// Bound Accept below so a shutdown regression cannot hang the test.
-			if err := ln.(*net.TCPListener).SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			tcp, ok := ln.(*net.TCPListener)
+			if !ok {
+				t.Fatalf("listener is %T", ln)
+			}
+			if err := tcp.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 				t.Fatal(err)
 			}
 			if failListener {

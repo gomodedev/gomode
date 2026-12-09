@@ -26,7 +26,7 @@ func testStorePrivacy(t *testing.T) {
 	t.Run("restrictive umask", func(t *testing.T) {
 		if os.Getenv("GOMODE_TEST_RESTRICTIVE_UMASK") == "1" {
 			dir := t.TempDir()
-			previous := syscall.Umask(0400)
+			previous := syscall.Umask(0o400)
 			t.Cleanup(func() { syscall.Umask(previous) })
 			store := newEmptyStore(filepath.Join(dir, "oauth.json"))
 			if _, err := configureAccessTokenService(store, generateTestSigningKeyPEM(t), "umask-key", time.Hour, time.Now()); err != nil {
@@ -36,7 +36,7 @@ func testStorePrivacy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if info.Mode().Perm() != 0600 {
+			if info.Mode().Perm() != 0o600 {
 				t.Fatalf("persisted signing-state mode = %04o, want 0600", info.Mode().Perm())
 			}
 			loaded, err := LoadStore(store.path)
@@ -62,7 +62,7 @@ func testStorePrivacy(t *testing.T) {
 	if _, err := LoadStore(store.path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(store.path, 0644); err != nil { //nolint:gosec // Deliberately verifies rejection of exposed test keys.
+	if err := os.Chmod(store.path, 0o644); err != nil { //nolint:gosec // Deliberately verifies rejection of exposed test keys.
 		t.Fatal(err)
 	}
 	if _, err := LoadStore(store.path); err == nil {
@@ -73,7 +73,7 @@ func testStorePublicationFailure(t *testing.T) {
 	t.Parallel()
 	t.Run("before publication", func(t *testing.T) {
 		store := newEmptyStore(filepath.Join(t.TempDir(), "directory"))
-		if err := os.Mkdir(store.path, 0700); err != nil {
+		if err := os.Mkdir(store.path, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		err := store.transact(func(next *storeState) bool { next.Clients["uncommitted"] = Client{ID: "uncommitted"}; return true })
@@ -103,11 +103,11 @@ func testStorePublicationFailure(t *testing.T) {
 				}
 				// Write/search permits staging and rename, but the directory read-open
 				// for the durability barrier must fail after visible publication.
-				if err := os.Chmod(dir, 0300); err != nil { //nolint:gosec // Directory write/search enables rename while its read-open must fail.
+				if err := os.Chmod(dir, 0o300); err != nil { //nolint:gosec // Directory write/search enables rename while its read-open must fail.
 					t.Fatal(err)
 				}
 				t.Cleanup(func() {
-					if err := os.Chmod(dir, 0700); err != nil { //nolint:gosec // Restore private directory traversal for test cleanup.
+					if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // Restore private directory traversal for test cleanup.
 						t.Error(err)
 					}
 				})
@@ -164,7 +164,7 @@ func runUnprivilegedPublicationTest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err := os.MkdirTemp("", "oauth-publication-test-*")
+	dir, err := os.MkdirTemp("", "oauth-publication-test-*") //nolint:usetesting // nobody must traverse the directory; t.TempDir nests it under a 0700 parent.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func runUnprivilegedPublicationTest(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "oauthserver.test")
-	dst, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700) //nolint:gosec // Private test executable must be executable by its unprivileged owner.
+	dst, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700) //nolint:gosec // Private test executable must be executable by its unprivileged owner.
 	if err != nil {
 		t.Fatal(errors.Join(err, src.Close()))
 	}

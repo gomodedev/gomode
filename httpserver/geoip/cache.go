@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -54,9 +55,7 @@ func openOriginCache(ctx context.Context, log *slog.Logger, path string) (*origi
 		log.WarnContext(ctx, "discarding malformed IP origin cache", "path", path, "err", err)
 		return c, nil
 	}
-	for k, e := range disk.Origins {
-		c.data[k] = e
-	}
+	maps.Copy(c.data, disk.Origins)
 	return c, nil
 }
 

@@ -11,8 +11,11 @@ import (
 const realtimeFrameBytes = defaultInputSampleRate * 2 / 50
 
 func TestRealtimeAudioGate(t *testing.T) {
+	t.Parallel()
 	t.Run("silenceTurn", func(t *testing.T) {
+		t.Parallel()
 		t.Run("manual turn ends inside a packet", func(t *testing.T) {
+			t.Parallel()
 			g := newRealtimeAudioGate(defaultInputSampleRate, (&localStackSession{}).microphoneAudioMode())
 			pcm := testPCM(240, 2000)
 			if g.silenceTurn(testPCM(1500, 0)) || g.silenceTurn(pcm[:17]) || g.silenceTurn(pcm[17:]) {
@@ -30,6 +33,7 @@ func TestRealtimeAudioGate(t *testing.T) {
 			}
 		})
 		t.Run("realtime provider quiet speech and mid-turn pause", func(t *testing.T) {
+			t.Parallel()
 			g := newRealtimeAudioGate(defaultInputSampleRate, (&realtimeBridgeSession{}).microphoneAudioMode())
 			pcm := append(testPCM(60, 200), testPCM(400, 0)...)
 			pcm = append(pcm, testPCM(60, 200)...)
@@ -42,6 +46,7 @@ func TestRealtimeAudioGate(t *testing.T) {
 		})
 	})
 	t.Run("activity policies", func(t *testing.T) {
+		t.Parallel()
 		sparse := testPCM(100, 0)
 		for i := 0; i < len(sparse); i += 40 {
 			binary.LittleEndian.PutUint16(sparse[i:], 1000)
@@ -60,6 +65,7 @@ func TestRealtimeAudioGate(t *testing.T) {
 			{"server sparse noise", realtimeAudioServer, sparse, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				g := newRealtimeAudioGate(defaultInputSampleRate, tc.mode)
 				var starts int
 				for chunk := range g.push(tc.pcm) {
@@ -74,6 +80,7 @@ func TestRealtimeAudioGate(t *testing.T) {
 		}
 	})
 	t.Run("push", func(t *testing.T) {
+		t.Parallel()
 		g := newRealtimeAudioGate(defaultInputSampleRate, realtimeAudioManual)
 		for range g.push(testPCM(2000, 0)) {
 			t.Fatal("silence opened a turn")

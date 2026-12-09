@@ -7,6 +7,7 @@ package voicertc
 // while waiting on host tools.
 type stagedLlamaSession struct {
 	backendSession
+
 	slots chan struct{}
 }
 

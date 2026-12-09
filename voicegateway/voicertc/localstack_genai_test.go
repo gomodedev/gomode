@@ -81,7 +81,7 @@ type codexModelTransport struct {
 
 func (t *codexModelTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	t.requests++
-	if r.URL.Host != "chatgpt.com" || r.Header.Get("Originator") != "gomode" || r.Header.Get("User-Agent") != "gomode" || r.Header.Get("ChatGPT-Account-ID") != "runtime-account" {
+	if r.URL.Host != "chatgpt.com" || r.Header.Get("Originator") != "gomode" || r.Header.Get("User-Agent") != "gomode" || r.Header.Get("Chatgpt-Account-Id") != "runtime-account" {
 		t.test.Error("runtime request lost subscription endpoint or gomode/account identity")
 	}
 	contentType, body := "application/json", `{"models":[{"slug":"gpt-6-luna","display_name":"Luna"}]}`
@@ -188,6 +188,7 @@ func (s *barrierSink) sendGatewayMessage(ctx context.Context, data []byte) error
 type interruptibleSpeech struct {
 	anyLanguage
 	noVoiceSelection
+
 	started chan struct{}
 	stopped chan struct{}
 	once    sync.Once
@@ -217,16 +218,13 @@ func TestNemoSpeechEndpoint(t *testing.T) {
 		}
 		p := newLocalStackPool(testlog.New(t), testRuntime)
 		p.recognition = []voicegateway.ASRConfig{{ID: "parakeet", Engine: voicegateway.ASREngineNemoSpeech, Model: "parakeet-tdt"}}
-		b := p.llmBackend(poolTestConfig("llm").LLM)
+		b := p.llmBackend(&poolTestConfig("llm").LLM)
 		t.Cleanup(func() {
 			if err := b.Close(); err != nil {
 				t.Error(err)
 			}
 		})
-		text, err := b.newTextSession(t.Context(), "text", &captureSink{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		text := b.newTextSession(t.Context(), "text", &captureSink{})
 		if err := text.acceptClientMessage(t.Context(), mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})); err != nil {
 			t.Fatalf("client speech session: %v", err)
 		}
@@ -280,7 +278,7 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			endpoint, err := localStackGenAIEndpoint(ctx, voicegateway.ModelConfig{Provider: "openaicompatible", Remote: server.URL + "/v1/chat/completions", Model: "fake-supported"})
+			endpoint, err := localStackGenAIEndpoint(ctx, &voicegateway.ModelConfig{Provider: "openaicompatible", Remote: server.URL + "/v1/chat/completions", Model: "fake-supported"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -300,7 +298,7 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 			if path == "text" {
 				conn = dialTextSession(t, newTestTextBridge(t, a))
 			} else {
-				sess = stackVariant(t, backend, gatewaySpeechConfig()).loaded.(*localStackRuntime).newSession(ctx, "chronology", sink, false)
+				sess = as[*localStackRuntime](t, stackVariant(t, backend, gatewaySpeechConfig()).loaded).newSession(ctx, "chronology", sink, false)
 				t.Cleanup(func() {
 					if sess != nil {
 						if err := sess.close(); err != nil {
@@ -577,7 +575,7 @@ func TestGenaiConversationReasoning(t *testing.T) {
 	if reply, err := step.finish(); err == nil {
 		t.Fatalf("spoke unparsed reasoning: %+v", reply)
 	}
-	if n := len(conv.(*genaiConversation).messages); n != 1 {
+	if n := len(as[*genaiConversation](t, conv).messages); n != 1 {
 		t.Fatalf("committed %d messages, want only the user message", n)
 	}
 }
@@ -702,7 +700,7 @@ func TestGenaiConversationAnthropic(t *testing.T) {
 		Parameters:  jsontext.Value(`{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"],"additionalProperties":false}`),
 	}}
 	a := &genaiLLMAdapter{provider: p, effort: genai.EffortLow}
-	conv := a.newConversation("You are a terse voice assistant. Call task_create when the user asks for a new task.", tools, true).(*genaiConversation)
+	conv := as[*genaiConversation](t, a.newConversation("You are a terse voice assistant. Call task_create when the user asks for a new task.", tools, true))
 	step, err := conv.user(t.Context(), "Create a new task to investigate Android speech recognition error code 5.")
 	if err != nil {
 		t.Fatal(err)
@@ -753,7 +751,7 @@ func TestLocalStackASRShutdown(t *testing.T) {
 	recognitions <- second
 	backend := newTestLocalStackBackend(t, newFakeLiveASR(recognitions), echoLLM{}, &recordingTTS{})
 	sink := &barrierSink{messages: make(chan []byte, 20)}
-	sess := stackVariant(t, backend, gatewaySpeechConfig()).loaded.(*localStackRuntime).newSession(ctx, "asr-shutdown", sink, false)
+	sess := as[*localStackRuntime](t, stackVariant(t, backend, gatewaySpeechConfig()).loaded).newSession(ctx, "asr-shutdown", sink, false)
 	if err := sess.acceptClientMessage(ctx, mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})); err != nil {
 		t.Fatal(err)
 	}

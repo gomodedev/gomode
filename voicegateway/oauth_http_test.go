@@ -66,7 +66,9 @@ func newOAuthTestIssuer(t *testing.T, key oauthTestKey) *oauthTestIssuer {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
 		ti.metaHits.Add(1)
-		_ = json.MarshalWrite(w, map[string]string{"issuer": ti.issuer, "jwks_uri": ti.issuer + "/jwks"})
+		if err := json.MarshalWrite(w, map[string]string{"issuer": ti.issuer, "jwks_uri": ti.issuer + "/jwks"}); err != nil {
+			t.Error(err)
+		}
 	})
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) {
 		ti.jwksHits.Add(1)
@@ -75,7 +77,9 @@ func newOAuthTestIssuer(t *testing.T, key oauthTestKey) *oauthTestIssuer {
 		for _, k := range keys {
 			set.Keys = append(set.Keys, k.jwk(t))
 		}
-		_ = json.MarshalWrite(w, set)
+		if err := json.MarshalWrite(w, set); err != nil {
+			t.Error(err)
+		}
 	})
 	ti.server = httptest.NewServer(mux)
 	t.Cleanup(ti.server.Close)
@@ -126,7 +130,7 @@ func (ti *oauthTestIssuer) authorization(t *testing.T, key oauthTestKey, scope s
 	return string(body)
 }
 
-func oauthConfig(t *testing.T, issuers ...*oauthTestIssuer) configFile {
+func oauthConfig(issuers ...*oauthTestIssuer) configFile {
 	cfg := configFile{}
 	for _, ti := range issuers {
 		cfg.TrustedIssuers = append(cfg.TrustedIssuers, TrustedIssuerConfig{
@@ -172,7 +176,7 @@ func testOAuthOfferValid(t *testing.T) {
 	keyB := newOAuthTestKey(t, "key-b")
 	tiA := newOAuthTestIssuer(t, keyA)
 	tiB := newOAuthTestIssuer(t, keyB)
-	cfg := oauthConfig(t, tiA, tiB)
+	cfg := oauthConfig(tiA, tiB)
 	handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, &fakeMediaBridge{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +199,7 @@ func testOAuthOfferRejectsUnknownIssuerBeforeFetch(t *testing.T) {
 	t.Parallel()
 	key := newOAuthTestKey(t, "key-a")
 	ti := newOAuthTestIssuer(t, key)
-	cfg := oauthConfig(t, ti)
+	cfg := oauthConfig(ti)
 	handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, &fakeMediaBridge{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -223,7 +227,7 @@ func testOAuthOfferJWKSRotation(t *testing.T) {
 		Now:             func() time.Time { return now },
 		RefreshCooldown: time.Second,
 	})
-	cfg := oauthConfig(t, ti)
+	cfg := oauthConfig(ti)
 	handler := newHandler(testlog.New(t), cfg.TrustedIssuers, func() MediaBridge { return &fakeMediaBridge{} }, nil, true, true, verifier)
 
 	old := ti.authorization(t, oldKey, "voice.session", now.Add(time.Minute))
@@ -246,7 +250,7 @@ func testOAuthOfferRejections(t *testing.T) {
 	t.Parallel()
 	key := newOAuthTestKey(t, "key-a")
 	ti := newOAuthTestIssuer(t, key)
-	cfg := oauthConfig(t, ti)
+	cfg := oauthConfig(ti)
 	handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, &fakeMediaBridge{}, nil)
 	if err != nil {
 		t.Fatal(err)

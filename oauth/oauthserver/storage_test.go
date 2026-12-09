@@ -476,7 +476,7 @@ func blockStorePublication(t *testing.T, path string) func() {
 	if err := os.Rename(path, backup); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(path, 0700); err != nil {
+	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	restore := sync.OnceFunc(func() {

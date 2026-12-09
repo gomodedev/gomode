@@ -453,7 +453,7 @@ func (f *fixture) handleClose(w http.ResponseWriter, r *http.Request) {
 	f.writeJSON(w, map[string]string{"status": "ok"})
 }
 
-func (f *fixture) answer(ctx context.Context, offer string) (string, string, error) {
+func (f *fixture) answer(ctx context.Context, offer string) (sdp, peerID string, err error) {
 	var settings webrtc.SettingEngine
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 	settings.SetIncludeLoopbackCandidate(true)

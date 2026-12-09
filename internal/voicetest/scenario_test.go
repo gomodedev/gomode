@@ -21,8 +21,11 @@ import (
 )
 
 func TestScenario(t *testing.T) {
+	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		t.Run("scenarios", func(t *testing.T) {
+			t.Parallel()
 			scenarios := Scenarios()
 			if len(scenarios) == 0 {
 				t.Fatal("no scenarios")
@@ -34,11 +37,13 @@ func TestScenario(t *testing.T) {
 			}
 		})
 		t.Run("minimal", func(t *testing.T) {
+			t.Parallel()
 			if _, err := decodeScenario([]byte(`{"version":1,"turns":["Hi"],"services":[{"id":"a","label":"A","instructions":"","tools":[]}]}`)); err != nil {
 				t.Fatal(err)
 			}
 		})
 		t.Run("checks", func(t *testing.T) {
+			t.Parallel()
 			s, err := decodeScenario([]byte(`{"version":1,"turns":["Hi"],"services":[{"id":"a","label":"A","instructions":"","tools":[` +
 				`{"name":"search","description":"d","inputSchema":{"type":"object"},"result":{}}]}],` +
 				`"checks":{"calls":[{"service":"a","tool":"search"}],"replies":["hello"],"handoff":["tomato"]}}`))
@@ -52,6 +57,7 @@ func TestScenario(t *testing.T) {
 		})
 	})
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		const tool = `{"name":"search","description":"d","inputSchema":{"type":"object"},"result":{}}`
 		// Each case is valid but for the error it names.
 		const head = `{"version":1,"turns":["Hi"],`
@@ -75,6 +81,7 @@ func TestScenario(t *testing.T) {
 			"blank handoff check":     head + `"services":[{"id":"a","label":"A","instructions":"","tools":[]}],"checks":{"handoff":[""]}}`,
 		} {
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				if _, err := decodeScenario([]byte(data)); err == nil {
 					t.Fatal("decoded")
 				}
@@ -84,6 +91,7 @@ func TestScenario(t *testing.T) {
 }
 
 func TestRecordings(t *testing.T) {
+	t.Parallel()
 	scenarios := Scenarios()
 	recordings := Recordings()
 	// The modes are compared on the same scenarios.
@@ -98,6 +106,7 @@ func TestRecordings(t *testing.T) {
 	}
 	for _, r := range recordings {
 		t.Run(r.Scenario+"/"+string(r.ServerTools), func(t *testing.T) {
+			t.Parallel()
 			s := scenarios[r.Scenario]
 			if s == nil {
 				t.Fatal("no scenario")
@@ -106,14 +115,15 @@ func TestRecordings(t *testing.T) {
 			var spoken []string
 			for i, records := range r.Sessions {
 				var setup voicev2.SessionSetup
-				decodeMessage(t, records[0], voicev2.MessageKindSessionSetup, &setup)
+				decodeMessage(t, &records[0], voicev2.MessageKindSessionSetup, &setup)
 				if i == 0 {
 					conversation = setup.ConversationID
 				}
 				if setup.ConversationID == "" || setup.ConversationID != conversation {
 					t.Errorf("session %d: conversationID %q, want the first session's non-empty %q", i+1, setup.ConversationID, conversation)
 				}
-				for j, rec := range records {
+				for j := range records {
+					rec := &records[j]
 					if rec.Source == activitydata.SourceClient && rec.Kind == string(voicev2.MessageKindUserMessage) {
 						var msg voicev2.UserMessage
 						decodeMessage(t, rec, voicev2.MessageKindUserMessage, &msg)
@@ -164,7 +174,9 @@ func TestRecordings(t *testing.T) {
 }
 
 func TestService(t *testing.T) {
+	t.Parallel()
 	t.Run("Handler", func(t *testing.T) {
+		t.Parallel()
 		svc := &Scenarios()["garden_to_library"].Services[0]
 		h, err := svc.Handler(testlog.New(t))
 		if err != nil {
@@ -173,7 +185,11 @@ func TestService(t *testing.T) {
 		srv := httptest.NewServer(h)
 		t.Cleanup(srv.Close)
 
-		resp, err := srv.Client().Get(srv.URL + "/.well-known/gomode.json")
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/.well-known/gomode.json", http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := srv.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -227,7 +243,7 @@ func TestService(t *testing.T) {
 }
 
 // decodeMessage decodes rec's message of kind into msg.
-func decodeMessage(t *testing.T, rec activitydata.Record, kind voicev2.MessageKind, msg any) {
+func decodeMessage(t *testing.T, rec *activitydata.Record, kind voicev2.MessageKind, msg any) {
 	if rec.Kind != string(kind) {
 		t.Fatalf("got %s, want %s", rec.Kind, kind)
 	}

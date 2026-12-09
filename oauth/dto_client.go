@@ -27,7 +27,7 @@ type Token struct {
 
 // Expired reports whether t is expired, with a built-in early-expiry buffer
 // (10s). A zero Expiry means the token never expires.
-// Callers that need exact expiry can compare time.Now().After(t.Expiry.AsTime()).
+// Callers that need exact expiry can compare [time.Now]().After(t.Expiry.AsTime()).
 func (t *Token) Expired() bool {
 	return !t.Expiry.IsZero() && time.Now().After(t.Expiry.AsTime().Add(-expiryDelta))
 }

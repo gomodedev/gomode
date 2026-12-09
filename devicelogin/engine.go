@@ -1,4 +1,5 @@
 // Browser pairing storage, approval proofs, and bounded abuse budgets.
+
 package devicelogin
 
 import (
@@ -23,12 +24,13 @@ func UserAgent(agent string) string {
 }
 
 type request struct {
+	pairing.Flow
+
 	id     string
 	secret [32]byte
 	code   string
 	ip     string
 	agent  string
-	pairing.Flow
 }
 
 type limit struct {
@@ -207,7 +209,7 @@ func (s *engine) lookupLocked(ip netip.Addr, code string) (*request, *protocolEr
 
 // allowLocked consumes one unit of key's budget. A rejection reports how long until the key's
 // lockout ends, or, when the budget table is full, until cleanup can free an entry.
-func (s *engine) allowLocked(key string, max int, now time.Time) (time.Duration, bool) {
+func (s *engine) allowLocked(key string, n int, now time.Time) (time.Duration, bool) {
 	b := s.limits[key]
 	if now.Before(b.lockedUntil) {
 		return b.lockedUntil.Sub(now), false
@@ -224,7 +226,7 @@ func (s *engine) allowLocked(key string, max int, now time.Time) (time.Duration,
 		return wait, false
 	}
 	b.count++
-	if b.count >= max {
+	if b.count >= n {
 		b.lockedUntil = now.Add(10 * time.Minute)
 	}
 	s.limits[key] = b

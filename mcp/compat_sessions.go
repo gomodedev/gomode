@@ -17,7 +17,7 @@ const (
 
 // SessionStore owns bounded released-protocol notification sessions. Share one
 // store across request-local handlers and authenticate every request before
-// calling Handler.HandleMCP. Registry authorization remains request-local.
+// calling [Handler.HandleMCP]. Registry authorization remains request-local.
 type SessionStore struct {
 	owner func(context.Context) (string, error)
 

@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// State identifies a stored decision or a polling outcome. Expired and SlowDown
+// State identifies a stored decision or a polling outcome. Expired and [SlowDown]
 // are outcomes only; adapters consume terminal requests in their own store.
 type State string
 

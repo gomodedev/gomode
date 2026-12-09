@@ -10,8 +10,9 @@ import (
 )
 
 func TestReplaceExecutable(t *testing.T) {
+	t.Parallel()
 	live := filepath.Join(t.TempDir(), "app")
-	if err := os.WriteFile(live, []byte("preserved"), 0600); err != nil {
+	if err := os.WriteFile(live, []byte("preserved"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := replaceExecutable(live+".missing", live); err == nil {

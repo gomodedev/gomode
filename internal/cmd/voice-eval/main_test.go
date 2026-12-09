@@ -22,6 +22,7 @@ import (
 // every request with one sentence and its token usage: no run errs, and each
 // fails the checks that need tool calls.
 func TestEval(t *testing.T) {
+	t.Parallel()
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -70,7 +71,9 @@ func TestEval(t *testing.T) {
 }
 
 func TestParse(t *testing.T) {
+	t.Parallel()
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		dir := t.TempDir()
 		for name, args := range map[string][]string{
 			"no models":        {"-config-dir", dir},
@@ -84,6 +87,7 @@ func TestParse(t *testing.T) {
 			"unselected price": {"-config-dir", dir, "-models", "gpt-luna", "-prices", "deepseek-flash=0.1/0.01/0.5"},
 		} {
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				if _, err := parse(append(args, "-logs", dir), io.Discard); err == nil {
 					t.Fatal("parsed")
 				}
@@ -93,6 +97,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestWriteReport(t *testing.T) {
+	t.Parallel()
 	declare := cell{scenario: "s", model: "m", mode: voicetest.ServerToolsDeclare}
 	discover := cell{scenario: "s", model: "m", mode: voicetest.ServerToolsDiscover}
 	quiet := cell{scenario: "t", model: "m", mode: voicetest.ServerToolsDiscover}

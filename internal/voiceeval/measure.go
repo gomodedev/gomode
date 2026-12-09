@@ -18,7 +18,7 @@ import (
 
 // Run is what one conversation did, measured from the records of its gateway sessions.
 type Run struct {
-	// Failed describes each failed check of [voicetest.Checks.Calls] and [voicetest.Checks.Replies];
+	// Failed describes each failed Calls and Replies check of [voicetest.Checks];
 	// empty means the run succeeded.
 	Failed []string
 	// ToolCalls counts the model's tool calls, hang_up included.
@@ -58,7 +58,7 @@ type Switch struct {
 	ServerID string
 	// Handoff is the trimmed handoff text, empty when the model sent none.
 	Handoff string
-	// Missing are the [voicetest.Checks.Handoff] facts Handoff lacks, in Declare all only.
+	// Missing are the Handoff facts of [voicetest.Checks] that Handoff lacks, in Declare all only.
 	Missing []string
 }
 

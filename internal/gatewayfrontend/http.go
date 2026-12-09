@@ -142,7 +142,7 @@ func (h *assetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Encoding", "br")
 	case identity > 0:
 		entry, _ := h.cache.LoadOrStore(name, &asset{})
-		a := entry.(*asset)
+		a := entry.(*asset) //nolint:forcetypeassert // The cache stores only *asset values.
 		a.once.Do(func() { a.body, a.err = io.ReadAll(brotli.NewReader(bytes.NewReader(compressed))) })
 		if a.err != nil {
 			http.Error(w, "cannot decode embedded asset", http.StatusInternalServerError)
@@ -337,15 +337,15 @@ func (r *registry) cardTarget(i, n int) gomode.InputTarget {
 // parseCardHandle returns card i of n that handle h names, or false when h is
 // not a handle cardTarget made.
 func (r *registry) parseCardHandle(h string) (i, n int, ok bool) {
-	cut := strings.LastIndexByte(h, '.')
-	if cut < 0 {
+	before, after, ok := strings.CutLast(h, ".")
+	if !ok {
 		return 0, 0, false
 	}
-	mac, err := base64.RawURLEncoding.DecodeString(h[cut+1:])
-	if err != nil || !hmac.Equal(mac, r.cardMAC(h[:cut])) {
+	mac, err := base64.RawURLEncoding.DecodeString(after)
+	if err != nil || !hmac.Equal(mac, r.cardMAC(before)) {
 		return 0, 0, false
 	}
-	is, ns, _ := strings.Cut(h[:cut], ".")
+	is, ns, _ := strings.Cut(before, ".")
 	i, errI := strconv.Atoi(is)
 	n, errN := strconv.Atoi(ns)
 	return i, n, errI == nil && errN == nil

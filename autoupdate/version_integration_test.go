@@ -13,7 +13,9 @@ import (
 	"testing"
 )
 
+//nolint:paralleltest,tparallel // Subtests run in order against one fixture repository and binary.
 func TestIntegrationVersion(t *testing.T) {
+	t.Parallel()
 	f := newReleaseFixture(t)
 	binary := filepath.Join(t.TempDir(), "version")
 	if runtime.GOOS == "windows" {
@@ -44,7 +46,7 @@ func TestIntegrationVersion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, append(src, []byte("\n// Uncommitted fixture change.\n")...), 0600); err != nil { //nolint:gosec // Fixture-owned source path inside t.TempDir.
+		if err := os.WriteFile(path, append(src, []byte("\n// Uncommitted fixture change.\n")...), 0o600); err != nil { //nolint:gosec // Fixture-owned source path inside t.TempDir.
 			t.Fatal(err)
 		}
 		f.build(t, binary)
@@ -75,7 +77,7 @@ type releaseFixture struct{ dir string }
 
 func newReleaseFixture(t *testing.T) *releaseFixture {
 	f := &releaseFixture{dir: filepath.Join(t.TempDir(), "module")}
-	if err := os.MkdirAll(filepath.Join(f.dir, "autoupdate"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(f.dir, "autoupdate"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	copyFile := func(src, dst string) {
@@ -83,7 +85,7 @@ func newReleaseFixture(t *testing.T) *releaseFixture {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(dst, data, 0600); err != nil { //nolint:gosec // Writes only the private copied module in t.TempDir.
+		if err := os.WriteFile(dst, data, 0o600); err != nil { //nolint:gosec // Writes only the private copied module in t.TempDir.
 			t.Fatal(err)
 		}
 	}
@@ -99,7 +101,7 @@ func newReleaseFixture(t *testing.T) *releaseFixture {
 			copyFile(e.Name(), filepath.Join(f.dir, "autoupdate", e.Name()))
 		}
 	}
-	if err := os.MkdirAll(filepath.Join(f.dir, "cmd", "restart"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(f.dir, "cmd", "restart"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	copyFile(filepath.Join("testdata", "restart", "main.go"), filepath.Join(f.dir, "cmd", "restart", "main.go"))

@@ -196,6 +196,7 @@ func TestGatewayResponseCorrelation(t *testing.T) {
 							t.Fatal(err)
 						}
 						transcriptID = msg.ResponseID
+					default:
 					}
 				}
 				if responseID == "" || transcriptID != responseID {

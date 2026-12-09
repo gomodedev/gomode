@@ -674,7 +674,7 @@ func TestLiveASR(t *testing.T) {
 			remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
 				writeGeminiFixture(t, ctx, ws, `{"type":"session.created","session":`+session+`}`)
 				update := readGeminiFixture(t, ctx, ws)
-				if cfg, _ := update["session"].(map[string]any); cfg["language"] != "fr" || cfg["audio_format"].(map[string]any)["sample_rate"] != float64(defaultInputSampleRate) {
+				if cfg, _ := update["session"].(map[string]any); cfg["language"] != "fr" || as[map[string]any](t, cfg["audio_format"])["sample_rate"] != float64(defaultInputSampleRate) {
 					t.Errorf("session.update %v, want French at %d Hz", update, defaultInputSampleRate)
 				}
 				writeGeminiFixture(t, ctx, ws, `{"type":"session.updated","session":`+session+`}`)
@@ -787,13 +787,13 @@ func TestLiveASR(t *testing.T) {
 				}
 				writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
 				for msg := readGeminiFixture(t, ctx, ws); msg != nil; msg = readGeminiFixture(t, ctx, ws) {
-					if msg["realtimeInput"].(map[string]any)["audio"] != nil {
+					if as[map[string]any](t, msg["realtimeInput"])["audio"] != nil {
 						break
 					}
 				}
 				writeGeminiFixture(t, ctx, ws, `{"serverContent":{"interimInputTranscription":{"text":"Initial draft"}}}`)
 				for msg := readGeminiFixture(t, ctx, ws); msg != nil; msg = readGeminiFixture(t, ctx, ws) {
-					if msg["realtimeInput"].(map[string]any)["activityEnd"] != nil {
+					if as[map[string]any](t, msg["realtimeInput"])["activityEnd"] != nil {
 						break
 					}
 				}

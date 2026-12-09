@@ -361,6 +361,7 @@ func TestOpen(t *testing.T) {
 	t.Parallel()
 	path := testCountryDB(t)
 	t.Run("enrichment", func(t *testing.T) {
+		t.Parallel()
 		c, err := Open(path)
 		if err != nil {
 			t.Fatal(err)
@@ -381,6 +382,7 @@ func TestOpen(t *testing.T) {
 		}
 	})
 	t.Run("country allowlist", func(t *testing.T) {
+		t.Parallel()
 		c, err := NewChecker(t.Context(), testlog.New(t), "GB", path, "")
 		if err != nil {
 			t.Fatal(err)
@@ -398,6 +400,7 @@ func TestOpen(t *testing.T) {
 		}
 	})
 	t.Run("country validation errors", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct{ allow, want string }{
 			{"GB,ZZ,CA,ZZ", "country codes absent from database: CA, ZZ"},
 			{"local,CA", "country codes absent from database: CA"},
@@ -415,6 +418,7 @@ func TestOpen(t *testing.T) {
 		}
 	})
 	t.Run("country scan cancellation", func(t *testing.T) {
+		t.Parallel()
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		c, err := NewChecker(ctx, testlog.New(t), "GB", path, "")
@@ -430,6 +434,7 @@ func TestOpen(t *testing.T) {
 	})
 
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		if _, err := Open("missing.mmdb"); err == nil {
 			t.Error("missing database accepted")
 		}
@@ -454,7 +459,7 @@ func testCountryDB(t *testing.T) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "country.mmdb")
-	if err := os.WriteFile(path, raw, 0600); err != nil { //nolint:gosec // Test-owned path under t.TempDir.
+	if err := os.WriteFile(path, raw, 0o600); err != nil { //nolint:gosec // Test-owned path under t.TempDir.
 		t.Fatal(err)
 	}
 

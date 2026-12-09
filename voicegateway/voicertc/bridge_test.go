@@ -53,6 +53,7 @@ func newTestBridge(ctx context.Context, t *testing.T, backend backendConnector) 
 
 type blockingCloseSession struct {
 	fakeBackendSession
+
 	entered chan struct{}
 	release chan struct{}
 }
@@ -162,11 +163,12 @@ func writeExpiredActivityLog(t *testing.T, dir string) string {
 	return path
 }
 
+//nolint:tparallel // The test sets process environment variables with t.Setenv, which forbids t.Parallel.
 func TestNewBridge(t *testing.T) {
 	t.Setenv("GEMINI_API_KEY", "test-key")
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	t.Run("configured choices", testBridgeConfiguredChoices)
-	cfg := &voicegateway.ResolvedConfig{Runtime: testRuntime, Realtime: []voicegateway.RealtimeConfig{{ID: "gemini", Label: "Gemini", ModelConfig: voicegateway.ModelConfig{Provider: "gemini", Model: "gemini-3.8-live"}}}}
+	cfg := &voicegateway.ResolvedConfig{Runtime: testRuntime, Realtime: []voicegateway.RealtimeConfig{{ID: "gemini", Label: "Gemini", Provider: "gemini", Model: "gemini-3.8-live"}}}
 	t.Run("NewBridge", func(t *testing.T) {
 		t.Parallel()
 		stun := []string{"stun:stun.example:3478"}
@@ -216,6 +218,7 @@ func TestNewBridge(t *testing.T) {
 	})
 }
 
+//nolint:tparallel // The test sets process environment variables with t.Setenv, which forbids t.Parallel.
 func TestBackendForConfigGeminiModel(t *testing.T) {
 	t.Setenv("GEMINI_API_KEY", "test-key")
 	cases := []struct {
@@ -228,7 +231,7 @@ func TestBackendForConfigGeminiModel(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			backend, err := backendForConfig(testlog.New(t), &voicegateway.RealtimeConfig{ModelConfig: voicegateway.ModelConfig{Provider: "gemini", Model: tc.model}}, newLocalStackPool(testlog.New(t), testRuntime))
+			backend, err := backendForConfig(testlog.New(t), &voicegateway.RealtimeConfig{Provider: "gemini", Model: tc.model}, newLocalStackPool(testlog.New(t), testRuntime))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -251,7 +254,7 @@ func TestBackendForConfigOpenAI(t *testing.T) {
 	t.Run("missing key", func(t *testing.T) {
 		t.Setenv("OPENAI_API_KEY", "")
 
-		if _, err := backendForConfig(testlog.New(t), &voicegateway.RealtimeConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openai", Model: "gpt-realtime-2.1-mini"}}, newLocalStackPool(testlog.New(t), testRuntime)); err == nil {
+		if _, err := backendForConfig(testlog.New(t), &voicegateway.RealtimeConfig{Provider: "openai", Model: "gpt-realtime-2.1-mini"}, newLocalStackPool(testlog.New(t), testRuntime)); err == nil {
 			t.Fatal("accepted a missing OPENAI_API_KEY")
 		}
 	})
@@ -266,7 +269,7 @@ func TestBackendForConfigOpenAI(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("OPENAI_API_KEY", "test-key")
 
-			backend, err := backendForConfig(testlog.New(t), &voicegateway.RealtimeConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openai", Model: tc.model}}, newLocalStackPool(testlog.New(t), testRuntime))
+			backend, err := backendForConfig(testlog.New(t), &voicegateway.RealtimeConfig{Provider: "openai", Model: tc.model}, newLocalStackPool(testlog.New(t), testRuntime))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -522,8 +525,11 @@ func (b *fakeBackendConnector) connect(
 }
 
 func TestBackend(t *testing.T) {
+	t.Parallel()
 	t.Run("connect", func(t *testing.T) {
+		t.Parallel()
 		t.Run("concurrent", func(t *testing.T) {
+			t.Parallel()
 			b := &fakeBackendConnector{}
 			const count = 32
 			sessions := make([]backendSession, count)
@@ -535,7 +541,7 @@ func TestBackend(t *testing.T) {
 			}
 			wg.Wait()
 			for i, session := range sessions {
-				if got := session.(*fakeBackendSession).id; got != strconv.Itoa(i) {
+				if got := as[*fakeBackendSession](t, session).id; got != strconv.Itoa(i) {
 					t.Fatalf("connection %d received session %q", i, got)
 				}
 			}
@@ -1004,7 +1010,7 @@ func TestBridge(t *testing.T) {
 		t.Run("existing audio default", func(t *testing.T) {
 			t.Parallel()
 			cfg := voicegateway.ResolvedConfig{Runtime: testRuntime,
-				LLM:         []voicegateway.LLMConfig{{ID: "llm", Label: "LLM", ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Remote: "http://localhost:1/chat", Model: "llm"}}},
+				LLM:         []voicegateway.LLMConfig{{ID: "llm", Label: "LLM", Provider: "openaicompatible", Remote: "http://localhost:1/chat", Model: "llm"}},
 				Recognition: []voicegateway.ASRConfig{{ID: "recognition", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Remote: "http://localhost:1", Model: "recognition"}},
 				Pipelines:   []voicegateway.PipelineConfig{{ID: "preset", Label: "Preset", ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Remote: "http://localhost:1", Model: "preset-recognition"}, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Remote: "http://localhost:1/chat", Model: "preset-llm"}}}},
 			}
@@ -1028,7 +1034,7 @@ func TestBridge(t *testing.T) {
 		t.Run("independent catalog", func(t *testing.T) {
 			t.Parallel()
 			cfg := voicegateway.ResolvedConfig{Runtime: testRuntime,
-				LLM:         []voicegateway.LLMConfig{{ID: "llm", Label: "LLM", ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Remote: "http://localhost:1/chat", Model: "llm"}}},
+				LLM:         []voicegateway.LLMConfig{{ID: "llm", Label: "LLM", Provider: "openaicompatible", Remote: "http://localhost:1/chat", Model: "llm"}},
 				Recognition: []voicegateway.ASRConfig{{ID: "recognition", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Remote: "http://localhost:1", Model: "recognition"}},
 				Synthesis: []voicegateway.TTSConfig{
 					{ID: "speech", Label: "Speech", Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Remote: "http://localhost:1", Model: "speech", Voice: "speaker"},
@@ -1069,12 +1075,12 @@ func TestBridge(t *testing.T) {
 				t.Fatal("discovery mutated the bridge catalogs")
 			}
 			cfg.Recognition[0].Model = "changed"
-			backend := b.backends["llm"].(*localStackBackend)
+			backend := as[*localStackBackend](t, b.backends["llm"])
 			selected, err := backend.selectStages(voicev2.SpeechConfig{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationClient}, &voicev2.SessionSetup{RecognitionModelID: recognitionID})
 			if err != nil {
 				t.Fatalf("caller mutation changed stage selection: %v", err)
 			}
-			if selected.cfg.(*voicegateway.PipelineConfig).ASR.Model != "recognition" {
+			if as[*voicegateway.PipelineConfig](t, selected.cfg).ASR.Model != "recognition" {
 				t.Fatal("bridge retained mutable caller-owned stage config")
 			}
 			selected.releaseReference()
@@ -1107,15 +1113,17 @@ func TestBridge(t *testing.T) {
 				}
 				names := make([]string, len(ch.Voices))
 				defaultVoice := ""
+				var defaultVoiceSb1110 strings.Builder
 				for i, v := range ch.Voices {
 					if v.Language != "" {
 						t.Fatalf("realtime voice %+v carries a language", v)
 					}
 					if v.Default {
-						defaultVoice += v.Name
+						defaultVoiceSb1110.WriteString(v.Name)
 					}
 					names[i] = v.Name
 				}
+				defaultVoice += defaultVoiceSb1110.String()
 				if defaultVoice != tc.defaultVoice {
 					t.Fatalf("default voice %q, want %q", defaultVoice, tc.defaultVoice)
 				}
@@ -1144,8 +1152,8 @@ func TestBridge(t *testing.T) {
 				// An ordinary client offer omits usedtx and may use a payload number
 				// different from the gateway's registered codec number.
 				if err := m.RegisterCodec(webrtc.RTPCodecParameters{
-					RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2},
-					PayloadType:        pt,
+					MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2,
+					PayloadType: pt,
 				}, webrtc.RTPCodecTypeAudio); err != nil {
 					t.Fatal(err)
 				}
@@ -1225,7 +1233,7 @@ func TestBridge(t *testing.T) {
 				}
 			}))
 			t.Cleanup(llmServer.Close)
-			endpoint, err := localStackGenAIEndpoint(t.Context(), voicegateway.ModelConfig{Provider: "openaicompatible", Remote: llmServer.URL + "/v1/chat/completions", Model: "test-model"})
+			endpoint, err := localStackGenAIEndpoint(t.Context(), &voicegateway.ModelConfig{Provider: "openaicompatible", Remote: llmServer.URL + "/v1/chat/completions", Model: "test-model"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1568,7 +1576,7 @@ func TestBridge(t *testing.T) {
 				}
 				release := sync.OnceFunc(func() { close(conv.release) })
 				backend := newTestLocalStackBackend(t, nil, fixedConversationLLM{conv: conv}, nil)
-				stackVariant(t, backend, clientSpeechConfig()).loaded.(*localStackRuntime).runtime = recordingBackendRuntime{rec: rec}
+				as[*localStackRuntime](t, stackVariant(t, backend, clientSpeechConfig()).loaded).runtime = recordingBackendRuntime{rec: rec}
 				textCtx, textCancel := context.WithCancel(t.Context())
 				t.Cleanup(textCancel)
 				choices, choiceErr := defaultBackendChoices(t.Context(), backend)
@@ -1711,7 +1719,9 @@ func TestBridge(t *testing.T) {
 }
 
 func TestSession(t *testing.T) {
+	t.Parallel()
 	t.Run("close", func(t *testing.T) {
+		t.Parallel()
 		var logs bytes.Buffer
 		backend := &fakeBackendSession{closeErr: errors.New("realtime transport cleanup failed")}
 		s := &session{log: slog.New(slog.NewJSONHandler(&logs, nil)), id: "cleanup", backend: backend}
@@ -1725,7 +1735,9 @@ func TestSession(t *testing.T) {
 		}
 	})
 	t.Run("audioRxLoop", func(t *testing.T) {
+		t.Parallel()
 		t.Run("client recognition rejects a microphone track", func(t *testing.T) {
+			t.Parallel()
 			backend := (&localStackRuntime{log: testlog.New(t), llm: echoLLM{}}).newSession(t.Context(), "client-recognition", nil, true)
 			log, err := openActivityLog(t.TempDir(), "client-recognition")
 			if err != nil {
@@ -1757,6 +1769,7 @@ func TestSession(t *testing.T) {
 		})
 	})
 	t.Run("audioSendLoop", func(t *testing.T) {
+		t.Parallel()
 		enc, err := newEncoder()
 		if err != nil {
 			if strings.Contains(err.Error(), "disabled in race builds") {
@@ -1812,6 +1825,7 @@ func TestSession(t *testing.T) {
 	})
 
 	t.Run("clearAssistantAudio", func(t *testing.T) {
+		t.Parallel()
 		s := &session{log: testlog.New(t)}
 		s.addAssistantSpeechPCM(make([]byte, 2*backendOutputFrameBytes))
 		s.finishAssistantSpeech()
@@ -1858,7 +1872,7 @@ func TestBackendForConfigChat(t *testing.T) {
 		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\ndata: [DONE]\n\n")
 	}))
 	t.Cleanup(server.Close)
-	cfg := voicegateway.ResolvedConfig{Runtime: testRuntime, LLM: []voicegateway.LLMConfig{{ID: "chat", Label: "Chat", ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Remote: server.URL + "/v1/chat/completions", Model: "custom-model", APIKeyName: "CHAT_TEST_KEY"}}}} //nolint:gosec // Environment variable name, not a credential.
+	cfg := voicegateway.ResolvedConfig{Runtime: testRuntime, LLM: []voicegateway.LLMConfig{{ID: "chat", Label: "Chat", Provider: "openaicompatible", Remote: server.URL + "/v1/chat/completions", Model: "custom-model", APIKeyName: "CHAT_TEST_KEY"}}} //nolint:gosec // Environment variable name, not a credential.
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -1874,13 +1888,13 @@ func TestBackendForConfigChat(t *testing.T) {
 	if got := backendTransports(backend); !slices.Equal(got, []voicev2.VoiceTransport{voicev2.VoiceTransportText}) {
 		t.Fatalf("transports = %v", got)
 	}
-	local := backend.(*localStackBackend)
+	local := as[*localStackBackend](t, backend)
 	loaded, err := stackVariant(t, local, clientSpeechConfig()).acquire(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(stackVariant(t, local, clientSpeechConfig()).release)
-	step, err := loaded.(*localStackRuntime).llm.newConversation("Be brief.", nil, false).user(t.Context(), "Hi")
+	step, err := as[*localStackRuntime](t, loaded).llm.newConversation("Be brief.", nil, false).user(t.Context(), "Hi")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1898,10 +1912,10 @@ func testBridgeConfiguredChoices(t *testing.T) {
 	t.Parallel()
 	cfg := voicegateway.ResolvedConfig{Runtime: testRuntime,
 		Realtime: []voicegateway.RealtimeConfig{
-			{ID: "live", Label: "Live", ModelConfig: voicegateway.ModelConfig{Provider: "gemini", Model: "gemini-3.8-live"}},
-			{ID: "other-live", Label: "Other live", ModelConfig: voicegateway.ModelConfig{Provider: "openai", Model: "gpt-realtime-2.1-mini"}},
+			{ID: "live", Label: "Live", Provider: "gemini", Model: "gemini-3.8-live"},
+			{ID: "other-live", Label: "Other live", Provider: "openai", Model: "gpt-realtime-2.1-mini"},
 		},
-		LLM: []voicegateway.LLMConfig{{ID: "chat", Label: "Chat", ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Remote: "https://example.com/v1/chat/completions", Model: "model-a"}}},
+		LLM: []voicegateway.LLMConfig{{ID: "chat", Label: "Chat", Provider: "openaicompatible", Remote: "https://example.com/v1/chat/completions", Model: "model-a"}},
 	}
 	bridge, err := NewBridge(t.Context(), testlog.New(t), &cfg, configdata.WebRTC{DisableUPnP: true}, t.TempDir())
 	if err != nil {

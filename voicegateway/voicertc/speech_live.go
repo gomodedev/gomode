@@ -87,7 +87,7 @@ func newLiveASR(p genai.Provider, model string) *liveASR {
 		f := r.Realtime
 		return f != nil && f.InputSampleRate != 0 && f.Transcription != nil && !f.Transcription.InputLanguage
 	})
-	rate := voicegateway.TranscriptionSampleRate(score, model)
+	rate := voicegateway.TranscriptionSampleRate(&score, model)
 	if rate == 0 {
 		rate = defaultInputSampleRate
 	}
@@ -150,7 +150,7 @@ func (a *liveASR) receive(ctx context.Context, s *localStackSession, u *liveUtte
 			}
 			return "", err
 		}
-		draft := false
+		var draft bool
 		switch e.Kind {
 		case genai.RealtimeEventTranscriptInput:
 			if e.Content.Final {

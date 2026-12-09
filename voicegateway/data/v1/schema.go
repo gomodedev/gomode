@@ -11,7 +11,7 @@ import (
 
 // Storage is the schema specification of config.toml and voice-choices.toml.
 //
-// Immutable
+// Immutable.
 var Storage = apispec.Storage{
 	Format: apispec.TOML,
 	// Hosts embed WebRTC in their own TOML, so it is a root even though File

@@ -62,7 +62,7 @@ func restart(exe string, args, env []string, taskName string) error {
 		}
 		return nil
 	}
-	cmd := exec.Command(exe, args[1:]...) //nolint:gosec // G204: relaunch the current executable with its original arguments.
+	cmd := exec.Command(exe, args[1:]...) //nolint:gosec,noctx // G204: relaunch the current executable with its original arguments; the relaunched process outlives this one.
 	cmd.Env = env
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout

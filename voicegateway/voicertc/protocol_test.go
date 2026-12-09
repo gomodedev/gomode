@@ -11,6 +11,7 @@ import (
 )
 
 func TestAcceptGatewayRealtimeSession(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		input genai.AudioFormat
@@ -21,6 +22,7 @@ func TestAcceptGatewayRealtimeSession(t *testing.T) {
 		{"48 kHz input", genai.AudioFormat{SampleRate: 48000}},
 	} {
 		t.Run("valid/"+tc.name, func(t *testing.T) {
+			t.Parallel()
 			peer := newRealtimePeer()
 			peer.info.InputFormat = tc.input
 			t.Cleanup(func() {
@@ -39,6 +41,7 @@ func TestAcceptGatewayRealtimeSession(t *testing.T) {
 		})
 	}
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name          string
 			input, output genai.AudioFormat
@@ -49,6 +52,7 @@ func TestAcceptGatewayRealtimeSession(t *testing.T) {
 			{"missing output", genai.AudioFormat{SampleRate: 16000}, genai.AudioFormat{}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				peer := newRealtimePeer()
 				peer.info.InputFormat = tc.input
 				peer.info.OutputFormat = tc.output

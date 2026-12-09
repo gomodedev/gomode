@@ -18,6 +18,7 @@ import (
 	"github.com/maruel/genai"
 )
 
+//nolint:paralleltest // Smoke tests call live providers one at a time to stay within rate limits and keep timings uncontended.
 func TestSmokeGatewayServerFocusRecall(t *testing.T) {
 	key := os.Getenv("GEMINI_API_KEY")
 	if key == "" {
@@ -115,6 +116,8 @@ func TestSmokeGatewayServerFocusRecall(t *testing.T) {
 // at least 9 of 10 pass. Results then: previous policy 11/11; flattened policy
 // ~4/8; current policy with caic's instruction 10/10. Use it to A/B any change to
 // voicegateway/policy/instructions.txt or a host's voice instruction.
+//
+//nolint:paralleltest // Smoke tests call live providers one at a time to stay within rate limits and keep timings uncontended.
 func TestSmokeGeminiBridgeSession(t *testing.T) {
 	// The contributed choices: the fast mode, and the thinking mode, whose tools
 	// are non-blocking.
@@ -185,6 +188,7 @@ func TestSmokeGeminiBridgeSession(t *testing.T) {
 						if called && sink.pcmLen() > 0 && sink.assistantText() != "" {
 							return
 						}
+					default:
 					}
 				}
 				select {

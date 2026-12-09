@@ -20,14 +20,14 @@ import (
 // origin matches a named network without performing I/O.
 type origin interface {
 	Name() string
-	Contains(netip.Addr) bool
+	Contains(a netip.Addr) bool
 }
 
 // cachedOrigin prepares remote ranges before the origin is used for matching.
 // Its cache is shared across startup loads, never consulted by Contains.
 type cachedOrigin interface {
 	origin
-	load(context.Context, *slog.Logger, *originCache)
+	load(ctx context.Context, log *slog.Logger, cache *originCache)
 }
 
 type localOrigin struct{}
@@ -63,6 +63,7 @@ type fetchPrefixesFromURL func(ctx context.Context, url string) ([]netip.Prefix,
 // urlOrigin loads published prefixes once, then matches them through prefixOrigin.
 type urlOrigin struct {
 	prefixOrigin
+
 	urls  []string
 	fetch fetchPrefixesFromURL
 }
@@ -126,8 +127,8 @@ func defaultOrigins() []origin {
 	return append(builtInOrigins(),
 		// Anthropic outbound API range, listed at https://platform.claude.com/docs/en/api/ip-addresses.
 		&prefixOrigin{name: "anthropic", prefixes: []netip.Prefix{netip.MustParsePrefix("160.79.104.0/21")}},
-		&urlOrigin{prefixOrigin: prefixOrigin{name: "github"}, urls: []string{defaultGitHubMetaURL}, fetch: fetchGitHubHookCIDRsFrom},
-		&urlOrigin{prefixOrigin: prefixOrigin{name: "openai"}, urls: openAIIPRangeURLs, fetch: fetchOpenAICIDRsFrom},
+		&urlOrigin{name: "github", urls: []string{defaultGitHubMetaURL}, fetch: fetchGitHubHookCIDRsFrom},
+		&urlOrigin{name: "openai", urls: openAIIPRangeURLs, fetch: fetchOpenAICIDRsFrom},
 	)
 }
 

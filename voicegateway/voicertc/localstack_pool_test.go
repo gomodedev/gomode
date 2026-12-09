@@ -30,8 +30,8 @@ import (
 // testRuntime holds the limits Resolve selects when they are omitted.
 var testRuntime = voicegateway.RuntimeConfig{IdleTimeoutSeconds: 3600, MaxInstances: 1}
 
-func poolTestConfig(model string) voicegateway.PipelineConfig {
-	return voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{
+func poolTestConfig(model string) *voicegateway.PipelineConfig {
+	return &voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{
 		Provider: "openaicompatible", Remote: "http://localhost:1/completions", Model: model,
 	}}}
 }
@@ -39,6 +39,7 @@ func poolTestConfig(model string) voicegateway.PipelineConfig {
 // waitObservedContext signals when acquire reaches its cancellation select.
 type waitObservedContext struct {
 	context.Context
+
 	waiting func()
 }
 
@@ -52,9 +53,8 @@ func TestLocalStackPool(t *testing.T) {
 	t.Run("native audio defers initialization", func(t *testing.T) {
 		t.Parallel()
 		p := newLocalStackPool(testlog.New(t), testRuntime)
-		b, err := backendForConfig(testlog.New(t), &voicegateway.RealtimeConfig{ModelConfig: voicegateway.ModelConfig{
-			Provider: "llamacpp", Remote: "http://localhost:1", Model: "audio-model",
-		}}, p)
+		b, err := backendForConfig(testlog.New(t), &voicegateway.RealtimeConfig{
+			Provider: "llamacpp", Remote: "http://localhost:1", Model: "audio-model"}, p)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -70,9 +70,8 @@ func TestLocalStackPool(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			p := newLocalStackPool(testlog.New(t), voicegateway.RuntimeConfig{IdleTimeoutSeconds: 10, MaxInstances: 1})
-			b := p.realtimeBackend(voicegateway.RealtimeConfig{ModelConfig: voicegateway.ModelConfig{
-				Provider: "llamacpp", Remote: "http://localhost:1", Model: "audio-model",
-			}, Slots: 1})
+			b := p.realtimeBackend(&voicegateway.RealtimeConfig{
+				Provider: "llamacpp", Remote: "http://localhost:1", Model: "audio-model", Slots: 1})
 			t.Cleanup(func() { _ = b.Close() })
 			var logs bytes.Buffer
 			b.lazy.log = slog.New(slog.NewJSONHandler(&logs, nil))
@@ -118,9 +117,8 @@ func TestLocalStackPool(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			p := newLocalStackPool(testlog.New(t), testRuntime)
-			a := p.realtimeBackend(voicegateway.RealtimeConfig{ModelConfig: voicegateway.ModelConfig{
-				Provider: "llamacpp", Remote: "http://localhost:1", Model: "audio-model",
-			}, Slots: 1})
+			a := p.realtimeBackend(&voicegateway.RealtimeConfig{
+				Provider: "llamacpp", Remote: "http://localhost:1", Model: "audio-model", Slots: 1})
 			b := p.backend(poolTestConfig("text"))
 			t.Cleanup(func() { _ = a.Close(); _ = b.Close() })
 			if _, err := a.lazy.acquire(t.Context()); err != nil {
@@ -210,10 +208,7 @@ func TestLocalStackPool(t *testing.T) {
 			l.watchLocked(crashed, managedServers(crashed.runtime))
 			p.mu.Unlock()
 			setup := mustGatewayServerMessage(&voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})
-			s, err := b.newTextSession(t.Context(), "first", first)
-			if err != nil {
-				t.Fatal(err)
-			}
+			s := b.newTextSession(t.Context(), "first", first)
 			if err := s.acceptClientMessage(t.Context(), setup); err != nil {
 				t.Fatal(err)
 			}
@@ -243,7 +238,7 @@ func TestLocalStackPool(t *testing.T) {
 			}
 			var report voicev2.Error
 			first.mu.Lock()
-			err = json.Unmarshal(first.msgs[len(first.msgs)-1], &report)
+			err := json.Unmarshal(first.msgs[len(first.msgs)-1], &report)
 			first.mu.Unlock()
 			if err != nil {
 				t.Fatal(err)
@@ -251,10 +246,7 @@ func TestLocalStackPool(t *testing.T) {
 			if report.Kind != voicev2.MessageKindError || report.Message != "local stack: model worker exited unexpectedly" || report.Recoverable || !first.wasCanceled() {
 				t.Fatalf("attached session got %+v, canceled=%v", report, first.wasCanceled())
 			}
-			next, err := b.newTextSession(t.Context(), "next", &captureSink{})
-			if err != nil {
-				t.Fatal(err)
-			}
+			next := b.newTextSession(t.Context(), "next", &captureSink{})
 			if err := next.acceptClientMessage(t.Context(), setup); err != nil {
 				t.Fatal(err)
 			}
@@ -331,7 +323,7 @@ func TestLocalStackPool(t *testing.T) {
 				}))
 				t.Cleanup(model.Close)
 				p := newLocalStackPool(testlog.New(t), testRuntime)
-				b := p.backend(voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: model.URL, Model: "chat"}}})
+				b := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: model.URL, Model: "chat"}}})
 				t.Cleanup(func() { _ = b.Close() })
 				done := make(chan error, 1)
 				logDir := t.TempDir()
@@ -398,7 +390,7 @@ func TestLocalStackPool(t *testing.T) {
 		}))
 		t.Cleanup(model.Close)
 		p := newLocalStackPool(testlog.New(t), testRuntime)
-		b := p.backend(voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: model.URL, Model: "chat"}}})
+		b := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: model.URL, Model: "chat"}}})
 		t.Cleanup(func() { _ = b.Close() })
 		l := stackVariant(t, b, clientSpeechConfig())
 		sessionCtx, leave := context.WithCancel(ctx)
@@ -450,7 +442,7 @@ func TestLocalStackPool(t *testing.T) {
 		}))
 		t.Cleanup(model.Close)
 		p := newLocalStackPool(testlog.New(t), testRuntime)
-		slow := p.backend(voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: model.URL, Model: "chat"}}})
+		slow := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: model.URL, Model: "chat"}}})
 		other := p.backend(poolTestConfig("other"))
 		t.Cleanup(func() { _ = slow.Close(); _ = other.Close() })
 		l, next := stackVariant(t, slow, clientSpeechConfig()), stackVariant(t, other, clientSpeechConfig())
@@ -518,14 +510,11 @@ func TestLocalStackPool(t *testing.T) {
 			sink := &barrierSink{messages: make(chan []byte, 10)}
 			done := make(chan error, 1)
 			go func() {
-				s, err := b.newTextSession(t.Context(), "waiting", sink)
-				if err == nil {
-					err = s.acceptClientMessage(t.Context(), mustGatewayServerMessage(&voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup}))
-					err = errors.Join(err, s.close())
-				}
-				done <- err
+				s := b.newTextSession(t.Context(), "waiting", sink)
+				err := s.acceptClientMessage(t.Context(), mustGatewayServerMessage(&voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup}))
+				done <- errors.Join(err, s.close())
 			}()
-			for i := 0; i < 3; i++ {
+			for range 3 {
 				var msg voicev2.SessionStatus
 				if err := json.Unmarshal(<-sink.messages, &msg); err != nil {
 					t.Fatal(err)
@@ -555,7 +544,7 @@ func TestLocalStackPool(t *testing.T) {
 		t.Cleanup(server.Close)
 		p := newLocalStackPool(testlog.New(t), voicegateway.RuntimeConfig{IdleTimeoutSeconds: 3600, MaxInstances: 2})
 		cfg := voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: server.URL, Model: "chat"}}}
-		a, b := p.backend(cfg), p.backend(cfg)
+		a, b := p.backend(&cfg), p.backend(&cfg)
 		t.Cleanup(func() { _ = a.Close(); _ = b.Close() })
 		select {
 		case <-started:
@@ -598,7 +587,7 @@ func TestLocalStackPool(t *testing.T) {
 				t.Fatal(err)
 			}
 			rec := &lifecycleRecorder{}
-			runtime := first.(*localStackRuntime)
+			runtime := as[*localStackRuntime](t, first)
 			runtime.runtime = joinClosers(runtime.runtime, recordingBackendRuntime{rec: rec})
 			stackVariant(t, b, clientSpeechConfig()).release()
 			time.Sleep(9 * time.Second)
@@ -718,7 +707,7 @@ func TestLocalStackPool(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 		p := newLocalStackPool(testlog.New(t), testRuntime)
-		b := p.backend(voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: server.URL, Model: "chat"}}})
+		b := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Remote: server.URL, Model: "chat"}}})
 		t.Cleanup(func() { _ = b.Close() })
 		if _, err := stackVariant(t, b, clientSpeechConfig()).acquire(t.Context()); err == nil {
 			t.Fatal("unavailable provider loaded")
@@ -749,7 +738,7 @@ func TestLocalStackBackend(t *testing.T) {
 				var session backendSession
 				var err error
 				if mode == clientSpeechConfig() {
-					session, err = b.newTextSession(ctx, "mixed", sink)
+					session = b.newTextSession(ctx, "mixed", sink)
 				} else {
 					session, err = b.connect(ctx, "mixed", sink)
 				}
@@ -816,7 +805,7 @@ func TestLocalStackBackend(t *testing.T) {
 			TTS: voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Model: "tts", ContextSize: 32768},
 		}
 		p := newLocalStackPool(testlog.New(t), testRuntime)
-		b := p.backend(cfg)
+		b := p.backend(&cfg)
 		t.Cleanup(func() { _ = b.Close() })
 		// The TTS adapter reads the vocabulary of its server at startup.
 		tts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -837,7 +826,7 @@ func TestLocalStackBackend(t *testing.T) {
 			var variant *voicegateway.PipelineConfig
 			for _, v := range b.variants {
 				if v.speech == tc.mode {
-					variant = v.lazy.cfg.(*voicegateway.PipelineConfig)
+					variant = as[*voicegateway.PipelineConfig](t, v.lazy.cfg)
 				}
 			}
 			if variant == nil {
@@ -863,13 +852,13 @@ func TestLocalStackBackend(t *testing.T) {
 		t.Parallel()
 		p := newLocalStackPool(testlog.New(t), testRuntime)
 		local := p.backend(poolTestConfig("text"))
-		native := p.realtimeBackend(voicegateway.RealtimeConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "must-not-start"}})
+		native := p.realtimeBackend(&voicegateway.RealtimeConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "must-not-start"})
 		t.Cleanup(func() { _ = local.Close(); _ = native.Close() })
 		for _, backend := range []backendConnector{local, native} {
 			var s backendSession
 			var err error
 			if backend == local {
-				s, err = local.newTextSession(t.Context(), "invalid", &captureSink{})
+				s = local.newTextSession(t.Context(), "invalid", &captureSink{})
 			} else {
 				s, err = backend.connect(t.Context(), "invalid", &captureSink{})
 			}
@@ -939,7 +928,7 @@ func TestLocalStackBackend(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		active := c.(*negotiatedStackSession).session.(*leasedLocalStackSession).backendSession.(*localStackSession)
+		active := as[*localStackSession](t, as[*leasedLocalStackSession](t, as[*negotiatedStackSession](t, c).session).backendSession)
 		if !active.clientInput || active.clientOutput || active.liveASR != nil || active.tts == nil {
 			t.Fatal("second session inherited the first session's stages")
 		}
@@ -958,7 +947,7 @@ func TestMixedSpeechCapabilities(t *testing.T) {
 		UnavailableTTS: true,
 	}
 	p := newLocalStackPool(testlog.New(t), testRuntime)
-	b := p.backend(cfg)
+	b := p.backend(&cfg)
 	t.Cleanup(func() { _ = b.Close() })
 	choice, err := backendChoice(t.Context(), b, "mixed", "Mixed")
 	if err != nil {
@@ -1010,6 +999,7 @@ func TestNativeSpeechNegotiation(t *testing.T) {
 // blockedAdmission models provider admission that has not returned a turn handle.
 type blockedAdmission struct {
 	fakeConversation
+
 	entered chan struct{}
 }
 
@@ -1027,10 +1017,7 @@ func TestNegotiatedStackSession(t *testing.T) {
 		t.Cleanup(cancel)
 		conv := &blockedAdmission{entered: make(chan struct{})}
 		b := newTestLocalStackBackend(t, nil, fixedConversationLLM{conv: conv}, nil)
-		s, err := b.newTextSession(ctx, "closing", &captureSink{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		s := b.newTextSession(ctx, "closing", &captureSink{})
 		if err := s.acceptClientMessage(ctx, mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})); err != nil {
 			t.Fatal(err)
 		}
@@ -1116,7 +1103,7 @@ func TestIndependentSpeechStages(t *testing.T) {
 			{ID: "asr-b", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Remote: recognizer("asr-b"), Model: "asr-b"},
 		}
 		for _, model := range []string{"llm-a", "llm-b"} {
-			b := p.llmBackend(voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Remote: server.URL + "/chat", Model: model}})
+			b := p.llmBackend(&voicegateway.LLMConfig{Provider: "openaicompatible", Remote: server.URL + "/chat", Model: model})
 			t.Cleanup(func() {
 				if err := b.Close(); err != nil {
 					t.Error(err)
@@ -1145,7 +1132,7 @@ func TestIndependentSpeechStages(t *testing.T) {
 				if got := <-requests; got != "llm:"+model {
 					t.Fatalf("language request = %s", got)
 				}
-				active := s.(*negotiatedStackSession).session.(*leasedLocalStackSession).backendSession.(*localStackSession)
+				active := as[*localStackSession](t, as[*leasedLocalStackSession](t, as[*negotiatedStackSession](t, s).session).backendSession)
 				if active.tts != nil || !active.clientOutput {
 					t.Fatal("browser output initialized synthesis")
 				}
@@ -1167,8 +1154,8 @@ func TestIndependentSpeechStages(t *testing.T) {
 	t.Run("indivisible choices reject overrides before startup", func(t *testing.T) {
 		t.Parallel()
 		p := newLocalStackPool(testlog.New(t), testRuntime)
-		fixed := p.backend(voicegateway.PipelineConfig{ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Model: "asr", ContextSize: 32768}, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "llm"}, ContextSize: 65536}})
-		native := p.realtimeBackend(voicegateway.RealtimeConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "audio"}})
+		fixed := p.backend(&voicegateway.PipelineConfig{ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Model: "asr", ContextSize: 32768}, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "llm"}, ContextSize: 65536}})
+		native := p.realtimeBackend(&voicegateway.RealtimeConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "audio"})
 		t.Cleanup(func() { _ = fixed.Close(); _ = native.Close() })
 		for _, b := range []backendConnector{fixed, native} {
 			s, err := b.connect(t.Context(), "invalid", &captureSink{})
@@ -1192,7 +1179,7 @@ func TestIndependentSpeechStages(t *testing.T) {
 		t.Parallel()
 		p := newLocalStackPool(testlog.New(t), testRuntime)
 		p.recognition = []voicegateway.ASRConfig{{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Model: "asr", ContextSize: 32768}}
-		b := p.llmBackend(voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "llm"}, ContextSize: 65536})
+		b := p.llmBackend(&voicegateway.LLMConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "llm", ContextSize: 65536})
 		t.Cleanup(func() { _ = b.Close() })
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
@@ -1215,7 +1202,7 @@ func TestIndependentSpeechStages(t *testing.T) {
 		p := newLocalStackPool(testlog.New(t), testRuntime)
 		p.recognition = []voicegateway.ASRConfig{{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Model: "must-not-start", ContextSize: 32768}}
 		p.synthesis = []voicegateway.TTSConfig{{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Model: "must-not-start", ContextSize: 32768}}
-		b := p.llmBackend(voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "must-not-start"}, ContextSize: 65536})
+		b := p.llmBackend(&voicegateway.LLMConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: "must-not-start", ContextSize: 65536})
 		t.Cleanup(func() { _ = b.Close() })
 		for _, setup := range []voicev2.SessionSetup{
 			{RecognitionModelID: "unknown"},
@@ -1246,7 +1233,7 @@ func TestIndependentSpeechStages(t *testing.T) {
 			{ID: "tts-a", Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Remote: "http://localhost:1", Model: "tts-a", Voice: "a"},
 			{ID: "tts-b", Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Remote: "http://localhost:1", Model: "tts-b", Voice: "b"},
 		}
-		b := p.llmBackend(voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Remote: "http://localhost:1/chat", Model: "llm"}})
+		b := p.llmBackend(&voicegateway.LLMConfig{Provider: "openaicompatible", Remote: "http://localhost:1/chat", Model: "llm"})
 		t.Cleanup(func() { _ = b.Close() })
 		speech := voicev2.SpeechConfig{Input: voicev2.SpeechLocationClient, Output: voicev2.SpeechLocationGateway}
 		for _, a := range p.synthesis {
@@ -1254,7 +1241,7 @@ func TestIndependentSpeechStages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cfg := l.cfg.(*voicegateway.PipelineConfig)
+			cfg := as[*voicegateway.PipelineConfig](t, l.cfg)
 			if cfg.TTS.Model != a.Model || cfg.ASR != (voicegateway.ASRConfig{}) || cfg.LLM.Model != "llm" {
 				t.Fatalf("composed stages = %+v", cfg)
 			}
@@ -1289,12 +1276,6 @@ type fakeServer struct {
 	stopping func()
 }
 
-// exit ends the process with err.
-func (s *fakeServer) exit(err error) {
-	s.err = err
-	close(s.done)
-}
-
 func (s *fakeServer) Close() error {
 	select {
 	case <-s.done:
@@ -1318,6 +1299,12 @@ func (s *fakeServer) Err() error {
 	default:
 		return nil
 	}
+}
+
+// exit ends the process with err.
+func (s *fakeServer) exit(err error) {
+	s.err = err
+	close(s.done)
 }
 
 // closeSignalServer is a managed server whose Close is observable across goroutines.
@@ -1352,7 +1339,7 @@ func TestLocalStackPoolSharedServers(t *testing.T) {
 				LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: llm}, ContextSize: 32768},
 				TTS: voicegateway.TTSConfig{Engine: voicegateway.TTSEngineKittenTTS, Model: "KittenML/kitten-tts-2-mini", Voice: "Eleanor"},
 			}
-			b := p.backend(cfg)
+			b := p.backend(&cfg)
 			t.Cleanup(func() { _ = b.Close() })
 			return stackVariant(t, b, voicev2.SpeechConfig{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationGateway})
 		}

@@ -10,7 +10,7 @@ import (
 
 // Storage is the schema specification of the IP-origin cache file.
 //
-// Immutable
+// Immutable.
 var Storage = apispec.Storage{
 	Format: apispec.JSON,
 	Types:  []reflect.Type{reflect.TypeFor[Cache]()},

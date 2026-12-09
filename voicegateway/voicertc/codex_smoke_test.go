@@ -24,6 +24,7 @@ import (
 	"github.com/maruel/genai/providers/openairesponses"
 )
 
+//nolint:paralleltest // Smoke tests call live providers one at a time to stay within rate limits and keep timings uncontended.
 func TestSmokeCodexSubscriptionTextSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	t.Cleanup(cancel)
@@ -90,6 +91,7 @@ func TestSmokeCodexSubscriptionTextSession(t *testing.T) {
 			if status.State == voicev2.TurnStateIdle {
 				t.Fatal("Luna completed without the requested tool call")
 			}
+		default:
 		}
 	}
 	if call.Name != "lookup_code" {
@@ -124,6 +126,7 @@ func TestSmokeCodexSubscriptionTextSession(t *testing.T) {
 				}
 			case voicev2.MessageKindToolCall, voicev2.MessageKindError:
 				t.Fatalf("unexpected gateway response: %s", data)
+			default:
 			}
 		}
 	}
@@ -143,6 +146,8 @@ func TestSmokeCodexSubscriptionTextSession(t *testing.T) {
 
 // TestSmokeChatTokenUsage checks real provider counts on the transport shared by
 // browser and Android speech, independently of the provider's text fragments.
+//
+//nolint:paralleltest // Smoke tests call live providers one at a time to stay within rate limits and keep timings uncontended.
 func TestSmokeChatTokenUsage(t *testing.T) {
 	cfg := loadSmokeConfig(t, "../../contrib/config.toml")
 	for _, choice := range cfg.LLM {
@@ -193,6 +198,7 @@ func TestSmokeChatTokenUsage(t *testing.T) {
 					return
 				case voicev2.MessageKindError:
 					t.Fatalf("gateway error: %s", data)
+				default:
 				}
 			}
 		})

@@ -1,4 +1,5 @@
 // Tests shared origin validation, proxy prefix parsing and client address resolution.
+
 package httpserver_test
 
 import (
@@ -15,6 +16,7 @@ import (
 func TestCanonicalOrigin(t *testing.T) {
 	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct{ raw, want string }{
 			{"http://127.0.0.1:3479", "http://127.0.0.1:3479"},
 			{"https://Voice.Example:0443/", "https://voice.example"},
@@ -32,6 +34,7 @@ func TestCanonicalOrigin(t *testing.T) {
 		}
 	})
 	t.Run("invalid origins", func(t *testing.T) {
+		t.Parallel()
 		for _, origin := range []string{"auto", "ftp://voice.example", "https://user:secret@voice.example", "https://voice.example/path", "https://voice.example?query", "https://voice.example#fragment", "https://éxample.com", "https://[::ffff:127.0.0.1]", "http://[fe80::1%25eth0]"} {
 			if _, err := httpserver.CanonicalOrigin(origin); err == nil {
 				t.Error("accepted invalid origin")
@@ -41,6 +44,7 @@ func TestCanonicalOrigin(t *testing.T) {
 		}
 	})
 	t.Run("noncanonical numeric hosts", func(t *testing.T) {
+		t.Parallel()
 		for _, host := range []string{"127.1", "2130706433", "0x7f000001", "0177.0.0.1", "127.0.0.1.", "0x7f.0.0.1", "127.0.0.01", "0x", "99999999999999999999999999999"} {
 			if _, err := httpserver.CanonicalOrigin("http://" + host + ":3479"); err == nil {
 				t.Errorf("accepted browser-rewritten host %q", host)
@@ -54,6 +58,7 @@ func TestCanonicalOrigin(t *testing.T) {
 func TestParseTrustedProxies(t *testing.T) {
 	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		got, err := httpserver.ParseTrustedProxies([]string{"127.1.2.3/8", "2001:db8::1/32"})
 		if err != nil {
 			t.Fatal(err)
@@ -64,6 +69,7 @@ func TestParseTrustedProxies(t *testing.T) {
 		}
 	})
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		for _, raw := range []string{"127.0.0.1", "invalid", "::1/129"} {
 			got, err := httpserver.ParseTrustedProxies([]string{"127.0.0.1/32", raw})
 			if err == nil || got != nil {
@@ -99,6 +105,7 @@ func TestResolveClientIP(t *testing.T) {
 		{name: "invalid peer", peer: "invalid", want: "", xff: []string{"192.0.2.10"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			r := httptest.NewRequestWithContext(t.Context(), "GET", "http://host.example/", http.NoBody)
 			r.RemoteAddr = tc.peer
 			for _, v := range tc.xff {

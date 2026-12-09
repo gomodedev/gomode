@@ -263,11 +263,13 @@ func TestRetrieveError(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.MarshalWrite(w, map[string]string{
+			if err := json.MarshalWrite(w, map[string]string{
 				"error":             "invalid_grant",
 				"error_description": "The authorization code has expired",
 				"error_uri":         "https://provider.example/errors#invalid_grant",
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		}))
 		t.Cleanup(srv.Close)
 
@@ -374,10 +376,12 @@ func TestRefreshAccessToken(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.MarshalWrite(w, map[string]string{
+			if err := json.MarshalWrite(w, map[string]string{
 				"error":             "invalid_grant",
 				"error_description": "Refresh token has expired",
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		}))
 		t.Cleanup(srv.Close)
 

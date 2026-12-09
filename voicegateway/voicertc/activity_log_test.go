@@ -22,6 +22,7 @@ import (
 func TestActivityLog(t *testing.T) {
 	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		dir := t.TempDir()
 		log, err := openActivityLog(dir, "session-1")
 		if err != nil {
@@ -125,6 +126,7 @@ func TestActivityLog(t *testing.T) {
 		}
 	})
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		dir := t.TempDir()
 		log, err := openActivityLog(dir, "test")
 		if err != nil {

@@ -37,6 +37,7 @@ type noSubscriptionRegistry struct{ Registry }
 
 type metadataRegistry struct {
 	Registry
+
 	params       ToolsCallParams
 	reads        []ResourcesReadParams
 	instructions RequestMeta
@@ -70,6 +71,7 @@ func TestHandler(t *testing.T) {
 	t.Run("HandleMCP", func(t *testing.T) {
 		t.Parallel()
 		t.Run("subscription setup cleanup on error", func(t *testing.T) {
+			t.Parallel()
 			for _, tc := range []struct {
 				name     string
 				failAt   int
@@ -83,6 +85,7 @@ func TestHandler(t *testing.T) {
 				{name: "registry setup", setupErr: true},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
 					synctest.Test(t, func(t *testing.T) {
 						registry := &registrationTestRegistry{subscriptionTestRegistry: newSubscriptionTestRegistry(), released: make(chan struct{}), setupErr: tc.setupErr}
 						h := &Handler{Log: testlog.New(t), Registry: registry}
@@ -117,6 +120,7 @@ func TestHandler(t *testing.T) {
 			}
 		})
 		t.Run("released subscription setup", func(t *testing.T) {
+			t.Parallel()
 			request := func(t *testing.T, h *Handler, ctx context.Context, version string) *http.Request {
 				init := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+version+`"}}`))
 				init.Header.Set("Mcp-Protocol-Version", version)
@@ -133,7 +137,9 @@ func TestHandler(t *testing.T) {
 			}
 			for _, version := range []string{"2025-06-18", "2025-11-25"} {
 				t.Run(version, func(t *testing.T) {
+					t.Parallel()
 					t.Run("error/registration", func(t *testing.T) {
+						t.Parallel()
 						synctest.Test(t, func(t *testing.T) {
 							reg := &registrationTestRegistry{subscriptionTestRegistry: newSubscriptionTestRegistry(), released: make(chan struct{}), setupErr: true}
 							h := &Handler{Log: testlog.New(t), Registry: reg, Sessions: NewSessionStore(func(context.Context) (string, error) { return "owner", nil })}
@@ -162,6 +168,7 @@ func TestHandler(t *testing.T) {
 						})
 					})
 					t.Run("error/initial flush", func(t *testing.T) {
+						t.Parallel()
 						synctest.Test(t, func(t *testing.T) {
 							reg := &registrationTestRegistry{subscriptionTestRegistry: newSubscriptionTestRegistry(), released: make(chan struct{})}
 							h := &Handler{Log: testlog.New(t), Registry: reg, Sessions: NewSessionStore(func(context.Context) (string, error) { return "owner", nil })}
@@ -183,6 +190,7 @@ func TestHandler(t *testing.T) {
 						})
 					})
 					t.Run("error/canceled setup", func(t *testing.T) {
+						t.Parallel()
 						synctest.Test(t, func(t *testing.T) {
 							ctx, cancel := context.WithCancel(t.Context())
 							reg := &registrationTestRegistry{subscriptionTestRegistry: newSubscriptionTestRegistry(), released: make(chan struct{}), setup: cancel}
@@ -202,6 +210,7 @@ func TestHandler(t *testing.T) {
 						})
 					})
 					t.Run("valid/filter replacement during setup", func(t *testing.T) {
+						t.Parallel()
 						synctest.Test(t, func(t *testing.T) {
 							reg := &filterReplacingRegistry{subscriptionTestRegistry: newSubscriptionTestRegistry()}
 							h := &Handler{Log: testlog.New(t), Registry: reg, Sessions: NewSessionStore(func(context.Context) (string, error) { return "owner", nil })}
@@ -237,8 +246,10 @@ func TestHandler(t *testing.T) {
 			}
 		})
 		t.Run("canceled native subscription setup", func(t *testing.T) {
+			t.Parallel()
 			for _, stage := range []string{"registration", "resource read"} {
 				t.Run(stage, func(t *testing.T) {
+					t.Parallel()
 					synctest.Test(t, func(t *testing.T) {
 						ctx, cancel := context.WithCancel(t.Context())
 						t.Cleanup(cancel)
@@ -279,7 +290,9 @@ func TestHandler(t *testing.T) {
 		})
 
 		t.Run("protocol", func(t *testing.T) {
+			t.Parallel()
 			t.Run("successful tool result omits metadata", func(t *testing.T) {
+				t.Parallel()
 				registry := &subscriptionTestRegistry{callResult: RawToolResult{Structured: TextOutput{Result: "ok"}}}
 				h := &Handler{Log: testlog.New(t), Registry: registry}
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/example/v1/mcp", strings.NewReader(nativeMCPRequestJSON("tools/call", `"name":"echo","arguments":{}`)))
@@ -302,6 +315,7 @@ func TestHandler(t *testing.T) {
 			})
 
 			t.Run("tool content follows the text of the structured result", func(t *testing.T) {
+				t.Parallel()
 				registry := &subscriptionTestRegistry{callResult: RawToolResult{
 					Structured: TextOutput{Result: "2 tasks running"},
 					Content:    []ContentBlock{GlassesText("caic\n2 running")},
@@ -328,6 +342,7 @@ func TestHandler(t *testing.T) {
 			})
 
 			t.Run("empty structured content survives", func(t *testing.T) {
+				t.Parallel()
 				registry := &subscriptionTestRegistry{callResult: RawToolResult{Structured: map[string]any{}}}
 				h := &Handler{Log: testlog.New(t), Registry: registry}
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/example/v1/mcp", strings.NewReader(nativeMCPRequestJSON("tools/call", `"name":"echo","arguments":{}`)))
@@ -348,6 +363,7 @@ func TestHandler(t *testing.T) {
 			})
 
 			t.Run("tool error metadata", func(t *testing.T) {
+				t.Parallel()
 				result := RawToolResult{
 					Meta:       MetaObject{ToolErrorCodeMetaKey: "UNKNOWN_REPOSITORY"},
 					Structured: ErrorOutput{Error: "unknown repository"},
@@ -383,6 +399,7 @@ func TestHandler(t *testing.T) {
 			})
 
 			t.Run("error logs failure", func(t *testing.T) {
+				t.Parallel()
 				var logBuf bytes.Buffer
 				h := &Handler{Log: slog.New(slog.NewJSONHandler(&logBuf, nil))}
 				req := httptest.NewRequestWithContext(
@@ -414,6 +431,7 @@ func TestHandler(t *testing.T) {
 			})
 
 			t.Run("subscription initial state and resource update", func(t *testing.T) {
+				t.Parallel()
 				registry := newSubscriptionTestRegistry()
 				h := &Handler{Log: testlog.New(t), Registry: registry, ServerInfo: Implementation{Name: "test", Version: "1.0.0"}}
 				r := openSubscriptionStream(t, h, "test://resource", true)
@@ -491,6 +509,7 @@ func TestHandler(t *testing.T) {
 			})
 
 			t.Run("subscription initial state falls back to re-read on read failure", func(t *testing.T) {
+				t.Parallel()
 				registry := newSubscriptionTestRegistry()
 				registry.readErr = errors.New("resource read unavailable")
 				h := &Handler{Log: testlog.New(t), Registry: registry, ServerInfo: Implementation{Name: "test", Version: "1.0.0"}}
@@ -652,6 +671,7 @@ func TestHandler(t *testing.T) {
 						}
 					}
 					t.Run("error", func(t *testing.T) {
+						t.Parallel()
 						for _, hint := range []string{`"openai/locale":42`, `"openai/userLocation":[]`, `"openai/userLocation":{"timezone":42}`} {
 							r.params = ToolsCallParams{}
 							body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{},"_meta":{` + hint + `}}}`
@@ -851,6 +871,7 @@ func TestHandler(t *testing.T) {
 // inputTestRegistry accepts the handle "card-1" and answers with the next card.
 type inputTestRegistry struct {
 	Registry
+
 	params InputParams
 }
 
@@ -1332,9 +1353,9 @@ func TestRequestMeta(t *testing.T) {
 			"openai/userLocation": OpenAIUserLocation{Timezone: "UTC"},
 		}} {
 			meta := RequestMeta{
-				OpenAIRequestMeta: OpenAIRequestMeta{Locale: "fr-CA"},
-				ProgressToken:     uint64(9007199254740993),
-				Extra:             extra,
+				Locale:        "fr-CA",
+				ProgressToken: uint64(9007199254740993),
+				Extra:         extra,
 			}
 			data, err := json.Marshal(meta)
 			if err != nil {
@@ -1599,6 +1620,7 @@ func TestGlassesImage(t *testing.T) {
 func TestNewToolSpec(t *testing.T) {
 	t.Parallel()
 	t.Run("RecursiveOutput", func(t *testing.T) {
+		t.Parallel()
 		type input struct {
 			TaskNumber string `json:"task_number"`
 		}
@@ -1655,7 +1677,9 @@ func TestNewToolSpec(t *testing.T) {
 		}
 	})
 	t.Run("APITime", func(t *testing.T) {
+		t.Parallel()
 		t.Run("Duration", func(t *testing.T) {
+			t.Parallel()
 			type timed struct {
 				Every apidto.Duration `json:"every"`
 			}
@@ -1673,6 +1697,7 @@ func TestNewToolSpec(t *testing.T) {
 			}
 		})
 		t.Run("Time", func(t *testing.T) {
+			t.Parallel()
 			type stamped struct {
 				At apidto.Time `json:"at"`
 			}
@@ -1788,6 +1813,7 @@ func TestMCPHeaderCompatibleSchema(t *testing.T) {
 // when the returned iterator never starts, as production broker adapters require.
 type registrationTestRegistry struct {
 	*subscriptionTestRegistry
+
 	released   chan struct{}
 	registered bool
 	consumed   bool
@@ -1819,6 +1845,7 @@ func (r *registrationTestRegistry) ReadResource(ctx context.Context, p *Resource
 
 type failingSubscriptionWriter struct {
 	*httptest.ResponseRecorder
+
 	failAt int
 	writes int
 }
@@ -1834,6 +1861,7 @@ func (w *failingSubscriptionWriter) Write(p []byte) (int, error) {
 // registrationFlushWriter observes the registry at the first response flush.
 type registrationFlushWriter struct {
 	*httptest.ResponseRecorder
+
 	registry          *registrationTestRegistry
 	registeredAtFlush bool
 }
@@ -1846,6 +1874,7 @@ func (w *registrationFlushWriter) FlushError() error {
 // filterReplacingRegistry changes discovery interest while the first filter registers.
 type filterReplacingRegistry struct {
 	*subscriptionTestRegistry
+
 	contexts []context.Context
 	filters  []SubscriptionFilter
 	replace  func()

@@ -88,7 +88,7 @@ var ErrUserAuthority = errors.New("oauth: account authority is no longer valid")
 // from publish or hold an OAuth lock while invoking this interface.
 //
 // The empty authority represents the initial generation. Hosts must reject it
-// after that generation has been retired. See Server.RevokeAllUserGrants for
+// after that generation has been retired. See [Server.RevokeAllUserGrants] for
 // the lifecycle contract between account retirement and OAuth cleanup.
 type UserAuthority interface {
 	WithUserAuthority(user oauth.User, publish func() error) error
@@ -112,7 +112,7 @@ type AuditRecorder interface {
 // per-IP limits and "client:<client_id>" for per-client limits. Introspection
 // uses the authenticated client identity when one is scoped and otherwise
 // falls back to the remote address. The implementation chooses the window
-// size and request budget per key. *ratelimit.Limiter implements it; the server
+// size and request budget per key. *[ratelimit.Limiter] implements it; the server
 // sends a rejection's RetryAfter as Retry-After.
 type RateLimiter interface {
 	Allow(key string) ratelimit.Result

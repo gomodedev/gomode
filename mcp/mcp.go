@@ -92,6 +92,7 @@ const (
 
 	// TODO: Reconcile these codes with the MCP draft (-32021 and -32022),
 	// preserving compatibility for the protocol versions that Go Mode serves.
+
 	MissingRequiredClientCapabilityCode ErrorCode = -32003
 	UnsupportedProtocolVersionCode      ErrorCode = -32004
 )
@@ -984,7 +985,7 @@ func (h *Handler) handleCompatResourceSubscription(w http.ResponseWriter, r *htt
 		// Authorize subscription under this POST's current principal, not the
 		// initializer's context. Cancellation also releases registry setup work.
 		ctx, cancel := context.WithCancel(r.Context())
-		_, err := h.Registry.(SubscriptionRegistry).SubscribeResourceUpdates(ctx, &SubscriptionsListenParams{
+		_, err := h.Registry.(SubscriptionRegistry).SubscribeResourceUpdates(ctx, &SubscriptionsListenParams{ //nolint:forcetypeassert // compatStreamingEnabled gates this path.
 			Meta:          params.Meta,
 			Notifications: SubscriptionFilter{ResourceSubscriptions: []string{params.URI}},
 		})
@@ -1082,7 +1083,7 @@ func (h *Handler) handleCompatStream(w http.ResponseWriter, r *http.Request) {
 	}
 	stream := sse.New(w)
 	for {
-		changed, err := h.streamCompatResources(stream, subscription)
+		changed, err := h.streamCompatResources(stream, subscription) //nolint:contextcheck // The subscription carries the stream context.
 		if err != nil {
 			h.Log.WarnContext(ctx, "released MCP notification stream stopped", "err", err)
 			return
@@ -1116,7 +1117,7 @@ func (h *Handler) subscribeCompatResources(ctx context.Context, session *compatS
 	ctx, cancel := context.WithCancel(ctx)
 	// Empty filters still register ongoing authorization checks. Released GETs
 	// remain sessionless; only metadata-bearing POSTs bind a conversation.
-	changes, err := h.Registry.(SubscriptionRegistry).SubscribeResourceUpdates(ctx, &SubscriptionsListenParams{Notifications: filter})
+	changes, err := h.Registry.(SubscriptionRegistry).SubscribeResourceUpdates(ctx, &SubscriptionsListenParams{Notifications: filter}) //nolint:forcetypeassert // compatStreamingEnabled gates every caller.
 	if err != nil {
 		cancel()
 		return compatResourceSubscription{}, err
@@ -1368,6 +1369,8 @@ type OpenAIRequestMeta struct {
 
 // RequestMeta is the metadata object required in MCP request params.
 type RequestMeta struct {
+	OpenAIRequestMeta
+
 	// ProtocolVersion is the MCP protocol version used for this request.
 	//
 	// For HTTP, it must match the MCP-Protocol-Version header.
@@ -1384,7 +1387,6 @@ type RequestMeta struct {
 	// schema. This is native 2026-07-28 compatibility, not released-version
 	// compat.go support; remove it only after the upstream 2026+ schema drops it.
 	DeprecatedLogLevel string `json:"io.modelcontextprotocol/logLevel,omitempty"`
-	OpenAIRequestMeta
 	// Extra preserves forward-compatible metadata fields.
 	Extra MetaObject `json:"-"`
 }
@@ -1578,7 +1580,7 @@ type InputResult struct {
 
 // GlassesText returns a text content block that a Go Mode client shows on the
 // connected glasses and never gives the model, as [gomode.DisplayExtension]
-// documents. Add it to [ToolResult.Content] when the request declares a
+// documents. Add it to the Content of a [ToolResult] when the request declares a
 // display; the client lays text out and pages a long one.
 func GlassesText(text string) ContentBlock {
 	return ContentBlock{Type: ContentTypeText, Text: text, Annotations: Annotations{Audience: []Role{RoleUser}}}
@@ -1589,7 +1591,7 @@ func GlassesText(text string) ContentBlock {
 // [gomode.DisplayExtension] documents. It encodes img as a PNG, which d must
 // draw, and img must fit d: at most d.Width by d.Height pixels. Draw it for
 // d's shape and colours; the client reduces colours to d.BitsPerPixel. Add
-// the block to [ToolResult.Content]; on a display that draws text alone, add
+// the block to the Content of a [ToolResult]; on a display that draws text alone, add
 // a [GlassesText] block instead.
 func GlassesImage(d *gomode.Display, img image.Image) (ContentBlock, error) {
 	if !d.DrawsImages(pngMIMEType) {
@@ -2551,8 +2553,8 @@ type ToolSpec struct {
 type ToolResult[T any] struct {
 	Meta       MetaObject
 	Structured any
-	// Content follows the text block that represents Structured; see
-	// [RawToolResult.Content].
+	// Content follows the text block that represents Structured; see the
+	// Content of [RawToolResult].
 	Content []ContentBlock
 	IsError bool
 	_       [0]T

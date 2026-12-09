@@ -23,9 +23,10 @@ type File struct {
 
 // Server is the config.toml [server] table.
 type Server struct {
-	GeoDB        string   `toml:"geo_db"`
-	AllowOrigins []string `toml:"allow_origins"`
 	WebRTC
+
+	GeoDB          string     `toml:"geo_db"`
+	AllowOrigins   []string   `toml:"allow_origins"`
 	HTTP           string     `toml:"http"`
 	ExternalURL    string     `toml:"external_url"`
 	TrustedProxies []string   `toml:"trusted_proxies"`
@@ -131,9 +132,10 @@ type ModelSettings struct {
 
 // Realtime is one [[realtime]] entry.
 type Realtime struct {
-	ID    string `toml:"id"`
-	Label string `toml:"label"`
 	ModelSettings
+
+	ID              string `toml:"id"`
+	Label           string `toml:"label"`
 	Staged          bool   `toml:"staged"`
 	CacheDir        string `toml:"cache_dir"`
 	Threads         int    `toml:"threads"`
@@ -144,11 +146,12 @@ type Realtime struct {
 
 // LLM is one [[llm]] entry.
 type LLM struct {
-	ID    string `toml:"id"`
-	Label string `toml:"label"`
 	ModelSettings
-	ContextSize int `toml:"context_size"`
-	Slots       int `toml:"slots"`
+
+	ID          string `toml:"id"`
+	Label       string `toml:"label"`
+	ContextSize int    `toml:"context_size"`
+	Slots       int    `toml:"slots"`
 }
 
 // ASR is one [[asr]] entry.

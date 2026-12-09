@@ -147,10 +147,12 @@ func newTestIssuer(t *testing.T, key signingKey) *testIssuer {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.MarshalWrite(w, map[string]string{
+		if err := json.MarshalWrite(w, map[string]string{
 			"issuer":   ti.issuer,
 			"jwks_uri": ti.issuer + "/jwks",
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	})
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) {
 		ti.jwksHits.Add(1)
@@ -160,7 +162,9 @@ func newTestIssuer(t *testing.T, key signingKey) *testIssuer {
 			set.Keys = append(set.Keys, k.jwk(t))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.MarshalWrite(w, set)
+		if err := json.MarshalWrite(w, set); err != nil {
+			t.Error(err)
+		}
 	})
 	ti.server = httptest.NewServer(mux)
 	t.Cleanup(ti.server.Close)
@@ -302,7 +306,9 @@ func TestVerifier(t *testing.T) {
 			key := newECKey(t, "key-1")
 			mux := http.NewServeMux()
 			mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
-				_ = json.MarshalWrite(w, map[string]string{"issuer": "https://evil.example.com", "jwks_uri": ""})
+				if err := json.MarshalWrite(w, map[string]string{"issuer": "https://evil.example.com", "jwks_uri": ""}); err != nil {
+					t.Error(err)
+				}
 			})
 			server := httptest.NewServer(mux)
 			t.Cleanup(server.Close)

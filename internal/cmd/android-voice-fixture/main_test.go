@@ -28,8 +28,9 @@ import (
 )
 
 func TestFixtureFrontendPreparation(t *testing.T) {
+	t.Parallel()
 	srv := newFixture(t)
-	resp, err := httpPost(t, srv.URL+"/fixture/config", "application/json", strings.NewReader(`{"frontendBlocked":true}`))
+	resp, err := httpPost(t, srv.URL+"/fixture/config", strings.NewReader(`{"frontendBlocked":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestFixtureFrontendPreparation(t *testing.T) {
 		t.Fatalf("frontend completed before release: %s, %v", result.body, result.err)
 	default:
 	}
-	resp, err = httpPost(t, srv.URL+"/fixture/config", "application/json", strings.NewReader(`{"frontendBlocked":false}`))
+	resp, err = httpPost(t, srv.URL+"/fixture/config", strings.NewReader(`{"frontendBlocked":false}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,12 +139,13 @@ func httpGet(t *testing.T, url string) (*http.Response, error) {
 	return http.DefaultClient.Do(req)
 }
 
-func httpPost(t *testing.T, url, contentType string, body io.Reader) (*http.Response, error) {
+// httpPost posts a JSON body to url.
+func httpPost(t *testing.T, url string, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, body)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("Content-Type", "application/json")
 	return http.DefaultClient.Do(req)
 }
 
@@ -215,7 +217,7 @@ func TestFixtureMCPResultsAreComplete(t *testing.T) {
 		t.Run(tc.method, func(t *testing.T) {
 			t.Parallel()
 			body := `{"jsonrpc":"2.0","id":7,"method":"` + tc.method + `","params":{}}`
-			resp, err := httpPost(t, srv.URL+"/api/mcp", "application/json", strings.NewReader(body))
+			resp, err := httpPost(t, srv.URL+"/api/mcp", strings.NewReader(body))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -247,7 +249,7 @@ func TestFixtureMCPUnknownMethod(t *testing.T) {
 	t.Parallel()
 	srv := newFixture(t)
 	body := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{}}`
-	resp, err := httpPost(t, srv.URL+"/api/mcp", "application/json", strings.NewReader(body))
+	resp, err := httpPost(t, srv.URL+"/api/mcp", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +319,7 @@ func TestFixtureTextSession(t *testing.T) {
 func TestFixtureRejectsInvalidOffer(t *testing.T) {
 	t.Parallel()
 	srv := newFixture(t)
-	resp, err := httpPost(t, srv.URL+"/api/voicegateway/v2/voice/rtc/offer", "application/json", bytes.NewReader([]byte(`{"sdp":"v=0"}`)))
+	resp, err := httpPost(t, srv.URL+"/api/voicegateway/v2/voice/rtc/offer", bytes.NewReader([]byte(`{"sdp":"v=0"}`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,8 +330,9 @@ func TestFixtureRejectsInvalidOffer(t *testing.T) {
 }
 
 func TestFixtureSettingsGate(t *testing.T) {
+	t.Parallel()
 	config := func(t *testing.T, url, body string) {
-		resp, err := httpPost(t, url+"/fixture/config", "application/json", strings.NewReader(body))
+		resp, err := httpPost(t, url+"/fixture/config", strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -379,7 +382,9 @@ func TestFixtureSettingsGate(t *testing.T) {
 		return done
 	}
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		t.Run("served", func(t *testing.T) {
+			t.Parallel()
 			srv := newFixture(t)
 			config(t, srv.URL, `{"settingsBlocked":true}`)
 			done := start(t, t.Context(), srv.URL)
@@ -399,6 +404,7 @@ func TestFixtureSettingsGate(t *testing.T) {
 			}
 		})
 		t.Run("abandoned", func(t *testing.T) {
+			t.Parallel()
 			srv := newFixture(t)
 			config(t, srv.URL, `{"settingsBlocked":true}`)
 			ctx, cancel := context.WithCancel(t.Context())
@@ -437,6 +443,7 @@ func TestProductionGateway(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	t.Run("advertises the production choice with gateway stages", func(t *testing.T) {
+		t.Parallel()
 		resp, err := httpGet(t, srv.URL+"/api/voicegateway/v2/voice/choices")
 		if err != nil {
 			t.Fatal(err)
@@ -458,6 +465,7 @@ func TestProductionGateway(t *testing.T) {
 		}
 	})
 	t.Run("serves the fixture service routes", func(t *testing.T) {
+		t.Parallel()
 		resp, err := httpGet(t, srv.URL+"/.well-known/gomode.json")
 		if err != nil {
 			t.Fatal(err)

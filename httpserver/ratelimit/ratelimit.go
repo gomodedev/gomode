@@ -77,11 +77,6 @@ func (l *Limiter) Update(requests int, window time.Duration, burst int) {
 	}
 }
 
-func (l *Limiter) refill(b *bucket, now time.Time) {
-	b.tokens = min(float64(l.burst), b.tokens+now.Sub(b.last).Seconds()*l.perSecond)
-	b.last = now
-}
-
 // Count reports how many requests Allow has checked.
 func (l *Limiter) Count() int64 {
 	return l.count.Load()
@@ -99,7 +94,8 @@ func (l *Limiter) Allow(key string) Result {
 	}
 	if !now.Before(l.nextPrune) {
 		for k, b := range l.buckets {
-			if l.refill(b, now); b.tokens >= float64(l.burst) {
+			l.refill(b, now)
+			if b.tokens >= float64(l.burst) {
 				delete(l.buckets, k)
 			}
 		}
@@ -128,6 +124,11 @@ func (l *Limiter) Allow(key string) Result {
 		ResetAt:    now.Add(l.duration(float64(l.burst) - b.tokens)),
 		RetryAfter: wait,
 	}
+}
+
+func (l *Limiter) refill(b *bucket, now time.Time) {
+	b.tokens = min(float64(l.burst), b.tokens+now.Sub(b.last).Seconds()*l.perSecond)
+	b.last = now
 }
 
 // duration is how long the bucket takes to gain tokens, rounded up so the wait never ends early.
@@ -159,10 +160,10 @@ func WriteHeaders(h http.Header, result Result) {
 	if result.Limit == 0 && result.Allowed {
 		return
 	}
-	h.Set("X-RateLimit-Limit", strconv.Itoa(result.Limit))
-	h.Set("X-RateLimit-Remaining", strconv.Itoa(result.Remaining))
+	h.Set("X-Ratelimit-Limit", strconv.Itoa(result.Limit))
+	h.Set("X-Ratelimit-Remaining", strconv.Itoa(result.Remaining))
 	// Round up so a client that waits until the reset finds the bucket full.
-	h.Set("X-RateLimit-Reset", strconv.FormatInt(result.ResetAt.Add(time.Second-1).Unix(), 10))
+	h.Set("X-Ratelimit-Reset", strconv.FormatInt(result.ResetAt.Add(time.Second-1).Unix(), 10))
 	if !result.Allowed {
 		SetRetryAfter(h, result.RetryAfter)
 	}

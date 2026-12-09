@@ -91,7 +91,7 @@ func loadTestOrigin(t *testing.T, dir, name string, fetch *prefixFetchSpy) *urlO
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := &urlOrigin{prefixOrigin: prefixOrigin{name: name}, urls: []string{"https://example.invalid"}, fetch: fetch.fetch}
+	o := &urlOrigin{name: name, urls: []string{"https://example.invalid"}, fetch: fetch.fetch}
 	o.load(t.Context(), testlog.New(t), cache)
 	if len(o.prefixes) == 0 {
 		t.Fatal("startup loading returned no prefixes")
@@ -136,7 +136,7 @@ func TestOriginCacheRecovery(t *testing.T) {
 				t.Fatal("retained partially decoded prefixes")
 			}
 			fetch := &prefixFetchSpy{prefixes: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}}
-			source := &urlOrigin{prefixOrigin: prefixOrigin{name: "github"}, urls: []string{"https://example.invalid"}, fetch: fetch.fetch}
+			source := &urlOrigin{name: "github", urls: []string{"https://example.invalid"}, fetch: fetch.fetch}
 			source.load(t.Context(), testlog.New(t), c)
 			prefixes := source.prefixes
 			if fetch.calls != 1 {

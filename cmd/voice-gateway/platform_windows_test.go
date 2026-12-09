@@ -12,7 +12,9 @@ import (
 )
 
 func TestShutdownWindowState(t *testing.T) {
+	t.Parallel()
 	t.Run("pending stop during cleanup", func(t *testing.T) {
+		t.Parallel()
 		stop, err := windows.CreateEvent(nil, 0, 1, nil)
 		if err != nil {
 			t.Fatal(err)

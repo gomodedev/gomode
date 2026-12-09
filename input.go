@@ -174,10 +174,10 @@ type InputSourceCapability struct {
 
 // InputTarget routes the wearer's inputs on held glasses content to the
 // server that sent it. It is the value of _meta["com.fghbuild.gomode/input"]
-// on a tool result or an input result, as InputExtension documents.
+// on a tool result or an input result, as [InputExtension] documents.
 type InputTarget struct {
 	// Handle is opaque to the client, which returns it verbatim in the next
-	// input request. It holds 1 to MaxInputHandleBytes bytes.
+	// input request. It holds 1 to [MaxInputHandleBytes] bytes.
 	Handle string `json:"handle"`
 	// Inputs lists the inputs the content takes; it is not empty. A client
 	// ignores values it does not know.

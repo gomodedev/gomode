@@ -85,7 +85,7 @@ type ClientExtensions struct {
 
 // Display describes one connected display so a server can fit its content to
 // it. It is the settings object of the com.fghbuild.gomode/display client
-// capability extension, whose contract the Go constant DisplayExtension
+// capability extension, whose contract the Go constant [DisplayExtension]
 // documents. Servers must ignore fields they do not know.
 type Display struct {
 	// Width is the number of pixel columns. It is positive.

@@ -29,6 +29,7 @@ const (
 	llamaRealtimeSmokeTTS   = "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF"
 )
 
+//nolint:paralleltest // The smoke test runs a large managed model that would contend with any concurrent test.
 func TestSmokeLlamaRealtimeGateway(t *testing.T) {
 	cacheRoot, err := os.UserCacheDir()
 	if err != nil {
@@ -54,7 +55,7 @@ func TestSmokeLlamaRealtimeGateway(t *testing.T) {
 	t.Logf("runtime log: %s", logFile.Name())
 	start := time.Now()
 	pool := newLocalStackPool(log, testRuntime)
-	b, err := backendForConfig(log, &voicegateway.RealtimeConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: llamaRealtimeSmokeModel}, CacheDir: cache, Threads: 8, MaxOutputTokens: 256}, pool)
+	b, err := backendForConfig(log, &voicegateway.RealtimeConfig{Provider: "llamacpp", LlamaCPPServer: true, Model: llamaRealtimeSmokeModel, CacheDir: cache, Threads: 8, MaxOutputTokens: 256}, pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +150,7 @@ func TestSmokeLlamaRealtimeGateway(t *testing.T) {
 		select {
 		case <-sink.events:
 		case <-ctx.Done():
-			local := s.(*negotiatedStackSession).session.(*leasedLocalStackSession).backendSession.(*llamaRealtimeSession)
+			local := as[*llamaRealtimeSession](t, as[*leasedLocalStackSession](t, as[*negotiatedStackSession](t, s).session).backendSession)
 			local.mu.Lock()
 			t.Logf("state: generating=%v cancelling=%v speech=%v pending=%d tools=%d results=%d", local.generating, local.cancelling, local.gate.active, len(local.pending), len(local.tools), len(local.results))
 			local.mu.Unlock()
@@ -168,7 +169,7 @@ func realtimeSmokeMessages(msgs [][]byte) string {
 	return strings.Join(parts, "\n")
 }
 
-func generateSmokeAudio(ctx context.Context, t *testing.T, cacheRoot string) ([]byte, int) {
+func generateSmokeAudio(ctx context.Context, t *testing.T, cacheRoot string) (pcm []byte, sampleRate int) {
 	cache := filepath.Join(cacheRoot, "gomode", "llama-tts")
 	if err := os.MkdirAll(cache, 0o750); err != nil {
 		t.Fatal(err)
@@ -193,7 +194,7 @@ func generateSmokeAudio(ctx context.Context, t *testing.T, cacheRoot string) ([]
 }
 
 // readPCM16WAV reads the mono PCM16LE data chunk and returns its sample rate.
-func readPCM16WAV(t *testing.T, path string) ([]byte, int) {
+func readPCM16WAV(t *testing.T, path string) (pcm []byte, sampleRate int) {
 	raw, err := os.ReadFile(path) //nolint:gosec // Test-owned generated fixture.
 	if err != nil {
 		t.Fatal(err)

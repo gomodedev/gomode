@@ -17,6 +17,7 @@ import (
 )
 
 func TestIntegrationUpdaterProcess(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ext := ""
 	if runtime.GOOS == "windows" {

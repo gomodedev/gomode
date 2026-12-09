@@ -15,7 +15,9 @@ import (
 func TestConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("Validate", func(t *testing.T) {
+		t.Parallel()
 		t.Run("valid", func(t *testing.T) {
+			t.Parallel()
 			for _, cfg := range []Config{{}, {AllowOrigins: []string{}}, {DB: "country.mmdb"}, {AllowOrigins: []string{"local", "TAILSCALE", "203.0.113.0/24", "2001:db8::/32"}}, {DB: "country.mmdb", AllowOrigins: []string{"ca", "GB", "XK"}}} {
 				if err := cfg.Validate(); err != nil {
 					t.Errorf("Validate(%+v)=%v", cfg, err)
@@ -23,6 +25,7 @@ func TestConfig(t *testing.T) {
 			}
 		})
 		t.Run("registered named origins", func(t *testing.T) {
+			t.Parallel()
 			for _, source := range defaultOrigins() {
 				cfg := Config{AllowOrigins: []string{" " + strings.ToUpper(source.Name()) + " "}}
 				if err := cfg.Validate(); err != nil {
@@ -31,6 +34,7 @@ func TestConfig(t *testing.T) {
 			}
 		})
 		t.Run("error", func(t *testing.T) {
+			t.Parallel()
 			for _, tc := range []struct {
 				cfg   Config
 				field string
@@ -53,7 +57,9 @@ func TestConfig(t *testing.T) {
 		})
 	})
 	t.Run("Open", func(t *testing.T) {
+		t.Parallel()
 		t.Run("disabled", func(t *testing.T) {
+			t.Parallel()
 			cfg := Config{}
 			path := filepath.Join(t.TempDir(), "not-created")
 			checker, err := cfg.Open(t.Context(), nil, path)
@@ -65,6 +71,7 @@ func TestConfig(t *testing.T) {
 			}
 		})
 		t.Run("enrichment only", func(t *testing.T) {
+			t.Parallel()
 			cfg := Config{DB: testCountryDB(t)}
 			path := filepath.Join(t.TempDir(), "not-created")
 			checker, err := cfg.Open(t.Context(), nil, path)
@@ -86,6 +93,7 @@ func TestConfig(t *testing.T) {
 			}
 		})
 		t.Run("filter", func(t *testing.T) {
+			t.Parallel()
 			cfg := Config{DB: testCountryDB(t), AllowOrigins: []string{"GB", "192.0.2.0/24"}}
 			checker, err := cfg.Open(t.Context(), testlog.New(t), "")
 			if err != nil {
@@ -106,8 +114,10 @@ func TestConfig(t *testing.T) {
 			}
 		})
 		t.Run("country presence", func(t *testing.T) {
+			t.Parallel()
 			path := testCountryDB(t)
 			t.Run("valid", func(t *testing.T) {
+				t.Parallel()
 				for _, code := range []string{"GB", "gb", " gb "} {
 					cfg := Config{DB: path, AllowOrigins: []string{code}}
 					checker, err := cfg.Open(t.Context(), testlog.New(t), "")
@@ -124,6 +134,7 @@ func TestConfig(t *testing.T) {
 				}
 			})
 			t.Run("error", func(t *testing.T) {
+				t.Parallel()
 				// CA is a valid country omitted by the small fixture. UK and ZZ
 				// are absent too: validation follows database contents, not ISO tables.
 				for _, code := range []string{"CA", "UK", "ZZ"} {
@@ -145,6 +156,7 @@ func TestConfig(t *testing.T) {
 			})
 		})
 		t.Run("static origins leave cache untouched", func(t *testing.T) {
+			t.Parallel()
 			cfg := Config{AllowOrigins: []string{"local", "tailscale", "ANTHROPIC"}}
 			path := filepath.Join(t.TempDir(), "not-created")
 			checker, err := cfg.Open(t.Context(), testlog.New(t), path)
@@ -161,11 +173,13 @@ func TestConfig(t *testing.T) {
 			}
 		})
 		t.Run("creates remote cache parent", func(t *testing.T) {
+			t.Parallel()
 			for _, source := range defaultOrigins() {
 				if _, ok := source.(cachedOrigin); !ok {
 					continue
 				}
 				t.Run(source.Name(), func(t *testing.T) {
+					t.Parallel()
 					cfg := Config{AllowOrigins: []string{" " + strings.ToUpper(source.Name()) + " "}}
 					path := filepath.Join(t.TempDir(), "cache", "nested")
 					ctx, cancel := context.WithCancel(t.Context())
@@ -189,6 +203,7 @@ func TestConfig(t *testing.T) {
 			}
 		})
 		t.Run("error", func(t *testing.T) {
+			t.Parallel()
 			for _, cfg := range []Config{{DB: "missing.mmdb"}, {DB: "missing.mmdb", AllowOrigins: []string{"GB"}}, {AllowOrigins: []string{"bad-token"}}} {
 				if _, err := cfg.Open(t.Context(), testlog.New(t), ""); err == nil {
 					t.Errorf("Open(%+v) succeeded", cfg)
@@ -199,7 +214,7 @@ func TestConfig(t *testing.T) {
 				t.Error("filter accepted nil logger")
 			}
 			path := filepath.Join(t.TempDir(), "file")
-			if err := os.WriteFile(path, []byte("not a directory"), 0600); err != nil {
+			if err := os.WriteFile(path, []byte("not a directory"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			cfg = Config{AllowOrigins: []string{"github"}}

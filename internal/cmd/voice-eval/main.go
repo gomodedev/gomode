@@ -269,8 +269,8 @@ func parse(args []string, stderr io.Writer) (*eval, error) {
 		i := slices.IndexFunc(cfg.LLM, func(l voicegateway.LLMConfig) bool { return l.ID == id })
 		if i < 0 {
 			ids := make([]string, 0, len(cfg.LLM))
-			for _, l := range cfg.LLM {
-				ids = append(ids, l.ID)
+			for i := range cfg.LLM {
+				ids = append(ids, cfg.LLM[i].ID)
 			}
 			return nil, fmt.Errorf("unknown model %q; have %s", id, strings.Join(ids, ", "))
 		}

@@ -14,6 +14,7 @@ import (
 func TestNormalizePCM(t *testing.T) {
 	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name, mime string
 			data       []byte
@@ -24,6 +25,7 @@ func TestNormalizePCM(t *testing.T) {
 			{"downsampling", "audio/pcm;rate=48000;encoding=signed-int;bits=16", pcm16Samples(0, 8192, 16384, 24576), []int16{0, 16384}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				var got []int16
 				parts := make([][]byte, len(tc.data))
 				for i := range tc.data {
@@ -44,6 +46,7 @@ func TestNormalizePCM(t *testing.T) {
 		}
 	})
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			mime string
 			data []byte

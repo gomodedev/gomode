@@ -24,7 +24,7 @@
 // the scenario in that mode, in the activity log format. A Declare-all switch
 // restarts the gateway session with the same session.setup conversationID, so
 // it records a session per server. Recordings refer to servers by
-// [Service.ID] and to a service's URL as https://<ID>.invalid; replay maps the
+// the ID of each [Service] and to a service's URL as https://<ID>.invalid; replay maps the
 // IDs and URLs a client uses, and the conversationID, to the recorded ones.
 // Gateway frames are the scripted model behavior a replay feeds the client;
 // client frames are what the client must send in reply. A recording's

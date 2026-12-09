@@ -29,7 +29,7 @@ func TestIntegrationStartupFailureTrace(t *testing.T) { //nolint:paralleltest //
 		t.Fatal(err)
 	}
 	dbPath := filepath.Join(dir, "country.mmdb")
-	if err := os.WriteFile(dbPath, rawDB, 0600); err != nil { //nolint:gosec // Test-owned path inside t.TempDir.
+	if err := os.WriteFile(dbPath, rawDB, 0o600); err != nil { //nolint:gosec // Test-owned path inside t.TempDir.
 		t.Fatal(err)
 	}
 	data := fmt.Sprintf(`[server]

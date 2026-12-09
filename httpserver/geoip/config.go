@@ -80,7 +80,7 @@ func (c *Config) Open(ctx context.Context, log *slog.Logger, cacheDir string) (*
 			if _, ok := source.(cachedOrigin); ok && slices.ContainsFunc(c.AllowOrigins, func(value string) bool {
 				return strings.EqualFold(strings.TrimSpace(value), source.Name())
 			}) {
-				if err := os.MkdirAll(cacheDir, 0700); err != nil {
+				if err := os.MkdirAll(cacheDir, 0o700); err != nil {
 					return nil, fmt.Errorf("allow_origins cache: %w", err)
 				}
 				break

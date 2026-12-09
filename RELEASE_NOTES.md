@@ -81,6 +81,7 @@
   notification the conversation has read and the user can swipe away, without a confirmation; otherwise the
   model hears why, such as that the notification already left the phone. Replying and marking as read are not
   supported.
+- `voicegateway.TranscriptionSampleRate` takes a `*scoreboard.Score`; hosts that call it pass the score's address.
 
 ## Fixes
 

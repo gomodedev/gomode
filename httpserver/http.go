@@ -5,6 +5,7 @@
 package httpserver
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -89,17 +90,17 @@ func CanonicalOrigin(value string) (string, error) {
 	}
 	u, err := url.Parse(value)
 	if err != nil || u.Host == "" || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return "", fmt.Errorf("origin must be an HTTP(S) origin without credentials, query, or fragment")
+		return "", errors.New("origin must be an HTTP(S) origin without credentials, query, or fragment")
 	}
 	host := strings.ToLower(u.Hostname())
 	for _, c := range host {
 		if c > 127 {
-			return "", fmt.Errorf("origin requires an ASCII hostname; use punycode for internationalized names")
+			return "", errors.New("origin requires an ASCII hostname; use punycode for internationalized names")
 		}
 	}
 	if ip, err := netip.ParseAddr(host); err == nil {
 		if ip.Is4In6() || ip.Zone() != "" {
-			return "", fmt.Errorf("origin does not support mapped or scoped IPv6 addresses")
+			return "", errors.New("origin does not support mapped or scoped IPv6 addresses")
 		}
 		host = ip.String()
 	} else {
@@ -111,14 +112,14 @@ func CanonicalOrigin(value string) (string, error) {
 		decimal := last != "" && strings.Trim(last, "0123456789") == ""
 		hexadecimal := strings.HasPrefix(last, "0x") && strings.Trim(last[2:], "0123456789abcdef") == ""
 		if decimal || hexadecimal {
-			return "", fmt.Errorf("origin requires canonical dotted-decimal IPv4 addresses")
+			return "", errors.New("origin requires canonical dotted-decimal IPv4 addresses")
 		}
 	}
 	port := u.Port()
 	if port != "" {
 		n, err := strconv.ParseUint(port, 10, 16)
 		if err != nil {
-			return "", fmt.Errorf("origin has an invalid port")
+			return "", errors.New("origin has an invalid port")
 		}
 		port = strconv.FormatUint(n, 10)
 	}

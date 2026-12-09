@@ -30,6 +30,7 @@ import (
 // audio pipeline (tools/mtmd/mtmd-helper-gen.cpp).
 type llamaTTSAdapter struct {
 	noVoiceSelection
+
 	log       *slog.Logger
 	client    *llamacpp.Client
 	model     string
@@ -99,7 +100,7 @@ func (a *llamaTTSAdapter) synthesize(ctx context.Context, lang, _, text string) 
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		req := &llamacpp.SpeechRequest{Input: text, Voice: a.voice, Lang: cmp.Or(a.lang, lang), ResponseFormat: llamacpp.SpeechPCM, Stream: true}
-		res, err := a.client.SpeechStreamRaw(ctx, req) //nolint:bodyclose // Iteration owns and closes the native body below.
+		res, err := a.client.SpeechStreamRaw(ctx, req)
 		if err != nil {
 			yield(nil, err)
 			return
@@ -148,6 +149,7 @@ func qwen3TTSLanguageToken(name string) string {
 type geminiTTSAdapter struct {
 	anyLanguage
 	noVoiceSelection
+
 	log    *slog.Logger
 	client *gemini.Client
 	voice  string

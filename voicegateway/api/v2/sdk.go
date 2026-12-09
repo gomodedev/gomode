@@ -11,7 +11,7 @@ import (
 
 // SDKAPI is the SDK generation specification for the voice gateway API.
 //
-// Immutable
+// Immutable.
 var SDKAPI = apispec.Config[voiceapi.ErrorCode]{
 	Routes: Routes,
 	SDKPackagePaths: []string{

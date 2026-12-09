@@ -20,7 +20,9 @@ import (
 )
 
 func TestRealtimeTranscript(t *testing.T) {
+	t.Parallel()
 	t.Run("consume", func(t *testing.T) {
+		t.Parallel()
 		var transcript realtimeTranscript
 		for _, pair := range []struct {
 			event genai.RealtimeEvent
@@ -38,6 +40,7 @@ func TestRealtimeTranscript(t *testing.T) {
 func TestGatewayRealtimeTools(t *testing.T) {
 	t.Parallel()
 	t.Run("cancellation history is bounded without unsafe ID reuse", func(t *testing.T) {
+		t.Parallel()
 		var tools gatewayRealtimeTools
 		calls := make([]genai.ToolCall, 1024)
 		ids := make([]string, len(calls))
@@ -65,6 +68,7 @@ func TestGatewayRealtimeTools(t *testing.T) {
 		}
 	})
 	t.Run("parallel results send one batch", func(t *testing.T) {
+		t.Parallel()
 		var tools gatewayRealtimeTools
 		calls := []genai.ToolCall{{ID: "a", Name: "lookup"}, {ID: "b", Name: "lookup"}}
 		if err := tools.register(calls); err != nil {
@@ -72,7 +76,7 @@ func TestGatewayRealtimeTools(t *testing.T) {
 		}
 		var sent []genai.RealtimeInputContent
 		send := func(_ context.Context, input genai.RealtimeInput) error {
-			sent = append(sent, input.(genai.RealtimeInputContent))
+			sent = append(sent, as[genai.RealtimeInputContent](t, input))
 			return nil
 		}
 		if err := tools.sendResult(t.Context(), send, genai.ToolCallResult{ID: "a", Name: "lookup", Result: `{"a":1}`}); err != nil {
@@ -89,6 +93,7 @@ func TestGatewayRealtimeTools(t *testing.T) {
 		}
 	})
 	t.Run("failed batch retries every result", func(t *testing.T) {
+		t.Parallel()
 		var tools gatewayRealtimeTools
 		if err := tools.register([]genai.ToolCall{{ID: "a", Name: "lookup"}, {ID: "b", Name: "lookup"}}); err != nil {
 			t.Fatal(err)
@@ -96,7 +101,7 @@ func TestGatewayRealtimeTools(t *testing.T) {
 		fail := errors.New("send failed")
 		var attempts [][]genai.ToolCallResult
 		send := func(_ context.Context, input genai.RealtimeInput) error {
-			content := input.(genai.RealtimeInputContent)
+			content := as[genai.RealtimeInputContent](t, input)
 			attempts = append(attempts, content.ToolResults)
 			if len(attempts) == 1 {
 				return fail
@@ -126,6 +131,7 @@ func TestGatewayRealtimeTools(t *testing.T) {
 	})
 
 	t.Run("cancellation invalidates the whole batch", func(t *testing.T) {
+		t.Parallel()
 		var tools gatewayRealtimeTools
 		if err := tools.register([]genai.ToolCall{{ID: "a", Name: "lookup"}, {ID: "b", Name: "lookup"}}); err != nil {
 			t.Fatal(err)
@@ -149,6 +155,7 @@ func TestGatewayRealtimeTools(t *testing.T) {
 		}
 	})
 	t.Run("provider cancellation marks the in-flight result", func(t *testing.T) {
+		t.Parallel()
 		var tools gatewayRealtimeTools
 		if err := tools.register([]genai.ToolCall{{ID: "call", Name: "lookup"}}); err != nil {
 			t.Fatal(err)
@@ -164,6 +171,7 @@ func TestGatewayRealtimeTools(t *testing.T) {
 		}
 	})
 	t.Run("cancellation metadata is bounded", func(t *testing.T) {
+		t.Parallel()
 		var tools gatewayRealtimeTools
 		id := strings.Repeat("x", 64*1024)
 		if err := tools.register([]genai.ToolCall{{ID: id, Name: "lookup"}}); err != nil {
@@ -182,6 +190,7 @@ func TestGatewayRealtimeTools(t *testing.T) {
 // messages and cancellation. Notifications coalesce; the reader checks captured state.
 type realtimeEventSink struct {
 	captureSink
+
 	events     chan struct{}
 	speechOpen bool
 }
@@ -387,7 +396,7 @@ func TestRealtimeBridgeBackend(t *testing.T) {
 		t.Parallel()
 		setup := &voicev2.SessionSetup{Voice: voicev2.VoiceConfig{Language: "fr-CA"}}
 		geminiOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "gemini"}).setupOptions(setup, "handle")
-		if o := geminiOpts[0].(*gemini.RealtimeOption); len(geminiOpts) != 1 || !o.SessionResumption || o.ResumeHandle != "handle" || o.Compression == nil {
+		if o := as[*gemini.RealtimeOption](t, geminiOpts[0]); len(geminiOpts) != 1 || !o.SessionResumption || o.ResumeHandle != "handle" || o.Compression == nil {
 			t.Fatalf("Gemini options = %+v", geminiOpts)
 		}
 		openAIOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "openai"}).setupOptions(setup, "")

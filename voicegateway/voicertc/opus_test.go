@@ -15,7 +15,9 @@ func TestOpusEncoder(t *testing.T) {
 	}
 
 	t.Run("Encode", func(t *testing.T) {
+		t.Parallel()
 		t.Run("constrained vbr holds the bitrate target", func(t *testing.T) {
+			t.Parallel()
 			enc, err := newEncoder()
 			if err != nil {
 				t.Fatal(err)
@@ -37,6 +39,7 @@ func TestOpusEncoder(t *testing.T) {
 		})
 
 		t.Run("packet decodes back to audio", func(t *testing.T) {
+			t.Parallel()
 			enc, err := newEncoder()
 			if err != nil {
 				t.Fatal(err)
@@ -68,8 +71,11 @@ func TestOpusEncoder(t *testing.T) {
 }
 
 func TestOpusDecoder(t *testing.T) {
+	t.Parallel()
 	t.Run("Decode", func(t *testing.T) {
+		t.Parallel()
 		t.Run("dtx packet decodes one quiet frame", func(t *testing.T) {
+			t.Parallel()
 			d, err := newDecoder(defaultInputSampleRate)
 			if err != nil {
 				t.Fatal(err)
@@ -92,6 +98,7 @@ func TestOpusDecoder(t *testing.T) {
 		})
 
 		t.Run("decodes at the negotiated rate", func(t *testing.T) {
+			t.Parallel()
 			d, err := newDecoder(24000)
 			if err != nil {
 				t.Fatal(err)
@@ -106,6 +113,7 @@ func TestOpusDecoder(t *testing.T) {
 		})
 
 		t.Run("truncated packet is an error", func(t *testing.T) {
+			t.Parallel()
 			d, err := newDecoder(defaultInputSampleRate)
 			if err != nil {
 				t.Fatal(err)
@@ -117,6 +125,7 @@ func TestOpusDecoder(t *testing.T) {
 		})
 
 		t.Run("empty packet is an error", func(t *testing.T) {
+			t.Parallel()
 			d, err := newDecoder(defaultInputSampleRate)
 			if err != nil {
 				t.Fatal(err)

@@ -20,6 +20,8 @@ import (
 // and both Gemini TTS tiers, which receive the language, then transcribes each
 // through NeMo Parakeet TDT in French. GEMINI_API_KEY is required; the models
 // download on first use.
+//
+//nolint:paralleltest // Smoke tests isolate host directories with t.Setenv and share real model runtimes.
 func TestSmokeTTSLanguage(t *testing.T) {
 	isolateSmokeHost(t)
 	const text = "Je voudrais réserver une table pour deux ce soir."

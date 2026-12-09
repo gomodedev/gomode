@@ -113,8 +113,8 @@ func applySessionPolicy(msg *voicev2.SessionSetup) error {
 		return fmt.Errorf("voice.language must be a BCP 47 language tag: %q", tag)
 	}
 	parsed, err := language.Parse(tag)
-	base, _, _ := parsed.Raw()
-	if err != nil || base.String() == "und" {
+	lang, _, _ := parsed.Raw()
+	if err != nil || lang.String() == "und" {
 		return fmt.Errorf("invalid voice.language %q", tag)
 	}
 	msg.Voice.Language = parsed.String()
@@ -133,8 +133,8 @@ func baseLanguage(tag string) string {
 	if err != nil {
 		return ""
 	}
-	base, _ := parsed.Base()
-	return base.String()
+	lang, _ := parsed.Base()
+	return lang.String()
 }
 
 // gatewaySessionReady builds the session.ready message the gateway core emits

@@ -1,4 +1,5 @@
 // Tests device login decisions, abuse budgets, expiry, and host session boundaries.
+
 package devicelogin
 
 import (
@@ -118,6 +119,7 @@ func (h *testHost) Audit(_ context.Context, e *AuditEvent) error {
 
 type blockingAuditHost struct {
 	*testHost
+
 	entered      chan struct{}
 	release      chan struct{}
 	approvedOnly bool
@@ -136,6 +138,7 @@ func (h *blockingAuditHost) Audit(ctx context.Context, e *AuditEvent) error {
 
 type blockingURLHost struct {
 	*testHost
+
 	entered chan struct{}
 	release chan struct{}
 }
@@ -148,6 +151,7 @@ func (h *blockingURLHost) VerificationURL(r *http.Request) string {
 
 type completionHost struct {
 	*testHost
+
 	failure string
 	cancel  context.CancelFunc
 }
@@ -178,7 +182,7 @@ func (h *completionHost) Audit(ctx context.Context, e *AuditEvent) error {
 	return nil
 }
 
-func fixture(t testing.TB) (*Server, *atomic.Int32, *atomic.Int32) {
+func fixture(t testing.TB) (s *Server, sessions, audits *atomic.Int32) {
 	h := &testHost{subject: "user", session: &testSession{cookie: "session=normal", body: `{"status":"ok"}`}}
 	return New(testlog.New(t), h), &h.sessions, &h.audits
 }
@@ -187,10 +191,10 @@ func call(t *testing.T, f http.HandlerFunc, body any, auth, csrf string) *httpte
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest(http.MethodPost, "https://host.test/", bytes.NewReader(b))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://host.test/", bytes.NewReader(b))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", auth)
-	r.Header.Set("X-Device-Login-CSRF", csrf)
+	r.Header.Set("X-Device-Login-Csrf", csrf)
 	w := httptest.NewRecorder()
 	f(w, r)
 	return w
@@ -218,12 +222,14 @@ func lookup(t *testing.T, s *Server, code string) LookupResponse {
 	return v
 }
 func TestServer(t *testing.T) {
+	t.Parallel()
 	t.Run("concurrency", testServerConcurrency)
 	t.Run("completion", testServerCompletion)
 	t.Run("approved session and single use", func(t *testing.T) {
+		t.Parallel()
 		s, sessions, audits := fixture(t)
 		subject := "user\x00approver-session"
-		host := s.host.(*testHost)
+		host := as[*testHost](t, s.host)
 		host.subject = subject
 		v := start(t, s)
 		s.engine.codes[normalize(v.UserCode)].NextPoll = time.Time{}
@@ -253,6 +259,7 @@ func TestServer(t *testing.T) {
 		}
 	})
 	t.Run("denial", func(t *testing.T) {
+		t.Parallel()
 		s, sessions, audits := fixture(t)
 		v := start(t, s)
 		s.engine.codes[normalize(v.UserCode)].NextPoll = time.Time{}
@@ -267,6 +274,7 @@ func TestServer(t *testing.T) {
 		}
 	})
 	t.Run("expiry", func(t *testing.T) {
+		t.Parallel()
 		s, _, _ := fixture(t)
 		v := start(t, s)
 		s.engine.codes[normalize(v.UserCode)].ExpiresAt = time.Now().Add(-time.Second)
@@ -276,6 +284,7 @@ func TestServer(t *testing.T) {
 		}
 	})
 	t.Run("slow down", func(t *testing.T) {
+		t.Parallel()
 		s, _, _ := fixture(t)
 		v := start(t, s)
 		s.engine.codes[normalize(v.UserCode)].NextPoll = time.Time{}
@@ -287,6 +296,7 @@ func TestServer(t *testing.T) {
 		}
 	})
 	t.Run("csrf and authentication", func(t *testing.T) {
+		t.Parallel()
 		s, _, audits := fixture(t)
 		v := start(t, s)
 		lookup(t, s, v.UserCode)
@@ -301,12 +311,13 @@ func TestServer(t *testing.T) {
 		}
 	})
 	t.Run("ineligible and policy recheck", func(t *testing.T) {
+		t.Parallel()
 		s, sessions, _ := fixture(t)
 		v := start(t, s)
 		s.engine.codes[normalize(v.UserCode)].NextPoll = time.Time{}
 		d := lookup(t, s, v.UserCode)
 		call(t, s.Approve, map[string]any{"user_code": v.UserCode, "approve": true}, "user", d.CSRFToken)
-		s.host.(*testHost).eligibleErr = errors.New("revoked")
+		as[*testHost](t, s.host).eligibleErr = errors.New("revoked")
 		w := call(t, s.Poll, map[string]string{"device_code": v.DeviceCode}, "", "")
 		if w.Code != 403 || sessions.Load() != 0 {
 			t.Fatal(w.Body.String())
@@ -317,6 +328,7 @@ func TestServer(t *testing.T) {
 		}
 	})
 	t.Run("lockout", func(t *testing.T) {
+		t.Parallel()
 		s, _, _ := fixture(t)
 		v := start(t, s)
 		for range 20 {
@@ -332,6 +344,7 @@ func TestServer(t *testing.T) {
 		}
 	})
 	t.Run("start limits", func(t *testing.T) {
+		t.Parallel()
 		s, _, _ := fixture(t)
 		for range 10 {
 			start(t, s)
@@ -342,6 +355,7 @@ func TestServer(t *testing.T) {
 		}
 	})
 	t.Run("global lockout", func(t *testing.T) {
+		t.Parallel()
 		s, _, _ := fixture(t)
 		s.engine.limits["lookup"] = limit{count: 1000, until: time.Now().Add(time.Minute), lockedUntil: time.Now().Add(10 * time.Minute)}
 		w := call(t, s.Lookup, map[string]string{"user_code": "wrong"}, "user", "")
@@ -350,8 +364,9 @@ func TestServer(t *testing.T) {
 		}
 	})
 	t.Run("disabled", func(t *testing.T) {
+		t.Parallel()
 		s, _, _ := fixture(t)
-		s.host.(*testHost).disabled = true
+		as[*testHost](t, s.host).disabled = true
 		for _, f := range []http.HandlerFunc{s.Start, s.Poll, s.Lookup, s.Approve} {
 			w := call(t, f, struct{}{}, "user", "")
 			if w.Code != 404 {
@@ -360,17 +375,19 @@ func TestServer(t *testing.T) {
 		}
 	})
 	t.Run("audit failure", func(t *testing.T) {
+		t.Parallel()
 		s, sessions, _ := fixture(t)
 		v := start(t, s)
 		s.engine.codes[normalize(v.UserCode)].NextPoll = time.Time{}
 		d := lookup(t, s, v.UserCode)
-		s.host.(*testHost).auditErr = errors.New("disk")
+		as[*testHost](t, s.host).auditErr = errors.New("disk")
 		w := call(t, s.Approve, map[string]any{"user_code": v.UserCode, "approve": true}, "user", d.CSRFToken)
 		if w.Code != 500 || sessions.Load() != 0 {
 			t.Fatal(w.Body.String())
 		}
 	})
 	t.Run("first poll interval", func(t *testing.T) {
+		t.Parallel()
 		s, _, _ := fixture(t)
 		v := start(t, s)
 		w := call(t, s.Poll, map[string]string{"device_code": v.DeviceCode}, "", "")
@@ -379,9 +396,10 @@ func TestServer(t *testing.T) {
 		}
 	})
 	t.Run("bounded JSON and method", func(t *testing.T) {
+		t.Parallel()
 		s, _, _ := fixture(t)
 		for _, body := range []string{"{} {}", "{} broken", "{\"extra\":true}", "{\"extra\":\"" + string(bytes.Repeat([]byte("x"), 4096)) + "\"}"} {
-			r := httptest.NewRequest(http.MethodPost, "https://host.test/", bytes.NewBufferString(body))
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://host.test/", bytes.NewBufferString(body))
 			r.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
 			s.Start(w, r)
@@ -389,7 +407,7 @@ func TestServer(t *testing.T) {
 				t.Fatal("accepted malformed body")
 			}
 		}
-		r := httptest.NewRequest(http.MethodGet, "https://host.test/", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://host.test/", http.NoBody)
 		w := httptest.NewRecorder()
 		s.Start(w, r)
 		if w.Code != 405 {
@@ -398,6 +416,7 @@ func TestServer(t *testing.T) {
 	})
 
 	t.Run("lockout survives counting window boundary", func(t *testing.T) {
+		t.Parallel()
 		s, _, _ := fixture(t)
 		s.engine.limits["lookup:192.0.2.42"] = limit{count: 19, until: time.Now().Add(time.Second)}
 		call(t, s.Lookup, map[string]string{"user_code": "wrong"}, "user", "")
@@ -411,6 +430,7 @@ func TestServer(t *testing.T) {
 	})
 
 	t.Run("concurrent redemption", func(t *testing.T) {
+		t.Parallel()
 		s, sessions, _ := fixture(t)
 		v := start(t, s)
 		s.engine.codes[normalize(v.UserCode)].NextPoll = time.Time{}
@@ -430,6 +450,7 @@ func TestServer(t *testing.T) {
 // blockingWriter exposes a deterministic response I/O barrier.
 type blockingWriter struct {
 	*httptest.ResponseRecorder
+
 	entered chan struct{}
 	release chan struct{}
 }
@@ -452,6 +473,7 @@ func awaitTestValue[T any](t *testing.T, ch <-chan T) T {
 }
 
 func testServerConcurrency(t *testing.T) {
+	t.Parallel()
 	t.Run("audit reservation", func(t *testing.T) {
 		s, sessions, audits := fixture(t)
 		first := start(t, s)
@@ -460,7 +482,7 @@ func testServerConcurrency(t *testing.T) {
 		entered, release := make(chan struct{}), make(chan struct{})
 		unblock := sync.OnceFunc(func() { close(release) })
 		t.Cleanup(unblock)
-		s.host = &blockingAuditHost{testHost: s.host.(*testHost), entered: entered, release: release, approvedOnly: true}
+		s.host = &blockingAuditHost{testHost: as[*testHost](t, s.host), entered: entered, release: release, approvedOnly: true}
 		done := make(chan *httptest.ResponseRecorder, 1)
 		var wg sync.WaitGroup
 		wg.Go(func() {
@@ -498,7 +520,7 @@ func testServerConcurrency(t *testing.T) {
 		entered, release := make(chan struct{}), make(chan struct{})
 		unblock := sync.OnceFunc(func() { close(release) })
 		t.Cleanup(unblock)
-		s.host = &blockingAuditHost{testHost: s.host.(*testHost), entered: entered, release: release}
+		s.host = &blockingAuditHost{testHost: as[*testHost](t, s.host), entered: entered, release: release}
 		done := make(chan *httptest.ResponseRecorder, 1)
 		var wg sync.WaitGroup
 		wg.Go(func() {
@@ -523,12 +545,12 @@ func testServerConcurrency(t *testing.T) {
 		s, sessions, _ := fixture(t)
 		v := start(t, s)
 		d := lookup(t, s, v.UserCode)
-		s.host.(*testHost).auditErr = errors.New("disk")
+		as[*testHost](t, s.host).auditErr = errors.New("disk")
 		w := call(t, s.Approve, map[string]any{"user_code": v.UserCode, "approve": true}, "user", d.CSRFToken)
 		if w.Code != 500 || sessions.Load() != 0 {
 			t.Fatal(w.Body.String())
 		}
-		s.host.(*testHost).auditErr = nil
+		as[*testHost](t, s.host).auditErr = nil
 		w = call(t, s.Approve, map[string]any{"user_code": v.UserCode, "approve": false}, "user", d.CSRFToken)
 		if w.Code != 200 {
 			t.Fatal(w.Body.String())
@@ -554,10 +576,10 @@ func testServerConcurrency(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				r := httptest.NewRequest(http.MethodPost, "https://host.test/", bytes.NewReader(b))
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://host.test/", bytes.NewReader(b))
 				r.Header.Set("Content-Type", "application/json")
 				r.Header.Set("Authorization", "user")
-				r.Header.Set("X-Device-Login-CSRF", d.CSRFToken)
+				r.Header.Set("X-Device-Login-Csrf", d.CSRFToken)
 				w := &blockingWriter{httptest.NewRecorder(), make(chan struct{}), make(chan struct{})}
 				unblock := sync.OnceFunc(func() { close(w.release) })
 				t.Cleanup(unblock)
@@ -580,7 +602,7 @@ func testServerConcurrency(t *testing.T) {
 		entered, release := make(chan struct{}), make(chan struct{})
 		unblock := sync.OnceFunc(func() { close(release) })
 		t.Cleanup(unblock)
-		s.host = &blockingURLHost{testHost: s.host.(*testHost), entered: entered, release: release}
+		s.host = &blockingURLHost{testHost: as[*testHost](t, s.host), entered: entered, release: release}
 		done := make(chan struct{})
 		var wg sync.WaitGroup
 		wg.Go(func() { call(t, s.Start, struct{}{}, "", ""); close(done) })
@@ -625,12 +647,13 @@ type failingWriter struct{ http.ResponseWriter }
 func (w *failingWriter) Write([]byte) (int, error) { return 0, errors.New("connection closed") }
 
 func testServerCompletion(t *testing.T) {
+	t.Parallel()
 	t.Run("cleanup starts with a fresh deadline", func(t *testing.T) {
 		s, _, _ := fixture(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		session := &testSession{}
-		s.revoke(ctx, session, AuditEvent{RequestID: "request-id", SessionID: "session-id"})
+		s.revoke(ctx, session, &AuditEvent{RequestID: "request-id", SessionID: "session-id"})
 		if session.revoked.Load() != 1 || session.revokeContextErr != nil {
 			t.Fatal("cleanup skipped or inherited completed delivery context")
 		}
@@ -643,7 +666,7 @@ func testServerCompletion(t *testing.T) {
 				t.Fatal("missing independent request ID")
 			}
 			d := lookup(t, s, v.UserCode)
-			host := &completionHost{testHost: s.host.(*testHost), failure: failure}
+			host := &completionHost{testHost: as[*testHost](t, s.host), failure: failure}
 			s.host = host
 			w := call(t, s.Approve, map[string]any{"user_code": v.UserCode, "approve": true}, "user", d.CSRFToken)
 			if w.Code != 200 {
@@ -672,8 +695,8 @@ func testServerCompletion(t *testing.T) {
 				t.Fatal("cleanup inherited cancelled context")
 			}
 			events := host.events
-			for _, event := range events {
-				if event.RequestID != v.RequestID {
+			for i := range events {
+				if events[i].RequestID != v.RequestID {
 					t.Fatal("audit correlation mismatch")
 				}
 			}
@@ -709,4 +732,13 @@ func testServerCompletion(t *testing.T) {
 			}
 		})
 	}
+}
+
+// as returns v as a T and fails the test when v holds another type.
+func as[T any](t testing.TB, v any) T {
+	x, ok := v.(T)
+	if !ok {
+		t.Fatalf("got %T, want %T", v, x)
+	}
+	return x
 }

@@ -76,7 +76,7 @@ func playProductionGateway(t *testing.T, s *voicetest.Scenario, rec voicetest.Re
 	model := httptest.NewServer(newScriptedModel(t, rec))
 	t.Cleanup(model.Close)
 	cfg := voicegateway.Config{LLM: []voicegateway.LLMConfig{{
-		ID: "eval", Label: "Eval", ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Remote: model.URL + "/v1/chat/completions", Model: "scripted"},
+		ID: "eval", Label: "Eval", Provider: "openaicompatible", Remote: model.URL + "/v1/chat/completions", Model: "scripted",
 	}}}
 	resolved, err := cfg.Resolve()
 	if err != nil {
@@ -102,7 +102,7 @@ func playProductionGateway(t *testing.T, s *voicetest.Scenario, rec voicetest.Re
 		servers = append(servers, Server{ID: svc.ID, Label: svc.Label, URL: srv.URL})
 		recorded[srv.URL] = "https://" + svc.ID + ".invalid"
 	}
-	d := &setupDialer{TextDialer: TextDialer{URL: "ws" + strings.TrimPrefix(gateway.URL, "http") + "/api/voicegateway/v2/voice/text?choiceID=eval"}}
+	d := &setupDialer{URL: "ws" + strings.TrimPrefix(gateway.URL, "http") + "/api/voicegateway/v2/voice/text?choiceID=eval"}
 	c := &Client{ServerTools: rec.ServerTools, Servers: servers, Language: "en-US", HTTP: &http.Client{}, Gateway: d, Log: log}
 	if err := c.Run(t.Context(), slices.Values(s.Turns)); err != nil {
 		t.Fatal(err)
@@ -125,6 +125,7 @@ func playProductionGateway(t *testing.T, s *voicetest.Scenario, rec voicetest.Re
 // identify the logs of the client's sessions.
 type setupDialer struct {
 	TextDialer
+
 	setups []*setupConn
 }
 
@@ -140,6 +141,7 @@ func (d *setupDialer) Dial(ctx context.Context) (Conn, error) {
 // setupConn keeps the first message the client sent, its session.setup.
 type setupConn struct {
 	Conn
+
 	setup []byte
 }
 

@@ -1,4 +1,5 @@
 // Tests trusted proxy chains and expected public authority enforcement.
+
 package httpserver_test
 
 import (
@@ -21,6 +22,7 @@ import (
 func TestNewHandler(t *testing.T) {
 	t.Parallel()
 	t.Run("client metadata", func(t *testing.T) {
+		t.Parallel()
 		h := newGatewayHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if got := httpserver.ClientIP(r.Context()); got != "192.0.2.10" {
 				t.Errorf("client context = %q", got)
@@ -35,6 +37,7 @@ func TestNewHandler(t *testing.T) {
 		h.ServeHTTP(httptest.NewRecorder(), r)
 	})
 	t.Run("authority", func(t *testing.T) {
+		t.Parallel()
 		h := newGatewayHandler(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }), "https://Voice.Example:443/", []string{"127.0.0.1/32"})
 		for _, tc := range []struct {
 			host   string
@@ -50,6 +53,7 @@ func TestNewHandler(t *testing.T) {
 		}
 	})
 	t.Run("request ID", func(t *testing.T) {
+		t.Parallel()
 		var buf bytes.Buffer
 		var seen string
 		h, err := httpserver.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -83,6 +87,7 @@ func TestNewHandler(t *testing.T) {
 		}
 	})
 	t.Run("invalid config", func(t *testing.T) {
+		t.Parallel()
 		if h, err := httpserver.NewHandler(http.NotFoundHandler(), httpserver.Options{}); err == nil || err.Error() != "logger is required" || h != nil {
 			t.Fatalf("nil logger: handler=%v, err=%v", h, err)
 		}
@@ -161,8 +166,9 @@ func TestNewHandler(t *testing.T) {
 			})
 		}
 		t.Run("host policy", func(t *testing.T) {
+			t.Parallel()
 			state := newHostPolicy(t, "https://voice.example", true)
-			h, err := httpserver.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }), httpserver.Options{Hosts: state, Logger: testlog.New(t)})
+			h, err := httpserver.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }), httpserver.Options{Hosts: state, Logger: testlog.New(t)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -178,6 +184,7 @@ func TestNewHandler(t *testing.T) {
 			}
 		})
 		t.Run("no middleware context", func(t *testing.T) {
+			t.Parallel()
 			if httpserver.ClientIP(t.Context()) != "" || httpserver.Origin(t.Context()) != "" || httpserver.RequestOrigin(t.Context()) != "" {
 				t.Fatal("unpopulated metadata")
 			}
@@ -185,8 +192,9 @@ func TestNewHandler(t *testing.T) {
 	})
 
 	t.Run("execution trace", func(t *testing.T) {
+		t.Parallel()
 		var buf bytes.Buffer
-		h, err := httpserver.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }), httpserver.Options{Logger: testlog.New(t)})
+		h, err := httpserver.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }), httpserver.Options{Logger: testlog.New(t)})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -55,7 +55,7 @@ func mainImpl(args []string) (err error) {
 			return
 		}
 		if updated || runtime.GOOS == "windows" && updaterTaskName != "" {
-			err = errors.Join(err, updater.Restart())
+			err = errors.Join(err, updater.Restart()) //nolint:contextcheck,nolintlint // Only the Windows restart builds a context; the relaunch runs after shutdown, outside the canceled run context.
 		}
 	}()
 

@@ -143,14 +143,18 @@ func TestAccessLog(t *testing.T) {
 			var buf bytes.Buffer
 			log := slog.New(slog.NewJSONHandler(&buf, nil))
 			h := AccessLog{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(103)
-				w.WriteHeader(201)
+				w.WriteHeader(http.StatusEarlyHints)
+				w.WriteHeader(http.StatusCreated)
 				_, _ = w.Write([]byte("ok"))
 			}), Logger: log}
 			// A real server distinguishes interim and final response headers.
 			srv := httptest.NewServer(h)
 			t.Cleanup(srv.Close)
-			resp, err := srv.Client().Get(srv.URL)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := srv.Client().Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -161,7 +165,7 @@ func TestAccessLog(t *testing.T) {
 			if err := resp.Body.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if resp.StatusCode != 201 {
+			if resp.StatusCode != http.StatusCreated {
 				t.Fatalf("status=%d", resp.StatusCode)
 			}
 			entry := decodeLogEntry(t, &buf)
@@ -270,6 +274,7 @@ func (w *hijackResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 type failedFlushWriter struct {
 	*httptest.ResponseRecorder
+
 	err error
 }
 

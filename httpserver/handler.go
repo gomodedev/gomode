@@ -35,7 +35,7 @@ type Options struct {
 	// authorities return HTTP 403 and are access-logged.
 	Hosts *HostPolicy
 	GeoIP OriginChecker
-	// Logger is required for access logging. Use slog.DiscardHandler to discard logs.
+	// Logger is required for access logging. Use [slog.DiscardHandler] to discard logs.
 	Logger *slog.Logger
 	// SuccessLevel controls logging for responses below 300. Zero is Info.
 	SuccessLevel slog.Level
@@ -57,7 +57,7 @@ func NewHandler(next http.Handler, opts Options) (http.Handler, error) {
 	}
 	inner := next
 	next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		info := r.Context().Value(requestInfoKey{}).(requestInfo)
+		info := r.Context().Value(requestInfoKey{}).(requestInfo) //nolint:forcetypeassert // The outer handler stores requestInfo before calling this one.
 		if !info.allowed {
 			http.Error(w, fmt.Sprintf("forbidden: origin %s (%s) not allowed", info.clientIP, info.origin), http.StatusForbidden)
 			return

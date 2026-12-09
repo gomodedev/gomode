@@ -365,8 +365,8 @@ func revokeAllUserGrants(file *storeState, userID string, now time.Time) bool {
 			changed = true
 		}
 	}
-	for id, grant := range file.Grants {
-		if grant.UserID == userID && grant.RevokedAt.IsZero() {
+	for id := range file.Grants {
+		if grant := file.Grants[id]; grant.UserID == userID && grant.RevokedAt.IsZero() {
 			grant.RevokedAt = apidto.FromTime(now)
 			file.Grants[id] = grant
 			changed = true
@@ -642,7 +642,7 @@ func pruneExpiredStore(file *storeState, now time.Time) bool {
 
 func loadClients(src map[string]v6.Client) map[string]Client {
 	dst := make(map[string]Client, len(src))
-	for id, c := range src { //nolint:gocritic // map values are not addressable
+	for id, c := range src {
 		dst[id] = Client{ID: c.ID, Name: c.Name, RedirectURIs: c.RedirectURIs, TokenEndpointAuthMethod: c.TokenEndpointAuthMethod, GrantTypes: c.GrantTypes, CreatedAt: c.CreatedAt.AsTime(), Provenance: ClientProvenance(c.Provenance)}
 	}
 	return dst

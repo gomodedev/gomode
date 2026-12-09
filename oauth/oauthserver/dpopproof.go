@@ -47,7 +47,7 @@ type DPoPClaims struct {
 
 // TokenConfirmation is defined in oauth root package (oauth.TokenConfirmation).
 
-// JWKThumbprint returns the base64url-encoded SHA-256 thumbprint of a oauth.JWK per RFC 7638.
+// JWKThumbprint returns the base64url-encoded SHA-256 thumbprint of a [oauth.JWK] per RFC 7638.
 //
 // Supported key types: RSA, EC (P-256/P-384/P-521), OKP (Ed25519).
 func JWKThumbprint(jwk *oauth.JWK) (string, error) {

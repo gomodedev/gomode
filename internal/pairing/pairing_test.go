@@ -1,4 +1,5 @@
 // Tests shared pairing decisions, audit reservations, expiry, polling cadence, and credential generation.
+
 package pairing
 
 import (
@@ -12,13 +13,16 @@ func TestFlow(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 26, 0, 0, 0, 0, time.UTC)
 	t.Run("Reserve", func(t *testing.T) {
+		t.Parallel()
 		f := New(now, 0)
 		if !f.Reserve(now) || f.Reserve(now) || f.Poll(now) != Pending {
 			t.Fatal("reservation must exclude competing approvers and remain pending to pollers")
 		}
 	})
 	t.Run("Finish", func(t *testing.T) {
+		t.Parallel()
 		t.Run("approval", func(t *testing.T) {
+			t.Parallel()
 			f := New(now, 0)
 			if !f.Reserve(now) || !f.Finish(now, "user-A", true, true) || f.Poll(now) != Approved || f.Subject != "user-A" {
 				t.Fatal("approved identity was not bound to decision")
@@ -28,12 +32,14 @@ func TestFlow(t *testing.T) {
 			}
 		})
 		t.Run("denial", func(t *testing.T) {
+			t.Parallel()
 			f := New(now, 0)
 			if !f.Reserve(now) || !f.Finish(now, "user-A", false, true) || f.Poll(now) != Denied || f.Reserve(now) {
 				t.Fatal("denial must be terminal")
 			}
 		})
 		t.Run("failed audit releases reservation", func(t *testing.T) {
+			t.Parallel()
 			f := New(now, 0)
 			if !f.Reserve(now) || !f.Finish(now, "user-A", true, false) || f.Poll(now) != Pending || f.Subject != "" {
 				t.Fatal("failed audit committed approval")
@@ -43,6 +49,7 @@ func TestFlow(t *testing.T) {
 			}
 		})
 		t.Run("error", func(t *testing.T) {
+			t.Parallel()
 			f := New(now, 0)
 			if f.Finish(now, "user-A", true, true) || f.Subject != "" || f.Poll(now) != Pending {
 				t.Fatal("decision committed without reservation")
@@ -53,7 +60,9 @@ func TestFlow(t *testing.T) {
 		})
 	})
 	t.Run("Poll", func(t *testing.T) {
+		t.Parallel()
 		t.Run("cadence", func(t *testing.T) {
+			t.Parallel()
 			f := New(now, 5*time.Second)
 			if f.Poll(now) != SlowDown || f.Interval != 10*time.Second {
 				t.Fatal("early first poll did not slow down")
@@ -72,6 +81,7 @@ func TestFlow(t *testing.T) {
 			}
 		})
 		t.Run("adapter limits cadence", func(t *testing.T) {
+			t.Parallel()
 			f := New(now, 0)
 			for range 2 {
 				if f.Poll(now) != Pending || f.Interval != 0 {
@@ -80,6 +90,7 @@ func TestFlow(t *testing.T) {
 			}
 		})
 		t.Run("expiry", func(t *testing.T) {
+			t.Parallel()
 			f := New(now, 5*time.Second)
 			if f.Poll(now.Add(10*time.Minute-time.Nanosecond)) != Pending {
 				t.Fatal("request expired early")

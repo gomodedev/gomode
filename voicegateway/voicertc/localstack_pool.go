@@ -34,7 +34,7 @@ func newLocalStackPool(log *slog.Logger, limits voicegateway.RuntimeConfig) *loc
 	return &localStackPool{log: log, limits: limits, servers: newSharedServers(log, startServer), changed: make(chan struct{})}
 }
 
-func (p *localStackPool) backend(cfg voicegateway.PipelineConfig) *localStackBackend {
+func (p *localStackPool) backend(cfg *voicegateway.PipelineConfig) *localStackBackend {
 	b := &localStackBackend{defaults: clientSpeechConfig()}
 	if !cfg.TextOnly && cfg.ASR != (voicegateway.ASRConfig{}) {
 		b.defaults.Input = voicev2.SpeechLocationGateway
@@ -50,7 +50,7 @@ func (p *localStackPool) backend(cfg voicegateway.PipelineConfig) *localStackBac
 			if output == voicev2.SpeechLocationGateway && (cfg.TextOnly || cfg.UnavailableTTS || cfg.TTS == (voicegateway.TTSConfig{})) {
 				continue
 			}
-			variant := cfg
+			variant := *cfg
 			if input == voicev2.SpeechLocationClient {
 				variant.ASR = voicegateway.ASRConfig{}
 			}
@@ -67,9 +67,9 @@ func (p *localStackPool) backend(cfg voicegateway.PipelineConfig) *localStackBac
 }
 
 // llmBackend keeps one LLM selectable independently of configured speech stages.
-func (p *localStackPool) llmBackend(cfg voicegateway.LLMConfig) *localStackBackend {
-	b := p.backend(voicegateway.PipelineConfig{TextOnly: true, LLM: cfg})
-	b.composition = &speechComposition{pool: p, llm: cfg}
+func (p *localStackPool) llmBackend(cfg *voicegateway.LLMConfig) *localStackBackend {
+	b := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: *cfg})
+	b.composition = &speechComposition{pool: p, llm: *cfg}
 	if len(p.recognition) > 0 {
 		b.defaults.Input = voicev2.SpeechLocationGateway
 	}
@@ -79,8 +79,9 @@ func (p *localStackPool) llmBackend(cfg voicegateway.LLMConfig) *localStackBacke
 	return b
 }
 
-func (p *localStackPool) realtimeBackend(cfg voicegateway.RealtimeConfig) *lazyLlamaRealtimeBackend {
-	l := &lazyLocalStack{pool: p, cfg: &cfg, log: p.log.With("provider", cfg.Provider, "model", cfg.Model)}
+func (p *localStackPool) realtimeBackend(cfg *voicegateway.RealtimeConfig) *lazyLlamaRealtimeBackend {
+	c := *cfg
+	l := &lazyLocalStack{pool: p, cfg: &c, log: p.log.With("provider", cfg.Provider, "model", cfg.Model)}
 	p.entries = append(p.entries, l)
 	return &lazyLlamaRealtimeBackend{lazy: l}
 }
@@ -295,7 +296,7 @@ func (l *lazyLocalStack) load(ctx context.Context, load *stackLoad) {
 		}
 	case *voicegateway.RealtimeConfig:
 		var runtime *llamaRealtimeBackend
-		runtime, err = newLlamaRealtimeBackend(ctx, l.log, *cfg)
+		runtime, err = newLlamaRealtimeBackend(ctx, l.log, cfg)
 		if runtime != nil {
 			b, servers = runtime, managedServers(runtime.runtime)
 		}
@@ -463,7 +464,12 @@ func (l *lazyLocalStack) connect(ctx context.Context, id string, sink backendSin
 	}
 	var s backendSession
 	if text {
-		s = b.(*localStackRuntime).newSession(ctx, id, sink, true)
+		rt, ok := b.(*localStackRuntime)
+		if !ok {
+			l.release()
+			return nil, errors.New("choice does not support text sessions")
+		}
+		s = rt.newSession(ctx, id, sink, true)
 	} else {
 		s, err = b.connect(ctx, id, sink)
 		if err != nil {
@@ -625,7 +631,7 @@ func (s *negotiatedStackSession) acceptClientMessage(_ context.Context, data []b
 		return errSessionClosed
 	}
 	if s.session != nil {
-		return s.session.acceptClientMessage(s.ctx, data)
+		return s.session.acceptClientMessage(s.ctx, data) //nolint:contextcheck // The session context owns work that outlives this call.
 	}
 	var setup voicev2.SessionSetup
 	if err := decodeGatewayMessage(data, voicev2.MessageKindSessionSetup, &setup); err != nil {
@@ -675,7 +681,7 @@ func (s *negotiatedStackSession) acceptClientMessage(_ context.Context, data []b
 		return err
 	}
 	// Validation used a copy. The backend applies session policy once to the original setup.
-	active, err := selected.connect(s.ctx, s.id, s.sink, s.text)
+	active, err := selected.connect(s.ctx, s.id, s.sink, s.text) //nolint:contextcheck // The session context owns work that outlives this call.
 	if err != nil {
 		selected.releaseReference()
 		return err
@@ -684,7 +690,7 @@ func (s *negotiatedStackSession) acceptClientMessage(_ context.Context, data []b
 		s.dynamic = selected
 	}
 	s.session = active
-	return active.acceptClientMessage(s.ctx, data)
+	return active.acceptClientMessage(s.ctx, data) //nolint:contextcheck // The session context owns work that outlives this call.
 }
 
 func (s *negotiatedStackSession) inputSampleRate() int {
@@ -708,7 +714,7 @@ func (s *negotiatedStackSession) acceptMicPCM(_ context.Context, pcm []byte) err
 	if s.session == nil || s.closed {
 		return errors.New("session.setup is required before microphone audio")
 	}
-	return s.session.acceptMicPCM(s.ctx, pcm)
+	return s.session.acceptMicPCM(s.ctx, pcm) //nolint:contextcheck // The session context owns work that outlives this call.
 }
 
 func (s *negotiatedStackSession) close() error {
@@ -728,6 +734,7 @@ func (s *negotiatedStackSession) close() error {
 
 type leasedLocalStackSession struct {
 	backendSession
+
 	stack *lazyLocalStack
 	ctx   context.Context //nolint:containedctx // A worker exit reports through the session's own lifetime.
 	sink  backendSink

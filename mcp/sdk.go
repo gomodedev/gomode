@@ -22,7 +22,7 @@ var requestMetaSwift string
 
 // SDKAPI is the SDK generation specification for the MCP API.
 //
-// Immutable
+// Immutable.
 var SDKAPI = apispec.Config[string]{
 	Routes: []apispec.Route{
 		{

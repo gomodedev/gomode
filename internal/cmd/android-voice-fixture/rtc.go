@@ -233,7 +233,7 @@ func (p *mediaPeer) send(dc *webrtc.DataChannel, messages ...any) {
 }
 
 func (p *mediaPeer) receiveMic(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
-	decoder, err := opus.NewDecoder(48000, 1)
+	decoder, err := opus.NewDecoder(opusRate, 1)
 	if err != nil {
 		p.fixture.log.Error("create mic decoder", "err", err)
 		return
@@ -256,7 +256,7 @@ func (p *mediaPeer) receiveMic(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver)
 				p.fixture.stats.MicFrameSamples = map[string]int{}
 			}
 			p.fixture.stats.MicFrameSamples[strconv.Itoa(n)]++
-			if hz := toneHz(pcm[:n], 48000); hz > 0 {
+			if hz := toneHz(pcm[:n]); hz > 0 {
 				if p.fixture.stats.MicTones == nil {
 					p.fixture.stats.MicTones = map[string]int{}
 				}
@@ -267,9 +267,12 @@ func (p *mediaPeer) receiveMic(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver)
 	}
 }
 
-// toneHz estimates the frequency of a tone louder than -20 dBFS from its
-// zero crossings, rounded to 100 Hz; 0 means quieter audio.
-func toneHz(pcm []int16, rate int) int {
+// opusRate is the 48 kHz sample rate at which the fixture decodes and encodes Opus.
+const opusRate = 48000
+
+// toneHz estimates the frequency of a tone in opusRate PCM louder than -20 dBFS
+// from its zero crossings, rounded to 100 Hz; 0 means quieter audio.
+func toneHz(pcm []int16) int {
 	if len(pcm) < 2 {
 		return 0
 	}
@@ -286,7 +289,7 @@ func toneHz(pcm []int16, rate int) int {
 	if math.Sqrt(squares/float64(len(pcm))) < 3277 {
 		return 0
 	}
-	hz := float64(crossings) * float64(rate) / float64(2*len(pcm))
+	hz := float64(crossings) * opusRate / float64(2*len(pcm))
 	return int(math.Round(hz/100)) * 100
 }
 
@@ -314,7 +317,7 @@ func (p *mediaPeer) receiveReports(sender *webrtc.RTPSender) {
 
 func (p *mediaPeer) sendTone(track *webrtc.TrackLocalStaticSample) {
 	encoder, err := opus.NewEncoder(opus.EncoderConfig{
-		SampleRate: 48000,
+		SampleRate: opusRate,
 		Channels:   1,
 		Bitrate:    40000,
 		// Match the gateway encoder: libopus' constrained VBR and complexity.
@@ -327,7 +330,7 @@ func (p *mediaPeer) sendTone(track *webrtc.TrackLocalStaticSample) {
 	}
 	pcm := make([]int16, 960)
 	for i := range pcm {
-		pcm[i] = int16(6000 * math.Sin(float64(i)*2*math.Pi*440/48000))
+		pcm[i] = int16(6000 * math.Sin(float64(i)*2*math.Pi*440/opusRate))
 	}
 	encoded := make([]byte, 4000)
 	ticker := time.NewTicker(20 * time.Millisecond)

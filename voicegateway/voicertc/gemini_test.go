@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -45,12 +46,13 @@ func (t *geminiTestTransport) RoundTrip(req *http.Request) (*http.Response, erro
 
 type geminiFixtureBackend struct {
 	realtimeBridgeBackend
+
 	endpoint *url.URL
 }
 
 func newGeminiFixtureBackend(t *testing.T, script func(context.Context, *websocket.Conn)) *geminiFixtureBackend {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-goog-api-key") != "test-key" || r.URL.RawQuery != "" {
+		if r.Header.Get("X-Goog-Api-Key") != "test-key" || r.URL.RawQuery != "" {
 			t.Error("provider authentication did not use the HTTP header")
 		}
 		conn, err := websocket.Accept(w, r, nil)
@@ -69,8 +71,8 @@ func newGeminiFixtureBackend(t *testing.T, script func(context.Context, *websock
 		t.Fatal(err)
 	}
 	return &geminiFixtureBackend{
-		realtimeBridgeBackend: realtimeBridgeBackend{log: testlog.New(t), provider: "gemini", apiKey: "test-key", model: "gemini-3.8-live"},
-		endpoint:              endpoint,
+		log: testlog.New(t), provider: "gemini", apiKey: "test-key", model: "gemini-3.8-live",
+		endpoint: endpoint,
 	}
 }
 
@@ -79,7 +81,11 @@ func (b *geminiFixtureBackend) connect(ctx context.Context, id string, sink back
 	if err != nil {
 		return nil, err
 	}
-	hc := s.(*realtimeBridgeSession).provider.HTTPClient()
+	rs, ok := s.(*realtimeBridgeSession)
+	if !ok {
+		return nil, errors.Join(fmt.Errorf("session is %T", s), s.close())
+	}
+	hc := rs.provider.HTTPClient()
 	hc.Transport = &geminiTestTransport{base: hc.Transport, endpoint: b.endpoint}
 	return s, nil
 }
@@ -91,7 +97,7 @@ func newGeminiGateway(t *testing.T, script func(context.Context, *websocket.Conn
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := session.(*realtimeBridgeSession)
+	s := as[*realtimeBridgeSession](t, session)
 	t.Cleanup(func() {
 		if err := s.close(); err != nil {
 			t.Error(err)
@@ -120,7 +126,9 @@ func writeGeminiFixture(t *testing.T, ctx context.Context, ws *websocket.Conn, d
 }
 
 func TestGeminiBridgeBackend(t *testing.T) {
+	t.Parallel()
 	t.Run("connect", func(t *testing.T) {
+		t.Parallel()
 		setupSeen := make(chan map[string]any, 1)
 		accept := make(chan struct{})
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
@@ -154,37 +162,37 @@ func TestGeminiBridgeBackend(t *testing.T) {
 			done <- s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","voice":{"name":"orus","language":"fr-CA"},"context":{"systemInstruction":"この書庫の資料だけを説明してください。","text":"Bonjour 東京"},"tools":[{"name":"lookup","parameters":{"type":"object"}}]}`))
 		})
 		t.Cleanup(func() { s.cancel(); workers.Wait() })
-		setup := (<-setupSeen)["setup"].(map[string]any)
+		setup := as[map[string]any](t, (<-setupSeen)["setup"])
 		if sink.isReady() {
 			t.Fatal("ready before provider accepted setup")
 		}
 		if setup["model"] != "models/gemini-3.8-live" {
 			t.Fatalf("model: %v", setup)
 		}
-		generation := setup["generationConfig"].(map[string]any)
-		if !slices.Equal(generation["responseModalities"].([]any), []any{"AUDIO"}) {
+		generation := as[map[string]any](t, setup["generationConfig"])
+		if !slices.Equal(as[[]any](t, generation["responseModalities"]), []any{"AUDIO"}) {
 			t.Fatalf("response modalities: %v", generation["responseModalities"])
 		}
 		if _, ok := setup["outputAudioTranscription"].(map[string]any); !ok {
 			t.Fatalf("output transcription must be enabled: %v", setup["outputAudioTranscription"])
 		}
-		voice := generation["speechConfig"].(map[string]any)["voiceConfig"].(map[string]any)["prebuiltVoiceConfig"].(map[string]any)["voiceName"]
+		voice := as[map[string]any](t, as[map[string]any](t, as[map[string]any](t, generation["speechConfig"])["voiceConfig"])["prebuiltVoiceConfig"])["voiceName"]
 		if voice != "orus" {
 			t.Fatalf("selected voice: %v", voice)
 		}
-		instruction := setup["systemInstruction"].(map[string]any)["parts"].([]any)[0].(map[string]any)["text"].(string)
+		instruction := as[string](t, as[map[string]any](t, as[[]any](t, as[map[string]any](t, setup["systemInstruction"])["parts"])[0])["text"])
 		//nolint:gosmopolitan // Assert the actual provider received the non-Latin fixture unchanged.
 		if !strings.Contains(instruction, "この書庫の資料だけを説明してください。\n\nSpeak in fr-CA.") || !strings.Contains(instruction, "Bonjour 東京") {
 			t.Fatalf("instruction: %s", instruction)
 		}
-		hints := setup["inputAudioTranscription"].(map[string]any)["languageCodes"].([]any)
+		hints := as[[]any](t, as[map[string]any](t, setup["inputAudioTranscription"])["languageCodes"])
 		if !slices.Equal(hints, []any{"fr-CA"}) {
 			t.Fatalf("language hint: %v", hints)
 		}
 		if c := setup["contextWindowCompression"]; !reflect.DeepEqual(c, map[string]any{"slidingWindow": map[string]any{}}) {
 			t.Fatalf("server-default compression: %v", c)
 		}
-		decl := setup["tools"].([]any)[0].(map[string]any)["functionDeclarations"].([]any)[0].(map[string]any)
+		decl := as[map[string]any](t, as[[]any](t, as[map[string]any](t, as[[]any](t, setup["tools"])[0])["functionDeclarations"])[0])
 		if decl["description"] != "lookup" || decl["behavior"] != "BLOCKING" {
 			t.Fatalf("tool policy: %v", decl)
 		}
@@ -207,6 +215,7 @@ func TestGeminiBridgeBackend(t *testing.T) {
 func TestGeminiBridgeSession(t *testing.T) {
 	t.Parallel()
 	t.Run("response usage", func(t *testing.T) {
+		t.Parallel()
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
 			readGeminiFixture(t, ctx, ws)
 			for _, frame := range []string{
@@ -247,6 +256,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 					t.Fatal(err)
 				}
 				usages = append(usages, usage)
+			default:
 			}
 		}
 		if len(transcripts) != 2 || len(usages) != 3 {
@@ -266,8 +276,10 @@ func TestGeminiBridgeSession(t *testing.T) {
 		}
 	})
 	t.Run("cancelled host tools finish without ending voice", func(t *testing.T) {
+		t.Parallel()
 		for _, race := range []bool{false, true} {
 			t.Run(map[bool]string{false: "after cancellation", true: "during cancellation delivery"}[race], func(t *testing.T) {
+				t.Parallel()
 				cancelCall := make(chan struct{})
 				sent := make(chan map[string]any, 1)
 				s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
@@ -337,12 +349,14 @@ func TestGeminiBridgeSession(t *testing.T) {
 	})
 
 	t.Run("resumption", func(t *testing.T) {
+		t.Parallel()
 		t.Run("go away waits for a resumable point", func(t *testing.T) {
+			t.Parallel()
 			setups := make(chan map[string]any, 2)
 			replaced := make(chan error, 1)
 			var conns atomic.Int32
 			s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-				setups <- readGeminiFixture(t, ctx, ws)["setup"].(map[string]any)
+				setups <- as[map[string]any](t, readGeminiFixture(t, ctx, ws)["setup"])
 				writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
 				if conns.Add(1) == 2 {
 					writeGeminiFixture(t, ctx, ws, `{"serverContent":{"outputTranscription":{"text":"resumed","finished":true},"turnComplete":true}}`)
@@ -386,12 +400,13 @@ func TestGeminiBridgeSession(t *testing.T) {
 			}
 		})
 		t.Run("lost connection cancels unresumable work", func(t *testing.T) {
+			t.Parallel()
 			setups := make(chan map[string]any, 2)
 			sent := make(chan map[string]any, 1)
 			connected := make(chan struct{})
 			var conns atomic.Int32
 			s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-				setups <- readGeminiFixture(t, ctx, ws)["setup"].(map[string]any)
+				setups <- as[map[string]any](t, readGeminiFixture(t, ctx, ws)["setup"])
 				writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
 				if conns.Add(1) == 2 {
 					sent <- readGeminiFixture(t, ctx, ws)
@@ -452,6 +467,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 			}
 		})
 		t.Run("lost connection without a handle ends the session", func(t *testing.T) {
+			t.Parallel()
 			connected := make(chan struct{})
 			var conns atomic.Int32
 			s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
@@ -476,6 +492,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 		})
 	})
 	t.Run("acceptClientMessage", func(t *testing.T) {
+		t.Parallel()
 		sent := make(chan []map[string]any, 1)
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
 			readGeminiFixture(t, ctx, ws)
@@ -508,10 +525,10 @@ func TestGeminiBridgeSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		messages := <-sent
-		if messages[0]["clientContent"].(map[string]any)["turnComplete"] != false || messages[1]["clientContent"].(map[string]any)["turnComplete"] != true {
+		if as[map[string]any](t, messages[0]["clientContent"])["turnComplete"] != false || as[map[string]any](t, messages[1]["clientContent"])["turnComplete"] != true {
 			t.Fatalf("passive and generating text: %v", messages)
 		}
-		response := messages[2]["toolResponse"].(map[string]any)["functionResponses"].([]any)[0].(map[string]any)
+		response := as[map[string]any](t, as[[]any](t, as[map[string]any](t, messages[2]["toolResponse"])["functionResponses"])[0])
 		if _, ok := response["id"]; ok {
 			t.Fatal("local synthetic tool ID leaked onto provider wire")
 		}
@@ -521,6 +538,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 		}
 	})
 	t.Run("handleEvent", func(t *testing.T) {
+		t.Parallel()
 		sink := &realtimeEventSink{events: make(chan struct{}, 1)}
 		s := &realtimeBridgeSession{ctx: t.Context(), sink: sink}
 		events := []genai.RealtimeEvent{{Kind: genai.RealtimeEventContentAudio, Content: genai.RealtimeContent{Audio: []byte{1, 0}}}, {Kind: genai.RealtimeEventContentReasoning, Content: genai.RealtimeContent{Reasoning: "weigh the request"}}, {Kind: genai.RealtimeEventContentAudio, Content: genai.RealtimeContent{Audio: []byte{2, 0}}}, {Kind: genai.RealtimeEventTranscriptOutput, Content: genai.RealtimeContent{Text: "hello"}}, {Kind: genai.RealtimeEventTranscriptOutput, Content: genai.RealtimeContent{Text: "hello world", Final: true}}, {Kind: genai.RealtimeEventGenerationDone}, {Kind: genai.RealtimeEventTranscriptInput, Content: genai.RealtimeContent{Text: "user", Final: true}}, {Kind: genai.RealtimeEventTranscriptOutput, Content: genai.RealtimeContent{Text: "again"}}, {Kind: genai.RealtimeEventTranscriptOutput, Content: genai.RealtimeContent{Text: "correction", Final: true}}}
@@ -549,6 +567,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 		}
 	})
 	t.Run("user speech start precedes its late transcript", func(t *testing.T) {
+		t.Parallel()
 		// Input transcription has no order with responses; the speech start does.
 		sink := &realtimeEventSink{events: make(chan struct{}, 1)}
 		s := &realtimeBridgeSession{ctx: t.Context(), sink: sink}
@@ -567,9 +586,10 @@ func TestGeminiBridgeSession(t *testing.T) {
 		}
 	})
 	t.Run("empty server instructions", func(t *testing.T) {
+		t.Parallel()
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-			setup := readGeminiFixture(t, ctx, ws)["setup"].(map[string]any)
-			instruction := setup["systemInstruction"].(map[string]any)["parts"].([]any)[0].(map[string]any)["text"].(string)
+			setup := as[map[string]any](t, readGeminiFixture(t, ctx, ws)["setup"])
+			instruction := as[string](t, as[map[string]any](t, as[[]any](t, as[map[string]any](t, setup["systemInstruction"])["parts"])[0])["text"])
 			if strings.Count(instruction, "Speak in en-US.") != 1 {
 				t.Errorf("empty server instructions must receive common policy exactly once: %q", instruction)
 			}
@@ -584,6 +604,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 		}
 	})
 	t.Run("close during setup", func(t *testing.T) {
+		t.Parallel()
 		seen := make(chan struct{})
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
 			readGeminiFixture(t, ctx, ws)
@@ -608,6 +629,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 		}
 	})
 	t.Run("receive failure", func(t *testing.T) {
+		t.Parallel()
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
 			readGeminiFixture(t, ctx, ws)
 			writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
@@ -623,6 +645,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 		}
 	})
 	t.Run("validation", func(t *testing.T) {
+		t.Parallel()
 		s, _ := newGeminiGateway(t, func(context.Context, *websocket.Conn) { t.Error("invalid setup reached provider") })
 		for _, data := range []string{`{"kind":"session.setup","voice":{"language":"en_US"},"context":{"systemInstruction":"test"}}`, `{"kind":"session.setup","tools":[{"name":"bad","parameters":[]}],"context":{"systemInstruction":"test"}}`, `{"provider":"wire"}`} {
 			if err := s.acceptClientMessage(t.Context(), []byte(data)); err == nil {
@@ -635,6 +658,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 // geminiSwapBarrier pauses a connection swap after it holds client sends.
 type geminiSwapBarrier struct {
 	*realtimeEventSink
+
 	reached chan struct{}
 	release chan struct{}
 }
@@ -647,6 +671,7 @@ func (s *geminiSwapBarrier) clearAssistantAudio() {
 
 type geminiTranscriptBarrier struct {
 	*realtimeEventSink
+
 	reached chan struct{}
 	release chan struct{}
 }

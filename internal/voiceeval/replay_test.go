@@ -179,6 +179,11 @@ type fakeGateway struct {
 	ctx     context.Context
 }
 
+func (g *fakeGateway) Dial(ctx context.Context) (Conn, error) {
+	g.post(&event{kind: eventDial})
+	return &fakeConn{g}, ctx.Err()
+}
+
 func (g *fakeGateway) post(ev *event) {
 	select {
 	case g.events <- ev:
@@ -212,11 +217,6 @@ func (g *fakeGateway) userTurns() iter.Seq[string] {
 			}
 		}
 	}
-}
-
-func (g *fakeGateway) Dial(ctx context.Context) (Conn, error) {
-	g.post(&event{kind: eventDial})
-	return &fakeConn{g}, ctx.Err()
 }
 
 type fakeConn struct{ g *fakeGateway }
@@ -282,7 +282,10 @@ func diffValues(path string, got, want any) []string {
 		if v == nil {
 			return "nothing"
 		}
-		data, _ := json.Marshal(v)
+		data, err := json.Marshal(v)
+		if err != nil {
+			return fmt.Sprintf("%v (%v)", v, err)
+		}
 		return string(data)
 	}
 	return []string{fmt.Sprintf("%s: recorded %s, client sent %s", path, show(want), show(got))}
