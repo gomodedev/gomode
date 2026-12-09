@@ -499,7 +499,7 @@ class GlassesNotificationsTest {
             GlassesOwner(
                 backgroundScope,
                 context,
-                SettingsRepository(MemoryPreferences()),
+                SettingsRepository(MemoryPreferences(), backgroundScope),
                 transport,
                 fakeG2Scanner(G2.pair),
                 firmware.connector,

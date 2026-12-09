@@ -67,7 +67,7 @@ class VoiceConversationTest {
     @Test
     fun activeServerChangesAreAnnouncedOnlyWhenTheModelDidNotRequestThem() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val other = repository.addService("Other", "https://other.test")
             val url = "https://example.test/" + "資料😀\\\"".repeat(3000)
             val id = repository.addService("Server", url)
@@ -141,7 +141,7 @@ class VoiceConversationTest {
     @Test
     fun otherServersAreBoundedAndTheCutIsMarked() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val long = "x".repeat(63) + "😀tail"
             val others = (0..10).map { repository.addService(if (it == 0) long else "S$it", "https://s$it.test") }
             val id = repository.addService("Active", "https://active.test")
@@ -180,7 +180,7 @@ class VoiceConversationTest {
     @Test
     fun frontendPreparationGatesNewStartsWhileRecoveryKeepsAnExistingConversation() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("Server", "https://example.test")
             repository.settings.first { it.activeServiceId == id }
             val entry =
@@ -220,7 +220,7 @@ class VoiceConversationTest {
     @Test
     fun authenticatedNativeLifetimeSurvivesRecoveryAndRetiresOnIdentityReplacement() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("Server", "https://example.test")
             repository.settings.first { it.activeServiceId == id }
             val entry = ServiceShellSession(ServiceShellKey(id, "https://example.test")) {}
@@ -286,7 +286,7 @@ class VoiceConversationTest {
     @Test
     fun retirementReleasesAnInitialNativePublicationGateBeforeLocalSetup() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("Server", "https://example.test")
             repository.selectDeviceStages()
             repository.updateSavedVoiceSetup(null) {
@@ -335,7 +335,7 @@ class VoiceConversationTest {
     @Test
     fun newlyAdmittedServiceCannotInvalidateTheInitialPublicationGateIterator() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("Server", "https://example.test")
             repository.selectDeviceStages()
             repository.updateSavedVoiceSetup(null) {
@@ -397,7 +397,7 @@ class VoiceConversationTest {
     @Test
     fun revokedCallAuthorityCannotStartOrRecoverWithAReadyPage() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("Server", "https://example.test")
             repository.settings.first { it.activeServiceId == id }
             val key = ServiceShellKey(id, "https://example.test")
@@ -468,7 +468,7 @@ class VoiceConversationTest {
                         }
                     server.start()
                     val gateway = server.url("/").toString().trimEnd('/')
-                    val repository = SettingsRepository(MemoryPreferences())
+                    val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
                     val id = repository.addService("Gateway", gateway)
                     repository.settings.first { it.activeServiceId == id }
                     repository.updateSpeakingVoice(gateway, SpeakingVoiceOwner.Choice("live"), voice) { it }
@@ -534,7 +534,7 @@ class VoiceConversationTest {
                     }
                 server.start()
                 val gateway = server.url("/").toString().trimEnd('/')
-                val repository = SettingsRepository(MemoryPreferences())
+                val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
                 val id = repository.addService("Gateway", gateway)
                 repository.settings.first { it.activeServiceId == id }
                 val key = ServiceShellKey(id, gateway)
@@ -592,7 +592,7 @@ class VoiceConversationTest {
                             }
                     }
                 server.start()
-                val repository = SettingsRepository(MemoryPreferences())
+                val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
                 val destinationID = repository.addService("Tools only", "https://tools.invalid")
                 val sponsorID = repository.addService("Gateway sponsor", server.url("/").toString())
                 repository.settings.first { it.activeServiceId == sponsorID }
@@ -656,7 +656,7 @@ class VoiceConversationTest {
     @Test
     fun unavailablePagesAndParticipantLogoutDoNotReplaceGatewayButNewAccountsAreRejectedWithoutYield() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             repository.addService("Participant", "https://participant.invalid")
             val sponsorID = repository.addService("Sponsor", "https://sponsor.invalid")
             repository.settings.first { it.activeServiceId == sponsorID }
@@ -712,7 +712,7 @@ class VoiceConversationTest {
     @Test
     fun returningCookieParticipantMustKeepItsAdmittedIdentityWhileInitialReadinessIsAllowed() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             repository.addService("Participant", "https://cookie-participant.invalid")
             val sponsorID = repository.addService("Sponsor", "https://cookie-sponsor.invalid")
             repository.settings.first { it.activeServiceId == sponsorID }
@@ -785,7 +785,7 @@ class VoiceConversationTest {
     @Test
     fun explicitSponsorRevocationEndsAuthorityImmediately() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("Sponsor", "https://revocation.invalid")
             repository.settings.first { it.activeServiceId == id }
             val key = ServiceShellKey(id, repository.settings.value.activeServiceURL)
@@ -816,7 +816,7 @@ class VoiceConversationTest {
     @Test
     fun localConversationRejectsReplacementAccountsBeforeAdmission() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val a = repository.addService("A", "https://local-a.invalid")
             val b = repository.addService("B", "https://local-b.invalid")
             repository.selectDeviceStages()
@@ -876,7 +876,7 @@ class VoiceConversationTest {
     @Test
     fun aModelSessionDeclaresReadNotificationsOnlyWhileTheStoreCaptures() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             repository.addService("A", "https://local-a.invalid")
             repository.selectDeviceStages()
             repository.updateSavedVoiceSetup(null) {
@@ -909,7 +909,7 @@ class VoiceConversationTest {
     @Test
     fun finishedLocalPreparationRejectsContextAndToolAdmission() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             repository.selectDeviceStages()
             repository.updateSavedVoiceSetup(null) {
                 it.copy(preference = it.preference.copy(languageModel = VoiceLanguageModel.LOCAL_LLM))

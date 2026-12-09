@@ -433,10 +433,16 @@ data class SettingsState(
     val loadState: SettingsLoadState = SettingsLoadState.Loading,
 )
 
+/**
+ * Reads and writes the settings in [dataStore]. [scope] publishes [settings] from the moment of
+ * construction until it is cancelled; it runs the store's reads and their decoding, so the default
+ * runs them on IO for the life of the process. Unit tests pass a scope that publishes in test time
+ * or within each write, so no test waits on another thread for settings.
+ */
 class SettingsRepository(
     private val dataStore: DataStore<Preferences>,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
 
     private object Keys {

@@ -41,7 +41,11 @@ class ServiceShellOwnerTest {
             Dispatchers.setMain(StandardTestDispatcher(testScheduler))
             val context = RuntimeEnvironment.getApplication()
             val owner =
-                ServiceShellOwner(context, SettingsRepository(MemoryPreferences()), glassesExtensions = { null })
+                ServiceShellOwner(
+                    context,
+                    SettingsRepository(MemoryPreferences(), backgroundScope),
+                    glassesExtensions = { null },
+                )
             val connectivity = shadowOf(context.getSystemService(ConnectivityManager::class.java))
             try {
                 owner.start()
@@ -86,7 +90,7 @@ class ServiceShellOwnerTest {
             server.enqueue(MockResponse().setBody(SETTINGS_JSON))
             server.start()
             val context = RuntimeEnvironment.getApplication()
-            val settings = SettingsRepository(MemoryPreferences())
+            val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
             val owner = ServiceShellOwner(context, settings, glassesExtensions = { null })
             try {
                 settings.addService("Service", server.url("/").toString())
@@ -132,7 +136,7 @@ class ServiceShellOwnerTest {
             server.enqueue(MockResponse().setBody(SETTINGS_JSON))
             server.start()
             val context = RuntimeEnvironment.getApplication()
-            val settings = SettingsRepository(MemoryPreferences())
+            val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
             val owner = ServiceShellOwner(context, settings, glassesExtensions = { null })
             try {
                 settings.addService("Service", server.url("/").toString())
@@ -169,7 +173,7 @@ class ServiceShellOwnerTest {
             server.enqueue(MockResponse().setResponseCode(401))
             server.start()
             val context = RuntimeEnvironment.getApplication()
-            val settings = SettingsRepository(MemoryPreferences())
+            val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
             val owner = ServiceShellOwner(context, settings, glassesExtensions = { null })
             try {
                 settings.addService("Service", server.url("/").toString())
@@ -208,7 +212,7 @@ class ServiceShellOwnerTest {
             val context = RuntimeEnvironment.getApplication()
             val manager = context.getSystemService(ConnectivityManager::class.java)
             val connectivity = shadowOf(manager)
-            val settings = SettingsRepository(MemoryPreferences())
+            val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
             val owner = ServiceShellOwner(context, settings, glassesExtensions = { null })
             try {
                 settings.addService("Service", server.url("/").toString())

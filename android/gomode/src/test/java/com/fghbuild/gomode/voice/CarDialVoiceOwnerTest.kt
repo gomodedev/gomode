@@ -103,12 +103,17 @@ class CarDialVoiceOwnerTest {
     private val glassesScope = CoroutineScope(SupervisorJob())
     private lateinit var glasses: GlassesOwner
     private lateinit var repository: SettingsRepository
+
+    // Publishes settings on the test Main dispatcher, whose scheduler runTest adopts: in the test's time.
+    private lateinit var settingsScope: CoroutineScope
     private val shellIssues = VoiceIssues()
     private val server = ServiceInstance("saved-server", "Saved server", url = "https://example.test")
 
     @Before
     fun setUp() {
-        Dispatchers.setMain(StandardTestDispatcher())
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        settingsScope = CoroutineScope(SupervisorJob() + main)
         shadowOf(context).grantPermissions(Manifest.permission.RECORD_AUDIO)
         context.packageManager.setComponentEnabledSetting(
             ComponentName(context, CarDialRedirectionService::class.java),
@@ -117,7 +122,7 @@ class CarDialVoiceOwnerTest {
         )
         ShadowRoleManager.addRoleHolder(RoleManager.ROLE_CALL_REDIRECTION, context.packageName, Process.myUserHandle())
         model = uninstalledLocalModels()
-        repository = SettingsRepository(MemoryPreferences())
+        repository = SettingsRepository(MemoryPreferences(), settingsScope)
         pages = ServiceShellOwner(context, repository, glassesExtensions = { null })
         glasses =
             GlassesOwner(
@@ -138,6 +143,7 @@ class CarDialVoiceOwnerTest {
         glassesScope.cancel()
         pages.close()
         model.close()
+        settingsScope.cancel()
         (context as GoModeApplication).voiceChimes.close()
         Dispatchers.resetMain()
     }

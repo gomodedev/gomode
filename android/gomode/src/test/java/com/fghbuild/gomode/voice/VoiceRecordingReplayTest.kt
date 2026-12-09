@@ -113,8 +113,11 @@ class VoiceRecordingReplayTest(
     ) {
         // The paused main looper, whose poll blocks until a message is posted.
         val looper: ShadowPausedLooper = Shadow.extract(Looper.getMainLooper())
-        val repository = SettingsRepository(MemoryPreferences())
         val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+        // Publishes settings within each write, on the writer's thread, until the host ends.
+        val repository =
+            SettingsRepository(MemoryPreferences(), CoroutineScope(hostScope.coroutineContext + Dispatchers.Unconfined))
         val catalog = ServiceCatalog(hostScope, glassesExtensions = { null })
         val speech = FakeSpeech()
         val sockets = mutableListOf<FakeWebSocket>()

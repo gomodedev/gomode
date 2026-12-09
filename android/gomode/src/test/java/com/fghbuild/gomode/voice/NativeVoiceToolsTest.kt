@@ -95,7 +95,7 @@ class NativeVoiceToolsTest {
     @Test
     fun `the notification tools check their arguments and answer without notification access`() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
 
             suspend fun read(payload: String) =
                 executeNativeVoiceTool(
@@ -132,7 +132,7 @@ class NativeVoiceToolsTest {
     @Test
     fun `switches the selected instance`() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val first = repository.addService("Home", "https://first.example")
             val second = repository.addService("Work", "https://second.example")
             repository.awaitSettings { it.activeServiceId == second }
@@ -171,7 +171,7 @@ class NativeVoiceToolsTest {
     @Test
     fun `declared server tools let switch_server carry a bounded handoff`() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val first = repository.addService("Home", "https://first.example")
             val second = repository.addService("Work", "https://second.example")
             repository.awaitSettings { it.activeServiceId == second }
@@ -248,7 +248,7 @@ class NativeVoiceToolsTest {
     @Test
     fun `invalid arguments never change the active server`() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("Home", "https://example.com")
             repository.awaitSettings { it.activeServiceId == id }
             listOf(
@@ -308,7 +308,7 @@ class NativeVoiceToolsTest {
     @Test
     fun `mute needs no loaded settings and repeated calls keep the microphone muted`() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             var mode = MicrophoneMode.LISTENING
             repeat(2) {
                 val result =

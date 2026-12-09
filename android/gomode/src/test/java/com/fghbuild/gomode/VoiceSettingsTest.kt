@@ -63,8 +63,13 @@ import com.fghbuild.gomode.ui.settings.SettingsScreen
 import com.fghbuild.gomode.ui.settings.rememberSettingsEdits
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -85,10 +90,18 @@ class VoiceSettingsTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
+    // Publishes settings within each write, so neither the compose rule's waits nor the test's need another thread.
+    private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
+    @After
+    fun tearDown() {
+        settingsScope.cancel()
+    }
+
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun serviceURLsUseTheFullWidthAndRetryStaysBesideStatusAtLargerTextSizes() {
-        val repository = SettingsRepository(MemoryPreferences())
+        val repository = SettingsRepository(MemoryPreferences(), settingsScope)
         val readyID: String
         val loadingID: String
         val longURL = "https://development.giraffe-cobra.example.net"
@@ -165,7 +178,7 @@ class VoiceSettingsTest {
     fun lockScreenServiceTogglePersistsAndCannotChangeDuringCalls() {
         val active = mutableStateOf(false)
         val store = MemoryPreferences()
-        val repository = SettingsRepository(store)
+        val repository = SettingsRepository(store, settingsScope)
         composeRule.runOnUiThread { composeRule.activity.enableEdgeToEdge() }
         composeRule.setContent {
             val settings by repository.settings.collectAsState()
@@ -186,7 +199,7 @@ class VoiceSettingsTest {
         toggle.performClick()
         composeRule.waitUntil { repository.settings.value.showServiceOnLockScreen }
         toggle.performScrollTo().assertIsOn()
-        val reopened = SettingsRepository(store)
+        val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil { reopened.settings.value.showServiceOnLockScreen }
         composeRule.runOnIdle { active.value = true }
         toggle.performScrollTo().assertIsNotEnabled()
@@ -200,7 +213,7 @@ class VoiceSettingsTest {
     fun reasoningTogglePersistsAndStaysAvailableDuringCalls() {
         val active = mutableStateOf(false)
         val store = MemoryPreferences()
-        val repository = SettingsRepository(store)
+        val repository = SettingsRepository(store, settingsScope)
         composeRule.runOnUiThread { composeRule.activity.enableEdgeToEdge() }
         composeRule.setContent {
             val settings by repository.settings.collectAsState()
@@ -221,7 +234,7 @@ class VoiceSettingsTest {
         toggle.performClick()
         composeRule.waitUntil { repository.settings.value.showReasoning }
         toggle.performScrollTo().assertIsOn()
-        val reopened = SettingsRepository(store)
+        val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil { reopened.settings.value.showReasoning }
         composeRule.runOnIdle { active.value = true }
         // Display-only: it stays available while a call runs.
@@ -232,7 +245,7 @@ class VoiceSettingsTest {
     fun serverToolsChoicePersistsAndOnlyAppliesToConversationalModels() {
         val active = mutableStateOf(false)
         val store = MemoryPreferences()
-        val repository = SettingsRepository(store)
+        val repository = SettingsRepository(store, settingsScope)
         composeRule.setContent {
             val settings by repository.settings.collectAsState()
             GoModeTheme {
@@ -252,7 +265,7 @@ class VoiceSettingsTest {
         composeRule.waitUntil { repository.settings.value.serverTools == ServerTools.DECLARE }
         composeRule.onNodeWithTag("gomode-server-tools-declare").assertIsSelected()
         composeRule.onNodeWithTag("gomode-server-tools-hint").assertTextContains("restarts", substring = true)
-        val reopened = SettingsRepository(store)
+        val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil { reopened.settings.value.serverTools == ServerTools.DECLARE }
         composeRule.runOnIdle { active.value = true }
         composeRule.onNodeWithTag("gomode-server-tools-discover").performScrollTo().assertIsNotEnabled()
@@ -262,7 +275,7 @@ class VoiceSettingsTest {
     fun usageTogglePersistsAndStaysAvailableDuringCalls() {
         val active = mutableStateOf(false)
         val store = MemoryPreferences()
-        val repository = SettingsRepository(store)
+        val repository = SettingsRepository(store, settingsScope)
         composeRule.runOnUiThread { composeRule.activity.enableEdgeToEdge() }
         composeRule.setContent {
             val settings by repository.settings.collectAsState()
@@ -283,7 +296,7 @@ class VoiceSettingsTest {
         toggle.performClick()
         composeRule.waitUntil { repository.settings.value.showUsageStats }
         toggle.performScrollTo().assertIsOn()
-        val reopened = SettingsRepository(store)
+        val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil { reopened.settings.value.showUsageStats }
         composeRule.runOnIdle { active.value = true }
         // Display-only: it stays available while a call runs.
@@ -294,7 +307,7 @@ class VoiceSettingsTest {
     fun glassesTranscriptToggleStartsOnPersistsAndStaysAvailableDuringCalls() {
         val active = mutableStateOf(false)
         val store = MemoryPreferences()
-        val repository = SettingsRepository(store)
+        val repository = SettingsRepository(store, settingsScope)
         composeRule.setContent {
             val settings by repository.settings.collectAsState()
             GoModeTheme {
@@ -316,7 +329,7 @@ class VoiceSettingsTest {
         toggle.performScrollTo().assertIsEnabled().performClick()
         composeRule.waitUntil { !repository.settings.value.showTranscriptOnGlasses }
         toggle.performScrollTo().assertIsOff()
-        val reopened = SettingsRepository(store)
+        val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil { reopened.settings.value.loadState == SettingsLoadState.Ready }
         assertFalse(reopened.settings.value.showTranscriptOnGlasses)
     }
@@ -325,7 +338,7 @@ class VoiceSettingsTest {
     fun glassesNotificationsToggleStartsOnPersistsAndStaysAvailableDuringCalls() {
         val active = mutableStateOf(false)
         val store = MemoryPreferences()
-        val repository = SettingsRepository(store)
+        val repository = SettingsRepository(store, settingsScope)
         composeRule.setContent {
             val settings by repository.settings.collectAsState()
             GoModeTheme {
@@ -346,7 +359,7 @@ class VoiceSettingsTest {
         toggle.performScrollTo().assertIsEnabled().performClick()
         composeRule.waitUntil { !repository.settings.value.showNotificationsOnGlasses }
         toggle.performScrollTo().assertIsOff()
-        val reopened = SettingsRepository(store)
+        val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil { reopened.settings.value.loadState == SettingsLoadState.Ready }
         assertFalse(reopened.settings.value.showNotificationsOnGlasses)
     }
@@ -356,7 +369,7 @@ class VoiceSettingsTest {
         val active = mutableStateOf(false)
         val hearsGlasses = mutableStateOf(false)
         val store = MemoryPreferences()
-        val repository = SettingsRepository(store)
+        val repository = SettingsRepository(store, settingsScope)
         composeRule.setContent {
             val settings by repository.settings.collectAsState()
             GoModeTheme {
@@ -383,14 +396,14 @@ class VoiceSettingsTest {
         status.assertTextContains("Voice hears the phone.")
         composeRule.runOnIdle { hearsGlasses.value = true }
         status.assertTextContains("Voice hears the connected glasses.")
-        val reopened = SettingsRepository(store)
+        val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil { reopened.settings.value.loadState == SettingsLoadState.Ready }
         assertTrue(reopened.settings.value.glassesMicrophoneForVoice)
     }
 
     @Test
     fun withoutAServiceASavedAllInOneSetupAsksForAService() {
-        val repository = SettingsRepository(MemoryPreferences())
+        val repository = SettingsRepository(MemoryPreferences(), settingsScope)
         runBlocking {
             repository.updateSavedVoiceSetup(null) {
                 it.copy(preference = it.preference.copy(mode = VoiceSetupMode.ALL_IN_ONE))
@@ -406,7 +419,7 @@ class VoiceSettingsTest {
     fun withoutAServiceTheFollowedSetupShowsDeviceStagesAndLocksDuringASession() {
         val active = mutableStateOf(false)
         val store = MemoryPreferences()
-        val repository = SettingsRepository(store)
+        val repository = SettingsRepository(store, settingsScope)
         showSettings(repository) { active.value }
         // Without a gateway, the followed setup shows the device stages its first edit saves.
         val allInOne = composeRule.onNodeWithTag("gomode-voice-setup-all-in-one")
@@ -426,7 +439,7 @@ class VoiceSettingsTest {
         composeRule.onNodeWithTag("gomode-speech-device").performScrollTo().performClick()
         assertEquals(VoiceSetupMode.FOLLOW_GATEWAY, repository.settings.value.voiceSetup.mode)
         composeRule.onNodeWithTag("gomode-model-GEMMA_4_E2B").performScrollTo().performClick()
-        val reopened = SettingsRepository(store)
+        val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil {
             reopened.settings.value.voiceSetup.let {
                 it.mode == VoiceSetupMode.SEPARATE_STAGES &&
@@ -448,7 +461,7 @@ class VoiceSettingsTest {
     fun deviceSpeakingSpeedPersistsAndLocksDuringASession() {
         val active = mutableStateOf(false)
         val store = MemoryPreferences()
-        val repository = SettingsRepository(store)
+        val repository = SettingsRepository(store, settingsScope)
         showSettings(repository) { active.value }
         composeRule
             .onNodeWithTag("gomode-device-speech-rate")
@@ -468,7 +481,7 @@ class VoiceSettingsTest {
         composeRule.onNodeWithTag("gomode-device-speech-rate").performScrollTo().performClick()
         composeRule.onNodeWithTag("gomode-device-speech-rate-1.25").assertIsSelected().performClick()
         composeRule.onNodeWithTag("gomode-device-speech-rates").assertDoesNotExist()
-        val reopened = SettingsRepository(store)
+        val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil { reopened.settings.value.voiceSetup.deviceSpeechRate == 1.25f }
 
         composeRule.runOnIdle { active.value = true }
@@ -479,7 +492,7 @@ class VoiceSettingsTest {
     fun localSpeakingVoiceListsTheLanguageVoicesAfterTheDefaultAndPersists() {
         val active = mutableStateOf(false)
         val store = MemoryPreferences()
-        val repository = SettingsRepository(store)
+        val repository = SettingsRepository(store, settingsScope)
         val us = Voice("en-us-x-one", Locale.US, Voice.QUALITY_HIGH, Voice.LATENCY_NORMAL, false, emptySet())
         val gb = Voice("en-gb-x-two", Locale.UK, Voice.QUALITY_HIGH, Voice.LATENCY_NORMAL, false, emptySet())
         val french = Voice("fr-fr-x-three", Locale.FRANCE, Voice.QUALITY_HIGH, Voice.LATENCY_NORMAL, false, emptySet())
@@ -528,7 +541,7 @@ class VoiceSettingsTest {
             .onNodeWithTag("gomode-device-speaking-voice-en-us-x-one")
             .assertTextContains("en-us-x-one (en-US)")
             .performClick()
-        val reopened = SettingsRepository(store)
+        val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil { reopened.settings.value.voiceSetup.deviceSpeechVoice == "en-us-x-one" }
         picker.assertTextContains("en-us-x-one (en-US)").performClick()
         composeRule.onNodeWithTag("gomode-device-speaking-voice-en-us-x-one").assertIsSelected()
@@ -549,7 +562,7 @@ class VoiceSettingsTest {
 
     @Test
     fun withoutAServiceTheGatewayLanguageModelAsksForAServiceOrALocalModel() {
-        val repository = SettingsRepository(MemoryPreferences())
+        val repository = SettingsRepository(MemoryPreferences(), settingsScope)
         showSettings(repository) { false }
         val hint = composeRule.onNodeWithTag("gomode-language-model-hint")
         hint.performScrollTo().assertTextContains("Add a service, or choose a Local language model.")
@@ -565,7 +578,7 @@ class VoiceSettingsTest {
 
     @Test
     fun hintsAndDisplaySwitchLabelsAlignWithFieldLabelsAndTheLastSettingClearsTheNavigationBar() {
-        val repository = SettingsRepository(MemoryPreferences())
+        val repository = SettingsRepository(MemoryPreferences(), settingsScope)
         showSettings(repository) { false }
         val navigationBar = 48
         composeRule.runOnUiThread {
@@ -612,7 +625,7 @@ class VoiceSettingsTest {
     @Test
     fun languageCannotChangeDuringAnActiveSession() {
         val active = mutableStateOf(true)
-        val repository = SettingsRepository(MemoryPreferences())
+        val repository = SettingsRepository(MemoryPreferences(), settingsScope)
         composeRule.setContent {
             val settings by repository.settings.collectAsState()
             MaterialTheme {
@@ -642,7 +655,7 @@ class VoiceSettingsTest {
     @Test
     fun servicesCannotBeAddedOrDeletedDuringASession() {
         val active = mutableStateOf(false)
-        val repository = SettingsRepository(MemoryPreferences())
+        val repository = SettingsRepository(MemoryPreferences(), settingsScope)
         val id = runBlocking { repository.addService("Quick", "https://quick.example.net") }
         showSettings(repository) { active.value }
         val add = composeRule.onNodeWithTag("gomode-add-service")
@@ -673,7 +686,7 @@ class VoiceSettingsTest {
     @Test
     fun backFlushesLanguageWithoutWaitingForAutosave() {
         val store = MemoryPreferences()
-        val repository = SettingsRepository(store)
+        val repository = SettingsRepository(store, settingsScope)
         runBlocking {
             val id = repository.addService("Service", "https://example.test")
             repository.settings.first { it.activeServiceId == id }
@@ -696,7 +709,7 @@ class VoiceSettingsTest {
         composeRule.onNodeWithTag("gomode-voice-language").performScrollTo().performTextReplacement("fr-CA")
         composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitUntil { closed }
-        val reopened = SettingsRepository(store)
+        val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil { reopened.settings.value.voiceLanguageTag == "fr-CA" }
     }
 
@@ -704,7 +717,7 @@ class VoiceSettingsTest {
     fun onDeviceLanguageModelsSaveSelectionAndDisableDuringAnActiveSession() {
         val active = mutableStateOf(false)
         val store = MemoryPreferences()
-        val repository = SettingsRepository(store)
+        val repository = SettingsRepository(store, settingsScope)
         showSettings(repository) { active.value }
         val languageModel = composeRule.onNodeWithTag("gomode-language-model")
 
@@ -731,7 +744,7 @@ class VoiceSettingsTest {
             .assertIsNotSelected()
             .performClick()
         composeRule.waitUntil { repository.settings.value.localLlmModel == LocalLlmModel.GEMMA_4_E2B }
-        val reopened = SettingsRepository(store)
+        val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil {
             reopened.settings.value.let {
                 it.localLlmModel == LocalLlmModel.GEMMA_4_E2B &&
@@ -746,7 +759,7 @@ class VoiceSettingsTest {
 
     @Test
     fun chipsReadAsRadioButtons() {
-        showSettings(SettingsRepository(MemoryPreferences())) { false }
+        showSettings(SettingsRepository(MemoryPreferences(), settingsScope)) { false }
         composeRule
             .onNodeWithTag("gomode-speech-device")
             .performScrollTo()
@@ -756,7 +769,7 @@ class VoiceSettingsTest {
     @Test
     @Config(qualifiers = "w1000dp-h700dp")
     fun wideSettingsPlaceTheStagesSideBySide() {
-        showSettings(SettingsRepository(MemoryPreferences())) { false }
+        showSettings(SettingsRepository(MemoryPreferences(), settingsScope)) { false }
         val recognition = composeRule.onNodeWithTag("gomode-recognition").getBoundsInRoot()
         val speech = composeRule.onNodeWithTag("gomode-speech").getBoundsInRoot()
         assertEquals(recognition.top, speech.top)
@@ -765,7 +778,7 @@ class VoiceSettingsTest {
 
     @Test
     fun narrowSettingsStackTheStages() {
-        showSettings(SettingsRepository(MemoryPreferences())) { false }
+        showSettings(SettingsRepository(MemoryPreferences(), settingsScope)) { false }
         val recognition = composeRule.onNodeWithTag("gomode-recognition").getBoundsInRoot()
         val speech = composeRule.onNodeWithTag("gomode-speech").getBoundsInRoot()
         assertEquals(recognition.left, speech.left)

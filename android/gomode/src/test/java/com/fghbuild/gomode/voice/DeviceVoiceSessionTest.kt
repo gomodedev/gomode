@@ -29,9 +29,12 @@ import com.fghbuild.voicegateway.sdk.v2.UserMessage
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Message
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -146,7 +149,7 @@ class DeviceVoiceSessionTest {
         runTest {
             val main = SteppedMain(testScheduler)
             Dispatchers.setMain(main)
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             val gateway =
                 gateway(repo) { attempt ->
                     if (attempt == 0) {
@@ -208,7 +211,7 @@ class DeviceVoiceSessionTest {
             Dispatchers.setMain(main)
             val sockets = mutableListOf<FakeWebSocket>()
             val listeners = mutableListOf<WebSocketListener>()
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             val gateway = gateway(repo)
             val session =
                 createSession(FakeSpeech(), settingsRepo = repo, conversation = gateway.conversation) { _, listener ->
@@ -378,6 +381,10 @@ class DeviceVoiceSessionTest {
         }
     }
 
+    // Publishes settings within each write, on the writer's thread. Gateway's setup and awaitSignal
+    // await settings in runBlocking on the test thread, so publication cannot wait for a test dispatcher.
+    private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
     @Before
     fun setUp() {
         Dispatchers.setMain(Dispatchers.Unconfined)
@@ -385,6 +392,7 @@ class DeviceVoiceSessionTest {
 
     @After
     fun tearDown() {
+        settingsScope.cancel()
         cleanup.asReversed().forEach { it() }
         cleanup.clear()
         // Stops the chimes this test's sessions played, releasing their tracks.
@@ -603,7 +611,7 @@ class DeviceVoiceSessionTest {
     fun `disconnect cancels a remote tool handler before it changes the selected service`() =
         runTest {
             val store = MemoryPreferences()
-            val settings = SettingsRepository(store)
+            val settings = SettingsRepository(store, settingsScope)
             val first = settings.addService("First", "https://first.example")
             val second = settings.addService("Second", "https://second.example")
             settings.settings.first { it.activeServiceId == second }
@@ -893,7 +901,7 @@ class DeviceVoiceSessionTest {
                             )
                     }
                 server.start()
-                val repository = SettingsRepository(MemoryPreferences())
+                val repository = SettingsRepository(MemoryPreferences(), settingsScope)
                 val second = repository.addService("Tools only", "https://second.invalid")
                 val first = repository.addService("Sponsor", server.url("/").toString())
                 repository.updateSavedVoiceSetup(null) {
@@ -1197,7 +1205,7 @@ class DeviceVoiceSessionTest {
     fun `speech off shows gateway replies without speaking or chimes`() =
         runTest {
             VoiceChimeTest.StaticAudioTracks.played.clear()
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), settingsScope)
             val gateway = gateway(repository)
             repository.updateSavedVoiceSetup(null) { it.copy(preference = it.preference.withSpeechOff()) }
             repository.settings.first { it.voiceSetup.speechOff }
@@ -1297,7 +1305,7 @@ class DeviceVoiceSessionTest {
     fun `local reply remains one finalized row across speech fragments and tool rounds`() =
         runTest {
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             val conversation = localConversation(repo)
             val owner =
                 preparedLocalModel(repo, conversation) { request ->
@@ -1649,7 +1657,7 @@ class DeviceVoiceSessionTest {
     fun `local barge in drains inference and ignores stale deltas tools and completion`() =
         runTest {
             val speech = FakeSpeech(completeSpeechImmediately = false)
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             val conversation = localConversation(repo)
             val release = CompletableDeferred<Unit>()
             val requests = mutableListOf<String>()
@@ -1706,7 +1714,7 @@ class DeviceVoiceSessionTest {
     fun `close cancels a local turn still in progress`() =
         runTest {
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             val conversation = localConversation(repo)
             val started = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
@@ -1744,7 +1752,7 @@ class DeviceVoiceSessionTest {
     fun `canceled local inference releases queued alerts when recognition ends without final speech`() =
         runTest {
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             val conversation = localConversation(repo)
             val release = CompletableDeferred<Unit>()
             val requests = mutableListOf<String>()
@@ -1997,7 +2005,7 @@ class DeviceVoiceSessionTest {
         val calls = FakeVoiceCallController()
         val socket = FakeWebSocket()
         var listener: WebSocketListener? = null
-        val repo = SettingsRepository(MemoryPreferences())
+        val repo = SettingsRepository(MemoryPreferences(), settingsScope)
         val gateway = gateway(repo)
         val session =
             createSession(
@@ -2118,7 +2126,7 @@ class DeviceVoiceSessionTest {
 
     @Test
     fun `text handshake pins selected choice and preserves authentication headers`() {
-        val repo = SettingsRepository(MemoryPreferences())
+        val repo = SettingsRepository(MemoryPreferences(), settingsScope)
         val gateway = gateway(repo, bearer = "scoped")
         var request: Request? = null
         val session =
@@ -2160,7 +2168,7 @@ class DeviceVoiceSessionTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
 
             val conversation = localConversation(repo)
@@ -2200,7 +2208,7 @@ class DeviceVoiceSessionTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
 
             var failTurn = false
@@ -2320,7 +2328,7 @@ class DeviceVoiceSessionTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             val finishSetup = CompletableDeferred<Unit>()
             val calls = FakeVoiceCallController()
@@ -2397,7 +2405,7 @@ class DeviceVoiceSessionTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             val finishTurn = CompletableDeferred<Unit>()
             var allocations = 0
@@ -2480,7 +2488,7 @@ class DeviceVoiceSessionTest {
             Dispatchers.setMain(dispatcher)
             // The engine loads on its own scheduler, so the load stays in progress until the test runs it.
             val loading = kotlinx.coroutines.test.TestCoroutineScheduler()
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             val serviceID = repo.addService("Home", "https://home.example")
             repo.settings.first { it.activeServiceId == serviceID }
@@ -2553,7 +2561,7 @@ class DeviceVoiceSessionTest {
     @Test
     fun `idle session reports an idle preparation whose conversation changed and leaves it to its owner`() =
         runTest {
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             val conversation = localConversation(repo)
             val session = createSession(FakeSpeech(), settingsRepo = repo, conversation = conversation)
@@ -2582,7 +2590,7 @@ class DeviceVoiceSessionTest {
             // The engine loads on its own scheduler, so the load stays in progress until the test runs it.
             val loading = kotlinx.coroutines.test.TestCoroutineScheduler()
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             val requests = mutableListOf<String>()
             val conversation = localConversation(repo)
@@ -2650,7 +2658,7 @@ class DeviceVoiceSessionTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             val finishTurn = CompletableDeferred<Unit>()
             var generations = 0
@@ -2738,7 +2746,7 @@ class DeviceVoiceSessionTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             var generations = 0
             var resets = 0
@@ -2819,7 +2827,7 @@ class DeviceVoiceSessionTest {
     fun `local engine dispatches native hang up and server switch commands`() =
         runTest {
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             val serverId = repo.addService("Home", "https://home.example")
             val other = repo.addService("Work", "https://work.example")
             repo.settings.first { it.activeServiceId == other }
@@ -2861,7 +2869,7 @@ class DeviceVoiceSessionTest {
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             val conversation = localConversation(repo)
             val owner =
@@ -2912,7 +2920,7 @@ class DeviceVoiceSessionTest {
     @Test
     fun `closing a session that never connected leaves the conversation current`() =
         runTest {
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             // LocalModelOwner begins the conversation when it prepares the selected local model.
             val conversation = localConversation(repo).also { it.begin(false) }
@@ -2942,7 +2950,7 @@ class DeviceVoiceSessionTest {
                     ),
             )
         }
-        // Saving preferences does not wait for the repository's IO collector to publish them.
+        // Saving preferences does not wait for the repository's scope to publish them.
         repository.settings.first { it.voiceSetup.effectiveLanguageModel == engine }
     }
 
@@ -3016,7 +3024,7 @@ class DeviceVoiceSessionTest {
         speech: DeviceSpeech,
         calls: VoiceCallController = NoopVoiceCallController(),
         languageTag: String = "en-US",
-        settingsRepo: SettingsRepository = SettingsRepository(MemoryPreferences()),
+        settingsRepo: SettingsRepository = SettingsRepository(MemoryPreferences(), settingsScope),
         conversation: VoiceConversation = defaultConversation(settingsRepo),
         localModelOwner: LocalModelOwner = (RuntimeEnvironment.getApplication() as GoModeApplication).localModelOwner,
         thinkingEarcon: ThinkingEarcon = RecordingThinkingEarcon(),
@@ -3199,7 +3207,7 @@ class DeviceVoiceSessionTest {
             val speech = FakeSpeech()
             val earcon = RecordingThinkingEarcon()
             var finish = CompletableDeferred<Unit>()
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             val conversation = localConversation(repo)
             val owner =
                 preparedLocalModel(repo, conversation) {
@@ -3349,7 +3357,7 @@ class DeviceVoiceSessionTest {
     @Test
     fun `server switch persists focus while the device voice transport continues`() =
         runTest {
-            val repo = SettingsRepository(MemoryPreferences())
+            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
             val first = repo.addService("First", "https://first.example")
             val second = repo.addService("Second", "https://second.example")
             repo.settings.first { it.activeServiceId == second }

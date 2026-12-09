@@ -45,9 +45,11 @@ class VoiceForegroundLeaseTest {
 
     @Test
     fun idleCloudControllerDisposalCannotStopDialForegroundOwnership() {
+        // Main is unconfined: settings publish within each write.
         val repository =
             SettingsRepository(
                 MemoryPreferences().apply { beforeWrite = { error("Idle controller must not write settings") } },
+                CoroutineScope(SupervisorJob() + Dispatchers.Main),
             )
         val idle =
             VoiceSession(

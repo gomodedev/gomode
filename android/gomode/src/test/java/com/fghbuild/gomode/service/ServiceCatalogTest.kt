@@ -305,7 +305,7 @@ class ServiceCatalogTest {
         runTest {
             Fixture("Healthy").use { first ->
                 Fixture("Slow").use { second ->
-                    val settings = SettingsRepository(MemoryPreferences())
+                    val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
                     val aID = settings.addService("Healthy", first.server.url("/").toString())
                     val bID = settings.addService("Slow", second.server.url("/").toString())
                     settings.switchService(aID)
@@ -366,7 +366,7 @@ class ServiceCatalogTest {
         runTest {
             Fixture("Alpha").use { first ->
                 Fixture("Beta").use { second ->
-                    val settings = SettingsRepository(MemoryPreferences())
+                    val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
                     val aID = settings.addService("Alpha", first.server.url("/").toString())
                     val bID = settings.addService("Beta", second.server.url("/").toString())
                     settings.switchService(aID)
@@ -468,7 +468,7 @@ class ServiceCatalogTest {
         runTest {
             Fixture("Alpha").use { first ->
                 Fixture("Beta").use { second ->
-                    val settings = SettingsRepository(MemoryPreferences())
+                    val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
                     val aID = settings.addService("Alpha", first.server.url("/").toString())
                     val bID = settings.addService("Beta", second.server.url("/").toString())
                     settings.switchService(aID)
@@ -520,7 +520,7 @@ class ServiceCatalogTest {
     fun `unread selected context has a half second advisory startup budget`() =
         runTest {
             Fixture("Selected").use { fixture ->
-                val settings = SettingsRepository(MemoryPreferences())
+                val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
                 val id = settings.addService("Selected", fixture.server.url("/").toString())
                 settings.selectDeviceStages()
                 settings.updateSavedVoiceSetup(null) {
@@ -574,7 +574,7 @@ class ServiceCatalogTest {
         runTest {
             Fixture("A").use { first ->
                 Fixture("B").use { second ->
-                    val settings = SettingsRepository(MemoryPreferences())
+                    val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
                     val aID = settings.addService("A", first.server.url("/").toString())
                     val bID = settings.addService("B", second.server.url("/").toString())
                     settings.selectDeviceStages()

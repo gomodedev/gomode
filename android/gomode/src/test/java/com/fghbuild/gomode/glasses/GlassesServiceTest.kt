@@ -74,7 +74,7 @@ private val SERVICE = ComponentName("com.fghbuild.gomode", GlassesService::class
 @RunWith(RobolectricTestRunner::class)
 class GlassesServiceTest {
     private val context: Application = RuntimeEnvironment.getApplication()
-    private val repository = SettingsRepository(MemoryPreferences())
+    private lateinit var repository: SettingsRepository
     private val transport = FakeHaloTransport(context)
     private val firmware = FakeG2Firmware()
     private lateinit var owner: GlassesOwner
@@ -319,11 +319,13 @@ class GlassesServiceTest {
         }
     }
 
-    // The owner and its hold live in the test's background scope, so both end with the test.
+    // The owner and its hold live in the test's background scope, so both end with the test; settings publish there
+    // too, in the test's time.
     private fun runServiceTest(
         holdContext: Context = context,
         body: suspend TestScope.() -> Unit,
     ) = runTest {
+        repository = SettingsRepository(MemoryPreferences(), backgroundScope)
         owner =
             GlassesOwner(
                 backgroundScope,

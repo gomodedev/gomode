@@ -36,11 +36,16 @@ import com.fghbuild.gomode.voice.GatewayVoiceChoices
 import com.fghbuild.gomode.voice.VoiceIssue
 import com.fghbuild.gomode.voice.VoiceIssueKey
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -53,6 +58,14 @@ import java.io.IOException
 class VoiceChoicesSettingsTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    // Publishes settings within each write, so neither the compose rule's waits nor the test's need another thread.
+    private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
+    @After
+    fun tearDown() {
+        settingsScope.cancel()
+    }
 
     private val manifest =
         """
@@ -91,7 +104,7 @@ class VoiceChoicesSettingsTest {
                 server.start()
                 val base = server.url("/").toString().trimEnd('/')
                 val store = MemoryPreferences()
-                val repository = SettingsRepository(store)
+                val repository = SettingsRepository(store, settingsScope)
                 repository.addService("Choices fixture", base)
                 repository.settings.first { it.activeServiceURL == base }
                 val active = mutableStateOf(false)
@@ -167,7 +180,7 @@ class VoiceChoicesSettingsTest {
                 server.start()
                 val base = server.url("/").toString().trimEnd('/')
                 val store = MemoryPreferences()
-                val repository = SettingsRepository(store)
+                val repository = SettingsRepository(store, settingsScope)
                 repository.addService("Choices fixture", base)
                 repository.settings.first { it.activeServiceURL == base }
                 server.enqueue(MockResponse().setBody(manifest))
@@ -288,7 +301,7 @@ class VoiceChoicesSettingsTest {
             MockWebServer().use { server ->
                 server.start()
                 val base = server.url("/").toString().trimEnd('/')
-                val repository = SettingsRepository(MemoryPreferences())
+                val repository = SettingsRepository(MemoryPreferences(), settingsScope)
                 repository.addService("Choices fixture", base)
                 repository.settings.first { it.activeServiceURL == base }
                 repository.updateSpeechModel(base, SpeechStage.SYNTHESIS, "piper") {
@@ -344,7 +357,7 @@ class VoiceChoicesSettingsTest {
             MockWebServer().use { server ->
                 server.start()
                 val base = server.url("/").toString().trimEnd('/')
-                val repository = SettingsRepository(MemoryPreferences())
+                val repository = SettingsRepository(MemoryPreferences(), settingsScope)
                 repository.addService("Choices fixture", base)
                 repository.settings.first { it.activeServiceURL == base }
                 repository.updateSavedVoiceSetup(base) { it.copy(preference = gatewayStages) }
@@ -373,7 +386,7 @@ class VoiceChoicesSettingsTest {
             MockWebServer().use { server ->
                 server.start()
                 val base = server.url("/").toString().trimEnd('/')
-                val repository = SettingsRepository(MemoryPreferences())
+                val repository = SettingsRepository(MemoryPreferences(), settingsScope)
                 repository.addService("Choices fixture", base)
                 repository.settings.first { it.activeServiceURL == base }
                 val withdrawn = GatewayVoiceSetup(followedChoiceID = "gone")
@@ -403,7 +416,7 @@ class VoiceChoicesSettingsTest {
                 server.start()
                 val base = server.url("/").toString().trimEnd('/')
                 val store = MemoryPreferences()
-                val repository = SettingsRepository(store)
+                val repository = SettingsRepository(store, settingsScope)
                 repository.addService("Choices fixture", base)
                 repository.settings.first { it.activeServiceURL == base }
                 // An on-device language model keeps its pickers when discovery fails.
@@ -493,7 +506,7 @@ class VoiceChoicesSettingsTest {
                 server.start()
                 val base = server.url("/").toString().trimEnd('/')
                 val store = MemoryPreferences()
-                val repository = SettingsRepository(store)
+                val repository = SettingsRepository(store, settingsScope)
                 val other = repository.addService("Other fixture", "http://127.0.0.1:9")
                 repository.addService("Choices fixture", base)
                 repository.settings.first { it.activeServiceURL == base }

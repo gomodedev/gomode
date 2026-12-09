@@ -71,7 +71,7 @@ class GlassesVoiceMicrophoneTest {
     @get:Rule val folder = TemporaryFolder()
 
     private val context: Application = RuntimeEnvironment.getApplication()
-    private val repository = SettingsRepository(MemoryPreferences())
+    private lateinit var repository: SettingsRepository
     private val firmware = FakeG2Firmware()
     private val input = VoiceAudioInput()
     private var packets = 0
@@ -230,8 +230,10 @@ class GlassesVoiceMicrophoneTest {
             assertEquals(packets + 1, voice.heard.size)
         }
 
+    // Settings publish in the test's background scope, in the test's time.
     private fun runVoiceTest(body: suspend TestScope.() -> Unit) =
         runTest {
+            repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             owner =
                 GlassesOwner(
                     backgroundScope,
@@ -247,7 +249,7 @@ class GlassesVoiceMicrophoneTest {
             body()
         }
 
-    // The repository publishes the saved setting from its own thread.
+    // The repository publishes the saved setting in a coroutine of its own.
     private suspend fun TestScope.useGlassesMicrophone(enabled: Boolean) {
         repository.updateGlassesMicrophoneForVoice(enabled)
         repository.settings.first { it.glassesMicrophoneForVoice == enabled }

@@ -13,9 +13,11 @@ import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.testing.MemoryPreferences
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -23,7 +25,6 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,6 +49,9 @@ import java.time.Duration
 @Config(shadows = [CarDialRedirectionServiceTest.RedirectionResponses::class])
 class CarDialRedirectionServiceTest {
     private val dispatcher = StandardTestDispatcher()
+
+    // Publishes settings on the test dispatcher, in the test's time.
+    private val settingsScope = CoroutineScope(SupervisorJob() + dispatcher)
     private val releaseSettings = CompletableDeferred<Unit>()
     private lateinit var repository: SettingsRepository
     private lateinit var controller: ServiceController<CarDialRedirectionService>
@@ -65,7 +69,7 @@ class CarDialRedirectionServiceTest {
             }
         }
         store.beforeWrite = { releaseSettings.await() }
-        repository = SettingsRepository(store)
+        repository = SettingsRepository(store, settingsScope)
         // Replace the Application's lazy fixture owner without adding a production injection API.
         ReflectionHelpers.setField(
             RuntimeEnvironment.getApplication(),
@@ -82,6 +86,7 @@ class CarDialRedirectionServiceTest {
     fun tearDown() {
         controller.destroy()
         releaseSettings.complete(Unit)
+        settingsScope.cancel()
         Dispatchers.resetMain()
     }
 
@@ -104,12 +109,7 @@ class CarDialRedirectionServiceTest {
             advanceTimeBy(1_500)
             runCurrent()
             assertTrue("Settings are still loading", responses.isEmpty())
-            // Block the test scheduler while the repository's real IO scope publishes
-            // Ready, so runTest cannot auto-advance the service's timeout during the wait.
-            runBlocking(Dispatchers.Default) {
-                releaseSettings.complete(Unit)
-                withTimeout(5_000) { repository.settings.first { it.loadState == SettingsLoadState.Ready } }
-            }
+            releaseSettings.complete(Unit)
             runCurrent()
             assertEquals(listOf("cancelled"), responses)
             assertTrue("Loaded settings must decide before timeout", testScheduler.currentTime < 4_000)
@@ -152,10 +152,9 @@ class CarDialRedirectionServiceTest {
     @Test
     fun loadedSettingsResolveAWarmDialInAProcessYoungerThanTelecomsTimeout() =
         runTest(dispatcher) {
-            runBlocking(Dispatchers.Default) {
-                releaseSettings.complete(Unit)
-                withTimeout(5_000) { repository.settings.first { it.loadState == SettingsLoadState.Ready } }
-            }
+            releaseSettings.complete(Unit)
+            runCurrent()
+            assertEquals(SettingsLoadState.Ready, repository.settings.value.loadState)
             // An Activity started this process 4.5 s before the dial, so its start bounds Telecom's binding
             // and leaves the settings wait no budget. A full e2e run redialed into such a process.
             ReflectionHelpers.setStaticField(

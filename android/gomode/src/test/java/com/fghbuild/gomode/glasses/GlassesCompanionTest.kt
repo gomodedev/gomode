@@ -58,7 +58,7 @@ private val G2 =
 @RunWith(RobolectricTestRunner::class)
 class GlassesCompanionTest {
     private val context: Application = RuntimeEnvironment.getApplication()
-    private val repository = SettingsRepository(MemoryPreferences())
+    private lateinit var repository: SettingsRepository
     private val transport = FakeHaloTransport(context)
     private val firmware = FakeG2Firmware()
     private val companions = context.getSystemService(CompanionDeviceManager::class.java)
@@ -226,7 +226,7 @@ class GlassesCompanionTest {
         owner.state.first { it.saved == device }
     }
 
-    // Saves [device] and waits until settings show it: they publish from the repository's IO scope, so the
+    // Saves [device] and waits until settings show it: they publish in a coroutine of their own, so the
     // owner would otherwise read the previous glasses.
     private suspend fun save(
         device: GlassesDevice,
@@ -237,9 +237,11 @@ class GlassesCompanionTest {
         repository.settings.first { it.glasses == device && it.glassesAutoConnect == autoConnect }
     }
 
-    // The owner lives in the test's background scope, so connected glasses end with the test.
+    // The owner lives in the test's background scope, so connected glasses end with the test; settings publish there
+    // too, in the test's time.
     private fun runCompanionTest(body: suspend TestScope.() -> Unit) =
         runTest {
+            repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             owner =
                 GlassesOwner(
                     backgroundScope,

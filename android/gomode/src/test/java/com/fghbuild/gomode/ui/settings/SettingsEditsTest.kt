@@ -16,7 +16,7 @@ class SettingsEditsTest {
     @Test
     fun invalidFieldsKeepSavedValuesWhileValidFieldsSaveIndependently() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("First", "https://example.test")
             val initial = repository.settings.first { it.activeServiceId == id }
             val edits = SettingsEdits(repository, initial, this)
@@ -43,7 +43,7 @@ class SettingsEditsTest {
     @Test
     fun validNewDraftsWaitForExplicitCreationAndCannotCreateDuplicates() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val initial = repository.settings.first { it.loadState == SettingsLoadState.Ready }
             val edits = SettingsEdits(repository, initial, this)
             assertFalse(edits.addService())
@@ -63,7 +63,7 @@ class SettingsEditsTest {
     @Test
     fun urlChangesWaitForAFlushWhileLabelsAutosave() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("First", "https://example.test")
             val initial = repository.settings.first { it.activeServiceId == id }
             val edits = SettingsEdits(repository, initial, this)
@@ -80,7 +80,7 @@ class SettingsEditsTest {
     fun failedWritesKeepTheDraftForRetryAndReportTheError() =
         runTest {
             val store = MemoryPreferences()
-            val repository = SettingsRepository(store)
+            val repository = SettingsRepository(store, backgroundScope)
             val initial = repository.settings.first { it.loadState == SettingsLoadState.Ready }
             val edits = SettingsEdits(repository, initial, this)
             edits.language = "fr-CA"
@@ -97,7 +97,7 @@ class SettingsEditsTest {
     @Test
     fun leavingSettingsDiscardsGuardedAndInvalidDrafts() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("First", "https://example.test")
             val initial = repository.settings.first { it.activeServiceId == id }
             val edits = SettingsEdits(repository, initial, this)
@@ -115,7 +115,7 @@ class SettingsEditsTest {
     @Test
     fun conflictingAliasesKeepTheSavedAliasAndBlockCreation() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             repository.addService("First", "https://first.test")
             val id = repository.addService("Second", "https://second.test")
             val initial = repository.settings.first { it.activeServiceId == id }
@@ -137,7 +137,7 @@ class SettingsEditsTest {
     @Test
     fun conflictingURLsKeepTheSavedURLAndBlockCreation() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             repository.addService("First", "https://first.test")
             val id = repository.addService("Second", "https://second.test")
             val initial = repository.settings.first { it.activeServiceId == id }
@@ -159,7 +159,7 @@ class SettingsEditsTest {
     @Test
     fun removingTheLastServiceOpensANewDraft() =
         runTest {
-            val repository = SettingsRepository(MemoryPreferences())
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val first = repository.addService("First", "https://first.test")
             val second = repository.addService("Second", "https://second.test")
             val initial = repository.settings.first { it.activeServiceId == second }

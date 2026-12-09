@@ -16,6 +16,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,9 +34,9 @@ import java.io.IOException
 class SettingsRepositoryTest {
     @Test
     fun `notification blocklist starts empty and persists each change`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
-            val repository = SettingsRepository(store)
+            val repository = open(store)
             val ready: (SettingsState) -> Boolean = { it.loadState == SettingsLoadState.Ready }
             assertEquals(emptySet<String>(), repository.awaitSettings("no apps", ready).notificationBlockedApps)
             repository.updateNotificationBlockedApp("com.example.chat", blocked = true)
@@ -42,15 +44,15 @@ class SettingsRepositoryTest {
             repository.updateNotificationBlockedApp("com.example.chat", blocked = false)
             assertEquals(
                 setOf("com.example.mail"),
-                SettingsRepository(store).awaitSettings("restored apps", ready).notificationBlockedApps,
+                open(store).awaitSettings("restored apps", ready).notificationBlockedApps,
             )
         }
 
     @Test
     fun `lock screen service access requires a persisted opt in`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
-            val repository = SettingsRepository(store)
+            val repository = open(store)
             assertFalse(
                 repository
                     .awaitSettings("existing installation") {
@@ -59,14 +61,14 @@ class SettingsRepositoryTest {
             )
             repository.updateShowServiceOnLockScreen(true)
             assertTrue(
-                SettingsRepository(store)
+                open(store)
                     .awaitSettings("restored opt in") {
                         it.loadState == SettingsLoadState.Ready
                     }.showServiceOnLockScreen,
             )
             repository.updateShowServiceOnLockScreen(false)
             assertFalse(
-                SettingsRepository(store)
+                open(store)
                     .awaitSettings("restored opt out") {
                         it.loadState == SettingsLoadState.Ready
                     }.showServiceOnLockScreen,
@@ -75,9 +77,9 @@ class SettingsRepositoryTest {
 
     @Test
     fun `reasoning display requires a persisted opt in`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
-            val repository = SettingsRepository(store)
+            val repository = open(store)
             assertFalse(
                 repository
                     .awaitSettings("default reasoning display") {
@@ -86,7 +88,7 @@ class SettingsRepositoryTest {
             )
             repository.updateShowReasoning(true)
             assertTrue(
-                SettingsRepository(store)
+                open(store)
                     .awaitSettings("restored reasoning display") {
                         it.loadState == SettingsLoadState.Ready
                     }.showReasoning,
@@ -95,13 +97,13 @@ class SettingsRepositoryTest {
 
     @Test
     fun `existing services receive persisted slots that survive reorder and rename`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
             store.edit {
                 it[stringPreferencesKey("SERVICES")] =
                     """[{"id":"home","label":"Home","url":"https://home.example"},{"id":"work","url":"https://work.example"}]"""
             }
-            val repository = SettingsRepository(store)
+            val repository = open(store)
             val initial = repository.awaitSettings("initial slot migration") { it.loadState == SettingsLoadState.Ready }
             assertEquals(mapOf("home" to 1, "work" to 2), initial.carCallerSlots)
             repository.updateService("home", "Renamed", "https://new.example")
@@ -110,7 +112,7 @@ class SettingsRepositoryTest {
                     """[{"id":"work","url":"https://work.example"},{"id":"home","label":"Renamed","url":"https://new.example"}]"""
             }
             val restored =
-                SettingsRepository(store).awaitSettings("restored slot migration") {
+                open(store).awaitSettings("restored slot migration") {
                     it.loadState == SettingsLoadState.Ready
                 }
             assertEquals(initial.carCallerSlots, restored.carCallerSlots)
@@ -119,10 +121,10 @@ class SettingsRepositoryTest {
 
     @Test
     fun `a removed server's slot goes to the next new server`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
             store.edit { it[stringPreferencesKey("CAR_CALLER_SLOTS")] = """{"removed":1}""" }
-            val repository = SettingsRepository(store)
+            val repository = open(store)
             val id = repository.addService("New", "https://new.example")
             val state = repository.awaitSettings("new server allocation") { id in it.carCallerSlots }
             assertEquals(mapOf(id to 1), state.carCallerSlots)
@@ -130,14 +132,14 @@ class SettingsRepositoryTest {
 
     @Test
     fun `full registry keeps services usable without a fixed number`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
             val servers =
                 (1..99).joinToString(",", prefix = "[", postfix = "]") {
                     """{"id":"s$it","label":"S$it","url":"https://s$it.example"}"""
                 }
             store.edit { it[stringPreferencesKey("SERVICES")] = servers }
-            val repository = SettingsRepository(store)
+            val repository = open(store)
             val id = repository.addService("New", "https://new.example")
             val state =
                 repository.awaitSettings("server with exhausted registry") {
@@ -150,8 +152,8 @@ class SettingsRepositoryTest {
 
     @Test
     fun `aliases are unique ignoring case and blank aliases share the default`() =
-        runBlocking {
-            val repository = SettingsRepository(MemoryPreferences())
+        runTest {
+            val repository = open()
             val home = repository.addService(" Home ", "https://home.example")
             val blank = repository.addService("", "https://blank.example")
             val state = repository.awaitSettings("both services") { it.services.size == 2 }
@@ -170,8 +172,8 @@ class SettingsRepositoryTest {
 
     @Test
     fun `service URLs are unique after normalization`() =
-        runBlocking {
-            val repository = SettingsRepository(MemoryPreferences())
+        runTest {
+            val repository = open()
             repository.addService("Home", "https://home.example")
             val work = repository.addService("Work", "https://home.example/work")
             repository.awaitSettings("both services") { it.services.size == 2 }
@@ -182,8 +184,8 @@ class SettingsRepositoryTest {
 
     @Test
     fun `removing the active service activates the first remaining one and frees its car slot`() =
-        runBlocking {
-            val repository = SettingsRepository(MemoryPreferences())
+        runTest {
+            val repository = open()
             val first = repository.addService("First", "https://first.example")
             val second = repository.addService("Second", "https://second.example")
             val slots = repository.awaitSettings("second active") { it.activeServiceId == second }.carCallerSlots
@@ -198,17 +200,18 @@ class SettingsRepositoryTest {
             assertTrue(runCatching { repository.removeService(first) }.isFailure)
         }
 
-    // Deadlock guard around inherently-async DataStore reads. StateFlow makes these waits
-    // eventually correct, so this only fires on a real hang; keep generous headroom so a
-    // cold first read on a saturated CI runner does not flake.
+    // Settings publish in each test's background scope, in virtual time, so this timeout passes only
+    // once nothing else can run: when the awaited state never arrives.
     private val settleTimeoutMs = 10_000L
 
     private val loaded: (SettingsState) -> Boolean = { it.loadState != SettingsLoadState.Loading }
 
-    private fun createRepo(): SettingsRepository = SettingsRepository(MemoryPreferences())
+    // A repository over [store] that publishes in this test's background scope, in virtual time.
+    private fun TestScope.open(store: DataStore<Preferences> = MemoryPreferences()) =
+        SettingsRepository(store, backgroundScope)
 
     // Awaits the first settings state matching [predicate]. On timeout, surfaces what we were
-    // waiting for and the last observed StateFlow value so a CI flake is diagnosable.
+    // waiting for and the last observed StateFlow value.
     private suspend fun SettingsRepository.awaitSettings(
         waitingFor: String,
         predicate: (SettingsState) -> Boolean = { true },
@@ -227,9 +230,9 @@ class SettingsRepositoryTest {
 
     @Test
     fun `gateway selections survive recreation, stay per gateway, and keep the other mode's choice`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
-            val repository = SettingsRepository(store)
+            val repository = open(store)
             val allInOne = { setup: VoiceSetupPreference -> setup.copy(mode = VoiceSetupMode.ALL_IN_ONE) }
             val device = preference { VoiceSetupPreference(mode = VoiceSetupMode.SEPARATE_STAGES) }
             repository.updateVoiceChoice("https://first.example/", "live", preference(allInOne))
@@ -237,7 +240,7 @@ class SettingsRepositoryTest {
             repository.updateVoiceChoice("https://second.example", "local", device)
             repository.updateSpeechModel("https://first.example", SpeechStage.RECOGNITION, "whisper") { it }
             val restored =
-                SettingsRepository(store).awaitSettings("gateway selections restored") {
+                open(store).awaitSettings("gateway selections restored") {
                     it.gatewayVoiceSetups.size == 2 &&
                         it.gatewayVoiceSetups["https://first.example"]?.recognitionModelID != null
                 }
@@ -269,7 +272,7 @@ class SettingsRepositoryTest {
 
     @Test
     fun `the followed choice keeps its own field beside an explicit all-in-one choice`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
             // A followed language model saved under the field's former name.
             store.edit {
@@ -277,7 +280,7 @@ class SettingsRepositoryTest {
                 it[stringPreferencesKey("GATEWAY_VOICE_SETUPS")] =
                     """{"https://first.example":{"allInOneChoiceID":"llm","recognitionModelID":"whisper"}}"""
             }
-            val repository = SettingsRepository(store)
+            val repository = open(store)
             val followed = repository.awaitSettings("followed choice") { it.gatewayVoiceSetups.isNotEmpty() }
             assertEquals(VoiceSetupMode.FOLLOW_GATEWAY, followed.voiceSetup.mode)
             assertEquals(
@@ -288,7 +291,7 @@ class SettingsRepositoryTest {
                 it.copy(preference = it.preference.copy(mode = VoiceSetupMode.ALL_IN_ONE))
             }
             val restored =
-                SettingsRepository(store).awaitSettings("explicit all-in-one") {
+                open(store).awaitSettings("explicit all-in-one") {
                     it.voiceSetup.mode == VoiceSetupMode.ALL_IN_ONE
                 }
             assertEquals(
@@ -301,9 +304,9 @@ class SettingsRepositoryTest {
 
     @Test
     fun `one write saves the setup, a gateway's selections, and the local model`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
-            val repository = SettingsRepository(store)
+            val repository = open(store)
             repository.updateSavedVoiceSetup("https://first.example/") {
                 it.copy(
                     preference = it.preference.withLanguageModel(VoiceLanguageModel.LOCAL_LLM),
@@ -311,7 +314,7 @@ class SettingsRepositoryTest {
                     localLlmModel = LocalLlmModel.LFM_3_1_7B_32K,
                 )
             }
-            val restored = SettingsRepository(store).awaitSettings("saved") { it.gatewayVoiceSetups.isNotEmpty() }
+            val restored = open(store).awaitSettings("saved") { it.gatewayVoiceSetups.isNotEmpty() }
             assertEquals(VoiceLanguageModel.LOCAL_LLM, restored.voiceSetup.effectiveLanguageModel)
             assertEquals(LocalLlmModel.LFM_3_1_7B_32K, restored.localLlmModel)
             assertEquals(
@@ -328,7 +331,7 @@ class SettingsRepositoryTest {
             }
             assertEquals(
                 restored.gatewayVoiceSetups,
-                SettingsRepository(store)
+                open(store)
                     .awaitSettings("unchanged") { it.loadState == SettingsLoadState.Ready }
                     .gatewayVoiceSetups,
             )
@@ -336,7 +339,7 @@ class SettingsRepositoryTest {
 
     @Test
     fun `an unreadable key reads as its default and the rest load as saved`() =
-        runBlocking {
+        runTest {
             data class Row(
                 val key: String,
                 val unreadable: String,
@@ -375,7 +378,7 @@ class SettingsRepositoryTest {
                     saveValidSettings(prefs)
                     prefs[stringPreferencesKey(row.key)] = row.unreadable
                 }
-                val state = SettingsRepository(store).awaitSettings(row.key, loaded)
+                val state = open(store).awaitSettings(row.key, loaded)
                 assertEquals(row.key, row.expected(validSettings), state)
             }
             // The former voice choices are read only before GATEWAY_VOICE_SETUPS exists.
@@ -386,13 +389,13 @@ class SettingsRepositoryTest {
                 prefs[stringPreferencesKey("VOICE_CHOICES")] = "invalid JSON"
             }
             val state =
-                SettingsRepository(store).awaitSettings("VOICE_CHOICES", loaded)
+                open(store).awaitSettings("VOICE_CHOICES", loaded)
             assertEquals(validSettings.copy(gatewayVoiceSetups = emptyMap()), state)
         }
 
     @Test
     fun `a store that cannot be read fails the load`() =
-        runBlocking {
+        runTest {
             val unreadable =
                 object : DataStore<Preferences> {
                     override val data = flow<Preferences> { throw IOException("Corrupt store") }
@@ -401,26 +404,26 @@ class SettingsRepositoryTest {
                         throw IOException("Corrupt store")
                 }
             val state =
-                SettingsRepository(unreadable).awaitSettings("failure", loaded)
+                open(unreadable).awaitSettings("failure", loaded)
             assertTrue(state.loadState is SettingsLoadState.Failed)
         }
 
     @Test
     fun `the next voice setup write replaces a removed language model`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
             store.edit { prefs ->
                 saveValidSettings(prefs)
                 prefs[stringPreferencesKey("VOICE_SETUP")] =
                     """{"mode":"separate-stages","languageModel":"needle-whistle"}"""
             }
-            val repository = SettingsRepository(store)
+            val repository = open(store)
             repository.awaitSettings("default setup") { it.loadState == SettingsLoadState.Ready }
             repository.updateSavedVoiceSetup(null) { saved ->
                 saved.copy(preference = saved.preference.withLanguageModel(VoiceLanguageModel.GATEWAY))
             }
             val restored =
-                SettingsRepository(store).awaitSettings("rewritten", loaded)
+                open(store).awaitSettings("rewritten", loaded)
             assertEquals(
                 validSettings.copy(voiceSetup = VoiceSetupPreference(mode = VoiceSetupMode.SEPARATE_STAGES)),
                 restored,
@@ -470,20 +473,20 @@ class SettingsRepositoryTest {
 
     @Test
     fun `device speaking speed survives recreation`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
-            SettingsRepository(store).updateSavedVoiceSetup(null) {
+            open(store).updateSavedVoiceSetup(null) {
                 it.copy(preference = it.preference.copy(deviceSpeechRate = 1.75f))
             }
             val restored =
-                SettingsRepository(store).awaitSettings("speed restored") { it.voiceSetup.deviceSpeechRate == 1.75f }
+                open(store).awaitSettings("speed restored") { it.voiceSetup.deviceSpeechRate == 1.75f }
             assertEquals(SettingsLoadState.Ready, restored.loadState)
             assertTrue(runCatching { VoiceSetupPreference(deviceSpeechRate = 3f) }.isFailure)
         }
 
     @Test
     fun `former voice mode and engine migrate to the voice setup`() =
-        runBlocking {
+        runTest {
             data class Row(
                 val mode: String?,
                 val engine: String?,
@@ -508,7 +511,7 @@ class SettingsRepositoryTest {
                     prefs[stringPreferencesKey("VOICE_CHOICES")] =
                         """{"https://first.example":{"webrtc":"live","text":"remote"}}"""
                 }
-                val state = SettingsRepository(store).awaitSettings("$row") { it.loadState == SettingsLoadState.Ready }
+                val state = open(store).awaitSettings("$row") { it.loadState == SettingsLoadState.Ready }
                 assertEquals("$row", row.expected, state.voiceSetup)
                 assertEquals(
                     "$row",
@@ -525,14 +528,14 @@ class SettingsRepositoryTest {
 
     @Test
     fun `the first voice setup write replaces the former keys`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
             store.edit { prefs ->
                 prefs[stringPreferencesKey("VOICE_MODE")] = "DEVICE"
                 prefs[stringPreferencesKey("ON_DEVICE_VOICE_ENGINE")] = "LOCAL_LLM"
                 prefs[stringPreferencesKey("VOICE_CHOICES")] = """{"https://first.example":{"text":"remote"}}"""
             }
-            val repository = SettingsRepository(store)
+            val repository = open(store)
             repository.awaitSettings("migrated") { it.loadState == SettingsLoadState.Ready }
             repository.updateSpeechModel("https://second.example", SpeechStage.SYNTHESIS, "kokoro") { it }
             val prefs = store.data.first()
@@ -540,7 +543,7 @@ class SettingsRepositoryTest {
                 assertNull(key, prefs[stringPreferencesKey(key)])
             }
             val restored =
-                SettingsRepository(store).awaitSettings("rewritten") { it.loadState == SettingsLoadState.Ready }
+                open(store).awaitSettings("rewritten") { it.loadState == SettingsLoadState.Ready }
             assertEquals(VoiceLanguageModel.LOCAL_LLM, restored.voiceSetup.effectiveLanguageModel)
             assertEquals("remote", restored.gatewayVoiceSetups["https://first.example"]?.separateStagesChoiceID)
             assertEquals("kokoro", restored.gatewayVoiceSetups["https://second.example"]?.synthesisModelID)
@@ -548,10 +551,10 @@ class SettingsRepositoryTest {
 
     @Test
     fun `speaking voices restore by gateway and choice with existing preferences intact`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
             store.edit { it[stringPreferencesKey("VOICE_CHOICES")] = """{"https://first.example":{"webrtc":"live"}}""" }
-            val repository = SettingsRepository(store)
+            val repository = open(store)
             repository.awaitSettings("existing preferences") { it.loadState == SettingsLoadState.Ready }
             assertTrue(
                 repository.settings.value.speakingVoices
@@ -560,14 +563,14 @@ class SettingsRepositoryTest {
             repository.updateSpeakingVoice("https://first.example/", SpeakingVoiceOwner.Choice("live"), "Kore") { it }
             repository.updateSpeakingVoice("https://first.example", SpeakingVoiceOwner.Choice("other"), "Orus") { it }
             repository.updateSpeakingVoice("https://second.example", SpeakingVoiceOwner.Choice("live"), "Puck") { it }
-            val restored = SettingsRepository(store).awaitSettings("restored voices") { it.speakingVoices.size == 2 }
+            val restored = open(store).awaitSettings("restored voices") { it.speakingVoices.size == 2 }
             assertEquals("Kore", restored.speakingVoices["https://first.example"]?.get("live"))
             assertEquals("Orus", restored.speakingVoices["https://first.example"]?.get("other"))
             assertEquals("Puck", restored.speakingVoices["https://second.example"]?.get("live"))
             assertEquals("live", restored.gatewayVoiceSetups["https://first.example"]?.followedChoiceID)
             repository.updateSpeakingVoice("https://first.example", SpeakingVoiceOwner.Choice("live"), "") { it }
             val providerDefault =
-                SettingsRepository(store).awaitSettings("provider default") {
+                open(store).awaitSettings("provider default") {
                     it.speakingVoices["https://first.example"]?.get("live") == ""
                 }
             assertEquals("", providerDefault.speakingVoices["https://first.example"]?.get("live"))
@@ -580,7 +583,7 @@ class SettingsRepositoryTest {
                 it
             }
             val synthesis =
-                SettingsRepository(store).awaitSettings("synthesis voice") {
+                open(store).awaitSettings("synthesis voice") {
                     it.synthesisVoices["https://first.example"]?.get("live") == "French"
                 }
             assertEquals("", synthesis.speakingVoices["https://first.example"]?.get("live"))
@@ -588,10 +591,10 @@ class SettingsRepositoryTest {
 
     @Test
     fun `legacy single family choice is discarded instead of failing the settings load`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
             store.edit { it[stringPreferencesKey("VOICE_CHOICES")] = """{"https://first.example":"live"}""" }
-            val repository = SettingsRepository(store)
+            val repository = open(store)
             repository.awaitSettings("legacy choices") { it.loadState == SettingsLoadState.Ready }
             assertTrue(
                 repository.settings.value.gatewayVoiceSetups
@@ -601,8 +604,8 @@ class SettingsRepositoryTest {
 
     @Test
     fun `initial settings have no active service`() =
-        runBlocking {
-            val repo = createRepo()
+        runTest {
+            val repo = open()
             val state = repo.awaitSettings("any initial state")
 
             assertTrue(state.services.isEmpty())
@@ -614,26 +617,25 @@ class SettingsRepositoryTest {
 
     @Test
     fun `Gemma choice defaults to E2B and persists across repository recreation`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
-            val repo = SettingsRepository(store)
+            val repo = open(store)
             assertEquals(LocalLlmModel.GEMMA_4_E2B, repo.settings.value.localLlmModel)
             repo.updateSavedVoiceSetup(null) { it.copy(localLlmModel = LocalLlmModel.GEMMA_4_E4B) }
             repo.awaitSettings("E4B selected") { it.localLlmModel == LocalLlmModel.GEMMA_4_E4B }
-            val restored = SettingsRepository(store)
+            val restored = open(store)
             restored.awaitSettings("E4B restored") { it.localLlmModel == LocalLlmModel.GEMMA_4_E4B }
             restored.updateSavedVoiceSetup(null) { it.copy(localLlmModel = LocalLlmModel.LFM_3_1_7B_64K) }
-            val lfmRestored = SettingsRepository(store)
+            val lfmRestored = open(store)
             lfmRestored.awaitSettings("LFM restored") { it.localLlmModel == LocalLlmModel.LFM_3_1_7B_64K }
             lfmRestored.updateSavedVoiceSetup(null) { it.copy(localLlmModel = LocalLlmModel.LFM_3_1_7B_32K) }
-            SettingsRepository(store).awaitSettings("32K selection restored") {
+            open(store).awaitSettings("32K selection restored") {
                 it.localLlmModel == LocalLlmModel.LFM_3_1_7B_32K
             }
             for (saved in listOf("LFM_2_5_1_2B", "LFM_2_5_2_6B", "LFM_3_1_7B")) {
                 store.edit { it[stringPreferencesKey("LOCAL_LLM_MODEL")] = saved }
-                SettingsRepository(store).awaitSettings("removed LFM selection migrates") {
-                    it.localLlmModel ==
-                        LocalLlmModel.LFM_3_1_7B_64K
+                open(store).awaitSettings("removed LFM selection migrates") {
+                    it.localLlmModel == LocalLlmModel.LFM_3_1_7B_64K
                 }
             }
             store.edit { it[stringPreferencesKey("LOCAL_LLM_MODEL")] = "unknown" }
@@ -647,24 +649,24 @@ class SettingsRepositoryTest {
 
     @Test
     fun `audio output choice defaults to automatic and survives repository recreation`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
-            val repo = SettingsRepository(store)
+            val repo = open(store)
             assertNull(repo.awaitSettings("default output").voiceAudioDeviceType)
             // Android's stable speaker and earpiece type values, not a session's transient device IDs.
             repo.updateVoiceAudioDeviceType(2)
             repo.awaitSettings("speaker saved") { it.voiceAudioDeviceType == 2 }
-            val restored = SettingsRepository(store)
+            val restored = open(store)
             restored.awaitSettings("speaker restored") { it.voiceAudioDeviceType == 2 }
             restored.updateVoiceAudioDeviceType(1)
-            val reopened = SettingsRepository(store).awaitSettings("earpiece restored") { it.voiceAudioDeviceType == 1 }
+            val reopened = open(store).awaitSettings("earpiece restored") { it.voiceAudioDeviceType == 1 }
             assertEquals(1, reopened.voiceAudioDeviceType)
         }
 
     @Test
     fun `addService creates active web service`() =
-        runBlocking {
-            val repo = createRepo()
+        runTest {
+            val repo = open()
             val id = repo.addService(label = "Local", url = "http://localhost:2242/")
             val state = repo.awaitSettings("activeServiceURL non-blank") { it.activeServiceURL.isNotBlank() }
 
@@ -676,8 +678,8 @@ class SettingsRepositoryTest {
 
     @Test
     fun `updateService edits existing service without switching active service`() =
-        runBlocking {
-            val repo = createRepo()
+        runTest {
+            val repo = open()
             val firstId = repo.addService(label = "Local", url = "http://localhost:2242")
             val secondId = repo.addService(label = "Remote", url = "https://remote.example.com")
             repo.updateService(id = firstId, label = "Home", url = "https://example.com/")
@@ -694,8 +696,8 @@ class SettingsRepositoryTest {
 
     @Test
     fun `switchService rejects unknown service id`() =
-        runBlocking {
-            val repo = createRepo()
+        runTest {
+            val repo = open()
             val id = repo.addService(label = "Local", url = "http://localhost:2242")
             assertTrue(runCatching { repo.switchService("missing") }.exceptionOrNull() is IllegalArgumentException)
             val state = repo.awaitSettings("activeServiceId == $id") { it.activeServiceId == id }
@@ -705,8 +707,8 @@ class SettingsRepositoryTest {
 
     @Test
     fun `cycling uses saved order and persisted selection without waiting for UI updates`() =
-        runBlocking {
-            val repo = createRepo()
+        runTest {
+            val repo = open()
             repo.cycleService()
             assertTrue(repo.awaitSettings("empty services").services.isEmpty())
             val first = repo.addService("First", "https://first.example")
@@ -731,13 +733,13 @@ class SettingsRepositoryTest {
 
     @Test
     fun `a Halo address saved before Even G2 support reads as saved Halo glasses`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
             store.edit {
                 it[stringPreferencesKey("HALO_ADDRESS")] = "AA:BB:CC:DD:EE:FF"
                 it[booleanPreferencesKey("HALO_AUTO_CONNECT")] = true
             }
-            val state = SettingsRepository(store).awaitSettings("saved Halo") { it.glasses != null }
+            val state = open(store).awaitSettings("saved Halo") { it.glasses != null }
 
             assertEquals(GlassesDevice.Halo("AA:BB:CC:DD:EE:FF"), state.glasses)
             assertTrue(state.glassesAutoConnect)
@@ -745,9 +747,9 @@ class SettingsRepositoryTest {
 
     @Test
     fun `saved glasses of one kind replace the other and survive a restart`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
-            val repo = SettingsRepository(store)
+            val repo = open(store)
             val pair =
                 G2Pair(
                     "S110L",
@@ -760,7 +762,7 @@ class SettingsRepositoryTest {
 
             assertEquals(
                 GlassesDevice.EvenG2(pair),
-                SettingsRepository(store).awaitSettings("restored Even G2") { it.glasses != null }.glasses,
+                open(store).awaitSettings("restored Even G2") { it.glasses != null }.glasses,
             )
             // An older version, which reads only the Halo address, finds no glasses.
             assertNull(store.data.first()[stringPreferencesKey("HALO_ADDRESS")])
@@ -768,34 +770,32 @@ class SettingsRepositoryTest {
             repo.updateGlasses(GlassesDevice.Halo("AA:BB:CC:DD:EE:00"))
             assertEquals(
                 GlassesDevice.Halo("AA:BB:CC:DD:EE:00"),
-                SettingsRepository(store).awaitSettings("restored Halo") { it.glasses is GlassesDevice.Halo }.glasses,
+                open(store).awaitSettings("restored Halo") { it.glasses is GlassesDevice.Halo }.glasses,
             )
             assertNull(store.data.first()[stringPreferencesKey("EVEN_G2_PAIR")])
 
             repo.updateGlasses(null)
             assertNull(
-                SettingsRepository(
-                    store,
-                ).awaitSettings("forgotten") { it.loadState == SettingsLoadState.Ready }.glasses,
+                open(store).awaitSettings("forgotten") { it.loadState == SettingsLoadState.Ready }.glasses,
             )
         }
 
     @Test
     fun `glasses of a kind this version does not know read as none`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
             store.edit {
                 it[stringPreferencesKey("GLASSES_KIND")] = "FUTURE"
                 it[stringPreferencesKey("HALO_ADDRESS")] = "AA:BB:CC:DD:EE:FF"
             }
-            val state = SettingsRepository(store).awaitSettings("loaded") { it.loadState == SettingsLoadState.Ready }
+            val state = open(store).awaitSettings("loaded") { it.loadState == SettingsLoadState.Ready }
             assertNull(state.glasses)
         }
 
     @Test
     fun `updateGlassesAutoConnect toggles flag`() =
-        runBlocking {
-            val repo = createRepo()
+        runTest {
+            val repo = open()
             repo.updateGlassesAutoConnect(true)
             val state = repo.awaitSettings("glassesAutoConnect == true") { it.glassesAutoConnect }
 
@@ -809,16 +809,16 @@ class SettingsRepositoryTest {
 
     @Test
     fun `voice language defaults to US English and survives repository recreation`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
-            val repo = SettingsRepository(store)
+            val repo = open(store)
             assertEquals("en-US", repo.awaitSettings("default language").voiceLanguageTag)
             repo.updateVoiceLanguageTag(" fr-ca ")
             assertEquals(
                 "fr-CA",
                 repo.awaitSettings("saved language") { it.voiceLanguageTag == "fr-CA" }.voiceLanguageTag,
             )
-            val reopened = SettingsRepository(store)
+            val reopened = open(store)
             assertEquals(
                 "fr-CA",
                 reopened.awaitSettings("reopened language") { it.voiceLanguageTag == "fr-CA" }.voiceLanguageTag,
@@ -834,9 +834,9 @@ class SettingsRepositoryTest {
 
     @Test
     fun `voice setup defaults to following the gateway and persists on-device language models`() =
-        runBlocking {
+        runTest {
             val store = MemoryPreferences()
-            val repo = SettingsRepository(store)
+            val repo = open(store)
             val initial = repo.awaitSettings("default voice setup")
             assertEquals(VoiceSetupMode.FOLLOW_GATEWAY, initial.voiceSetup.mode)
             assertEquals(SpeechStageLocation.GATEWAY, initial.voiceSetup.effectiveSpeech)
@@ -846,7 +846,7 @@ class SettingsRepositoryTest {
                 null,
             ) { it.copy(preference = it.preference.withLanguageModel(VoiceLanguageModel.LOCAL_LLM)) }
             val reopened =
-                SettingsRepository(store).awaitSettings("reopened local llm") {
+                open(store).awaitSettings("reopened local llm") {
                     it.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.LOCAL_LLM
                 }
             assertTrue(reopened.voiceSetup.deviceSpeech)
@@ -880,11 +880,7 @@ class SettingsRepositoryTest {
             // A serialized setup without a mode follows the gateway.
             val stored = MemoryPreferences()
             stored.edit { it[stringPreferencesKey("VOICE_SETUP")] = """{"languageModel":"local-llm"}""" }
-            val modeless =
-                SettingsRepository(stored).awaitSettings("modeless") {
-                    it.loadState ==
-                        SettingsLoadState.Ready
-                }
+            val modeless = open(stored).awaitSettings("modeless") { it.loadState == SettingsLoadState.Ready }
             assertEquals(
                 VoiceSetupPreference(languageModel = VoiceLanguageModel.LOCAL_LLM),
                 modeless.voiceSetup,

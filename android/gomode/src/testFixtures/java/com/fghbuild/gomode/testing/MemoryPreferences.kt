@@ -13,7 +13,7 @@ import kotlinx.coroutines.sync.withLock
  * Tests SettingsRepository logic, not androidx file persistence: in CI, the file-backed
  * PreferenceDataStoreFactory update loop has stopped emitting after a completed edit.
  *
- * Serializes each read-modify-write, as DataStore does. SettingsRepository edits from its own IO
+ * Serializes each read-modify-write, as DataStore does. SettingsRepository edits from its publishing
  * scope while tests edit from theirs, so an unserialized fake loses writes.
  */
 class MemoryPreferences : DataStore<Preferences> {

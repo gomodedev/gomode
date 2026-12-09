@@ -64,8 +64,7 @@ private const val NOTICE_LOG = "Glasses notice: "
 @RunWith(RobolectricTestRunner::class)
 class GlassesVoiceOwnerTest {
     private val context: Application = RuntimeEnvironment.getApplication()
-    private val repository = SettingsRepository(MemoryPreferences())
-    private lateinit var pages: ServiceShellOwner
+    private lateinit var repository: SettingsRepository
     private lateinit var glasses: GlassesOwner
 
     @Before
@@ -73,18 +72,17 @@ class GlassesVoiceOwnerTest {
         Dispatchers.setMain(StandardTestDispatcher())
         shadowOf(context).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT)
         shadowOf(context.getSystemService(BluetoothManager::class.java).adapter).setEnabled(true)
-        pages = ServiceShellOwner(context, repository, glassesExtensions = { null })
     }
 
     @After
     fun tearDown() {
-        pages.close()
         Dispatchers.resetMain()
     }
 
     @Test
     fun theRefusalNamesWhatTheWearerCanChange() =
         runTest {
+            repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             repository.addService("Saved server", "https://example.test")
             repository.updateSavedVoiceSetup(null) {
                 it.copy(preference = it.preference.copy(mode = VoiceSetupMode.FOLLOW_GATEWAY))
@@ -199,47 +197,53 @@ class GlassesVoiceOwnerTest {
         activityStarted: Boolean,
         body: suspend TestScope.(FakeG2Firmware, GlassesVoiceOwner, List<GlassesAction>) -> Unit,
     ) = runTest {
-        repository.addService("Saved server", "https://example.test")
-        repository.updateSavedVoiceSetup(null) {
-            it.copy(preference = it.preference.copy(mode = VoiceSetupMode.FOLLOW_GATEWAY))
-        }
-        repository.settings.first { it.activeServiceURL.isNotBlank() }
-        val firmware = FakeG2Firmware().apply { revision = "Faceclaw/45" }
-        glasses =
-            GlassesOwner(
-                backgroundScope,
-                context,
-                repository,
-                FakeHaloTransport(context),
-                G2Scanner(context),
-                firmware.connector,
-                VoiceIssues(),
-            )
-        val input = (context as GoModeApplication).voiceAudioInput
-        val owner =
-            GlassesVoiceOwner(
-                context,
-                repository,
-                pages,
-                glasses,
-                VoiceIssues(),
-                MutableStateFlow(activityStarted),
-            )
-        try {
-            val shell = mutableListOf<GlassesAction>()
-            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { glasses.actions.collect { shell += it } }
-            glasses.connect(GlassesDevice.EvenG2(G2_PAIR))
-            glasses.state.first { it.link is GlassesLink.Connected }
-            input.select(
-                GlassesMicrophoneStream(
-                    checkNotNull(glasses.microphone.first { it != null }).microphone,
+        // Settings publish in the test's background scope, in the test's time.
+        repository = SettingsRepository(MemoryPreferences(), backgroundScope)
+        ServiceShellOwner(context, repository, glassesExtensions = { null }).use { pages ->
+            repository.addService("Saved server", "https://example.test")
+            repository.updateSavedVoiceSetup(null) {
+                it.copy(preference = it.preference.copy(mode = VoiceSetupMode.FOLLOW_GATEWAY))
+            }
+            repository.settings.first { it.activeServiceURL.isNotBlank() }
+            val firmware = FakeG2Firmware().apply { revision = "Faceclaw/45" }
+            glasses =
+                GlassesOwner(
                     backgroundScope,
-                ),
-            )
-            body(firmware, owner, shell)
-        } finally {
-            owner.close()
-            input.select(VoiceAudioSource.PhoneMicrophone)
+                    context,
+                    repository,
+                    FakeHaloTransport(context),
+                    G2Scanner(context),
+                    firmware.connector,
+                    VoiceIssues(),
+                )
+            val input = (context as GoModeApplication).voiceAudioInput
+            val owner =
+                GlassesVoiceOwner(
+                    context,
+                    repository,
+                    pages,
+                    glasses,
+                    VoiceIssues(),
+                    MutableStateFlow(activityStarted),
+                )
+            try {
+                val shell = mutableListOf<GlassesAction>()
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    glasses.actions.collect { shell += it }
+                }
+                glasses.connect(GlassesDevice.EvenG2(G2_PAIR))
+                glasses.state.first { it.link is GlassesLink.Connected }
+                input.select(
+                    GlassesMicrophoneStream(
+                        checkNotNull(glasses.microphone.first { it != null }).microphone,
+                        backgroundScope,
+                    ),
+                )
+                body(firmware, owner, shell)
+            } finally {
+                owner.close()
+                input.select(VoiceAudioSource.PhoneMicrophone)
+            }
         }
     }
 }

@@ -190,7 +190,7 @@ class GlassesAnimationCaptureTest {
                 GlassesOwner(
                     scope,
                     context,
-                    SettingsRepository(MemoryPreferences()),
+                    SettingsRepository(MemoryPreferences(), backgroundScope),
                     FakeHaloTransport(context),
                     fakeG2Scanner(CAPTURE_G2.pair),
                     firmware.connector,

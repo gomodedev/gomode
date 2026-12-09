@@ -102,7 +102,7 @@ private val FACECLAW_G2_INPUT =
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class GlassesOwnerTest {
     private val context: Application = RuntimeEnvironment.getApplication()
-    private val repository = SettingsRepository(MemoryPreferences())
+    private lateinit var repository: SettingsRepository
     private val transport = ScanningHaloTransport(context)
     private val firmware = FakeG2Firmware()
     private lateinit var owner: GlassesOwner
@@ -1263,9 +1263,11 @@ class GlassesOwnerTest {
             assertTrue(halo.lastSent(haloTextMessages("You: hello")))
         }
 
-    // The owner lives in the test's background scope, so connected glasses end with the test.
+    // The owner lives in the test's background scope, so connected glasses end with the test; settings publish there too,
+    // in the test's time.
     private fun runOwnerTest(body: suspend TestScope.() -> Unit) =
         runTest {
+            repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             owner =
                 GlassesOwner(
                     backgroundScope,
