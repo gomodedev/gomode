@@ -21,18 +21,14 @@ describe("configureMcpClient", () => {
       invocations++;
       return new Response('{"_meta":{"private":"private-envelope-sentinel"},"result":BROKEN}');
     };
-    try {
-      await rejects(mcpClient.callTool("read_item", {}), (failure: unknown) => {
-        ok(failure instanceof Error);
-        ok(!failure.message.includes("private-envelope-sentinel"));
-        ok(failure.cause instanceof Error);
-        return true;
-      });
-      expect(invocations).toBe(1);
-      expect(warning).toHaveBeenCalledExactlyOnceWith("Invalid MCP response", expect.any(SyntaxError));
-    } finally {
-      warning.mockRestore();
-    }
+    await rejects(mcpClient.callTool("read_item", {}), (failure: unknown) => {
+      ok(failure instanceof Error);
+      ok(!failure.message.includes("private-envelope-sentinel"));
+      ok(failure.cause instanceof Error);
+      return true;
+    });
+    expect(invocations).toBe(1);
+    expect(warning).toHaveBeenCalledExactlyOnceWith("Invalid MCP response", expect.any(SyntaxError));
   });
 
   it("preserves intentional public RPC error messages and codes", async () => {

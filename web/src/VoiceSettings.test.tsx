@@ -101,12 +101,8 @@ describe("VoiceSettings", () => {
       expect(() => voiceSession.selectBrowserSpeechRate(rate)).toThrow("speaking speed");
     localStorage.setItem("gomode.browserSpeechRate", "NaN");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      expect(createVoiceSession().state.browserSpeechRate).toBe(1);
-      expect(warn).toHaveBeenCalledOnce();
-    } finally {
-      warn.mockRestore();
-    }
+    expect(createVoiceSession().state.browserSpeechRate).toBe(1);
+    expect(warn).toHaveBeenCalledOnce();
   });
 
   it("loads browser voices asynchronously, saves a selection, and retains it across settings mounts", async () => {
@@ -246,16 +242,13 @@ describe("VoiceSettings", () => {
       },
     );
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const user = userEvent.setup();
-      render(() => <VoiceSettings />);
-      await user.click(screen.getByText("Credits", { exact: true }));
-      await user.click(await screen.findByRole("button", { name: "Play thinking music" }));
-      expect(screen.getByText("Could not play thinking music.")).toBeVisible();
-      expect(screen.getByRole("button", { name: "Play thinking music" })).toBeEnabled();
-    } finally {
-      warn.mockRestore();
-    }
+    const user = userEvent.setup();
+    render(() => <VoiceSettings />);
+    await user.click(screen.getByText("Credits", { exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Play thinking music" }));
+    expect(screen.getByText("Could not play thinking music.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Play thinking music" })).toBeEnabled();
+    expect(warn).toHaveBeenCalledExactlyOnceWith("Could not play thinking audio", expect.any(Error));
   });
   it("saves recognition and speech output independently and locks both during sessions", async () => {
     const user = userEvent.setup();

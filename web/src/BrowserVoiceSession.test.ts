@@ -279,23 +279,19 @@ it("ends text voice visibly when a tool result cannot be sent", async () => {
     throw new Error("private result");
   });
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
-  try {
-    socket.message({ kind: "tool.call", id: "delivery", name: "save", args: {} });
-    await vi.waitFor(() =>
-      expect(session.issues.message("connection")).toBe(
-        "Couldn't deliver the action's result. Reconnect voice. The action may have completed; check before repeating it.",
-      ),
-    );
-    expect(socket.readyState).toBe(3);
-    expect(session.state.connected).toBe(false);
-    expect(session.state.activeTool).toBeNull();
-    expect(earcon.setThinking).toHaveBeenLastCalledWith(false);
-    expect(send).toHaveBeenCalledOnce();
-    expect(callTool).toHaveBeenCalledOnce();
-    expect(warning).toHaveBeenCalledExactlyOnceWith("Voice message send failed", "Error");
-  } finally {
-    warning.mockRestore();
-  }
+  socket.message({ kind: "tool.call", id: "delivery", name: "save", args: {} });
+  await vi.waitFor(() =>
+    expect(session.issues.message("connection")).toBe(
+      "Couldn't deliver the action's result. Reconnect voice. The action may have completed; check before repeating it.",
+    ),
+  );
+  expect(socket.readyState).toBe(3);
+  expect(session.state.connected).toBe(false);
+  expect(session.state.activeTool).toBeNull();
+  expect(earcon.setThinking).toHaveBeenLastCalledWith(false);
+  expect(send).toHaveBeenCalledOnce();
+  expect(callTool).toHaveBeenCalledOnce();
+  expect(warning).toHaveBeenCalledExactlyOnceWith("Voice message send failed", "Error");
 });
 
 // Ready starts recognition; a gateway turn aborts it, and the browser ends it

@@ -398,7 +398,6 @@ it("acknowledges advisory publication failure but never a cancelled or retired p
   await Promise.resolve();
   expect(readiness).toHaveLength(count);
   expect(prepare.mock.calls[1]![1].aborted).toBe(true);
-  warning.mockRestore();
 });
 
 it("replaces workspace scopes without reauthenticating and cannot dispatch a replacement from an old conversation", async () => {
@@ -807,17 +806,17 @@ it("retries a settled failed publication for the same selected item", async () =
   });
   scope.setTools([]);
   scope.setDataReady(true);
-  try {
-    await expect(scope.prepareSession("conversation", new AbortController().signal)).rejects.toThrow(
-      "Publication failed",
-    );
-    expect(scope.contextPublication()).toEqual({ failure: "request", pending: false });
-    await scope.retryContext();
-    expect(scope.contextPublication()).toEqual({ failure: null, pending: false });
-    expect(publish).toHaveBeenCalledTimes(2);
-  } finally {
-    warning.mockRestore();
-  }
+  await expect(scope.prepareSession("conversation", new AbortController().signal)).rejects.toThrow(
+    "Publication failed",
+  );
+  expect(scope.contextPublication()).toEqual({ failure: "request", pending: false });
+  await scope.retryContext();
+  expect(scope.contextPublication()).toEqual({ failure: null, pending: false });
+  expect(publish).toHaveBeenCalledTimes(2);
+  expect(warning).toHaveBeenCalledExactlyOnceWith("Voice context operation failed", {
+    operation: "publish",
+    failure: "request",
+  });
 });
 
 it("cancels a browser attempt without retiring its conversation publisher", async () => {
@@ -894,7 +893,6 @@ it("bounds a non-cooperating context publication and permits a later same-item r
   } finally {
     scope.dispose();
     vi.useRealTimers();
-    warning.mockRestore();
   }
 });
 
@@ -952,9 +950,6 @@ it("derives current context recovery and isolates late retired-release diagnosti
     expect(scope.ready()).toBe(true);
   } finally {
     scope.dispose();
-    await Promise.resolve();
-    await Promise.resolve();
-    warning.mockRestore();
   }
 });
 
@@ -998,7 +993,6 @@ it("keeps supersession quiet and bounds detached release without changing retire
     expect(publish).toHaveBeenCalledTimes(3);
   } finally {
     scope.dispose();
-    warning.mockRestore();
     vi.useRealTimers();
   }
 });

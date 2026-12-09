@@ -8,7 +8,8 @@ import babel from "@babel/core";
 import solidPreset from "babel-preset-solid";
 import typescriptPreset from "@babel/preset-typescript";
 import { JSDOM } from "jsdom";
-import { afterEach } from "node:test";
+import { afterEach, beforeEach } from "node:test";
+import { format } from "node:util";
 
 // Load the assertion facade FIRST, before the jsdom globals are installed below: chai 6
 // subclasses the global `Event` at module-evaluation time for its plugin events, so it must
@@ -147,6 +148,27 @@ const { registerDomMatchers } = await import("./expect");
 await registerDomMatchers();
 const { cleanup } = await import("@solidjs/testing-library");
 afterEach(cleanup);
+
+// Unexpected console warnings and errors fail the test that emits them. A test that
+// exercises a failure path captures its diagnostic with vi.spyOn and asserts it. Each test
+// starts with these guards, so a console spy needs no restore and cannot hide output from
+// a later test. Output after a test settles is reported by the next test in the file.
+const unexpectedConsole: string[] = [];
+const consoleGuard =
+  (level: "error" | "warn") =>
+  (...args: unknown[]): void => {
+    unexpectedConsole.push(`console.${level}: ${format(...args)}`);
+  };
+const consoleGuards = { error: consoleGuard("error"), warn: consoleGuard("warn") };
+beforeEach(() => {
+  console.error = consoleGuards.error;
+  console.warn = consoleGuards.warn;
+});
+afterEach(() => {
+  if (unexpectedConsole.length === 0) return;
+  const output = unexpectedConsole.splice(0).join("\n");
+  throw new Error(`Unexpected console output; capture it with vi.spyOn and assert it:\n${output}`);
+});
 
 // CSS modules, ?url assets, and ?raw text
 // imports are build-time transforms the node runner does not perform; stub them here.

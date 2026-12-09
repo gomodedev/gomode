@@ -20,8 +20,6 @@ import { voiceSession } from "./VoiceSession";
 import { voiceIssues } from "./VoiceIssues";
 
 const originalFetch = globalThis.fetch;
-// The shell logs a setup failure's cause; the list shows the host's message.
-const errors = vi.spyOn(console, "error").mockImplementation(() => {});
 let owner: FrontendPreparation;
 let scope: FrontendPreparationScope;
 const manifest = {
@@ -67,7 +65,6 @@ beforeEach(() => {
     configurable: true,
     value: { getUserMedia: vi.fn(), enumerateDevices: vi.fn(async () => []) },
   });
-  errors.mockClear();
   window.history.replaceState({}, "", "/");
   owner = createFrontendPreparationClient().publishAuth({ authChanged: true, nativeAccess: true });
   scope = owner.createScope();
@@ -245,7 +242,6 @@ it("does not discover or mount before explicit readiness, and unmounts/disconnec
   expect(globalThis.fetch).not.toHaveBeenCalled();
   scope.setDataReady(true);
   await screen.findByTestId("voice-runtime");
-  expect(errors).not.toHaveBeenCalled();
   scope.setDataReady(false);
   await waitFor(() => expect(screen.queryByTestId("voice-runtime")).toBeNull());
   expect(disconnect).toHaveBeenCalled();
@@ -299,10 +295,10 @@ it("aborts old discovery and cannot configure old MCP clients after scope replac
   globalThis.fetch = request;
   await mcpClient.listTools();
   expect(request.mock.calls[0]?.[0]).toBe("/mcp");
-  expect(errors).not.toHaveBeenCalled();
 });
 
 it("ignores discovery completing after disposal and lists the host's setup message, logging its cause", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const delayed = deferred<Response>();
   globalThis.fetch = vi.fn<typeof globalThis.fetch>().mockReturnValue(delayed.promise);
   scope.setTools([]);
@@ -321,6 +317,7 @@ it("ignores discovery completing after disposal and lists the host's setup messa
 });
 
 it("retries setup once while retaining the focused recovery controls and current translation", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const retried = deferred<Response>();
   const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValueOnce(new Error("Discovery unavailable"));
   fetch.mockImplementationOnce(() => retried.promise);
@@ -349,6 +346,7 @@ it("retries setup once while retaining the focused recovery controls and current
 
 for (const interruption of ["readiness", "replacement", "disposal", "native mode"]) {
   it(`retires setup retry during ${interruption} before late discovery can mount or report`, async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const retried = deferred<Response>();
     const fetch = vi
       .fn<typeof globalThis.fetch>()
@@ -464,6 +462,7 @@ it("configures external gateways without forwarding host headers or exchanging t
 });
 
 it("rejects a missing external authorization adapter and unsafe host endpoint decoration before runtime mounting", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   scope.setTools([]);
   scope.setDataReady(true);
   globalThis.fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
@@ -483,6 +482,10 @@ it("rejects a missing external authorization adapter and unsafe host endpoint de
   mount(() => scope, { mcpEndpoint: () => "https://other.example/mcp" });
   await screen.findByRole("alert");
   expect(screen.queryByTestId("voice-runtime")).toBeNull();
+  expect(errors.mock.calls.map(([label, error]) => [label, (error as Error).message])).toEqual([
+    ["Voice setup failed", "Host has no voice authorization policy"],
+    ["Voice setup failed", "Voice token and MCP endpoints must be same-origin"],
+  ]);
 });
 
 for (const interruption of ["disposal", "replacement", "native mode"]) {
@@ -537,36 +540,32 @@ it("renders one native advisory and shares keyboard-retry work without loading b
   scope = owner.createScope({ selection: () => "selected", createPublisher: () => ({ publish, dispose() {} }) });
   scope.setTools([]);
   scope.setDataReady(true);
-  try {
-    mount(() => scope);
-    await expect(scope.prepareSession("native", new AbortController().signal)).rejects.toThrow();
-    const notice = await screen.findByRole("alert");
-    expect(notice.textContent).toContain(defaultVoiceMessages.contextUnavailable);
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(scope.ready()).toBe(true);
-    expect(globalThis.fetch).not.toHaveBeenCalled();
-    const retry = screen.getByRole("button", { name: "Retry" });
-    publish.mockImplementationOnce(() => gate.promise);
-    retry.focus();
-    fireEvent.click(retry);
-    expect(retry).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(retry);
-    expect(screen.getByRole("alert")).toBe(notice);
-    await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
-    gate.resolve();
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    expect(globalThis.fetch).not.toHaveBeenCalled();
-    expect(errors).not.toHaveBeenCalled();
-    expect(warning).toHaveBeenCalledExactlyOnceWith("Voice context operation failed", {
-      operation: "publish",
-      failure: "request",
-    });
-  } finally {
-    warning.mockRestore();
-  }
+  mount(() => scope);
+  await expect(scope.prepareSession("native", new AbortController().signal)).rejects.toThrow();
+  const notice = await screen.findByRole("alert");
+  expect(notice.textContent).toContain(defaultVoiceMessages.contextUnavailable);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(scope.ready()).toBe(true);
+  expect(globalThis.fetch).not.toHaveBeenCalled();
+  const retry = screen.getByRole("button", { name: "Retry" });
+  publish.mockImplementationOnce(() => gate.promise);
+  retry.focus();
+  fireEvent.click(retry);
+  expect(retry).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(retry);
+  expect(screen.getByRole("alert")).toBe(notice);
+  await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
+  gate.resolve();
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(globalThis.fetch).not.toHaveBeenCalled();
+  expect(warning).toHaveBeenCalledExactlyOnceWith("Voice context operation failed", {
+    operation: "publish",
+    failure: "request",
+  });
 });
 
 it("lists setup and context problems together before the runtime loads, and hands them to the overlay", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const publish = vi.fn(async () => {});
   publish.mockRejectedValueOnce(new Error("private server response"));
   scope = owner.createScope({ selection: () => "selected", createPublisher: () => ({ publish, dispose() {} }) });
@@ -578,36 +577,34 @@ it("lists setup and context problems together before the runtime loads, and hand
   );
   globalThis.fetch = fetch;
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
-  try {
-    mount(() => scope);
-    await expect(scope.prepareSession("browser", new AbortController().signal)).rejects.toThrow();
-    const items = () => screen.queryAllByRole("listitem").map((item) => item.textContent);
-    await waitFor(() => expect(items()).toHaveLength(2));
-    expect(items()).toEqual(
-      expect.arrayContaining([`${defaultVoiceMessages.contextUnavailable}Retry`, "Voice setup unavailable.Retry"]),
-    );
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Connect voice assistant" })).toBeNull();
-    const retrySetup = screen
-      .getAllByRole("listitem")
-      .find((item) => item.textContent?.startsWith("Voice setup unavailable."));
-    fireEvent.click(within(retrySetup!).getByRole("button", { name: "Retry" }));
-    await screen.findByTestId("voice-runtime");
-    // The overlay lists the remaining context problem, and the shell's list is gone.
-    expect(screen.getByRole("button", { name: "Connect voice assistant" })).toBeInTheDocument();
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(screen.getByRole("alert")).toHaveTextContent(defaultVoiceMessages.contextUnavailable);
-    expect(screen.queryByText("Voice setup unavailable.")).toBeNull();
-    expect(warning).toHaveBeenCalledExactlyOnceWith("Voice context operation failed", {
-      operation: "publish",
-      failure: "request",
-    });
-  } finally {
-    warning.mockRestore();
-  }
+  mount(() => scope);
+  await expect(scope.prepareSession("browser", new AbortController().signal)).rejects.toThrow();
+  const items = () => screen.queryAllByRole("listitem").map((item) => item.textContent);
+  await waitFor(() => expect(items()).toHaveLength(2));
+  expect(items()).toEqual(
+    expect.arrayContaining([`${defaultVoiceMessages.contextUnavailable}Retry`, "Voice setup unavailable.Retry"]),
+  );
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Connect voice assistant" })).toBeNull();
+  const retrySetup = screen
+    .getAllByRole("listitem")
+    .find((item) => item.textContent?.startsWith("Voice setup unavailable."));
+  fireEvent.click(within(retrySetup!).getByRole("button", { name: "Retry" }));
+  await screen.findByTestId("voice-runtime");
+  // The overlay lists the remaining context problem, and the shell's list is gone.
+  expect(screen.getByRole("button", { name: "Connect voice assistant" })).toBeInTheDocument();
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("alert")).toHaveTextContent(defaultVoiceMessages.contextUnavailable);
+  expect(screen.queryByText("Voice setup unavailable.")).toBeNull();
+  expect(errors).toHaveBeenCalledExactlyOnceWith("Voice setup failed", expect.any(Error));
+  expect(warning).toHaveBeenCalledExactlyOnceWith("Voice context operation failed", {
+    operation: "publish",
+    failure: "request",
+  });
 });
 
 it("follows the host's setup text and restores focus after the X", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   globalThis.fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error("Discovery unavailable"));
   scope.setTools([]);
   scope.setDataReady(true);
@@ -626,4 +623,5 @@ it("follows the host's setup text and restores focus after the X", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Dismiss errors" }));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(link).toHaveFocus();
+  expect(errors).toHaveBeenCalledExactlyOnceWith("Voice setup failed", expect.any(Error));
 });

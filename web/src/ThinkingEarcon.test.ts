@@ -71,7 +71,6 @@ describe("WebAudioThinkingEarcon", () => {
       expect(warn).toHaveBeenCalledOnce();
     } finally {
       allocation.mockRestore();
-      warn.mockRestore();
       earcon.setThinking(false);
     }
   });
@@ -239,7 +238,6 @@ describe("WebAudioThinkingEarcon", () => {
     advance(context, 0.3);
     expect(context.sources.length).toBeGreaterThan(0);
     earcon.setThinking(false);
-    warn.mockRestore();
   });
 
   it("reports unavailable audio and rejected unlocks without disrupting setup", async () => {
@@ -266,6 +264,5 @@ describe("WebAudioThinkingEarcon", () => {
     expect(warn).toHaveBeenCalledTimes(2);
     earcon.setThinking(true);
     earcon.setThinking(false);
-    warn.mockRestore();
   });
 });
