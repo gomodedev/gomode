@@ -64,11 +64,10 @@ import com.fghbuild.gomode.ui.settings.rememberSettingsEdits
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -90,8 +89,9 @@ class VoiceSettingsTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-    // Publishes settings within each write, so neither the compose rule's waits nor the test's need another thread.
-    private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    // Publishes settings on the compose rule's test scheduler, whose current tasks its waits run.
+    private val settingsScope =
+        CoroutineScope(SupervisorJob() + StandardTestDispatcher(composeRule.mainClock.scheduler))
 
     @After
     fun tearDown() {
@@ -687,10 +687,8 @@ class VoiceSettingsTest {
     fun backFlushesLanguageWithoutWaitingForAutosave() {
         val store = MemoryPreferences()
         val repository = SettingsRepository(store, settingsScope)
-        runBlocking {
-            val id = repository.addService("Service", "https://example.test")
-            repository.settings.first { it.activeServiceId == id }
-        }
+        val id = runBlocking { repository.addService("Service", "https://example.test") }
+        composeRule.waitUntil { repository.settings.value.activeServiceId == id }
         var closed = false
         composeRule.setContent {
             val settings by repository.settings.collectAsState()

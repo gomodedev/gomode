@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -44,39 +46,41 @@ class VoiceForegroundLeaseTest {
     }
 
     @Test
-    fun idleCloudControllerDisposalCannotStopDialForegroundOwnership() {
-        // Main is unconfined: settings publish within each write.
-        val repository =
-            SettingsRepository(
-                MemoryPreferences().apply { beforeWrite = { error("Idle controller must not write settings") } },
-                CoroutineScope(SupervisorJob() + Dispatchers.Main),
-            )
-        val idle =
-            VoiceSession(
-                context,
-                repository,
-                conversation =
-                    VoiceConversation(
-                        repository,
-                        ServiceSettingsClient(),
-                        ServiceCatalog(
-                            CoroutineScope(SupervisorJob() + Dispatchers.Main),
-                            glassesExtensions = { null },
-                        ),
-                        PhoneNotifications("com.fghbuild.gomode"),
-                    ) { emptyMap() },
-                languageTag = "en-US",
-                issues = VoiceIssues(),
-            )
-        val dial = VoiceForegroundLease(context)
-        dial.start("Dial server")
-        val service = Robolectric.buildService(VoiceService::class.java).create().get()
-        service.onStartCommand(shadowOf(context).nextStartedService, 0, 1)
-        idle.close()
-        assertNull("Idle shell disposal stopped another call", shadowOf(context).nextStoppedService)
-        dial.stop()
-        assertEquals(VoiceService::class.java.name, shadowOf(context).nextStoppedService.component?.className)
-    }
+    fun idleCloudControllerDisposalCannotStopDialForegroundOwnership() =
+        runTest {
+            // Settings publish in the test's background scope, in the test's time.
+            val repository =
+                SettingsRepository(
+                    MemoryPreferences().apply { beforeWrite = { error("Idle controller must not write settings") } },
+                    backgroundScope,
+                )
+            runCurrent()
+            val idle =
+                VoiceSession(
+                    context,
+                    repository,
+                    conversation =
+                        VoiceConversation(
+                            repository,
+                            ServiceSettingsClient(),
+                            ServiceCatalog(
+                                CoroutineScope(SupervisorJob() + Dispatchers.Main),
+                                glassesExtensions = { null },
+                            ),
+                            PhoneNotifications("com.fghbuild.gomode"),
+                        ) { emptyMap() },
+                    languageTag = "en-US",
+                    issues = VoiceIssues(),
+                )
+            val dial = VoiceForegroundLease(context)
+            dial.start("Dial server")
+            val service = Robolectric.buildService(VoiceService::class.java).create().get()
+            service.onStartCommand(shadowOf(context).nextStartedService, 0, 1)
+            idle.close()
+            assertNull("Idle shell disposal stopped another call", shadowOf(context).nextStoppedService)
+            dial.stop()
+            assertEquals(VoiceService::class.java.name, shadowOf(context).nextStoppedService.component?.className)
+        }
 
     @Test
     fun supersededLeaseCannotStopReplacementCall() {

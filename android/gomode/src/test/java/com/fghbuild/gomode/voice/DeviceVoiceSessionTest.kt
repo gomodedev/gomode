@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.speech.SpeechRecognizer
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.LocalLlmModel
 import com.fghbuild.gomode.data.SettingsRepository
@@ -41,8 +43,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -149,7 +151,7 @@ class DeviceVoiceSessionTest {
         runTest {
             val main = SteppedMain(testScheduler)
             Dispatchers.setMain(main)
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             val gateway =
                 gateway(repo) { attempt ->
                     if (attempt == 0) {
@@ -211,7 +213,7 @@ class DeviceVoiceSessionTest {
             Dispatchers.setMain(main)
             val sockets = mutableListOf<FakeWebSocket>()
             val listeners = mutableListOf<WebSocketListener>()
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             val gateway = gateway(repo)
             val session =
                 createSession(FakeSpeech(), settingsRepo = repo, conversation = gateway.conversation) { _, listener ->
@@ -276,114 +278,112 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
-    fun gatewayResponseCountsMatchIdentityAcrossStreamingAndFinalization() {
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(FakeSpeech()) { _, captured ->
-                listener = captured
-                socket
-            }
-        try {
-            connectGateway(session)
-            val backend = requireNotNull(listener)
-            backend.onOpen(socket, upgradeResponse())
-            backend.onMessage(socket, """{"kind":"session.ready"}""")
+    fun gatewayResponseCountsMatchIdentityAcrossStreamingAndFinalization() =
+        runTest {
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(FakeSpeech()) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            try {
+                connectGateway(session)
+                val backend = requireNotNull(listener)
+                backend.onOpen(socket, upgradeResponse())
+                backend.onMessage(socket, """{"kind":"session.ready"}""")
 
-            fun report(
-                id: String,
-                tokens: Int,
-            ) {
+                fun report(
+                    id: String,
+                    tokens: Int,
+                ) {
+                    backend.onMessage(
+                        socket,
+                        """{"kind":"session.usage","sessionID":"one","provider":"test","model":"model",
+                            "totals":{"inputTokens":100},"responseID":"$id",
+                            "responseUsage":{"inputTokens":$tokens,"outputTokens":0}}""",
+                    )
+                }
+                report("a", 10)
+                backend.onMessage(socket, """{"kind":"assistant.text.delta","text":"First.","responseID":"a"}""")
+                backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                backend.onMessage(socket, """{"kind":"assistant.text.delta","text":"Second.","responseID":"b"}""")
+                report("b", 20)
+                report("a", 11)
+                backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                assertEquals(2, session.state.value.transcript.size)
+                assertEquals(
+                    listOf(11L, 20L),
+                    session.state.value.transcript
+                        .map { it.responseUsage?.inputTokens },
+                )
+                assertTrue(
+                    session.state.value.transcript
+                        .all { it.final },
+                )
+                session.disconnect("test")
+                assertEquals(
+                    11L,
+                    session.state.value.transcript
+                        .first()
+                        .responseUsage
+                        ?.inputTokens,
+                )
+            } finally {
+                session.close()
+            }
+        }
+
+    @Test
+    fun usageSurvivesFailureAndDisconnectButResetsForANewConversation() =
+        runTest {
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(FakeSpeech()) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            try {
+                connectGateway(session)
+                val backend = requireNotNull(listener)
+                backend.onOpen(socket, upgradeResponse())
                 backend.onMessage(
                     socket,
                     """{"kind":"session.usage","sessionID":"one","provider":"test","model":"model",
-                        "totals":{"inputTokens":100},"responseID":"$id",
-                        "responseUsage":{"inputTokens":$tokens,"outputTokens":0}}""",
+                        "totals":{"inputTokens":123,"outputTokens":0}}""",
                 )
+                backend.onMessage(
+                    socket,
+                    """{"kind":"session.usage","sessionID":"one","provider":"test","model":"model",
+                        "totals":{"inputTokens":123,"outputTokens":0}}""",
+                )
+                assertEquals(
+                    123L,
+                    session.state.value.usage
+                        ?.totals
+                        ?.inputTokens,
+                )
+                session.setError("Failed")
+                assertEquals(
+                    123L,
+                    session.state.value.usage
+                        ?.totals
+                        ?.inputTokens,
+                )
+                session.disconnect("test")
+                assertEquals(
+                    123L,
+                    session.state.value.usage
+                        ?.totals
+                        ?.inputTokens,
+                )
+                session.connect()
+                assertNull(session.state.value.usage)
+            } finally {
+                session.close()
             }
-            report("a", 10)
-            backend.onMessage(socket, """{"kind":"assistant.text.delta","text":"First.","responseID":"a"}""")
-            backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-            backend.onMessage(socket, """{"kind":"assistant.text.delta","text":"Second.","responseID":"b"}""")
-            report("b", 20)
-            report("a", 11)
-            backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-            assertEquals(2, session.state.value.transcript.size)
-            assertEquals(
-                listOf(11L, 20L),
-                session.state.value.transcript
-                    .map { it.responseUsage?.inputTokens },
-            )
-            assertTrue(
-                session.state.value.transcript
-                    .all { it.final },
-            )
-            session.disconnect("test")
-            assertEquals(
-                11L,
-                session.state.value.transcript
-                    .first()
-                    .responseUsage
-                    ?.inputTokens,
-            )
-        } finally {
-            session.close()
         }
-    }
-
-    @Test
-    fun usageSurvivesFailureAndDisconnectButResetsForANewConversation() {
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(FakeSpeech()) { _, captured ->
-                listener = captured
-                socket
-            }
-        try {
-            connectGateway(session)
-            val backend = requireNotNull(listener)
-            backend.onOpen(socket, upgradeResponse())
-            backend.onMessage(
-                socket,
-                """{"kind":"session.usage","sessionID":"one","provider":"test","model":"model",
-                    "totals":{"inputTokens":123,"outputTokens":0}}""",
-            )
-            backend.onMessage(
-                socket,
-                """{"kind":"session.usage","sessionID":"one","provider":"test","model":"model",
-                    "totals":{"inputTokens":123,"outputTokens":0}}""",
-            )
-            assertEquals(
-                123L,
-                session.state.value.usage
-                    ?.totals
-                    ?.inputTokens,
-            )
-            session.setError("Failed")
-            assertEquals(
-                123L,
-                session.state.value.usage
-                    ?.totals
-                    ?.inputTokens,
-            )
-            session.disconnect("test")
-            assertEquals(
-                123L,
-                session.state.value.usage
-                    ?.totals
-                    ?.inputTokens,
-            )
-            session.connect()
-            assertNull(session.state.value.usage)
-        } finally {
-            session.close()
-        }
-    }
-
-    // Publishes settings within each write, on the writer's thread. Gateway's setup and awaitSignal
-    // await settings in runBlocking on the test thread, so publication cannot wait for a test dispatcher.
-    private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
     @Before
     fun setUp() {
@@ -392,7 +392,6 @@ class DeviceVoiceSessionTest {
 
     @After
     fun tearDown() {
-        settingsScope.cancel()
         cleanup.asReversed().forEach { it() }
         cleanup.clear()
         // Stops the chimes this test's sessions played, releasing their tracks.
@@ -401,52 +400,53 @@ class DeviceVoiceSessionTest {
     }
 
     @Test
-    fun `failed barge in cancellation leaves the terminal state intact`() {
-        for (partial in listOf(false, true)) {
-            for (throws in listOf(false, true)) {
-                val speech = FakeSpeech(completeSpeechImmediately = false)
-                val socket = FakeWebSocket()
-                var listener: WebSocketListener? = null
-                val session =
-                    createSession(speech) { _, captured ->
-                        listener = captured
-                        socket
+    fun `failed barge in cancellation leaves the terminal state intact`() =
+        runTest {
+            for (partial in listOf(false, true)) {
+                for (throws in listOf(false, true)) {
+                    val speech = FakeSpeech(completeSpeechImmediately = false)
+                    val socket = FakeWebSocket()
+                    var listener: WebSocketListener? = null
+                    val session =
+                        createSession(speech) { _, captured ->
+                            listener = captured
+                            socket
+                        }
+                    try {
+                        connectGateway(session)
+                        val backend = requireNotNull(listener)
+                        backend.onOpen(socket, upgradeResponse())
+                        backend.onMessage(socket, """{"kind":"session.ready"}""")
+                        backend.onMessage(socket, """{"kind":"assistant.text.delta","text":"Reply."}""")
+                        val transcript = session.state.value.transcript
+                        socket.accepted = false
+                        if (throws) socket.sendFailure = IllegalStateException("private cancellation")
+                        if (partial) {
+                            requireNotNull(
+                                speech.partialCallback,
+                            )("Stop")
+                        } else {
+                            requireNotNull(speech.resultCallback)("Stop")
+                        }
+                        assertEquals(VOICE_MESSAGE_DELIVERY_ERROR, session.state.value.failure)
+                        assertEquals(com.fghbuild.voicegateway.sdk.v2.TurnState.Idle, session.state.value.turnState)
+                        assertFalse(session.state.value.connected)
+                        assertFalse(session.state.value.listening)
+                        assertFalse(
+                            session.state.value.transcript
+                                .any { it.text == "Stop" },
+                        )
+                        assertEquals(
+                            transcript.map { it.text },
+                            session.state.value.transcript
+                                .map { it.text },
+                        )
+                    } finally {
+                        session.close()
                     }
-                try {
-                    connectGateway(session)
-                    val backend = requireNotNull(listener)
-                    backend.onOpen(socket, upgradeResponse())
-                    backend.onMessage(socket, """{"kind":"session.ready"}""")
-                    backend.onMessage(socket, """{"kind":"assistant.text.delta","text":"Reply."}""")
-                    val transcript = session.state.value.transcript
-                    socket.accepted = false
-                    if (throws) socket.sendFailure = IllegalStateException("private cancellation")
-                    if (partial) {
-                        requireNotNull(
-                            speech.partialCallback,
-                        )("Stop")
-                    } else {
-                        requireNotNull(speech.resultCallback)("Stop")
-                    }
-                    assertEquals(VOICE_MESSAGE_DELIVERY_ERROR, session.state.value.failure)
-                    assertEquals(com.fghbuild.voicegateway.sdk.v2.TurnState.Idle, session.state.value.turnState)
-                    assertFalse(session.state.value.connected)
-                    assertFalse(session.state.value.listening)
-                    assertFalse(
-                        session.state.value.transcript
-                            .any { it.text == "Stop" },
-                    )
-                    assertEquals(
-                        transcript.map { it.text },
-                        session.state.value.transcript
-                            .map { it.text },
-                    )
-                } finally {
-                    session.close()
                 }
             }
         }
-    }
 
     @Test
     fun `rejected gateway sends end the attempt and retain a visible error`() =
@@ -498,120 +498,122 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
-    fun `startup progress stays disconnected until ready and ignores late status`() {
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(FakeSpeech()) { _, captured ->
-                listener = captured
-                socket
+    fun `startup progress stays disconnected until ready and ignores late status`() =
+        runTest {
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(FakeSpeech()) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            try {
+                connectGateway(session)
+                val backend = requireNotNull(listener)
+                backend.onOpen(socket, upgradeResponse())
+                backend.onMessage(socket, """{"kind":"session.status","message":"Server is starting voice models…"}""")
+                assertEquals("Server is starting voice models…", session.state.value.connectStatus)
+                assertFalse(session.state.value.connected)
+                val firstProgress = requireNotNull(session.state.value.startupProgressAtMillis)
+                ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+                backend.onMessage(socket, """{"kind":"session.status","message":"Server is starting voice models…"}""")
+                assertTrue(requireNotNull(session.state.value.startupProgressAtMillis) > firstProgress)
+                backend.onMessage(socket, """{"kind":"session.ready"}""")
+                assertNull(session.state.value.connectStatus)
+                assertTrue(session.state.value.connected)
+                backend.onMessage(socket, """{"kind":"session.status","message":"Server is starting voice models…"}""")
+                assertNull(session.state.value.connectStatus)
+            } finally {
+                session.close()
             }
-        try {
-            connectGateway(session)
-            val backend = requireNotNull(listener)
-            backend.onOpen(socket, upgradeResponse())
-            backend.onMessage(socket, """{"kind":"session.status","message":"Server is starting voice models…"}""")
-            assertEquals("Server is starting voice models…", session.state.value.connectStatus)
-            assertFalse(session.state.value.connected)
-            val firstProgress = requireNotNull(session.state.value.startupProgressAtMillis)
-            ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
-            backend.onMessage(socket, """{"kind":"session.status","message":"Server is starting voice models…"}""")
-            assertTrue(requireNotNull(session.state.value.startupProgressAtMillis) > firstProgress)
-            backend.onMessage(socket, """{"kind":"session.ready"}""")
-            assertNull(session.state.value.connectStatus)
-            assertTrue(session.state.value.connected)
-            backend.onMessage(socket, """{"kind":"session.status","message":"Server is starting voice models…"}""")
-            assertNull(session.state.value.connectStatus)
-        } finally {
-            session.close()
         }
-    }
 
     @Test
-    fun `speech omits formatting but transcript retains raw streamed text`() {
-        val speech = FakeSpeech()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
-            }
-        try {
-            connectGateway(session)
-            val backend = requireNotNull(listener)
-            backend.onOpen(socket, upgradeResponse())
-            backend.onMessage(socket, """{"kind":"session.ready"}""")
-            val raw =
-                "## Result\n- **Read** [the guide](https://example.com/a.b) and `snake_case`; " +
-                    "2 * 3 = 6, _private \\*literal\\* **open"
+    fun `speech omits formatting but transcript retains raw streamed text`() =
+        runTest {
+            val speech = FakeSpeech()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            try {
+                connectGateway(session)
+                val backend = requireNotNull(listener)
+                backend.onOpen(socket, upgradeResponse())
+                backend.onMessage(socket, """{"kind":"session.ready"}""")
+                val raw =
+                    "## Result\n- **Read** [the guide](https://example.com/a.b) and `snake_case`; " +
+                        "2 * 3 = 6, _private \\*literal\\* **open"
 
-            fun delta(text: String) {
-                backend.onMessage(
-                    socket,
-                    Json.encodeToString(
-                        com.fghbuild.voicegateway.sdk.v2.AssistantTextDelta(
-                            kind = com.fghbuild.voicegateway.sdk.v2.MessageKind.AssistantTextDelta,
-                            text = text,
+                fun delta(text: String) {
+                    backend.onMessage(
+                        socket,
+                        Json.encodeToString(
+                            com.fghbuild.voicegateway.sdk.v2.AssistantTextDelta(
+                                kind = com.fghbuild.voicegateway.sdk.v2.MessageKind.AssistantTextDelta,
+                                text = text,
+                            ),
                         ),
-                    ),
+                    )
+                }
+                raw.forEach { delta(it.toString()) }
+                assertEquals(listOf("Result"), speech.spoken)
+                backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                assertEquals(
+                    listOf("Result", "Read the guide and snake_case; 2 * 3 = 6, _private *literal* **open"),
+                    speech.spoken,
                 )
+                assertEquals(
+                    raw,
+                    session.state.value.transcript
+                        .last()
+                        .text,
+                )
+                val boundaries =
+                    "*`a`*`b` and **[Step 1]**(optional); [glob *.ts](https://example.com/docs/*.ts); " +
+                        "[_private](url) for _emphasis_; **int *a** and **int *b**"
+                boundaries.forEach { delta(it.toString()) }
+                backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                assertEquals(
+                    listOf("ab and Step 1(optional); glob *.", "ts; _private for emphasis; int *a and int *b"),
+                    speech.spoken.takeLast(2),
+                )
+                assertEquals(
+                    boundaries,
+                    session.state.value.transcript
+                        .last()
+                        .text,
+                )
+                delta("1")
+                backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                assertEquals("1", speech.spoken.last())
+                delta("[unfinished](https://")
+                backend.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+                delta("**Fresh**")
+                backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                assertEquals("Fresh", speech.spoken.last())
+                delta("```kotlin")
+                session.disconnect("test")
+                connectGateway(session)
+                val replacement = requireNotNull(listener)
+                replacement.onOpen(socket, upgradeResponse())
+                replacement.onMessage(socket, """{"kind":"session.ready"}""")
+                replacement.onMessage(socket, """{"kind":"assistant.text.delta","text":"New reply"}""")
+                replacement.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                assertEquals("New reply", speech.spoken.last())
+            } finally {
+                session.close()
             }
-            raw.forEach { delta(it.toString()) }
-            assertEquals(listOf("Result"), speech.spoken)
-            backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-            assertEquals(
-                listOf("Result", "Read the guide and snake_case; 2 * 3 = 6, _private *literal* **open"),
-                speech.spoken,
-            )
-            assertEquals(
-                raw,
-                session.state.value.transcript
-                    .last()
-                    .text,
-            )
-            val boundaries =
-                "*`a`*`b` and **[Step 1]**(optional); [glob *.ts](https://example.com/docs/*.ts); " +
-                    "[_private](url) for _emphasis_; **int *a** and **int *b**"
-            boundaries.forEach { delta(it.toString()) }
-            backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-            assertEquals(
-                listOf("ab and Step 1(optional); glob *.", "ts; _private for emphasis; int *a and int *b"),
-                speech.spoken.takeLast(2),
-            )
-            assertEquals(
-                boundaries,
-                session.state.value.transcript
-                    .last()
-                    .text,
-            )
-            delta("1")
-            backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-            assertEquals("1", speech.spoken.last())
-            delta("[unfinished](https://")
-            backend.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
-            delta("**Fresh**")
-            backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-            assertEquals("Fresh", speech.spoken.last())
-            delta("```kotlin")
-            session.disconnect("test")
-            connectGateway(session)
-            val replacement = requireNotNull(listener)
-            replacement.onOpen(socket, upgradeResponse())
-            replacement.onMessage(socket, """{"kind":"session.ready"}""")
-            replacement.onMessage(socket, """{"kind":"assistant.text.delta","text":"New reply"}""")
-            replacement.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-            assertEquals("New reply", speech.spoken.last())
-        } finally {
-            session.close()
         }
-    }
 
     @Test
     fun `disconnect cancels a remote tool handler before it changes the selected service`() =
         runTest {
             val store = MemoryPreferences()
-            val settings = SettingsRepository(store, settingsScope)
+            val settings = settingsRepository(store)
             val first = settings.addService("First", "https://first.example")
             val second = settings.addService("Second", "https://second.example")
             settings.settings.first { it.activeServiceId == second }
@@ -654,73 +656,75 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
-    fun `device microphone levels follow live input and reset on mute error and disconnect`() {
-        val speech = FakeSpeech()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
+    fun `device microphone levels follow live input and reset on mute error and disconnect`() =
+        runTest {
+            val speech = FakeSpeech()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            try {
+                connectGateway(session)
+                val backend = requireNotNull(listener)
+                backend.onOpen(socket, upgradeResponse())
+                backend.onMessage(socket, """{"kind":"session.ready"}""")
+                backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                speech.microphoneRms.value = 0.01f
+                assertTrue("Ordinary speech must visibly move the meter", session.state.value.micLevel > 0.3f)
+                session.setMicrophoneMode(MicrophoneMode.MUTED)
+                assertEquals(0f, session.state.value.micLevel)
+                speech.microphoneRms.value = 0.1f
+                assertEquals(0f, session.state.value.micLevel)
+                session.setMicrophoneMode(MicrophoneMode.LISTENING)
+                speech.microphoneRms.value = 0.02f
+                assertTrue(session.state.value.micLevel > 0.3f)
+                session.setError("Connection lost")
+                assertEquals(0f, session.state.value.micLevel)
+                speech.microphoneRms.value = 0.03f
+                assertEquals(0f, session.state.value.micLevel)
+                session.disconnect("test")
+                assertEquals(0f, session.state.value.micLevel)
+            } finally {
+                session.close()
             }
-        try {
-            connectGateway(session)
-            val backend = requireNotNull(listener)
-            backend.onOpen(socket, upgradeResponse())
-            backend.onMessage(socket, """{"kind":"session.ready"}""")
-            backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-            speech.microphoneRms.value = 0.01f
-            assertTrue("Ordinary speech must visibly move the meter", session.state.value.micLevel > 0.3f)
-            session.setMicrophoneMode(MicrophoneMode.MUTED)
-            assertEquals(0f, session.state.value.micLevel)
-            speech.microphoneRms.value = 0.1f
-            assertEquals(0f, session.state.value.micLevel)
-            session.setMicrophoneMode(MicrophoneMode.LISTENING)
-            speech.microphoneRms.value = 0.02f
-            assertTrue(session.state.value.micLevel > 0.3f)
-            session.setError("Connection lost")
-            assertEquals(0f, session.state.value.micLevel)
-            speech.microphoneRms.value = 0.03f
-            assertEquals(0f, session.state.value.micLevel)
-            session.disconnect("test")
-            assertEquals(0f, session.state.value.micLevel)
-        } finally {
-            session.close()
         }
-    }
 
     @Test
-    fun `runtime language recovery removes the fault and preserves unrelated errors`() {
-        val speech = FakeSpeech()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
+    fun `runtime language recovery removes the fault and preserves unrelated errors`() =
+        runTest {
+            val speech = FakeSpeech()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            try {
+                connectGateway(session)
+                val backend = requireNotNull(listener)
+                backend.onOpen(socket, upgradeResponse())
+                backend.onMessage(socket, """{"kind":"session.ready"}""")
+                backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                assertTrue(speech.listening)
+                speech.languageState.value = SpeechLanguageState.Missing
+                requireNotNull(speech.errorCallback).invoke("Speech language en-US is not installed")
+                assertFalse(session.state.value.connected)
+                assertNull(session.state.value.failure)
+                session.downloadSpeechLanguage()
+                assertEquals(SpeechLanguageState.Ready, speech.languageState.value)
+                assertNull(session.state.value.failure)
+                assertFalse(session.state.value.connected)
+                session.setError("Gateway unavailable")
+                session.downloadSpeechLanguage()
+                assertEquals("Gateway unavailable", session.state.value.failure)
+            } finally {
+                session.close()
             }
-        try {
-            connectGateway(session)
-            val backend = requireNotNull(listener)
-            backend.onOpen(socket, upgradeResponse())
-            backend.onMessage(socket, """{"kind":"session.ready"}""")
-            backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-            assertTrue(speech.listening)
-            speech.languageState.value = SpeechLanguageState.Missing
-            requireNotNull(speech.errorCallback).invoke("Speech language en-US is not installed")
-            assertFalse(session.state.value.connected)
-            assertNull(session.state.value.failure)
-            session.downloadSpeechLanguage()
-            assertEquals(SpeechLanguageState.Ready, speech.languageState.value)
-            assertNull(session.state.value.failure)
-            assertFalse(session.state.value.connected)
-            session.setError("Gateway unavailable")
-            session.downloadSpeechLanguage()
-            assertEquals("Gateway unavailable", session.state.value.failure)
-        } finally {
-            session.close()
         }
-    }
 
     @Test
     fun `websocket timeouts retain typed causes without parsing provider text`() =
@@ -798,90 +802,92 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
-    fun `missing speech language blocks transport and download does not start voice`() {
-        val speech = FakeSpeech()
-        speech.languageState.value = SpeechLanguageState.Missing
-        var opened = false
-        val session =
-            createSession(speech) { _, _ ->
-                opened = true
-                FakeWebSocket()
+    fun `missing speech language blocks transport and download does not start voice`() =
+        runTest {
+            val speech = FakeSpeech()
+            speech.languageState.value = SpeechLanguageState.Missing
+            var opened = false
+            val session =
+                createSession(speech) { _, _ ->
+                    opened = true
+                    FakeWebSocket()
+                }
+            try {
+                session.connect()
+                assertFalse(opened)
+                assertFalse(session.state.value.connected)
+                assertNull(session.state.value.connectStatus)
+                session.downloadSpeechLanguage()
+                assertEquals(SpeechLanguageState.Ready, speech.languageState.value)
+                assertFalse(opened)
+                connectGateway(session)
+                assertTrue(opened)
+            } finally {
+                session.close()
             }
-        try {
-            session.connect()
-            assertFalse(opened)
-            assertFalse(session.state.value.connected)
-            assertNull(session.state.value.connectStatus)
-            session.downloadSpeechLanguage()
-            assertEquals(SpeechLanguageState.Ready, speech.languageState.value)
-            assertFalse(opened)
-            connectGateway(session)
-            assertTrue(opened)
-        } finally {
-            session.close()
         }
-    }
 
     @Test
-    fun `Android speech end sends recognized text to the remote LLM without a final callback`() {
-        ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val speech = AndroidDeviceSpeech(RuntimeEnvironment.getApplication(), "en-US", "", 1f)
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
+    fun `Android speech end sends recognized text to the remote LLM without a final callback`() =
+        runTest {
+            ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val speech = AndroidDeviceSpeech(RuntimeEnvironment.getApplication(), "en-US", "", 1f)
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            try {
+                val opened = transports.value
+                session.connect()
+                shadowOf(checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())).triggerSupportResult(
+                    android.speech.RecognitionSupport
+                        .Builder()
+                        .addInstalledOnDeviceLanguage("en-US")
+                        .build(),
+                )
+                // The support result reaches the session through the main executor.
+                shadowOf(Looper.getMainLooper()).idle()
+                awaitTransport(opened)
+                val backend = requireNotNull(listener)
+                backend.onOpen(socket, upgradeResponse())
+                backend.onMessage(socket, """{"kind":"session.ready"}""")
+                backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                shadowOf(Looper.getMainLooper()).idle()
+                val disconnected = shadowOf(checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer()))
+                disconnected.triggerOnError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
+                assertTrue("recognizer recovery must preserve the remote LLM connection", session.state.value.connected)
+                assertNull(session.state.value.failure)
+                val recognizer = shadowOf(checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer()))
+                recognizer.triggerOnPartialResults(
+                    Bundle().apply {
+                        putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("What is next"))
+                    },
+                )
+                recognizer.triggerOnEndOfSpeech()
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                assertEquals(1, socket.sent.count { it.contains("user.message") && it.contains("What is next") })
+                assertEquals(
+                    TranscriptEntry(TranscriptSpeaker.USER, "What is next", final = true),
+                    session.state.value.transcript
+                        .single(),
+                )
+                backend.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
+                backend.onMessage(socket, """{"kind":"assistant.text.delta","text":"Your next step."}""")
+                assertEquals(
+                    "Your next step.",
+                    session.state.value.transcript
+                        .last()
+                        .text,
+                )
+            } finally {
+                session.close()
+                shadowOf(Looper.getMainLooper()).idle()
             }
-        try {
-            val opened = transports.value
-            session.connect()
-            shadowOf(checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())).triggerSupportResult(
-                android.speech.RecognitionSupport
-                    .Builder()
-                    .addInstalledOnDeviceLanguage("en-US")
-                    .build(),
-            )
-            // The support result reaches the session through the main executor.
-            shadowOf(Looper.getMainLooper()).idle()
-            awaitTransport(opened)
-            val backend = requireNotNull(listener)
-            backend.onOpen(socket, upgradeResponse())
-            backend.onMessage(socket, """{"kind":"session.ready"}""")
-            backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-            shadowOf(Looper.getMainLooper()).idle()
-            val disconnected = shadowOf(checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer()))
-            disconnected.triggerOnError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
-            assertTrue("recognizer recovery must preserve the remote LLM connection", session.state.value.connected)
-            assertNull(session.state.value.failure)
-            val recognizer = shadowOf(checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer()))
-            recognizer.triggerOnPartialResults(
-                Bundle().apply {
-                    putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("What is next"))
-                },
-            )
-            recognizer.triggerOnEndOfSpeech()
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
-            assertEquals(1, socket.sent.count { it.contains("user.message") && it.contains("What is next") })
-            assertEquals(
-                TranscriptEntry(TranscriptSpeaker.USER, "What is next", final = true),
-                session.state.value.transcript
-                    .single(),
-            )
-            backend.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
-            backend.onMessage(socket, """{"kind":"assistant.text.delta","text":"Your next step."}""")
-            assertEquals(
-                "Your next step.",
-                session.state.value.transcript
-                    .last()
-                    .text,
-            )
-        } finally {
-            session.close()
-            shadowOf(Looper.getMainLooper()).idle()
         }
-    }
 
     @Test
     fun `shared gateway keeps one call and orders switch results before focus context`() =
@@ -901,7 +907,7 @@ class DeviceVoiceSessionTest {
                             )
                     }
                 server.start()
-                val repository = SettingsRepository(MemoryPreferences(), settingsScope)
+                val repository = settingsRepository()
                 val second = repository.addService("Tools only", "https://second.invalid")
                 val first = repository.addService("Sponsor", server.url("/").toString())
                 repository.updateSavedVoiceSetup(null) {
@@ -1114,98 +1120,100 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
-    fun `listens throughout assistant generation and playback`() {
-        val speech = FakeSpeech()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
-            }
+    fun `listens throughout assistant generation and playback`() =
+        runTest {
+            val speech = FakeSpeech()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
 
-        connectGateway(session)
-        val connected = requireNotNull(listener)
-        connected.onOpen(socket, upgradeResponse())
-        assertTrue(socket.sent.single().contains("\"kind\":\"session.setup\""))
+            connectGateway(session)
+            val connected = requireNotNull(listener)
+            connected.onOpen(socket, upgradeResponse())
+            assertTrue(socket.sent.single().contains("\"kind\":\"session.setup\""))
 
-        connected.onMessage(socket, """{"kind":"session.ready"}""")
-        assertTrue(session.state.value.connected)
-        assertFalse("ready sends no model content", socket.sent.any { it.contains("\"kind\":\"user.message\"") })
-        assertTrue("listens once ready", speech.listening)
+            connected.onMessage(socket, """{"kind":"session.ready"}""")
+            assertTrue(session.state.value.connected)
+            assertFalse("ready sends no model content", socket.sent.any { it.contains("\"kind\":\"user.message\"") })
+            assertTrue("listens once ready", speech.listening)
 
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Hello."}""")
-        assertEquals(listOf("Hello."), speech.spoken)
-        assertEquals(
-            "Hello.",
-            session.state.value.transcript
-                .single()
-                .text,
-        )
-        assertTrue("still listening during the assistant turn", speech.listening)
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Hello."}""")
+            assertEquals(listOf("Hello."), speech.spoken)
+            assertEquals(
+                "Hello.",
+                session.state.value.transcript
+                    .single()
+                    .text,
+            )
+            assertTrue("still listening during the assistant turn", speech.listening)
 
-        connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-        assertTrue("starts listening after the turn and speech end", speech.listening)
+            connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+            assertTrue("starts listening after the turn and speech end", speech.listening)
 
-        session.disconnect("test")
-        assertTrue(socket.closed)
-        assertFalse(session.state.value.connected)
-    }
+            session.disconnect("test")
+            assertTrue(socket.closed)
+            assertFalse(session.state.value.connected)
+        }
 
     @Test
-    fun `speech fragments do not split a gateway reply and muted replies finalize on idle`() {
-        val speech = FakeSpeech()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
-            }
-        connectGateway(session)
-        val connected = requireNotNull(listener)
-        connected.onOpen(socket, upgradeResponse())
-        connected.onMessage(socket, """{"kind":"session.ready"}""")
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"First sentence. "}""")
-        assertFalse(
-            session.state.value.transcript
-                .single()
-                .final,
-        )
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Second sentence."}""")
-        assertEquals(
-            listOf(TranscriptEntry(TranscriptSpeaker.ASSISTANT, "First sentence. Second sentence.")),
-            session.state.value.transcript,
-        )
-        connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-        assertTrue(
-            session.state.value.transcript
-                .single()
-                .final,
-        )
-        session.setMicrophoneMode(MicrophoneMode.MUTED)
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Muted reply."}""")
-        assertFalse(
-            session.state.value.transcript
-                .last()
-                .final,
-        )
-        connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-        assertTrue(
-            session.state.value.transcript
-                .last()
-                .final,
-        )
-        assertEquals(2, session.state.value.transcript.size)
-        session.close()
-    }
+    fun `speech fragments do not split a gateway reply and muted replies finalize on idle`() =
+        runTest {
+            val speech = FakeSpeech()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            connectGateway(session)
+            val connected = requireNotNull(listener)
+            connected.onOpen(socket, upgradeResponse())
+            connected.onMessage(socket, """{"kind":"session.ready"}""")
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"First sentence. "}""")
+            assertFalse(
+                session.state.value.transcript
+                    .single()
+                    .final,
+            )
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Second sentence."}""")
+            assertEquals(
+                listOf(TranscriptEntry(TranscriptSpeaker.ASSISTANT, "First sentence. Second sentence.")),
+                session.state.value.transcript,
+            )
+            connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+            assertTrue(
+                session.state.value.transcript
+                    .single()
+                    .final,
+            )
+            session.setMicrophoneMode(MicrophoneMode.MUTED)
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Muted reply."}""")
+            assertFalse(
+                session.state.value.transcript
+                    .last()
+                    .final,
+            )
+            connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+            assertTrue(
+                session.state.value.transcript
+                    .last()
+                    .final,
+            )
+            assertEquals(2, session.state.value.transcript.size)
+            session.close()
+        }
 
     @Test
     @Config(shadows = [VoiceChimeTest.StaticAudioTracks::class])
     fun `speech off shows gateway replies without speaking or chimes`() =
         runTest {
             VoiceChimeTest.StaticAudioTracks.played.clear()
-            val repository = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repository = settingsRepository()
             val gateway = gateway(repository)
             repository.updateSavedVoiceSetup(null) { it.copy(preference = it.preference.withSpeechOff()) }
             repository.settings.first { it.voiceSetup.speechOff }
@@ -1239,73 +1247,75 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
-    fun `gateway reply finalizes while playback and listening overlap`() {
-        val speech = FakeSpeech(completeSpeechImmediately = false)
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
-            }
-        connectGateway(session)
-        val connected = requireNotNull(listener)
-        connected.onOpen(socket, upgradeResponse())
-        connected.onMessage(socket, """{"kind":"session.ready"}""")
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"First sentence. "}""")
-        speech.speechCompletions.removeAt(0).invoke()
-        assertFalse(
-            session.state.value.transcript
-                .single()
-                .final,
-        )
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Last fragment"}""")
-        connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-        assertEquals(
-            listOf(TranscriptEntry(TranscriptSpeaker.ASSISTANT, "First sentence. Last fragment", final = true)),
-            session.state.value.transcript,
-        )
-        assertTrue(session.state.value.speaking)
-        assertTrue(speech.listening)
-        speech.speechCompletions.removeAt(0).invoke()
-        assertFalse(session.state.value.speaking)
-        assertTrue(speech.listening)
-        session.close()
-    }
+    fun `gateway reply finalizes while playback and listening overlap`() =
+        runTest {
+            val speech = FakeSpeech(completeSpeechImmediately = false)
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            connectGateway(session)
+            val connected = requireNotNull(listener)
+            connected.onOpen(socket, upgradeResponse())
+            connected.onMessage(socket, """{"kind":"session.ready"}""")
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"First sentence. "}""")
+            speech.speechCompletions.removeAt(0).invoke()
+            assertFalse(
+                session.state.value.transcript
+                    .single()
+                    .final,
+            )
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Last fragment"}""")
+            connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+            assertEquals(
+                listOf(TranscriptEntry(TranscriptSpeaker.ASSISTANT, "First sentence. Last fragment", final = true)),
+                session.state.value.transcript,
+            )
+            assertTrue(session.state.value.speaking)
+            assertTrue(speech.listening)
+            speech.speechCompletions.removeAt(0).invoke()
+            assertFalse(session.state.value.speaking)
+            assertTrue(speech.listening)
+            session.close()
+        }
 
     @Test
-    fun `interruption closes the reply without leaking its unfinished speech into the next reply`() {
-        val speech = FakeSpeech()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
-            }
-        connectGateway(session)
-        val connected = requireNotNull(listener)
-        connected.onOpen(socket, upgradeResponse())
-        connected.onMessage(socket, """{"kind":"session.ready"}""")
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Interrupted fragment"}""")
-        connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
-        assertTrue(
-            session.state.value.transcript
-                .single()
-                .final,
-        )
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"New reply."}""")
-        connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-        assertEquals(listOf("New reply."), speech.spoken)
-        assertEquals(2, session.state.value.transcript.size)
-        session.close()
-    }
+    fun `interruption closes the reply without leaking its unfinished speech into the next reply`() =
+        runTest {
+            val speech = FakeSpeech()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            connectGateway(session)
+            val connected = requireNotNull(listener)
+            connected.onOpen(socket, upgradeResponse())
+            connected.onMessage(socket, """{"kind":"session.ready"}""")
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Interrupted fragment"}""")
+            connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+            assertTrue(
+                session.state.value.transcript
+                    .single()
+                    .final,
+            )
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"New reply."}""")
+            connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+            assertEquals(listOf("New reply."), speech.spoken)
+            assertEquals(2, session.state.value.transcript.size)
+            session.close()
+        }
 
     @Test
     fun `local reply remains one finalized row across speech fragments and tool rounds`() =
         runTest {
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             val conversation = localConversation(repo)
             val owner =
                 preparedLocalModel(repo, conversation) { request ->
@@ -1448,216 +1458,224 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
-    fun `partial recognition replaces draft and final recognition submits one message`() {
-        val speech = FakeSpeech()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
-            }
-        connectGateway(session)
-        val connected = requireNotNull(listener)
-        connected.onOpen(socket, upgradeResponse())
-        connected.onMessage(socket, """{"kind":"session.ready"}""")
-        connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-        val partial = requireNotNull(speech.partialCallback)
-        val result = requireNotNull(speech.resultCallback)
-        val sentBefore = socket.sent.size
-        partial("Send a")
-        partial("Send the message")
-        assertEquals(
-            listOf(TranscriptEntry(TranscriptSpeaker.USER, "Send the message", final = false)),
-            session.state.value.transcript,
-        )
-        assertEquals(sentBefore, socket.sent.size)
-        result("Send the final message")
-        assertEquals(
-            listOf(TranscriptEntry(TranscriptSpeaker.USER, "Send the final message", final = true)),
-            session.state.value.transcript,
-        )
-        assertEquals(sentBefore + 1, socket.sent.size)
-        result("Duplicate result")
-        partial("Late partial")
-        connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-        partial("Stale partial from previous utterance")
-        result("Stale final from previous utterance")
-        assertEquals(
-            "Send the final message",
-            session.state.value.transcript
-                .single()
-                .text,
-        )
-        assertEquals(sentBefore + 1, socket.sent.size)
-        session.close()
-    }
+    fun `partial recognition replaces draft and final recognition submits one message`() =
+        runTest {
+            val speech = FakeSpeech()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            connectGateway(session)
+            val connected = requireNotNull(listener)
+            connected.onOpen(socket, upgradeResponse())
+            connected.onMessage(socket, """{"kind":"session.ready"}""")
+            connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+            val partial = requireNotNull(speech.partialCallback)
+            val result = requireNotNull(speech.resultCallback)
+            val sentBefore = socket.sent.size
+            partial("Send a")
+            partial("Send the message")
+            assertEquals(
+                listOf(TranscriptEntry(TranscriptSpeaker.USER, "Send the message", final = false)),
+                session.state.value.transcript,
+            )
+            assertEquals(sentBefore, socket.sent.size)
+            result("Send the final message")
+            assertEquals(
+                listOf(TranscriptEntry(TranscriptSpeaker.USER, "Send the final message", final = true)),
+                session.state.value.transcript,
+            )
+            assertEquals(sentBefore + 1, socket.sent.size)
+            result("Duplicate result")
+            partial("Late partial")
+            connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+            partial("Stale partial from previous utterance")
+            result("Stale final from previous utterance")
+            assertEquals(
+                "Send the final message",
+                session.state.value.transcript
+                    .single()
+                    .text,
+            )
+            assertEquals(sentBefore + 1, socket.sent.size)
+            session.close()
+        }
 
     @Test
-    fun `mute preserves drafts while idle and disconnect discard them and retired callbacks are ignored`() {
-        val speech = FakeSpeech()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
-            }
-        connectGateway(session)
-        val connected = requireNotNull(listener)
-        connected.onOpen(socket, upgradeResponse())
-        connected.onMessage(socket, """{"kind":"session.ready"}""")
-        connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-        val retired = requireNotNull(speech.partialCallback)
-        retired("Unfinished")
-        requireNotNull(speech.idle).invoke()
-        assertTrue(
-            session.state.value.transcript
-                .isEmpty(),
-        )
-        retired("Late hypothesis")
-        assertTrue(
-            session.state.value.transcript
-                .isEmpty(),
-        )
-        val beforeMutePartial = requireNotNull(speech.partialCallback)
-        val beforeMuteResult = requireNotNull(speech.resultCallback)
-        beforeMutePartial("Another draft")
-        val draft = session.state.value.transcript
-        val sentBeforeMute = socket.sent.size
-        session.setMicrophoneMode(MicrophoneMode.MUTED)
-        assertEquals(draft, session.state.value.transcript)
-        assertFalse(session.state.value.listening)
-        assertTrue(session.state.value.muted)
-        beforeMutePartial("Late muted hypothesis")
-        beforeMuteResult("Late muted result")
-        assertEquals(draft, session.state.value.transcript)
-        assertEquals(sentBeforeMute, socket.sent.size)
-        session.setMicrophoneMode(MicrophoneMode.LISTENING)
-        assertEquals(draft, session.state.value.transcript)
-        assertTrue(session.state.value.listening)
-        beforeMutePartial("Late previous hypothesis")
-        beforeMuteResult("Late previous result")
-        assertEquals(draft, session.state.value.transcript)
-        assertEquals(sentBeforeMute, socket.sent.size)
-        requireNotNull(speech.partialCallback)("New draft")
-        requireNotNull(speech.partialCallback)("")
-        assertTrue(
-            session.state.value.transcript
-                .isEmpty(),
-        )
-        val beforeDisconnect = requireNotNull(speech.partialCallback)
-        beforeDisconnect("Disconnected draft")
-        session.disconnect("test")
-        beforeDisconnect("Late disconnected draft")
-        assertTrue(
-            session.state.value.transcript
-                .isEmpty(),
-        )
-        session.close()
-    }
+    fun `mute preserves drafts while idle and disconnect discard them and retired callbacks are ignored`() =
+        runTest {
+            val speech = FakeSpeech()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            connectGateway(session)
+            val connected = requireNotNull(listener)
+            connected.onOpen(socket, upgradeResponse())
+            connected.onMessage(socket, """{"kind":"session.ready"}""")
+            connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+            val retired = requireNotNull(speech.partialCallback)
+            retired("Unfinished")
+            requireNotNull(speech.idle).invoke()
+            assertTrue(
+                session.state.value.transcript
+                    .isEmpty(),
+            )
+            retired("Late hypothesis")
+            assertTrue(
+                session.state.value.transcript
+                    .isEmpty(),
+            )
+            val beforeMutePartial = requireNotNull(speech.partialCallback)
+            val beforeMuteResult = requireNotNull(speech.resultCallback)
+            beforeMutePartial("Another draft")
+            val draft = session.state.value.transcript
+            val sentBeforeMute = socket.sent.size
+            session.setMicrophoneMode(MicrophoneMode.MUTED)
+            assertEquals(draft, session.state.value.transcript)
+            assertFalse(session.state.value.listening)
+            assertTrue(session.state.value.muted)
+            beforeMutePartial("Late muted hypothesis")
+            beforeMuteResult("Late muted result")
+            assertEquals(draft, session.state.value.transcript)
+            assertEquals(sentBeforeMute, socket.sent.size)
+            session.setMicrophoneMode(MicrophoneMode.LISTENING)
+            assertEquals(draft, session.state.value.transcript)
+            assertTrue(session.state.value.listening)
+            beforeMutePartial("Late previous hypothesis")
+            beforeMuteResult("Late previous result")
+            assertEquals(draft, session.state.value.transcript)
+            assertEquals(sentBeforeMute, socket.sent.size)
+            requireNotNull(speech.partialCallback)("New draft")
+            requireNotNull(speech.partialCallback)("")
+            assertTrue(
+                session.state.value.transcript
+                    .isEmpty(),
+            )
+            val beforeDisconnect = requireNotNull(speech.partialCallback)
+            beforeDisconnect("Disconnected draft")
+            session.disconnect("test")
+            beforeDisconnect("Late disconnected draft")
+            assertTrue(
+                session.state.value.transcript
+                    .isEmpty(),
+            )
+            session.close()
+        }
 
     @Test
-    fun `barge in stops queued playback and suppresses stale reply until replacement turn`() {
-        val speech = FakeSpeech(completeSpeechImmediately = false)
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
-            }
-        connectGateway(session)
-        val connected = requireNotNull(listener)
-        connected.onOpen(socket, upgradeResponse())
-        connected.onMessage(socket, """{"kind":"session.ready"}""")
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"First. Second."}""")
-        assertTrue(session.state.value.listening)
-        assertTrue(session.state.value.speaking)
-        val retiredPlayback = speech.speechCompletions.toList()
-        val stopsBefore = speech.stops
-        val partial = requireNotNull(speech.partialCallback)
-        partial("Wait")
-        partial("Wait please")
-        assertFalse(session.state.value.speaking)
-        assertTrue(session.state.value.listening)
-        assertEquals(stopsBefore + 1, speech.stops)
-        assertEquals(1, socket.sent.count { it.contains("turn.cancel") })
-        connected.onMessage(socket, """{"kind":"tool.call","id":"late","name":"example_tool","args":{}}""")
-        assertTrue(
-            "Retire a cancelled tool without executing it",
-            socket.sent.any {
-                it.contains("tool.result") && it.contains("late") && it.contains("Turn was interrupted")
-            },
-        )
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Discard this."}""")
-        requireNotNull(speech.resultCallback)("Wait please")
-        // A status already in flight from the cancelled reply cannot reopen playback.
-        connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Also discard this."}""")
-        connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
-        connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Replacement."}""")
-        assertEquals(listOf("First.", "Second.", "Replacement."), speech.spoken)
-        retiredPlayback.forEach { it() }
-        assertTrue("late playback callbacks cannot finish the replacement", session.state.value.speaking)
-        assertEquals(
-            listOf(
-                TranscriptEntry(TranscriptSpeaker.ASSISTANT, "First. Second.", final = true),
-                TranscriptEntry(TranscriptSpeaker.USER, "Wait please", final = true),
-                TranscriptEntry(TranscriptSpeaker.ASSISTANT, "Replacement."),
-            ),
-            session.state.value.transcript,
-        )
-        session.close()
-    }
+    fun `barge in stops queued playback and suppresses stale reply until replacement turn`() =
+        runTest {
+            val speech = FakeSpeech(completeSpeechImmediately = false)
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            connectGateway(session)
+            val connected = requireNotNull(listener)
+            connected.onOpen(socket, upgradeResponse())
+            connected.onMessage(socket, """{"kind":"session.ready"}""")
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"First. Second."}""")
+            assertTrue(session.state.value.listening)
+            assertTrue(session.state.value.speaking)
+            val retiredPlayback = speech.speechCompletions.toList()
+            val stopsBefore = speech.stops
+            val partial = requireNotNull(speech.partialCallback)
+            partial("Wait")
+            partial("Wait please")
+            assertFalse(session.state.value.speaking)
+            assertTrue(session.state.value.listening)
+            assertEquals(stopsBefore + 1, speech.stops)
+            assertEquals(1, socket.sent.count { it.contains("turn.cancel") })
+            connected.onMessage(socket, """{"kind":"tool.call","id":"late","name":"example_tool","args":{}}""")
+            assertTrue(
+                "Retire a cancelled tool without executing it",
+                socket.sent.any {
+                    it.contains("tool.result") && it.contains("late") && it.contains("Turn was interrupted")
+                },
+            )
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Discard this."}""")
+            requireNotNull(speech.resultCallback)("Wait please")
+            // A status already in flight from the cancelled reply cannot reopen playback.
+            connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Also discard this."}""")
+            connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+            connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Replacement."}""")
+            assertEquals(listOf("First.", "Second.", "Replacement."), speech.spoken)
+            retiredPlayback.forEach { it() }
+            assertTrue("late playback callbacks cannot finish the replacement", session.state.value.speaking)
+            assertEquals(
+                listOf(
+                    TranscriptEntry(TranscriptSpeaker.ASSISTANT, "First. Second.", final = true),
+                    TranscriptEntry(TranscriptSpeaker.USER, "Wait please", final = true),
+                    TranscriptEntry(TranscriptSpeaker.ASSISTANT, "Replacement."),
+                ),
+                session.state.value.transcript,
+            )
+            session.close()
+        }
 
     @Test
-    fun `rapid utterances cancel pending turns and acknowledge only their own cancellations`() {
-        val speech = FakeSpeech()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
-            }
-        connectGateway(session)
-        val connected = requireNotNull(listener)
-        connected.onOpen(socket, upgradeResponse())
-        connected.onMessage(socket, """{"kind":"session.ready"}""")
-        requireNotNull(speech.partialCallback)("A")
-        requireNotNull(speech.resultCallback)("A")
-        requireNotNull(speech.partialCallback)("B")
-        assertEquals("Cancel pending A", 1, socket.sent.count { it.contains("turn.cancel") })
-        requireNotNull(speech.resultCallback)("B")
-        connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Discard A."}""")
-        assertTrue(speech.spoken.isEmpty())
-        connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
-        connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
-        requireNotNull(speech.partialCallback)("C")
-        assertEquals("Cancel replacement B before its first delta", 2, socket.sent.count { it.contains("turn.cancel") })
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Discard B."}""")
-        assertTrue(speech.spoken.isEmpty())
-        requireNotNull(speech.resultCallback)("C")
-        connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
-        connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
-        connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Final reply."}""")
-        assertEquals(listOf("Final reply."), speech.spoken)
-        assertEquals(
-            listOf("A", "B", "C", "Final reply."),
-            session.state.value.transcript
-                .map { it.text },
-        )
-        session.close()
-    }
+    fun `rapid utterances cancel pending turns and acknowledge only their own cancellations`() =
+        runTest {
+            val speech = FakeSpeech()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            connectGateway(session)
+            val connected = requireNotNull(listener)
+            connected.onOpen(socket, upgradeResponse())
+            connected.onMessage(socket, """{"kind":"session.ready"}""")
+            requireNotNull(speech.partialCallback)("A")
+            requireNotNull(speech.resultCallback)("A")
+            requireNotNull(speech.partialCallback)("B")
+            assertEquals("Cancel pending A", 1, socket.sent.count { it.contains("turn.cancel") })
+            requireNotNull(speech.resultCallback)("B")
+            connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Discard A."}""")
+            assertTrue(speech.spoken.isEmpty())
+            connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+            connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
+            requireNotNull(speech.partialCallback)("C")
+            assertEquals(
+                "Cancel replacement B before its first delta",
+                2,
+                socket.sent.count { it.contains("turn.cancel") },
+            )
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Discard B."}""")
+            assertTrue(speech.spoken.isEmpty())
+            requireNotNull(speech.resultCallback)("C")
+            connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+            connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
+            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Final reply."}""")
+            assertEquals(listOf("Final reply."), speech.spoken)
+            assertEquals(
+                listOf("A", "B", "C", "Final reply."),
+                session.state.value.transcript
+                    .map { it.text },
+            )
+            session.close()
+        }
 
     @Test
     fun `local barge in drains inference and ignores stale deltas tools and completion`() =
         runTest {
             val speech = FakeSpeech(completeSpeechImmediately = false)
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             val conversation = localConversation(repo)
             val release = CompletableDeferred<Unit>()
             val requests = mutableListOf<String>()
@@ -1714,7 +1732,7 @@ class DeviceVoiceSessionTest {
     fun `close cancels a local turn still in progress`() =
         runTest {
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             val conversation = localConversation(repo)
             val started = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
@@ -1752,7 +1770,7 @@ class DeviceVoiceSessionTest {
     fun `canceled local inference releases queued alerts when recognition ends without final speech`() =
         runTest {
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             val conversation = localConversation(repo)
             val release = CompletableDeferred<Unit>()
             val requests = mutableListOf<String>()
@@ -1787,330 +1805,341 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
-    fun `device session sends the selected speech language`() {
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(FakeSpeech(), languageTag = "fr-CA") { _, captured ->
-                listener = captured
-                socket
-            }
-        connectGateway(session)
-        requireNotNull(listener).onOpen(socket, upgradeResponse())
-        val setup =
-            kotlinx.serialization.json.Json.decodeFromString<com.fghbuild.voicegateway.sdk.v2.SessionSetup>(
-                socket.sent.single(),
-            )
-        assertEquals("fr-CA", setup.voice.language)
-        session.close()
-    }
+    fun `device session sends the selected speech language`() =
+        runTest {
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(FakeSpeech(), languageTag = "fr-CA") { _, captured ->
+                    listener = captured
+                    socket
+                }
+            connectGateway(session)
+            requireNotNull(listener).onOpen(socket, upgradeResponse())
+            val setup =
+                kotlinx.serialization.json.Json.decodeFromString<com.fghbuild.voicegateway.sdk.v2.SessionSetup>(
+                    socket.sent.single(),
+                )
+            assertEquals("fr-CA", setup.voice.language)
+            session.close()
+        }
 
     @Test
-    fun `device session setup carries its conversation identity`() {
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(FakeSpeech()) { _, captured ->
-                listener = captured
-                socket
-            }
-        connectGateway(session, conversationID = "conversation-1")
-        requireNotNull(listener).onOpen(socket, upgradeResponse())
-        val setup =
-            kotlinx.serialization.json.Json.decodeFromString<com.fghbuild.voicegateway.sdk.v2.SessionSetup>(
-                socket.sent.single(),
-            )
-        assertEquals("conversation-1", setup.conversationID)
-        session.close()
-    }
+    fun `device session setup carries its conversation identity`() =
+        runTest {
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(FakeSpeech()) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            connectGateway(session, conversationID = "conversation-1")
+            requireNotNull(listener).onOpen(socket, upgradeResponse())
+            val setup =
+                kotlinx.serialization.json.Json.decodeFromString<com.fghbuild.voicegateway.sdk.v2.SessionSetup>(
+                    socket.sent.single(),
+                )
+            assertEquals("conversation-1", setup.conversationID)
+            session.close()
+        }
 
     @Test
-    fun `mute stops listening until unmuted`() {
-        val speech = FakeSpeech()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
-            }
+    fun `mute stops listening until unmuted`() =
+        runTest {
+            val speech = FakeSpeech()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
 
-        connectGateway(session)
-        val connected = requireNotNull(listener)
-        connected.onOpen(socket, upgradeResponse())
-        connected.onMessage(socket, """{"kind":"session.ready"}""")
-        connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-        assertTrue(speech.listening)
-
-        session.setMicrophoneMode(MicrophoneMode.MUTED)
-        assertTrue(session.state.value.muted)
-        assertFalse(speech.listening)
-
-        session.setMicrophoneMode(MicrophoneMode.LISTENING)
-        assertFalse(session.state.value.muted)
-        assertTrue(speech.listening)
-    }
-
-    @Test
-    fun `mute once returns to listening after the whole reply and full mute preserves speaker output`() {
-        val speech = FakeSpeech(completeSpeechImmediately = false)
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
-            }
-        try {
             connectGateway(session)
             val connected = requireNotNull(listener)
             connected.onOpen(socket, upgradeResponse())
             connected.onMessage(socket, """{"kind":"session.ready"}""")
             connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-            speech.microphoneRms.value = 0.01f
-            assertTrue(session.state.value.micLevel > 0.3f)
-            session.setMicrophoneMode(MicrophoneMode.MUTE_ONCE)
-            assertFalse(speech.listening)
-            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"First fragment."}""")
-            assertFalse(speech.listening)
-            speech.microphoneRms.value = 0.02f
-            assertEquals(0f, session.state.value.micLevel)
-            assertTrue(session.state.value.muted)
-            speech.speechCompletions.removeAt(0).invoke()
-            assertFalse(speech.listening)
-            assertEquals(MicrophoneMode.MUTE_ONCE, session.state.value.microphoneMode)
-            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Final fragment."}""")
-            connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-            assertEquals(MicrophoneMode.MUTE_ONCE, session.state.value.microphoneMode)
-            speech.speechCompletions.removeAt(0).invoke()
             assertTrue(speech.listening)
-            assertEquals(MicrophoneMode.LISTENING, session.state.value.microphoneMode)
-            speech.microphoneRms.value = 0.03f
-            assertTrue(session.state.value.micLevel > 0.3f)
-            session.setMicrophoneMode(MicrophoneMode.MUTE_ONCE)
-            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Interrupted."}""")
-            connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
-            assertTrue(speech.listening)
-            assertEquals(MicrophoneMode.LISTENING, session.state.value.microphoneMode)
+
             session.setMicrophoneMode(MicrophoneMode.MUTED)
+            assertTrue(session.state.value.muted)
             assertFalse(speech.listening)
-            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Still audible."}""")
-            connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-            assertTrue(speech.spoken.contains("Still audible."))
-            speech.speechCompletions.last().invoke()
-            assertFalse(speech.listening)
-            assertEquals(MicrophoneMode.MUTED, session.state.value.microphoneMode)
+
             session.setMicrophoneMode(MicrophoneMode.LISTENING)
+            assertFalse(session.state.value.muted)
             assertTrue(speech.listening)
-        } finally {
-            session.close()
         }
-    }
 
     @Test
-    fun `mute tool ignores one utterance after acknowledgment playback`() {
-        val speech = FakeSpeech(completeSpeechImmediately = false)
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
+    fun `mute once returns to listening after the whole reply and full mute preserves speaker output`() =
+        runTest {
+            val speech = FakeSpeech(completeSpeechImmediately = false)
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            try {
+                connectGateway(session)
+                val connected = requireNotNull(listener)
+                connected.onOpen(socket, upgradeResponse())
+                connected.onMessage(socket, """{"kind":"session.ready"}""")
+                connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                speech.microphoneRms.value = 0.01f
+                assertTrue(session.state.value.micLevel > 0.3f)
+                session.setMicrophoneMode(MicrophoneMode.MUTE_ONCE)
+                assertFalse(speech.listening)
+                connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"First fragment."}""")
+                assertFalse(speech.listening)
+                speech.microphoneRms.value = 0.02f
+                assertEquals(0f, session.state.value.micLevel)
+                assertTrue(session.state.value.muted)
+                speech.speechCompletions.removeAt(0).invoke()
+                assertFalse(speech.listening)
+                assertEquals(MicrophoneMode.MUTE_ONCE, session.state.value.microphoneMode)
+                connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Final fragment."}""")
+                connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                assertEquals(MicrophoneMode.MUTE_ONCE, session.state.value.microphoneMode)
+                speech.speechCompletions.removeAt(0).invoke()
+                assertTrue(speech.listening)
+                assertEquals(MicrophoneMode.LISTENING, session.state.value.microphoneMode)
+                speech.microphoneRms.value = 0.03f
+                assertTrue(session.state.value.micLevel > 0.3f)
+                session.setMicrophoneMode(MicrophoneMode.MUTE_ONCE)
+                connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Interrupted."}""")
+                connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+                assertTrue(speech.listening)
+                assertEquals(MicrophoneMode.LISTENING, session.state.value.microphoneMode)
+                session.setMicrophoneMode(MicrophoneMode.MUTED)
+                assertFalse(speech.listening)
+                connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Still audible."}""")
+                connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                assertTrue(speech.spoken.contains("Still audible."))
+                speech.speechCompletions.last().invoke()
+                assertFalse(speech.listening)
+                assertEquals(MicrophoneMode.MUTED, session.state.value.microphoneMode)
+                session.setMicrophoneMode(MicrophoneMode.LISTENING)
+                assertTrue(speech.listening)
+            } finally {
+                session.close()
             }
-        try {
+        }
+
+    @Test
+    fun `mute tool ignores one utterance after acknowledgment playback`() =
+        runTest {
+            val speech = FakeSpeech(completeSpeechImmediately = false)
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
+            try {
+                connectGateway(session)
+                val connected = requireNotNull(listener)
+                connected.onOpen(socket, upgradeResponse())
+                connected.onMessage(socket, """{"kind":"session.ready"}""")
+                connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
+                connected.onMessage(socket, """{"kind":"tool.call","id":"mute-1","name":"mute","args":{}}""")
+                connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Okay."}""")
+                connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                assertFalse(speech.listening)
+                speech.speechCompletions.single().invoke()
+                assertTrue(speech.listening)
+
+                val before = socket.sent.toList()
+                val transcript = session.state.value.transcript
+                requireNotNull(speech.partialCallback)("Ignore")
+                requireNotNull(speech.resultCallback)("Ignore this")
+                assertEquals(before, socket.sent)
+                assertEquals(transcript, session.state.value.transcript)
+
+                requireNotNull(speech.resultCallback)("Continue")
+                val user = Json.decodeFromString<UserMessage>(socket.sent.last())
+                assertEquals("Continue", user.text)
+            } finally {
+                session.close()
+            }
+        }
+
+    @Test
+    fun `restarts listening after an empty recognition result`() =
+        runTest {
+            val speech = FakeSpeech()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
+
             connectGateway(session)
             val connected = requireNotNull(listener)
             connected.onOpen(socket, upgradeResponse())
             connected.onMessage(socket, """{"kind":"session.ready"}""")
-            connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
-            connected.onMessage(socket, """{"kind":"tool.call","id":"mute-1","name":"mute","args":{}}""")
-            connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Okay."}""")
             connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-            assertFalse(speech.listening)
-            speech.speechCompletions.single().invoke()
             assertTrue(speech.listening)
 
-            val before = socket.sent.toList()
-            val transcript = session.state.value.transcript
-            requireNotNull(speech.partialCallback)("Ignore")
-            requireNotNull(speech.resultCallback)("Ignore this")
-            assertEquals(before, socket.sent)
-            assertEquals(transcript, session.state.value.transcript)
+            val idle = requireNotNull(speech.idle)
+            speech.listening = false
+            idle()
 
-            requireNotNull(speech.resultCallback)("Continue")
-            val user = Json.decodeFromString<UserMessage>(socket.sent.last())
-            assertEquals("Continue", user.text)
-        } finally {
-            session.close()
+            assertTrue("listening restarts after an empty result", speech.listening)
         }
-    }
 
     @Test
-    fun `restarts listening after an empty recognition result`() {
-        val speech = FakeSpeech()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
-            }
+    fun `ignores recognition callbacks from a superseded attempt`() =
+        runTest {
+            val speech = FakeSpeech()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(speech) { _, captured ->
+                    listener = captured
+                    socket
+                }
 
-        connectGateway(session)
-        val connected = requireNotNull(listener)
-        connected.onOpen(socket, upgradeResponse())
-        connected.onMessage(socket, """{"kind":"session.ready"}""")
-        connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-        assertTrue(speech.listening)
+            connectGateway(session)
+            val connected = requireNotNull(listener)
+            connected.onOpen(socket, upgradeResponse())
+            connected.onMessage(socket, """{"kind":"session.ready"}""")
+            connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+            val staleIdle = requireNotNull(speech.idle)
 
-        val idle = requireNotNull(speech.idle)
-        speech.listening = false
-        idle()
+            session.connect()
+            val reopened = requireNotNull(listener)
+            reopened.onOpen(socket, upgradeResponse())
+            reopened.onMessage(socket, """{"kind":"session.ready"}""")
+            reopened.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+            val startsBefore = speech.listeningStarts
 
-        assertTrue("listening restarts after an empty result", speech.listening)
-    }
+            staleIdle()
 
-    @Test
-    fun `ignores recognition callbacks from a superseded attempt`() {
-        val speech = FakeSpeech()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(speech) { _, captured ->
-                listener = captured
-                socket
-            }
-
-        connectGateway(session)
-        val connected = requireNotNull(listener)
-        connected.onOpen(socket, upgradeResponse())
-        connected.onMessage(socket, """{"kind":"session.ready"}""")
-        connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-        val staleIdle = requireNotNull(speech.idle)
-
-        session.connect()
-        val reopened = requireNotNull(listener)
-        reopened.onOpen(socket, upgradeResponse())
-        reopened.onMessage(socket, """{"kind":"session.ready"}""")
-        reopened.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
-        val startsBefore = speech.listeningStarts
-
-        staleIdle()
-
-        assertEquals("stale recognition must not restart listening", startsBefore, speech.listeningStarts)
-    }
+            assertEquals("stale recognition must not restart listening", startsBefore, speech.listeningStarts)
+        }
 
     @Test
-    fun `starts and activates the Telecom call and ends it on overlay disconnect`() {
-        val calls = FakeVoiceCallController()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val repo = SettingsRepository(MemoryPreferences(), settingsScope)
-        val gateway = gateway(repo)
-        val session =
-            createSession(
-                FakeSpeech(),
-                calls,
-                settingsRepo = repo,
-                conversation = gateway.conversation,
-            ) { _, captured ->
-                listener = captured
-                socket
-            }
+    fun `starts and activates the Telecom call and ends it on overlay disconnect`() =
+        runTest {
+            val calls = FakeVoiceCallController()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val repo = settingsRepository()
+            val gateway = gateway(repo)
+            val session =
+                createSession(
+                    FakeSpeech(),
+                    calls,
+                    settingsRepo = repo,
+                    conversation = gateway.conversation,
+                ) { _, captured ->
+                    listener = captured
+                    socket
+                }
 
-        connectGateway(session)
-        requireNotNull(listener).onOpen(socket, upgradeResponse())
-        requireNotNull(listener).onMessage(socket, """{"kind":"session.ready"}""")
-        assertEquals(1, calls.started)
-        assertEquals("Test Server", calls.serverName)
-        assertEquals(gateway.serviceID, calls.serverID)
-        assertEquals(1, calls.activated)
+            connectGateway(session)
+            requireNotNull(listener).onOpen(socket, upgradeResponse())
+            requireNotNull(listener).onMessage(socket, """{"kind":"session.ready"}""")
+            assertEquals(1, calls.started)
+            assertEquals("Test Server", calls.serverName)
+            assertEquals(gateway.serviceID, calls.serverID)
+            assertEquals(1, calls.activated)
 
-        calls.audio.value =
-            CallAudioState(
-                devices = listOf(AudioDevice(7, 1, "Earpiece"), AudioDevice(8, 2, "Headphones")),
-                selectedDeviceId = 7,
+            calls.audio.value =
+                CallAudioState(
+                    devices = listOf(AudioDevice(7, 1, "Earpiece"), AudioDevice(8, 2, "Headphones")),
+                    selectedDeviceId = 7,
+                )
+            assertEquals(
+                "Earpiece",
+                session.state.value.availableDevices
+                    .first()
+                    .name,
             )
-        assertEquals(
-            "Earpiece",
-            session.state.value.availableDevices
-                .first()
-                .name,
-        )
-        session.selectAudioDevice(8)
-        assertEquals(8, calls.selectedDevice)
-        assertEquals("selection waits for Telecom confirmation", 7, session.state.value.selectedDeviceId)
-        calls.audio.value = calls.audio.value.copy(selectedDeviceId = 8)
-        assertEquals(8, session.state.value.selectedDeviceId)
+            session.selectAudioDevice(8)
+            assertEquals(8, calls.selectedDevice)
+            assertEquals("selection waits for Telecom confirmation", 7, session.state.value.selectedDeviceId)
+            calls.audio.value = calls.audio.value.copy(selectedDeviceId = 8)
+            assertEquals(8, session.state.value.selectedDeviceId)
 
-        session.disconnect("test")
+            session.disconnect("test")
 
-        assertEquals(1, calls.endedLocal)
-    }
+            assertEquals(1, calls.endedLocal)
+        }
 
     @Test
-    fun `reports a rejected Telecom call before opening the session`() {
-        val calls = FakeVoiceCallController(startResult = false)
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(FakeSpeech(), calls) { _, captured ->
-                listener = captured
-                FakeWebSocket()
-            }
+    fun `reports a rejected Telecom call before opening the session`() =
+        runTest {
+            val calls = FakeVoiceCallController(startResult = false)
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(FakeSpeech(), calls) { _, captured ->
+                    listener = captured
+                    FakeWebSocket()
+                }
 
-        session.connect()
-        awaitSignal("The rejected call never failed") { session.state.first { it.failure != null } }
+            session.connect()
+            awaitSignal("The rejected call never failed") { session.state.first { it.failure != null } }
 
-        assertTrue(session.state.value.failure != null)
-        assertEquals(1, calls.started)
-        assertEquals(0, calls.activated)
-        assertTrue("WebSocket must not open when Telecom rejects the call", listener == null)
-    }
-
-    @Test
-    fun `telecom hang-up disconnects once and ignores duplicates`() {
-        val calls = FakeVoiceCallController()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(FakeSpeech(), calls) { _, captured ->
-                listener = captured
-                socket
-            }
-
-        connectGateway(session)
-        requireNotNull(listener).onOpen(socket, upgradeResponse())
-        requireNotNull(listener).onMessage(socket, """{"kind":"session.ready"}""")
-
-        calls.telecomDisconnect()
-        assertFalse(session.state.value.connected)
-        assertEquals("Telecom hang-up must not re-disconnect", 0, calls.endedLocal)
-
-        calls.telecomDisconnect()
-        assertFalse(session.state.value.connected)
-        assertEquals(0, calls.endedLocal)
-        assertEquals("a hang-up is not a failure", null, session.state.value.failure)
-    }
+            assertTrue(session.state.value.failure != null)
+            assertEquals(1, calls.started)
+            assertEquals(0, calls.activated)
+            assertTrue("WebSocket must not open when Telecom rejects the call", listener == null)
+        }
 
     @Test
-    fun `telecom yielding to another call reports why voice ended`() {
-        val calls = FakeVoiceCallController()
-        val socket = FakeWebSocket()
-        var listener: WebSocketListener? = null
-        val session =
-            createSession(FakeSpeech(), calls) { _, captured ->
-                listener = captured
-                socket
-            }
+    fun `telecom hang-up disconnects once and ignores duplicates`() =
+        runTest {
+            val calls = FakeVoiceCallController()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(FakeSpeech(), calls) { _, captured ->
+                    listener = captured
+                    socket
+                }
 
-        connectGateway(session)
-        requireNotNull(listener).onOpen(socket, upgradeResponse())
-        requireNotNull(listener).onMessage(socket, """{"kind":"session.ready"}""")
+            connectGateway(session)
+            requireNotNull(listener).onOpen(socket, upgradeResponse())
+            requireNotNull(listener).onMessage(socket, """{"kind":"session.ready"}""")
 
-        calls.telecomDisconnect(VOICE_CALL_PREEMPTED_ERROR)
-        assertFalse(session.state.value.connected)
-        assertEquals(VOICE_CALL_PREEMPTED_ERROR, session.state.value.failure)
-    }
+            calls.telecomDisconnect()
+            assertFalse(session.state.value.connected)
+            assertEquals("Telecom hang-up must not re-disconnect", 0, calls.endedLocal)
+
+            calls.telecomDisconnect()
+            assertFalse(session.state.value.connected)
+            assertEquals(0, calls.endedLocal)
+            assertEquals("a hang-up is not a failure", null, session.state.value.failure)
+        }
+
+    @Test
+    fun `telecom yielding to another call reports why voice ended`() =
+        runTest {
+            val calls = FakeVoiceCallController()
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(FakeSpeech(), calls) { _, captured ->
+                    listener = captured
+                    socket
+                }
+
+            connectGateway(session)
+            requireNotNull(listener).onOpen(socket, upgradeResponse())
+            requireNotNull(listener).onMessage(socket, """{"kind":"session.ready"}""")
+
+            calls.telecomDisconnect(VOICE_CALL_PREEMPTED_ERROR)
+            assertFalse(session.state.value.connected)
+            assertEquals(VOICE_CALL_PREEMPTED_ERROR, session.state.value.failure)
+        }
 
     @Test
     fun `textSessionWebSocketURL maps gateway schemes and path`() {
@@ -2125,21 +2154,22 @@ class DeviceVoiceSessionTest {
     }
 
     @Test
-    fun `text handshake pins selected choice and preserves authentication headers`() {
-        val repo = SettingsRepository(MemoryPreferences(), settingsScope)
-        val gateway = gateway(repo, bearer = "scoped")
-        var request: Request? = null
-        val session =
-            createSession(FakeSpeech(), settingsRepo = repo, conversation = gateway.conversation) { captured, _ ->
-                request = captured
-                FakeWebSocket()
-            }
-        connectGateway(session)
-        val handshake = requireNotNull(request)
-        assertEquals("text", handshake.url.queryParameter("choiceID"))
-        assertEquals("Bearer scoped", handshake.header("Authorization"))
-        session.close()
-    }
+    fun `text handshake pins selected choice and preserves authentication headers`() =
+        runTest {
+            val repo = settingsRepository()
+            val gateway = gateway(repo, bearer = "scoped")
+            var request: Request? = null
+            val session =
+                createSession(FakeSpeech(), settingsRepo = repo, conversation = gateway.conversation) { captured, _ ->
+                    request = captured
+                    FakeWebSocket()
+                }
+            connectGateway(session)
+            val handshake = requireNotNull(request)
+            assertEquals("text", handshake.url.queryParameter("choiceID"))
+            assertEquals("Bearer scoped", handshake.header("Authorization"))
+            session.close()
+        }
 
     @Test
     fun `sentence segmenter preserves split decimals and bounds unpunctuated speech`() {
@@ -2168,7 +2198,7 @@ class DeviceVoiceSessionTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
 
             val conversation = localConversation(repo)
@@ -2208,7 +2238,7 @@ class DeviceVoiceSessionTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
 
             var failTurn = false
@@ -2328,7 +2358,7 @@ class DeviceVoiceSessionTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             val finishSetup = CompletableDeferred<Unit>()
             val calls = FakeVoiceCallController()
@@ -2405,7 +2435,7 @@ class DeviceVoiceSessionTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             val finishTurn = CompletableDeferred<Unit>()
             var allocations = 0
@@ -2488,7 +2518,7 @@ class DeviceVoiceSessionTest {
             Dispatchers.setMain(dispatcher)
             // The engine loads on its own scheduler, so the load stays in progress until the test runs it.
             val loading = kotlinx.coroutines.test.TestCoroutineScheduler()
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             val serviceID = repo.addService("Home", "https://home.example")
             repo.settings.first { it.activeServiceId == serviceID }
@@ -2561,7 +2591,7 @@ class DeviceVoiceSessionTest {
     @Test
     fun `idle session reports an idle preparation whose conversation changed and leaves it to its owner`() =
         runTest {
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             val conversation = localConversation(repo)
             val session = createSession(FakeSpeech(), settingsRepo = repo, conversation = conversation)
@@ -2590,7 +2620,7 @@ class DeviceVoiceSessionTest {
             // The engine loads on its own scheduler, so the load stays in progress until the test runs it.
             val loading = kotlinx.coroutines.test.TestCoroutineScheduler()
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             val requests = mutableListOf<String>()
             val conversation = localConversation(repo)
@@ -2658,7 +2688,7 @@ class DeviceVoiceSessionTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             val finishTurn = CompletableDeferred<Unit>()
             var generations = 0
@@ -2746,7 +2776,7 @@ class DeviceVoiceSessionTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             var generations = 0
             var resets = 0
@@ -2827,7 +2857,7 @@ class DeviceVoiceSessionTest {
     fun `local engine dispatches native hang up and server switch commands`() =
         runTest {
             val speech = FakeSpeech()
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             val serverId = repo.addService("Home", "https://home.example")
             val other = repo.addService("Work", "https://work.example")
             repo.settings.first { it.activeServiceId == other }
@@ -2869,7 +2899,7 @@ class DeviceVoiceSessionTest {
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             val conversation = localConversation(repo)
             val owner =
@@ -2920,7 +2950,7 @@ class DeviceVoiceSessionTest {
     @Test
     fun `closing a session that never connected leaves the conversation current`() =
         runTest {
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             selectEngine(repo, VoiceLanguageModel.LOCAL_LLM)
             // LocalModelOwner begins the conversation when it prepares the selected local model.
             val conversation = localConversation(repo).also { it.begin(false) }
@@ -3020,12 +3050,17 @@ class DeviceVoiceSessionTest {
         PhoneNotifications("com.fghbuild.gomode"),
     ) { entries }
 
-    private fun createSession(
+    // Settings publish in the test's background scope, in the test's time; they have once this returns.
+    private fun TestScope.settingsRepository(store: DataStore<Preferences> = MemoryPreferences()) =
+        SettingsRepository(store, backgroundScope).also { runCurrent() }
+
+    // Without [conversation], the session joins its [defaultConversation].
+    private suspend fun TestScope.createSession(
         speech: DeviceSpeech,
         calls: VoiceCallController = NoopVoiceCallController(),
         languageTag: String = "en-US",
-        settingsRepo: SettingsRepository = SettingsRepository(MemoryPreferences(), settingsScope),
-        conversation: VoiceConversation = defaultConversation(settingsRepo),
+        settingsRepo: SettingsRepository = settingsRepository(),
+        conversation: VoiceConversation? = null,
         localModelOwner: LocalModelOwner = (RuntimeEnvironment.getApplication() as GoModeApplication).localModelOwner,
         thinkingEarcon: ThinkingEarcon = RecordingThinkingEarcon(),
         startupTiming: () -> VoiceStartupTiming? = { null },
@@ -3035,7 +3070,7 @@ class DeviceVoiceSessionTest {
         DeviceVoiceSession(
             appContext = RuntimeEnvironment.getApplication(),
             settingsRepository = settingsRepo,
-            conversation = conversation,
+            conversation = conversation ?: defaultConversation(settingsRepo),
             speech = speech,
             languageTag = languageTag,
             issues = issues,
@@ -3050,7 +3085,7 @@ class DeviceVoiceSessionTest {
         )
 
     // Local-model sessions join a begun local conversation; others run against a gateway fixture.
-    private fun defaultConversation(settingsRepo: SettingsRepository): VoiceConversation =
+    private suspend fun defaultConversation(settingsRepo: SettingsRepository): VoiceConversation =
         if (settingsRepo.settings.value.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.LOCAL_LLM) {
             localConversation(settingsRepo).also { it.begin(false) }
         } else {
@@ -3061,53 +3096,20 @@ class DeviceVoiceSessionTest {
 
     /**
      * A service whose gateway offers one text choice, selected with device recognition and speech, and
-     * whose page is ready and signed in, with [bearer] when given. With [token], the gateway is
-     * external: its choices come from another origin and each token request takes the response
-     * [token] returns for its zero-based attempt.
+     * whose page is ready and signed in, with [bearer] when given. [gateway] saves the service as
+     * [serviceID] served by [server] at [url].
      */
     private inner class Gateway(
         val repository: SettingsRepository,
-        bearer: String? = null,
-        token: ((Int) -> MockResponse)? = null,
+        val server: MockWebServer,
+        val url: String,
+        val serviceID: String,
+        bearer: String?,
     ) {
-        private val tokenRequests =
-            java.util.concurrent.atomic
-                .AtomicInteger()
-        private val external = token?.let { fixtureServer(TEXT_CHOICES, manifest = "") }
-        val server =
-            fixtureServer(
-                TEXT_CHOICES,
-                manifest =
-                    if (external == null) {
-                        GATEWAY_MANIFEST
-                    } else {
-                        """{"service":"Test Server","apiVersion":1,"webShell":{"bridgeVersion":3,"toolGroups":[],
-                        "voiceGateway":{"url":"${external.url("/")}","tokenEndpoint":"/token","required":false}}}"""
-                    },
-            ) { token?.invoke(tokenRequests.getAndIncrement()) }
-        val url = server.url("/").toString().trimEnd('/')
-        val serviceID: String
         val page: ServiceShellSession
         val conversation: VoiceConversation
 
         init {
-            serviceID =
-                runBlocking {
-                    val id = repository.addService("Test Server", url)
-                    repository.updateSavedVoiceSetup(null) {
-                        it.copy(
-                            preference =
-                                it.preference.copy(
-                                    mode = VoiceSetupMode.SEPARATE_STAGES,
-                                    recognition = SpeechStageLocation.DEVICE,
-                                    speech = SpeechOutput.DEVICE,
-                                    languageModel = VoiceLanguageModel.GATEWAY,
-                                ),
-                        )
-                    }
-                    repository.settings.first { it.activeServiceId == id && it.voiceSetup.deviceSpeech }
-                    id
-                }
             val key = ServiceShellKey(serviceID, url)
             page = readyPage(key, bearer)
             val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main)
@@ -3157,11 +3159,47 @@ class DeviceVoiceSessionTest {
             cleanup += ::shutdown
         }
 
-    private fun gateway(
+    /**
+     * Serves a [Gateway] and saves it to [repository] as the active service, waiting until settings
+     * publish it. With [token], the gateway is external: its choices come from another origin and
+     * each token request takes the response [token] returns for its zero-based attempt.
+     */
+    private suspend fun gateway(
         repository: SettingsRepository,
         bearer: String? = null,
         token: ((Int) -> MockResponse)? = null,
-    ) = Gateway(repository, bearer, token)
+    ): Gateway {
+        val tokenRequests =
+            java.util.concurrent.atomic
+                .AtomicInteger()
+        val external = token?.let { fixtureServer(TEXT_CHOICES, manifest = "") }
+        val server =
+            fixtureServer(
+                TEXT_CHOICES,
+                manifest =
+                    if (external == null) {
+                        GATEWAY_MANIFEST
+                    } else {
+                        """{"service":"Test Server","apiVersion":1,"webShell":{"bridgeVersion":3,"toolGroups":[],
+                        "voiceGateway":{"url":"${external.url("/")}","tokenEndpoint":"/token","required":false}}}"""
+                    },
+            ) { token?.invoke(tokenRequests.getAndIncrement()) }
+        val url = server.url("/").toString().trimEnd('/')
+        val id = repository.addService("Test Server", url)
+        repository.updateSavedVoiceSetup(null) {
+            it.copy(
+                preference =
+                    it.preference.copy(
+                        mode = VoiceSetupMode.SEPARATE_STAGES,
+                        recognition = SpeechStageLocation.DEVICE,
+                        speech = SpeechOutput.DEVICE,
+                        languageModel = VoiceLanguageModel.GATEWAY,
+                    ),
+            )
+        }
+        repository.settings.first { it.activeServiceId == id && it.voiceSetup.deviceSpeech }
+        return Gateway(repository, server, url, id, bearer)
+    }
 
     // Transports that sessions' factories have returned; setup on IO threads opens them.
     private val transports = MutableStateFlow(0)
@@ -3207,7 +3245,7 @@ class DeviceVoiceSessionTest {
             val speech = FakeSpeech()
             val earcon = RecordingThinkingEarcon()
             var finish = CompletableDeferred<Unit>()
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             val conversation = localConversation(repo)
             val owner =
                 preparedLocalModel(repo, conversation) {
@@ -3357,7 +3395,7 @@ class DeviceVoiceSessionTest {
     @Test
     fun `server switch persists focus while the device voice transport continues`() =
         runTest {
-            val repo = SettingsRepository(MemoryPreferences(), settingsScope)
+            val repo = settingsRepository()
             val first = repo.addService("First", "https://first.example")
             val second = repo.addService("Second", "https://second.example")
             repo.settings.first { it.activeServiceId == second }

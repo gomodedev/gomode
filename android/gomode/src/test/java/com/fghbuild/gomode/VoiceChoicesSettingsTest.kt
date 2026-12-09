@@ -37,10 +37,9 @@ import com.fghbuild.gomode.voice.VoiceIssue
 import com.fghbuild.gomode.voice.VoiceIssueKey
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.mockwebserver.MockResponse
@@ -59,8 +58,10 @@ class VoiceChoicesSettingsTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    // Publishes settings within each write, so neither the compose rule's waits nor the test's need another thread.
-    private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    // Publishes settings on the compose rule's test scheduler, whose current tasks its waits run. runTest only runs
+    // the bodies' writes, which never wait for publication.
+    private val settingsScope =
+        CoroutineScope(SupervisorJob() + StandardTestDispatcher(composeRule.mainClock.scheduler))
 
     @After
     fun tearDown() {
@@ -106,7 +107,7 @@ class VoiceChoicesSettingsTest {
                 val store = MemoryPreferences()
                 val repository = SettingsRepository(store, settingsScope)
                 repository.addService("Choices fixture", base)
-                repository.settings.first { it.activeServiceURL == base }
+                composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
                 val active = mutableStateOf(false)
                 server.enqueue(MockResponse().setBody(manifest))
                 server.enqueue(MockResponse().setResponseCode(503))
@@ -182,7 +183,7 @@ class VoiceChoicesSettingsTest {
                 val store = MemoryPreferences()
                 val repository = SettingsRepository(store, settingsScope)
                 repository.addService("Choices fixture", base)
-                repository.settings.first { it.activeServiceURL == base }
+                composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
                 server.enqueue(MockResponse().setBody(manifest))
                 server.enqueue(MockResponse().setBody(catalog))
                 show(repository)
@@ -303,7 +304,7 @@ class VoiceChoicesSettingsTest {
                 val base = server.url("/").toString().trimEnd('/')
                 val repository = SettingsRepository(MemoryPreferences(), settingsScope)
                 repository.addService("Choices fixture", base)
-                repository.settings.first { it.activeServiceURL == base }
+                composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
                 repository.updateSpeechModel(base, SpeechStage.SYNTHESIS, "piper") {
                     it.copy(preference = gatewayStages)
                 }
@@ -359,7 +360,7 @@ class VoiceChoicesSettingsTest {
                 val base = server.url("/").toString().trimEnd('/')
                 val repository = SettingsRepository(MemoryPreferences(), settingsScope)
                 repository.addService("Choices fixture", base)
-                repository.settings.first { it.activeServiceURL == base }
+                composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
                 repository.updateSavedVoiceSetup(base) { it.copy(preference = gatewayStages) }
                 repository.updateVoiceLanguageTag("fr-CA")
                 val voiced =
@@ -388,7 +389,7 @@ class VoiceChoicesSettingsTest {
                 val base = server.url("/").toString().trimEnd('/')
                 val repository = SettingsRepository(MemoryPreferences(), settingsScope)
                 repository.addService("Choices fixture", base)
-                repository.settings.first { it.activeServiceURL == base }
+                composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
                 val withdrawn = GatewayVoiceSetup(followedChoiceID = "gone")
                 repository.updateSavedVoiceSetup(base) { it.copy(gateway = withdrawn) }
                 val gateway = GatewayVoiceChoices(base, catalogJson.decodeFromString(catalog))
@@ -418,7 +419,7 @@ class VoiceChoicesSettingsTest {
                 val store = MemoryPreferences()
                 val repository = SettingsRepository(store, settingsScope)
                 repository.addService("Choices fixture", base)
-                repository.settings.first { it.activeServiceURL == base }
+                composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
                 // An on-device language model keeps its pickers when discovery fails.
                 repository.updateSavedVoiceSetup(null) {
                     it.copy(preference = gatewayStages.withLanguageModel(VoiceLanguageModel.LOCAL_LLM))
@@ -509,7 +510,7 @@ class VoiceChoicesSettingsTest {
                 val repository = SettingsRepository(store, settingsScope)
                 val other = repository.addService("Other fixture", "http://127.0.0.1:9")
                 repository.addService("Choices fixture", base)
-                repository.settings.first { it.activeServiceURL == base }
+                composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
                 server.enqueue(MockResponse().setBody(manifest))
                 server.enqueue(MockResponse().setBody(catalog))
                 val token = mutableStateOf<String?>("first")

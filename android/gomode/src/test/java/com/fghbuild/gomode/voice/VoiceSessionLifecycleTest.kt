@@ -7,6 +7,8 @@ import android.net.LinkAddress
 import android.net.LinkProperties
 import android.net.RouteInfo
 import android.net.Uri
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeakingVoiceOwner
@@ -39,8 +41,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -90,10 +92,6 @@ import kotlin.coroutines.suspendCoroutine
 class VoiceSessionLifecycleTest {
     private val cleanup = mutableListOf<() -> Unit>()
 
-    // Publishes settings within each write, on the writer's thread. Several tests await settings in
-    // runBlocking on the test thread, so publication cannot wait for a test dispatcher.
-    private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-
     @Before
     fun setUp() {
         Dispatchers.setMain(Dispatchers.Unconfined)
@@ -101,7 +99,6 @@ class VoiceSessionLifecycleTest {
 
     @After
     fun tearDown() {
-        settingsScope.cancel()
         cleanup.asReversed().forEach { it() }
         // Stops the chimes this test's sessions played, releasing their tracks.
         (RuntimeEnvironment.getApplication() as GoModeApplication).voiceChimes.close()
@@ -109,25 +106,26 @@ class VoiceSessionLifecycleTest {
     }
 
     @Test
-    fun failureStaysListedAfterDisconnectUntilDismissed() {
-        val issues = VoiceIssues()
-        val session = createCloudSession(SettingsRepository(MemoryPreferences(), settingsScope), issues = issues)
-        try {
-            session.setError("session: download canceled")
-            session.disconnect("test")
-            assertEquals("session: download canceled", session.state.value.failure)
-            assertEquals("session: download canceled", issues.state.value.message(VoiceIssueKey.CONNECTION))
-            issues.resolve(VoiceIssueKey.CONNECTION)
-            assertEquals(emptyList<VoiceIssue>(), issues.state.value.entries)
-        } finally {
-            session.close()
+    fun failureStaysListedAfterDisconnectUntilDismissed() =
+        runTest {
+            val issues = VoiceIssues()
+            val session = createCloudSession(settingsRepository(), issues = issues)
+            try {
+                session.setError("session: download canceled")
+                session.disconnect("test")
+                assertEquals("session: download canceled", session.state.value.failure)
+                assertEquals("session: download canceled", issues.state.value.message(VoiceIssueKey.CONNECTION))
+                issues.resolve(VoiceIssueKey.CONNECTION)
+                assertEquals(emptyList<VoiceIssue>(), issues.state.value.entries)
+            } finally {
+                session.close()
+            }
         }
-    }
 
     // A shell session resolves its own route and gateway keys when it starts and ends, never a car call's.
     @Test
     fun aShellSessionThatStartsOrEndsKeepsACarCallsRouteProblem() =
-        runBlocking {
+        runTest {
             val shell = VoiceIssues()
             val call = VoiceIssues()
             val forwarding =
@@ -136,7 +134,7 @@ class VoiceSessionLifecycleTest {
                 ).launch { forwardCarIssues(MutableStateFlow(call), shell) }
             try {
                 call.raise(VoiceIssueKey.AUDIO_ROUTE, "Could not switch audio device")
-                val session = createCloudSession(SettingsRepository(MemoryPreferences(), settingsScope), issues = shell)
+                val session = createCloudSession(settingsRepository(), issues = shell)
                 session.disconnect("test")
                 session.close()
                 assertEquals("Could not switch audio device", shell.state.value.message(VoiceIssueKey.CAR_AUDIO_ROUTE))
@@ -152,7 +150,7 @@ class VoiceSessionLifecycleTest {
         runTest {
             Dispatchers.setMain(StandardTestDispatcher(testScheduler))
             val context = RuntimeEnvironment.getApplication()
-            val session = createCloudSession(SettingsRepository(MemoryPreferences(), settingsScope))
+            val session = createCloudSession(settingsRepository())
             val peer = RecordingPeerConnection()
             attachWaitingPeer(session, peer)
             VoiceSession::class.java.getDeclaredMethod("startNetworkMonitoring").apply {
@@ -273,7 +271,7 @@ class VoiceSessionLifecycleTest {
     fun toolResultDeliveryFailureStopsTheAttemptWithoutRepeatingTheAction() =
         runTest {
             for (failure in listOf("closed", "rejected", "exception")) {
-                val settings = SettingsRepository(MemoryPreferences(), settingsScope)
+                val settings = settingsRepository()
                 val first = settings.addService("First", "https://first.example")
                 val second = settings.addService("Second", "https://second.example")
                 settings.settings.first { it.activeServiceId == second }
@@ -330,7 +328,7 @@ class VoiceSessionLifecycleTest {
     @Test
     fun rejectedContextDeliveryUsesTheExistingErrorState() =
         runTest {
-            val settings = SettingsRepository(MemoryPreferences(), settingsScope)
+            val settings = settingsRepository()
             val id = settings.addService("Home", "https://home.example")
             settings.settings.first { it.activeServiceId == id }
             val session = createCloudSession(settings)
@@ -359,7 +357,7 @@ class VoiceSessionLifecycleTest {
     fun disconnectCancelsPendingToolWorkBeforeItCanCommitToAnotherCall() =
         runTest {
             val store = MemoryPreferences()
-            val settings = SettingsRepository(store, settingsScope)
+            val settings = settingsRepository(store)
             val first = settings.addService("First", "https://first.example")
             val second = settings.addService("Second", "https://second.example")
             settings.settings.first { it.activeServiceId == second }
@@ -414,7 +412,7 @@ class VoiceSessionLifecycleTest {
                 ShadowLog.clear()
                 val timing = VoiceStartupTiming(VoiceStartupSource.MANUAL)
                 timing.enter(VoiceStartupStage.TRANSPORT)
-                val session = createCloudSession(SettingsRepository(MemoryPreferences(), settingsScope))
+                val session = createCloudSession(settingsRepository())
                 val peer = RecordingPeerConnection(completeDescription)
                 attachWaitingPeer(session, peer)
                 try {
@@ -470,7 +468,7 @@ class VoiceSessionLifecycleTest {
     fun rtcOfferIsAnsweredAndItsFailureKeepsTheSession() =
         runTest {
             for (remoteFailure in listOf(null, "bad offer")) {
-                val settings = SettingsRepository(MemoryPreferences(), settingsScope)
+                val settings = settingsRepository()
                 val service = settings.addService("Service", "https://service.example")
                 settings.settings.first { it.activeServiceId == service }
                 val session = createCloudSession(settings)
@@ -498,7 +496,7 @@ class VoiceSessionLifecycleTest {
         runTest {
             Dispatchers.setMain(StandardTestDispatcher(testScheduler))
             val timing = VoiceStartupTiming(VoiceStartupSource.MANUAL)
-            val session = createCloudSession(SettingsRepository(MemoryPreferences(), settingsScope))
+            val session = createCloudSession(settingsRepository())
             val peer = RecordingPeerConnection()
             attachWaitingPeer(session, peer)
             try {
@@ -533,7 +531,7 @@ class VoiceSessionLifecycleTest {
                 timing.enter(VoiceStartupStage.TRANSPORT)
                 val session =
                     createCloudSession(
-                        SettingsRepository(MemoryPreferences(), settingsScope),
+                        settingsRepository(),
                         startupTiming = { timing },
                     )
                 val peer = RecordingPeerConnection()
@@ -595,7 +593,7 @@ class VoiceSessionLifecycleTest {
 
     @Test
     fun changedOrUnavailableVoiceDuringDiscoveryStopsSetupBeforeMCP() =
-        runBlocking {
+        runTest {
             listOf("choice", "speaking voice", "recovery catalog").forEach { change ->
                 val discoveryStarted = CountDownLatch(1)
                 val releaseDiscovery = CountDownLatch(1)
@@ -633,7 +631,7 @@ class VoiceSessionLifecycleTest {
                 server.start()
                 try {
                     val base = server.url("/").toString().trimEnd('/')
-                    val repository = SettingsRepository(MemoryPreferences(), settingsScope)
+                    val repository = settingsRepository()
                     repository.addService("Fixture", base)
                     repository.settings.first { it.activeServiceURL == base }
                     val attempt =
@@ -698,7 +696,7 @@ class VoiceSessionLifecycleTest {
 
     @Test
     fun serviceToolsCannotTakeNativeVoiceToolNames() =
-        runBlocking {
+        runTest {
             val server = MockWebServer()
             var hostTool = "host_tool"
             server.dispatcher =
@@ -841,31 +839,32 @@ class VoiceSessionLifecycleTest {
     }
 
     @Test
-    fun selectingAnUnavailableAudioDeviceReportsFailure() {
-        val settings = SettingsRepository(MemoryPreferences(), settingsScope)
-        val issues = VoiceIssues()
-        val session = createCloudSession(settings, issues = issues)
-        session.selectAudioDevice(Int.MAX_VALUE)
-        assertTrue(
-            issues.state.value
-                .message(VoiceIssueKey.AUDIO_ROUTE)
-                .orEmpty()
-                .contains("no longer available"),
-        )
-        assertTrue(session.state.value.selectedDeviceId != Int.MAX_VALUE)
-        session.close()
-    }
+    fun selectingAnUnavailableAudioDeviceReportsFailure() =
+        runTest {
+            val settings = settingsRepository()
+            val issues = VoiceIssues()
+            val session = createCloudSession(settings, issues = issues)
+            session.selectAudioDevice(Int.MAX_VALUE)
+            assertTrue(
+                issues.state.value
+                    .message(VoiceIssueKey.AUDIO_ROUTE)
+                    .orEmpty()
+                    .contains("no longer available"),
+            )
+            assertTrue(session.state.value.selectedDeviceId != Int.MAX_VALUE)
+            session.close()
+        }
 
     @Test
     fun disconnectStopsPendingServiceDiscoveryBeforeMCP() =
-        runBlocking {
+        runTest {
             val server = MockWebServer()
             val discoveryStarted = CountDownLatch(1)
             val releaseDiscovery = CountDownLatch(1)
             server.dispatcher = delayedSettings(discoveryStarted, releaseDiscovery)
             server.start()
             try {
-                val settings = SettingsRepository(MemoryPreferences(), settingsScope)
+                val settings = settingsRepository()
                 settings.addService(label = "old", url = server.url("/").toString())
                 settings.settings.first { it.activeServiceURL.isNotBlank() }
                 val session = createCloudSession(settings)
@@ -891,41 +890,40 @@ class VoiceSessionLifecycleTest {
         }
 
     @Test
-    fun idleSessionLeavesAConversationAnotherOwnerBegan() {
-        val settings = SettingsRepository(MemoryPreferences(), settingsScope)
-        runBlocking {
+    fun idleSessionLeavesAConversationAnotherOwnerBegan() =
+        runTest {
+            val settings = settingsRepository()
             settings.addService(label = "Work", url = "https://work.example")
             settings.settings.first { it.activeServiceURL.isNotBlank() }
-        }
-        val session = createCloudSession(settings, beginConversation = true)
-        val conversation =
-            ConversationVoiceSession::class.java.getDeclaredField("conversation").run {
-                isAccessible = true
-                get(session) as VoiceConversation
+            val session = createCloudSession(settings, beginConversation = true)
+            val conversation =
+                ConversationVoiceSession::class.java.getDeclaredField("conversation").run {
+                    isAccessible = true
+                    get(session) as VoiceConversation
+                }
+            try {
+                assertTrue(conversation.isCurrent())
+                session.announce("Build is waiting")
+                session.contextChanged()
+                session.disconnect("test")
+                assertNull(session.state.value.failure)
+                assertTrue("an idle session must not finish another owner's conversation", conversation.isCurrent())
+                assertFalse(session.conversationChanged())
+            } finally {
+                session.close()
             }
-        try {
-            assertTrue(conversation.isCurrent())
-            session.announce("Build is waiting")
-            session.contextChanged()
-            session.disconnect("test")
-            assertNull(session.state.value.failure)
-            assertTrue("an idle session must not finish another owner's conversation", conversation.isCurrent())
-            assertFalse(session.conversationChanged())
-        } finally {
-            session.close()
         }
-    }
 
     @Test
     fun recoveryKeepsAdvertisedCallerNameDuringDiscovery() =
-        runBlocking {
+        runTest {
             val server = MockWebServer()
             val discoveryStarted = CountDownLatch(1)
             val releaseDiscovery = CountDownLatch(1)
             server.dispatcher = delayedSettings(discoveryStarted, releaseDiscovery)
             server.start()
             val application = RuntimeEnvironment.getApplication()
-            val settings = SettingsRepository(MemoryPreferences(), settingsScope)
+            val settings = settingsRepository()
             settings.addService(label = "Work", url = server.url("/").toString())
             settings.settings.first { it.activeServiceURL.isNotBlank() }
             val session = createCloudSession(settings, beginConversation = true)
@@ -949,7 +947,7 @@ class VoiceSessionLifecycleTest {
 
     @Test
     fun switchingServicesStopsOldDiscoveryBeforeMCP() =
-        runBlocking {
+        runTest {
             val oldServer = MockWebServer()
             val newServer = MockWebServer()
             val oldStarted = CountDownLatch(1)
@@ -961,7 +959,7 @@ class VoiceSessionLifecycleTest {
             oldServer.start()
             newServer.start()
             try {
-                val settings = SettingsRepository(MemoryPreferences(), settingsScope)
+                val settings = settingsRepository()
                 settings.addService(label = "old", url = oldServer.url("/").toString())
                 settings.settings.first { it.activeServiceURL == oldServer.url("/").toString().trimEnd('/') }
                 val session = createCloudSession(settings)
@@ -988,7 +986,7 @@ class VoiceSessionLifecycleTest {
     @Test
     fun muteToolSkipsOneDeviceRecognizedTurnOverWebRTC() =
         runTest {
-            val settings = SettingsRepository(MemoryPreferences(), settingsScope)
+            val settings = settingsRepository()
             val id = settings.addService("Home", "https://home.example")
             settings.settings.first { it.activeServiceId == id }
             val session = createCloudSession(settings)
@@ -1049,7 +1047,7 @@ class VoiceSessionLifecycleTest {
     @Test
     fun liveDraftsReplaceAndOlderFinalsCannotEraseNewerInput() =
         runTest {
-            val settings = SettingsRepository(MemoryPreferences(), settingsScope)
+            val settings = settingsRepository()
             val id = settings.addService("Home", "https://home.example")
             settings.settings.first { it.activeServiceId == id }
             val session = createCloudSession(settings)
@@ -1101,8 +1099,8 @@ class VoiceSessionLifecycleTest {
 
     @Test
     fun reasoningReachesTheTranscriptOnlyWhenEnabled() =
-        runBlocking {
-            val settings = SettingsRepository(MemoryPreferences(), settingsScope)
+        runTest {
+            val settings = settingsRepository()
             val id = settings.addService("Home", "https://home.example")
             settings.settings.first { it.activeServiceId == id }
             val session = createCloudSession(settings)
@@ -1152,8 +1150,8 @@ class VoiceSessionLifecycleTest {
 
     @Test
     fun nativeServerToolsRejectNonObjectArgumentsOnTheDataChannel() =
-        runBlocking {
-            val settings = SettingsRepository(MemoryPreferences(), settingsScope)
+        runTest {
+            val settings = settingsRepository()
             val id = settings.addService("Home", "https://home.example")
             settings.settings.first { it.activeServiceId == id }
             val session = createCloudSession(settings)
@@ -1182,8 +1180,8 @@ class VoiceSessionLifecycleTest {
 
     @Test
     fun serverSwitchReturnsResultAndDisconnectedChannelCannotSwitchAgain() =
-        runBlocking {
-            val settings = SettingsRepository(MemoryPreferences(), settingsScope)
+        runTest {
+            val settings = settingsRepository()
             val first = settings.addService("First", "https://first.example")
             val second = settings.addService("Second", "https://second.example")
             settings.settings.first { it.activeServiceId == second }
@@ -1225,8 +1223,8 @@ class VoiceSessionLifecycleTest {
 
     @Test
     fun idleToolTurnWithoutSpeechFlushesFocusButIdleDuringPlaybackDoesNot() =
-        runBlocking {
-            val settings = SettingsRepository(MemoryPreferences(), settingsScope)
+        runTest {
+            val settings = settingsRepository()
             val first = settings.addService("First", "https://idle-first.example")
             val second = settings.addService("Second", "https://idle-second.example")
             settings.settings.first { it.activeServiceId == second }
@@ -1276,8 +1274,8 @@ class VoiceSessionLifecycleTest {
 
     @Test
     fun microphoneModesGateTheRtpTrackAcrossRepliesAndInterruption() =
-        runBlocking {
-            val settings = SettingsRepository(MemoryPreferences(), settingsScope)
+        runTest {
+            val settings = settingsRepository()
             val id = settings.addService("Home", "https://home.example")
             settings.settings.first { it.activeServiceId == id }
             val session = createCloudSession(settings)
@@ -1472,6 +1470,10 @@ class VoiceSessionLifecycleTest {
                 continuation.resumeWithException(e.targetException)
             }
         }
+
+    // Settings publish in the test's background scope, in the test's time; they have once this returns.
+    private fun TestScope.settingsRepository(store: DataStore<Preferences> = MemoryPreferences()) =
+        SettingsRepository(store, backgroundScope).also { runCurrent() }
 
     private fun createCloudSession(
         settings: SettingsRepository,

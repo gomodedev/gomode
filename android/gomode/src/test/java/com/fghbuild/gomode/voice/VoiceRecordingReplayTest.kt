@@ -41,14 +41,15 @@ import com.fghbuild.gomode.voice.DeviceVoiceSessionTest.FakeSpeech
 import com.fghbuild.gomode.voice.DeviceVoiceSessionTest.FakeWebSocket
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -115,9 +116,8 @@ class VoiceRecordingReplayTest(
         val looper: ShadowPausedLooper = Shadow.extract(Looper.getMainLooper())
         val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-        // Publishes settings within each write, on the writer's thread, until the host ends.
-        val repository =
-            SettingsRepository(MemoryPreferences(), CoroutineScope(hostScope.coroutineContext + Dispatchers.Unconfined))
+        // Publishes settings on the paused main looper, which the test runs, until the host ends.
+        val repository = SettingsRepository(MemoryPreferences(), hostScope)
         val catalog = ServiceCatalog(hostScope, glassesExtensions = { null })
         val speech = FakeSpeech()
         val sockets = mutableListOf<FakeWebSocket>()
@@ -193,32 +193,35 @@ class VoiceRecordingReplayTest(
         }
 
         // Saves the scenario's services and waits until the catalog has prepared each one.
+        @OptIn(ExperimentalCoroutinesApi::class)
         fun startServices(): Map<ServiceShellKey, ServiceShellSession> {
             check(SOURCE_SCENARIOS.isDirectory || !update) { "Run the update from android/gomode" }
-            runBlocking {
-                val ids =
-                    scenario.services.zip(servers).map { (service, server) ->
-                        repository.addService(service.label, server.url("/").toString())
+            val saving =
+                hostScope.async {
+                    val ids =
+                        scenario.services.zip(servers).map { (service, server) ->
+                            repository.addService(service.label, server.url("/").toString())
+                        }
+                    repository.switchService(ids.first())
+                    repository.updateServerTools(recording.serverTools)
+                    repository.updateSavedVoiceSetup(null) {
+                        it.copy(
+                            preference =
+                                it.preference.copy(
+                                    mode = VoiceSetupMode.SEPARATE_STAGES,
+                                    recognition = SpeechStageLocation.DEVICE,
+                                    speech = SpeechOutput.DEVICE,
+                                ),
+                        )
                     }
-                repository.switchService(ids.first())
-                repository.updateServerTools(recording.serverTools)
-                repository.updateSavedVoiceSetup(null) {
-                    it.copy(
-                        preference =
-                            it.preference.copy(
-                                mode = VoiceSetupMode.SEPARATE_STAGES,
-                                recognition = SpeechStageLocation.DEVICE,
-                                speech = SpeechOutput.DEVICE,
-                            ),
-                    )
+                    repository.settings.first {
+                        it.activeServiceId == ids.first() &&
+                            it.serverTools == recording.serverTools &&
+                            it.voiceSetup.deviceSpeech
+                    }
                 }
-                repository.settings.first {
-                    it.activeServiceId == ids.first() &&
-                        it.serverTools == recording.serverTools &&
-                        it.voiceSetup.deviceSpeech
-                }
-            }
-            val saved = repository.settings.value.services
+            runLooperUntil("the scenario's services were never saved") { saving.isCompleted }
+            val saved = saving.getCompleted().services
             androidIDs =
                 scenario.services.zip(saved).associate { (service, savedService) -> service.id to savedService.id }
             scenario.services.zip(saved).forEach { (service, savedService) ->
