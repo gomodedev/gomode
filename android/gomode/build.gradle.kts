@@ -180,6 +180,11 @@ dependencies {
     // and requires the Compose runtime on their classpath.
     testFixturesImplementation(platform(libs.androidx.compose.bom))
     testFixturesImplementation(libs.androidx.compose.runtime)
+    // Main's implementation dependencies stay off the fixtures' classpath; fixture signatures use these.
+    testFixturesImplementation(libs.kotlinx.serialization.json)
+    testFixturesImplementation(libs.litertlm.android)
+    testFixturesApi(platform(libs.okhttp.bom))
+    testFixturesApi(libs.okhttp.mockwebserver)
     testImplementation(testFixtures(project(":even-g2-sdk")))
     testImplementation(testFixtures(project(":halo-sdk")))
     testImplementation(platform(libs.androidx.compose.bom))

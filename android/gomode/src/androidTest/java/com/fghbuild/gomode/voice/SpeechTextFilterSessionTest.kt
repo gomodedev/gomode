@@ -2,13 +2,11 @@
 package com.fghbuild.gomode.voice
 
 import android.Manifest
-import android.net.Uri
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import com.fghbuild.gomode.MainActivity
-import com.fghbuild.gomode.completeFixtureFrontend
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
@@ -17,8 +15,10 @@ import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
+import com.fghbuild.gomode.testing.upgradeResponse
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
+import com.fghbuild.gomode.ui.web.prepareSignedInPage
 import com.fghbuild.voicegateway.sdk.v2.AssistantTextDelta
 import com.fghbuild.voicegateway.sdk.v2.MessageKind
 import kotlinx.coroutines.CompletableDeferred
@@ -33,9 +33,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
-import okhttp3.Protocol
 import okhttp3.Request
-import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.Dispatcher
@@ -109,7 +107,7 @@ class SpeechTextFilterSessionTest {
                 withContext(Dispatchers.Main) { session.connect() }
                 val backend = withTimeout(10_000) { ready.await() }
                 withContext(Dispatchers.Main) {
-                    backend.onOpen(socket, socket.upgradeResponse())
+                    backend.onOpen(socket, upgradeResponse())
                     backend.onMessage(socket, """{"kind":"session.ready"}""")
                     yield()
                 }
@@ -227,18 +225,7 @@ class SpeechTextFilterSessionTest {
 
     // A loaded page whose user signed in and whose frontend is prepared.
     private fun readyPage(key: ServiceShellKey): ServiceShellSession =
-        ServiceShellSession(key) {}.also { entry ->
-            entry.bearerStore.onNavigation(key.url)
-            check(
-                entry.bearerStore.receive(
-                    Uri.parse(key.url),
-                    true,
-                    key.url,
-                    """{"authChanged":true,"nativeAccess":true}""",
-                ),
-            )
-            completeFixtureFrontend(entry)
-        }
+        ServiceShellSession(key) {}.also { prepareSignedInPage(it) }
 
     private class RecordingSpeech : DeviceSpeech {
         override val microphoneRms = MutableStateFlow(0f)
@@ -276,15 +263,6 @@ class SpeechTextFilterSessionTest {
 
     private class ControlledSocket : WebSocket {
         override fun request(): Request = Request.Builder().url("https://gateway.example").build()
-
-        fun upgradeResponse(): Response =
-            Response
-                .Builder()
-                .request(request())
-                .protocol(Protocol.HTTP_1_1)
-                .code(101)
-                .message("Switching Protocols")
-                .build()
 
         override fun queueSize() = 0L
 

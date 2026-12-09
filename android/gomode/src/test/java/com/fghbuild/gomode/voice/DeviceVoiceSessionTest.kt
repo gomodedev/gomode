@@ -17,11 +17,13 @@ import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
+import com.fghbuild.gomode.testing.upgradeResponse
 import com.fghbuild.gomode.ui.observeVoiceStartup
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.completeFrontendPreparation
+import com.fghbuild.gomode.ui.web.prepareSignedInPage
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
 import com.fghbuild.voicegateway.sdk.v2.UserMessage
 import com.google.ai.edge.litertlm.ConversationConfig
@@ -48,9 +50,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.Protocol
 import okhttp3.Request
-import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
@@ -3124,11 +3124,7 @@ class DeviceVoiceSessionTest {
         bearer: String? = null,
     ): ServiceShellSession =
         ServiceShellSession(key) {}.also { entry ->
-            entry.bearerStore.onNavigation(key.url)
-            val auth = bearer?.let { """{"bearerToken":"$it"}""" } ?: """{"authChanged":true,"nativeAccess":true}"""
-            check(entry.bearerStore.receive(Uri.parse(key.url), true, key.url, auth))
-            entry.updateLoad(WebShellLoadState.Ready)
-            completeFrontendPreparation(entry)
+            prepareSignedInPage(entry, bearer)
             cleanup += entry::close
         }
 
@@ -3399,15 +3395,6 @@ class DeviceVoiceSessionTest {
             systemInstruction = "be terse",
             serviceContextText = "",
         )
-
-    private fun upgradeResponse(): Response =
-        Response
-            .Builder()
-            .request(Request.Builder().url("https://gateway.example.com").build())
-            .protocol(Protocol.HTTP_1_1)
-            .code(101)
-            .message("Switching Protocols")
-            .build()
 
     internal class FakeSpeech(
         private val completeSpeechImmediately: Boolean = true,

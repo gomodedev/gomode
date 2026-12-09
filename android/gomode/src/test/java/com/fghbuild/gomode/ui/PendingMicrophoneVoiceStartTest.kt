@@ -4,8 +4,8 @@ package com.fghbuild.gomode.ui
 import android.net.Uri
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
-import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.completeFrontendPreparation
+import com.fghbuild.gomode.ui.web.prepareSignedInPage
 import com.fghbuild.gomode.voice.MicrophoneMode
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.gomode.voice.VoiceSessionController
@@ -169,14 +169,8 @@ class PendingMicrophoneVoiceStartTest {
         page.close()
     }
 
-    private fun preparedPage(token: String): ServiceShellSession {
-        val page = ServiceShellSession(ServiceShellKey("saved", "https://service.test")) {}
-        page.updateLoad(WebShellLoadState.Ready)
-        page.bearerStore.onNavigation(page.key.url)
-        check(page.bearerStore.receive(Uri.parse(page.key.url), true, page.key.url, """{"bearerToken":"$token"}"""))
-        completeFrontendPreparation(page)
-        return page
-    }
+    private fun preparedPage(token: String): ServiceShellSession =
+        ServiceShellSession(ServiceShellKey("saved", "https://service.test")) {}.also { prepareSignedInPage(it, token) }
 
     private class Voice : VoiceSessionController {
         override val state = MutableStateFlow(VoiceState())

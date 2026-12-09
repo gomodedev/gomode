@@ -17,7 +17,6 @@ import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import com.fghbuild.gomode.GoModeApplication
-import com.fghbuild.gomode.completeFixtureFrontend
 import com.fghbuild.gomode.data.LocalLlmModel
 import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
@@ -28,13 +27,17 @@ import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceReadiness
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
+import com.fghbuild.gomode.testing.jsonResponse
 import com.fghbuild.gomode.ui.GoModeApp
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.gomode.ui.web.ServiceShellSession
+import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.WebShellScreen
+import com.fghbuild.gomode.ui.web.completeFrontendPreparation
+import com.fghbuild.gomode.ui.web.prepareSignedInPage
 import com.fghbuild.voicegateway.sdk.v2.TurnState
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Message
@@ -516,14 +519,7 @@ class ControlledLocalConversationTest {
                         }
                     }
                     composeRule.runOnIdle {
-                        entry.bearerStore.onNavigation(entry.key.url)
-                        entry.bearerStore.receive(
-                            Uri.parse(entry.key.url),
-                            true,
-                            entry.key.url,
-                            """{"bearerToken":"A-token"}""",
-                        )
-                        completeFixtureFrontend(entry)
+                        prepareSignedInPage(entry, "A-token")
                         owner.select(
                             LocalModelSelection("en-US", {
                                 withContext(Dispatchers.Main) { conversation.prepareLocal() }
@@ -544,7 +540,8 @@ class ControlledLocalConversationTest {
                     release.countDown()
                     composeRule.waitUntil(30_000) { owner.state.value == LocalModelState.Ready }
                     composeRule.runOnIdle {
-                        completeFixtureFrontend(entry)
+                        entry.updateLoad(WebShellLoadState.Ready)
+                        completeFrontendPreparation(entry)
                         session.connect()
                     }
                     waitForListening(session, speech)
@@ -795,7 +792,7 @@ class ControlledLocalConversationTest {
             server.dispatcher =
                 object : Dispatcher() {
                     override fun dispatch(request: RecordedRequest): MockResponse {
-                        if (request.requestUrl?.encodedPath == "/.well-known/gomode.json") return json(manifest)
+                        if (request.requestUrl?.encodedPath == "/.well-known/gomode.json") return jsonResponse(manifest)
                         if (request.method == "GET") {
                             return MockResponse().setHeader("Content-Type", "text/html").setBody(
                                 """
@@ -842,7 +839,7 @@ class ControlledLocalConversationTest {
                                     error("Unexpected local fixture request")
                                 }
                             }.put("resultType", "complete").put("ttlMs", 60000).put("cacheScope", "private")
-                        return json(
+                        return jsonResponse(
                             JSONObject()
                                 .put("jsonrpc", "2.0")
                                 .put("id", rpc.get("id"))
@@ -868,7 +865,5 @@ class ControlledLocalConversationTest {
             releaseTool.countDown()
             server.close()
         }
-
-        private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
     }
 }

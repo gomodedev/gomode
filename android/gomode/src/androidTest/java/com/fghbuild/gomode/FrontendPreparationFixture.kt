@@ -1,22 +1,6 @@
 // Publishes the bridge-v3 preparation contract for generic instrumented hosted frontends.
 package com.fghbuild.gomode
 
-import com.fghbuild.gomode.ui.web.ServiceShellSession
-import com.fghbuild.gomode.ui.web.WebShellLoadState
-import org.json.JSONObject
-
-// Abstract transport fixtures have no live document; bridge ownership is exercised separately.
-internal fun completeFixtureFrontend(entry: ServiceShellSession) {
-    entry.updateLoad(WebShellLoadState.Ready)
-    entry.invalidateIdentity()
-    val state = entry.frontendPreparation
-    val request = JSONObject().put("frontendDocument", state.document).put("frontendRequest", "fixture")
-    val ack = JSONObject(checkNotNull(state.acknowledge(request)))
-    state.update(
-        JSONObject().put("document", state.document).put("token", ack.getString("frontendToken")).put("ready", true),
-    ) {}
-}
-
 internal val frontendPreparationFixtureScript =
     """
     (() => {

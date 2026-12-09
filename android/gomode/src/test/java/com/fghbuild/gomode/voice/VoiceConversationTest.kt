@@ -17,6 +17,7 @@ import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.completeFrontendPreparation
+import com.fghbuild.gomode.ui.web.prepareSignedInPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -74,7 +75,7 @@ class VoiceConversationTest {
             val entries =
                 repository.settings.value.services.associate { service ->
                     val key = ServiceShellKey(service.id, service.url)
-                    key to ServiceShellSession(key) {}.also { authenticate(it, "identity") }
+                    key to ServiceShellSession(key) {}.also { prepareSignedInPage(it, "identity") }
                 }
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
             val owner =
@@ -148,7 +149,7 @@ class VoiceConversationTest {
             val entries =
                 repository.settings.value.services.associate { service ->
                     val key = ServiceShellKey(service.id, service.url)
-                    key to ServiceShellSession(key) {}.also { authenticate(it, "identity") }
+                    key to ServiceShellSession(key) {}.also { prepareSignedInPage(it, "identity") }
                 }
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
             val owner =
@@ -185,7 +186,7 @@ class VoiceConversationTest {
             val entry =
                 ServiceShellSession(
                     ServiceShellKey(id, "https://example.test"),
-                ) {}.also { authenticate(it, "identity") }
+                ) {}.also { prepareSignedInPage(it, "identity") }
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
             val owner =
                 VoiceConversation(
@@ -223,7 +224,7 @@ class VoiceConversationTest {
             val id = repository.addService("Server", "https://example.test")
             repository.settings.first { it.activeServiceId == id }
             val entry = ServiceShellSession(ServiceShellKey(id, "https://example.test")) {}
-            authenticate(entry, "initial")
+            prepareSignedInPage(entry, "initial")
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
             val owner =
                 VoiceConversation(
@@ -271,7 +272,7 @@ class VoiceConversationTest {
                 assertTrue(messages.last().isNull("sessionID"))
                 owner.begin(false, "native-second")
                 assertEquals("native-second", messages.last().getString("sessionID"))
-                authenticate(entry, "replacement")
+                prepareSignedInPage(entry, "replacement")
                 assertFalse(owner.isCurrent())
                 subscribe()
                 assertTrue(messages.last().isNull("sessionID"))
@@ -296,7 +297,7 @@ class VoiceConversationTest {
                     it.voiceSetup.languageModel == VoiceLanguageModel.LOCAL_LLM
             }
             val entry = ServiceShellSession(ServiceShellKey(id, "https://example.test")) {}
-            authenticate(entry, "identity")
+            prepareSignedInPage(entry, "identity")
             val preparation = entry.frontendPreparation
             val request = JSONObject().put("frontendDocument", preparation.document).put("frontendRequest", "gate")
             val ack = JSONObject(checkNotNull(preparation.acknowledge(request)))
@@ -347,8 +348,8 @@ class VoiceConversationTest {
             val first = ServiceShellSession(ServiceShellKey(id, "https://example.test")) {}
             val second = ServiceShellSession(ServiceShellKey("second", "https://second.example.test")) {}
             val third = ServiceShellSession(ServiceShellKey("third", "https://third.example.test")) {}
-            authenticate(first, "first-identity")
-            authenticate(second, "second-identity")
+            prepareSignedInPage(first, "first-identity")
+            prepareSignedInPage(second, "second-identity")
             val preparation = first.frontendPreparation
             val request = JSONObject().put("frontendDocument", preparation.document).put("frontendRequest", "gate")
             val ack = JSONObject(checkNotNull(preparation.acknowledge(request)))
@@ -379,7 +380,7 @@ class VoiceConversationTest {
                 val pending = async { runCatching { owner.prepareLocal() } }
                 runCurrent()
                 assertFalse(pending.isCompleted)
-                authenticate(third, "third-identity")
+                prepareSignedInPage(third, "third-identity")
                 entries[third.key] = third
                 owner.contextText()
                 authorized = false
@@ -400,7 +401,7 @@ class VoiceConversationTest {
             val id = repository.addService("Server", "https://example.test")
             repository.settings.first { it.activeServiceId == id }
             val key = ServiceShellKey(id, "https://example.test")
-            val entry = ServiceShellSession(key) {}.also { authenticate(it, "initial") }
+            val entry = ServiceShellSession(key) {}.also { prepareSignedInPage(it, "initial") }
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
             var authorized = true
             val conversation =
@@ -473,7 +474,7 @@ class VoiceConversationTest {
                     repository.updateSpeakingVoice(gateway, SpeakingVoiceOwner.Choice("live"), voice) { it }
                     repository.settings.first { it.speakingVoices[gateway]?.get("live") == voice }
                     val key = ServiceShellKey(id, gateway)
-                    val page = ServiceShellSession(key) {}.also { authenticate(it, "initial") }
+                    val page = ServiceShellSession(key) {}.also { prepareSignedInPage(it, "initial") }
                     val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
                     val owner =
                         VoiceConversation(
@@ -537,7 +538,7 @@ class VoiceConversationTest {
                 val id = repository.addService("Gateway", gateway)
                 repository.settings.first { it.activeServiceId == id }
                 val key = ServiceShellKey(id, gateway)
-                val page = ServiceShellSession(key) {}.also { authenticate(it, "initial") }
+                val page = ServiceShellSession(key) {}.also { prepareSignedInPage(it, "initial") }
                 val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
                 val owner =
                     VoiceConversation(
@@ -608,7 +609,7 @@ class VoiceConversationTest {
                 val entries =
                     repository.settings.value.services.associate { service ->
                         val key = ServiceShellKey(service.id, service.url)
-                        key to ServiceShellSession(key) {}.also { authenticate(it, "initial") }
+                        key to ServiceShellSession(key) {}.also { prepareSignedInPage(it, "initial") }
                     }
                 val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
                 val owner =
@@ -662,7 +663,7 @@ class VoiceConversationTest {
             val entries =
                 repository.settings.value.services.associate { service ->
                     val key = ServiceShellKey(service.id, service.url)
-                    key to ServiceShellSession(key) {}.also { authenticate(it, service.id) }
+                    key to ServiceShellSession(key) {}.also { prepareSignedInPage(it, service.id) }
                 }
             val sponsor = entries.values.single { it.key.serviceID == sponsorID }
             val participant = entries.values.single { it !== sponsor }
@@ -688,7 +689,7 @@ class VoiceConversationTest {
                     """{"bearerToken":null}""",
                 )
                 assertTrue(owner.isCurrent())
-                authenticate(participant, "replacement-account")
+                prepareSignedInPage(participant, "replacement-account")
                 assertFalse(owner.isCurrent())
                 assertTrue(runCatching { owner.contextText() }.exceptionOrNull() is VoiceSetupException)
                 assertTrue(
@@ -722,7 +723,7 @@ class VoiceConversationTest {
                 }
             val sponsor = entries.values.single { it.key.serviceID == sponsorID }
             val participant = entries.values.single { it !== sponsor }
-            authenticate(sponsor, "sponsor")
+            prepareSignedInPage(sponsor, "sponsor")
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
             val owner =
                 VoiceConversation(
@@ -789,7 +790,7 @@ class VoiceConversationTest {
             repository.settings.first { it.activeServiceId == id }
             val key = ServiceShellKey(id, repository.settings.value.activeServiceURL)
             val entry = ServiceShellSession(key) {}
-            authenticate(entry, "original-account")
+            prepareSignedInPage(entry, "original-account")
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
             val owner =
                 VoiceConversation(
@@ -829,7 +830,7 @@ class VoiceConversationTest {
             val entries =
                 repository.settings.value.services.associate { service ->
                     val key = ServiceShellKey(service.id, service.url)
-                    key to ServiceShellSession(key) {}.also { authenticate(it, "initial") }
+                    key to ServiceShellSession(key) {}.also { prepareSignedInPage(it, "initial") }
                 }
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
             val owner =
@@ -862,7 +863,7 @@ class VoiceConversationTest {
                     """{"bearerToken":null}""",
                 )
                 assertTrue(owner.isCurrent())
-                authenticate(participant, "replacement")
+                prepareSignedInPage(participant, "replacement")
                 assertFalse(owner.isCurrent())
                 assertTrue(runCatching { owner.contextText() }.exceptionOrNull() is VoiceSetupException)
             } finally {
@@ -887,7 +888,7 @@ class VoiceConversationTest {
             val entries =
                 repository.settings.value.services.associate { service ->
                     val key = ServiceShellKey(service.id, service.url)
-                    key to ServiceShellSession(key) {}.also { authenticate(it, "identity") }
+                    key to ServiceShellSession(key) {}.also { prepareSignedInPage(it, "identity") }
                 }
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
             val store = PhoneNotifications("com.fghbuild.gomode")
@@ -941,16 +942,6 @@ class VoiceConversationTest {
                 catalog.close()
             }
         }
-
-    private fun authenticate(
-        entry: ServiceShellSession,
-        token: String,
-    ) {
-        entry.bearerStore.onNavigation(entry.key.url)
-        check(entry.bearerStore.receive(Uri.parse(entry.key.url), true, entry.key.url, """{"bearerToken":"$token"}"""))
-        entry.updateLoad(WebShellLoadState.Ready)
-        completeFrontendPreparation(entry)
-    }
 
     // The shared recovery rows list voice names; the catalog carries voice objects.
     private fun wireVoices(names: JsonElement): String =

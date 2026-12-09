@@ -37,6 +37,7 @@ import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.frontendPreparationFixtureScript
 import com.fghbuild.gomode.testing.MemoryPreferences
+import com.fghbuild.gomode.testing.jsonResponse
 import com.fghbuild.gomode.ui.GoModeApp
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
@@ -1086,7 +1087,7 @@ class ServerVoiceSwitchTest {
                 "/.well-known/gomode.json" -> {
                     bootstrapRequested = true
                     check(bootstrapGate?.await(30, TimeUnit.SECONDS) != false)
-                    json(
+                    jsonResponse(
                         """
                         {"service":"fixture","serviceVersion":"1","apiVersion":1,"webShell":{
                         "bridgeVersion":3,"toolGroups":[{"name":"fixture","endpoint":"$mcpPath",
@@ -1097,7 +1098,7 @@ class ServerVoiceSwitchTest {
                 }
 
                 "/api/voicegateway/v2/voice/choices" -> {
-                    json(
+                    jsonResponse(
                         """{"choices":[{"id":"text","label":"Text","transports":["text","webrtc"]}],""" +
                             """"defaults":[{"transport":"text","id":"text"},{"transport":"webrtc","id":"text"}]}""",
                     )
@@ -1213,7 +1214,7 @@ class ServerVoiceSwitchTest {
                                 """{"resultType":"complete","resources":[],"ttlMs":60000,"cacheScope":"private"}"""
                             }
                         }
-                    json("""{"jsonrpc":"2.0","id":${rpc.get("id")},"result":$result}""")
+                    jsonResponse("""{"jsonrpc":"2.0","id":${rpc.get("id")},"result":$result}""")
                         .apply { if (bearer) setHeadersDelay(250, TimeUnit.MILLISECONDS) }
                 }
 
@@ -1265,44 +1266,44 @@ class ServerVoiceSwitchTest {
                     val gateway =
                         rtcGateway ?: ControlledRtcGateway(replaceableRtc) { text, send -> receive(text, send) }
                             .also { rtcGateway = it }
-                    json(gateway.answer(JSONObject(request.body.readUtf8()).getString("sdp")))
+                    jsonResponse(gateway.answer(JSONObject(request.body.readUtf8()).getString("sdp")))
                 }
 
                 "/retry-identity" -> {
                     check(retryIdentity.await(30, TimeUnit.SECONDS))
-                    json("{}")
+                    jsonResponse("{}")
                 }
 
                 "/retry-document-ready" -> {
                     retryDocumentReady = true
-                    json("{}")
+                    jsonResponse("{}")
                 }
 
                 "/pending-tool" -> {
                     pendingCalls.incrementAndGet()
-                    json("{}")
+                    jsonResponse("{}")
                 }
 
                 "/page-published" -> {
                     pageReady = true
-                    json("{}")
+                    jsonResponse("{}")
                 }
 
                 "/second-ready" -> {
                     secondPageRequested.countDown()
                     check(secondPageGate?.await(30, TimeUnit.SECONDS) != false)
-                    json("{}")
+                    jsonResponse("{}")
                 }
 
                 "/second-published" -> {
                     secondPageReady = true
-                    json("{}")
+                    jsonResponse("{}")
                 }
 
                 "/identity-ready" -> {
                     authenticationRequested = true
                     check(authGate?.await(30, TimeUnit.SECONDS) != false)
-                    json("{}")
+                    jsonResponse("{}")
                 }
 
                 else -> {
@@ -1410,9 +1411,6 @@ class ServerVoiceSwitchTest {
             withdrawItems.countDown()
             rtcGateway?.close()
         }
-
-        private fun json(body: String): MockResponse =
-            MockResponse().setHeader("Content-Type", "application/json").setBody(body)
     }
 }
 

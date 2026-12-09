@@ -42,17 +42,13 @@ import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.completeFrontendPreparation
 import com.fghbuild.halo.ble.HaloConnection
 import com.fghbuild.halo.testing.FakeHaloTransport
-import com.google.ai.edge.litertlm.ConversationConfig
-import com.google.ai.edge.litertlm.Message
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -776,18 +772,4 @@ private class DiscoveryOnlyServer : AutoCloseable {
             """{"service":"fixture","apiVersion":1,"webShell":{"bridgeVersion":3,"toolGroups":[],
             "voiceGateway":{"required":false,"url":"/"}}}"""
     }
-}
-
-// A loaded model that answers nothing; these tests never take a turn.
-private class IdleRunner : EdgeLlmRunner {
-    override val isModelLoaded = true
-    override val backendName = "test"
-
-    override fun getUsage(): EngineUsage? = null
-
-    override suspend fun generateStream(message: Message): Flow<Message> = flowOf()
-
-    override fun replaceConversation(config: ConversationConfig) = Unit
-
-    override fun close() = Unit
 }

@@ -16,6 +16,7 @@ import androidx.test.uiautomator.UiDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.service.ServiceNotification
 import com.fghbuild.gomode.service.ServiceNotificationPublisher
+import com.fghbuild.gomode.testing.jsonResponse
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
@@ -190,7 +191,7 @@ class ServiceNotificationNavigationTest {
                 object : Dispatcher() {
                     override fun dispatch(request: RecordedRequest): MockResponse {
                         if (request.path?.startsWith("/.well-known/") == true) {
-                            return MockResponse().setHeader("Content-Type", "application/json").setBody(
+                            return jsonResponse(
                                 """{"service":"generic","serviceVersion":"1","apiVersion":1,"webShell":{
                         "bridgeVersion":3,"toolGroups":[],"voiceGateway":{"required":false,"authRequired":false}}}""",
                             )

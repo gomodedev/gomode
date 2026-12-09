@@ -15,6 +15,7 @@ import com.fghbuild.gomode.sdk.v1.ToolGroup
 import com.fghbuild.gomode.sdk.v1.VoiceGatewaySettings
 import com.fghbuild.gomode.sdk.v1.WebShellSettings
 import com.fghbuild.gomode.testing.MemoryPreferences
+import com.fghbuild.gomode.testing.jsonResponse
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
@@ -1579,12 +1580,9 @@ class ServiceCatalogTest {
                         }
                         if (method == "server/discover" && failDiscovery) return MockResponse().setResponseCode(503)
                         if (!supportsResources && method.startsWith("resources/")) {
-                            return MockResponse()
-                                .setResponseCode(400)
-                                .setHeader("Content-Type", "application/json")
-                                .setBody(
-                                    """{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Unsupported resource method"}}""",
-                                )
+                            return jsonResponse(
+                                """{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Unsupported resource method"}}""",
+                            ).setResponseCode(400)
                         }
                         val capabilities =
                             if (supportsResources) {
@@ -1775,7 +1773,7 @@ class ServiceCatalogTest {
                             } else {
                                 fields
                             }
-                        return MockResponse().setHeader("Content-Type", "application/json").setBody(
+                        return jsonResponse(
                             buildJsonObject {
                                 put("jsonrpc", "2.0")
                                 put("id", body.getValue("id"))
@@ -1880,19 +1878,6 @@ private fun ServiceCatalog.contextText(snapshots: Map<ServiceShellKey, ServiceMo
     state.value.keys
         .mapNotNull { contextSection(it, snapshots) }
         .joinToString("\n\n")
-
-// Routing tests make the server their call names active, as a switch to it would.
-private suspend fun ServiceCatalog.execute(
-    name: String,
-    args: JsonObject,
-    sessionID: String? = null,
-    locale: String? = null,
-    isCurrent: () -> Boolean,
-): McpToolResult? {
-    val id = args["server_id"]?.jsonPrimitive?.content
-    val active = state.value.keys.firstOrNull { it.serviceID == id } ?: state.value.keys.first()
-    return execute(name, args, active, sessionID, locale, null, isCurrent)
-}
 
 /** Runs both speech stages on the device with the saved language model. */
 private suspend fun SettingsRepository.selectDeviceStages() =

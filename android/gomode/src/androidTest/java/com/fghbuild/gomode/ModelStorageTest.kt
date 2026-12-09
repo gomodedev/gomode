@@ -15,15 +15,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import com.fghbuild.gomode.data.LocalLlmModel
 import com.fghbuild.gomode.data.VoiceLanguageModel
-import com.fghbuild.gomode.voice.EdgeLlmRunner
-import com.fghbuild.gomode.voice.EngineUsage
+import com.fghbuild.gomode.voice.IdleRunner
 import com.fghbuild.gomode.voice.LocalLlmEngine
 import com.fghbuild.gomode.voice.LocalModelState
 import com.fghbuild.gomode.voice.ModelDownloadState
-import com.google.ai.edge.litertlm.ConversationConfig
-import com.google.ai.edge.litertlm.Message
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,7 +60,7 @@ class ModelStorageTest {
         check(file.createNewFile())
         // Settings prepare the selected installed model at once; a controlled runner stands in for its weights.
         val guard = app.localLlmEngines
-        app.localLlmEngines = { selected -> LocalLlmEngine(app, { _, _ -> LoadedRunner() }, model = selected) }
+        app.localLlmEngines = { selected -> LocalLlmEngine(app, { _, _ -> IdleRunner() }, model = selected) }
         try {
             file.writeBytes(ByteArray(128))
             // An already-published file is discovered by the normal durable worker without fetching weights.
@@ -108,18 +103,5 @@ class ModelStorageTest {
         device.waitForIdle()
         val file = File(instrumentation.targetContext.getExternalFilesDir(null), "model-storage-$name.png")
         assertTrue(device.takeScreenshot(file))
-    }
-
-    private class LoadedRunner : EdgeLlmRunner {
-        override val isModelLoaded = true
-        override val backendName = "controlled"
-
-        override suspend fun generateStream(message: Message): Flow<Message> = emptyFlow()
-
-        override fun getUsage(): EngineUsage? = null
-
-        override fun replaceConversation(config: ConversationConfig) = Unit
-
-        override fun close() = Unit
     }
 }

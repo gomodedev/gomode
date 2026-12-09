@@ -27,13 +27,14 @@ import com.fghbuild.gomode.sdk.v1.WebShellSettings
 import com.fghbuild.gomode.service.CatalogNotification
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceReadiness
+import com.fghbuild.gomode.service.execute
+import com.fghbuild.gomode.testing.jsonResponse
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import com.fghbuild.gomode.ui.ServiceNotifications
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.WebShellScreen
-import com.fghbuild.gomode.voice.McpToolResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -798,7 +799,7 @@ class ConcurrentServiceCatalogTest {
                                     "ttlMs" to JsonPrimitive(0),
                                     "cacheScope" to JsonPrimitive("private"),
                                 )
-                        return MockResponse().setHeader("Content-Type", "application/json").setBody(
+                        return jsonResponse(
                             buildJsonObject {
                                 put("jsonrpc", "2.0")
                                 put("id", body.getValue("id"))
@@ -840,17 +841,4 @@ class ConcurrentServiceCatalogTest {
             server.close()
         }
     }
-}
-
-// Routing tests make the server their call names active, as a switch to it would.
-private suspend fun ServiceCatalog.execute(
-    name: String,
-    args: JsonObject,
-    sessionID: String? = null,
-    locale: String? = null,
-    isCurrent: () -> Boolean,
-): McpToolResult? {
-    val id = args["server_id"]?.jsonPrimitive?.content
-    val active = state.value.keys.firstOrNull { it.serviceID == id } ?: state.value.keys.first()
-    return execute(name, args, active, sessionID, locale, null, isCurrent)
 }

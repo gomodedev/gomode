@@ -3,7 +3,6 @@ package com.fghbuild.gomode.voice
 
 import android.net.Uri
 import android.webkit.CookieManager
-import com.fghbuild.gomode.completeFixtureFrontend
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.notifications.PhoneNotifications
@@ -15,6 +14,8 @@ import com.fghbuild.gomode.ui.ServiceBootstrapState
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.gomode.ui.web.WebShellLoadState
+import com.fghbuild.gomode.ui.web.completeFrontendPreparation
+import com.fghbuild.gomode.ui.web.prepareSignedInPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -125,7 +126,7 @@ class GatewayAuthorizationTest {
                     }
                 val sponsor = entries.values.single { it.key.serviceID == sponsorID }
                 val participant = entries.values.single { it.key.serviceID == participantID }
-                authenticate(sponsor, "sponsor")
+                prepareSignedInPage(sponsor, "sponsor")
                 participant.updateBootstrap(
                     ServiceBootstrapState.Ready(
                         Json.decodeFromString(
@@ -160,7 +161,7 @@ class GatewayAuthorizationTest {
                             """{"authChanged":true,"nativeAccess":true}""",
                         ),
                     )
-                    completeFixtureFrontend(participant)
+                    completeFrontendPreparation(participant)
                 }
 
                 try {
@@ -196,7 +197,8 @@ class GatewayAuthorizationTest {
                             participant.key.url,
                             """{"bearerToken":"replacement-account"}""",
                         )
-                        completeFixtureFrontend(participant)
+                        participant.updateLoad(WebShellLoadState.Ready)
+                        completeFrontendPreparation(participant)
                         assertFalse(owner.isCurrent())
                         assertTrue(runCatching { owner.contextText() }.exceptionOrNull() is VoiceSetupException)
                         assertEquals(requestCount, server.requestCount)
@@ -255,14 +257,5 @@ class GatewayAuthorizationTest {
                 }
             }
         }
-    }
-
-    private fun authenticate(
-        entry: ServiceShellSession,
-        token: String,
-    ) {
-        entry.bearerStore.onNavigation(entry.key.url)
-        check(entry.bearerStore.receive(Uri.parse(entry.key.url), true, entry.key.url, """{"bearerToken":"$token"}"""))
-        completeFixtureFrontend(entry)
     }
 }

@@ -1,6 +1,7 @@
 // Serves the demo frontend with a controlled WebRTC voice gateway so documentation captures show a live call.
 package com.fghbuild.gomode
 
+import com.fghbuild.gomode.testing.jsonResponse
 import com.fghbuild.gomode.voice.ControlledRtcGateway
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -25,7 +26,7 @@ internal class DocumentationVoiceFixture(
     override fun dispatch(request: RecordedRequest): MockResponse =
         when (request.requestUrl?.encodedPath) {
             "/.well-known/gomode.json" -> {
-                json(
+                jsonResponse(
                     """
                     {"service":"gomode-demo","serviceVersion":"1.0.0","apiVersion":1,"webShell":{
                     "bridgeVersion":3,"toolGroups":[{"name":"demo","endpoint":"/api/mcp",
@@ -36,7 +37,7 @@ internal class DocumentationVoiceFixture(
             }
 
             "/api/voicegateway/v2/voice/choices" -> {
-                json(
+                jsonResponse(
                     """{"choices":[{"id":"demo-live","label":"Demo Live","transports":["webrtc"]}],""" +
                         """"defaults":[{"transport":"webrtc","id":"demo-live"}]}""",
                 )
@@ -44,7 +45,7 @@ internal class DocumentationVoiceFixture(
 
             "/api/voicegateway/v2/voice/rtc/offer" -> {
                 val answerer = gateway ?: ControlledRtcGateway(onMessage = ::receive).also { gateway = it }
-                json(answerer.answer(JSONObject(request.body.readUtf8()).getString("sdp")))
+                jsonResponse(answerer.answer(JSONObject(request.body.readUtf8()).getString("sdp")))
             }
 
             else -> {
@@ -105,7 +106,7 @@ internal class DocumentationVoiceFixture(
                     JSONObject().put("resources", listOf<Any>())
                 }
             }.put("resultType", "complete").put("ttlMs", 60_000).put("cacheScope", "private")
-        return json(
+        return jsonResponse(
             JSONObject()
                 .put("jsonrpc", "2.0")
                 .put("id", rpc.opt("id"))
@@ -113,7 +114,4 @@ internal class DocumentationVoiceFixture(
                 .toString(),
         )
     }
-
-    private fun json(body: String): MockResponse =
-        MockResponse().setHeader("Content-Type", "application/json").setBody(body)
 }

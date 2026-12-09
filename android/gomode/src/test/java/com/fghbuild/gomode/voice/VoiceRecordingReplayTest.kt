@@ -30,6 +30,8 @@ import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceReadiness
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
+import com.fghbuild.gomode.testing.jsonResponse
+import com.fghbuild.gomode.testing.upgradeResponse
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
@@ -57,9 +59,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import okhttp3.Protocol
-import okhttp3.Request
-import okhttp3.Response
 import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -425,8 +424,8 @@ class VoiceRecordingReplayTest(
                     object : Dispatcher() {
                         override fun dispatch(request: RecordedRequest): MockResponse =
                             when {
-                                request.path == "/.well-known/gomode.json" -> json(manifest(service.id))
-                                request.method == "GET" -> json(VOICE_CHOICES)
+                                request.path == "/.well-known/gomode.json" -> jsonResponse(manifest(service.id))
+                                request.method == "GET" -> jsonResponse(VOICE_CHOICES)
                                 else -> mcp(service, Json.parseToJsonElement(request.body.readUtf8()).jsonObject)
                             }
                     }
@@ -498,7 +497,7 @@ class VoiceRecordingReplayTest(
                         return rpcError(id, -32601)
                     }
                 }
-            return json(
+            return jsonResponse(
                 buildJsonObject {
                     put("jsonrpc", "2.0")
                     put("id", id)
@@ -511,7 +510,7 @@ class VoiceRecordingReplayTest(
         private fun rpcError(
             id: JsonElement,
             code: Int,
-        ) = json(
+        ) = jsonResponse(
             buildJsonObject {
                 put("jsonrpc", "2.0")
                 put("id", id)
@@ -524,17 +523,6 @@ class VoiceRecordingReplayTest(
                 )
             }.toString(),
         ).setResponseCode(if (code == -32601) 404 else 400)
-
-        private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
-
-        private fun upgradeResponse(): Response =
-            Response
-                .Builder()
-                .request(Request.Builder().url("https://gateway.invalid").build())
-                .protocol(Protocol.HTTP_1_1)
-                .code(101)
-                .message("Switching Protocols")
-                .build()
 
         // Each JSON path at which [expected] and [actual] differ, with both values.
         private fun jsonDifferences(
