@@ -1277,6 +1277,7 @@ class GlassesOwnerTest {
                     G2Scanner(context),
                     firmware.connector,
                     VoiceIssues(),
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
             body()
         }

@@ -335,6 +335,7 @@ class GlassesServiceTest {
                 G2Scanner(context),
                 firmware.connector,
                 VoiceIssues(),
+                ioDispatcher = StandardTestDispatcher(testScheduler),
             )
         backgroundScope.launch { holdProcessWhileLinked(holdContext, owner) }
         owner.start()

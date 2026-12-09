@@ -31,6 +31,7 @@ import com.fghbuild.halo.ble.HaloConnection
 import com.fghbuild.halo.ble.HaloDeviceType
 import com.fghbuild.halo.ble.HaloScannedDevice
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -200,8 +201,9 @@ internal data class GlassesState(
  * attempt arms again once Bluetooth is back. Cancelling an attempt, by [disconnect], [forget],
  * [connect] to other glasses, or the end of [parentScope], releases its pending GATT clients.
  *
- * Halo scans and connects through [halo], Even G2 through [g2Scanner] and [g2Connector]; the link
- * logic depends on [GlassesDisplay] alone. A scan looks for both models at once.
+ * Halo scans and connects through [halo], Even G2 through [g2Scanner] and [g2Connector], reading its
+ * font table on [ioDispatcher]; the link logic depends on [GlassesDisplay] alone. A scan looks for
+ * both models at once.
  *
  * The owner's coroutines, including a connected Even G2's heartbeat, run on the main thread as
  * children of [parentScope], the application's: cancelling it ends the owner and its connection.
@@ -225,6 +227,7 @@ internal class GlassesOwner(
     private val g2Scanner: G2PairScanner,
     g2Connector: G2ArmConnector,
     voiceIssues: VoiceIssues,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val appContext = context.applicationContext
     private val scope =
@@ -730,7 +733,7 @@ internal class GlassesOwner(
                 }
 
                 is GlassesDevice.EvenG2 -> {
-                    { background -> EvenG2Glasses.connect(g2, device.pair, background, scope) }
+                    { background -> EvenG2Glasses.connect(g2, device.pair, background, scope, ioDispatcher) }
                 }
             }
         stopScan()

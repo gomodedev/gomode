@@ -251,6 +251,7 @@ class GlassesCompanionTest {
                     G2Scanner(context),
                     firmware.connector,
                     VoiceIssues(),
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
             body()
         }

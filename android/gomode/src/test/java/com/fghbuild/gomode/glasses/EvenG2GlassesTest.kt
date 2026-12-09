@@ -10,6 +10,7 @@ import com.fghbuild.eveng2.testing.FakeG2Firmware
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -36,6 +37,7 @@ class EvenG2GlassesTest {
                     PAIR,
                     background = false,
                     backgroundScope,
+                    StandardTestDispatcher(testScheduler),
                 )
             assertEquals(null, glasses.closeCause.value)
 
@@ -131,7 +133,13 @@ class EvenG2GlassesTest {
     }
 
     private suspend fun TestScope.connect(firmware: FakeG2Firmware): EvenG2Glasses =
-        EvenG2Glasses.connect(G2Glasses(firmware.connector, backgroundScope), PAIR, background = false, backgroundScope)
+        EvenG2Glasses.connect(
+            G2Glasses(firmware.connector, backgroundScope),
+            PAIR,
+            background = false,
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+        )
 
     private class Ending(
         val name: String,

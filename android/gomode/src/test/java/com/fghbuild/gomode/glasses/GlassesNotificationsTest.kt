@@ -504,6 +504,7 @@ class GlassesNotificationsTest {
                 fakeG2Scanner(G2.pair),
                 firmware.connector,
                 VoiceIssues(),
+                ioDispatcher = StandardTestDispatcher(testScheduler),
             )
         owner.start()
         owner.connect(device)

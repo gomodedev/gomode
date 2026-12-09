@@ -14,7 +14,7 @@
 // this from firmware 2.2.9.22 (read for behaviour only), where pretext drops such a space.
 package com.fghbuild.eveng2
 
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -44,11 +44,11 @@ internal object G2TextLayout {
     private val table: FontTable by tableLoader
 
     /**
-     * Reads the font table on an IO thread, so that measuring later does not. Once it is read, returns
+     * Reads the font table on [dispatcher], so that measuring later does not. Once it is read, returns
      * at once without leaving the caller's dispatcher.
      */
-    suspend fun load() {
-        if (!tableLoader.isInitialized()) withContext(Dispatchers.IO) { table }
+    suspend fun load(dispatcher: CoroutineDispatcher) {
+        if (!tableLoader.isInitialized()) withContext(dispatcher) { table }
     }
 
     /** The lines the firmware wraps [text] into at [width] pixels, without their line feeds; none for empty text. */

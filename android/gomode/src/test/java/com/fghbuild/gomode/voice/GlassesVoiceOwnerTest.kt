@@ -215,6 +215,7 @@ class GlassesVoiceOwnerTest {
                     G2Scanner(context),
                     firmware.connector,
                     VoiceIssues(),
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
             val input = (context as GoModeApplication).voiceAudioInput
             val owner =

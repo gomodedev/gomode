@@ -668,6 +668,7 @@ class CarDialVoiceOwnerTest {
                     G2Scanner(context),
                     firmware.connector,
                     VoiceIssues(),
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
             val carDial =
                 CarDialVoiceOwner(context, repository, lazyOf(model), lazyOf(pages), lazyOf(fakeGlasses), VoiceIssues())

@@ -195,6 +195,7 @@ class GlassesAnimationCaptureTest {
                     fakeG2Scanner(CAPTURE_G2.pair),
                     firmware.connector,
                     VoiceIssues(),
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
             val voice = MutableStateFlow(false)
             scope.launch { owner.trackVoice(voice) }

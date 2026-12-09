@@ -48,6 +48,7 @@ import com.fghbuild.gomode.sdk.v1.InputDevice
 import com.fghbuild.gomode.sdk.v1.InputSource
 import com.fghbuild.gomode.sdk.v1.InputSourceCapability
 import com.fghbuild.gomode.voice.PNG_MIME_TYPE
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -221,18 +222,20 @@ internal sealed class EvenG2Glasses(
          * Opens a session of [glasses] with [pair], which shows what [G2Glasses.show] last set, and
          * returns the display of the firmware it finds. A [background] session waits for the arms to
          * advertise; see [G2Glasses.connect]. [scope] watches the connection until [close]. The
-         * caller holds BLUETOOTH_CONNECT. A failure or cancellation disconnects.
+         * firmware font table loads on [ioDispatcher] first. The caller holds BLUETOOTH_CONNECT. A
+         * failure or cancellation disconnects.
          */
         suspend fun connect(
             glasses: G2Glasses,
             pair: G2Pair,
             background: Boolean,
             scope: CoroutineScope,
+            ioDispatcher: CoroutineDispatcher,
         ): EvenG2Glasses {
             var connected: EvenG2Glasses? = null
             try {
                 // Before the first transcript frame measures on the main thread.
-                G2TextPage.loadMetrics()
+                G2TextPage.loadMetrics(ioDispatcher)
                 glasses.connect(pair, background)
                 val first = glasses.state.first { it is G2State.Ready || it is G2State.Closed }
                 if (first is G2State.Closed) throw first.cause.toGlassesException()

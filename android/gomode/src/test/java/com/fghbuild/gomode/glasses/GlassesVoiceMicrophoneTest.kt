@@ -243,6 +243,7 @@ class GlassesVoiceMicrophoneTest {
                     G2Scanner(context),
                     firmware.connector,
                     VoiceIssues(),
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
             val enabled = repository.settings.map { it.glassesMicrophoneForVoice }
             backgroundScope.launch { followGlassesMicrophone(input, enabled, owner.microphone, backgroundScope) }

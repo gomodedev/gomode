@@ -73,6 +73,9 @@
 
 package com.fghbuild.eveng2
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+
 /** Display of one eye; the firmware lays out text, so the client sends plain text. */
 object G2Display {
     const val WIDTH_PX = 576
@@ -129,8 +132,8 @@ data class G2TextPage(
     }
 
     companion object {
-        /** Reads the firmware font table that [fits] measures with, 130 KB, on an IO thread. */
-        suspend fun loadMetrics() = G2TextLayout.load()
+        /** Reads the firmware font table that [fits] measures with, 130 KB, on [dispatcher]. */
+        suspend fun loadMetrics(dispatcher: CoroutineDispatcher = Dispatchers.IO) = G2TextLayout.load(dispatcher)
     }
 }
 
