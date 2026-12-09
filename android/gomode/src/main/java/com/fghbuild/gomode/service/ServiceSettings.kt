@@ -17,6 +17,7 @@ import com.fghbuild.gomode.sdk.v1.ApiException
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.ToolGroup
 import com.fghbuild.gomode.sdk.v1.VoiceGatewaySettings
+import okhttp3.OkHttpClient
 import java.net.URI
 
 // Discovery follows redirects; sharing the base client's dispatcher and pool keeps retries from
@@ -28,10 +29,13 @@ private val discoveryHTTPClient =
         .followSslRedirects(true)
         .build()
 
-class ServiceSettingsClient {
+// Unit tests pass an httpClient that answers in test time.
+class ServiceSettingsClient(
+    private val httpClient: OkHttpClient = discoveryHTTPClient,
+) {
     suspend fun fetch(baseURL: String): Settings {
         try {
-            return ApiClient(serviceOrigin(baseURL), httpClient = discoveryHTTPClient).getSettings()
+            return ApiClient(serviceOrigin(baseURL), httpClient = httpClient).getSettings()
         } catch (e: ApiException) {
             throw ServiceSettingsException("Service settings request failed: HTTP ${e.statusCode}", e.statusCode, e)
         }

@@ -25,6 +25,7 @@ import com.fghbuild.gomode.service.resolveServiceURL
 import com.fghbuild.gomode.service.serviceOrigin
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
 import com.fghbuild.voicegateway.sdk.v2.ServiceAuthorization
+import okhttp3.OkHttpClient
 
 /** VoiceSetupException reports a configuration or sign-in problem the user can act on. */
 internal class VoiceSetupException(
@@ -69,6 +70,7 @@ internal suspend fun prepareVoiceSetup(
     settingsClient: ServiceSettingsClient,
     bearerTokenFor: (String) -> String?,
     voiceTokenClient: VoiceTokenClient = VoiceTokenClient(),
+    gatewayHTTPClient: OkHttpClient = voiceGatewayHTTPClient,
     pinnedVoice: GatewayVoiceSelection? = null,
     capturedSettings: SettingsState? = null,
     ensureCurrent: () -> Unit = {},
@@ -117,7 +119,7 @@ internal suspend fun prepareVoiceSetup(
     val gatewayHeaders = serviceAuthHeaders(gatewayEndpointURL, bearerTokenFor)
     val choices =
         if (usesGatewayVoice(settings)) {
-            discoverVoiceChoices(settings.activeServiceURL, serviceSettings, bearerTokenFor)
+            discoverVoiceChoices(settings.activeServiceURL, serviceSettings, gatewayHTTPClient, bearerTokenFor)
         } else {
             null
         }

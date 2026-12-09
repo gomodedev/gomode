@@ -221,7 +221,7 @@ internal fun VoiceSetupSetting(
         discovery = ChoiceDiscovery.Loading
         try {
             val service = ServiceSettingsClient().fetch(settings.activeServiceURL)
-            val choices = discoverVoiceChoices(settings.activeServiceURL, service, tokenProvider)
+            val choices = discoverVoiceChoices(settings.activeServiceURL, service, bearerTokenFor = tokenProvider)
             coroutineContext.ensureActive()
             discovery = ChoiceDiscovery.Ready(choices)
         } catch (e: CancellationException) {

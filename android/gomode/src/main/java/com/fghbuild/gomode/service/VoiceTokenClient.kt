@@ -2,16 +2,22 @@
 package com.fghbuild.gomode.service
 
 import com.fghbuild.voicegateway.sdk.v2.ServiceAuthorization
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
 import okhttp3.Request
 
 class VoiceTokenException(
     message: String,
 ) : Exception(message)
 
-class VoiceTokenClient {
+// Unit tests pass an httpClient that answers in test time and run it on their own dispatcher.
+class VoiceTokenClient(
+    private val httpClient: OkHttpClient = credentialedHTTPClient,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
     private val json = Json { ignoreUnknownKeys = true }
 
     suspend fun fetch(
@@ -19,7 +25,7 @@ class VoiceTokenClient {
         cookie: String?,
         bearerToken: String?,
     ): ServiceAuthorization =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val request =
                 Request
                     .Builder()
@@ -27,7 +33,7 @@ class VoiceTokenClient {
                     .apply { if (!cookie.isNullOrBlank()) header("Cookie", cookie) }
                     .apply { if (!bearerToken.isNullOrBlank()) header("Authorization", "Bearer $bearerToken") }
                     .build()
-            credentialedHTTPClient.newCall(request).execute().use { response ->
+            httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     throw VoiceTokenException("Voice token request failed: HTTP ${response.code}")
                 }

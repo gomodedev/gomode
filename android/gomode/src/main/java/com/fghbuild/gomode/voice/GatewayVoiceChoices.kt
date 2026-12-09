@@ -47,6 +47,7 @@ import com.fghbuild.voicegateway.sdk.v2.Voice
 import com.fghbuild.voicegateway.sdk.v2.VoiceChoice
 import com.fghbuild.voicegateway.sdk.v2.VoiceChoicesResp
 import com.fghbuild.voicegateway.sdk.v2.VoiceTransport
+import okhttp3.OkHttpClient
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.Locale
@@ -481,6 +482,8 @@ internal fun usesGatewayVoice(settings: SettingsState): Boolean =
 internal suspend fun discoverVoiceChoices(
     serviceURL: String,
     serviceSettings: Settings,
+    // Unit tests pass one that answers in test time.
+    httpClient: OkHttpClient = voiceGatewayHTTPClient,
     bearerTokenFor: (String) -> String?,
 ): GatewayVoiceChoices {
     val advertised = serviceSettings.webShell.voiceGateway.url
@@ -493,7 +496,7 @@ internal suspend fun discoverVoiceChoices(
         } else {
             emptyMap()
         }
-    val catalog = ApiClient(gatewayURL, httpClient = voiceGatewayHTTPClient).voiceChoices(headers)
+    val catalog = ApiClient(gatewayURL, httpClient = httpClient).voiceChoices(headers)
     return GatewayVoiceChoices(gatewayURL, catalog)
 }
 

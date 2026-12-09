@@ -60,6 +60,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import okhttp3.OkHttpClient
 import java.util.UUID
 
 internal const val FRONTEND_NOT_READY = "Frontend not ready."
@@ -112,6 +113,9 @@ internal class VoiceConversation(
     // Whether it captures when a model session starts decides whether the session declares read_notifications.
     private val phoneNotifications: PhoneNotifications,
     private val authorityCurrent: () -> Boolean = { true },
+    // Unit tests pass clients that answer in test time.
+    private val voiceTokenClient: VoiceTokenClient = VoiceTokenClient(),
+    private val gatewayHTTPClient: OkHttpClient = voiceGatewayHTTPClient,
     private val entries: () -> Map<ServiceShellKey, ServiceShellSession>,
 ) {
     private val mutableState = MutableStateFlow<VoiceConversationState?>(null)
@@ -252,6 +256,8 @@ internal class VoiceConversation(
                     settingsRepository,
                     settingsClient,
                     ::tokenFor,
+                    voiceTokenClient = voiceTokenClient,
+                    gatewayHTTPClient = gatewayHTTPClient,
                     pinnedVoice = pinnedVoice,
                     capturedSettings = current.settings,
                     ensureCurrent = ::requireCurrent,
@@ -262,7 +268,7 @@ internal class VoiceConversation(
             } else {
                 val service =
                     cached.tokenEndpointURL?.let { endpoint ->
-                        VoiceTokenClient().fetch(endpoint, cookieFor(endpoint), tokenFor(endpoint))
+                        voiceTokenClient.fetch(endpoint, cookieFor(endpoint), tokenFor(endpoint))
                     }
                 cached.copy(service = service)
             }

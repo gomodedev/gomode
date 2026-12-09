@@ -1,16 +1,13 @@
-// Waits on signals that real threads publish: a blocking await, and a Main dispatcher on the test scheduler.
+// A Main dispatcher on the test scheduler that lets the test thread wait for real threads to resume it.
 package com.fghbuild.gomode.voice
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.InternalCoroutinesApi
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestDispatcher
-import kotlinx.coroutines.withTimeout
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
@@ -19,27 +16,13 @@ import kotlin.coroutines.CoroutineContext
 private const val DEADLOCK_GUARD_SECONDS = 10L
 
 /**
- * Blocks the test thread until [signal] returns, such as a StateFlow that work on IO threads updates.
- * Fails with [failure] if the signal does not come within a deadlock guard.
- */
-internal fun <T> awaitSignal(
-    failure: String,
-    signal: suspend () -> T,
-): T =
-    runBlocking {
-        try {
-            withTimeout(TimeUnit.SECONDS.toMillis(DEADLOCK_GUARD_SECONDS)) { signal() }
-        } catch (e: TimeoutCancellationException) {
-            throw AssertionError(failure, e)
-        }
-    }
-
-/**
  * Queues coroutines on [scheduler] as [StandardTestDispatcher] does, so virtual time stays under the
  * test's control. Startup alternates between Main and real threads, such as OkHttp calls to a
  * MockWebServer, which resume on Main without any other event. Suspending the test body to wait for
  * them would let runTest skip virtual time and fire startup deadlines, so [runUntil] blocks the test
- * thread until a coroutine is dispatched here, then runs the scheduler's current tasks.
+ * thread until a coroutine is dispatched here, then runs the scheduler's current tasks. Prefer
+ * [TestHttp] where the code under test takes its HTTP clients; CarDialVoiceOwner and ServiceShellOwner
+ * build their own.
  *
  * Delays delegate to the test dispatcher; kotlinx-coroutines-test offers no public way to observe a
  * dispatch to its own dispatchers.
