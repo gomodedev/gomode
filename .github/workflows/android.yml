@@ -21,12 +21,19 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v6
+      # setup-go's cache key needs an exact go.sum match, which nearly every
+      # dependency roll changes; restore the newest entry for this OS instead.
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache-dependency-path: |
-            go.mod
-            go.sum
+          cache: false
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: android-e2e-go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: android-e2e-go-${{ runner.os }}-
       - name: Lint and test Android
         run: make android-lint android-test
       - name: Enable KVM
