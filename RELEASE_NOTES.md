@@ -42,8 +42,9 @@
   status line shows alone. Tool content still replaces both, and a status change leaves a notice on the glasses up.
   Halo and Even G2 on Faceclaw firmware draw this screen as one image with an icon before the status: a
   microphone, a struck microphone while muted, subtitles, a head, a wrench, a speaker, or circling arrows while
-  reconnecting. On Halo its rows fill the circle like Halo's text pages, so it shows as many lines. Stock Even G2
-  keeps the text screen.
+  reconnecting. On Halo its rows fill the circle like Halo's text pages, so it shows as many lines. A status too
+  long for its row, such as **Calling tool: …** on Halo, wraps onto a second row and the conversation gives up
+  one row. Stock Even G2 keeps the text screen.
 - While glasses are connected, Android voice no longer opens the transcript panel when a session starts; the
   glasses show the conversation. Tap the subtitles button to show the transcript on the phone.
 - Halo and Even G2 on Faceclaw firmware show the phone's time in 24-hour hours and minutes on the voice screen,

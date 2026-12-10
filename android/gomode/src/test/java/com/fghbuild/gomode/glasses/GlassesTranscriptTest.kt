@@ -904,9 +904,13 @@ class GlassesTranscriptTest {
 private fun GlassesFrame.text(): String = (this as GlassesFrame.Text).shownText
 
 // Whether this screen shows [frame]'s conversation whole: in the voice image's space above its status
-// row on glasses that draw images, or with the status line in one text screen.
+// rows on glasses that draw images, or with the status line in one text screen.
 private fun GlassesLink.Connected.showsWhole(frame: GlassesFrame.Text): Boolean =
-    if (display.drawsImages) GlassesVoiceImage(display).fits(frame.text) else screenFit.fits(frame.shownText)
+    if (display.drawsImages) {
+        GlassesVoiceImage(display).fits(frame.text, checkNotNull(frame.status))
+    } else {
+        screenFit.fits(frame.shownText)
+    }
 
 private data class Sent(
     val handle: String,

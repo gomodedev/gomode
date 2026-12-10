@@ -1,4 +1,4 @@
-// Tests the voice image on Halo and Faceclaw: the status row, the clock, the conversation's scroll, Halo's circle.
+// Tests the voice image on Halo and Faceclaw: the status and its wrap, the clock, the conversation's scroll, the circle.
 //
 // Each test run writes the screens it checks to build/glasses-voice/<display>-<screen>.png, so a layout
 // change can be looked at in seconds:
@@ -50,6 +50,13 @@ private val CONVERSATION =
             ),
     )
 
+// A tool per display whose "Calling tool: …" status is longer than the status row and shorter than two rows.
+private val LONG_TOOLS = mapOf("halo" to "lookup", "faceclaw" to "search_the_kitchen_renovation")
+
+// The display and state pairs whose words are long enough to wrap onto a second row.
+private val WRAPPING_STATES =
+    setOf("halo" to "transcribing", "halo" to "tool", "halo" to "reconnecting", "faceclaw" to "tool")
+
 // Each state whose status line has its own icon, named for its file.
 private val STATES =
     listOf(
@@ -77,10 +84,16 @@ class GlassesVoiceImageTest {
                 val image = draw(display, "", status, clock = "")
                 save("$name-status-$state", image)
                 val lit = lit(image)
-                // The status row is one row at the display's bottom.
-                val row = (display.height * 3 / 4)..display.height
-                assertTrue("$name $state", lit.isNotEmpty() && lit.all { (x, y) -> y in row && inside(display, x, y) })
-                assertTrue("$name $state", lit.maxOf { it.second } - lit.minOf { it.second } < display.height / 8)
+                // The status's rows lie at the display's bottom.
+                val rows = (display.height * 2 / 3)..display.height
+                assertTrue("$name $state", lit.isNotEmpty() && lit.all { (x, y) -> y in rows && inside(display, x, y) })
+                // A status that fits beside its icon keeps one row; the tool and reconnect statuses may wrap.
+                if (name to state !in WRAPPING_STATES) {
+                    assertTrue(
+                        "$name $state one row",
+                        lit.maxOf { it.second } - lit.minOf { it.second } < display.height / 8,
+                    )
+                }
                 // The icon's pixels: those another icon changes, at the row's start.
                 val other = if (status.icon == R.drawable.ic_mic) R.drawable.ic_check else R.drawable.ic_mic
                 val swapped = lit(draw(display, "", status.copy(icon = other), clock = "")).toSet()
@@ -168,6 +181,46 @@ class GlassesVoiceImageTest {
     }
 
     @Test
+    fun aLongStatusWrapsOntoTheRowAboveAndTheConversationGivesUpARow() {
+        val transcript =
+            (1..30).flatMap {
+                listOf(
+                    TranscriptEntry(TranscriptSpeaker.USER, "Q$it?", final = true),
+                    TranscriptEntry(TranscriptSpeaker.ASSISTANT, "A$it.", final = true),
+                )
+            }
+        val listening = CONVERSATION.copy(transcript = transcript)
+        for ((name, screen) in SCREENS) {
+            val tool = LONG_TOOLS.getValue(name)
+            val short = statusScreen(screen, listening)
+            val long = statusScreen(screen, listening.copy(activeTool = tool))
+            save("$name-status-long-tool", draw(screen.display, "", long.status))
+            save("$name-conversation-long-status", long.image)
+            assertEquals("$name: a short status keeps one row", 1, short.wordRows)
+            assertEquals("$name: a long status takes two rows", 2, long.wordRows)
+            // The tool's last letter shows: the words end where the status does, not at an ellipsis.
+            val other = statusScreen(screen, listening.copy(activeTool = tool.dropLast(1) + "x"))
+            assertTrue("$name: the whole tool name shows", lit(long.image) != lit(other.image))
+            assertTrue(name, lit(long.image).all { (x, y) -> inside(screen.display, x, y) })
+            assertEquals("$name: conversation rows", short.conversationRows - 1, long.conversationRows)
+        }
+    }
+
+    @Test
+    fun aWordWiderThanTheStatusRowSplitsWithAHyphenOnHalo() {
+        val (_, screen) = SCREENS.first { it.first == "halo" }
+        val transcribing = statusScreen(screen, CONVERSATION.copy(turnState = TurnState.Transcribing))
+        assertEquals("Transcribing… takes two rows", 2, transcribing.wordRows)
+        // Its last letter shows: the second row ends where the word does, not at an ellipsis.
+        val text = transcribing.status.text
+        val other = transcribing.status.copy(text = text.dropLast(2) + "x" + text.last())
+        assertTrue(
+            lit(draw(screen.display, "", transcribing.status, clock = "")) !=
+                lit(draw(screen.display, "", other, clock = "")),
+        )
+    }
+
+    @Test
     fun theConversationSitsRightAboveTheStatusRowAndScrollsUpAsTurnsArrive() {
         for ((name, screen) in SCREENS) {
             val display = screen.display
@@ -201,8 +254,9 @@ class GlassesVoiceImageTest {
     fun aConversationFittedForOtherGlassesLosesItsOldestLinesAtTheTop() {
         for ((name, screen) in SCREENS) {
             val long = (1..40).joinToString("\n") { "Line $it of a conversation fitted for a taller screen" }
-            assertTrue(!GlassesVoiceImage(screen.display).fits(long))
-            val image = draw(screen.display, long, GlassesStatus("Listening…", R.drawable.ic_mic))
+            val status = GlassesStatus("Listening…", R.drawable.ic_mic)
+            assertTrue(!GlassesVoiceImage(screen.display).fits(long, status))
+            val image = draw(screen.display, long, status)
             save("$name-overflow", image)
             assertTrue(name, lit(image).all { (x, y) -> inside(screen.display, x, y) })
         }
@@ -234,6 +288,35 @@ class GlassesVoiceImageTest {
         val rows = rowBands(lit.map { it.second }.filter { it < statusTop })
         assertTrue("$rows image rows, $pageLines page lines", pageLines >= 6 && rows >= pageLines)
     }
+
+    // The voice screen [screen] shows for [state], with the rows its status words and conversation take.
+    private fun statusScreen(
+        screen: GlassesLink.Connected,
+        state: VoiceState,
+    ): StatusScreen {
+        val frame = glassesVoiceText(state, true, screen)
+        val status = checkNotNull(frame.status)
+        val alone = lit(draw(screen.display, "", status, clock = ""))
+        // The icon's pixels change with another icon; the words lie past its column.
+        val other = if (status.icon == R.drawable.ic_mic) R.drawable.ic_check else R.drawable.ic_mic
+        val swapped = lit(draw(screen.display, "", status.copy(icon = other), clock = "")).toSet()
+        val iconEnd = ((alone.toSet() - swapped) + (swapped - alone.toSet())).maxOf { it.first }
+        val image = draw(screen.display, frame.text, status, clock = "")
+        val statusTop = alone.minOf { it.second }
+        return StatusScreen(
+            status,
+            image,
+            rowBands(alone.filter { (x, _) -> x > iconEnd }.map { it.second }),
+            rowBands(lit(image).map { it.second }.filter { it < statusTop }),
+        )
+    }
+
+    private class StatusScreen(
+        val status: GlassesStatus,
+        val image: Bitmap,
+        val wordRows: Int,
+        val conversationRows: Int,
+    )
 
     // Draws [text] above [status] as the owner would on [display] at [clock].
     private fun draw(

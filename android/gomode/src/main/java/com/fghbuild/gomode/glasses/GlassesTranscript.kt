@@ -10,7 +10,7 @@
 // spaces so they do not waste lines. Glasses that draw images draw the screen as one image, with an icon
 // for the status (see GlassesVoiceImage.kt); stock Even G2, whose font has no icons, shows it as text,
 // the status line last. Either way the conversation keeps the newest words that one screen shows whole,
-// measured in the layout that draws them: the image's space above its status row, or the display's
+// measured in the layout that draws them: the image's space above its status's rows, or the display's
 // ScreenFit for the text with its status line. Past them, the oldest words are cut and an ellipsis marks
 // the cut. Reasoning is never shown. With the transcript setting off, the status line shows alone. The
 // status line is a GlassesFrame.Text.status, which GlassesOwner.show tells apart from content. It shows
@@ -134,7 +134,7 @@ internal fun glassesVoiceText(
     if (!transcriptOn) return GlassesFrame.Text("", status)
     val fits: (String) -> Boolean =
         if (screen.display.drawsImages) {
-            GlassesVoiceImage(screen.display)::fits
+            GlassesVoiceImage(screen.display).let { image -> { image.fits(it, status) } }
         } else {
             { screen.screenFit.fits(GlassesFrame.Text(it, status).shownText) }
         }

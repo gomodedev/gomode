@@ -16,18 +16,22 @@
 // both, as at the bottom of Halo's circle, the clock takes the lowest row wide enough for CLOCK_SAMPLE
 // and the status row the lowest right above it; the smaller clock fits where the status would not, so
 // the conversation keeps its rows. The owner draws the clock again at each minute while the voice screen
-// shows (see GlassesOwner.drawFrames), so a blank display stays blank. Longer status words are cut
-// with an ellipsis before the clock. The icon says what voice does at a glance: a microphone while
-// it listens, the struck microphone while muted, subtitles while transcribing, a head while thinking, a
-// wrench while calling a tool, a speaker while speaking, and circling arrows while reconnecting
-// (glassesStatus picks it). Conversation rows stack above the status row, a gap between them, half of
-// one in a circle, up to the
-// highest row at least MIN_ROW_EM text sizes wide. The conversation's last line takes the bottom
+// shows (see GlassesOwner.drawFrames), so a blank display stays blank. The icon says what voice does at
+// a glance: a microphone while it listens, the struck microphone while muted, subtitles while
+// transcribing, a head while thinking, a wrench while calling a tool, a speaker while speaking, and
+// circling arrows while reconnecting (glassesStatus picks it). Words that the status row does not hold
+// before the clock, such as "Calling tool: <name>…" on Halo, wrap at spaces onto the row above, which
+// starts beside the icon's column and ends at that row's edge; the rest stays on the icon's row and only
+// words past these two rows are cut with an ellipsis. A word with no space to wrap at, such as
+// "Transcribing…" on Halo, splits with a hyphen. Conversation rows stack above the status's rows, a gap
+// between them, half of one in a circle, up to the highest row at least MIN_ROW_EM text sizes wide, so a
+// two-row status takes about one conversation row. The conversation's last line takes the bottom
 // conversation row, so new lines show at the same place and push older ones up until they leave at the
 // top, as on the text screen. Its lines wrap at spaces into the rows they take, and a line feed starts a
-// row. glassesVoiceText fits the conversation with GlassesVoiceImage.fits, which wraps it as the drawing
-// does, so the wearer sees every line it kept. Should a frame fitted for other glasses draw before the
-// next one replaces it, the drawing drops its oldest words a top row at a time until it fits.
+// row. glassesVoiceText fits the conversation with GlassesVoiceImage.fits for the status it shows, which
+// wraps both as the drawing does, so the wearer sees every line it kept. Should a frame fitted for other
+// glasses draw before the next one replaces it, the drawing drops its oldest words a top row at a time
+// until it fits.
 package com.fghbuild.gomode.glasses
 
 import android.content.res.Resources
@@ -60,6 +64,9 @@ private const val CLOCK_SCALE = 0.75f
 
 // The room the clock takes: the font's digits share one width, so any hours and minutes take as much.
 private const val CLOCK_SAMPLE = "00:00"
+
+// Ends the first row of a status word split across two rows.
+private const val HYPHEN = "-"
 
 /** Where the voice screen draws on [display], as the header says. */
 internal class GlassesVoiceImage(
@@ -128,20 +135,39 @@ internal class GlassesVoiceImage(
         }
     }
 
-    // The conversation rows, top to bottom, each with its top in the layout's coordinates.
-    private val conversation: List<Pair<Float, LineLayout>> =
-        buildList {
-            var top = statusTop - above - lineHeight
-            while (top >= 0f) {
-                val row = rows.lineLayout(top, lineHeight)
-                if (row == null || row.width < layout.text * MIN_ROW_EM) break
-                add(0, top to row)
-                top -= lineHeight
+    // Where the status's words start: the icon's column ends there.
+    private val wordsStart = icon + layout.gap
+
+    // The status row's width before the clock, when the clock shares it.
+    private val statusWidth =
+        statusRow.width - if (clockBeside) layout.gap + clockPaint.measureText(CLOCK_SAMPLE) else 0f
+
+    // The top of the words' row above the status row, the words' line height above their baseline.
+    private val aboveTop = statusTop + icon / 2f - lineHeight * 1.5f
+
+    // How wide the words beside the icon may be on the status row and, from the same column, on the row
+    // above. The row above spans the status row's words, as rows do below a circle's middle, so words that
+    // the status row holds fit it wherever the status row centres them.
+    private val statusRoom = statusWidth - wordsStart
+    private val aboveRoom: Float =
+        checkNotNull(rows.lineLayout(aboveTop, lineHeight)) { "No row above the status row fits $display" }.let {
+            val room = it.xOffset + it.width - statusRow.xOffset - wordsStart
+            check(it.xOffset <= statusRow.xOffset + wordsStart && room >= statusRoom) {
+                "The row above the status row misses its words on $display"
             }
+            room
         }
 
-    /** Whether the conversation's rows show all of [text]. */
-    fun fits(text: String): Boolean = text.isEmpty() || wrap(text) != null
+    // The conversation rows, top to bottom, each with its top in the layout's coordinates: above a status
+    // on one row, and above one wrapped onto the row above.
+    private val conversation = conversationRows(statusTop)
+    private val conversationAboveTwo = conversationRows(aboveTop)
+
+    /** Whether the conversation's rows above [status] show all of [text]. */
+    fun fits(
+        text: String,
+        status: GlassesStatus,
+    ): Boolean = text.isEmpty() || wrap(text, conversationAbove(statusLines(status.text))) != null
 
     /**
      * The voice screen of conversation [text] above [status], loading its icon from [resources], with
@@ -156,9 +182,11 @@ internal class GlassesVoiceImage(
         val bitmap = createBitmap(display.width, display.height)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.BLACK)
+        val words = statusLines(status.text)
+        val slots = conversationAbove(words)
         val baseline = -paint.fontMetrics.ascent
-        val lines = shownLines(text)
-        for ((line, placed) in lines.zip(conversation.takeLast(lines.size))) {
+        val lines = shownLines(text, slots)
+        for ((line, placed) in lines.zip(slots.takeLast(lines.size))) {
             val (top, row) = placed
             val x = originX + row.xOffset + slack(row.width.toFloat(), paint.measureText(line))
             canvas.drawText(line, x, originY + top + baseline, paint)
@@ -168,13 +196,49 @@ internal class GlassesVoiceImage(
         val clockLeft = originX + clockRow.xOffset + clockRow.width - clockPaint.measureText(time)
         canvas.drawText(time, clockLeft, rowBaseline(clockTop, clockHeight, clockPaint), clockPaint)
         val drawable = checkNotNull(ResourcesCompat.getDrawable(resources, status.icon, null))
-        val statusWidth = statusRow.width - if (clockBeside) layout.gap + clockPaint.measureText(time) else 0f
-        val room = statusWidth - icon - layout.gap
-        val words = TextUtils.ellipsize(status.text, paint, room, TextUtils.TruncateAt.END).toString()
-        val left = originX + statusRow.xOffset + slack(statusWidth, icon + layout.gap + paint.measureText(words))
+        val left = originX + statusRow.xOffset + slack(statusWidth, wordsStart + words.maxOf(paint::measureText))
         canvas.drawBitmap(whiteIcon(drawable, icon), left, originY + statusTop, null)
-        canvas.drawText(words, left + icon + layout.gap, rowBaseline(statusTop, icon.toFloat(), paint), paint)
+        val wordsBaseline = rowBaseline(statusTop, icon.toFloat(), paint)
+        for ((index, line) in words.asReversed().withIndex()) {
+            canvas.drawText(line, left + wordsStart, wordsBaseline - index * lineHeight, paint)
+        }
         return bitmap
+    }
+
+    // The conversation rows above a status drawn as [words].
+    private fun conversationAbove(words: List<String>): List<Pair<Float, LineLayout>> =
+        if (words.size > 1) conversationAboveTwo else conversation
+
+    // The rows from the one a gap above [bottom] up to the highest wide enough, top to bottom.
+    private fun conversationRows(bottom: Float): List<Pair<Float, LineLayout>> =
+        buildList {
+            var top = bottom - above - lineHeight
+            while (top >= 0f) {
+                val row = rows.lineLayout(top, lineHeight)
+                if (row == null || row.width < layout.text * MIN_ROW_EM) break
+                add(0, top to row)
+                top -= lineHeight
+            }
+        }
+
+    // The rows [text] shows on beside the icon, top to bottom: one when the status row holds it before the
+    // clock, otherwise the words the row above holds and the rest, cut with an ellipsis past the status
+    // row. Words that fit the row above but not the status row break where the status row would, so both
+    // rows show words. A word with no space to break at in the row above splits there with a hyphen, near
+    // the middle of the status when the status is short, so both rows show letters.
+    private fun statusLines(text: String): List<String> {
+        if (paint.measureText(text) <= statusRoom) return listOf(text)
+        var end = lineEnd(text, aboveRoom).takeIf { it < text.length } ?: lineEnd(text, statusRoom)
+        var top = text.substring(0, end).trim()
+        if (text[end - 1] != ' ') {
+            val half = minOf(paint.measureText(text) / 2, aboveRoom - paint.measureText(HYPHEN))
+            end = paint.breakText(text, true, half, null)
+            if (end > 0 && text[end - 1].isHighSurrogate()) end--
+            end = end.coerceAtLeast(Character.charCount(text.codePointAt(0)))
+            top = text.substring(0, end) + HYPHEN
+        }
+        val rest = text.substring(end).trim()
+        return listOf(top, TextUtils.ellipsize(rest, paint, statusRoom, TextUtils.TruncateAt.END).toString())
     }
 
     // The baseline on the display that centres [text]'s height in the row at [top], [height] high.
@@ -199,15 +263,18 @@ internal class GlassesVoiceImage(
         }
     }
 
-    // The lines [text] shows as: all of them when it fits, otherwise those of the text left once its
-    // oldest words leave a top row at a time.
-    private fun shownLines(text: String): List<String> {
-        if (text.isEmpty() || conversation.isEmpty()) return emptyList()
+    // The lines [text] shows as in conversation rows [slots]: all of them when it fits, otherwise those of
+    // the text left once its oldest words leave a top row at a time.
+    private fun shownLines(
+        text: String,
+        slots: List<Pair<Float, LineLayout>>,
+    ): List<String> {
+        if (text.isEmpty() || slots.isEmpty()) return emptyList()
         var rest = text.trim()
         while (true) {
-            wrap(rest)?.let { return it }
+            wrap(rest, slots)?.let { return it }
             val width =
-                conversation
+                slots
                     .first()
                     .second.width
                     .toFloat()
@@ -215,12 +282,16 @@ internal class GlassesVoiceImage(
         }
     }
 
-    // [text] wrapped into the bottom rows, as few as take it, a line per row; null when all of them do not.
-    private fun wrap(text: String): List<String>? {
-        for (count in 1..conversation.size) {
+    // [text] wrapped into the bottom of conversation rows [slots], as few as take it, a line per row; null
+    // when all of them do not.
+    private fun wrap(
+        text: String,
+        slots: List<Pair<Float, LineLayout>>,
+    ): List<String>? {
+        for (count in 1..slots.size) {
             val lines = mutableListOf<String>()
             var rest = text.trim()
-            for ((_, row) in conversation.takeLast(count)) {
+            for ((_, row) in slots.takeLast(count)) {
                 if (rest.isEmpty()) break
                 val end = lineEnd(rest, row.width.toFloat())
                 lines += rest.substring(0, end).trim()
