@@ -12,7 +12,8 @@
 // that escapes a session ends it with G2CloseCause.Failed. gestures, events, battery, sensors, and
 // microphone report the current session's only; battery and sensors are empty again when a session
 // starts or ends. The microphone, and the sensors that cost power, run while anything collects them, in
-// whichever session runs then.
+// whichever session runs then. A buzzer sound goes to the session that runs when play() is called, and
+// ends with it.
 
 package com.fghbuild.eveng2
 
@@ -21,6 +22,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +55,9 @@ class G2Glasses(
     private val ids = G2Ids()
     private var job: Job? = null
     private var generation = 0L
+
+    // The running session's buzzer sounds; each session has its own, so a sound never outlives it.
+    private var sounds: SendChannel<List<G2Tone>>? = null
 
     val state: StateFlow<G2State> = mutableState.asStateFlow()
 
@@ -178,6 +184,16 @@ class G2Glasses(
         desired.value = G2Content.Image(image)
     }
 
+    /**
+     * Play [tones], 1 to [MAX_TONES], on the buzzer while a session runs on [G2Firmware.Faceclaw], once,
+     * then silence it; otherwise drop them. A later sound replaces one that plays. The buzzer plays
+     * square waves only; see [G2Tone].
+     */
+    fun play(tones: List<G2Tone>) {
+        require(tones.size in 1..MAX_TONES) { "${tones.size} tones is outside 1..$MAX_TONES" }
+        synchronized(lock) { sounds?.trySend(tones) }
+    }
+
     /** Close the page and both links; the state becomes [G2State.Closed] with [G2CloseCause.Stopped]. */
     suspend fun disconnect() {
         val (stopping, current) =
@@ -198,6 +214,10 @@ class G2Glasses(
         pair: G2Pair,
         background: Boolean,
     ) {
+        val played = Channel<List<G2Tone>>(SOUND_BUFFER, BufferOverflow.DROP_OLDEST)
+        synchronized(lock) {
+            if (current == generation) sounds = played
+        }
         val session =
             G2Session(
                 pair,
@@ -209,6 +229,7 @@ class G2Glasses(
                 listeners,
                 motionReaders,
                 lightReaders,
+                played,
                 onReady = { firmware, shown -> publish(current, G2State.Ready(pair, firmware, shown)) },
                 onGesture = { gesture(current, it) },
                 onEvent = { event(current, it) },
@@ -225,6 +246,9 @@ class G2Glasses(
             } catch (e: Exception) {
                 G2CloseCause.Failed(e)
             }
+        synchronized(lock) {
+            if (sounds === played) sounds = null
+        }
         publish(current, G2State.Closed(cause))
     }
 
@@ -288,14 +312,20 @@ class G2Glasses(
         }
     }
 
-    private companion object {
+    companion object {
+        /** The most tones one sound holds. */
+        const val MAX_TONES = G2Buzzer.MAX_TONES
+
+        // Sounds that wait for a frame to finish; a chime is rarer than a frame.
+        private const val SOUND_BUFFER = 4
+
         // Gestures a slow collector may lag behind; a person gestures far slower than one is handled.
-        const val GESTURE_BUFFER = 8
+        private const val GESTURE_BUFFER = 8
 
         // One gesture sends up to four events, such as a release, a double click, and two scrolls.
-        const val EVENT_BUFFER = 16
+        private const val EVENT_BUFFER = 16
 
         // One second of microphone packets.
-        const val AUDIO_BUFFER = 20
+        private const val AUDIO_BUFFER = 20
     }
 }

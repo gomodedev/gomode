@@ -6,9 +6,9 @@
 // audio. The wire contract is voicegateway/api/v2/protocol.go. MicrophoneAudioSource owns capture
 // and keeps recognizing during assistant playback, so recognized speech interrupts the reply. Mode
 // and language changes are disabled while a session connects or stays active. A session whose setup
-// has speech off (VoiceSetupPreference.speechOff) pins it when it starts: it speaks nothing, plays no
-// thinking music or chimes, and a reply finishes when its text ends; the transcript and glasses show
-// it.
+// has speech off (VoiceSetupPreference.speechOff) pins it when it starts: it speaks nothing and plays no
+// thinking music, only the connection chimes, and a reply finishes when its text ends; the transcript
+// and glasses show it.
 package com.fghbuild.gomode.voice
 
 import android.content.Context
@@ -392,8 +392,8 @@ internal class DeviceVoiceSession(
             it.copy(connectStatus = null, connected = true, failure = null)
         }
         issues.resolve(VoiceIssueKey.CONNECTION, VoiceIssueKey.GATEWAY)
-        callController.activate()
-        if (!silent) voiceModeChime.connected()
+        // The chime waits for the active call's route; played at once, it went unheard.
+        callController.activate { if (ownsAttempt(attempt)) voiceModeChime.connected() }
         val announcing = pendingNotifications.announces()
         flushPendingNotifications()
         if (!ownsAttempt(attempt)) return
@@ -635,8 +635,8 @@ internal class DeviceVoiceSession(
                         it.copy(connectStatus = null, connected = true, failure = null)
                     }
                     issues.resolve(VoiceIssueKey.CONNECTION, VoiceIssueKey.GATEWAY)
-                    callController.activate()
-                    if (!silent) voiceModeChime.connected()
+                    // The chime waits for the active call's route; played at once, it went unheard.
+                    callController.activate { if (ownsAttempt(attempt)) voiceModeChime.connected() }
                     val context = joinedConversation?.withHandoff(recoveryContext) ?: recoveryContext
                     recoveryContext = ""
                     if (context.isNotEmpty()) {

@@ -76,6 +76,10 @@
 // sensors alone the ambient light sensor: its polling stops stock auto-brightness, so motion leaves it
 // off. Both outlive pages, a refused or unanswered control is logged and leaves the session up, and
 // an exit stops the compass, best effort, while the lease's release stops the light sensor.
+//
+// Buzzer (G2Buzzer): on Faceclaw firmware, each sound the host plays goes out on the private stream
+// before the next frame, or at once while nothing else waits. A refused or unanswered sound is logged
+// and leaves the session up. Stock firmware has no buzzer message; its session drops the sounds.
 
 package com.fghbuild.eveng2
 
@@ -86,6 +90,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -171,6 +176,8 @@ internal class G2Session(
     private val motionReaders: StateFlow<Int>,
     // How many collectors read the light sensor; it runs while there is one.
     private val lightReaders: StateFlow<Int>,
+    // Buzzer sounds to play, on Faceclaw firmware; stock firmware drops them.
+    private val sounds: ReceiveChannel<List<G2Tone>>,
     private val onReady: (G2Firmware, G2Content) -> Unit,
     private val onGesture: (G2Gesture) -> Unit,
     private val onEvent: (G2InputEvent) -> Unit,
@@ -693,7 +700,7 @@ internal class G2Session(
             log("Even G2 light off after $lightReports light reports")
             updateSensors { it.copy(light = null) }
         }
-        cfwSensor("light", on, G2SensorCodec.ambientLight(on))
+        cfwControl("light ${if (on) "start" else "stop"}", G2SensorCodec.ambientLight(on))
     }
 
     /** Start Faceclaw firmware's compass when [on], else stop it; a failure is logged. */
@@ -706,18 +713,22 @@ internal class G2Session(
             log("Even G2 compass off after $headings headings")
             updateSensors { it.copy(heading = null) }
         }
-        cfwSensor("compass", on, G2SensorCodec.compass(on))
+        cfwControl("compass ${if (on) "start" else "stop"}", G2SensorCodec.compass(on))
     }
 
-    // Sends the [name]d sensor's control [message] and logs the lenses' answer.
-    private suspend fun cfwSensor(
-        name: String,
-        on: Boolean,
+    /** Play [tones] on Faceclaw firmware's buzzer; a failure is logged. */
+    private suspend fun buzz(tones: List<G2Tone>) {
+        cfwControl("buzzer ${tones.size} tones", G2Buzzer.sequence(tones))
+    }
+
+    // Sends the [label]led control [message], one the session can do without, and logs the lenses' answer.
+    private suspend fun cfwControl(
+        label: String,
         message: ByteArray,
     ) {
         val outcome = send(message)
         val answer = outcome?.let { if (it) "ACK" else "NACK" } ?: "no answer"
-        log("Even G2 $name ${if (on) "start" else "stop"}: $answer")
+        log("Even G2 $label: $answer")
         // A refusal resets the lens's zlib context; an unanswered message may have.
         if (outcome != true) stream.reset()
     }
@@ -929,7 +940,11 @@ internal class G2Session(
             val faceclaw = firmware is G2Firmware.Faceclaw
             val compass = faceclaw && motion
             val light = faceclaw && lightReaders.value > 0
-            if (listen != (listening != null)) {
+            // A sound goes before the next frame: a chime marks the moment that frame belongs to.
+            val sound = sounds.tryReceive().getOrNull()
+            if (sound != null) {
+                if (faceclaw) buzz(sound)
+            } else if (listen != (listening != null)) {
                 microphone(listen)
             } else if (motion != imu) {
                 imu(motion)
@@ -941,6 +956,7 @@ internal class G2Session(
                 select<Unit> {
                     wake.onReceive { }
                     inbox.onReceive { accept(it) }
+                    sounds.onReceive { if (faceclaw) buzz(it) }
                 }
             } else {
                 when (firmware) {

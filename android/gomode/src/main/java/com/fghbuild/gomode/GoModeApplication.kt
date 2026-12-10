@@ -91,8 +91,9 @@ class GoModeApplication :
     // Whether one of this process's Activities is started: only then may it start a microphone foreground service.
     internal val activityStarted: StateFlow<Boolean> = mutableActivityStarted.asStateFlow()
 
-    // Voice-mode chimes, which outlive the session that plays them; see VoiceChimes.
-    internal val voiceChimes = VoiceChimes()
+    // Voice-mode chimes, which outlive the session that plays them, also on the connected glasses' buzzer;
+    // see VoiceChimes. Chiming must not create the glasses owner.
+    internal val voiceChimes = VoiceChimes { if (glassesDelegate.isInitialized()) glassesOwner.chime(it) }
 
     // The active notifications of the apps the user does not block, which NotificationCaptureService feeds
     // while access lasts.

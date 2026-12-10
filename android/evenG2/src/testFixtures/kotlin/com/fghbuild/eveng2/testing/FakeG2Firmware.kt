@@ -13,8 +13,9 @@
 // Faceclaw firmware, "not worn" until a settings write turns the wear detector on; the accelerometer
 // streams the test's samples from a start until a stop or the page's close, and answers neither,
 // since no source shows the reply. On Faceclaw firmware the lenses
-// take the light sensor's and the compass's controls without the lease, as g2flash's zlib_glue.c
-// does, and the right arm sends the test's light reports and headings. Also holds a fake scan.
+// take the light sensor's and the compass's controls, and buzzer tone sequences, without the lease, as
+// g2flash's zlib_glue.c does, and the right arm sends the test's light reports and headings. Also holds
+// a fake scan.
 
 package com.fghbuild.eveng2.testing
 
@@ -126,6 +127,9 @@ class FakeG2Firmware {
 
     /** Every screen buffer PRESENT showed, oldest first. */
     val presented = CopyOnWriteArrayList<FakeG2Frame>()
+
+    /** Every tone sequence the buzzer played, oldest first, each at [clock]'s time. */
+    val sounds = CopyOnWriteArrayList<FakeG2Sound>()
 
     /** The time in milliseconds that each [presented] frame records, such as a test scheduler's virtual time. */
     @Volatile var clock: () -> Long = System::currentTimeMillis
@@ -587,6 +591,16 @@ class FakeG2Firmware {
             record("light", if (light) "on" else "off")
             return true
         }
+        if (message.size >= 3 && message[0].toInt() == 5 && message[1].toInt() == 4) {
+            val tones =
+                (0 until (message[2].toInt() and 0xFF)).map {
+                    val at = 3 + it * 5
+                    FakeG2Tone(u16At(message, at), message[at + 2].toInt() and 0xFF, u16At(message, at + 3))
+                }
+            sounds += FakeG2Sound(tones, clock())
+            record("buzzer", tones.size.toString())
+            return message.size == 3 + tones.size * 5
+        }
         if (!draws || message.isEmpty() || leases.size < 2) return false
         return when (message[0].toInt()) {
             26 -> {
@@ -684,6 +698,25 @@ data class FakeG2Text(
     val y: Int,
     val text: String,
 )
+
+/** One tone the buzzer played: a square wave of [frequencyHz] at [dutyPercent] for [durationMs]. */
+data class FakeG2Tone(
+    val frequencyHz: Int,
+    val dutyPercent: Int,
+    val durationMs: Int,
+)
+
+/** One sequence of [tones] the buzzer started at [playedAtMillis] on [FakeG2Firmware.clock]. */
+data class FakeG2Sound(
+    val tones: List<FakeG2Tone>,
+    val playedAtMillis: Long,
+)
+
+// The little-endian 16-bit value at [at] in [bytes].
+private fun u16At(
+    bytes: ByteArray,
+    at: Int,
+): Int = (bytes[at].toInt() and 0xFF) or ((bytes[at + 1].toInt() and 0xFF) shl 8)
 
 /**
  * A presented 640×480 screen buffer: its pixels' grey levels and the stock-font lines drawn over them,

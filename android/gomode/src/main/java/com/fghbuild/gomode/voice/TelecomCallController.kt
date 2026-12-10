@@ -223,9 +223,12 @@ internal class TelecomCallController(
         return ready.await()
     }
 
-    override fun activate() {
-        val control = controlScope ?: return
-        scope.launch { control.setActive().logFailure("setActive") }
+    override fun activate(onActive: () -> Unit) {
+        val control = controlScope ?: return onActive()
+        scope.launch {
+            control.setActive().logFailure("setActive")
+            onActive()
+        }
     }
 
     private fun endpointId(endpoint: CallEndpointCompat): Int =

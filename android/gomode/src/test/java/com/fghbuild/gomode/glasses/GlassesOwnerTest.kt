@@ -24,6 +24,7 @@ import com.fghbuild.eveng2.G2Scanner
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.G2TextPage
 import com.fghbuild.eveng2.testing.FakeG2Firmware
+import com.fghbuild.eveng2.testing.FakeG2Tone
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
@@ -516,6 +517,23 @@ class GlassesOwnerTest {
             firmware.link(G2Side.RIGHT).drop(status = 8)
             owner.state.first { it.link is GlassesLink.Reconnecting }
             assertEquals(emptyList<GlassesBattery>(), owner.state.value.batteries)
+        }
+
+    @Test
+    fun aChimePlaysOnTheBuzzerOfAnEvenG2OnFaceclawFirmware() =
+        runOwnerTest {
+            val chime = listOf(GlassesTone(523, 120), GlassesTone(0, 35), GlassesTone(659, 120))
+            firmware.revision = "Faceclaw/45"
+            owner.start()
+            owner.connect(G2)
+            owner.state.first { it.link is GlassesLink.Connected }
+            runCurrent()
+            owner.chime(chime)
+            runCurrent()
+            assertEquals(
+                listOf(FakeG2Tone(523, 50, 120), FakeG2Tone(1, 0, 35), FakeG2Tone(659, 50, 120)),
+                firmware.sounds.single().tones,
+            )
         }
 
     @Test

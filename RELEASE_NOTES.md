@@ -53,8 +53,16 @@
   tools/list passes the request's `_meta`, so a host can list a tool only for the client capabilities the
   request declares, such as glasses through `mcp.ClientDisplay`. Add the parameter to each registry.
 
+- Even G2 glasses on Faceclaw firmware play the voice connection and disconnection chimes on their buzzer,
+  with the phone's: two rising notes when voice starts listening, two falling notes when it ends. The Even G2
+  SDK adds `G2Glasses.play(tones)` and `G2Tone`; stock firmware drops the sounds.
+- With speech **Off**, Android still plays the voice connection and disconnection chimes; it plays no speech
+  or thinking music. Before, it played no chimes either.
+
 ## Fixes
 
+- Android plays the voice connection chime once Telecom has the call active. It played as the call became
+  active, while Android switched the audio mode and route, and was often not heard.
 - Voice on a native llama.cpp realtime backend connects when the client asks for reasoning output. Setup failed
   with `unsupported llama.cpp realtime option genai.ReasoningOutput`; the session now connects without reasoning,
   which that backend does not produce. OpenAI Realtime had the same failure. genai is pinned past v0.12.1 for

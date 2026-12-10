@@ -46,8 +46,12 @@ internal interface VoiceCallController {
         onTelecomDisconnect: (error: String?) -> Unit,
     ): Boolean
 
-    /** activate marks the call active after the voice transport is ready. */
-    fun activate()
+    /**
+     * activate marks the call active after the voice transport is ready. [onActive] runs on the main
+     * thread once Telecom has answered, or at once without a call. Telecom switches the audio mode and
+     * route as the call becomes active, so a sound played before then can go unheard.
+     */
+    fun activate(onActive: () -> Unit)
 
     /** endLocal disconnects a call this app owns. It is a no-op after a Telecom hang-up. */
     fun endLocal()
@@ -67,7 +71,7 @@ internal class NoopVoiceCallController : VoiceCallController {
         onTelecomDisconnect: (error: String?) -> Unit,
     ): Boolean = false
 
-    override fun activate() = Unit
+    override fun activate(onActive: () -> Unit) = onActive()
 
     override fun endLocal() = Unit
 }

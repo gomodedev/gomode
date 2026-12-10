@@ -1193,7 +1193,7 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
-    fun `speech off shows gateway replies without speaking or chimes`() =
+    fun `speech off shows gateway replies without speaking but with the connection chimes`() =
         runTest {
             val chimes = VoiceChimeTest.RecordingVoiceChimePlayer()
             val repository = settingsRepository()
@@ -1226,8 +1226,65 @@ class DeviceVoiceSessionTest {
             assertTrue(reply.final)
             assertTrue(speech.spoken.isEmpty())
             session.close()
-            assertEquals(emptyList<String>(), chimes.events)
+            assertEquals(listOf("connected", "disconnected"), chimes.events)
         }
+
+    // Telecom switches the audio route as the call becomes active, which swallowed a chime played before.
+    @Test
+    fun `the connection chime waits until Telecom has the call active`() =
+        runTest {
+            val chimes = VoiceChimeTest.RecordingVoiceChimePlayer()
+            val calls = FakeVoiceCallController(answerActivation = false)
+            val (session, ready) = readyGatewaySession(calls, chimes)
+            ready()
+            assertEquals(1, calls.activated)
+            assertEquals(emptyList<String>(), chimes.events)
+            calls.answerActivation()
+            assertEquals(listOf("connected"), chimes.events)
+            session.close()
+        }
+
+    @Test
+    fun `voice that ends before Telecom has the call active plays no chime`() =
+        runTest {
+            val chimes = VoiceChimeTest.RecordingVoiceChimePlayer()
+            val calls = FakeVoiceCallController(answerActivation = false)
+            val (session, ready) = readyGatewaySession(calls, chimes)
+            ready()
+            session.disconnect("test")
+            calls.answerActivation()
+            assertEquals(emptyList<String>(), chimes.events)
+            session.close()
+        }
+
+    // A gateway session through [calls], opened, and the action that makes its gateway report it ready.
+    private suspend fun TestScope.readyGatewaySession(
+        calls: VoiceCallController,
+        chimes: VoiceChimePlayer,
+    ): Pair<DeviceVoiceSession, () -> Unit> {
+        val repository = settingsRepository()
+        val gateway = gateway(repository)
+        val socket = FakeWebSocket()
+        var listener: WebSocketListener? = null
+        val session =
+            createSession(
+                FakeSpeech(),
+                calls,
+                settingsRepo = repository,
+                conversation = gateway.conversation,
+                chimes = chimes,
+            ) {
+                _,
+                captured,
+                ->
+                listener = captured
+                socket
+            }
+        connectGateway(session)
+        val connected = requireNotNull(listener)
+        connected.onOpen(socket, upgradeResponse())
+        return session to { connected.onMessage(socket, """{"kind":"session.ready"}""") }
+    }
 
     @Test
     fun `gateway reply finalizes while playback and listening overlap`() =
@@ -3566,9 +3623,11 @@ class DeviceVoiceSessionTest {
         }
     }
 
+    // With [answerActivation] false, Telecom answers activate only when the test calls answerActivation().
     private class FakeVoiceCallController(
         private val supported: Boolean = true,
         private val startResult: Boolean = true,
+        private val answerActivation: Boolean = true,
     ) : VoiceCallController {
         val audio = MutableStateFlow(CallAudioState())
         override val audioState = audio
@@ -3604,8 +3663,16 @@ class DeviceVoiceSessionTest {
             return supported && startResult
         }
 
-        override fun activate() {
+        private var pendingActivation: (() -> Unit)? = null
+
+        override fun activate(onActive: () -> Unit) {
             activated++
+            if (answerActivation) onActive() else pendingActivation = onActive
+        }
+
+        fun answerActivation() {
+            pendingActivation?.invoke()
+            pendingActivation = null
         }
 
         override fun endLocal() {

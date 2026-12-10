@@ -348,6 +348,14 @@ internal class GlassesOwner(
     /** The connected glasses' sensors, or null while no connected glasses report any. */
     val sensing: StateFlow<GlassesSensing?> = mutableSensing.asStateFlow()
 
+    // The connected glasses' buzzer, while they have one.
+    @Volatile private var buzzer: GlassesBuzzer? = null
+
+    /** Plays [tones] on the connected glasses' buzzer, as a chime; glasses without one play nothing. */
+    fun chime(tones: List<GlassesTone>) {
+        buzzer?.play(tones)
+    }
+
     /**
      * The client capability extensions that MCP requests declare for the connected glasses: their
      * display, and their inputs when they produce any. Null without a connection; any thread may read it.
@@ -872,11 +880,12 @@ internal class GlassesOwner(
     // Shows each frame, reports each action, and keeps the state's batteries, the microphone, and the
     // sensors until the connection ends, and returns why it ended: the glasses' close cause once they
     // report one. Cancellation clears the display, best effort, and every exit empties the batteries,
-    // drops the microphone and the sensors, and closes the glasses.
+    // drops the microphone, the sensors, and the buzzer, and closes the glasses.
     private suspend fun showUntilClosed(glasses: GlassesDisplay): GlassesException =
         try {
             mutableMicrophone.value = glasses as? GlassesMicrophone
             mutableSensing.value = glasses as? GlassesSensing
+            buzzer = glasses as? GlassesBuzzer
             coroutineScope {
                 if (state.value.logoPinned || frame.value.let { it is GlassesFrame.Text && it.shownText.isBlank() }) {
                     animationJob = launch { play(glasses, LogoAnimation.GREETING) }
@@ -920,6 +929,7 @@ internal class GlassesOwner(
             mutableState.update { it.copy(batteries = emptyList()) }
             mutableMicrophone.value = null
             mutableSensing.value = null
+            buzzer = null
             withContext(NonCancellable) {
                 if (glasses.closeCause.value == null) {
                     withTimeoutOrNull(CLEAR_ON_DISCONNECT_TIMEOUT_MS) {

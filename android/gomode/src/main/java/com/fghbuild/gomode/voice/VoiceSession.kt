@@ -16,8 +16,8 @@
 // A session whose setup has speech off (VoiceSetupPreference.speechOff) pins it when it starts, so
 // a later settings change waits for the next session. It owns speech as device speech does, so the
 // gateway sends text alone and the remote track stays muted, but it creates no DeviceSpeechOutput,
-// plays no thinking music or chimes, and a client turn is idle as soon as the gateway is idle. The
-// transcript and glasses show the replies. With nothing playing, device recognition listens again
+// plays no thinking music, only the connection chimes, and a client turn is idle as soon as the
+// gateway is idle. The transcript and glasses show the replies. With nothing playing, device recognition listens again
 // once the turn is idle; gateway recognition still cancels a turn the user talks over.
 package com.fghbuild.gomode.voice
 
@@ -1488,8 +1488,8 @@ internal class VoiceSession(
                         )
                     }
                     issues.resolve(VoiceIssueKey.CONNECTION, VoiceIssueKey.GATEWAY)
-                    callController.activate()
-                    if (!silent) voiceModeChime.connected()
+                    // The chime waits for the active call's route; played at once, it went unheard.
+                    callController.activate { if (ownsAttempt(attempt)) voiceModeChime.connected() }
                     val context = joinedConversation?.withHandoff(recoveryContext) ?: recoveryContext
                     recoveryContext = ""
                     if (context.isNotEmpty()) {

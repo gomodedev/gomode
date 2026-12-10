@@ -43,7 +43,7 @@ class TelecomAudioSelectionTest {
                     assertEquals(AudioManager.MODE_NORMAL, audio.mode)
                     val started = withContext(Dispatchers.Main) { controller.start("Audio selection", null) {} }
                     assertTrue(started)
-                    withContext(Dispatchers.Main) { controller.activate() }
+                    withContext(Dispatchers.Main) { controller.activate {} }
                     withTimeout(15_000) {
                         while (audio.communicationDevice?.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) delay(50)
                     }
@@ -74,7 +74,7 @@ class TelecomAudioSelectionTest {
                     try {
                         withTimeout(15_000) { controller.audioState.first { it.devices.isNotEmpty() } }
                         assertTrue(withContext(Dispatchers.Main) { controller.start("Audio selection", null) {} })
-                        withContext(Dispatchers.Main) { controller.activate() }
+                        withContext(Dispatchers.Main) { controller.activate {} }
                         withTimeout(15_000) {
                             while (audio.mode != AudioManager.MODE_IN_COMMUNICATION) delay(50)
                         }

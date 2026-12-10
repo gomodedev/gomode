@@ -3,11 +3,13 @@ package com.fghbuild.gomode.voice
 
 import android.media.AudioTrack
 import android.os.Looper
+import com.fghbuild.gomode.glasses.GlassesTone
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -27,6 +29,24 @@ class VoiceChimeTest {
     fun connectionAndDisconnectionUseOppositeTwoNoteChimes() {
         assertArrayEquals(doubleArrayOf(523.25, 659.25), voiceChimeFrequencies(VoiceChimeCue.CONNECTED), 0.0)
         assertArrayEquals(doubleArrayOf(659.25, 523.25), voiceChimeFrequencies(VoiceChimeCue.DISCONNECTED), 0.0)
+    }
+
+    // The glasses' buzzer plays the same two notes, rising to connect and falling to disconnect, apart.
+    @Test
+    fun eachChimeAlsoGoesToTheGlassesAsTwoTonesAroundARest() {
+        val sent = mutableListOf<List<GlassesTone>>()
+        val chimes = VoiceChimes(StandardTestDispatcher(TestCoroutineScheduler())) { sent += it }
+        chimes.player().playConnected()
+        chimes.player().playDisconnected {}
+        chimes.close()
+
+        val (connected, disconnected) = sent
+        for (tones in sent) {
+            assertEquals(3, tones.size)
+            assertEquals(0, tones[1].frequencyHz)
+        }
+        assertTrue(connected[0].frequencyHz < connected[2].frequencyHz)
+        assertTrue(disconnected[0].frequencyHz > disconnected[2].frequencyHz)
     }
 
     @Test

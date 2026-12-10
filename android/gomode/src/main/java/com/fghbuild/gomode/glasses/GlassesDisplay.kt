@@ -86,6 +86,18 @@ internal interface GlassesImageDisplay : GlassesDisplay {
     suspend fun showImage(image: Bitmap)
 }
 
+/** One tone of a glasses chime: a square wave of [frequencyHz] for [durationMs]; a [frequencyHz] of 0 rests. */
+internal data class GlassesTone(
+    val frequencyHz: Int,
+    val durationMs: Int,
+)
+
+/** Glasses with a buzzer, which plays square waves only. */
+internal interface GlassesBuzzer : GlassesDisplay {
+    /** Plays [tones] once, replacing a sound that plays; dropped once the connection ends. */
+    fun play(tones: List<GlassesTone>)
+}
+
 /** Glasses whose microphone the phone hears. */
 internal interface GlassesMicrophone : GlassesDisplay {
     /**

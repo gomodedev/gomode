@@ -1,4 +1,4 @@
-// Even G2's GlassesDisplay: a stock firmware text container, or the whole panel with images on Faceclaw firmware.
+// Even G2's GlassesDisplay: a stock firmware text container, or the whole panel, images, and buzzer on Faceclaw firmware.
 //
 // The session's first G2State.Ready names the firmware, and connect() returns the display it
 // draws: on stock firmware, one text container, created on connect and updated in place; on
@@ -40,6 +40,7 @@ import com.fghbuild.eveng2.G2Sensors
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.G2State
 import com.fghbuild.eveng2.G2TextPage
+import com.fghbuild.eveng2.G2Tone
 import com.fghbuild.gomode.sdk.v1.Display
 import com.fghbuild.gomode.sdk.v1.DisplayColorSpace
 import com.fghbuild.gomode.sdk.v1.DisplayShape
@@ -200,14 +201,29 @@ internal sealed class EvenG2Glasses(
         override val screenFit = G2ScreenFit(glasses.page)
     }
 
-    /** Faceclaw firmware: text and images drawn on the whole panel. */
+    /** Faceclaw firmware: text and images drawn on the whole panel, and tones on the arms' buzzer. */
     private class Faceclaw(
         glasses: G2Glasses,
         firmware: G2Firmware.Faceclaw,
     ) : EvenG2Glasses(glasses, firmware),
-        GlassesImageDisplay {
+        GlassesImageDisplay,
+        GlassesBuzzer {
         override val description = G2_FACECLAW_DISPLAY
         override val screenFit = G2PanelFit
+
+        override fun play(tones: List<GlassesTone>) {
+            glasses.play(
+                tones.map {
+                    if (it.frequencyHz ==
+                        0
+                    ) {
+                        G2Tone.rest(it.durationMs)
+                    } else {
+                        G2Tone(it.frequencyHz, it.durationMs)
+                    }
+                },
+            )
+        }
 
         /** Shows [image], fitted to the panel in its grey levels, and waits until both lenses draw it. */
         override suspend fun showImage(image: Bitmap) {
