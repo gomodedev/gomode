@@ -139,14 +139,28 @@ internal val Display.drawsImages: Boolean
     get() = imageTypes.orEmpty().contains(PNG_MIME_TYPE)
 
 /**
- * What a display shows: a [Text] it lays out, or an [Image] fitted to it. A [Text.status], such as
- * "Listening…", reports state rather than content; see GlassesOwner.show for what that changes.
+ * What a display shows: a [Text] it lays out, or an [Image] fitted to it. A [Text.status] line, such
+ * as "Listening…", reports state rather than content; see GlassesOwner.show for what that changes.
  */
 internal sealed interface GlassesFrame {
+    /**
+     * Content [text] above one [status] line, if any; the display shows them as [shownText]. [source],
+     * when set, identifies the content [text] was fitted from, which the status line can cut differently;
+     * only its value equality matters.
+     */
     data class Text(
         val text: String,
-        val status: Boolean = false,
-    ) : GlassesFrame
+        val status: String? = null,
+        val source: Any? = null,
+    ) : GlassesFrame {
+        val shownText: String
+            get() =
+                when {
+                    status == null -> text
+                    text.isEmpty() -> status
+                    else -> "$text\n$status"
+                }
+    }
 
     /** Equal only to a frame of the same [image], since a Bitmap compares by identity. */
     data class Image(

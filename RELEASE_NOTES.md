@@ -19,11 +19,15 @@
   **Voice** heading, at the panel's top right, instead of in the setup row.
 - The Android **Glasses** screen drops the Auto-connect explanation and the Even G2 arm addresses, whose serial
   already names them. While a scan runs, a spinner shows beside **Devices** in place of "No Halo or Even G2 found."
-- When voice starts, Android glasses keep the Go Mode logo up until the session listens, then say
-  **Listening…** while unmuted until the first words show, whether or not the transcript setting is on.
-  Before, the logo left after 1.5 s and the glasses went blank while voice connected.
+- When voice starts, Android glasses keep the Go Mode logo up until the session listens. Before, the logo left
+  after 1.5 s and the glasses went blank while voice connected.
 - Android captures Go Mode's own notifications like any other app's: its service alerts show on glasses
   and `read_notifications` lists them. Block Go Mode under **Settings → Notifications** to skip them.
+- During voice, Android glasses show the conversation so far above one status line in the phone's words:
+  **Listening…**, **Muted**, **Transcribing…**, **Thinking…**, **Calling tool: …**, or **Speaking…**, or the
+  phone's reconnecting status while voice reconnects. New lines append at the bottom and the oldest leave at the
+  top; before, the glasses showed only the newest question and its reply. With the transcript setting off, the
+  status line shows alone. Tool content still replaces both, and a status change leaves a notice on the glasses up.
 
 ## Fixes
 

@@ -139,7 +139,9 @@ class GlassesVoiceTranscriptTest {
                     val gateway = fixture.sessions.single()
 
                     gateway.send("""{"kind":"transcript.draft","id":"d1","text":"what is the"}""")
-                    composeRule.waitUntil(TIMEOUT_MS) { halo.lastSent(haloTextMessages("You: what is the")) }
+                    composeRule.waitUntil(TIMEOUT_MS) {
+                        halo.lastSent(haloTextMessages("You: what is the\n$VOICE_LISTENING_TEXT"))
+                    }
 
                     gateway.send(
                         """{"kind":"transcript.delta","speaker":"user","text":"What is the code word?","draft_id":"d1"}""",
@@ -149,7 +151,8 @@ class GlassesVoiceTranscriptTest {
                         """{"kind":"transcript.delta","speaker":"assistant","text":"The code word is cedar."}""",
                     )
                     composeRule.waitUntil(TIMEOUT_MS) {
-                        halo.lastSent(haloTextMessages("You: What is the code word?\nThe code word is cedar."))
+                        val conversation = "You: What is the code word?\nThe code word is cedar."
+                        halo.lastSent(haloTextMessages("$conversation\n$VOICE_LISTENING_TEXT"))
                     }
 
                     composeRule.onNodeWithContentDescription("End voice").performClick()
@@ -244,10 +247,10 @@ class GlassesVoiceTranscriptTest {
                             ).fetchSemanticsNodes()
                             .isNotEmpty()
                     }
-                    // The user's next speech brings the transcript back.
+                    // The user's next speech brings the conversation back.
                     gateway.send("""{"kind":"user.speech.started"}""")
                     gateway.send("""{"kind":"transcript.draft","id":"d2","text":"thanks"}""")
-                    val transcript = haloTextMessages("You: thanks")
+                    val transcript = haloTextMessages("Here it is.\nYou: Show the build. thanks\n$VOICE_LISTENING_TEXT")
                     composeRule.waitUntil(TIMEOUT_MS) { halo.lastSent(transcript) }
                     assertEquals(transcript.size, halo.messages.size - imageShown)
 
@@ -590,7 +593,8 @@ class GlassesVoiceTranscriptTest {
                 """{"kind":"transcript.delta","speaker":"assistant","text":"The code word is cedar."}""",
             )
             composeRule.waitUntil(TIMEOUT_MS) {
-                call.firmware.shownText() == "You: What is the code word?\nThe code word is cedar."
+                val conversation = "You: What is the code word?\nThe code word is cedar."
+                call.firmware.shownText() == "$conversation\n$VOICE_LISTENING_TEXT"
             }
             // Every MCP request since the G2 connected declared its display.
             val displays =

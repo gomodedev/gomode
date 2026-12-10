@@ -122,7 +122,7 @@ class HaloEmulatorRenderingTest {
                 println("lines: 2 bands of lit rows")
                 checkCentred("short", litPixels(short))
 
-                val fitted = glassesTranscriptText(FITTED_TRANSCRIPT, HaloScreenFit)
+                val fitted = glassesVoiceText(FITTED_TRANSCRIPT, true, HaloScreenFit).shownText
                 val lines = (haloTextMessages(fitted).first().second as TextPageData).lineTexts
                 show(bridge, fitted)
                 val frame = awaitFrame(bridge) { rowBands(it.map { (_, y) -> y }) == lines.size }

@@ -1210,18 +1210,38 @@ class GlassesOwnerTest {
             val halo = transport.halos.single()
             backgroundScope.launch { owner.trackVoice(MutableStateFlow(VoicePhase.CONNECTING)) }
             finishGreeting()
-            owner.show(GlassesFrame.Text(VOICE_LISTENING_TEXT, status = true))
+            owner.show(GlassesFrame.Text("", VOICE_LISTENING_TEXT))
             runCurrent()
             assertTrue(halo.lastSent(haloTextMessages(VOICE_LISTENING_TEXT)))
 
             owner.notify("Microphone muted")
             runCurrent()
-            owner.show(GlassesFrame.Text("Status", status = true))
+            owner.show(GlassesFrame.Text("", "Status"))
             runCurrent()
             assertTrue(halo.lastSent(haloTextMessages("Microphone muted")))
             advanceTimeBy(glassesPageMillis("Microphone muted") + 1)
             runCurrent()
             assertTrue(halo.lastSent(haloTextMessages("Status")))
+        }
+
+    @Test
+    fun aStatusLineChangeUnderTheSameWordsKeepsANoticeAndNewWordsEndIt() =
+        runOwnerTest {
+            connectSavedGlasses()
+            val halo = transport.halos.single()
+            owner.show(GlassesFrame.Text("You: hello\nHi.", VOICE_LISTENING_TEXT, source = 1))
+            runCurrent()
+            assertTrue(halo.lastSent(haloTextMessages("You: hello\nHi.\n$VOICE_LISTENING_TEXT")))
+
+            owner.notify("Microphone muted")
+            runCurrent()
+            // A longer status line cuts the same words differently.
+            owner.show(GlassesFrame.Text("Hi.", "Calling tool: search…", source = 1))
+            runCurrent()
+            assertTrue(halo.lastSent(haloTextMessages("Microphone muted")))
+            owner.show(GlassesFrame.Text("Hi.\nYou: more", "Thinking…", source = 2))
+            runCurrent()
+            assertTrue(halo.lastSent(haloTextMessages("Hi.\nYou: more\nThinking…")))
         }
 
     @Test

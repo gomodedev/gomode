@@ -564,20 +564,28 @@ internal class GlassesOwner(
     /**
      * Shows [frame] on the glasses now and after every reconnection, as [GlassesDisplay.showText] or
      * [GlassesImageDisplay.showImage]. An image or text that is not blank ends the logo animation that
-     * plays, and a [notify] notice unless it is a [GlassesFrame.Text.status].
+     * plays, and a [notify] notice unless it only reports state: a [GlassesFrame.Text.status] line under
+     * blank text, or under the [GlassesFrame.Text.source] the frame before it showed. So a status line that
+     * changes, such as Listening… to Thinking…, leaves a notice up even where it cuts the content
+     * differently, and new words end it.
      */
     fun show(frame: GlassesFrame) {
+        val before = this.frame.value as? GlassesFrame.Text
         this.frame.value = frame
-        if (frame is GlassesFrame.Text && frame.text.isBlank()) return
-        if (frame !is GlassesFrame.Text || !frame.status) endNotice()
+        if (frame is GlassesFrame.Text && frame.shownText.isBlank()) return
+        val statusOnly =
+            frame is GlassesFrame.Text &&
+                frame.status != null &&
+                (frame.text.isBlank() || frame.source == before?.source)
+        if (!statusOnly) endNotice()
         endAnimation()
     }
 
     /**
      * Shows [message] over the [show] frame on the connected glasses: feedback for a gesture's action, or
      * a voice error. It stays for its reading time, [glassesPageMillis], counted from when the glasses
-     * draw it, since a busy link can delay the drawing by seconds; it ends sooner when [show] sends an
-     * image or text that is not blank, at the next notice, or when the connection ends. Without a
+     * draw it, since a busy link can delay the drawing by seconds; it ends sooner when [show] sends
+     * content, as [show] describes, at the next notice, or when the connection ends. Without a
      * connection it shows nothing.
      */
     fun notify(message: String) {
@@ -866,7 +874,7 @@ internal class GlassesOwner(
             mutableMicrophone.value = glasses as? GlassesMicrophone
             mutableSensing.value = glasses as? GlassesSensing
             coroutineScope {
-                if (state.value.logoPinned || frame.value.let { it is GlassesFrame.Text && it.text.isBlank() }) {
+                if (state.value.logoPinned || frame.value.let { it is GlassesFrame.Text && it.shownText.isBlank() }) {
                     animationJob = launch { play(glasses, LogoAnimation.GREETING) }
                 }
                 val animations =
@@ -897,7 +905,7 @@ internal class GlassesOwner(
                             .collect { (shown, drawnNotice, drawnNotification) ->
                                 when (shown) {
                                     is GlassesFrame.Text -> {
-                                        glasses.showText(shown.text)
+                                        glasses.showText(shown.shownText)
                                     }
 
                                     is GlassesFrame.Image -> {
