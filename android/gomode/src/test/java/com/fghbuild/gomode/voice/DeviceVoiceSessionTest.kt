@@ -1387,6 +1387,8 @@ class DeviceVoiceSessionTest {
             connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
             connected.onMessage(socket, """{"kind":"error","message":"llm: out of memory","recoverable":false}""")
             connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+            // The gateway answers the close the failure sent; neither callback ends the failed session.
+            connected.onClosing(socket, 1000, "")
             connected.onClosed(socket, 1000, "")
 
             assertEquals("llm: out of memory", session.state.value.failure)
@@ -1405,6 +1407,52 @@ class DeviceVoiceSessionTest {
             assertTrue(session.state.value.connected)
             assertEquals(emptyList<VoiceIssue>(), issues.state.value.entries)
             session.close()
+        }
+
+    @Test
+    fun `a close the gateway starts reconnects on a restart code and disconnects on a normal one`() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            for ((code, reconnects) in listOf(1012 to true, 1000 to false)) {
+                val sockets = mutableListOf<FakeWebSocket>()
+                var listener: WebSocketListener? = null
+                val session =
+                    createSession(FakeSpeech()) { _, captured ->
+                        listener = captured
+                        FakeWebSocket().also { sockets += it }
+                    }
+                try {
+                    connectGateway(session)
+                    val socket = sockets.single()
+                    val connected = requireNotNull(listener)
+                    connected.onOpen(socket, upgradeResponse())
+                    connected.onMessage(socket, """{"kind":"session.ready"}""")
+                    runCurrent()
+                    assertTrue(session.state.value.connected)
+
+                    // OkHttp delivers a close the gateway starts only to onClosing.
+                    connected.onClosing(socket, code, "closing")
+                    runCurrent()
+                    assertEquals("answers the close instead of cancelling", 1000, socket.closeCode)
+                    assertFalse(socket.cancelled)
+                    assertFalse(session.state.value.connected)
+                    assertNull(session.state.value.failure)
+                    if (reconnects) {
+                        assertEquals("Voice gateway restarting; reconnecting…", session.state.value.connectStatus)
+                        // The first retry waits one second.
+                        advanceTimeBy(1_000)
+                        runCurrent()
+                        assertEquals(2, sockets.size)
+                    } else {
+                        assertNull(session.state.value.connectStatus)
+                        advanceTimeBy(60_000)
+                        runCurrent()
+                        assertEquals(1, sockets.size)
+                    }
+                } finally {
+                    session.close()
+                }
+            }
         }
 
     @Test
@@ -3485,6 +3533,8 @@ class DeviceVoiceSessionTest {
         }
 
         var closed = false
+        var closeCode: Int? = null
+        var cancelled = false
         private val request = Request.Builder().url("https://gateway.example.com").build()
 
         override fun request(): Request = request
@@ -3506,11 +3556,13 @@ class DeviceVoiceSessionTest {
             reason: String?,
         ): Boolean {
             closed = true
+            closeCode = closeCode ?: code
             return true
         }
 
         override fun cancel() {
             closed = true
+            cancelled = true
         }
     }
 

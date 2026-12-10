@@ -90,11 +90,15 @@ class HaloEmulatorBridgeClient(
                         failPending(t)
                     }
 
-                    override fun onClosed(
+                    // OkHttp delivers the bridge's close frame only to onClosing; it calls onClosed once both
+                    // sides sent one, which for a bridge close needs this answer. close() fails pending
+                    // requests itself, so onClosed has nothing left to handle.
+                    override fun onClosing(
                         webSocket: WebSocket,
                         code: Int,
                         reason: String,
                     ) {
+                        webSocket.close(NORMAL_CLOSE, null)
                         failPending(HaloException("Emulator bridge closed: $code $reason"))
                     }
                 },

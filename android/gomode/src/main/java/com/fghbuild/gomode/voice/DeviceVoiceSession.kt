@@ -481,13 +481,20 @@ internal class DeviceVoiceSession(
                     }
                 }
 
-                override fun onClosed(
+                // OkHttp delivers the gateway's close frame only to onClosing; it calls onClosed once both
+                // sides sent one, which for a gateway close needs this answer. The session's own close and
+                // cancel drop the socket first, so their callbacks fail the identity check and onClosed
+                // has nothing left to handle.
+                override fun onClosing(
                     webSocket: WebSocket,
                     code: Int,
                     reason: String,
                 ) {
+                    webSocket.close(1000, null)
                     scope.launch {
                         if (ownsAttempt(attempt) && this@DeviceVoiceSession.webSocket === webSocket) {
+                            // Answered above: a cancel from the reconnect would cut the answer off.
+                            this@DeviceVoiceSession.webSocket = null
                             if (code in setOf(1001, 1011, 1012, 1013, 1014) &&
                                 (voiceState.value.connected || recoveryPolicy.recovering)
                             ) {

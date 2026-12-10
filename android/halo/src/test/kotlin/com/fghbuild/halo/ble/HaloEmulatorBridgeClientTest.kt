@@ -18,6 +18,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -31,6 +32,7 @@ class HaloEmulatorBridgeClientTest {
     private lateinit var client: HaloEmulatorBridgeClient
     private lateinit var serverSocket: AtomicReference<WebSocket>
     private lateinit var serverSocketOpened: CountDownLatch
+    private lateinit var serverSocketClosed: CountDownLatch
     private lateinit var lastRequest: AtomicReference<JsonObject>
 
     @Before
@@ -38,6 +40,7 @@ class HaloEmulatorBridgeClientTest {
         server = MockWebServer()
         serverSocket = AtomicReference()
         serverSocketOpened = CountDownLatch(1)
+        serverSocketClosed = CountDownLatch(1)
         lastRequest = AtomicReference()
         server.enqueue(
             MockResponse().withWebSocketUpgrade(
@@ -73,6 +76,14 @@ class HaloEmulatorBridgeClientTest {
                         reason: String,
                     ) {
                         webSocket.close(code, reason)
+                    }
+
+                    override fun onClosed(
+                        webSocket: WebSocket,
+                        code: Int,
+                        reason: String,
+                    ) {
+                        serverSocketClosed.countDown()
                     }
                 },
             ),
@@ -126,6 +137,17 @@ class HaloEmulatorBridgeClientTest {
             val event = client.events.first() as HaloEmulatorEvent.BluetoothSent
 
             assertArrayEquals(byteArrayOf(4, 5, 6), event.data)
+        }
+
+    @Test
+    fun `a close the bridge starts is answered and fails later requests`() =
+        runBlocking {
+            client.connect(server.url("/bridge").toString().replace("http://", "ws://"))
+            awaitServerSocket().close(1001, "going away")
+
+            assertTrue(serverSocketClosed.await(SERVER_SOCKET_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertThrows(HaloException::class.java) { runBlocking { client.ping() } }
+            Unit
         }
 
     private fun awaitServerSocket(): WebSocket {
