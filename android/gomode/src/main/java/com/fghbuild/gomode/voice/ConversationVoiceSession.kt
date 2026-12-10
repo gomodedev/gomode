@@ -244,14 +244,14 @@ internal abstract class ConversationVoiceSession(
 
     /**
      * Delivers pending context once the model can take it. A model session that declared another server's
-     * tools is replaced first; the replacement hears the handoff and takes what stays pending.
+     * tools is replaced first; the replacement takes what stays pending.
      * [allowResponse] false delivers alerts as context when a user utterance about to be sent already
      * requests the next response.
      */
     protected fun flushPendingNotifications(allowResponse: Boolean = true) {
         if (endIfConversationChanged() || contextUpdateBlocked()) return
-        joinedConversation?.takeModelRestart()?.let { handoff ->
-            restartModelSession(handoff)
+        if (joinedConversation?.needsModelRestart() == true) {
+            restartModelSession()
             return
         }
         deliverPendingContext(allowResponse)
@@ -260,8 +260,8 @@ internal abstract class ConversationVoiceSession(
     /** Whether the active model, tool, playback, or user turn holds pending context back. */
     protected abstract fun contextUpdateBlocked(): Boolean
 
-    /** Starts a new model session that declares the active server's tools and hears [handoff]. */
-    protected abstract fun restartModelSession(handoff: String)
+    /** Starts a new model session that declares the active server's tools and hears withHandoff(). */
+    protected abstract fun restartModelSession()
 
     /** Sends what [pendingNotifications] holds to the model. */
     protected abstract fun deliverPendingContext(allowResponse: Boolean)

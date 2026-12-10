@@ -637,9 +637,10 @@ internal class DeviceVoiceSession(
                     issues.resolve(VoiceIssueKey.CONNECTION, VoiceIssueKey.GATEWAY)
                     callController.activate()
                     if (!silent) voiceModeChime.connected()
-                    if (recoveryContext.isNotEmpty()) {
-                        send(json.encodeToString(ContextUpdate.serializer(), gatewayContextUpdate(recoveryContext)))
-                        recoveryContext = ""
+                    val context = joinedConversation?.withHandoff(recoveryContext) ?: recoveryContext
+                    recoveryContext = ""
+                    if (context.isNotEmpty()) {
+                        send(json.encodeToString(ContextUpdate.serializer(), gatewayContextUpdate(context)))
                     }
                     val announcing = pendingNotifications.announces()
                     flushPendingNotifications()
@@ -1160,15 +1161,14 @@ internal class DeviceVoiceSession(
     }
 
     // A new model session declares the active server's tools; the call, transcript, and pending alerts
-    // stay. The new session hears only [handoff].
-    override fun restartModelSession(handoff: String) {
+    // stay. The new session hears only the handoff, once its tools are declared.
+    override fun restartModelSession() {
         val attempt = currentAttempt
         val conversation = checkNotNull(joinedConversation)
         val prepared = preparedLocalModel
         if (prepared == null) {
             Log.i(TAG, "Restarting the gateway session with the active server's tools")
             val queued = pendingUserUtterance
-            recoveryContext = handoff
             connect(preserveTranscript = true)
             pendingUserUtterance = queued
             return
@@ -1185,10 +1185,7 @@ internal class DeviceVoiceSession(
                         EngineSessionContext(
                             languageTag = languageTag,
                             systemInstruction = setup.systemInstruction,
-                            serviceContextText =
-                                listOf(setup.serviceContextText, handoff)
-                                    .filter { it.isNotEmpty() }
-                                    .joinToString("\n\n"),
+                            serviceContextText = conversation.withHandoff(setup.serviceContextText),
                             tools = setup.tools,
                         )
                     prepared.engine.resetConversation(context)

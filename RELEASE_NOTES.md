@@ -13,3 +13,6 @@
 - Android voice that runs speech on the phone and the language model on the voice gateway reacts at once when
   the gateway closes the session. A restart close (1001, 1011–1014) reconnects the call; another close ends it.
   Until then, Android noticed only on its next send or after a missed 30-second ping.
+- Android **Declare all** keeps the `switch_server` handoff when the model switches to a server that is still
+  loading. The handoff now waits for the first model session that declares the server's tools; before, the
+  interim session without them consumed it, and the session that followed started without context.

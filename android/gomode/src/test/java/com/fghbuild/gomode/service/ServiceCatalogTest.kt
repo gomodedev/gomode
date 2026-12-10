@@ -362,7 +362,7 @@ class ServiceCatalogTest {
         }
 
     @Test
-    fun `declared server tools dispatch directly and a switch requires a new model session`() =
+    fun `declared server tools dispatch directly and a switch's handoff waits for the server's tools`() =
         runTest {
             Fixture("Alpha").use { first ->
                 Fixture("Beta").use { second ->
@@ -403,9 +403,17 @@ class ServiceCatalogTest {
                         assertTrue(names.containsAll(listOf("duplicate", READ_RESOURCE_TOOL, "switch_server")))
                         assertFalse(names.any { it == "discover_service" || it == "dispatch_service_tool" })
                         assertEquals("Alpha instructions", setup.systemInstruction)
-                        assertNull(owner.takeModelRestart())
+                        assertFalse(owner.needsModelRestart())
                         owner.switchTo(aID, "Meant for Alpha.")
-                        assertNull("a switch to the declared server keeps the model session", owner.takeModelRestart())
+                        assertFalse(
+                            "a switch to the declared server keeps the model session",
+                            owner.needsModelRestart(),
+                        )
+                        assertEquals(
+                            "the declared server's session already serves the handoff",
+                            "",
+                            owner.withHandoff(""),
+                        )
 
                         val valid = buildJsonObject { put("n", 2) }
                         val alpha = requireNotNull(owner.execute("duplicate", valid, owner.sessionID, "en") { true })
@@ -430,7 +438,7 @@ class ServiceCatalogTest {
 
                         settings.switchService(bID)
                         settings.settings.first { it.activeServiceId == bID }
-                        assertEquals("a handoff reaches only its target server", "", owner.takeModelRestart())
+                        assertTrue(owner.needsModelRestart())
                         val stale = requireNotNull(owner.execute("duplicate", valid, owner.sessionID, "en") { true })
                         assertTrue(stale.isError)
                         assertEquals("a declared tool never reaches the newly active server", 0, second.calls)
@@ -438,7 +446,7 @@ class ServiceCatalogTest {
                         val restarted = owner.restartLocal(setup)
                         assertEquals("Beta instructions", restarted.systemInstruction)
                         assertTrue(restarted.serviceContextText.contains("[$bID]"))
-                        assertNull(owner.takeModelRestart())
+                        assertFalse(owner.needsModelRestart())
                         val beta = requireNotNull(owner.execute("duplicate", valid, owner.sessionID, "en") { true })
                         assertEquals(
                             "Beta",
@@ -448,11 +456,49 @@ class ServiceCatalogTest {
                         )
                         owner.switchTo(aID, "The user asked about cedar.")
                         settings.settings.first { it.activeServiceId == aID }
+                        assertTrue(owner.needsModelRestart())
+                        owner.restartLocal(setup)
                         assertEquals(
                             "Handoff from the previous server's session:\nThe user asked about cedar.",
-                            owner.takeModelRestart(),
+                            owner.withHandoff(""),
                         )
-                        assertEquals("a handoff seeds one restart", "", owner.takeModelRestart())
+                        assertEquals("a handoff seeds one model session", "", owner.withHandoff(""))
+
+                        b.updateLoad(WebShellLoadState.Loading)
+                        owner.switchTo(bID, "The user asked about birch.")
+                        settings.settings.first { it.activeServiceId == bID }
+                        assertTrue(owner.needsModelRestart())
+                        assertEquals("", owner.restartLocal(setup).systemInstruction)
+                        assertEquals("a handoff waits for its server's tools", "", owner.withHandoff(""))
+                        assertFalse(owner.needsModelRestart())
+                        b.updateLoad(WebShellLoadState.Ready)
+                        catalog.state.first { it[b.key]?.readiness == ServiceReadiness.READY }
+                        assertTrue("ready tools replace the incomplete declaration", owner.needsModelRestart())
+                        assertEquals("Beta instructions", owner.restartLocal(setup).systemInstruction)
+                        assertEquals(
+                            "Handoff from the previous server's session:\nThe user asked about birch.",
+                            owner.withHandoff(""),
+                        )
+
+                        settings.switchService(aID)
+                        settings.settings.first { it.activeServiceId == aID }
+                        owner.restartLocal(setup)
+                        b.updateLoad(WebShellLoadState.Loading)
+                        owner.switchTo(bID, "The user asked about oak.")
+                        settings.settings.first { it.activeServiceId == bID }
+                        owner.restartLocal(setup)
+                        assertEquals("", owner.withHandoff(""))
+                        settings.switchService(aID)
+                        settings.settings.first { it.activeServiceId == aID }
+                        assertTrue(owner.needsModelRestart())
+                        owner.restartLocal(setup)
+                        assertEquals("a session declaring another server drops the handoff", "", owner.withHandoff(""))
+                        b.updateLoad(WebShellLoadState.Ready)
+                        catalog.state.first { it[b.key]?.readiness == ServiceReadiness.READY }
+                        settings.switchService(bID)
+                        settings.settings.first { it.activeServiceId == bID }
+                        assertEquals("Beta instructions", owner.restartLocal(setup).systemInstruction)
+                        assertEquals("", owner.withHandoff(""))
                     } finally {
                         owner.finish()
                         catalog.close()
@@ -505,7 +551,7 @@ class ServiceCatalogTest {
                         )
                         settings.switchService(bID)
                         settings.settings.first { it.activeServiceId == bID }
-                        assertNull(owner.takeModelRestart())
+                        assertFalse(owner.needsModelRestart())
                     } finally {
                         owner.finish()
                         catalog.close()

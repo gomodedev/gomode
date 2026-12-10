@@ -18,9 +18,10 @@
 // SettingsState.serverTools is pinned when a conversation begins. In DECLARE mode each model session
 // declares the active server's tools and instructions at setup, since the gateway protocol cannot
 // change declarations later. Once another server is active, or the declared server becomes ready
-// after an incomplete declaration, takeModelRestart() asks the session to start a new model session
-// on the same conversation, call, and transcript. That session hears only the handoff the model passed
-// to switch_server for the server now active, once.
+// after an incomplete declaration, needsModelRestart() asks the session to start a new model session
+// on the same conversation, call, and transcript. The handoff the model passed to switch_server waits
+// for the first model session that declares its target server's complete tools, which hears it once;
+// a session that declares another server drops it.
 //
 // Browser and native conversations share one client-owned openai/session value across instructions,
 // resource reads, tools, and subscriptions. It stays stable across transport recovery and belongs
@@ -292,17 +293,30 @@ internal class VoiceConversation(
     }
 
     /**
-     * Returns null while the model session's declarations hold. Once it declared another server's tools,
-     * or the declared server's tools became ready, returns the context for its replacement: the
-     * model's handoff for the active server, once, or empty.
+     * Whether the model session needs a replacement: it declared another server's tools, or the declared
+     * server's tools became ready.
      */
-    fun takeModelRestart(): String? {
-        val declared = conversation?.declared ?: return null
+    fun needsModelRestart(): Boolean {
+        val declared = conversation?.declared ?: return false
         val active = activeKey()
-        if (declared.server == active && (declared.complete || !catalog.isDeclarable(active))) return null
-        val (serviceID, text) = handoff ?: return ""
+        return declared.server != active || (!declared.complete && catalog.isDeclarable(active))
+    }
+
+    /**
+     * [context] for a new model session, followed by the model's handoff once. The handoff waits while the
+     * session declared its target server's tools incomplete, and is dropped once a session declares another
+     * server.
+     */
+    fun withHandoff(context: String): String {
+        val (serviceID, text) = handoff ?: return context
+        val declared = conversation?.declared ?: return context
+        val target = declared.server.serviceID == serviceID
+        if (target && !declared.complete) return context
         handoff = null
-        return if (serviceID == active.serviceID) "Handoff from the previous server's session:\n$text" else ""
+        if (!target) return context
+        return listOf(context, "Handoff from the previous server's session:\n$text")
+            .filter { it.isNotEmpty() }
+            .joinToString("\n\n")
     }
 
     // Declares the tools of a new model session: the native tools for the servers saved now, after the
@@ -420,19 +434,22 @@ internal class VoiceConversation(
         return ServiceShellKey(settings.activeServiceId, settings.activeServiceURL)
     }
 
-    // The model's handoff for the next model session, while its target server is active.
+    // The model's switch_server handoff and its target server; see withHandoff().
     private var handoff: Pair<String, String>? = null
 
     /**
      * Makes [serviceID] active at the model's request, so the change is not announced back. [handoff]
-     * seeds that server's next model session.
+     * seeds the first model session that declares that server's complete tools, unless the current one
+     * already does.
      */
     suspend fun switchTo(
         serviceID: String,
         handoff: String?,
     ) {
         requestedSwitch = serviceID
-        this.handoff = handoff?.let { serviceID to it }
+        val declared = conversation?.declared
+        val heard = declared?.complete == true && declared.server.serviceID == serviceID
+        this.handoff = handoff?.takeUnless { heard }?.let { serviceID to it }
         settingsRepository.switchService(serviceID)
     }
 

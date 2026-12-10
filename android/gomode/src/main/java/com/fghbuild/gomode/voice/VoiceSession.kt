@@ -1403,10 +1403,10 @@ internal class VoiceSession(
         sendClientContent(update.text, update.generate && allowResponse)
     }
 
-    // The new gateway session declares the active server's tools.
-    override fun restartModelSession(handoff: String) {
+    // The new gateway session declares the active server's tools and hears the handoff once ready.
+    override fun restartModelSession() {
         Log.i(TAG, "Restarting the gateway session with the active server's tools")
-        reconnect(handoff)
+        reconnect("")
     }
 
     // Starts a new gateway session on the same call and transcript; pending alerts stay. The session
@@ -1490,9 +1490,10 @@ internal class VoiceSession(
                     issues.resolve(VoiceIssueKey.CONNECTION, VoiceIssueKey.GATEWAY)
                     callController.activate()
                     if (!silent) voiceModeChime.connected()
-                    if (recoveryContext.isNotEmpty()) {
-                        send(json.encodeToString(ContextUpdate.serializer(), gatewayContextUpdate(recoveryContext)))
-                        recoveryContext = ""
+                    val context = joinedConversation?.withHandoff(recoveryContext) ?: recoveryContext
+                    recoveryContext = ""
+                    if (context.isNotEmpty()) {
+                        send(json.encodeToString(ContextUpdate.serializer(), gatewayContextUpdate(context)))
                     }
                     clientTurnIdle = true
                     flushPendingNotifications()
