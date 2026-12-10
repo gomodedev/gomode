@@ -47,6 +47,7 @@ import com.fghbuild.gomode.glasses.GlassesStatus
 import com.fghbuild.gomode.glasses.GlassesVoiceImage
 import com.fghbuild.gomode.glasses.HALO_DISPLAY
 import com.fghbuild.gomode.glasses.HaloScreenFit
+import com.fghbuild.gomode.glasses.glassesClock
 import com.fghbuild.gomode.glasses.haloImageMessages
 import com.fghbuild.gomode.glasses.haloTextMessages
 import com.fghbuild.gomode.sdk.v1.Display
@@ -59,6 +60,7 @@ import com.fghbuild.gomode.ui.GoModeApp
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.halo.msg.ClickType
+import com.fghbuild.halo.msg.TxMessage
 import com.fghbuild.halo.testing.FakeHaloTransport
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -261,8 +263,12 @@ class GlassesVoiceTranscriptTest {
                     // The user's next speech brings the conversation back.
                     gateway.send("""{"kind":"user.speech.started"}""")
                     gateway.send("""{"kind":"transcript.draft","id":"d2","text":"thanks"}""")
-                    val transcript = haloVoiceScreen("Here it is.\nYou: Show the build. thanks")
-                    composeRule.waitUntil(TIMEOUT_MS) { halo.lastSent(transcript) }
+                    // Each poll draws the expected screen again, since its clock may turn a minute meanwhile.
+                    var transcript = emptyList<Pair<Int, TxMessage>>()
+                    composeRule.waitUntil(TIMEOUT_MS) {
+                        transcript = haloVoiceScreen("Here it is.\nYou: Show the build. thanks")
+                        halo.lastSent(transcript)
+                    }
                     assertEquals(transcript.size, halo.messages.size - imageShown)
 
                     fixture.toolContent =
@@ -392,7 +398,8 @@ class GlassesVoiceTranscriptTest {
             }
         }
 
-    // The voice screen of [conversation] above [status] on [display], which the conversation fits whole.
+    // The voice screen of [conversation] above [status] on [display], which the conversation fits whole,
+    // at the time now.
     private fun voiceScreen(
         display: Display,
         conversation: String,
@@ -401,7 +408,7 @@ class GlassesVoiceTranscriptTest {
         val layout = GlassesVoiceImage(display)
         check(layout.fits(conversation)) { "The voice image cuts \"$conversation\"" }
         val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
-        return layout.draw(resources, conversation, status)
+        return layout.draw(resources, conversation, status, glassesClock(System.currentTimeMillis()))
     }
 
     // The Halo messages of the voice screen of [conversation] above Listening….
@@ -525,8 +532,9 @@ class GlassesVoiceTranscriptTest {
             ready.awaitVoice(on = true)
             ready.awaitMicrophoneButton(next = "Mute once")
             // The panel draws the voice screen as an image: the microphone beside Listening….
-            val listening = voiceScreen(G2_FACECLAW_DISPLAY, "", LISTENING)
-            composeRule.waitUntil(TIMEOUT_MS) { firmware.presented.lastOrNull()?.shows(listening) == true }
+            composeRule.waitUntil(TIMEOUT_MS) {
+                firmware.presented.lastOrNull()?.shows(voiceScreen(G2_FACECLAW_DISPLAY, "", LISTENING)) == true
+            }
 
             firmware.systemInput(G2Side.RIGHT, G2InputEvent.LONG_PRESS, G2InputEvent.SOURCE_LEFT_TEMPLE)
             composeRule.waitUntil(TIMEOUT_MS) {

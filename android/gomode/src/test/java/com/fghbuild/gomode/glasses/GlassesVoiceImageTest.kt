@@ -1,4 +1,4 @@
-// Tests the voice image on Halo and Faceclaw: the status row's icon and words, the conversation's scroll, Halo's circle.
+// Tests the voice image on Halo and Faceclaw: the status row, the clock, the conversation's scroll, Halo's circle.
 //
 // Each test run writes the screens it checks to build/glasses-voice/<display>-<screen>.png, so a layout
 // change can be looked at in seconds:
@@ -8,6 +8,7 @@ package com.fghbuild.gomode.glasses
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.provider.Settings
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.sdk.v1.Display
 import com.fghbuild.gomode.sdk.v1.DisplayShape
@@ -26,6 +27,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -71,7 +74,7 @@ class GlassesVoiceImageTest {
             val icons = mutableMapOf<String, Set<Pair<Int, Int>>>()
             for ((state, voice) in STATES) {
                 val status = checkNotNull(glassesVoiceText(voice, true, screen).status)
-                val image = draw(display, "", status)
+                val image = draw(display, "", status, clock = "")
                 save("$name-status-$state", image)
                 val lit = lit(image)
                 // The status row is one row at the display's bottom.
@@ -80,7 +83,7 @@ class GlassesVoiceImageTest {
                 assertTrue("$name $state", lit.maxOf { it.second } - lit.minOf { it.second } < display.height / 8)
                 // The icon's pixels: those another icon changes, at the row's start.
                 val other = if (status.icon == R.drawable.ic_mic) R.drawable.ic_check else R.drawable.ic_mic
-                val swapped = lit(draw(display, "", status.copy(icon = other))).toSet()
+                val swapped = lit(draw(display, "", status.copy(icon = other), clock = "")).toSet()
                 val icon = (lit.toSet() - swapped) + (swapped - lit.toSet())
                 assertTrue("$name $state icon", icon.isNotEmpty())
                 // Nothing lies before the icon, and the words follow it.
@@ -105,6 +108,63 @@ class GlassesVoiceImageTest {
             assertEquals("$name: each status has its own icon", STATES.size, icons.values.toSet().size)
             assertNotEquals("$name: the struck microphone", icons["listening"], icons["muted"])
         }
+    }
+
+    // The clock ends the status row on Faceclaw's wide panel, at the lower right; Halo's circle narrows
+    // at the bottom, so it takes the row below the status there. The longest status words stop before it.
+    @Test
+    fun theClockShowsAtTheLowerRightApartFromTheStatus() {
+        for ((name, screen) in SCREENS) {
+            val display = screen.display
+            for ((state, voice) in STATES) {
+                val status = checkNotNull(glassesVoiceText(voice, true, screen).status)
+                val image = draw(display, "", status)
+                save("$name-clock-$state", image)
+                // A time as wide with other digits changes the clock's box alone; the status row is the rest.
+                val lit = lit(image).toSet()
+                val other = lit(draw(display, "", status, clock = "03:47")).toSet()
+                val changed = (lit - other) + (other - lit)
+                val xs = changed.minOf { it.first }..changed.maxOf { it.first }
+                val ys = changed.minOf { it.second }..changed.maxOf { it.second }
+                val clock = lit.filter { (x, y) -> x in xs && y in ys }
+                val words = lit - clock.toSet()
+                assertTrue("$name $state", clock.isNotEmpty() && clock.all { (x, y) -> inside(display, x, y) })
+                assertTrue("$name $state: low", clock.all { (_, y) -> y > display.height * 3 / 4 })
+                val beside = clock.minOf { it.first } > words.maxOf { it.first }
+                val below = clock.minOf { it.second } > words.maxOf { it.second }
+                assertTrue("$name $state: apart", beside || below)
+                if (display.shape == DisplayShape.Circle) {
+                    assertTrue("$name $state: below", below)
+                } else {
+                    assertTrue("$name $state: right", clock.all { (x, _) -> x > display.width / 2 })
+                    val right = GlassesImageLayout(display).box.right
+                    assertTrue("$name $state: at ${clock.maxOf { it.first }}", right - clock.maxOf { it.first } < 4)
+                    assertTrue("$name $state: beside", beside)
+                }
+            }
+            // The conversation stays above both rows.
+            val status = checkNotNull(glassesVoiceText(CONVERSATION, false, screen).status)
+            val statusTop = lit(draw(display, "", status)).minOf { it.second }
+            val frame = glassesVoiceText(CONVERSATION, true, screen)
+            val conversation = lit(draw(display, frame.text, status)).toSet() - lit(draw(display, "", status)).toSet()
+            assertTrue(name, conversation.isNotEmpty() && conversation.all { (_, y) -> y < statusTop })
+        }
+    }
+
+    // The glasses show 24-hour time even on a phone set to 12-hour time.
+    @Test
+    fun theClockShowsTwentyFourHourTime() {
+        val context = RuntimeEnvironment.getApplication()
+        Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "12")
+        val zone = ZoneId.systemDefault()
+        assertEquals(
+            "15:07",
+            glassesClock(ZonedDateTime.of(2026, 12, 10, 15, 7, 0, 0, zone).toInstant().toEpochMilli()),
+        )
+        assertEquals(
+            "00:30",
+            glassesClock(ZonedDateTime.of(2026, 12, 10, 0, 30, 0, 0, zone).toInstant().toEpochMilli()),
+        )
     }
 
     @Test
@@ -175,12 +235,13 @@ class GlassesVoiceImageTest {
         assertTrue("$rows image rows, $pageLines page lines", pageLines >= 6 && rows >= pageLines)
     }
 
-    // Draws [text] above [status] as the owner would on [display].
+    // Draws [text] above [status] as the owner would on [display] at [clock].
     private fun draw(
         display: Display,
         text: String,
         status: GlassesStatus,
-    ): Bitmap = GlassesVoiceImage(display).draw(resources, text, status)
+        clock: String = "12:58",
+    ): Bitmap = GlassesVoiceImage(display).draw(resources, text, status, clock)
 
     private fun save(
         name: String,

@@ -43,6 +43,9 @@
   keeps the text screen.
 - While glasses are connected, Android voice no longer opens the transcript panel when a session starts; the
   glasses show the conversation. Tap the subtitles button to show the transcript on the phone.
+- Halo and Even G2 on Faceclaw firmware show the phone's time in 24-hour hours and minutes on the voice screen,
+  whatever format the phone uses: at the lower right on Even G2, and below the status line at the bottom of Halo's
+  circle. It turns with each minute while the voice screen shows; a blank display stays blank.
 
 ## Upgrading
 

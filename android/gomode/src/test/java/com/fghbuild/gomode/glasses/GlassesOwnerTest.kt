@@ -75,6 +75,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
+import java.util.TimeZone
 
 private const val ADDRESS = "00:11:22:33:44:55"
 private const val OTHER_ADDRESS = "00:11:22:33:44:66"
@@ -1266,11 +1267,52 @@ class GlassesOwnerTest {
             assertEquals("You: hello\nHi.\n$VOICE_LISTENING_TEXT", firmware.shownText())
         }
 
-    // The Halo messages of the voice screen of [text] above [status].
+    // The Halo messages of the voice screen of [text] above [status] at the time now.
     private fun haloVoiceImage(
         text: String,
         status: GlassesStatus,
-    ) = haloImageMessages(GlassesVoiceImage(HALO_DISPLAY).draw(context.resources, text, status))
+    ) = haloImageMessages(
+        GlassesVoiceImage(HALO_DISPLAY).draw(
+            context.resources,
+            text,
+            status,
+            glassesClock(System.currentTimeMillis()),
+        ),
+    )
+
+    // The clock turns only on a voice image that shows, so the glasses never draw on their own while blank.
+    // Robolectric keeps the phone's wall time real, so a time zone change turns the clock instead.
+    @Test
+    fun theVoiceImageDrawsAgainEachMinuteOnlyWhileItShows() {
+        val zone = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("GMT"))
+            runOwnerTest {
+                connectSavedGlasses()
+                val halo = transport.halos.single()
+                owner.show(GlassesFrame.Text("Hi.", LISTENING, source = 1))
+                runCurrent()
+                val before = haloVoiceImage("Hi.", LISTENING)
+                assertTrue(halo.lastSent(before))
+
+                TimeZone.setDefault(TimeZone.getTimeZone("GMT+01:00"))
+                advanceTimeBy(60_000)
+                runCurrent()
+                assertFalse(halo.lastSent(before))
+                assertTrue(halo.lastSent(haloVoiceImage("Hi.", LISTENING)))
+
+                owner.show(GlassesFrame.Text(""))
+                runCurrent()
+                val sent = halo.messages.size
+                TimeZone.setDefault(TimeZone.getTimeZone("GMT+02:00"))
+                advanceTimeBy(5 * 60_000)
+                runCurrent()
+                assertEquals(sent, halo.messages.size)
+            }
+        } finally {
+            TimeZone.setDefault(zone)
+        }
+    }
 
     @Test
     fun aNoticeEndsTheGreeting() =
