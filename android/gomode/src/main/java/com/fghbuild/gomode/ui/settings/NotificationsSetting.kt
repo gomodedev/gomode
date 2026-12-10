@@ -86,8 +86,7 @@ internal fun NotificationsSetting(
     )
     Text(
         if (granted) {
-            "Go Mode reads notifications from every app you don't block. Voice reads them to you when you ask; " +
-                "a voice gateway keeps what it reads in its activity log for 90 days."
+            "A voice gateway logs the notifications voice reads for 90 days."
         } else {
             "Notification access is off."
         },
@@ -148,8 +147,7 @@ internal fun NotificationsSetting(
         Text("Apps")
     }
     Text(
-        "A message in any app you don't block can try to steer the voice assistant, so block apps whose " +
-            "senders you don't trust.",
+        "Messages from unblocked apps can steer the assistant.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.testTag("gomode-notification-apps-trust"),

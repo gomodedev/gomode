@@ -1,5 +1,13 @@
 # Pending Go Mode release notes
 
+## Features
+
+- Android **Settings** shows a back arrow at the top while a service is active; it saves pending edits and returns
+  like system Back. The screen title reads **Settings**, and its explanatory text is shorter.
+- Android and web voice settings no longer show "Applies to recognition, speech, and replies." under **Voice
+  language**. The `voiceLanguageHint` message is gone from the web catalogs; a host that passes it in
+  `messages` removes it.
+
 ## Fixes
 
 - Android voice that runs speech on the phone and the language model on the voice gateway reacts at once when

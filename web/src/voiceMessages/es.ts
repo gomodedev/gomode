@@ -43,7 +43,6 @@ export const voiceMessages: VoiceMessages = {
   usageSaveFailed: "No se pudo guardar la preferencia de estadísticas de uso",
   voiceLanguage: "Idioma de voz",
   voiceLanguageExample: "es-ES",
-  voiceLanguageHint: "Se aplica al reconocimiento, la síntesis de voz y las respuestas.",
   voiceSettings: "Ajustes de voz",
   closeVoiceSettings: "Cerrar ajustes de voz",
   settingUpBrowserSpeech: "Configurando la voz del navegador…",

@@ -70,10 +70,7 @@ class NotificationsSettingTest {
         composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         composeRule
             .onNodeWithTag("gomode-notifications-status")
-            .assertTextEquals(
-                "Go Mode reads notifications from every app you don't block. Voice reads them to you when you ask; " +
-                    "a voice gateway keeps what it reads in its activity log for 90 days.",
-            )
+            .assertTextEquals("A voice gateway logs the notifications voice reads for 90 days.")
     }
 
     @Test
@@ -96,7 +93,7 @@ class NotificationsSettingTest {
         // The risk of an app the user does not block shows where the user blocks it.
         composeRule
             .onNodeWithTag("gomode-notification-apps-trust")
-            .assertTextContains("steer the voice assistant", substring = true)
+            .assertTextContains("steer the assistant", substring = true)
         openDialog("com.example.mail")
         composeRule
             .onNodeWithTag("gomode-notification-app-com.example.mail")

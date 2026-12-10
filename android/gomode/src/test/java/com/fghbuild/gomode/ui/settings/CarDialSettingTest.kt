@@ -59,7 +59,7 @@ class CarDialSettingTest {
         composeRule
             .onNodeWithTag("gomode-car-dial-error")
             .assertIsDisplayed()
-            .assertTextEquals("Go Mode was not selected. Dial-to-start is off.")
+            .assertTextEquals("Go Mode was not selected.")
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, componentState())
         composeRule.onNodeWithTag("gomode-car-dial-status").assertTextEquals("Dial-to-start is off.")
     }
@@ -67,9 +67,7 @@ class CarDialSettingTest {
     @Test
     fun enablingWaitsForASavedServer() {
         render(SettingsState(loadState = SettingsLoadState.Ready))
-        composeRule
-            .onNodeWithTag("gomode-car-dial-status")
-            .assertTextEquals("Save a server before enabling dial-to-start.")
+        composeRule.onNodeWithTag("gomode-car-dial-status").assertTextEquals("Add a service first.")
         composeRule.onNodeWithText("Enable dial-to-start").assertIsNotEnabled()
     }
 
@@ -77,12 +75,12 @@ class CarDialSettingTest {
     fun deniedMicrophoneKeepsDialingDisabledAndExplainsWhereToGrantIt() {
         shadowOf(activity.application).denyPermissions(Manifest.permission.RECORD_AUDIO)
         render(savedServer)
-        status("Allow microphone access before enabling dial-to-start.")
+        status("Needs microphone access.")
         composeRule.onNodeWithText("Enable dial-to-start").assertIsNotEnabled()
         answerMicrophoneRequest(PackageManager.PERMISSION_DENIED)
         composeRule
             .onNodeWithTag("gomode-car-dial-error")
-            .assertTextEquals("Allow microphone permission in Android app settings to continue.")
+            .assertTextEquals("Allow the microphone in Android app settings.")
         composeRule.onNodeWithText("Enable dial-to-start").assertIsNotEnabled()
     }
 
@@ -137,7 +135,7 @@ class CarDialSettingTest {
             PackageManager.DONT_KILL_APP,
         )
         render(savedServer)
-        status("Select Go Mode again to enable dial-to-start.")
+        status("Go Mode lost call redirection.")
         composeRule.onNodeWithText("Disable dial-to-start").assertIsEnabled()
         composeRule.onNodeWithText("Select Go Mode again").performClick()
         assertNotNull("Role chooser was not requested", shadowOf(activity).nextStartedActivityForResult)

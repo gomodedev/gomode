@@ -69,14 +69,14 @@ internal fun CarDialSetting(
             selected = role.isRoleHeld(RoleManager.ROLE_CALL_REDIRECTION)
             if (!selected) {
                 setOptIn(false)
-                error = "Go Mode was not selected. Dial-to-start is off."
+                error = "Go Mode was not selected."
             }
         }
     val requestMicrophone =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
             microphone = microphoneGranted()
             error =
-                if (microphone) null else "Allow microphone permission in Android app settings to continue."
+                if (microphone) null else "Allow the microphone in Android app settings."
         }
     LaunchedEffect(lifecycle, context) {
         // Role-holder change listeners require privileged access. Refresh only while visible,
@@ -97,10 +97,10 @@ internal fun CarDialSetting(
     val status =
         when {
             !available -> "Call redirection is unavailable on this phone."
-            !saved -> "Save a server before enabling dial-to-start."
-            !microphone -> "Allow microphone access before enabling dial-to-start."
+            !saved -> "Add a service first."
+            !microphone -> "Needs microphone access."
             !optedIn -> "Dial-to-start is off."
-            !selected -> "Select Go Mode again to enable dial-to-start."
+            !selected -> "Go Mode lost call redirection."
             else -> "Dial-to-start is on."
         }
     Text(status, modifier = Modifier.testTag("gomode-car-dial-status"))

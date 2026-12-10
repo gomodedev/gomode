@@ -261,6 +261,7 @@ class VoiceSettingsTest {
             }
         }
         composeRule.onNodeWithTag("gomode-server-tools-discover").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("gomode-server-tools-hint").assertDoesNotExist()
         composeRule.onNodeWithTag("gomode-server-tools-declare").performClick()
         composeRule.waitUntil { repository.settings.value.serverTools == ServerTools.DECLARE }
         composeRule.onNodeWithTag("gomode-server-tools-declare").assertIsSelected()
@@ -393,9 +394,9 @@ class VoiceSettingsTest {
         composeRule.waitUntil { repository.settings.value.glassesMicrophoneForVoice }
         toggle.performScrollTo().assertIsOn()
         val status = composeRule.onNodeWithTag("gomode-glasses-microphone-status", useUnmergedTree = true)
-        status.assertTextContains("Voice hears the phone.")
+        status.assertTextContains("Hearing the phone.")
         composeRule.runOnIdle { hearsGlasses.value = true }
-        status.assertTextContains("Voice hears the connected glasses.")
+        status.assertTextContains("Hearing the glasses.")
         val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil { reopened.settings.value.loadState == SettingsLoadState.Ready }
         assertTrue(reopened.settings.value.glassesMicrophoneForVoice)
@@ -598,11 +599,7 @@ class VoiceSettingsTest {
                 .performScrollTo()
                 .fetchSemanticsNode()
         assertEquals(field.positionInRoot.x, reasoning.positionInRoot.x, 0.5f)
-        val hint = composeRule.onNodeWithText("Applies to recognition, speech, and replies.").fetchSemanticsNode()
-        assertEquals(field.positionInRoot.x, hint.positionInRoot.x, 0.5f)
-        composeRule
-            .onNodeWithTag("gomode-voice-language")
-            .assertContentDescriptionEquals("Voice language. Applies to recognition, speech, and replies.")
+        composeRule.onNodeWithTag("gomode-voice-language").assertContentDescriptionEquals("Voice language")
         val screen = composeRule.onNodeWithTag("gomode-settings")
         screen.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, Float.MAX_VALUE) }
         val credits = composeRule.onNodeWithTag("gomode-credits").fetchSemanticsNode()
@@ -684,7 +681,21 @@ class VoiceSettingsTest {
     }
 
     @Test
-    fun backFlushesLanguageWithoutWaitingForAutosave() {
+    fun backFlushesLanguageWithoutWaitingForAutosave() =
+        backFlushesLanguage { composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() } }
+
+    @Test
+    fun backArrowFlushesLanguageWithoutWaitingForAutosave() =
+        backFlushesLanguage { composeRule.onNodeWithTag("gomode-settings-back").performClick() }
+
+    @Test
+    fun backArrowIsAbsentWithoutAService() {
+        val repository = SettingsRepository(MemoryPreferences(), settingsScope)
+        showSettings(repository) { false }
+        composeRule.onNodeWithTag("gomode-settings-back").assertDoesNotExist()
+    }
+
+    private fun backFlushesLanguage(back: () -> Unit) {
         val store = MemoryPreferences()
         val repository = SettingsRepository(store, settingsScope)
         val id = runBlocking { repository.addService("Service", "https://example.test") }
@@ -705,7 +716,7 @@ class VoiceSettingsTest {
             }
         }
         composeRule.onNodeWithTag("gomode-voice-language").performScrollTo().performTextReplacement("fr-CA")
-        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        back()
         composeRule.waitUntil { closed }
         val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil { reopened.settings.value.voiceLanguageTag == "fr-CA" }

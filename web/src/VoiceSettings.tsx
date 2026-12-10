@@ -249,7 +249,6 @@ export default function VoiceSettings(props: {
   const speedId = createUniqueId();
   const speakingVoiceId = createUniqueId();
   const languageId = createUniqueId();
-  const languageHintId = createUniqueId();
   const reasoningErrorId = createUniqueId();
   const usageErrorId = createUniqueId();
   const reasoningError = () => issues.message("save.showReasoning");
@@ -414,16 +413,7 @@ export default function VoiceSettings(props: {
               />
             </Match>
           </Switch>
-          <Field
-            label={messages().voiceLanguage}
-            for={languageId}
-            error={shownLanguageError()}
-            hint={
-              <p id={languageHintId} class={styles.hint}>
-                {messages().voiceLanguageHint}
-              </p>
-            }
-          >
+          <Field label={messages().voiceLanguage} for={languageId} error={shownLanguageError()}>
             {(errorId) => (
               <input
                 id={languageId}
@@ -440,7 +430,7 @@ export default function VoiceSettings(props: {
                 // Flush before a close or connect click can use the saved preference.
                 onBlur={saveLanguage}
                 aria-invalid={shownLanguageError() !== null}
-                aria-describedby={[errorId(), languageHintId].filter(Boolean).join(" ")}
+                aria-describedby={errorId()}
                 spellcheck={false}
                 autocapitalize="none"
               />

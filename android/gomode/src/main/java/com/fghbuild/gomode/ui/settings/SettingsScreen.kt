@@ -1,4 +1,4 @@
-// Autosaved native service and voice settings with explicit service creation and system Back navigation.
+// Autosaved native service and voice settings with explicit service creation and Back navigation.
 package com.fghbuild.gomode.ui.settings
 
 import androidx.activity.compose.BackHandler
@@ -50,7 +50,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -105,12 +104,23 @@ internal fun SettingsScreen(
             .debounce(1000)
             .collect { edits.save(!active, commitURL = false) }
     }
-    BackHandler(enabled = settings.activeServiceURL.isNotBlank()) { finish { onDone() } }
+    val canGoBack = settings.activeServiceURL.isNotBlank()
+    BackHandler(enabled = canGoBack) { finish { onDone() } }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Go Mode") },
+                title = { Text("Settings") },
+                navigationIcon = {
+                    if (canGoBack) {
+                        IconButton(
+                            onClick = { finish { onDone() } },
+                            modifier = Modifier.testTag("gomode-settings-back"),
+                        ) {
+                            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back")
+                        }
+                    }
+                },
             )
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -212,7 +222,7 @@ internal fun SettingsScreen(
                         onValueChange = { value -> scope.launch { edits.setShowServiceOnLockScreen(value) } },
                     ),
                 supportingContent = {
-                    Text("During car calls. Anyone can view and use your services without unlocking.")
+                    Text("During car calls, anyone can use your services without unlocking.")
                 },
                 trailingContent = {
                     Switch(
@@ -344,7 +354,7 @@ private fun GlassesMicrophoneSetting(
             if (checked) {
                 {
                     Text(
-                        if (hearsGlasses) "Voice hears the connected glasses." else "Voice hears the phone.",
+                        if (hearsGlasses) "Hearing the glasses." else "Hearing the phone.",
                         modifier = Modifier.testTag("gomode-glasses-microphone-status"),
                     )
                 }
@@ -402,11 +412,7 @@ private fun ServerToolsSetting(
         tag = "gomode-server-tools",
         error = null,
         errorTag = "gomode-server-tools-error",
-        hint =
-            when (selected) {
-                ServerTools.DECLARE -> "Switching servers restarts the model session."
-                ServerTools.DISCOVER -> "The model looks up server tools when it needs them."
-            },
+        hint = "Switching servers restarts the model session.".takeIf { selected == ServerTools.DECLARE },
     ) {
         Item("Discover on demand", selected = selected == ServerTools.DISCOVER, tag = "gomode-server-tools-discover") {
             onSelect(ServerTools.DISCOVER)
@@ -419,8 +425,6 @@ private fun ServerToolsSetting(
 
 // A tag such as "zh-Hans-CN" fits; the bound follows the field's text size, so enlarged text does not clip.
 private const val VOICE_LANGUAGE_CHARACTERS = 8
-
-private const val VOICE_LANGUAGE_HINT = "Applies to recognition, speech, and replies."
 
 @Composable
 private fun VoiceLanguageSetting(
@@ -442,20 +446,13 @@ private fun VoiceLanguageSetting(
                 Modifier
                     .widthIn(max = maxWidth)
                     .fillMaxWidth()
-                    // The label and hint render outside the field; its semantics carry them.
-                    .semantics { contentDescription = "Voice language. $VOICE_LANGUAGE_HINT" }
+                    // The label renders outside the field; its semantics carry it.
+                    .semantics { contentDescription = "Voice language" }
                     .testTag("gomode-voice-language"),
             singleLine = true,
             placeholder = { Text("en-US") },
             isError = edits.normalizedLanguage == null,
             enabled = enabled,
-        )
-        // Aligned with the field like the picker hints and the web's hint, not inset as supporting text.
-        Text(
-            VOICE_LANGUAGE_HINT,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.semantics { hideFromAccessibility() },
         )
     }
 }
