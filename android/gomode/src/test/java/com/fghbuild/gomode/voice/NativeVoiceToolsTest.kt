@@ -10,11 +10,8 @@ import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.data.VoiceSetupPreference
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.testing.MemoryPreferences
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -135,7 +132,7 @@ class NativeVoiceToolsTest {
             val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val first = repository.addService("Home", "https://first.example")
             val second = repository.addService("Work", "https://second.example")
-            repository.awaitSettings { it.activeServiceId == second }
+            repository.settings.first { it.activeServiceId == second }
             var ended = false
             val switched =
                 executeNativeVoiceTool(
@@ -151,7 +148,7 @@ class NativeVoiceToolsTest {
                 }
             assertFalse(ended)
             assertEquals(first, switched?.getValue("server_id")?.jsonPrimitive?.content)
-            val state = repository.awaitSettings { it.activeServiceId == first }
+            val state = repository.settings.first { it.activeServiceId == first }
             assertEquals("https://first.example", state.activeServiceURL)
             // Selecting the active server is harmless.
             executeNativeVoiceTool(
@@ -174,7 +171,7 @@ class NativeVoiceToolsTest {
             val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val first = repository.addService("Home", "https://first.example")
             val second = repository.addService("Work", "https://second.example")
-            repository.awaitSettings { it.activeServiceId == second }
+            repository.settings.first { it.activeServiceId == second }
             val discover = repository.settings.value
             val handoffIn = { settings: SettingsState ->
                 nativeVoiceTools(settings, settings.services, readNotifications = false)
@@ -206,7 +203,7 @@ class NativeVoiceToolsTest {
             assertNull(received)
 
             repository.updateServerTools(ServerTools.DECLARE)
-            assertTrue(handoffIn(repository.awaitSettings { it.serverTools == ServerTools.DECLARE }))
+            assertTrue(handoffIn(repository.settings.first { it.serverTools == ServerTools.DECLARE }))
             executeNativeVoiceTool(
                 "switch_server",
                 args("""{"server_id":"$first","handoff":" The user wants the cedar report. "}"""),
@@ -227,7 +224,7 @@ class NativeVoiceToolsTest {
                 {},
             ) {}
             assertEquals("a blank handoff carries nothing", second to null, received)
-            repository.awaitSettings { it.activeServiceId == second }
+            repository.settings.first { it.activeServiceId == second }
             val oversized = "x".repeat(HANDOFF_MAX_CHARS + 1)
             assertTrue(
                 runCatching {
@@ -250,7 +247,7 @@ class NativeVoiceToolsTest {
         runTest {
             val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("Home", "https://example.com")
-            repository.awaitSettings { it.activeServiceId == id }
+            repository.settings.first { it.activeServiceId == id }
             listOf(
                 "{}",
                 """{"server_id":1}""",
@@ -341,11 +338,6 @@ class NativeVoiceToolsTest {
                 }.isFailure,
             )
             assertEquals(MicrophoneMode.LISTENING, mode)
-        }
-
-    private suspend fun SettingsRepository.awaitSettings(predicate: (SettingsState) -> Boolean): SettingsState =
-        withContext(Dispatchers.Default) {
-            withTimeout(10_000) { settings.first(predicate) }
         }
 
     private fun args(payload: String): JsonObject = Json.parseToJsonElement(payload).jsonObject

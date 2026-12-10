@@ -115,6 +115,8 @@ internal class DeviceVoiceSession(
             AndroidDeviceSpeech(appContext, languageTag, it.deviceSpeechVoice, it.deviceSpeechRate)
         },
     private val thinkingEarcon: ThinkingEarcon = AndroidThinkingEarcon(appContext),
+    // Unit tests pass one that records the chimes on the test thread.
+    chimePlayer: VoiceChimePlayer = (appContext.applicationContext as GoModeApplication).voiceChimes.player(),
     callController: VoiceCallController = NoopVoiceCallController(),
     beforeServerSwitch: suspend () -> Unit = {},
     private val startupTiming: () -> VoiceStartupTiming? = { null },
@@ -156,8 +158,7 @@ internal class DeviceVoiceSession(
     private var pendingUserUtterance: String? = null
     private var userSpeechActive = false
     private var listeningGeneration = 0L
-    private val voiceModeChime =
-        VoiceModeChime((appContext.applicationContext as GoModeApplication).voiceChimes.player())
+    private val voiceModeChime = VoiceModeChime(chimePlayer)
 
     val speechLanguageState = speech.languageState
     private var languageJob: Job? = null

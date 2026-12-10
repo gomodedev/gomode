@@ -68,6 +68,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -142,6 +143,9 @@ internal class CarDialVoiceOwner(
     private val lazyGlasses: Lazy<GlassesOwner>,
     // The shell's list, which gets only this owner's fixed messages.
     private val shellIssues: VoiceIssues,
+    // Unit tests pass clients that answer in test time.
+    private val settingsClient: ServiceSettingsClient = ServiceSettingsClient(),
+    private val gatewayHTTPClient: OkHttpClient = voiceGatewayHTTPClient,
 ) : AutoCloseable {
     private val localModelOwner by lazyLocalModelOwner
     private val pages by lazyPages
@@ -443,7 +447,6 @@ internal class CarDialVoiceOwner(
                 (!Looper.getMainLooper().isCurrentThread || eligible())
         }
         next.failure = CarDialFailure.VOICE
-        val settingsClient = ServiceSettingsClient()
         val voiceConversation =
             VoiceConversation(
                 settingsRepository,
@@ -451,6 +454,7 @@ internal class CarDialVoiceOwner(
                 pages.catalog,
                 (context.applicationContext as GoModeApplication).phoneNotifications,
                 authorityCurrent,
+                gatewayHTTPClient = gatewayHTTPClient,
             ) { pages.entries }
         conversation = voiceConversation
         if (settings.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.LOCAL_LLM) {

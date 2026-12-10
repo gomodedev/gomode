@@ -6,6 +6,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -69,12 +70,15 @@ internal class VoiceModeChime(
 // and closes it on termination. close() stops every chime; each still releases its track and runs
 // its completion, so no session keeps audio focus. Chimes start, release their track, and complete
 // on the main thread, which sessions own; rendering, building, and starting the track, which calls
-// the audio server, run on Dispatchers.Default.
-internal class VoiceChimes : AutoCloseable {
+// the audio server, run on backgroundDispatcher, Dispatchers.Default unless a unit test passes one on
+// its scheduler.
+internal class VoiceChimes(
+    private val backgroundDispatcher: CoroutineDispatcher = Dispatchers.Default,
+) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     // Each session gets its own player, so one session's chime never cuts another's short.
-    fun player(): VoiceChimePlayer = AndroidVoiceChime(scope)
+    fun player(): VoiceChimePlayer = AndroidVoiceChime(scope, backgroundDispatcher)
 
     override fun close() {
         scope.cancel()
@@ -83,6 +87,7 @@ internal class VoiceChimes : AutoCloseable {
 
 private class AndroidVoiceChime(
     private val scope: CoroutineScope,
+    private val backgroundDispatcher: CoroutineDispatcher,
 ) : VoiceChimePlayer {
     private var playbackJob: Job? = null
 
@@ -106,7 +111,7 @@ private class AndroidVoiceChime(
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 var track: AudioTrack? = null
                 try {
-                    withContext(Dispatchers.Default) {
+                    withContext(backgroundDispatcher) {
                         val samples = renderVoiceChime(voiceChimeFrequencies(cue))
                         val built = buildVoiceChimeTrack(samples.size).also { track = it }
                         built.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)

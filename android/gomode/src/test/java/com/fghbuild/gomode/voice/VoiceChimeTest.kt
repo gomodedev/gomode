@@ -3,6 +3,9 @@ package com.fghbuild.gomode.voice
 
 import android.media.AudioTrack
 import android.os.Looper
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -16,9 +19,8 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAudioTrack
 import org.robolectric.shadows.ShadowPausedLooper
 import java.time.Duration
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class VoiceChimeTest {
     @Test
@@ -60,21 +62,20 @@ class VoiceChimeTest {
     fun closingTheOwnerStopsAChimeReleasesItsTrackAndCompletesOnce() {
         StaticAudioTracks.played.clear()
         val looper = Shadow.extract<ShadowPausedLooper>(Looper.getMainLooper())
-        val chimes = VoiceChimes()
+        // Rendering and starting the track run when the test runs this scheduler, on the test thread.
+        val background = TestCoroutineScheduler()
+        val chimes = VoiceChimes(StandardTestDispatcher(background))
         var completed = 0
 
         chimes.player().playDisconnected { completed++ }
-        val track = requireNotNull(StaticAudioTracks.played.poll(5, TimeUnit.SECONDS))
+        background.runCurrent()
+        val track = StaticAudioTracks.played.single()
         assertEquals(AudioTrack.PLAYSTATE_PLAYING, track.playState)
+        looper.idle()
         assertEquals(0, completed)
 
         chimes.close()
-        // The chime resumes on the main looper once its background work returns; the deadline only bounds a failure.
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (completed == 0 && System.nanoTime() < deadline) {
-            looper.poll(100)
-            looper.idle()
-        }
+        looper.idle()
 
         assertEquals(AudioTrack.STATE_UNINITIALIZED, track.state)
         assertEquals(1, completed)
@@ -105,12 +106,12 @@ class VoiceChimeTest {
         }
 
         companion object {
-            // Chimes play on a background thread.
-            val played = LinkedBlockingQueue<AudioTrack>()
+            val played = mutableListOf<AudioTrack>()
         }
     }
 
-    private class RecordingVoiceChimePlayer : VoiceChimePlayer {
+    // Records the chimes a session asks for, on the calling thread.
+    internal class RecordingVoiceChimePlayer : VoiceChimePlayer {
         val events = mutableListOf<String>()
         private var disconnectComplete: (() -> Unit)? = null
 

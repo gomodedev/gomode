@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -64,7 +65,8 @@ class LocalLlmEngineTest {
                 ),
         )
 
-    private fun engine(
+    // Native work runs on the test scheduler, so a turn's IO hops are tasks in the test's time.
+    private fun TestScope.engine(
         configs: MutableList<ConversationConfig> = mutableListOf(),
         onClose: () -> Unit = {},
         usage: EngineUsage? = null,
@@ -89,6 +91,7 @@ class LocalLlmEngineTest {
                     override fun close() = onClose()
                 }
             },
+            StandardTestDispatcher(testScheduler),
         )
 
     @Test
@@ -1113,9 +1116,11 @@ class LocalLlmEngineTest {
     fun `missing model has a typed readiness outcome and native linkage errors are not masked`() =
         runTest {
             val engine =
-                LocalLlmEngine(RuntimeEnvironment.getApplication(), { context, config ->
-                    LiteRtLmRunner(context, config, LocalLlmModel.GEMMA_4_E2B)
-                })
+                LocalLlmEngine(
+                    RuntimeEnvironment.getApplication(),
+                    { context, config -> LiteRtLmRunner(context, config, LocalLlmModel.GEMMA_4_E2B) },
+                    StandardTestDispatcher(testScheduler),
+                )
             val failure = runCatching { engine.initialize(sessionContext) }.exceptionOrNull()
             assertTrue(failure is LocalModelUnavailableException)
             assertFalse(engine.isModelLoaded)
@@ -1342,6 +1347,7 @@ class LocalLlmEngineTest {
                                 override fun close() = Unit
                             }
                         },
+                        StandardTestDispatcher(testScheduler),
                         model = model,
                     )
                 try {
@@ -1400,6 +1406,7 @@ class LocalLlmEngineTest {
                                 override fun close() = Unit
                             }
                         },
+                        StandardTestDispatcher(testScheduler),
                         model = model,
                     )
                 val schema =

@@ -73,7 +73,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowSpeechRecognizer
@@ -81,7 +80,6 @@ import org.robolectric.shadows.ShadowSystemClock
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.time.Duration
-import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -382,8 +380,6 @@ class DeviceVoiceSessionTest {
     fun tearDown() {
         cleanup.asReversed().forEach { it() }
         cleanup.clear()
-        // Stops the chimes this test's sessions played, releasing their tracks.
-        (RuntimeEnvironment.getApplication() as GoModeApplication).voiceChimes.close()
         Dispatchers.resetMain()
     }
 
@@ -953,6 +949,7 @@ class DeviceVoiceSessionTest {
                         languageTag = "en-US",
                         issues = VoiceIssues(),
                         speech = speech,
+                        chimePlayer = VoiceChimeTest.RecordingVoiceChimePlayer(),
                         callController = call,
                         // Publishes the selection, and its context change, while the switch is still pending.
                         beforeServerSwitch = {
@@ -1196,10 +1193,9 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
-    @Config(shadows = [VoiceChimeTest.StaticAudioTracks::class])
     fun `speech off shows gateway replies without speaking or chimes`() =
         runTest {
-            VoiceChimeTest.StaticAudioTracks.played.clear()
+            val chimes = VoiceChimeTest.RecordingVoiceChimePlayer()
             val repository = settingsRepository()
             val gateway = gateway(repository)
             repository.updateSavedVoiceSetup(null) { it.copy(preference = it.preference.withSpeechOff()) }
@@ -1208,7 +1204,12 @@ class DeviceVoiceSessionTest {
             val socket = FakeWebSocket()
             var listener: WebSocketListener? = null
             val session =
-                createSession(speech, settingsRepo = repository, conversation = gateway.conversation) { _, captured ->
+                createSession(
+                    speech,
+                    settingsRepo = repository,
+                    conversation = gateway.conversation,
+                    chimes = chimes,
+                ) { _, captured ->
                     listener = captured
                     socket
                 }
@@ -1225,12 +1226,7 @@ class DeviceVoiceSessionTest {
             assertTrue(reply.final)
             assertTrue(speech.spoken.isEmpty())
             session.close()
-            // Chimes play on background threads, so absence is checked against a probe chime started after the
-            // session closed: exactly one track may play. A session chime fails the test whichever plays first,
-            // unless it plays more than a second after the probe.
-            (RuntimeEnvironment.getApplication() as GoModeApplication).voiceChimes.player().playConnected()
-            assertNotNull(VoiceChimeTest.StaticAudioTracks.played.poll(5, TimeUnit.SECONDS))
-            assertNull(VoiceChimeTest.StaticAudioTracks.played.poll(1, TimeUnit.SECONDS))
+            assertEquals(emptyList<String>(), chimes.events)
         }
 
     @Test
@@ -3050,6 +3046,7 @@ class DeviceVoiceSessionTest {
         conversation: VoiceConversation? = null,
         localModelOwner: LocalModelOwner = (RuntimeEnvironment.getApplication() as GoModeApplication).localModelOwner,
         thinkingEarcon: ThinkingEarcon = RecordingThinkingEarcon(),
+        chimes: VoiceChimePlayer = VoiceChimeTest.RecordingVoiceChimePlayer(),
         startupTiming: () -> VoiceStartupTiming? = { null },
         issues: VoiceIssues = VoiceIssues(),
         factory: (Request, WebSocketListener) -> WebSocket = { _, _ -> FakeWebSocket() },
@@ -3063,6 +3060,7 @@ class DeviceVoiceSessionTest {
             issues = issues,
             localModelOwner = localModelOwner,
             thinkingEarcon = thinkingEarcon,
+            chimePlayer = chimes,
             startupTiming = startupTiming,
             callController = calls,
             webSocketFactory = { request, listener ->

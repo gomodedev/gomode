@@ -42,6 +42,8 @@ internal class ServiceShellOwner(
     private val context: Context,
     val settingsRepository: SettingsRepository,
     glassesExtensions: () -> ClientExtensions?,
+    // Unit tests pass one that answers in test time.
+    private val settingsClient: ServiceSettingsClient = ServiceSettingsClient(),
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val registry = ServiceShellRegistry()
@@ -141,7 +143,7 @@ internal class ServiceShellOwner(
                         // DNS and sockets can fail briefly at process start or route handover.
                         var retryMs = BOOTSTRAP_RETRY_INITIAL_MS
                         while (true) {
-                            val fetched = fetchBootstrapState(entry.key.url, ServiceSettingsClient())
+                            val fetched = fetchBootstrapState(entry.key.url, settingsClient)
                             entry.updateBootstrap(fetched)
                             if ((fetched as? ServiceBootstrapState.Unvalidated)?.transient != true) break
                             delay(retryMs)
