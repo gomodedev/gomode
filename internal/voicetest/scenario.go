@@ -335,7 +335,7 @@ func (r *serviceRegistry) Instructions(context.Context, *mcp.RequestMeta) (strin
 }
 
 // Tools implements [mcp.Registry].
-func (r *serviceRegistry) Tools(context.Context) ([]mcp.ToolDescriptor, error) {
+func (r *serviceRegistry) Tools(context.Context, *mcp.RequestMeta) ([]mcp.ToolDescriptor, error) {
 	out := make([]mcp.ToolDescriptor, 0, len(r.svc.Tools))
 	for i := range r.svc.Tools {
 		t := &r.svc.Tools[i]

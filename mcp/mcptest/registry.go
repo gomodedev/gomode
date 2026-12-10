@@ -26,7 +26,7 @@ func (FakeRegistry) Instructions(context.Context, *mcp.RequestMeta) (string, err
 }
 
 // Tools implements [mcp.Registry].
-func (FakeRegistry) Tools(context.Context) ([]mcp.ToolDescriptor, error) {
+func (FakeRegistry) Tools(context.Context, *mcp.RequestMeta) ([]mcp.ToolDescriptor, error) {
 	return []mcp.ToolDescriptor{{
 		Name:        "echo",
 		Description: "Echo the input back",

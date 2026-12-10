@@ -310,7 +310,7 @@ func (h *Handler) dispatch(ctx context.Context, method Method, params jsontext.V
 		if err := decodeParams(params, &p); err != nil {
 			return nil, rpcError(InvalidParamsCode, "Invalid params")
 		}
-		tools, err := h.Registry.Tools(ctx)
+		tools, err := h.Registry.Tools(ctx, &p.Meta)
 		if err != nil {
 			return nil, rpcError(InternalErrorCode, err.Error())
 		}
@@ -331,7 +331,7 @@ func (h *Handler) dispatch(ctx context.Context, method Method, params jsontext.V
 		if err := decodeParams(params, &p); err != nil || p.Name == "" {
 			return nil, rpcError(InvalidParamsCode, "Invalid params")
 		}
-		if err := h.validateToolParamHeaders(ctx, header, p.Name, p.Arguments); err != nil {
+		if err := h.validateToolParamHeaders(ctx, &p.Meta, header, p.Name, p.Arguments); err != nil {
 			return nil, rpcError(InvalidRequestCode, err.Error())
 		}
 		res, err := h.Registry.CallTool(ctx, &p)
@@ -691,8 +691,8 @@ func writeMCPNotification(stream *sse.Stream, msg JSONRPCNotification) error {
 	return stream.Data(data)
 }
 
-func (h *Handler) validateToolParamHeaders(ctx context.Context, header http.Header, name string, args jsontext.Value) error {
-	tools, err := h.Registry.Tools(ctx)
+func (h *Handler) validateToolParamHeaders(ctx context.Context, meta *RequestMeta, header http.Header, name string, args jsontext.Value) error {
+	tools, err := h.Registry.Tools(ctx, meta)
 	if err != nil {
 		return err
 	}
@@ -825,7 +825,7 @@ func (h *Handler) dispatchCompat(ctx context.Context, method Method, params json
 		if err := decodeCompatParams(params, &p); err != nil {
 			return nil, rpcError(InvalidParamsCode, "Invalid params")
 		}
-		tools, err := h.Registry.Tools(ctx)
+		tools, err := h.Registry.Tools(ctx, &p.Meta)
 		if err != nil {
 			return nil, rpcError(InternalErrorCode, err.Error())
 		}
@@ -1224,7 +1224,11 @@ type Registry interface {
 	// Instructions returns caller guidance, including conversation-specific
 	// context from metadata. Meta must be non-nil and must not be modified.
 	Instructions(ctx context.Context, meta *RequestMeta) (string, error)
-	Tools(ctx context.Context) ([]ToolDescriptor, error)
+	// Tools returns the tools the caller may call. A registry may list tools
+	// by the client capabilities in meta, such as a display that
+	// [ClientDisplay] decodes, since clients declare them per request. Meta
+	// must be non-nil and must not be modified.
+	Tools(ctx context.Context, meta *RequestMeta) ([]ToolDescriptor, error)
 	// CallTool executes the decoded request. Params must be non-nil and must
 	// not be modified during the call.
 	CallTool(ctx context.Context, params *ToolsCallParams) (RawToolResult, error)

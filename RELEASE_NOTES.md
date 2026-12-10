@@ -35,6 +35,12 @@
 - While glasses are connected, Android voice no longer opens the transcript panel when a session starts; the
   glasses show the conversation. Tap the subtitles button to show the transcript on the phone.
 
+## Upgrading
+
+- `mcp.Registry.Tools` takes the request metadata: `Tools(ctx context.Context, meta *mcp.RequestMeta)`.
+  tools/list passes the request's `_meta`, so a host can list a tool only for the client capabilities the
+  request declares, such as glasses through `mcp.ClientDisplay`. Add the parameter to each registry.
+
 ## Fixes
 
 - Voice on a native llama.cpp realtime backend connects when the client asks for reasoning output. Setup failed

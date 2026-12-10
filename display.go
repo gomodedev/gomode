@@ -18,6 +18,8 @@ import (
 // glasses takes effect on the next request and a server must not carry a
 // display over from an earlier request. The web client never sends it.
 //
+// A server may list a tool that draws on glasses only while a valid display is
+// declared: mcp.Registry.Tools receives each tools/list request's metadata.
 // A server that fits its content to the display falls back to its display-less
 // output when the key is absent or its value is malformed, including a
 // [DisplayShape] or [DisplayColorSpace] value it does not know. Adding an

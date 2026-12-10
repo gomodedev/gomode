@@ -41,12 +41,18 @@ type metadataRegistry struct {
 	params       ToolsCallParams
 	reads        []ResourcesReadParams
 	instructions RequestMeta
+	tools        RequestMeta
 	subscription SubscriptionsListenParams
 }
 
 func (r *metadataRegistry) Instructions(_ context.Context, meta *RequestMeta) (string, error) {
 	r.instructions = *meta
 	return meta.Session, nil
+}
+
+func (r *metadataRegistry) Tools(_ context.Context, meta *RequestMeta) ([]ToolDescriptor, error) {
+	r.tools = *meta
+	return nil, nil
 }
 
 func (r *metadataRegistry) ReadResource(_ context.Context, params *ResourcesReadParams) (ResourcesReadResult, error) {
@@ -630,6 +636,28 @@ func TestHandler(t *testing.T) {
 				}
 			})
 		})
+		t.Run("tool list metadata", func(t *testing.T) {
+			t.Parallel()
+			r := &metadataRegistry{Registry: &subscriptionTestRegistry{}}
+			h := &Handler{Log: testlog.New(t), Registry: r}
+			body := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{` +
+				`"io.modelcontextprotocol/protocolVersion":"` + ProtocolVersion + `",` +
+				`"io.modelcontextprotocol/clientInfo":{"name":"gomode-android","version":"1.0.0"},` +
+				`"io.modelcontextprotocol/clientCapabilities":{"extensions":{"com.fghbuild.gomode/display":` +
+				`{"width":256,"height":256,"shape":"circle","colorSpace":"rgb","bitsPerPixel":4,"imageTypes":["image/png"]}}}}}}`
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", strings.NewReader(body))
+			req.Header.Set("Mcp-Protocol-Version", ProtocolVersion)
+			req.Header.Set("Mcp-Method", string(MethodToolsList))
+			w := httptest.NewRecorder()
+			h.HandleMCP(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("response: %d %s", w.Code, w.Body)
+			}
+			d, ok, err := ClientDisplay(&r.tools)
+			if !ok || err != nil || d.Width != 256 || d.Shape != gomode.DisplayShapeCircle {
+				t.Fatalf("tools/list display = %+v, %t, %v", d, ok, err)
+			}
+		})
 		t.Run("tool metadata", func(t *testing.T) {
 			t.Parallel()
 			for _, version := range []string{ProtocolVersion, "2025-06-18", "2025-11-25"} {
@@ -916,7 +944,7 @@ func (r *subscriptionTestRegistry) Instructions(context.Context, *RequestMeta) (
 	return "", nil
 }
 
-func (r *subscriptionTestRegistry) Tools(context.Context) ([]ToolDescriptor, error) {
+func (r *subscriptionTestRegistry) Tools(context.Context, *RequestMeta) ([]ToolDescriptor, error) {
 	return nil, nil
 }
 
