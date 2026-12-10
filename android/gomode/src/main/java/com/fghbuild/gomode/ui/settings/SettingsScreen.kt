@@ -171,16 +171,18 @@ internal fun SettingsScreen(
                     bearerTokenFor,
                     bearerToken,
                     authEpoch,
+                    languageSetting = {
+                        VoiceLanguageSetting(
+                            edits,
+                            enabled = !voiceSessionActive && settings.loadState == SettingsLoadState.Ready,
+                        )
+                    },
                 ) {
-                    VoiceLanguageSetting(
-                        edits,
+                    ServerToolsSetting(
+                        settings.serverTools,
                         enabled = !voiceSessionActive && settings.loadState == SettingsLoadState.Ready,
-                    )
+                    ) { mode -> scope.launch { edits.setServerTools(mode) } }
                 }
-                ServerToolsSetting(
-                    settings.serverTools,
-                    enabled = !voiceSessionActive && settings.loadState == SettingsLoadState.Ready,
-                ) { mode -> scope.launch { edits.setServerTools(mode) } }
             }
             HorizontalDivider()
             SettingsGrid {

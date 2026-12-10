@@ -50,7 +50,7 @@ export default function VoiceSettings(props: {
   messages?: Partial<VoiceSettingsMessages> | Accessor<Partial<VoiceSettingsMessages>>;
   /** False while the host hides this view, so field problems show in the list instead. */
   visible?: boolean;
-  /** Rendered at the end of the setup row, such as the host's close button. */
+  /** Rendered at the inline end of the Voice heading, such as the host's close button. */
   tabAction?: JSX.Element;
 }) {
   const [creditsOpen, setCreditsOpen] = createSignal(false);
@@ -304,9 +304,12 @@ export default function VoiceSettings(props: {
   return (
     <div ref={root} class={styles.settings}>
       <section class={styles.group} aria-labelledby={voiceHeadingId}>
-        <h2 id={voiceHeadingId} class={styles.heading}>
-          {messages().voiceSection}
-        </h2>
+        <div class={styles.headingRow}>
+          <h2 id={voiceHeadingId} class={styles.heading}>
+            {messages().voiceSection}
+          </h2>
+          {props.tabAction}
+        </div>
         <Show when={active()}>
           <p class={styles.notice}>{messages().endSessionToChange}</p>
         </Show>
@@ -346,7 +349,6 @@ export default function VoiceSettings(props: {
                 )}
               </For>
             </div>
-            {props.tabAction}
           </div>
           <FieldError id={setupErrorId} message={issues.message("save.setupMode")} />
         </div>

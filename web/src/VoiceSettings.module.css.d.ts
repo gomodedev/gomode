@@ -12,6 +12,7 @@ declare const classes: {
   readonly "gatewayIdentity": string;
   readonly "group": string;
   readonly "heading": string;
+  readonly "headingRow": string;
   readonly "hint": string;
   readonly "label": string;
   readonly "languageField": string;

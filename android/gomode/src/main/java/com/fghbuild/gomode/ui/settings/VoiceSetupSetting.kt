@@ -200,6 +200,8 @@ internal fun VoiceSetupSetting(
     bearerToken: String?,
     authEpoch: Long,
     languageSetting: @Composable () -> Unit,
+    // The remaining voice settings, so the gateway's identity ends the section.
+    otherSettings: @Composable () -> Unit,
 ) {
     val identity = listOf(settings.activeServiceId, settings.activeServiceURL, bearerToken, authEpoch)
     val noService = settings.activeServiceURL.isBlank()
@@ -368,6 +370,7 @@ internal fun VoiceSetupSetting(
             }
         }
     }
+    otherSettings()
     gatewayURL?.let { VoiceGatewayIdentity(it, gatewayVersion) }
 }
 

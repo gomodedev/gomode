@@ -26,6 +26,15 @@
   color: var(--color-text);
 }
 
+/* The heading with the host's action, such as Close, at the top inline end. */
+.headingRow {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
 /* Body text, like Android's notice and choice status. */
 .notice {
   font-size: 1rem;
