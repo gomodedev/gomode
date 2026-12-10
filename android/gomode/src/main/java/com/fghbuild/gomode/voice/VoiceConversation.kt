@@ -21,7 +21,10 @@
 // after an incomplete declaration, needsModelRestart() asks the session to start a new model session
 // on the same conversation, call, and transcript. The handoff the model passed to switch_server waits
 // for the first model session that declares its target server's complete tools, which hears it once;
-// a session that declares another server drops it.
+// a session that declares another server drops it. While the target loads, the interim session that
+// declared it incomplete hears so. Once SWITCH_READY_DEADLINE_MS passes without it becoming declarable,
+// state.switchOverdue turns true, the sessions list overdueServer() as a problem, and the current session
+// hears that the server did not become ready, with the held handoff, once.
 //
 // Browser and native conversations share one client-owned openai/session value across instructions,
 // resource reads, tools, and subscriptions. It stays stable across transport recovery and belongs
@@ -48,15 +51,18 @@ import com.fghbuild.gomode.ui.web.ServiceShellSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -75,6 +81,11 @@ private val NOTIFICATIONS_SECTION = Any()
 private const val OTHER_SERVERS_LIMIT = 10
 private const val OTHER_SERVER_LABEL_LIMIT = 64
 
+// How long a server the model switched to may stay undeclarable before the wearer is told. A page that
+// loads and an MCP server that answers make a server declarable within seconds; the catalog's discovery
+// retries after 1, 2, and 4 s fit in this budget, the same one a gateway session gets to become ready.
+internal const val SWITCH_READY_DEADLINE_MS = 15_000L
+
 internal data class VoiceConversationState(
     val sponsor: String,
     val gateway: String = "",
@@ -82,6 +93,9 @@ internal data class VoiceConversationState(
     val voice: String = "",
     val serviceContext: String? = null,
     val phoneNotifications: String? = null,
+    // Whether the target of the model's last switch missed SWITCH_READY_DEADLINE_MS; false again once a
+    // model session declares another server or the target's complete tools.
+    val switchOverdue: Boolean = false,
 )
 
 // Shared with the IO preparation owner; finishing authorization revokes retained native prefill too.
@@ -152,6 +166,7 @@ internal class VoiceConversation(
         sentActive = null
         requestedSwitch = null
         handoff = null
+        switchWait = null
         conversation =
             Conversation(
                 settings,
@@ -317,21 +332,66 @@ internal class VoiceConversation(
     }
 
     /**
-     * [context] for a new model session, followed by the model's handoff once. The handoff waits while the
-     * session declared its target server's tools incomplete, and is dropped once a session declares another
-     * server.
+     * [context] for a new model session, followed by what the session needs of the model's last switch:
+     * that its target still loads or did not become ready, and the handoff once. The handoff waits while
+     * the session declared its target server's tools incomplete before the deadline, and is dropped once a
+     * session declares another server.
      */
-    fun withHandoff(context: String): String {
-        val (serviceID, text) = handoff ?: return context
+    fun withSwitchContext(context: String): String {
         val declared = conversation?.declared ?: return context
+        val wait = switchWait
+        val notes = mutableListOf(context)
+        val overdue = state.value?.switchOverdue == true
+        if (wait != null && wait.serviceID == declared.server.serviceID && !declared.complete) {
+            notes += if (overdue) notReadyNote(declared.server) else loadingNote(declared.server)
+            if (overdue) wait.told = true
+        }
+        val (serviceID, text) = handoff ?: return notes.joined()
         val target = declared.server.serviceID == serviceID
-        if (target && !declared.complete) return context
+        if (target && !declared.complete && !overdue) return notes.joined()
         handoff = null
-        if (!target) return context
-        return listOf(context, "Handoff from the previous server's session:\n$text")
-            .filter { it.isNotEmpty() }
-            .joinToString("\n\n")
+        if (target) notes += handoffNote(text)
+        return notes.joined()
     }
+
+    /**
+     * The saved label of the active server, when the model switched to it, it missed the deadline, and it is
+     * still not declarable; null otherwise.
+     */
+    fun overdueServer(): String? {
+        val wait = switchWait ?: return null
+        if (state.value?.switchOverdue != true) return null
+        val active = activeKey()
+        if (active.serviceID != wait.serviceID || catalog.isDeclarable(active)) return null
+        return serverLabel(active)
+    }
+
+    // What the current model session hears once its switch target misses the deadline, with the held
+    // handoff; empty once it heard them, or when it declared another server or complete tools.
+    private fun overdueNotes(): List<String> {
+        val wait = switchWait ?: return emptyList()
+        val declared = conversation?.declared ?: return emptyList()
+        if (wait.told || state.value?.switchOverdue != true) return emptyList()
+        if (declared.server.serviceID != wait.serviceID || declared.complete) return emptyList()
+        wait.told = true
+        val notes = mutableListOf(notReadyNote(declared.server))
+        // switchTo() sets the handoff with the wait, so a held handoff is for its target.
+        handoff?.let { (_, text) ->
+            handoff = null
+            notes += handoffNote(text)
+        }
+        return notes
+    }
+
+    private fun loadingNote(server: ServiceShellKey) =
+        "Server ${serverName(server)} is still loading; its tools are not available yet."
+
+    private fun notReadyNote(server: ServiceShellKey) =
+        "Server ${serverName(server)} did not become ready; its tools stay unavailable."
+
+    private fun handoffNote(text: String) = "Handoff from the previous server's session:\n$text"
+
+    private fun List<String>.joined() = filter { it.isNotEmpty() }.joinToString("\n\n")
 
     // Declares the tools of a new model session: the native tools for the servers saved now, after the
     // catalog tools in DISCOVER and before the active server's tools in DECLARE. Recovery reuses a
@@ -349,6 +409,9 @@ internal class VoiceConversation(
         if (current.settings.serverTools != ServerTools.DECLARE) return setup.copy(tools = serviceCatalogTools + native)
         val declared = catalog.declare(activeKey())
         current.declared = declared
+        switchWait?.let { wait ->
+            if (declared.server.serviceID != wait.serviceID || declared.complete) endSwitchWait()
+        }
         val tools = native + declared.tools
         Log.i(
             "GoModeVoice",
@@ -438,8 +501,7 @@ internal class VoiceConversation(
     // internal/voiceeval client mirrors this text exactly.
     private fun activeSection(active: ServiceShellKey): String {
         val services = settingsRepository.settings.value.services
-        val label = services.firstOrNull { it.id == active.serviceID }?.label ?: active.url
-        val line = "Active server: ${label.boundedModelText(256)} [${active.serviceID}]"
+        val line = "Active server: ${serverName(active)}"
         val others = services.filter { it.id != active.serviceID }
         if (others.isEmpty()) return line
         val listed =
@@ -450,28 +512,69 @@ internal class VoiceConversation(
         return "$line\nOther servers: $listed$cut"
     }
 
+    private fun serverLabel(server: ServiceShellKey): String =
+        settingsRepository.settings.value.services
+            .firstOrNull { it.id == server.serviceID }
+            ?.label ?: server.url
+
+    // The server as the model passes it to switch_server: its bounded label and ID.
+    private fun serverName(server: ServiceShellKey) =
+        "${serverLabel(server).boundedModelText(256)} [${server.serviceID}]"
+
     private fun activeKey(): ServiceShellKey {
         val settings = settingsRepository.settings.value
         return ServiceShellKey(settings.activeServiceId, settings.activeServiceURL)
     }
 
-    // The model's switch_server handoff and its target server; see withHandoff().
+    // The model's switch_server handoff and its target server; see withSwitchContext().
     private var handoff: Pair<String, String>? = null
+
+    // The model's last switch to a server whose tools were not declarable then; see switchTo().
+    private var switchWait: SwitchWait? = null
 
     /**
      * Makes [serviceID] active at the model's request, so the change is not announced back. [handoff]
      * seeds the first model session that declares that server's complete tools, unless the current one
-     * already does.
+     * already does. In DECLARE mode, a target whose tools are not declarable yet starts the deadline after
+     * which the wearer and the current session learn it is not ready.
      */
     suspend fun switchTo(
         serviceID: String,
         handoff: String?,
     ) {
         requestedSwitch = serviceID
-        val declared = conversation?.declared
+        val current = conversation
+        val declared = current?.declared
         val heard = declared?.complete == true && declared.server.serviceID == serviceID
         this.handoff = handoff?.takeUnless { heard }?.let { serviceID to it }
+        endSwitchWait()
+        val target =
+            settingsRepository.settings.value.services
+                .firstOrNull { it.id == serviceID }
+                ?.let { ServiceShellKey(it.id, it.url) }
+        if (current != null && declared != null && target != null && !catalog.isDeclarable(target)) {
+            val deadline =
+                current.lifetime.scope.launch {
+                    delay(SWITCH_READY_DEADLINE_MS)
+                    if (!catalog.isDeclarable(target)) {
+                        Log.w(
+                            "GoModeVoice",
+                            "Switch target $serviceID is not ready after ${SWITCH_READY_DEADLINE_MS}ms",
+                        )
+                        // Changing state is the trigger for hosts to call contextChanged().
+                        mutableState.update { it?.copy(switchOverdue = true) }
+                    }
+                }
+            switchWait = SwitchWait(serviceID, deadline)
+        }
         settingsRepository.switchService(serviceID)
+    }
+
+    private fun endSwitchWait() {
+        val wait = switchWait ?: return
+        switchWait = null
+        wait.deadline.cancel()
+        mutableState.update { it?.copy(switchOverdue = false) }
     }
 
     /** Full context for a new model session; later calls to contextUpdate() send only changes. */
@@ -510,7 +613,11 @@ internal class VoiceConversation(
         sentActive = active
         val announce = switched && requestedSwitch != active
         if (switched) requestedSwitch = null
-        val text = modelContextText(changed, CATALOG_CONTEXT_BUDGET, CATALOG_CONTEXT_BUDGET)
+        val text =
+            (
+                listOf(modelContextText(changed, CATALOG_CONTEXT_BUDGET, CATALOG_CONTEXT_BUDGET)) +
+                    overdueNotes()
+            ).joined()
         if (text.isEmpty()) return null
         return VoiceContextUpdate(if (announce) "New notification: active server changed.\n\n$text" else text, announce)
     }
@@ -574,6 +681,15 @@ internal class VoiceConversation(
         if (prepared == null) Log.w("GoModeVoice", "Hosted voice context publication timed out")
         requireCurrent()
     }
+}
+
+private class SwitchWait(
+    val serviceID: String,
+    // Cancelled once a model session declares another server or the target's complete tools.
+    val deadline: Job,
+) {
+    // Whether a model session heard that the target missed the deadline.
+    var told = false
 }
 
 private data class AdmittedIdentity(

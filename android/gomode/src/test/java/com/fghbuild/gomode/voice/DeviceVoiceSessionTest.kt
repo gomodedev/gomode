@@ -10,6 +10,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.LocalLlmModel
+import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
@@ -3494,6 +3495,79 @@ class DeviceVoiceSessionTest {
                 )
                 repo.settings.first { it.activeServiceId == second }
                 assertEquals(second, repo.settings.value.activeServiceId)
+            } finally {
+                session.close()
+            }
+        }
+
+    @Test
+    fun `a switch to a server that stays unready lists it and gives the current session the handoff once`() =
+        runTest {
+            // The switch deadline runs on Main, in test time.
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val repo = settingsRepository()
+            // No page serves Birch, so its tools never become declarable.
+            val birch = repo.addService("Birch", "https://birch.example")
+            val gateway = gateway(repo)
+            repo.updateServerTools(ServerTools.DECLARE)
+            repo.settings.first { it.serverTools == ServerTools.DECLARE }
+            val issues = VoiceIssues()
+            val sockets = mutableListOf<Pair<FakeWebSocket, WebSocketListener>>()
+            val session =
+                createSession(FakeSpeech(), settingsRepo = repo, conversation = gateway.conversation, issues = issues) {
+                    _,
+                    listener,
+                    ->
+                    FakeWebSocket().also { sockets += it to listener }
+                }
+            val handoff = "The user asked about birch bark."
+
+            fun FakeWebSocket.contextUpdates() = sent.filter { it.contains("context.update") }
+            try {
+                connectGateway(session)
+                val (first, firstListener) = sockets.single()
+                firstListener.onOpen(first, upgradeResponse())
+                firstListener.onMessage(first, """{"kind":"session.ready"}""")
+                firstListener.onMessage(
+                    first,
+                    """{"kind":"tool.call","id":"switch","name":"switch_server",""" +
+                        """"args":{"server_id":"$birch","handoff":"$handoff"}}""",
+                )
+                repo.settings.first { it.activeServiceId == birch }
+                runCurrent()
+                firstListener.onMessage(first, """{"kind":"turn.status","state":"idle"}""")
+                session.contextChanged()
+                awaitTransport(1)
+                val (interim, interimListener) = sockets.last()
+                interimListener.onOpen(interim, upgradeResponse())
+                interimListener.onMessage(interim, """{"kind":"session.ready"}""")
+                runCurrent()
+                assertTrue(interim.contextUpdates().any { it.contains("Birch [$birch] is still loading") })
+                assertFalse("the handoff waits for the deadline", interim.sent.any { it.contains(handoff) })
+
+                advanceTimeBy(SWITCH_READY_DEADLINE_MS - 1)
+                session.contextChanged()
+                runCurrent()
+                assertNull(issues.state.value.message(VoiceIssueKey.SERVER_NOT_READY))
+                assertFalse(interim.sent.any { it.contains(handoff) })
+
+                advanceTimeBy(2)
+                session.contextChanged()
+                runCurrent()
+                assertEquals(
+                    "Birch is not ready. Voice continues without its tools.",
+                    issues.state.value.message(VoiceIssueKey.SERVER_NOT_READY),
+                )
+                session.contextChanged()
+                runCurrent()
+                val heard = interim.contextUpdates().filter { it.contains(handoff) }
+                assertEquals("the current session hears the handoff once", 1, heard.size)
+                assertTrue(heard.single().contains("Birch [$birch] did not become ready"))
+                assertEquals(2, sockets.size)
+                assertFalse(first.sent.any { it.contains(handoff) })
+
+                session.disconnect("test")
+                assertNull(issues.state.value.message(VoiceIssueKey.SERVER_NOT_READY))
             } finally {
                 session.close()
             }

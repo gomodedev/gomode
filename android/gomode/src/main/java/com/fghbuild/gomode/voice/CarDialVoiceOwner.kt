@@ -647,6 +647,7 @@ private val CAR_SESSION_KEYS =
         VoiceIssueKey.AUDIO_ROUTE to VoiceIssueKey.CAR_AUDIO_ROUTE,
         VoiceIssueKey.CONNECTION to VoiceIssueKey.CAR_CONNECTION,
         VoiceIssueKey.GATEWAY to VoiceIssueKey.CAR_GATEWAY,
+        VoiceIssueKey.SERVER_NOT_READY to VoiceIssueKey.CAR_SERVER_NOT_READY,
     )
 
 /**

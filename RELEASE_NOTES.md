@@ -80,3 +80,7 @@
 - Android **Declare all** keeps the `switch_server` handoff when the model switches to a server that is still
   loading. The handoff now waits for the first model session that declares the server's tools; before, the
   interim session without them consumed it, and the session that followed started without context.
+- Android **Declare all** tells the wearer when a server that the model switches to does not become ready. The
+  interim model session hears that the server is still loading. After 15 seconds, the phone and the glasses list
+  **<server> is not ready. Voice continues without its tools.**, and the current model session hears the
+  handoff once. Before, the wearer heard nothing and the handoff never reached a session.

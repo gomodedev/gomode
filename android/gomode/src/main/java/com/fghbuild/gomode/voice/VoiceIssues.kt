@@ -32,9 +32,10 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The source of a problem; for a settings field, the field. [settingsField] keys show at their
- * control while settings are shown. [fixedMessage] keys carry only Go Mode's own text, never a
- * provider's or the platform's, so a surface above keyguard may show them. [carCall] keys hold a car
- * call's problems, which the glasses draw only when they are [fixedMessage].
+ * control while settings are shown. [fixedMessage] keys carry only Go Mode's own text and the user's
+ * saved server labels, never a provider's or the platform's, so a surface above keyguard may show
+ * them. [carCall] keys hold a car call's problems, which the glasses draw only when they are
+ * [fixedMessage].
  */
 internal enum class VoiceIssueKey(
     val settingsField: Boolean = false,
@@ -56,6 +57,9 @@ internal enum class VoiceIssueKey(
     /** The car call session's [GATEWAY], in the provider's words. */
     CAR_GATEWAY(carCall = true),
 
+    /** The car call session's [SERVER_NOT_READY]. */
+    CAR_SERVER_NOT_READY(fixedMessage = true, carCall = true),
+
     /** The failure that ended the session. */
     CONNECTION,
 
@@ -68,6 +72,9 @@ internal enum class VoiceIssueKey(
     SAVE_SETUP_MODE(settingsField = true),
     SAVE_SPEAKING_VOICE(settingsField = true),
     SAVE_SPEECH(settingsField = true),
+
+    /** The server the model switched to did not become ready; VoiceConversation.overdueServer() names it. */
+    SERVER_NOT_READY(fixedMessage = true),
 }
 
 /** What a settings field's save failure belongs to; a control resolves a failure of another origin. */

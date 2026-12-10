@@ -1490,7 +1490,7 @@ internal class VoiceSession(
                     issues.resolve(VoiceIssueKey.CONNECTION, VoiceIssueKey.GATEWAY)
                     // The chime waits for the active call's route; played at once, it went unheard.
                     callController.activate { if (ownsAttempt(attempt)) voiceModeChime.connected() }
-                    val context = joinedConversation?.withHandoff(recoveryContext) ?: recoveryContext
+                    val context = joinedConversation?.withSwitchContext(recoveryContext) ?: recoveryContext
                     recoveryContext = ""
                     if (context.isNotEmpty()) {
                         send(json.encodeToString(ContextUpdate.serializer(), gatewayContextUpdate(context)))

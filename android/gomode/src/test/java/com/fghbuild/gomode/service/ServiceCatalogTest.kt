@@ -412,7 +412,7 @@ class ServiceCatalogTest {
                         assertEquals(
                             "the declared server's session already serves the handoff",
                             "",
-                            owner.withHandoff(""),
+                            owner.withSwitchContext(""),
                         )
 
                         val valid = buildJsonObject { put("n", 2) }
@@ -460,16 +460,20 @@ class ServiceCatalogTest {
                         owner.restartLocal(setup)
                         assertEquals(
                             "Handoff from the previous server's session:\nThe user asked about cedar.",
-                            owner.withHandoff(""),
+                            owner.withSwitchContext(""),
                         )
-                        assertEquals("a handoff seeds one model session", "", owner.withHandoff(""))
+                        assertEquals("a handoff seeds one model session", "", owner.withSwitchContext(""))
 
                         b.updateLoad(WebShellLoadState.Loading)
                         owner.switchTo(bID, "The user asked about birch.")
                         settings.settings.first { it.activeServiceId == bID }
                         assertTrue(owner.needsModelRestart())
                         assertEquals("", owner.restartLocal(setup).systemInstruction)
-                        assertEquals("a handoff waits for its server's tools", "", owner.withHandoff(""))
+                        assertEquals(
+                            "the interim session hears its server loads, and the handoff waits for its tools",
+                            "Server Beta [$bID] is still loading; its tools are not available yet.",
+                            owner.withSwitchContext(""),
+                        )
                         assertFalse(owner.needsModelRestart())
                         b.updateLoad(WebShellLoadState.Ready)
                         catalog.state.first { it[b.key]?.readiness == ServiceReadiness.READY }
@@ -477,7 +481,7 @@ class ServiceCatalogTest {
                         assertEquals("Beta instructions", owner.restartLocal(setup).systemInstruction)
                         assertEquals(
                             "Handoff from the previous server's session:\nThe user asked about birch.",
-                            owner.withHandoff(""),
+                            owner.withSwitchContext(""),
                         )
 
                         settings.switchService(aID)
@@ -487,18 +491,22 @@ class ServiceCatalogTest {
                         owner.switchTo(bID, "The user asked about oak.")
                         settings.settings.first { it.activeServiceId == bID }
                         owner.restartLocal(setup)
-                        assertEquals("", owner.withHandoff(""))
+                        assertFalse(owner.withSwitchContext("").contains("oak"))
                         settings.switchService(aID)
                         settings.settings.first { it.activeServiceId == aID }
                         assertTrue(owner.needsModelRestart())
                         owner.restartLocal(setup)
-                        assertEquals("a session declaring another server drops the handoff", "", owner.withHandoff(""))
+                        assertEquals(
+                            "a session declaring another server drops the handoff",
+                            "",
+                            owner.withSwitchContext(""),
+                        )
                         b.updateLoad(WebShellLoadState.Ready)
                         catalog.state.first { it[b.key]?.readiness == ServiceReadiness.READY }
                         settings.switchService(bID)
                         settings.settings.first { it.activeServiceId == bID }
                         assertEquals("Beta instructions", owner.restartLocal(setup).systemInstruction)
-                        assertEquals("", owner.withHandoff(""))
+                        assertEquals("", owner.withSwitchContext(""))
                     } finally {
                         owner.finish()
                         catalog.close()

@@ -238,8 +238,22 @@ internal abstract class ConversationVoiceSession(
 
     final override fun contextChanged() {
         if (voiceState.value.failure != null) return
+        listOverdueServer()
         pendingNotifications.markContextChanged()
         flushPendingNotifications()
+    }
+
+    // Lists the server the model switched to that missed its deadline, while it stays the unready active one.
+    private fun listOverdueServer() {
+        val label = joinedConversation?.overdueServer()
+        if (label == null) {
+            issues.resolve(VoiceIssueKey.SERVER_NOT_READY)
+            return
+        }
+        val message = serverNotReadyMessage(label)
+        if (issues.state.value.message(VoiceIssueKey.SERVER_NOT_READY) != message) {
+            issues.raise(VoiceIssueKey.SERVER_NOT_READY, message)
+        }
     }
 
     /**
@@ -260,14 +274,14 @@ internal abstract class ConversationVoiceSession(
     /** Whether the active model, tool, playback, or user turn holds pending context back. */
     protected abstract fun contextUpdateBlocked(): Boolean
 
-    /** Starts a new model session that declares the active server's tools and hears withHandoff(). */
+    /** Starts a new model session that declares the active server's tools and hears withSwitchContext(). */
     protected abstract fun restartModelSession()
 
     /** Sends what [pendingNotifications] holds to the model. */
     protected abstract fun deliverPendingContext(allowResponse: Boolean)
 
     final override fun setError(message: String) {
-        issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY)
+        issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY, VoiceIssueKey.SERVER_NOT_READY)
         issues.raise(VoiceIssueKey.CONNECTION, message)
         leaveConversation()
         Log.e(logTag, "setError: $message")
@@ -291,7 +305,7 @@ internal abstract class ConversationVoiceSession(
         stopAfterDisconnect()
         // Preserve transcript so the user can review it after disconnecting. The failure stays
         // until the next attempt starts, whatever ends the session; its issue stays listed.
-        issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY)
+        issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY, VoiceIssueKey.SERVER_NOT_READY)
         val ended = voiceState.value
         voiceState.value =
             VoiceState(

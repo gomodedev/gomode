@@ -1,24 +1,34 @@
 // Compose tests for the voice panel's problem list: one line, bullets per key, resolution, and one X.
 package com.fghbuild.gomode.voice
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+// Where captures of the panel go, relative to the module directory that Gradle runs unit tests in.
+private val CAPTURE_DIR = File("build/voice-issues")
 
 @RunWith(RobolectricTestRunner::class)
 class VoiceIssueListTest {
@@ -109,6 +119,24 @@ class VoiceIssueListTest {
         composeRule
             .onNodeWithTag("gomode-voice-issue-message", useUnmergedTree = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf(message)))
+    }
+
+    // A server's saved label of any length leaves the reason in the shown line; the capture shows it.
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun anUnreadyServerWithALongLabelKeepsItsReason() {
+        val label = "Home Assistant on the basement rack behind the second router, kitchen wing ".repeat(3).trim()
+        issues.raise(VoiceIssueKey.SERVER_NOT_READY, serverNotReadyMessage(label))
+        showPanel()
+        assertTrue(shownMessages().single().endsWith("is not ready. Voice continues without its tools."))
+        check(CAPTURE_DIR.mkdirs() || CAPTURE_DIR.isDirectory) { "Could not create the capture directory" }
+        File(CAPTURE_DIR, "server-not-ready.png").outputStream().use {
+            composeRule
+                .onRoot()
+                .captureToImage()
+                .asAndroidBitmap()
+                .compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
     }
 
     @Test
