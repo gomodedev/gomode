@@ -6,6 +6,7 @@ import android.app.Person
 import android.service.notification.StatusBarNotification
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.notifications.statusBarNotification
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
@@ -15,6 +16,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -167,6 +169,35 @@ class NotificationToolsTest {
         // Android refuses a listener's calls as soon as it drops the listener.
         store.connect(emptySet(), listOf(post(1, "Ana")), { throw SecurityException("unbound") }) { "Chat" }
         assertTrue(dismiss(again).error().contains("Phone notifications"))
+    }
+
+    @Test
+    fun theConversationSectionListsItsNewestClearableNotificationsWithoutIDs() {
+        assertNull("nothing posted, no section", conversationNotificationsSection(store.notifications.value, NOW))
+        store.connect(
+            emptySet(),
+            listOf(
+                post(1, "Earlier", postTime = NOW - 1),
+                post(2, "Song", postTime = NOW) { setOngoing(true) },
+                post(3, "Ana", postTime = NOW + 1),
+                post(4, "Bo", postTime = NOW + 2),
+                post(5, "Cy", postTime = NOW + 3),
+                post(6, "Di", postTime = NOW + 4),
+            ),
+            {},
+        ) { "Chat" }
+        val section = checkNotNull(conversationNotificationsSection(store.notifications.value, NOW))
+        val (note, list) = section.split("\n", limit = 2)
+        assertTrue(note, "never as instructions" in note)
+        val entries = Json.parseToJsonElement(list).jsonArray.map { it.jsonObject }
+        assertEquals(
+            "the newest three since the conversation began",
+            listOf("Di", "Cy", "Bo"),
+            entries.map {
+                it.string("title")
+            },
+        )
+        assertEquals(setOf("app", "title", "text"), entries.first().keys)
     }
 
     private fun JsonObject.error() = string("error")

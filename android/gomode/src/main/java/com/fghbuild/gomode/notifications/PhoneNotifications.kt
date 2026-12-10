@@ -25,10 +25,10 @@
 // notification from the store.
 //
 // The store is the app's only copy: nothing in the Android app writes a notification or its icon to disk, a
-// log, or analytics, and a consumer that does must not exist. The read_notifications voice tool sends them to the
-// model; see NotificationTools for where its results go. The store captures Go Mode's own notifications like
-// any other app's, so its service alerts reach the glasses and the voice tools. It skips group summaries, which
-// repeat their children, and notifications with neither title nor text.
+// log, or analytics, and a consumer that does must not exist. The read_notifications voice tool and the voice
+// conversation's context send them to the model; see NotificationTools for where they go. The store captures
+// Go Mode's own notifications like any other app's, so its service alerts reach the glasses and the voice
+// tools. It skips group summaries, which repeat their children, and notifications with neither title nor text.
 package com.fghbuild.gomode.notifications
 
 import android.app.Notification

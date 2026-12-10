@@ -86,7 +86,7 @@ internal fun NotificationsSetting(
     )
     Text(
         if (granted) {
-            "A voice gateway logs the notifications voice reads for 90 days."
+            "A voice gateway logs the notifications voice sees for 90 days."
         } else {
             "Notification access is off."
         },

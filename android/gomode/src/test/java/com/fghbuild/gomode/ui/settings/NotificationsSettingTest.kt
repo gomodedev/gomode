@@ -70,7 +70,7 @@ class NotificationsSettingTest {
         composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         composeRule
             .onNodeWithTag("gomode-notifications-status")
-            .assertTextEquals("A voice gateway logs the notifications voice reads for 90 days.")
+            .assertTextEquals("A voice gateway logs the notifications voice sees for 90 days.")
     }
 
     @Test

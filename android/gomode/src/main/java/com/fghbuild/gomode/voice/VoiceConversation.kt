@@ -71,6 +71,7 @@ internal const val FRONTEND_NOT_READY = "Frontend not ready."
 private const val INITIAL_CONTEXT_BUDGET_MS = 500L
 private const val CATALOG_CONTEXT_BUDGET = 12_000
 private val ACTIVE_SECTION = Any()
+private val NOTIFICATIONS_SECTION = Any()
 private const val OTHER_SERVERS_LIMIT = 10
 private const val OTHER_SERVER_LABEL_LIMIT = 64
 
@@ -80,6 +81,7 @@ internal data class VoiceConversationState(
     val choice: String = "",
     val voice: String = "",
     val serviceContext: String? = null,
+    val phoneNotifications: String? = null,
 )
 
 // Shared with the IO preparation owner; finishing authorization revokes retained native prefill too.
@@ -111,7 +113,8 @@ internal class VoiceConversation(
     private val settingsRepository: SettingsRepository,
     private val settingsClient: ServiceSettingsClient,
     private val catalog: ServiceCatalog,
-    // Whether it captures when a model session starts decides whether the session declares read_notifications.
+    // Whether it captures when a model session starts decides whether the session declares read_notifications;
+    // the notifications posted during the conversation are a context section.
     private val phoneNotifications: PhoneNotifications,
     private val authorityCurrent: () -> Boolean = { true },
     // Unit tests pass clients that answer in test time.
@@ -160,6 +163,7 @@ internal class VoiceConversation(
                         .randomUUID()
                         .toString(),
                 ),
+                System.currentTimeMillis(),
             )
         if (sponsor != null) rememberCredentials(key.url)
         admitParticipants()
@@ -180,6 +184,16 @@ internal class VoiceConversation(
                     mutableState.value =
                         mutableState.value?.copy(
                             serviceContext = catalog.contextSection(activeKey(), snapshots),
+                        )
+                }
+            }
+        }
+        current.lifetime.scope.launch {
+            phoneNotifications.notifications.collect { notifications ->
+                if (conversation === current && isCurrent()) {
+                    mutableState.value =
+                        mutableState.value?.copy(
+                            phoneNotifications = conversationNotificationsSection(notifications, current.startedAt),
                         )
                 }
             }
@@ -396,14 +410,21 @@ internal class VoiceConversation(
     // The server whose switch the model requested; its own tool result already confirms the change.
     private var requestedSwitch: String? = null
 
-    // Only the active server's context reaches the model; other services wait until the user switches.
+    // Only the active server's context reaches the model; other services wait until the user switches. Phone
+    // notifications come last, so they are the first section the budget drops.
     private fun contextSections(): Map<Any, String> {
         requireCurrent()
         admitParticipants()
         requireCurrent()
         val active = activeKey()
-        val context = catalog.contextSection(active, conversation?.contextSnapshots?.value.orEmpty())
-        return listOfNotNull(ACTIVE_SECTION to activeSection(active), context?.let { active to it }).toMap()
+        val current = checkNotNull(conversation)
+        val context = catalog.contextSection(active, current.contextSnapshots?.value.orEmpty())
+        val notifications = conversationNotificationsSection(phoneNotifications.notifications.value, current.startedAt)
+        return listOfNotNull(
+            ACTIVE_SECTION to activeSection(active),
+            context?.let { active to it },
+            notifications?.let { NOTIFICATIONS_SECTION to it },
+        ).toMap()
     }
 
     // Names the active server, then the other saved servers in saved order, so the model can pass
@@ -471,21 +492,25 @@ internal class VoiceConversation(
 
     /**
      * Sections changed since the last send, or null. It records the result as sent, so call it only
-     * when the result goes to the model. Removed sections are not model content. A switch the model
-     * did not request is a notification, so the model announces the new active server.
+     * when the result goes to the model. Removed sections are not model content, except the phone
+     * notifications section: its removal says none remain, so the model drops the list it holds. A switch
+     * the model did not request is a notification, so the model announces the new active server.
      */
     fun contextUpdate(): VoiceContextUpdate? {
         // Hosts observe state before setup sends the baseline; that setup carries the full context.
         if (sentContext.isEmpty()) return null
         val sections = contextSections()
-        val changed = sections.filter { (key, text) -> sentContext[key] != text }
+        val changed = sections.filter { (key, text) -> sentContext[key] != text }.values.toMutableList()
+        if (NOTIFICATIONS_SECTION in sentContext && NOTIFICATIONS_SECTION !in sections) {
+            changed += NO_CONVERSATION_NOTIFICATIONS
+        }
         sentContext = sections
         val active = activeKey().serviceID
         val switched = sentActive != active
         sentActive = active
         val announce = switched && requestedSwitch != active
         if (switched) requestedSwitch = null
-        val text = modelContextText(changed.values, CATALOG_CONTEXT_BUDGET, CATALOG_CONTEXT_BUDGET)
+        val text = modelContextText(changed, CATALOG_CONTEXT_BUDGET, CATALOG_CONTEXT_BUDGET)
         if (text.isEmpty()) return null
         return VoiceContextUpdate(if (announce) "New notification: active server changed.\n\n$text" else text, announce)
     }
@@ -564,6 +589,8 @@ private class Conversation(
     val sponsorEpoch: Long?,
     val bearer: String?,
     val lifetime: VoiceConversationLifetime,
+    // When the conversation began, in milliseconds since the epoch; notifications posted since reach its context.
+    val startedAt: Long,
 ) {
     var contextSnapshots: StateFlow<Map<ServiceShellKey, ServiceMonitorState>>? = null
     val admitted = mutableMapOf<ServiceShellKey, AdmittedIdentity>()

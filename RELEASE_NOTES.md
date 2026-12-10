@@ -23,6 +23,11 @@
   after 1.5 s and the glasses went blank while voice connected.
 - Android captures Go Mode's own notifications like any other app's: its service alerts show on glasses
   and `read_notifications` lists them. Block Go Mode under **Settings → Notifications** to skip them.
+- During Android voice, phone notifications posted since the conversation began reach the model as a silent
+  context update, as MCP resource updates do: the newest three clearable ones, framed as written by other apps.
+  The model mentions them when the user asks, without a `read_notifications` call; it still reads before it
+  dismisses. A voice gateway's activity log keeps them for 90 days, and **Settings → Notifications** now says
+  the gateway logs the notifications voice sees.
 - During voice, Android glasses show the conversation so far above one status line in the phone's words:
   **Listening…**, **Muted**, **Transcribing…**, **Thinking…**, **Calling tool: …**, or **Speaking…**, or the
   phone's reconnecting status while voice reconnects. New lines append at the bottom and the oldest leave at the

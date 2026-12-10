@@ -10,6 +10,7 @@ import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.notifications.PhoneNotifications
+import com.fghbuild.gomode.notifications.statusBarNotification
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -903,6 +904,55 @@ class VoiceConversationTest {
         }
 
     @Test
+    fun notificationsPostedDuringTheConversationReachItsContextSilently() =
+        runTest {
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
+            val id = repository.addService("Server", "https://example.test")
+            repository.settings.first { it.activeServiceId == id }
+            val entries =
+                repository.settings.value.services.associate { service ->
+                    val key = ServiceShellKey(service.id, service.url)
+                    key to ServiceShellSession(key) {}.also { prepareSignedInPage(it, "identity") }
+                }
+            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val store = PhoneNotifications()
+            store.connect(emptySet(), listOf(chat(1, "Before", postTime = 0)), {}) { "Chat" }
+            val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog, store) { entries }
+            try {
+                owner.begin(false)
+                val active = "Active server: Server [$id]"
+                assertEquals("an older notification stays out", active, owner.contextText())
+                store.post(chat(2, "During", postTime = System.currentTimeMillis())) { "Chat" }
+                assertTrue(
+                    "the conversation's state changes, so hosts ask for the update",
+                    owner.state.value
+                        ?.phoneNotifications
+                        .orEmpty()
+                        .contains("During"),
+                )
+                val update = checkNotNull(owner.contextUpdate())
+                assertFalse("a notification does not ask the model to respond", update.generate)
+                assertTrue(update.text, update.text.startsWith("Phone notifications posted during this conversation"))
+                assertTrue(update.text, "\"title\":\"During\"" in update.text)
+                assertFalse(update.text, "Before" in update.text)
+                assertFalse("the active server did not change", active in update.text)
+                assertNull("each change arrives once", owner.contextUpdate())
+                assertTrue("a new model session hears it too", "During" in owner.contextText())
+                store.remove(chat(2, "During", postTime = 0).key)
+                assertEquals(
+                    "the last one's removal replaces the list the model holds",
+                    VoiceContextUpdate(NO_CONVERSATION_NOTIFICATIONS, generate = false),
+                    owner.contextUpdate(),
+                )
+                assertNull(owner.contextUpdate())
+            } finally {
+                owner.finish()
+                catalog.close()
+                entries.values.forEach { it.close() }
+            }
+        }
+
+    @Test
     fun finishedLocalPreparationRejectsContextAndToolAdmission() =
         runTest {
             val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
@@ -960,3 +1010,12 @@ private suspend fun SettingsRepository.selectDeviceStages() =
                 ),
         )
     }
+
+private fun chat(
+    id: Int,
+    title: String,
+    postTime: Long,
+) = statusBarNotification("com.example.chat", id, postTime) {
+    setContentTitle(title)
+    setContentText("Body")
+}
