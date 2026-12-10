@@ -13,10 +13,21 @@ import sys
 import tempfile
 import time
 
-from android_devices import adb_path, ensure_emulator_ipv4_route, ready_device_serials, unlock_screen
+from android_devices import (
+    ADB_COMMAND_SECONDS,
+    adb_path,
+    ensure_emulator_ipv4_route,
+    ready_device_serials,
+    unlock_screen,
+)
 from android_sdk import AVD_NAME
 
 DEFAULT_SDK_ROOT = os.path.expanduser("~/.local/share/android-sdk")
+
+# How long a start may take from launch, or from finding a starting emulator, until it is ready. An idle
+# 24-core host boots the wiped AVD in under 40 seconds; a concurrent Gradle build has made it exceed 180.
+# The wait fails as soon as the emulator process exits, so this bounds only a hung boot.
+BOOT_SECONDS = 600
 
 EMULATOR_ARGS = [
     "-no-window",
@@ -127,12 +138,12 @@ def _avd_process_running() -> bool:
     return False
 
 
-def _wait_for_starting_avd(adb: str, timeout: int = 180) -> int | None:
+def _wait_for_starting_avd(adb: str) -> int | None:
     """Wait for an existing AVD startup or return None when no process owns it."""
     if not _avd_process_running():
         return None
     print(f"Waiting for starting emulator '{AVD_NAME}'...", file=sys.stderr)
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + BOOT_SECONDS
     while time.monotonic() < deadline:
         serial = _running_avd_serial(adb)
         if serial is not None:
@@ -160,13 +171,13 @@ def _emulator_exited(proc: subprocess.Popen, log_path: str) -> str | None:
     return f"Emulator exited with code {rc} before adb could connect.{log_tail}"
 
 
-def _wait_for_device(adb: str, emulator_proc: subprocess.Popen, log_path: str, timeout: int = 180) -> int:
+def _wait_for_device(adb: str, emulator_proc: subprocess.Popen, log_path: str) -> int:
     """Wait for an adb device to become ready and finish booting.
 
     Also monitors the emulator process so we can fail fast if it exits
     early instead of waiting for the full adb timeout.
     """
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + BOOT_SECONDS
     while time.monotonic() < deadline:
         # Check if the emulator died.
         msg = _emulator_exited(emulator_proc, log_path)
@@ -187,7 +198,7 @@ def _wait_for_device(adb: str, emulator_proc: subprocess.Popen, log_path: str, t
         except subprocess.TimeoutExpired:
             continue
 
-    print(f"No adb device connected after {timeout}s.", file=sys.stderr)
+    print(f"No adb device connected after {BOOT_SECONDS}s.", file=sys.stderr)
     return 1
 
 
@@ -204,7 +215,7 @@ def _wait_for_boot(adb: str, emulator_proc: subprocess.Popen, log_path: str, dea
                 [adb, "shell", "getprop", "sys.boot_completed"],
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=ADB_COMMAND_SECONDS,
                 check=False,
             )
             if result.stdout.strip() == "1":
@@ -221,20 +232,20 @@ def _wait_for_boot(adb: str, emulator_proc: subprocess.Popen, log_path: str, dea
             pass
         time.sleep(2)
 
-    print("Device did not finish booting in time.", file=sys.stderr)
+    print(f"Device did not finish booting in {BOOT_SECONDS}s.", file=sys.stderr)
     return 1
 
 
-def _wait_for_existing_boot(adb: str, serial: str, timeout: int = 180) -> int:
+def _wait_for_existing_boot(adb: str, serial: str) -> int:
     """Wait for an already-running emulator to finish booting, verify its IPv4 route, and unlock it."""
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + BOOT_SECONDS
     while time.monotonic() < deadline:
         try:
             result = subprocess.run(
                 [adb, "-s", serial, "shell", "getprop", "sys.boot_completed"],
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=ADB_COMMAND_SECONDS,
                 check=False,
             )
             if result.stdout.strip() == "1":
@@ -249,7 +260,7 @@ def _wait_for_existing_boot(adb: str, serial: str, timeout: int = 180) -> int:
             pass
         time.sleep(2)
 
-    print(f"Emulator {serial} did not finish booting in time.", file=sys.stderr)
+    print(f"Emulator {serial} did not finish booting in {BOOT_SECONDS}s.", file=sys.stderr)
     return 1
 
 

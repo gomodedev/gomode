@@ -10,8 +10,13 @@ import time
 
 from android_sdk import AVD_NAME
 
+# Bounds each adb command only so that a hung adb cannot block forever. A loaded host can stretch a command
+# that usually returns in milliseconds past 10 seconds; the polls that issue them own their own deadlines.
+ADB_COMMAND_SECONDS = 60
 _IPV4_RECOVERY_ATTEMPTS = 3
 _IPV4_ATTEMPT_WAIT_SECONDS = 15.0
+# Right after boot, and on a host busy with builds, a Wi-Fi toggle has taken more than 10 seconds to settle.
+_WIFI_STATE_SECONDS = 30.0
 # A freshly booted emulator's SystemUI and a pending sleep transition can each take seconds to
 # accept a dismissal.
 _UNLOCK_SECONDS = 30.0
@@ -83,7 +88,7 @@ def _has_emulator_ipv4_route(adb: str, serial: str) -> tuple[bool, str]:
         [adb, "-s", serial, "shell", "ip", "-4", "route", "get", "192.0.2.1"],
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=ADB_COMMAND_SECONDS,
         check=False,
     )
     output = (result.stdout or result.stderr).strip()
@@ -105,6 +110,31 @@ def _wait_for_ipv4_route(adb: str, serial: str, timeout_seconds: float) -> tuple
         time.sleep(0.25)
 
 
+def _set_wifi(adb: str, serial: str, state: str) -> str | None:
+    """Set Wi-Fi to state ("enabled" or "disabled"); return why it did not settle, or None once it did."""
+    subprocess.run(
+        [adb, "-s", serial, "shell", "cmd", "wifi", "set-wifi-enabled", state],
+        capture_output=True,
+        text=True,
+        timeout=ADB_COMMAND_SECONDS,
+        check=True,
+    )
+    deadline = time.monotonic() + _WIFI_STATE_SECONDS
+    while True:
+        status = subprocess.run(
+            [adb, "-s", serial, "shell", "cmd", "wifi", "status"],
+            capture_output=True,
+            text=True,
+            timeout=ADB_COMMAND_SECONDS,
+            check=False,
+        ).stdout.strip()
+        if status.startswith(f"Wifi is {state}"):
+            return None
+        if time.monotonic() >= deadline:
+            return f"Stock emulator Wi-Fi did not reach state {state} in {_WIFI_STATE_SECONDS:.0f}s: {status}"
+        time.sleep(0.25)
+
+
 def ensure_emulator_ipv4_route(adb: str, serial: str, initial_wait_seconds: float) -> None:
     """Ensure the owned stock AVD has a gateway-backed AndroidWifi IPv4 default route."""
     if not serial.startswith("emulator-"):
@@ -113,7 +143,7 @@ def ensure_emulator_ipv4_route(adb: str, serial: str, initial_wait_seconds: floa
         [adb, "-s", serial, "emu", "avd", "name"],
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=ADB_COMMAND_SECONDS,
         check=True,
     )
     if AVD_NAME not in (line.strip() for line in avd.stdout.splitlines()):
@@ -133,33 +163,20 @@ def ensure_emulator_ipv4_route(adb: str, serial: str, initial_wait_seconds: floa
         # Rejoining an already-associated AP can leave stale link properties in place
         # (e.g. dhcpclient_wifi --no-gateway without an IPv4 default route). Cycle Wi-Fi
         # cleanly before re-associating AndroidWifi.
+        # A toggle that does not settle fails this attempt only; the next one toggles again.
+        unsettled = None
         for state in ("disabled", "enabled"):
-            subprocess.run(
-                [adb, "-s", serial, "shell", "cmd", "wifi", "set-wifi-enabled", state],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=True,
-            )
-            state_deadline = time.monotonic() + 10.0
-            while True:
-                status = subprocess.run(
-                    [adb, "-s", serial, "shell", "cmd", "wifi", "status"],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                    check=False,
-                ).stdout.strip()
-                if status.startswith(f"Wifi is {state}"):
-                    break
-                if time.monotonic() >= state_deadline:
-                    raise RuntimeError(f"Stock emulator Wi-Fi did not reach state {state}: {status}")
-                time.sleep(0.25)
+            unsettled = _set_wifi(adb, serial, state)
+            if unsettled is not None:
+                break
+        if unsettled is not None:
+            print(unsettled, file=sys.stderr, flush=True)
+            continue
         subprocess.run(
             [adb, "-s", serial, "shell", "cmd", "wifi", "connect-network", "AndroidWifi", "open"],
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=ADB_COMMAND_SECONDS,
             check=True,
         )
         healthy, detail = _wait_for_ipv4_route(adb, serial, _IPV4_ATTEMPT_WAIT_SECONDS)
@@ -170,14 +187,14 @@ def ensure_emulator_ipv4_route(adb: str, serial: str, initial_wait_seconds: floa
         [adb, "-s", serial, "shell", "cmd", "wifi", "status"],
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=ADB_COMMAND_SECONDS,
         check=False,
     ).stdout.strip()
     wlan_addr = subprocess.run(
         [adb, "-s", serial, "shell", "ip", "-4", "addr", "show", "dev", "wlan0"],
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=ADB_COMMAND_SECONDS,
         check=False,
     ).stdout.strip()
     raise RuntimeError(
@@ -189,10 +206,18 @@ def ensure_emulator_ipv4_route(adb: str, serial: str, initial_wait_seconds: floa
 def _screen_state(adb: str, serial: str) -> tuple[str, bool]:
     """Return the device's power wakefulness and whether its keyguard shows."""
     power = subprocess.run(
-        [adb, "-s", serial, "shell", "dumpsys", "power"], capture_output=True, text=True, timeout=10, check=True
+        [adb, "-s", serial, "shell", "dumpsys", "power"],
+        capture_output=True,
+        text=True,
+        timeout=ADB_COMMAND_SECONDS,
+        check=True,
     ).stdout
     window = subprocess.run(
-        [adb, "-s", serial, "shell", "dumpsys", "window"], capture_output=True, text=True, timeout=10, check=True
+        [adb, "-s", serial, "shell", "dumpsys", "window"],
+        capture_output=True,
+        text=True,
+        timeout=ADB_COMMAND_SECONDS,
+        check=True,
     ).stdout
     wakefulness = re.search(r"^\s*mWakefulness=(\w+)$", power, re.MULTILINE)
     keyguard = re.search(r"\bisKeyguardShowing=(true|false)\b", window)
@@ -221,6 +246,11 @@ def unlock_screen(adb: str, serial: str) -> None:
             )
         shell = [adb, "-s", serial, "shell"]
         if wakefulness != "Awake":
-            subprocess.run([*shell, "input", "keyevent", "KEYCODE_WAKEUP"], capture_output=True, timeout=10, check=True)
-        subprocess.run([*shell, "wm", "dismiss-keyguard"], capture_output=True, timeout=10, check=True)
+            subprocess.run(
+                [*shell, "input", "keyevent", "KEYCODE_WAKEUP"],
+                capture_output=True,
+                timeout=ADB_COMMAND_SECONDS,
+                check=True,
+            )
+        subprocess.run([*shell, "wm", "dismiss-keyguard"], capture_output=True, timeout=ADB_COMMAND_SECONDS, check=True)
         time.sleep(0.25)
