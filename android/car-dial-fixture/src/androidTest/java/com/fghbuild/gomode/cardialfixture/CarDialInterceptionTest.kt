@@ -138,6 +138,7 @@ class CarDialInterceptionTest {
             PackageManager.PERMISSION_GRANTED
         originalSettings = shell("run-as $APP sh -c 'test ! -f $SETTINGS || base64 $SETTINGS'").ifBlank { null }
         snapshotCaptured = true
+        warmDefaultDialer()
         // Settings preparation owns the initial process reclamation as well.
         writeSettings(includeServer = true)
         // Pure routing tests must not accidentally launch voice if an earlier test/run granted mic.
@@ -195,6 +196,18 @@ class CarDialInterceptionTest {
         telecom.unregisterPhoneAccount(account)
         telecom.unregisterPhoneAccount(selfManagedAccount)
         FixtureConnectionService.connections.clear()
+    }
+
+    // Telecom binds the default dialer's InCallService when a dial is placed. A cold dialer
+    // process took 2.4 s to bind on a CI emulator, after redirection had canceled the dial; the
+    // Google Dialer then opened an in-call screen for that ended call and kept it above Go Mode.
+    // A running dialer binds within tens of milliseconds, before redirection answers.
+    private fun warmDefaultDialer() {
+        val dialer = shell("cmd role get-role-holders ${RoleManager.ROLE_DIALER}").trim()
+        if (dialer.isEmpty() || shell("pidof $dialer").isNotBlank()) return
+        shell("am start -W -a android.intent.action.DIAL -p $dialer")
+        device.pressHome()
+        assertTrue("Default dialer $dialer did not start", shell("pidof $dialer").isNotBlank())
     }
 
     private fun restoreComponentState(
