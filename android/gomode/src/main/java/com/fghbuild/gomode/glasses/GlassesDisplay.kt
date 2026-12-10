@@ -138,10 +138,14 @@ internal interface ScreenFit {
 internal val Display.drawsImages: Boolean
     get() = imageTypes.orEmpty().contains(PNG_MIME_TYPE)
 
-/** What a display shows: a [Text] it lays out, or an [Image] fitted to it. */
+/**
+ * What a display shows: a [Text] it lays out, or an [Image] fitted to it. A [Text.status], such as
+ * "Listening…", reports state rather than content; see GlassesOwner.show for what that changes.
+ */
 internal sealed interface GlassesFrame {
     data class Text(
         val text: String,
+        val status: Boolean = false,
     ) : GlassesFrame
 
     /** Equal only to a frame of the same [image], since a Bitmap compares by identity. */

@@ -14,6 +14,9 @@
 - Android and web voice settings end the **Voice** section with **Voice gateway**: the gateway's URL and its
   version, such as `https://voice.example · v0.7.1`. The URL shows even when the gateway fails; a gateway
   without the info route shows the URL alone. The web catalogs add the `voiceGateway` message.
+- When voice starts, Android glasses keep the Go Mode logo up until the session listens, then say
+  **Listening…** while unmuted until the first words show, whether or not the transcript setting is on.
+  Before, the logo left after 1.5 s and the glasses went blank while voice connected.
 
 ## Fixes
 

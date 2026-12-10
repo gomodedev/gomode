@@ -7,7 +7,10 @@
 // because it is the main content. Line feeds inside a turn become spaces so they do not waste lines.
 // Displays cut text that overflows at the bottom, so the text keeps the newest words that the
 // connected display's ScreenFit says one screen shows whole: past them, the oldest words are cut and
-// an ellipsis marks the cut. Reasoning is never shown.
+// an ellipsis marks the cut. Reasoning is never shown. Once the session first listens, and until anyone's
+// words show, the glasses say VOICE_LISTENING_TEXT while unmuted, whether or not the transcript setting is
+// on, as a GlassesFrame.Text.status. Until then, followCallOnGlasses reports VoicePhase.CONNECTING, so
+// GlassesOwner keeps the logo up.
 //
 // A tool result's user content, as VoiceState.heldUserContent holds it, replaces the transcript until
 // the user's next turn starts, whether or not the transcript setting is on: its last block that the
@@ -43,6 +46,7 @@ import com.fghbuild.gomode.voice.ServerInput
 import com.fghbuild.gomode.voice.TranscriptKind
 import com.fghbuild.gomode.voice.TranscriptSpeaker
 import com.fghbuild.gomode.voice.UserContent
+import com.fghbuild.gomode.voice.VOICE_LISTENING_TEXT
 import com.fghbuild.gomode.voice.VoiceIssuesState
 import com.fghbuild.gomode.voice.VoiceSessionController
 import com.fghbuild.gomode.voice.VoiceState
@@ -65,6 +69,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -94,6 +99,11 @@ private const val SCROLL_BUFFER = 8
 private const val USER_LABEL = "You: "
 private const val ELLIPSIS = "…"
 private val WHITESPACE = Regex("\\s+")
+
+// Whether the transcript holds words that glassesTranscriptText shows: a spoken line or a draft.
+private fun VoiceState.hasSpokenText(): Boolean =
+    transcriptDraft?.text?.isNotBlank() == true ||
+        transcript.any { it.kind == TranscriptKind.TRANSCRIPT && it.text.isNotBlank() }
 
 /** The text the glasses show for [state]: the newest words of the current exchange that [fit] shows whole. */
 internal fun glassesTranscriptText(
@@ -214,6 +224,8 @@ internal fun glassesPageMillis(page: String): Long = maxOf(GLASSES_PAGE_MIN_MS, 
 
 // What the glasses show for one voice state, before held text becomes screens.
 private sealed interface GlassesView {
+    data object Listening : GlassesView
+
     data class Transcript(
         val text: String,
     ) : GlassesView
@@ -254,11 +266,13 @@ private fun glassesView(
     transcriptOn: Boolean,
     screen: GlassesLink.Connected?,
     answered: Holding?,
+    phase: VoicePhase,
 ): GlassesView? {
     if (!state.active || screen == null) return null
     val held = shownHolding(state, screen, answered)?.content?.lastOrNull { it.drawnOn(screen) }
     return when {
         held != null -> GlassesView.Held(held, screen.screenFit)
+        phase == VoicePhase.READY && !state.hasSpokenText() -> GlassesView.Listening.takeUnless { state.muted }
         transcriptOn -> GlassesView.Transcript(glassesTranscriptText(state, screen.screenFit))
         else -> null
     }
@@ -327,6 +341,10 @@ private fun frames(
     when (view) {
         null -> {
             flowOf(null)
+        }
+
+        GlassesView.Listening -> {
+            flowOf(GlassesFrame.Text(VOICE_LISTENING_TEXT, status = true))
         }
 
         is GlassesView.Transcript -> {
@@ -405,15 +423,31 @@ internal suspend fun followCallOnGlasses(
     }
     launch {
         session.collectLatest { voice ->
-            if (voice != null) glasses.trackVoice(voice.state.map { it.started })
+            if (voice != null) glasses.trackVoice(voicePhases(voice.state))
         }
     }
 }
 
 /**
+ * The [VoicePhase] of the session whose [states] these are. It stays READY from the first state that is
+ * connected and listening, or has words, until the session stops: muting, a recognizer that idles, or a
+ * reconnection does not undo it.
+ */
+internal fun voicePhases(states: Flow<VoiceState>): Flow<VoicePhase> =
+    states
+        .runningFold(VoicePhase.OFF) { was, now ->
+            when {
+                !now.started -> VoicePhase.OFF
+                was == VoicePhase.READY || (now.connected && now.listening) || now.hasSpokenText() -> VoicePhase.READY
+                else -> VoicePhase.CONNECTING
+            }
+        }.distinctUntilChanged()
+
+/**
  * Shows what the glasses show for [voice] through [show] while the session is active and glasses
  * are connected, fitted to the connected [screen], null without glasses: the held user content of a
- * tool result, which the wearer's [inputs] answer or scroll as the header says, or else the
+ * tool result, which the wearer's [inputs] answer or scroll as the header says, or else
+ * [VOICE_LISTENING_TEXT] while unmuted, from when the session first listens until words show, or else the
  * transcript while [transcriptOn] holds. Clears the display when the session ends, nothing is left
  * to show, the glasses disconnect, or the caller cancels. Frames follow the state at most once per
  * [GLASSES_FRAME_INTERVAL_MS], always ending on the newest; a state change that leaves the frame as
@@ -443,7 +477,7 @@ internal suspend fun showVoiceTranscript(
                     scrolls,
                 )
             }
-            combine(state, transcriptOn, glasses, answered, ::glassesView)
+            combine(state, transcriptOn, glasses, answered, voicePhases(state), ::glassesView)
                 .distinctUntilChanged()
                 .flatMapLatest { frames(it, scrolls) }
                 .conflate()

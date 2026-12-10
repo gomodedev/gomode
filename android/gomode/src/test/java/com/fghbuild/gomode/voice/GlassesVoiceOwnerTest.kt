@@ -23,6 +23,7 @@ import com.fghbuild.gomode.glasses.GlassesAction
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesMicrophoneStream
 import com.fghbuild.gomode.glasses.GlassesOwner
+import com.fghbuild.gomode.glasses.VoicePhase
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.halo.testing.FakeHaloTransport
@@ -152,7 +153,7 @@ class GlassesVoiceOwnerTest {
         withGlasses(activityStarted = false) { firmware, owner, shell ->
             repository.updateGlassesMicrophoneForVoice(true)
             repository.settings.first { it.glassesMicrophoneForVoice }
-            val other = backgroundScope.launch { glasses.trackVoice(MutableStateFlow(true)) }
+            val other = backgroundScope.launch { glasses.trackVoice(MutableStateFlow(VoicePhase.READY)) }
             runCurrent()
             firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
             runCurrent()

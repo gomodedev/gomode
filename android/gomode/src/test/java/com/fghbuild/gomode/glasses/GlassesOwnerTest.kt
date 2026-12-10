@@ -36,6 +36,7 @@ import com.fghbuild.gomode.sdk.v1.InputSourceCapability
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.glasses.GlassesInputsScreen
 import com.fghbuild.gomode.ui.glasses.GlassesScreen
+import com.fghbuild.gomode.voice.VOICE_LISTENING_TEXT
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.ble.HaloDeviceType
 import com.fghbuild.halo.ble.HaloScannedDevice
@@ -49,6 +50,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -939,7 +941,7 @@ class GlassesOwnerTest {
                 owner.wearerInputs.collect { forwarded += it }
             }
             val voice = MutableStateFlow(false)
-            val observer = backgroundScope.launch { owner.trackVoice(voice) }
+            val observer = backgroundScope.launch { owner.trackVoice(voice.map(::readyWhile)) }
             owner.connect(G2)
             owner.state.first { it.link is GlassesLink.Connected }
             runCurrent()
@@ -983,7 +985,7 @@ class GlassesOwnerTest {
         runOwnerTest {
             firmware.revision = "Faceclaw/45"
             firmware.worn = true
-            backgroundScope.launch { owner.trackVoice(MutableStateFlow(true)) }
+            backgroundScope.launch { owner.trackVoice(MutableStateFlow(VoicePhase.READY)) }
             owner.connect(G2)
             owner.state.first { it.link is GlassesLink.Connected }
             advanceTimeBy(G2Protocol.COMMAND_TIMEOUT_MS + 1)
@@ -1152,8 +1154,8 @@ class GlassesOwnerTest {
             val halo = transport.halos.single()
             val manual = MutableStateFlow(false)
             val car = MutableStateFlow(false)
-            backgroundScope.launch { owner.trackVoice(manual) }
-            backgroundScope.launch { owner.trackVoice(car) }
+            backgroundScope.launch { owner.trackVoice(manual.map(::readyWhile)) }
+            backgroundScope.launch { owner.trackVoice(car.map(::readyWhile)) }
             runCurrent()
             manual.value = true
             runCurrent()
@@ -1179,6 +1181,47 @@ class GlassesOwnerTest {
             car.value = true
             runCurrent()
             assertNotEquals(ended, halo.messages.size)
+        }
+
+    @Test
+    fun voiceHoldsTheLogoWhileItConnects() =
+        runOwnerTest {
+            connectSavedGlasses()
+            val halo = transport.halos.single()
+            val phase = MutableStateFlow(VoicePhase.OFF)
+            backgroundScope.launch { owner.trackVoice(phase) }
+            runCurrent()
+            phase.value = VoicePhase.CONNECTING
+            finishGreeting()
+            val logo = halo.shown().last()
+            assertNotEquals(Shown.Clear, logo)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals("the logo stays while voice connects", logo, halo.shown().last())
+            phase.value = VoicePhase.READY
+            runCurrent()
+            assertEquals(Shown.Clear, halo.shown().last())
+        }
+
+    @Test
+    fun aStatusFrameEndsTheHeldLogoButNotANotice() =
+        runOwnerTest {
+            connectSavedGlasses()
+            val halo = transport.halos.single()
+            backgroundScope.launch { owner.trackVoice(MutableStateFlow(VoicePhase.CONNECTING)) }
+            finishGreeting()
+            owner.show(GlassesFrame.Text(VOICE_LISTENING_TEXT, status = true))
+            runCurrent()
+            assertTrue(halo.lastSent(haloTextMessages(VOICE_LISTENING_TEXT)))
+
+            owner.notify("Microphone muted")
+            runCurrent()
+            owner.show(GlassesFrame.Text("Status", status = true))
+            runCurrent()
+            assertTrue(halo.lastSent(haloTextMessages("Microphone muted")))
+            advanceTimeBy(glassesPageMillis("Microphone muted") + 1)
+            runCurrent()
+            assertTrue(halo.lastSent(haloTextMessages("Status")))
         }
 
     @Test
@@ -1219,7 +1262,7 @@ class GlassesOwnerTest {
             owner.state.first { it.link is GlassesLink.Connected }
             advanceTimeBy(GLASSES_PAGE_MIN_MS)
             // The stock firmware does not answer the motion sensor's start, so the link waits for it.
-            backgroundScope.launch { owner.trackVoice(MutableStateFlow(true)) }
+            backgroundScope.launch { owner.trackVoice(MutableStateFlow(VoicePhase.READY)) }
             runCurrent()
             owner.notify("Voice gateway unavailable")
             runCurrent()
@@ -1323,6 +1366,9 @@ class GlassesOwnerTest {
         runCurrent()
     }
 }
+
+// The phase of a voice session that has [started], for tests that follow one without a connecting phase.
+internal fun readyWhile(started: Boolean) = if (started) VoicePhase.READY else VoicePhase.OFF
 
 // The longest a connection's greeting may last.
 private const val GREETING_LIMIT_MS = 10_000L

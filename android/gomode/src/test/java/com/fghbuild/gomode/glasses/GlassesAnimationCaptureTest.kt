@@ -47,6 +47,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -198,7 +199,7 @@ class GlassesAnimationCaptureTest {
                     ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
             val voice = MutableStateFlow(false)
-            scope.launch { owner.trackVoice(voice) }
+            scope.launch { owner.trackVoice(voice.map(::readyWhile)) }
             if (connected) {
                 owner.connect(CAPTURE_G2)
                 owner.state.first { it.link is GlassesLink.Connected }

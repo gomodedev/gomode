@@ -183,9 +183,10 @@ internal data class GlassesState(
  * that shows them, and offers its [microphone] and [sensing], if it has them, and recognizes nods and
  * shakes during input inspection or active voice. Swipes, nods, and shakes are its [wearerInputs].
  * While that frame is blank, a connection first plays a short greeting that confirms it on the
- * glasses, and plays it again when a voice session that [trackVoice] follows starts while none runs;
- * when the last such session ends, the logo collapses like a picture tube switching off. Content that
- * is not blank, or a notice, ends either animation; a notification only draws over it. Each problem
+ * glasses. A voice session that [trackVoice] follows plays it again when it starts while none runs, and
+ * keeps the logo up while sessions connect; when the last such session ends, the logo collapses like a
+ * picture tube switching off. Content that is not
+ * blank, or a notice, ends either animation; a notification only draws over it. Each problem
  * that the voiceIssues list gains becomes a notice (see showVoiceIssues). Callers hold BLUETOOTH_SCAN
  * before [startScan] and BLUETOOTH_CONNECT before [connect]; the owner checks BLUETOOTH_CONNECT again
  * before connecting on its own.
@@ -254,7 +255,7 @@ internal class GlassesOwner(
 
     // Requests to play an animation, from [toggleLogo] and voice, which only a connection collects.
     private val animationRequests =
-        MutableSharedFlow<LogoAnimation>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        MutableSharedFlow<AnimationRequest>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val mutableActions = MutableSharedFlow<GlassesAction>(extraBufferCapacity = ACTION_BUFFER)
     private val mutableWearerInputs = MutableSharedFlow<WearerInput>(extraBufferCapacity = ACTION_BUFFER)
     private var scanJob: Job? = null
@@ -299,7 +300,8 @@ internal class GlassesOwner(
     private val inspections = MutableStateFlow(0)
 
     // A manual or car voice observer can be replaced independently of the others.
-    private val activeVoiceObservers = MutableStateFlow(emptySet<Any>())
+    // Each observer's VoicePhase, for observers whose session is not off.
+    private val activeVoiceObservers = MutableStateFlow(emptyMap<Any, VoicePhase>())
 
     private val mutableState = MutableStateFlow(GlassesState())
     val state: StateFlow<GlassesState> = mutableState.asStateFlow()
@@ -468,17 +470,26 @@ internal class GlassesOwner(
     val wearerInputs: SharedFlow<WearerInput> = mutableWearerInputs.asSharedFlow()
 
     /**
-     * Until [active] completes or the observer is cancelled, follows one voice session's activity: the
+     * Until [phase] completes or the observer is cancelled, follows one voice session's phase: the
      * connection's shared detector recognizes and forwards head gestures while it runs, and the glasses
      * show the greeting, the Go Mode logo, when it starts while no other session runs, and the farewell
-     * when it ends while no other session runs. Main thread only.
+     * when it ends while no other session runs. The greeting's logo stays up while any followed session
+     * is in VoicePhase.CONNECTING, unless content, a notice, or the farewell ends it. Main thread only.
      */
-    suspend fun trackVoice(active: Flow<Boolean>) {
+    suspend fun trackVoice(phase: Flow<VoicePhase>) {
         val observer = Any()
         try {
-            active
-                .distinctUntilChanged()
-                .collect { on -> activeVoiceObservers.update { if (on) it + observer else it - observer } }
+            phase.distinctUntilChanged().collect { current ->
+                activeVoiceObservers.update {
+                    if (current ==
+                        VoicePhase.OFF
+                    ) {
+                        it - observer
+                    } else {
+                        it + (observer to current)
+                    }
+                }
+            }
         } finally {
             activeVoiceObservers.update { it - observer }
         }
@@ -552,15 +563,14 @@ internal class GlassesOwner(
 
     /**
      * Shows [frame] on the glasses now and after every reconnection, as [GlassesDisplay.showText] or
-     * [GlassesImageDisplay.showImage]. An image or text that is not blank ends a [notify] notice and
-     * the logo animation that plays.
+     * [GlassesImageDisplay.showImage]. An image or text that is not blank ends the logo animation that
+     * plays, and a [notify] notice unless it is a [GlassesFrame.Text.status].
      */
     fun show(frame: GlassesFrame) {
         this.frame.value = frame
-        if (frame !is GlassesFrame.Text || frame.text.isNotBlank()) {
-            endNotice()
-            endAnimation()
-        }
+        if (frame is GlassesFrame.Text && frame.text.isBlank()) return
+        if (frame !is GlassesFrame.Text || !frame.status) endNotice()
+        endAnimation()
     }
 
     /**
@@ -622,7 +632,7 @@ internal class GlassesOwner(
         } else if (state.value.link is GlassesLink.Connected) {
             endNotice()
             mutableState.update { it.copy(logoPinned = true) }
-            animationRequests.tryEmit(LogoAnimation.GREETING)
+            animationRequests.tryEmit(AnimationRequest(LogoAnimation.GREETING))
         }
     }
 
@@ -863,7 +873,7 @@ internal class GlassesOwner(
                     launch {
                         animationRequests.collect {
                             animationJob?.cancel()
-                            animationJob = launch { play(glasses, it) }
+                            animationJob = launch { play(glasses, it.animation, it.hold) }
                         }
                     }
                 val drawing =
@@ -950,10 +960,12 @@ internal class GlassesOwner(
             }
         }
 
-    // Plays [played] on [glasses] over the frame, then yields to it, unless the logo is pinned.
+    // Plays [played] on [glasses] over the frame, then yields to it once no followed voice session
+    // connects, with [hold], unless the logo is pinned.
     private suspend fun play(
         glasses: GlassesDisplay,
         played: LogoAnimation,
+        hold: Boolean = false,
     ) {
         val images = glasses is GlassesImageDisplay
         val width = glasses.description.width
@@ -969,6 +981,7 @@ internal class GlassesOwner(
                 animation.value = step.frame
                 delay(step.durationMs)
             }
+            if (hold) activeVoiceObservers.first { VoicePhase.CONNECTING !in it.values }
             // A pinned logo stays until toggleLogo, content, a notice, or the connection's end cancels it.
             if (state.value.logoPinned) awaitCancellation()
         } finally {
@@ -979,10 +992,11 @@ internal class GlassesOwner(
     private fun hasConnectPermission(): Boolean =
         appContext.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
-    // Plays [played] over the frame, below a notice; a pinned logo stays as it is.
+    // Plays [played] over the frame, below a notice, holding the greeting's logo while voice connects; a
+    // pinned logo stays as it is.
     private fun animateVoice(played: LogoAnimation) {
         if (state.value.logoPinned || state.value.link !is GlassesLink.Connected) return
-        animationRequests.tryEmit(played)
+        animationRequests.tryEmit(AnimationRequest(played, hold = played == LogoAnimation.GREETING))
     }
 
     // Last, so every property notify reads exists: the glasses draw each problem the shell's voice list gains.
@@ -997,6 +1011,22 @@ internal class GlassesOwner(
                 .collect { voice -> animateVoice(if (voice) LogoAnimation.GREETING else LogoAnimation.FAREWELL) }
         }
     }
+}
+
+// One request to play [animation]; with [hold], its last frame stays while a followed voice session connects.
+private data class AnimationRequest(
+    val animation: LogoAnimation,
+    val hold: Boolean = false,
+)
+
+/**
+ * A voice session's phase as [GlassesOwner.trackVoice] follows it: [CONNECTING] until the session first
+ * listens or its transcript has words, then [READY] until it ends; voicePhases derives it.
+ */
+internal enum class VoicePhase {
+    OFF,
+    CONNECTING,
+    READY,
 }
 
 // One [GlassesOwner.notify] call; identity tells a repeated message apart, so each one restarts its time.

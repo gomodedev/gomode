@@ -1057,6 +1057,9 @@ private fun MicLevelIndicator(micLevel: Float = 0f) {
     }
 }
 
+// What voice says while it waits for the user, on the phone and on glasses.
+internal const val VOICE_LISTENING_TEXT = "Listening…"
+
 /**
  * Tool execution outranks speech, speech outranks gateway work, and gateway work outranks muting
  * because a muted user still waits for the reply.
@@ -1068,5 +1071,5 @@ internal fun voiceStatusText(state: VoiceState): String =
         state.turnState == TurnState.Transcribing -> "Transcribing…"
         state.turnState == TurnState.Thinking -> "Thinking…"
         state.muted -> "Muted"
-        else -> "Listening…"
+        else -> VOICE_LISTENING_TEXT
     }

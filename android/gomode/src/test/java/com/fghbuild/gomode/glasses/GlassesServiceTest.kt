@@ -33,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -181,7 +182,7 @@ class GlassesServiceTest {
 
             // The voice call notification offers hang-up while voice starts or runs.
             val voice = MutableStateFlow(true)
-            backgroundScope.launch { owner.trackVoice(voice) }
+            backgroundScope.launch { owner.trackVoice(voice.map(::readyWhile)) }
             runCurrent()
             assertEquals(listOf("Disconnect"), actionTitles())
 

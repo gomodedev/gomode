@@ -33,6 +33,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -487,7 +488,7 @@ class GlassesNotificationsTest {
         store.value = initial.toList()
         captured.connect(emptySet(), emptyList(), {}) { "Chat" }
         connectGlasses(device)
-        backgroundScope.launch { owner.trackVoice(voice) }
+        backgroundScope.launch { owner.trackVoice(voice.map(::readyWhile)) }
         backgroundScope.launch { showPhoneNotifications(context, notifications, enabled, owner) }
         runCurrent()
         body()

@@ -11,11 +11,13 @@ import com.fghbuild.gomode.sdk.v1.InputSource
 import com.fghbuild.gomode.sdk.v1.InputSourceCapability
 import com.fghbuild.gomode.sdk.v1.InputTarget
 import com.fghbuild.gomode.voice.InputReply
+import com.fghbuild.gomode.voice.MicrophoneMode
 import com.fghbuild.gomode.voice.ServerInput
 import com.fghbuild.gomode.voice.TranscriptEntry
 import com.fghbuild.gomode.voice.TranscriptKind
 import com.fghbuild.gomode.voice.TranscriptSpeaker
 import com.fghbuild.gomode.voice.UserContent
+import com.fghbuild.gomode.voice.VOICE_LISTENING_TEXT
 import com.fghbuild.gomode.voice.VoiceIssueKey
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.gomode.voice.VoiceState
@@ -32,6 +34,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -230,6 +234,87 @@ class GlassesTranscriptTest {
             advanceTimeBy(2 * GLASSES_FRAME_INTERVAL_MS)
             runCurrent()
             assertEquals(listOf("You: What time is it?\nIt is noon."), frames)
+        }
+
+    @Test
+    fun listeningShowsOnceTheSessionListensUntilWordsShowWhateverTheSetting() =
+        runTest {
+            val voice = MutableStateFlow(active(emptyList()))
+            val enabled = MutableStateFlow(false)
+            val frames = follow(voice, enabled)
+            assertEquals("a connecting session leaves the logo up", emptyList<String>(), frames)
+            voice.value = voice.value.copy(listening = true)
+            runCurrent()
+            voice.value = voice.value.copy(listening = false)
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            voice.value = voice.value.copy(microphoneMode = MicrophoneMode.MUTED)
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            voice.value = voice.value.copy(microphoneMode = MicrophoneMode.LISTENING)
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            enabled.value = true
+            voice.value = voice.value.withDraft("Hello")
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            enabled.value = false
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            assertEquals(listOf(VOICE_LISTENING_TEXT, "", VOICE_LISTENING_TEXT, "You: Hello", ""), frames)
+        }
+
+    @Test
+    fun aLaterStartOfTheSameSessionSaysListeningOnlyOnceItListensAgain() =
+        runTest {
+            val voice = MutableStateFlow(active(emptyList()).copy(listening = true))
+            val frames = follow(voice, MutableStateFlow(false))
+            voice.value = VoiceState()
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            voice.value = VoiceState(connectStatus = "Connecting…")
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            assertEquals(listOf(VOICE_LISTENING_TEXT, ""), frames)
+            voice.value = active(emptyList()).copy(listening = true)
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            assertEquals(listOf(VOICE_LISTENING_TEXT, "", VOICE_LISTENING_TEXT), frames)
+        }
+
+    @Test
+    fun aSessionConnectsUntilItFirstListensOrHasWordsThenStaysReadyUntilItStops() =
+        runTest {
+            val connecting = VoiceState(connectStatus = "Connecting…")
+            val listening = active(emptyList()).copy(listening = true)
+            assertEquals(
+                listOf(VoicePhase.OFF, VoicePhase.CONNECTING, VoicePhase.READY, VoicePhase.OFF),
+                voicePhases(
+                    flowOf(
+                        connecting,
+                        listening,
+                        listening.copy(listening = false, microphoneMode = MicrophoneMode.MUTED),
+                        connecting.copy(connected = true),
+                        VoiceState(),
+                    ),
+                ).toList(),
+            )
+            assertEquals(
+                "a reply before the session listens",
+                listOf(VoicePhase.OFF, VoicePhase.CONNECTING, VoicePhase.READY),
+                voicePhases(flowOf(connecting, active(EARLIER.takeLast(1)))).toList(),
+            )
+        }
+
+    @Test
+    fun aSessionMutedBeforeItListensDoesNotSayListening() =
+        runTest {
+            val voice =
+                MutableStateFlow(active(emptyList()).copy(microphoneMode = MicrophoneMode.MUTED, listening = true))
+            val frames = follow(voice)
+            advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+            runCurrent()
+            assertFalse(frames.toString(), VOICE_LISTENING_TEXT in frames)
         }
 
     @Test
