@@ -32,6 +32,8 @@
   microphone, a struck microphone while muted, subtitles, a head, a wrench, a speaker, or circling arrows while
   reconnecting. On Halo its rows fill the circle like Halo's text pages, so it shows as many lines. Stock Even G2
   keeps the text screen.
+- While glasses are connected, Android voice no longer opens the transcript panel when a session starts; the
+  glasses show the conversation. Tap the subtitles button to show the transcript on the phone.
 
 ## Fixes
 

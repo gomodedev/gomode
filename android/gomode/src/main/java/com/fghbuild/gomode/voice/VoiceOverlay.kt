@@ -126,6 +126,10 @@ data class ServiceReconnectDetail(
     val reason: String,
 )
 
+/**
+ * The shell's bottom voice panel. A session that starts shows the transcript, unless [glassesConnected]:
+ * the glasses then show the conversation, and the transcript stays behind its toggle.
+ */
 @Composable
 internal fun VoicePanel(
     voiceState: VoiceState,
@@ -144,6 +148,7 @@ internal fun VoicePanel(
     microphoneRecovery: MicrophonePermissionRecovery? = null,
     speechRecovery: (@Composable () -> Unit)? = null,
     showUsageStats: Boolean = false,
+    glassesConnected: Boolean = false,
 ) {
     val contentInset =
         if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT) 8.dp else 24.dp
@@ -153,7 +158,7 @@ internal fun VoicePanel(
             voiceState.toolHistory.isNotEmpty() ||
             voiceState.usage != null
     val active = voiceState.connected || voiceState.listening || voiceState.speaking || voiceState.connectStatus != null
-    var transcriptExpanded by rememberSaveable { mutableStateOf(active) }
+    var transcriptExpanded by rememberSaveable { mutableStateOf(active && !glassesConnected) }
     var wasActive by rememberSaveable { mutableStateOf(active) }
     val transcriptFocus = remember { FocusRequester() }
     val logFocus = remember { FocusRequester() }
@@ -162,7 +167,7 @@ internal fun VoicePanel(
     LaunchedEffect(active) {
         if (wasActive != active) {
             if (!active && logFocused) focusAfterToggle = true
-            transcriptExpanded = active
+            transcriptExpanded = active && !glassesConnected
             wasActive = active
         }
     }

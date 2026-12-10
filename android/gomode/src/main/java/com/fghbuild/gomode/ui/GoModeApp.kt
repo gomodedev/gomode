@@ -68,6 +68,7 @@ import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.glasses.GlassesAction
+import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesMicrophoneStream
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.followCallOnGlasses
@@ -244,6 +245,7 @@ internal fun GoModeApp(
     val carVoiceSession by carVoiceOwner.session.collectAsStateWithLifecycle()
     val carVoiceBusy = carVoiceState.status.busy
     LaunchedEffect(glassesOwner) { glassesOwner.start() }
+    val glassesState by glassesOwner.state.collectAsStateWithLifecycle()
 
     val settings = shellSnapshot.settings
     // TODO: Preserve uncommitted service URL drafts when a call or notification opens another screen.
@@ -845,6 +847,7 @@ internal fun GoModeApp(
                             null
                         },
                     showUsageStats = settings.showUsageStats,
+                    glassesConnected = glassesState.link is GlassesLink.Connected,
                     voiceState = voiceState,
                     voiceEnabled = voiceAvailable,
                     onConnect = connectVoice,

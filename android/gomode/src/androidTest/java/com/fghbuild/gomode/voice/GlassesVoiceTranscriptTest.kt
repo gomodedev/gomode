@@ -246,6 +246,14 @@ class GlassesVoiceTranscriptTest {
                     // Neither the reply nor the late transcript of the speech that called the tool ends the image.
                     gateway.send("""{"kind":"transcript.delta","speaker":"assistant","text":"Here it is."}""")
                     gateway.send("""{"kind":"transcript.delta","speaker":"user","text":"Show the build."}""")
+                    // With glasses connected the phone keeps the transcript behind its toggle.
+                    composeRule.waitUntil(TIMEOUT_MS) {
+                        composeRule
+                            .onAllNodesWithContentDescription("Show transcript")
+                            .fetchSemanticsNodes()
+                            .isNotEmpty()
+                    }
+                    composeRule.onNodeWithContentDescription("Show transcript").performClick()
                     composeRule.waitUntil(TIMEOUT_MS) {
                         composeRule
                             .onAllNodesWithText(
