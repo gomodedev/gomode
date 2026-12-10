@@ -34,6 +34,7 @@ from collections.abc import Iterator
 from android_devices import (
     adb_path,
     ensure_emulator_ipv4_route,
+    lock_screen,
     print_failure,
     ready_device_serials,
     selected_device_serial,
@@ -613,7 +614,8 @@ def locked_screen(adb: str, serial: str) -> Iterator[None]:
         raise RuntimeError(f"Could not read whether the lock screen is disabled: {disabled}")
     try:
         shell(adb, serial, "locksettings", "set-pin", LOCKED_VOICE_PIN)
-        shell(adb, serial, "input", "keyevent", "KEYCODE_SLEEP")
+        # The scenario reports ready once its activity stops, before the keyguard shows on a loaded host.
+        lock_screen(adb, serial)
         yield
     finally:
         shell(adb, serial, "locksettings", "clear", "--old", LOCKED_VOICE_PIN)

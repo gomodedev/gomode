@@ -17,9 +17,10 @@ _IPV4_RECOVERY_ATTEMPTS = 3
 _IPV4_ATTEMPT_WAIT_SECONDS = 15.0
 # Right after boot, and on a host busy with builds, a Wi-Fi toggle has taken more than 10 seconds to settle.
 _WIFI_STATE_SECONDS = 30.0
-# A freshly booted emulator's SystemUI and a pending sleep transition can each take seconds to accept a
-# dismissal, and a loaded host stretches both; a secure credential fails at once instead of at this deadline.
-_UNLOCK_SECONDS = 120.0
+# A freshly booted emulator's SystemUI and a pending sleep or wake transition can each take seconds to accept
+# a dismissal or show the keyguard, and a loaded host stretches both; a secure credential fails an unlock at
+# once instead of at this deadline.
+_SCREEN_STATE_SECONDS = 120.0
 
 
 def adb_path() -> str:
@@ -241,6 +242,33 @@ def disable_auto_lock(adb: str, serial: str) -> None:
         subprocess.run([*shell, *command], capture_output=True, timeout=ADB_COMMAND_SECONDS, check=True)
 
 
+def lock_screen(adb: str, serial: str) -> None:
+    """Put [serial] to sleep, returning once Android reports it asleep behind its keyguard.
+
+    The keyguard shows seconds after the sleep key on a loaded host, and Android ignores a sleep key that
+    arrives during a pending wake, so the key is reissued until dumpsys confirms both. The caller enables the
+    lock screen first.
+    """
+    deadline = time.monotonic() + _SCREEN_STATE_SECONDS
+    while True:
+        wakefulness, keyguard = _screen_state(adb, serial)
+        if wakefulness != "Awake" and keyguard:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"{serial} did not sleep and show its keyguard in {_SCREEN_STATE_SECONDS:.0f}s: "
+                f"wakefulness={wakefulness}, keyguard showing={keyguard}"
+            )
+        if wakefulness == "Awake":
+            subprocess.run(
+                [adb, "-s", serial, "shell", "input", "keyevent", "KEYCODE_SLEEP"],
+                capture_output=True,
+                timeout=ADB_COMMAND_SECONDS,
+                check=True,
+            )
+        time.sleep(0.25)
+
+
 def unlock_screen(adb: str, serial: str) -> None:
     """Wake [serial] and dismiss its keyguard, returning once Android reports both.
 
@@ -259,14 +287,14 @@ def unlock_screen(adb: str, serial: str) -> None:
         raise RuntimeError(
             f"{serial} has a secure lock screen credential; remove it with 'adb shell locksettings clear --old <PIN>'"
         )
-    deadline = time.monotonic() + _UNLOCK_SECONDS
+    deadline = time.monotonic() + _SCREEN_STATE_SECONDS
     while True:
         wakefulness, keyguard = _screen_state(adb, serial)
         if wakefulness == "Awake" and not keyguard:
             return
         if time.monotonic() >= deadline:
             raise RuntimeError(
-                f"{serial} did not wake and dismiss its keyguard in {_UNLOCK_SECONDS:.0f}s: "
+                f"{serial} did not wake and dismiss its keyguard in {_SCREEN_STATE_SECONDS:.0f}s: "
                 f"wakefulness={wakefulness}, keyguard showing={keyguard}"
             )
         shell = [adb, "-s", serial, "shell"]
