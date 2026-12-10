@@ -344,13 +344,14 @@ class McpClientTest {
                     Json.parseToJsonElement(
                         """{"com.fghbuild.gomode/display":
                         {"width":256,"height":256,"shape":"circle","colorSpace":"rgb","bitsPerPixel":4,
-                        "imageTypes":["image/png"]}}""",
+                        "imageTypes":["image/png"],"textSize":24}}""",
                     )
 
                 val g2 =
                     Json.parseToJsonElement(
                         """{"com.fghbuild.gomode/display":
-                        {"width":576,"height":288,"shape":"rectangle","colorSpace":"luminance","bitsPerPixel":4},
+                        {"width":576,"height":288,"shape":"rectangle","colorSpace":"luminance","bitsPerPixel":4,
+                        "textSize":20},
                         "com.fghbuild.gomode/input":{"inputs":["down","up","yes"],"sources":[{"source":"head"}]}}""",
                     )
 

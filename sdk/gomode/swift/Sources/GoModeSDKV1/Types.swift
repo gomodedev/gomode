@@ -272,14 +272,22 @@ public struct Display: Codable {
     /// draws on this display, such as "image/png". It is empty when the client
     /// draws glasses text alone, as on Even Realities G2 with stock firmware.
     public let imageTypes: [String]?
+    /// TextSize is the font size in pixels, the em height, of the client's own
+    /// glasses text on this display: the text it lays out and the body text of
+    /// the images it draws. A server that draws text in an image sizes it from
+    /// TextSize, so its text reads like the client's, and can estimate the
+    /// lines a text screen holds. It is from 1 to Height, or zero when the client
+    /// does not declare it.
+    public let textSize: Int?
 
-    public init(width: Int, height: Int, shape: DisplayShape, colorSpace: DisplayColorSpace, bitsPerPixel: Int, imageTypes: [String]? = nil) {
+    public init(width: Int, height: Int, shape: DisplayShape, colorSpace: DisplayColorSpace, bitsPerPixel: Int, imageTypes: [String]? = nil, textSize: Int? = nil) {
         self.width = width
         self.height = height
         self.shape = shape
         self.colorSpace = colorSpace
         self.bitsPerPixel = bitsPerPixel
         self.imageTypes = imageTypes
+        self.textSize = textSize
     }
 }
 

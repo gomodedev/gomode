@@ -62,6 +62,7 @@ internal val HALO_DISPLAY =
         colorSpace = DisplayColorSpace.RGB,
         bitsPerPixel = bitsPerPixel(HaloDisplay.COLORS),
         imageTypes = listOf(PNG_MIME_TYPE),
+        textSize = HALO_FONT_SIZE_PX,
     )
 
 /**

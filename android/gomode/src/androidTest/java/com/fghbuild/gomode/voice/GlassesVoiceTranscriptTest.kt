@@ -661,7 +661,8 @@ class GlassesVoiceTranscriptTest {
                 displays.isNotEmpty() &&
                     displays.all {
                         it ==
-                            """{"width":576,"height":288,"shape":"rectangle","colorSpace":"luminance","bitsPerPixel":4}"""
+                            """{"width":576,"height":288,"shape":"rectangle","colorSpace":"luminance",""" +
+                            """"bitsPerPixel":4,"textSize":20}"""
                     },
             )
 

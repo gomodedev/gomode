@@ -37,7 +37,7 @@ import (
 //	      "com.fghbuild.gomode/display": {
 //	        "width": 256, "height": 256, "shape": "circle",
 //	        "colorSpace": "rgb", "bitsPerPixel": 4,
-//	        "imageTypes": ["image/png"]
+//	        "imageTypes": ["image/png"], "textSize": 24
 //	      }
 //	    }
 //	  }
@@ -105,6 +105,13 @@ type Display struct {
 	// draws on this display, such as "image/png". It is empty when the client
 	// draws glasses text alone, as on Even Realities G2 with stock firmware.
 	ImageTypes []string `json:"imageTypes,omitempty"`
+	// TextSize is the font size in pixels, the em height, of the client's own
+	// glasses text on this display: the text it lays out and the body text of
+	// the images it draws. A server that draws text in an image sizes it from
+	// TextSize, so its text reads like the client's, and can estimate the
+	// lines a text screen holds. It is from 1 to Height, or zero when the client
+	// does not declare it.
+	TextSize int `json:"textSize,omitzero"`
 }
 
 // DrawsImages reports whether the client draws glasses image blocks of
@@ -135,6 +142,9 @@ func (d *Display) Validate() error {
 	}
 	if d.BitsPerPixel < 1 || d.BitsPerPixel > 24 {
 		errs = append(errs, fmt.Errorf("bitsPerPixel %d must be from 1 to 24", d.BitsPerPixel))
+	}
+	if d.TextSize < 0 || d.TextSize > d.Height {
+		errs = append(errs, fmt.Errorf("textSize %d must be from 0 to height %d", d.TextSize, d.Height))
 	}
 	return errors.Join(errs...)
 }

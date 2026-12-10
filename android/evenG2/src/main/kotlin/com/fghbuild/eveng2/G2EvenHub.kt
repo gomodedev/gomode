@@ -84,6 +84,12 @@ object G2Display {
     /** Grey levels per pixel; the glasses show them in green. */
     const val GREY_LEVELS = 16
 
+    /**
+     * The em size of the stock firmware's text font in pixels, as faceclaw's draw call for a line of stock
+     * text names it (see G2Panel.kt). Its lines are 27 px high, as G2TextLayout measures them.
+     */
+    const val TEXT_SIZE_PX = 20
+
     /** UTF-8 byte limit of a text container's content when the page is created. */
     const val MAX_CREATE_TEXT_BYTES = 999
 

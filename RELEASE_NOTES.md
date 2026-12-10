@@ -2,6 +2,9 @@
 
 ## Features
 
+- The `com.fghbuild.gomode/display` extension adds the optional `textSize`: the em size in pixels of the
+  client's own glasses text. Android declares 24 on Halo, 20 on stock Even G2, and 30 on Faceclaw Even G2. A
+  server that draws text into glasses images sizes it from `textSize` so it reads like the client's text.
 - Android **Settings** shows a back arrow at the top while a service is active; it saves pending edits and returns
   like system Back. The screen title reads **Settings**, and its explanatory text is shorter.
 - Android and web voice settings no longer show "Applies to recognition, speech, and replies." under **Voice

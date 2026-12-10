@@ -1440,8 +1440,8 @@ func TestClientDisplay(t *testing.T) {
 		}{
 			{
 				"halo",
-				`{"width":256,"height":256,"shape":"circle","colorSpace":"rgb","bitsPerPixel":4,"imageTypes":["image/png"]}`,
-				gomode.Display{Width: 256, Height: 256, Shape: gomode.DisplayShapeCircle, ColorSpace: gomode.DisplayColorSpaceRGB, BitsPerPixel: 4, ImageTypes: []string{"image/png"}},
+				`{"width":256,"height":256,"shape":"circle","colorSpace":"rgb","bitsPerPixel":4,"imageTypes":["image/png"],"textSize":24}`,
+				gomode.Display{Width: 256, Height: 256, Shape: gomode.DisplayShapeCircle, ColorSpace: gomode.DisplayColorSpaceRGB, BitsPerPixel: 4, ImageTypes: []string{"image/png"}, TextSize: 24},
 			},
 			{
 				"g2",
@@ -1486,6 +1486,8 @@ func TestClientDisplay(t *testing.T) {
 			{"unknown shape", `{"width":256,"height":256,"shape":"hexagon","colorSpace":"rgb","bitsPerPixel":4}`, `unknown shape "hexagon"`},
 			{"unknown colour space", `{"width":256,"height":256,"shape":"circle","colorSpace":"cmyk","bitsPerPixel":4}`, `unknown colorSpace "cmyk"`},
 			{"deep pixels", `{"width":256,"height":256,"shape":"circle","colorSpace":"rgb","bitsPerPixel":32}`, "bitsPerPixel 32 must be from 1 to 24"},
+			{"negative text", `{"width":256,"height":256,"shape":"circle","colorSpace":"rgb","bitsPerPixel":4,"textSize":-1}`, "textSize -1 must be from 0 to height 256"},
+			{"text taller than the display", `{"width":256,"height":256,"shape":"circle","colorSpace":"rgb","bitsPerPixel":4,"textSize":257}`, "textSize 257 must be from 0 to height 256"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()

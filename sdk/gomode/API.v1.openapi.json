@@ -116,6 +116,11 @@
             "$ref": "#/components/schemas/DisplayShape",
             "description": "Shape is the visible area within the Width by Height pixels."
           },
+          "textSize": {
+            "type": "integer",
+            "format": "int64",
+            "description": "TextSize is the font size in pixels, the em height, of the client's own\nglasses text on this display: the text it lays out and the body text of\nthe images it draws. A server that draws text in an image sizes it from\nTextSize, so its text reads like the client's, and can estimate the\nlines a text screen holds. It is from 1 to Height, or zero when the client\ndoes not declare it."
+          },
           "width": {
             "type": "integer",
             "format": "int64",

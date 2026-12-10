@@ -348,6 +348,15 @@ data class Display(
      * draws glasses text alone, as on Even Realities G2 with stock firmware.
      */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val imageTypes: List<String>? = null,
+    /**
+     * TextSize is the font size in pixels, the em height, of the client's own
+     * glasses text on this display: the text it lays out and the body text of
+     * the images it draws. A server that draws text in an image sizes it from
+     * TextSize, so its text reads like the client's, and can estimate the
+     * lines a text screen holds. It is from 1 to Height, or zero when the client
+     * does not declare it.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val textSize: Int? = null,
 )
 
 /**

@@ -93,7 +93,12 @@ internal val G2_DISPLAY =
         shape = DisplayShape.Rectangle,
         colorSpace = DisplayColorSpace.Luminance,
         bitsPerPixel = bitsPerPixel(G2Display.GREY_LEVELS),
+        textSize = G2Display.TEXT_SIZE_PX,
     )
+
+// Go Mode's Faceclaw images draw body text at this fraction of the panel's rows: 30 px of 480, larger than
+// the stock font's 20 px, as the panel shows 1.67 times as many rows.
+private const val FACECLAW_TEXT_DIVISOR = 16
 
 /**
  * Even G2's display of one eye on Faceclaw custom firmware: the whole [G2Panel] of 16 grey levels,
@@ -107,6 +112,7 @@ internal val G2_FACECLAW_DISPLAY =
         colorSpace = DisplayColorSpace.Luminance,
         bitsPerPixel = bitsPerPixel(G2Panel.GREY_LEVELS),
         imageTypes = listOf(PNG_MIME_TYPE),
+        textSize = G2Panel.HEIGHT_PX / FACECLAW_TEXT_DIVISOR,
     )
 
 /**
