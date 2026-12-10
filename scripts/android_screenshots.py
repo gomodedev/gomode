@@ -111,26 +111,37 @@ def wait_for_capture_services(adb: str, serial: str) -> tuple[str, str]:
     raise RuntimeError("Emulator SystemUI and overlay services did not become ready")
 
 
+GATEWAY_PORT = 3479
+
+
 def render(directory: pathlib.Path, serial: str, adb: str, hidden_icons: str) -> None:
     started = time.monotonic()
     adb_command(adb, serial, "shell", "rm", "-rf", DEVICE_DIRECTORY)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 41743), FixtureHandler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # Fixed ports keep the service and gateway URLs in the captures stable; the gateway is a separate origin.
+    handler = type("CaptureHandler", (FixtureHandler,), {"gateway_url": f"http://localhost:{GATEWAY_PORT}/"})
+    servers = [
+        http.server.ThreadingHTTPServer(("127.0.0.1", 41743), handler),
+        http.server.ThreadingHTTPServer(("127.0.0.1", GATEWAY_PORT), handler),
+    ]
+    for server in servers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         status = run_capture_tests(
-            server.server_port,
+            servers[0].server_port,
             {
                 "class": "com.fghbuild.gomode.GoModeDocumentationScreenshotsTest",
                 "gomodeScreenshots": "true",
                 "gomodeIconBlacklist": hidden_icons,
             },
             serial,
+            gateway_port=GATEWAY_PORT,
         )
         if status != 0:
             raise RuntimeError(f"Android capture instrumentation failed with status {status}")
     finally:
-        server.shutdown()
-        server.server_close()
+        for server in servers:
+            server.shutdown()
+            server.server_close()
     directory.mkdir(parents=True)
     adb_command(adb, serial, "pull", DEVICE_DIRECTORY + "/.", str(directory))
     actual = {path.stem for path in directory.glob("*.png")}

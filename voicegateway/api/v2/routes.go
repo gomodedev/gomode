@@ -15,6 +15,7 @@ import (
 //
 // Immutable.
 var Routes = []apispec.Route{
+	{Name: "voiceGatewayInfo", Doc: "Describes the gateway server, such as its build version.", Method: "GET", Path: "/api/voicegateway/v2/voice/info", Resp: reflect.TypeFor[VoiceGatewayInfoResp](), Category: "Voice", HeadersArg: true},
 	{Name: "voiceChoices", Doc: "Lists available voice choices and their supported transports.", Method: "GET", Path: "/api/voicegateway/v2/voice/choices", Resp: reflect.TypeFor[VoiceChoicesResp](), Category: "Voice", HeadersArg: true},
 	{
 		Category:   "Voice",

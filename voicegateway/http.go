@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -121,6 +122,7 @@ func newHandler(log *slog.Logger, issuers []TrustedIssuerConfig, bridge MediaBri
 		if includeHealth {
 			mux.HandleFunc("GET "+prefix+"/health", h.handleHealth)
 		}
+		mux.HandleFunc("GET "+prefix+"/info", h.handleInfo)
 		mux.HandleFunc("GET "+prefix+"/choices", h.handleChoices)
 		mux.HandleFunc("POST "+prefix+"/rtc/offer", h.handleOffer)
 		mux.HandleFunc("POST "+prefix+"/rtc/{sessionID}/diagnostics", h.handleDiagnostics)
@@ -254,6 +256,37 @@ func speechModesForTransport(modes []voicev2.SpeechConfig, transport voicev2.Voi
 func (h *handler) handleChoices(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	voiceapi.WriteJSON(h.log, w, http.StatusOK, h.voiceChoices())
+}
+
+func (h *handler) handleInfo(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	voiceapi.WriteJSON(h.log, w, http.StatusOK, voicev2.VoiceGatewayInfoResp{Version: buildVersion()})
+}
+
+// buildVersion is the version of the Go Mode module in this binary: the main
+// module for the standalone gateway, a dependency for an embedding host.
+var buildVersion = sync.OnceValue(func() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	return moduleVersion(info)
+})
+
+func moduleVersion(info *debug.BuildInfo) string {
+	const path = "github.com/gomodedev/gomode"
+	if info.Main.Path == path {
+		return info.Main.Version
+	}
+	for _, dep := range info.Deps {
+		if dep.Path == path {
+			if dep.Replace != nil {
+				return dep.Replace.Version
+			}
+			return dep.Version
+		}
+	}
+	return ""
 }
 
 func (h *handler) selectChoice(w http.ResponseWriter, r *http.Request, id string, transport voicev2.VoiceTransport) (string, bool) {

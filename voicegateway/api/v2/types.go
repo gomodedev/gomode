@@ -320,6 +320,15 @@ func (r *VoiceChoicesResp) DefaultChoiceID(transport VoiceTransport) string {
 	return ""
 }
 
+// VoiceGatewayInfoResp describes the gateway server itself, apart from the
+// voice catalog, so it stays available when the catalog fails.
+type VoiceGatewayInfoResp struct {
+	// Version is the build identity of the Go Mode module the gateway runs: a
+	// release such as v0.7.1, a pseudo-version, or (devel). Clients display it
+	// verbatim and must not parse it. Omitted when the build has no metadata.
+	Version string `json:"version,omitempty"`
+}
+
 // DefaultChoices returns one default per transport offered by choices.
 //
 // A transport uses the first preferred entry that names a choice offering it,

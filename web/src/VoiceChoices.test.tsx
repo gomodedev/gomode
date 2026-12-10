@@ -133,7 +133,9 @@ describe("voice choices", () => {
       const first = deferred<Response>();
       const returned = deferred<Response>();
       let calls = 0;
+      // Settings fetch the gateway info beside the choices; only choice requests count.
       globalThis.fetch = async (input) => {
+        if (String(input).endsWith("/voice/info")) return new Response("{}");
         if (String(input).startsWith("https://other.example/"))
           return new Response(JSON.stringify({ ...independent, choices }));
         return ++calls === 1 ? first.promise : returned.promise;
@@ -157,6 +159,49 @@ describe("voice choices", () => {
       expect(checkedValue(select)).toBe(mode === "parts" ? "first" : "native");
     });
   }
+
+  it("shows the gateway's URL with the build from its info route, even when its choices fail", async () => {
+    const requested: string[] = [];
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.endsWith("/voice/info")) return new Response(JSON.stringify({ version: "v0.7.1" }));
+      return new Response("", { status: 502 });
+    };
+    render(() => <VoiceSettings />);
+    expect(await screen.findByText("https://voice.example · v0.7.1")).toBeInTheDocument();
+    expect(screen.getByText("Voice gateway")).toBeInTheDocument();
+    await waitFor(() => expect(voiceSession.state.choicesStatus).toBe("error"));
+    expect(requested).toContain("https://voice.example/api/voicegateway/v2/voice/info");
+  });
+
+  it("shows the gateway's URL alone when it has no info route", async () => {
+    globalThis.fetch = async (input) =>
+      String(input).endsWith("/voice/info")
+        ? new Response("", { status: 404 })
+        : new Response(JSON.stringify(metadata));
+    render(() => <VoiceSettings />);
+    await readyModel();
+    expect(screen.getByText("https://voice.example")).toBeInTheDocument();
+  });
+
+  it("drops a slow build from the gateway it replaced", async () => {
+    let release!: (response: Response) => void;
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url === "https://voice.example/api/voicegateway/v2/voice/info")
+        return new Promise<Response>((resolve) => (release = resolve));
+      if (url.endsWith("/voice/info")) return new Response(JSON.stringify({ version: "v0.8.0" }));
+      return new Response(JSON.stringify(metadata));
+    };
+    render(() => <VoiceSettings />);
+    await waitFor(() => expect(release).toBeDefined());
+    configureVoiceGateway("https://other.example", null);
+    expect(await screen.findByText("https://other.example · v0.8.0")).toBeInTheDocument();
+    release(new Response(JSON.stringify({ version: "v0.7.1" })));
+    await Promise.resolve();
+    expect(screen.queryByText(/v0\.7\.1/)).toBeNull();
+  });
 
   it("allows the parts journey in recognition, model, then speech order", async () => {
     globalThis.fetch = async () => new Response(JSON.stringify(metadata));
@@ -201,7 +246,9 @@ describe("voice choices", () => {
       const connection = deferred<Response>();
       const retry = deferred<Response>();
       let requests = 0;
-      globalThis.fetch = async () => {
+      globalThis.fetch = async (input) => {
+        // Settings fetch the gateway info beside the choices; only choice requests count.
+        if (String(input).endsWith("/voice/info")) return new Response("{}");
         requests++;
         return requests === 1 ? settings.promise : requests === 2 ? connection.promise : retry.promise;
       };

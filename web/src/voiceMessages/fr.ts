@@ -44,6 +44,7 @@ export const voiceMessages: VoiceMessages = {
   usageSaveFailed: "Impossible d’enregistrer la préférence des statistiques d’utilisation",
   voiceLanguage: "Langue vocale",
   voiceLanguageExample: "fr-FR",
+  voiceGateway: "Passerelle vocale",
   voiceSettings: "Paramètres vocaux",
   closeVoiceSettings: "Fermer les paramètres vocaux",
   settingUpBrowserSpeech: "Configuration de la voix du navigateur…",

@@ -10,6 +10,7 @@ Type notation: `JSONValue` means any valid JSON value.
 
 | Method | Path | Description | Request | Response |
 |--------|------|-------------|---------|----------|
+| GET | `/api/voicegateway/v2/voice/info` | Describes the gateway server, such as its build version. |  | `VoiceGatewayInfoResp` |
 | GET | `/api/voicegateway/v2/voice/choices` | Lists available voice choices and their supported transports. |  | `VoiceChoicesResp` |
 | POST | `/api/voicegateway/v2/voice/text/ticket` | Authorizes a browser text-session upgrade with a short-lived, single-use ticket. | `VoiceTextTicketReq` | `VoiceTextTicketResp` |
 | POST | `/api/voicegateway/v2/voice/rtc/offer` | Exchanges a WebRTC SDP offer for an answer, opening a voice gateway session. | `VoiceRTCOfferReq` | `VoiceRTCAnswerResp` |
@@ -217,6 +218,15 @@ VoiceTransport identifies how clients communicate with a voice choice.
 |-------|-------------|
 | `text` | VoiceTransportText carries text with client speech recognition and synthesis. |
 | `webrtc` | VoiceTransportWebRTC carries audio through WebRTC. |
+
+### VoiceGatewayInfoResp
+
+VoiceGatewayInfoResp describes the gateway server itself, apart from the
+voice catalog, so it stays available when the catalog fails.
+
+| Field | Type | Description | Required |
+|-------|------|-------------|----------|
+| `version` | `string` | Version is the build identity of the Go Mode module the gateway runs: a release such as v0.7.1, a pseudo-version, or (devel). Clients display it verbatim and must not parse it. Omitted when the build has no metadata. |  |
 
 ### Voice
 

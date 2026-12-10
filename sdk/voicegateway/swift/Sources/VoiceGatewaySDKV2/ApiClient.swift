@@ -394,6 +394,10 @@ public final class ApiClient {
     }
 
     // JSON endpoints
+    /// Describes the gateway server, such as its build version.
+    public func voiceGatewayInfo(headers: [String: String] = [:]) async throws -> VoiceGatewayInfoResp {
+        try await request("GET", path: "/api/voicegateway/v2/voice/info", headers: headers)
+    }
     /// Lists available voice choices and their supported transports.
     public func voiceChoices(headers: [String: String] = [:]) async throws -> VoiceChoicesResp {
         try await request("GET", path: "/api/voicegateway/v2/voice/choices", headers: headers)

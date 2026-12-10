@@ -18,7 +18,14 @@ import {
   type JSX,
 } from "solid-js";
 import { browserRecognitionAvailable, browserSynthesisAvailable, browserVoiceMatchesLanguage } from "./BrowserSpeech";
-import { BROWSER_SPEECH_RATES, voiceSession, type SpeechStage, type VoiceSetupMode } from "./VoiceSession";
+import {
+  BROWSER_SPEECH_RATES,
+  configuredVoiceGatewayURL,
+  voiceGatewayApi,
+  voiceSession,
+  type SpeechStage,
+  type VoiceSetupMode,
+} from "./VoiceSession";
 import type { VoiceSettingsIssueKey } from "./VoiceIssues";
 import { WebAudioThinkingEarcon } from "./ThinkingEarcon";
 import { defaultVoiceSettingsMessages, type VoiceSettingsMessages } from "./VoiceMessages";
@@ -249,6 +256,20 @@ export default function VoiceSettings(props: {
   const speedId = createUniqueId();
   const speakingVoiceId = createUniqueId();
   const languageId = createUniqueId();
+  // The gateway reports its build apart from its choices, so either failing leaves the other.
+  const [gatewayBuild, setGatewayBuild] = createSignal<string | null>(null);
+  createEffect(
+    on(configuredVoiceGatewayURL, () => {
+      setGatewayBuild(null);
+      const request = new AbortController();
+      onCleanup(() => request.abort());
+      voiceGatewayApi.voiceGatewayInfo({}, request.signal).then(
+        (info) => setGatewayBuild(info.version || null),
+        // An older gateway has no info route; the URL then shows alone.
+        () => {},
+      );
+    }),
+  );
   const reasoningErrorId = createUniqueId();
   const usageErrorId = createUniqueId();
   const reasoningError = () => issues.message("save.showReasoning");
@@ -541,6 +562,14 @@ export default function VoiceSettings(props: {
               )}
             </Field>
           </Show>
+          {/* The URL shows even when the gateway fails, for support reports; the build once its info loads. */}
+          <div class={`${styles.field} ${styles.gatewayIdentity}`}>
+            <p class={styles.label}>{messages().voiceGateway}</p>
+            <p class={styles.hint}>
+              {/* Without the base URL's trailing slash, as Android shows it. */}
+              {[configuredVoiceGatewayURL().replace(/\/$/, ""), gatewayBuild()].filter(Boolean).join(" · ")}
+            </p>
+          </div>
         </div>
       </section>
       <section class={styles.group} aria-labelledby={displayHeadingId}>

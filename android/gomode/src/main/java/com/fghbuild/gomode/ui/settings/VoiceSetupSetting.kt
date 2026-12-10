@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +81,8 @@ import com.fghbuild.gomode.voice.VoiceIssuesState
 import com.fghbuild.gomode.voice.VoiceSetupException
 import com.fghbuild.gomode.voice.VoiceSetupKind
 import com.fghbuild.gomode.voice.discoverVoiceChoices
+import com.fghbuild.gomode.voice.fetchVoiceGatewayVersion
+import com.fghbuild.gomode.voice.voiceGatewayURL
 import com.fghbuild.voicegateway.sdk.v2.VoiceChoice
 import com.fghbuild.voicegateway.sdk.v2.VoiceTransport
 import kotlinx.coroutines.CancellationException
@@ -204,6 +207,9 @@ internal fun VoiceSetupSetting(
         mutableStateOf(if (noService) ChoiceDiscovery.Unavailable else ChoiceDiscovery.Loading)
     }
     var retry by remember(identity) { mutableStateOf(0) }
+    // Known once the service's discovery document loads, so a gateway whose choices fail still shows.
+    var gatewayURL by remember(identity) { mutableStateOf<String?>(null) }
+    var gatewayVersion by remember(identity) { mutableStateOf<String?>(null) }
     val issues = rememberVoiceIssues()
     val issueState by issues.state.collectAsStateWithLifecycle()
     // A save failure belongs to the service and sign-in it saved to.
@@ -221,6 +227,22 @@ internal fun VoiceSetupSetting(
         discovery = ChoiceDiscovery.Loading
         try {
             val service = ServiceSettingsClient().fetch(settings.activeServiceURL)
+            val url = voiceGatewayURL(settings.activeServiceURL, service)
+            gatewayURL = url
+            // The version loads beside the choices, so either one failing leaves the other.
+            if (url != null) {
+                launch {
+                    gatewayVersion =
+                        try {
+                            fetchVoiceGatewayVersion(settings.activeServiceURL, url, bearerTokenFor = tokenProvider)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // An older gateway has no info route; the URL then shows alone.
+                            null
+                        }
+                }
+            }
             val choices = discoverVoiceChoices(settings.activeServiceURL, service, bearerTokenFor = tokenProvider)
             coroutineContext.ensureActive()
             discovery = ChoiceDiscovery.Ready(choices)
@@ -344,6 +366,26 @@ internal fun VoiceSetupSetting(
                     languageSetting = languageSetting,
                 )
             }
+        }
+    }
+    gatewayURL?.let { VoiceGatewayIdentity(it, gatewayVersion) }
+}
+
+/** The gateway's URL and, once its info loads, its build version; selectable for support reports. */
+@Composable
+private fun VoiceGatewayIdentity(
+    url: String,
+    version: String?,
+) {
+    Column(Modifier.fullSpan(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Voice gateway", style = MaterialTheme.typography.labelLarge)
+        SelectionContainer {
+            Text(
+                listOfNotNull(url, version).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("gomode-voice-gateway"),
+            )
         }
     }
 }

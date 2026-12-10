@@ -107,6 +107,8 @@ class ApiClient(
     }
 
     // JSON endpoints
+    /** Describes the gateway server, such as its build version. */
+    suspend fun voiceGatewayInfo(headers: Map<String, String> = emptyMap()): VoiceGatewayInfoResp = request("GET", "/api/voicegateway/v2/voice/info", headers = headers)
     /** Lists available voice choices and their supported transports. */
     suspend fun voiceChoices(headers: Map<String, String> = emptyMap()): VoiceChoicesResp = request("GET", "/api/voicegateway/v2/voice/choices", headers = headers)
     /** Authorizes a browser text-session upgrade with a short-lived, single-use ticket. */

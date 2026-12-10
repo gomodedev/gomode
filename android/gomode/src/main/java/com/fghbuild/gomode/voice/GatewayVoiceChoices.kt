@@ -479,6 +479,15 @@ internal fun resolveSpeechModel(
 internal fun usesGatewayVoice(settings: SettingsState): Boolean =
     settings.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.GATEWAY
 
+/** The service's voice gateway URL resolved against [serviceURL], or null when it advertises none. */
+internal fun voiceGatewayURL(
+    serviceURL: String,
+    serviceSettings: Settings,
+): String? =
+    serviceSettings.webShell.voiceGateway.url
+        ?.takeUnless { it.isBlank() }
+        ?.let { resolveServiceURL(serviceURL, it) }
+
 internal suspend fun discoverVoiceChoices(
     serviceURL: String,
     serviceSettings: Settings,
@@ -486,19 +495,38 @@ internal suspend fun discoverVoiceChoices(
     httpClient: OkHttpClient = voiceGatewayHTTPClient,
     bearerTokenFor: (String) -> String?,
 ): GatewayVoiceChoices {
-    val advertised = serviceSettings.webShell.voiceGateway.url
-    if (advertised.isNullOrBlank()) throw VoiceSetupException("Voice is not available for this service")
-    val gatewayURL = resolveServiceURL(serviceURL, advertised)
-    // External gateway metadata is public: never forward service credentials to it.
-    val headers =
-        if (serviceOrigin(serviceURL) == serviceOrigin(gatewayURL)) {
-            serviceAuthHeaders(gatewayURL, bearerTokenFor)
-        } else {
-            emptyMap()
-        }
+    val gatewayURL =
+        voiceGatewayURL(serviceURL, serviceSettings)
+            ?: throw VoiceSetupException("Voice is not available for this service")
+    val headers = gatewayMetadataHeaders(serviceURL, gatewayURL, bearerTokenFor)
     val catalog = ApiClient(gatewayURL, httpClient = httpClient).voiceChoices(headers)
     return GatewayVoiceChoices(gatewayURL, catalog)
 }
+
+/** The gateway's build version, or null when it reports none; a gateway without the info route throws. */
+internal suspend fun fetchVoiceGatewayVersion(
+    serviceURL: String,
+    gatewayURL: String,
+    // Unit tests pass one that answers in test time.
+    httpClient: OkHttpClient = voiceGatewayHTTPClient,
+    bearerTokenFor: (String) -> String?,
+): String? =
+    ApiClient(gatewayURL, httpClient = httpClient)
+        .voiceGatewayInfo(gatewayMetadataHeaders(serviceURL, gatewayURL, bearerTokenFor))
+        .version
+        ?.takeUnless { it.isBlank() }
+
+// External gateway metadata is public: never forward service credentials to it.
+private fun gatewayMetadataHeaders(
+    serviceURL: String,
+    gatewayURL: String,
+    bearerTokenFor: (String) -> String?,
+): Map<String, String> =
+    if (serviceOrigin(serviceURL) == serviceOrigin(gatewayURL)) {
+        serviceAuthHeaders(gatewayURL, bearerTokenFor)
+    } else {
+        emptyMap()
+    }
 
 /** Rejects a catalog whose ids, defaults, models, speaking voices, or speech modes are inconsistent. */
 private fun validateVoiceChoices(catalog: VoiceChoicesResp) {

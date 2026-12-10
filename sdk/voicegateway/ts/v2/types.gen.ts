@@ -233,6 +233,19 @@ export type VoiceTransport =
 export const VoiceTransportText = "text";
 export const VoiceTransportWebRTC = "webrtc";
 
+/**
+ * VoiceGatewayInfoResp describes the gateway server itself, apart from the
+ * voice catalog, so it stays available when the catalog fails.
+ */
+export interface VoiceGatewayInfoResp {
+  /**
+   * Version is the build identity of the Go Mode module the gateway runs: a
+   * release such as v0.7.1, a pseudo-version, or (devel). Clients display it
+   * verbatim and must not parse it. Omitted when the build has no metadata.
+   */
+  version?: string;
+}
+
 /** Voice is one selectable voice of a voice choice or synthesis model. */
 export interface Voice {
   /** Name is the SessionSetup.voice.name that selects this voice. */

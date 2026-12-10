@@ -9,6 +9,7 @@ declare const classes: {
   readonly "errorLine": string;
   readonly "field": string;
   readonly "fieldGrid": string;
+  readonly "gatewayIdentity": string;
   readonly "group": string;
   readonly "heading": string;
   readonly "hint": string;

@@ -409,6 +409,19 @@ public struct VoiceTransport: Codable, Equatable, Hashable {
     }
 }
 
+/// VoiceGatewayInfoResp describes the gateway server itself, apart from the
+/// voice catalog, so it stays available when the catalog fails.
+public struct VoiceGatewayInfoResp: Codable {
+    /// Version is the build identity of the Go Mode module the gateway runs: a
+    /// release such as v0.7.1, a pseudo-version, or (devel). Clients display it
+    /// verbatim and must not parse it. Omitted when the build has no metadata.
+    public let version: String?
+
+    public init(version: String? = nil) {
+        self.version = version
+    }
+}
+
 /// Voice is one selectable voice of a voice choice or synthesis model.
 public struct Voice: Codable {
     /// Name is the SessionSetup.voice.name that selects this voice.

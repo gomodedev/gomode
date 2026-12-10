@@ -40,6 +40,7 @@ export const defaultVoiceSettingsMessages = {
   usageSaveFailed: "Could not save the usage preference",
   voiceLanguage: "Voice language",
   voiceLanguageExample: "en-US",
+  voiceGateway: "Voice gateway",
 };
 
 export const defaultVoiceMessages = {

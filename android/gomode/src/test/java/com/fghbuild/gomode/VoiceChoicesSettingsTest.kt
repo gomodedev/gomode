@@ -11,8 +11,10 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -42,8 +44,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -52,6 +57,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import java.io.IOException
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 class VoiceChoicesSettingsTest {
@@ -101,7 +108,7 @@ class VoiceChoicesSettingsTest {
     @Test
     fun followingTheGatewayShowsTheResolvedSetupUntilAnExplicitPick() =
         runTest {
-            MockWebServer().use { server ->
+            gatewayFixture().use { server ->
                 server.start()
                 val base = server.url("/").toString().trimEnd('/')
                 val store = MemoryPreferences()
@@ -109,17 +116,22 @@ class VoiceChoicesSettingsTest {
                 repository.addService("Choices fixture", base)
                 composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
                 val active = mutableStateOf(false)
-                server.enqueue(MockResponse().setBody(manifest))
-                server.enqueue(MockResponse().setResponseCode(503))
+                server.respond(MockResponse().setBody(manifest))
+                server.respond(MockResponse().setResponseCode(503))
                 show(repository, active = { active.value })
                 waitForTag("gomode-voice-choices-retry")
+                // The gateway's URL and version show even when its choices fail.
+                composeRule.waitUntil {
+                    composeRule.onAllNodes(hasText("$base · v0.7.1")).fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("gomode-voice-gateway").performScrollTo().assertTextEquals("$base · v0.7.1")
                 // A followed setup is unknown without the catalog: neither option is selected or selectable.
                 for (tag in listOf("gomode-voice-setup-all-in-one", "gomode-voice-setup-separate-stages")) {
                     composeRule.onNodeWithTag(tag).assertIsNotSelected().assertIsNotEnabled()
                 }
                 composeRule.onNodeWithTag("gomode-language-model").assertDoesNotExist()
-                server.enqueue(MockResponse().setBody(manifest))
-                server.enqueue(MockResponse().setBody(catalog))
+                server.respond(MockResponse().setBody(manifest))
+                server.respond(MockResponse().setBody(catalog))
                 composeRule.onNodeWithTag("gomode-voice-choices-retry").performScrollTo().performClick()
                 waitForTag("gomode-voice-model")
 
@@ -170,22 +182,22 @@ class VoiceChoicesSettingsTest {
                 composeRule.onNodeWithTag("gomode-voice-setup-all-in-one").assertIsSelected().assertIsNotEnabled()
                 composeRule.onNodeWithTag("gomode-voice-setup-separate-stages").assertIsNotEnabled()
                 composeRule.onNodeWithTag("gomode-voice-choice-mini").performScrollTo().assertIsNotEnabled()
-                assertEquals(4, server.requestCount)
+                assertEquals(4, server.discoveryRequests)
             }
         }
 
     @Test
     fun separateStagesComposeEveryStageOwnerAndSwitchingRestoresTheOtherMode() =
         runTest {
-            MockWebServer().use { server ->
+            gatewayFixture().use { server ->
                 server.start()
                 val base = server.url("/").toString().trimEnd('/')
                 val store = MemoryPreferences()
                 val repository = SettingsRepository(store, settingsScope)
                 repository.addService("Choices fixture", base)
                 composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
-                server.enqueue(MockResponse().setBody(manifest))
-                server.enqueue(MockResponse().setBody(catalog))
+                server.respond(MockResponse().setBody(manifest))
+                server.respond(MockResponse().setBody(catalog))
                 show(repository)
                 waitForTag("gomode-voice-model")
 
@@ -299,7 +311,7 @@ class VoiceChoicesSettingsTest {
     @Test
     fun onDeviceLanguageModelsRequireDeviceStagesAndKeepGatewaySelections() =
         runTest {
-            MockWebServer().use { server ->
+            gatewayFixture().use { server ->
                 server.start()
                 val base = server.url("/").toString().trimEnd('/')
                 val repository = SettingsRepository(MemoryPreferences(), settingsScope)
@@ -308,8 +320,8 @@ class VoiceChoicesSettingsTest {
                 repository.updateSpeechModel(base, SpeechStage.SYNTHESIS, "piper") {
                     it.copy(preference = gatewayStages)
                 }
-                server.enqueue(MockResponse().setBody(manifest))
-                server.enqueue(MockResponse().setBody(catalog))
+                server.respond(MockResponse().setBody(manifest))
+                server.respond(MockResponse().setBody(catalog))
                 show(repository)
                 waitForTag("gomode-recognition")
                 chosen("gomode-recognition").assertTextContains("Whisper")
@@ -355,7 +367,7 @@ class VoiceChoicesSettingsTest {
     @Test
     fun aSynthesisModelWithoutVoicesOffersNoPicker() =
         runTest {
-            MockWebServer().use { server ->
+            gatewayFixture().use { server ->
                 server.start()
                 val base = server.url("/").toString().trimEnd('/')
                 val repository = SettingsRepository(MemoryPreferences(), settingsScope)
@@ -368,8 +380,8 @@ class VoiceChoicesSettingsTest {
                         """{"id":"kokoro","label":"Kokoro"}""",
                         """{"id":"kokoro","label":"Kokoro","voices":[{"name":"French","language":"fr"}]}""",
                     )
-                server.enqueue(MockResponse().setBody(manifest))
-                server.enqueue(MockResponse().setBody(voiced))
+                server.respond(MockResponse().setBody(manifest))
+                server.respond(MockResponse().setBody(voiced))
                 show(repository)
                 waitForTag("gomode-speaking-voice")
 
@@ -384,7 +396,7 @@ class VoiceChoicesSettingsTest {
     @Test
     fun aWithdrawnFollowedChoiceShowsTheDefaultTheSessionUses() =
         runTest {
-            MockWebServer().use { server ->
+            gatewayFixture().use { server ->
                 server.start()
                 val base = server.url("/").toString().trimEnd('/')
                 val repository = SettingsRepository(MemoryPreferences(), settingsScope)
@@ -394,8 +406,8 @@ class VoiceChoicesSettingsTest {
                 repository.updateSavedVoiceSetup(base) { it.copy(gateway = withdrawn) }
                 val gateway = GatewayVoiceChoices(base, catalogJson.decodeFromString(catalog))
                 assertEquals("live", gateway.resolveSetup(repository.settings.value).choice.id)
-                server.enqueue(MockResponse().setBody(manifest))
-                server.enqueue(MockResponse().setBody(catalog))
+                server.respond(MockResponse().setBody(manifest))
+                server.respond(MockResponse().setBody(catalog))
                 show(repository)
                 waitForTag("gomode-voice-model")
 
@@ -413,7 +425,7 @@ class VoiceChoicesSettingsTest {
     @Test
     fun errorsAppearUnderTheControlThatOwnsThem() =
         runTest {
-            MockWebServer().use { server ->
+            gatewayFixture().use { server ->
                 server.start()
                 val base = server.url("/").toString().trimEnd('/')
                 val store = MemoryPreferences()
@@ -424,8 +436,8 @@ class VoiceChoicesSettingsTest {
                 repository.updateSavedVoiceSetup(null) {
                     it.copy(preference = gatewayStages.withLanguageModel(VoiceLanguageModel.LOCAL_LLM))
                 }
-                server.enqueue(MockResponse().setBody(manifest))
-                server.enqueue(MockResponse().setResponseCode(503))
+                server.respond(MockResponse().setBody(manifest))
+                server.respond(MockResponse().setResponseCode(503))
                 val shown = mutableStateOf(true)
                 show(repository, shown = { shown.value })
                 waitForTag("gomode-voice-choices-retry")
@@ -439,8 +451,8 @@ class VoiceChoicesSettingsTest {
                 composeRule.waitUntil {
                     composeRule.onAllNodes(hasTestTag("gomode-language-model")).fetchSemanticsNodes().isEmpty()
                 }
-                server.enqueue(MockResponse().setBody(manifest))
-                server.enqueue(MockResponse().setBody(catalog))
+                server.respond(MockResponse().setBody(manifest))
+                server.respond(MockResponse().setBody(catalog))
                 composeRule.onNodeWithTag("gomode-voice-choices-retry").performScrollTo().performClick()
                 waitForTag("gomode-language-model")
 
@@ -484,8 +496,8 @@ class VoiceChoicesSettingsTest {
                     issues.state.value.listed
                         .map { it.key },
                 )
-                server.enqueue(MockResponse().setBody(manifest))
-                server.enqueue(MockResponse().setBody(catalog))
+                server.respond(MockResponse().setBody(manifest))
+                server.respond(MockResponse().setBody(catalog))
                 composeRule.runOnIdle { shown.value = true }
                 waitForTag("gomode-recognition-error")
                 assertEquals(emptyList<VoiceIssue>(), issues.state.value.listed)
@@ -503,7 +515,7 @@ class VoiceChoicesSettingsTest {
     @Test
     fun aSaveFailureResolvesWhenTheActiveServiceChanges() =
         runTest {
-            MockWebServer().use { server ->
+            gatewayFixture().use { server ->
                 server.start()
                 val base = server.url("/").toString().trimEnd('/')
                 val store = MemoryPreferences()
@@ -511,8 +523,8 @@ class VoiceChoicesSettingsTest {
                 val other = repository.addService("Other fixture", "http://127.0.0.1:9")
                 repository.addService("Choices fixture", base)
                 composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
-                server.enqueue(MockResponse().setBody(manifest))
-                server.enqueue(MockResponse().setBody(catalog))
+                server.respond(MockResponse().setBody(manifest))
+                server.respond(MockResponse().setBody(catalog))
                 val token = mutableStateOf<String?>("first")
                 show(repository, bearerToken = { token.value })
                 waitForTag("gomode-voice-model")
@@ -531,10 +543,10 @@ class VoiceChoicesSettingsTest {
                 )
                 composeRule.runOnIdle { store.beforeWrite = {} }
                 // Saves do not use the token, so a rotated one keeps both failures at their controls.
-                server.enqueue(MockResponse().setBody(manifest))
-                server.enqueue(MockResponse().setBody(catalog))
+                server.respond(MockResponse().setBody(manifest))
+                server.respond(MockResponse().setBody(catalog))
                 composeRule.runOnIdle { token.value = "rotated" }
-                composeRule.waitUntil(10_000) { server.requestCount >= 4 }
+                composeRule.waitUntil(10_000) { server.discoveryRequests >= 4 }
                 waitForTag("gomode-speaking-voice-save-error")
                 waitForTag("gomode-voice-setup-error")
                 assertEquals(2, issues.state.value.entries.size)
@@ -547,6 +559,32 @@ class VoiceChoicesSettingsTest {
                 composeRule.onNodeWithTag("gomode-voice-setup-error").assertDoesNotExist()
             }
         }
+
+    // Answers the gateway info route by path and queues every other response in order, as MockWebServer's own
+    // queue does, so tests enqueue discovery alone.
+    private class InfoDispatcher : Dispatcher() {
+        val responses = LinkedBlockingQueue<MockResponse>()
+        val discoveryRequests = AtomicInteger()
+
+        override fun dispatch(request: RecordedRequest): MockResponse {
+            if (request.path == "/api/voicegateway/v2/voice/info") {
+                return MockResponse().setBody("""{"version":"v0.7.1"}""")
+            }
+            discoveryRequests.incrementAndGet()
+            return responses.take()
+        }
+
+        // Releases a request still waiting for a response when the server stops.
+        override fun shutdown() {
+            responses.add(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        }
+    }
+
+    private fun gatewayFixture() = MockWebServer().apply { dispatcher = InfoDispatcher() }
+
+    private fun MockWebServer.respond(response: MockResponse) = (dispatcher as InfoDispatcher).responses.add(response)
+
+    private val MockWebServer.discoveryRequests get() = (dispatcher as InfoDispatcher).discoveryRequests.get()
 
     private fun show(
         repository: SettingsRepository,

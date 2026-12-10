@@ -82,6 +82,65 @@ class VoiceChoicesTest {
         }
 
     @Test
+    fun `discovery resolves a relative gateway URL`() =
+        runTest {
+            MockWebServer().use { server ->
+                server.start()
+                server.enqueue(MockResponse().setBody("""{"choices":[],"defaults":[]}"""))
+                val serviceURL = server.url("/service/").toString()
+                val serviceSettings =
+                    Settings(
+                        "fixture",
+                        apiVersion = 1,
+                        webShell = WebShellSettings(1, emptyList(), VoiceGatewaySettings(false, "/gateway/")),
+                    )
+                val gatewayURL = server.url("/gateway").toString()
+                assertEquals(gatewayURL, voiceGatewayURL(serviceURL, serviceSettings))
+                val discovered = discoverVoiceChoices(serviceURL, serviceSettings) { null }
+                assertEquals(gatewayURL, discovered.gatewayURL)
+                assertEquals("/gateway/api/voicegateway/v2/voice/choices", server.takeRequest().path)
+            }
+        }
+
+    @Test
+    fun `the gateway version comes from its info route, without service credentials for an external gateway`() =
+        runTest {
+            MockWebServer().use { server ->
+                server.start()
+                val gatewayURL = server.url("/gateway").toString()
+                server.enqueue(MockResponse().setBody("""{"version":"v0.7.1"}"""))
+                server.enqueue(MockResponse().setBody("{}"))
+                server.enqueue(MockResponse().setResponseCode(404))
+                val fetch = suspend { fetchVoiceGatewayVersion("https://service.example", gatewayURL) { "secret" } }
+                assertEquals("v0.7.1", fetch())
+                val request = server.takeRequest()
+                assertEquals("/gateway/api/voicegateway/v2/voice/info", request.path)
+                assertNull(request.getHeader("Authorization"))
+                assertNull(fetch())
+                // A gateway without the route fails; settings then show the URL alone.
+                val missing =
+                    try {
+                        fetch()
+                        null
+                    } catch (error: java.io.IOException) {
+                        error
+                    }
+                assertTrue(missing != null)
+            }
+        }
+
+    @Test
+    fun `a service without a gateway has no gateway URL`() {
+        val serviceSettings =
+            Settings(
+                "fixture",
+                apiVersion = 1,
+                webShell = WebShellSettings(1, emptyList(), VoiceGatewaySettings(false)),
+            )
+        assertNull(voiceGatewayURL("https://service.example/", serviceSettings))
+    }
+
+    @Test
     fun `missing diagnostics session is distinct from a missing gateway`() =
         runTest {
             MockWebServer().use { server ->

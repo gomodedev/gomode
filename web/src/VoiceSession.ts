@@ -197,6 +197,12 @@ function gatewayHTTPError(status: number, path: string): string | null {
   }
 }
 
+/** The configured voice gateway's absolute base URL; tracks configureVoiceGateway. */
+export function configuredVoiceGatewayURL(): string {
+  gatewayVersion();
+  return gatewayBaseURL ?? window.location.origin + "/";
+}
+
 // Late-bound API for callers outside VoiceSession; session operations use a pinned client.
 export const voiceGatewayApi = voicegatewaySDK.createApiClient((path, init) =>
   gatewayFetch(

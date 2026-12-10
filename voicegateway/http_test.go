@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -863,6 +864,58 @@ func TestEmbeddedChoiceCapabilities(t *testing.T) {
 				if w.Code != http.StatusBadRequest {
 					t.Fatalf("unroutable text ticket: %d %s", w.Code, w.Body)
 				}
+			}
+		})
+	}
+}
+
+func TestVoiceGatewayInfo(t *testing.T) {
+	t.Parallel()
+	// Embedded and standalone gateways both serve it, even without a voice transport.
+	cfg, _ := testServiceAuth(t)
+	standalone, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, h := range map[string]http.Handler{
+		"embedded":   NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return nil }, nil),
+		"standalone": standalone,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v2/voice/info", http.NoBody))
+			var got voicev2.VoiceGatewayInfoResp
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if w.Code != http.StatusOK || got.Version == "" || got.Version != buildVersion() {
+				t.Fatalf("info: %d %+v, want version %q", w.Code, got, buildVersion())
+			}
+			if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+				t.Fatalf("Cache-Control = %q, want no-store", cc)
+			}
+		})
+	}
+}
+
+func TestModuleVersion(t *testing.T) {
+	t.Parallel()
+	const path = "github.com/gomodedev/gomode"
+	for _, tc := range []struct {
+		name string
+		info debug.BuildInfo
+		want string
+	}{
+		{"standalone", debug.BuildInfo{Main: debug.Module{Path: path, Version: "v0.7.1"}}, "v0.7.1"},
+		{"embedded", debug.BuildInfo{Main: debug.Module{Path: "example.com/host", Version: "v1.2.3"}, Deps: []*debug.Module{{Path: path, Version: "v0.7.0"}}}, "v0.7.0"},
+		{"replaced", debug.BuildInfo{Main: debug.Module{Path: "example.com/host"}, Deps: []*debug.Module{{Path: path, Version: "v0.7.0", Replace: &debug.Module{Path: "../gomode"}}}}, ""},
+		{"absent", debug.BuildInfo{Main: debug.Module{Path: "example.com/host", Version: "v1.2.3"}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := moduleVersion(&tc.info); got != tc.want {
+				t.Fatalf("moduleVersion = %q, want %q", got, tc.want)
 			}
 		})
 	}

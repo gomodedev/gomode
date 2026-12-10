@@ -61,6 +61,12 @@
   color: var(--color-text);
 }
 
+/* The gateway's URL and build span the grid; a long URL wraps anywhere rather than widening the panel. */
+.gatewayIdentity {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+
 /* ---- Outlined pickers and text field ---- */
 
 .picker {

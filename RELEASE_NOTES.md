@@ -7,6 +7,13 @@
 - Android and web voice settings no longer show "Applies to recognition, speech, and replies." under **Voice
   language**. The `voiceLanguageHint` message is gone from the web catalogs; a host that passes it in
   `messages` removes it.
+- Voice gateway v2 serves `GET /api/voicegateway/v2/voice/info` on standalone and embedded gateways. Its
+  optional `version` is the Go Mode module version the gateway runs: a release tag, a pseudo-version, or
+  `(devel)`. Clients display it verbatim. Hosts that list gateway routes in their own middleware add this one
+  beside `/voice/choices`.
+- Android and web voice settings end the **Voice** section with **Voice gateway**: the gateway's URL and its
+  version, such as `https://voice.example · v0.7.1`. The URL shows even when the gateway fails; a gateway
+  without the info route shows the URL alone. The web catalogs add the `voiceGateway` message.
 
 ## Fixes
 

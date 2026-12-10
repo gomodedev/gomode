@@ -67,6 +67,9 @@ VOICE_CHOICES = (ROOT / "e2e" / "voice-preview" / "scene" / "voice-choices.json"
 
 
 class FixtureHandler(http.server.BaseHTTPRequestHandler):
+    # The advertised voice gateway: same origin under /voice, or a separate fixture server's absolute URL.
+    gateway_url = "/voice"
+
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         try:
@@ -97,11 +100,19 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
+        # Gateway routes answer under /voice for the same-origin gateway and at the root for a separate one.
+        gateway_path = self.path.removeprefix("/voice")
         if self.path == "/.well-known/gomode.json":
-            body = json.dumps(SETTINGS).encode("utf-8")
+            settings = {**SETTINGS, "webShell": {**SETTINGS["webShell"]}}
+            settings["webShell"]["voiceGateway"] = {**SETTINGS["webShell"]["voiceGateway"], "url": self.gateway_url}
+            body = json.dumps(settings).encode("utf-8")
             content_type = "application/json"
-        elif self.path == "/voice/api/voicegateway/v2/voice/choices":
+        elif gateway_path == "/api/voicegateway/v2/voice/choices":
             body = VOICE_CHOICES
+            content_type = "application/json"
+        elif gateway_path == "/api/voicegateway/v2/voice/info":
+            # Settings show the gateway's URL with this version.
+            body = b'{"version":"v0.7.1"}'
             content_type = "application/json"
         else:
             body = PAGE
@@ -737,11 +748,11 @@ def new_results() -> pathlib.Path:
     return pathlib.Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=RESULTS_ROOT))
 
 
-def run_capture_tests(port: int, arguments: dict[str, str], serial: str) -> int:
+def run_capture_tests(port: int, arguments: dict[str, str], serial: str, gateway_port: int | None = None) -> int:
     """Run explicit documentation captures on their hosted fixture; the caller installs the APKs once."""
     adb = adb_path()
     results = new_results()
-    with forward_ports(adb, serial, [port]):
+    with forward_ports(adb, serial, [port] if gateway_port is None else [port, gateway_port]):
         result = run_suite(
             adb, serial, results, "captures", APP_RUNNER, {"baseUrl": f"http://localhost:{port}", **arguments}, False
         )

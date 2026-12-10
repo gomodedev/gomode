@@ -44,6 +44,7 @@ export const voiceMessages: VoiceMessages = {
   usageSaveFailed: "Die Einstellung für die Nutzungsstatistik konnte nicht gespeichert werden",
   voiceLanguage: "Sprache",
   voiceLanguageExample: "de-DE",
+  voiceGateway: "Sprach-Gateway",
   voiceSettings: "Spracheinstellungen",
   closeVoiceSettings: "Spracheinstellungen schließen",
   settingUpBrowserSpeech: "Browser-Sprache wird eingerichtet…",

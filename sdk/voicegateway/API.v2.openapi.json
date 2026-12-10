@@ -48,6 +48,48 @@
         }
       }
     },
+    "/api/voicegateway/v2/voice/info": {
+      "get": {
+        "operationId": "voiceGatewayInfo",
+        "tags": [
+          "Voice"
+        ],
+        "description": "Describes the gateway server, such as its build version.",
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceGatewayInfoResp"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/error503"
+          }
+        }
+      }
+    },
     "/api/voicegateway/v2/voice/rtc/offer": {
       "post": {
         "operationId": "voiceRTCOffer",
@@ -1222,6 +1264,16 @@
         "required": [
           "language"
         ]
+      },
+      "VoiceGatewayInfoResp": {
+        "type": "object",
+        "description": "VoiceGatewayInfoResp describes the gateway server itself, apart from the\nvoice catalog, so it stays available when the catalog fails.",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Version is the build identity of the Go Mode module the gateway runs: a\nrelease such as v0.7.1, a pseudo-version, or (devel). Clients display it\nverbatim and must not parse it. Omitted when the build has no metadata."
+          }
+        }
       },
       "VoiceRTCAnswerResp": {
         "type": "object",
