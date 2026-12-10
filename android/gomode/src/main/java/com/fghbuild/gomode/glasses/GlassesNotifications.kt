@@ -36,9 +36,6 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffColorFilter
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
@@ -51,7 +48,6 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withTranslation
 import com.fghbuild.gomode.notifications.PhoneNotification
 import com.fghbuild.gomode.sdk.v1.Display
-import com.fghbuild.gomode.sdk.v1.DisplayShape
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,7 +61,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.math.sqrt
 
 /** How long glasses show a phone notification after they draw it. */
 internal const val GLASSES_NOTIFICATION_MS = 20_000L
@@ -197,7 +192,7 @@ private data class NotificationCard(
             val icon =
                 notification.icon
                     ?.takeIf { display.drawsImages }
-                    ?.let { iconBitmap(context, it, NotificationLayout(display).icon) }
+                    ?.let { iconBitmap(context, it, iconSide(GlassesImageLayout(display))) }
             return NotificationCard(heading(notification), oneLine(notification.text), icon?.let(::IconPixels), screen)
         }
     }
@@ -257,52 +252,22 @@ private fun head(
     return text.substring(0, cut).trimEnd()
 }
 
-// The body text's size: the display's shorter side over this, as 30 px on Even G2's 480 rows...
-private const val TEXT_DIVISOR = 16
-
-// ...but no smaller than Halo's text pages, which read at a glance.
-private const val MIN_TEXT_PX = 24
-
-// Sizes as multiples of the body text's: the bold heading, the icon, the gaps, and a rectangle's margin.
+// Sizes as multiples of the body text's: the bold heading and the icon.
 private const val HEADING_SCALE = 16f / 15
 private const val ICON_SCALE = 28f / 15
-private const val GAP_SCALE = 2f / 3
-private const val MARGIN_SCALE = 0.8f
 
 // Lines a long heading wraps to beside the icon before an ellipsis cuts it.
 private const val HEADING_LINES = 2
 
-// The sizes and the box that a notification image takes on [display]: a rectangle inside a margin,
-// or the square inside a round display.
-private class NotificationLayout(
-    display: Display,
-) {
-    val text = maxOf(minOf(display.width, display.height) / TEXT_DIVISOR, MIN_TEXT_PX).toFloat()
-    val icon = (text * ICON_SCALE).toInt()
-    val gap = text * GAP_SCALE
-    val box =
-        if (display.shape == DisplayShape.Circle) {
-            val side = minOf(display.width, display.height) / sqrt(2f)
-            RectF(0f, 0f, side, side).apply { offset((display.width - side) / 2, (display.height - side) / 2) }
-        } else {
-            val margin = text * MARGIN_SCALE
-            RectF(margin, margin, display.width - margin, display.height - margin)
-        }
-}
+// The side of a notification's icon on [layout].
+private fun iconSide(layout: GlassesImageLayout): Int = (layout.text * ICON_SCALE).toInt()
 
-// [icon] drawn white in a [side]-pixel square, as the status bar draws it as a mask; null when it does not load.
+// [icon] drawn white in a [side]-pixel square; null when it does not load.
 private fun iconBitmap(
     context: Context,
     icon: Icon,
     side: Int,
-): Bitmap? {
-    val drawable = loadIcon(context, icon)?.mutate() ?: return null
-    val bitmap = createBitmap(side, side)
-    drawable.setBounds(0, 0, side, side)
-    drawable.colorFilter = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
-    drawable.draw(Canvas(bitmap))
-    return bitmap
-}
+): Bitmap? = loadIcon(context, icon)?.let { whiteIcon(it, side) }
 
 // [icon]'s drawable, a resource looked up in its app's resources. Icon.loadDrawable would log the icon
 // it fails to find.
@@ -334,32 +299,24 @@ internal fun notificationImage(
     icon: Bitmap,
     display: Display,
 ): Bitmap {
-    val layout = NotificationLayout(display)
+    val layout = GlassesImageLayout(display)
     val box = layout.box
+    val side = iconSide(layout)
     val bitmap = createBitmap(display.width, display.height)
     val canvas = Canvas(bitmap)
     canvas.drawColor(Color.BLACK)
     canvas.drawBitmap(icon, box.left, box.top, null)
-    val headingPaint =
-        TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            typeface = Typeface.DEFAULT_BOLD
-            textSize = layout.text * HEADING_SCALE
-        }
-    val headingLeft = box.left + layout.icon + layout.gap
+    val headingLeft = box.left + side + layout.gap
+    val headingPaint = whiteText(layout.text * HEADING_SCALE, Typeface.DEFAULT_BOLD)
     val headingText = textLayout(heading, headingPaint, (box.right - headingLeft).toInt(), HEADING_LINES)
     // A heading of one line centres on the icon; a longer one starts at its top.
-    val headingTop = box.top + maxOf(0f, (layout.icon - headingText.height) / 2f)
-    draw(canvas, headingText, headingLeft, headingTop)
-    val bodyPaint =
-        TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = layout.text
-        }
-    val bodyTop = maxOf(box.top + layout.icon, headingTop + headingText.height) + layout.gap
+    val headingTop = box.top + maxOf(0f, (side - headingText.height) / 2f)
+    canvas.drawLayout(headingText, headingLeft, headingTop)
+    val bodyPaint = whiteText(layout.text)
+    val bodyTop = maxOf(box.top + side, headingTop + headingText.height) + layout.gap
     val lines = ((box.bottom - bodyTop) / bodyPaint.fontSpacing).toInt()
     if (body.isNotEmpty() && lines > 0) {
-        draw(canvas, textLayout(body, bodyPaint, box.width().toInt(), lines), box.left, bodyTop)
+        canvas.drawLayout(textLayout(body, bodyPaint, box.width().toInt(), lines), box.left, bodyTop)
     }
     return bitmap
 }
@@ -379,9 +336,9 @@ private fun textLayout(
         .setMaxLines(lines)
         .build()
 
-private fun draw(
-    canvas: Canvas,
+// Draws [text] with its top left corner at [left], [top].
+private fun Canvas.drawLayout(
     text: StaticLayout,
     left: Float,
     top: Float,
-) = canvas.withTranslation(left, top) { text.draw(this) }
+) = withTranslation(left, top) { text.draw(this) }

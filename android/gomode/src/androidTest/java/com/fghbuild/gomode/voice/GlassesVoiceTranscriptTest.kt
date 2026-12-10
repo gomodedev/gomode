@@ -1,4 +1,4 @@
-// Voice over WebRTC with fake Halo and Even G2 glasses: transcripts and tool content on them, and their gestures.
+// Voice over WebRTC with fake Halo and Even G2 glasses: the voice screen and tool content on them, and their gestures.
 package com.fghbuild.gomode.voice
 
 import android.Manifest
@@ -8,7 +8,9 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.os.SystemClock
 import android.util.Base64
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
@@ -26,9 +28,11 @@ import androidx.test.uiautomator.UiDevice
 import com.fghbuild.eveng2.G2Arm
 import com.fghbuild.eveng2.G2InputEvent
 import com.fghbuild.eveng2.G2Pair
+import com.fghbuild.eveng2.G2Panel
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.G2TextPage
 import com.fghbuild.eveng2.testing.FakeG2Firmware
+import com.fghbuild.eveng2.testing.FakeG2Frame
 import com.fghbuild.eveng2.testing.fakeG2Scanner
 import com.fghbuild.gomode.LocalEmulatorOnly
 import com.fghbuild.gomode.R
@@ -39,12 +43,17 @@ import com.fghbuild.gomode.glasses.G2PanelFit
 import com.fghbuild.gomode.glasses.G2ScreenFit
 import com.fghbuild.gomode.glasses.G2_DISPLAY
 import com.fghbuild.gomode.glasses.G2_FACECLAW_DISPLAY
+import com.fghbuild.gomode.glasses.GLASSES_FRAME_INTERVAL_MS
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
+import com.fghbuild.gomode.glasses.GlassesStatus
+import com.fghbuild.gomode.glasses.GlassesVoiceImage
 import com.fghbuild.gomode.glasses.HALO_DISPLAY
 import com.fghbuild.gomode.glasses.HaloScreenFit
+import com.fghbuild.gomode.glasses.glassesVoiceText
 import com.fghbuild.gomode.glasses.haloImageMessages
 import com.fghbuild.gomode.glasses.haloTextMessages
+import com.fghbuild.gomode.sdk.v1.Display
 import com.fghbuild.gomode.sdk.v1.Input
 import com.fghbuild.gomode.sdk.v1.InputDevice
 import com.fghbuild.gomode.sdk.v1.InputSource
@@ -77,6 +86,7 @@ private val G2_PAIR =
         G2Arm(G2Side.RIGHT, "00:00:5E:00:53:09", "Even G2_7_R_005309"),
     )
 private const val TIMEOUT_MS = 30_000L
+private val LISTENING = GlassesStatus(VOICE_LISTENING_TEXT, R.drawable.ic_mic)
 
 class GlassesVoiceTranscriptTest {
     @get:Rule(order = 0)
@@ -139,9 +149,7 @@ class GlassesVoiceTranscriptTest {
                     val gateway = fixture.sessions.single()
 
                     gateway.send("""{"kind":"transcript.draft","id":"d1","text":"what is the"}""")
-                    composeRule.waitUntil(TIMEOUT_MS) {
-                        halo.lastSent(haloTextMessages("You: what is the\n$VOICE_LISTENING_TEXT"))
-                    }
+                    composeRule.waitUntil(TIMEOUT_MS) { halo.lastSent(haloVoiceScreen("You: what is the")) }
 
                     gateway.send(
                         """{"kind":"transcript.delta","speaker":"user","text":"What is the code word?","draft_id":"d1"}""",
@@ -151,8 +159,7 @@ class GlassesVoiceTranscriptTest {
                         """{"kind":"transcript.delta","speaker":"assistant","text":"The code word is cedar."}""",
                     )
                     composeRule.waitUntil(TIMEOUT_MS) {
-                        val conversation = "You: What is the code word?\nThe code word is cedar."
-                        halo.lastSent(haloTextMessages("$conversation\n$VOICE_LISTENING_TEXT"))
+                        halo.lastSent(haloVoiceScreen("You: What is the code word?\nThe code word is cedar."))
                     }
 
                     composeRule.onNodeWithContentDescription("End voice").performClick()
@@ -250,7 +257,7 @@ class GlassesVoiceTranscriptTest {
                     // The user's next speech brings the conversation back.
                     gateway.send("""{"kind":"user.speech.started"}""")
                     gateway.send("""{"kind":"transcript.draft","id":"d2","text":"thanks"}""")
-                    val transcript = haloTextMessages("Here it is.\nYou: Show the build. thanks\n$VOICE_LISTENING_TEXT")
+                    val transcript = haloVoiceScreen("Here it is.\nYou: Show the build. thanks")
                     composeRule.waitUntil(TIMEOUT_MS) { halo.lastSent(transcript) }
                     assertEquals(transcript.size, halo.messages.size - imageShown)
 
@@ -381,6 +388,80 @@ class GlassesVoiceTranscriptTest {
             }
         }
 
+    // Each draft revision costs a fit and a render on the phone on glasses that draw images, and Halo's
+    // sprite messages; a revision every 100 ms must not keep frames, sent every 500 ms, from following.
+    @LocalEmulatorOnly
+    @Test
+    fun voiceImageFramesTakeFarLessThanTheFrameIntervalOnTheDevice() {
+        val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+        val conversation =
+            (1..30).flatMap {
+                listOf(
+                    TranscriptEntry(TranscriptSpeaker.USER, "Question $it about the kitchen renovation?", final = true),
+                    TranscriptEntry(
+                        TranscriptSpeaker.ASSISTANT,
+                        "Answer $it: the plumber comes on Tuesday.",
+                        final = true,
+                    ),
+                )
+            }
+        val words = "and what about the electrician who still has to quote the lights under the cabinets".split(" ")
+        for ((name, screen) in listOf(
+            "Halo" to GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit, null),
+            "Faceclaw" to GlassesLink.Connected(G2_FACECLAW_DISPLAY, G2PanelFit, null),
+        )) {
+            val millis =
+                words.indices.map { count ->
+                    val draft = words.take(count + 1).joinToString(" ")
+                    val state =
+                        VoiceState(
+                            connected = true,
+                            transcript = conversation + TranscriptEntry(TranscriptSpeaker.USER, draft, final = false),
+                        )
+                    val start = SystemClock.elapsedRealtimeNanos()
+                    val frame = glassesVoiceText(state, true, screen)
+                    val image =
+                        GlassesVoiceImage(
+                            screen.display,
+                        ).draw(resources, frame.text, checkNotNull(frame.status))
+                    if (screen.display == HALO_DISPLAY) haloImageMessages(image)
+                    (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0
+                }
+            val sorted = millis.sorted()
+            Log.i("GlassesVoiceImage", "$name frame ms: median ${sorted[sorted.size / 2]}, max ${sorted.last()}")
+            assertTrue("$name: $millis", sorted.last() < GLASSES_FRAME_INTERVAL_MS / 5)
+        }
+    }
+
+    // The voice screen of [conversation] above [status] on [display], which the conversation fits whole.
+    private fun voiceScreen(
+        display: Display,
+        conversation: String,
+        status: GlassesStatus,
+    ): Bitmap {
+        val layout = GlassesVoiceImage(display)
+        check(layout.fits(conversation)) { "The voice image cuts \"$conversation\"" }
+        val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+        return layout.draw(resources, conversation, status)
+    }
+
+    // The Halo messages of the voice screen of [conversation] above Listening….
+    private fun haloVoiceScreen(conversation: String) =
+        haloImageMessages(voiceScreen(HALO_DISPLAY, conversation, LISTENING))
+
+    // Whether the panel shows [image] and no text: full grey where it is white, none where it is black.
+    private fun FakeG2Frame.shows(image: Bitmap): Boolean =
+        lines.isEmpty() &&
+            (0 until image.height).all { y ->
+                (0 until image.width).all { x ->
+                    when (image.getPixel(x, y)) {
+                        Color.WHITE -> level(x, y) == G2Panel.GREY_LEVELS - 1
+                        Color.BLACK -> level(x, y) == 0
+                        else -> true
+                    }
+                }
+            }
+
     // A PNG of a red bar over a green one, small enough for Halo to draw at its own size.
     private fun twoColourPng(): ByteArray {
         val bitmap = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
@@ -484,6 +565,9 @@ class GlassesVoiceTranscriptTest {
             firmware.systemInput(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK, G2InputEvent.SOURCE_RIGHT_TEMPLE)
             ready.awaitVoice(on = true)
             ready.awaitMicrophoneButton(next = "Mute once")
+            // The panel draws the voice screen as an image: the microphone beside Listening….
+            val listening = voiceScreen(G2_FACECLAW_DISPLAY, "", LISTENING)
+            composeRule.waitUntil(TIMEOUT_MS) { firmware.presented.lastOrNull()?.shows(listening) == true }
 
             firmware.systemInput(G2Side.RIGHT, G2InputEvent.LONG_PRESS, G2InputEvent.SOURCE_LEFT_TEMPLE)
             composeRule.waitUntil(TIMEOUT_MS) {

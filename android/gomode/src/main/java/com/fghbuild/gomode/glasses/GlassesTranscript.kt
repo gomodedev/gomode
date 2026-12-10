@@ -1,20 +1,21 @@
 // Picks the voice conversation lines and status line that fit on glasses and feeds them while a session runs.
 //
-// Glasses are read at a glance and hold a few short lines: Halo about eight in its circle, Even G2
-// ten wider ones. They show the conversation so far, the live recognition draft last while the user
-// speaks, above one status line that says what voice does now: the phone's voiceStatusText, such as
-// "Listening…", "Muted", "Thinking…", "Calling tool: X…", or "Speaking…", or while a ready session
-// reconnects, its connect status, as the phone's connecting status shows it. New lines append at the
-// bottom and the oldest leave at the top; the conversation does not restart at each turn. Each speaker
-// change starts a line; the user's line starts with "You: ", as on the phone, and the reply is
-// unlabelled because it is the main content. Line feeds inside a turn become spaces so they do not
-// waste lines. Displays cut text that overflows at the bottom, so the conversation keeps the newest
-// words that the connected display's ScreenFit says one screen shows whole above the status line: past
-// them, the oldest words are cut and an ellipsis marks the cut. Reasoning is never shown. With the
-// transcript setting off, the status line shows alone. The status line is a GlassesFrame.Text.status,
-// which GlassesOwner.show tells apart from content. It shows from when the session first listens or has
-// words; until then, followCallOnGlasses reports VoicePhase.CONNECTING, so GlassesOwner keeps the logo
-// up and the glasses show nothing else.
+// Glasses are read at a glance and hold a few short lines. They show the conversation so far, the live
+// recognition draft last while the user speaks, above one status line that says what voice does now:
+// the phone's voiceStatusText, such as "Listening…", "Muted", "Thinking…", "Calling tool: X…", or
+// "Speaking…", or while a ready session reconnects, its connect status, as the phone's connecting status
+// shows it. New lines append at the bottom and the oldest leave at the top; the conversation does not
+// restart at each turn. Each speaker change starts a line; the user's line starts with "You: ", as on the
+// phone, and the reply is unlabelled because it is the main content. Line feeds inside a turn become
+// spaces so they do not waste lines. Glasses that draw images draw the screen as one image, with an icon
+// for the status (see GlassesVoiceImage.kt); stock Even G2, whose font has no icons, shows it as text,
+// the status line last. Either way the conversation keeps the newest words that one screen shows whole,
+// measured in the layout that draws them: the image's space above its status row, or the display's
+// ScreenFit for the text with its status line. Past them, the oldest words are cut and an ellipsis marks
+// the cut. Reasoning is never shown. With the transcript setting off, the status line shows alone. The
+// status line is a GlassesFrame.Text.status, which GlassesOwner.show tells apart from content. It shows
+// from when the session first listens or has words; until then, followCallOnGlasses reports
+// VoicePhase.CONNECTING, so GlassesOwner keeps the logo up and the glasses show nothing else.
 //
 // A tool result's user content, as VoiceState.heldUserContent holds it, replaces the conversation and
 // the status line until the user's next turn starts, whether or not the transcript setting is on: its
@@ -44,6 +45,7 @@
 package com.fghbuild.gomode.glasses
 
 import android.util.Log
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.voice.HeldUserContent
 import com.fghbuild.gomode.voice.InputReply
 import com.fghbuild.gomode.voice.ServerInput
@@ -51,10 +53,12 @@ import com.fghbuild.gomode.voice.TranscriptEntry
 import com.fghbuild.gomode.voice.TranscriptKind
 import com.fghbuild.gomode.voice.TranscriptSpeaker
 import com.fghbuild.gomode.voice.UserContent
+import com.fghbuild.gomode.voice.VoiceActivity
 import com.fghbuild.gomode.voice.VoiceIssuesState
 import com.fghbuild.gomode.voice.VoiceSessionController
 import com.fghbuild.gomode.voice.VoiceState
 import com.fghbuild.gomode.voice.heldUserContent
+import com.fghbuild.gomode.voice.voiceActivity
 import com.fghbuild.gomode.voice.voiceStatusText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -79,7 +83,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-// A Halo page costs one 1-bpp image per line over BLE; recognition drafts change several times a second.
+// A frame costs BLE messages, and a render where glasses draw images; recognition drafts change several times a second.
 internal const val GLASSES_FRAME_INTERVAL_MS = 500L
 
 // A cut turn shorter than this reads as noise; the newer turn keeps the whole screen instead.
@@ -117,20 +121,41 @@ private val VoiceState.spokenDraft: String?
 private fun VoiceState.hasSpokenText(): Boolean = spokenDraft != null || transcript.any { it.spoken }
 
 /**
- * The voice screen the glasses show for [state] in a ready session: the newest words of the
- * conversation that [fit] shows whole above the status line, or the status line alone unless
- * [transcriptOn].
+ * The voice screen that [screen] shows for [state] in a ready session: the newest words of the
+ * conversation that one screen shows whole above the status line, as the header says, or the status
+ * line alone unless [transcriptOn].
  */
 internal fun glassesVoiceText(
     state: VoiceState,
     transcriptOn: Boolean,
-    fit: ScreenFit,
+    screen: GlassesLink.Connected,
 ): GlassesFrame.Text {
-    val status = state.connectStatus?.takeUnless { state.connected } ?: voiceStatusText(state)
+    val status = glassesStatus(state)
     if (!transcriptOn) return GlassesFrame.Text("", status)
-    val text = fitNewest(newestTurns(state)) { fit.fits(GlassesFrame.Text(it, status).shownText) }
+    val fits: (String) -> Boolean =
+        if (screen.display.drawsImages) {
+            GlassesVoiceImage(screen.display)::fits
+        } else {
+            { screen.screenFit.fits(GlassesFrame.Text(it, status).shownText) }
+        }
+    val text = fitNewest(newestTurns(state), fits)
     // Without words, the frame equals the status line alone, so a change that shows nothing new sends nothing.
     return GlassesFrame.Text(text, status, VoiceWords.of(state).takeIf { text.isNotEmpty() })
+}
+
+// The status line of [state] and its icon, as GlassesVoiceImage.kt lists them.
+private fun glassesStatus(state: VoiceState): GlassesStatus {
+    state.connectStatus?.takeUnless { state.connected }?.let { return GlassesStatus(it, R.drawable.ic_cached) }
+    val icon =
+        when (voiceActivity(state)) {
+            VoiceActivity.CALLING_TOOL -> R.drawable.ic_build
+            VoiceActivity.SPEAKING -> R.drawable.ic_volume_up
+            VoiceActivity.TRANSCRIBING -> R.drawable.ic_subtitles
+            VoiceActivity.THINKING -> R.drawable.ic_psychology
+            VoiceActivity.MUTED -> R.drawable.ic_mic_off
+            VoiceActivity.LISTENING -> R.drawable.ic_mic
+        }
+    return GlassesStatus(voiceStatusText(state), icon)
 }
 
 // The source of a voice frame: what changes when the shown words do, and nothing else. A transcript
@@ -315,7 +340,7 @@ private fun glassesView(
     val held = shownHolding(state, screen, answered)?.content?.lastOrNull { it.drawnOn(screen) }
     return when {
         held != null -> GlassesView.Held(held, screen.screenFit)
-        phase == VoicePhase.READY -> GlassesView.Voice(glassesVoiceText(state, transcriptOn, screen.screenFit))
+        phase == VoicePhase.READY -> GlassesView.Voice(glassesVoiceText(state, transcriptOn, screen))
         else -> null
     }
 }

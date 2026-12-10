@@ -2,6 +2,7 @@
 package com.fghbuild.gomode.glasses
 
 import android.graphics.Bitmap
+import androidx.annotation.DrawableRes
 import androidx.core.graphics.scale
 import com.fghbuild.gomode.sdk.v1.Display
 import com.fghbuild.gomode.sdk.v1.InputDevice
@@ -144,21 +145,22 @@ internal val Display.drawsImages: Boolean
  */
 internal sealed interface GlassesFrame {
     /**
-     * Content [text] above one [status] line, if any; the display shows them as [shownText]. [source],
-     * when set, identifies the content [text] was fitted from, which the status line can cut differently;
-     * only its value equality matters.
+     * Content [text] above one [status] line, if any. A text display shows them as [shownText]; a
+     * [GlassesImageDisplay] draws a frame with a status as the voice image (see GlassesVoiceImage.kt).
+     * [source], when set, identifies the content [text] was fitted from, which the status line can cut
+     * differently; only its value equality matters.
      */
     data class Text(
         val text: String,
-        val status: String? = null,
+        val status: GlassesStatus? = null,
         val source: Any? = null,
     ) : GlassesFrame {
         val shownText: String
             get() =
                 when {
                     status == null -> text
-                    text.isEmpty() -> status
-                    else -> "$text\n$status"
+                    text.isEmpty() -> status.text
+                    else -> "$text\n${status.text}"
                 }
     }
 
@@ -167,6 +169,12 @@ internal sealed interface GlassesFrame {
         val image: Bitmap,
     ) : GlassesFrame
 }
+
+/** A status line: its [text], and the white vector [icon] that image displays draw before it. */
+internal data class GlassesStatus(
+    val text: String,
+    @param:DrawableRes val icon: Int,
+)
 
 /**
  * [image] as a [width] by [height] display shows it: as it is when it fits, otherwise scaled down,

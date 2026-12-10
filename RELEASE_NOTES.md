@@ -28,6 +28,10 @@
   phone's reconnecting status while voice reconnects. New lines append at the bottom and the oldest leave at the
   top; before, the glasses showed only the newest question and its reply. With the transcript setting off, the
   status line shows alone. Tool content still replaces both, and a status change leaves a notice on the glasses up.
+  Halo and Even G2 on Faceclaw firmware draw this screen as one image with an icon before the status: a
+  microphone, a struck microphone while muted, subtitles, a head, a wrench, a speaker, or circling arrows while
+  reconnecting. On Halo its rows fill the circle like Halo's text pages, so it shows as many lines. Stock Even G2
+  keeps the text screen.
 
 ## Fixes
 

@@ -4,6 +4,7 @@ package com.fghbuild.gomode.glasses
 import android.graphics.Bitmap
 import com.fghbuild.eveng2.G2Display
 import com.fghbuild.eveng2.G2TextPage
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.sdk.v1.Input
 import com.fghbuild.gomode.sdk.v1.InputDevice
 import com.fghbuild.gomode.sdk.v1.InputSide
@@ -24,7 +25,6 @@ import com.fghbuild.gomode.voice.VoiceState
 import com.fghbuild.gomode.voice.withDeviceUserText
 import com.fghbuild.gomode.voice.withUserContent
 import com.fghbuild.gomode.voice.withUserTurnStart
-import com.fghbuild.halo.msg.TextPageData
 import com.fghbuild.voicegateway.sdk.v2.MessageKind
 import com.fghbuild.voicegateway.sdk.v2.TranscriptDraft
 import com.fghbuild.voicegateway.sdk.v2.TurnState
@@ -75,6 +75,9 @@ private const val LINK_REPLY =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-end"
 
 private val G2_FIT = G2ScreenFit(G2TextPage())
+
+// A tool name long enough that its status line takes a second line on stock Even G2.
+private const val LONG_TOOL = "a_tool_with_a_rather_long_name_that_the_status_line_wraps_on_the_stock_text_container"
 private val HALO = GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit, null)
 private val G2 =
     GlassesLink.Connected(
@@ -82,6 +85,8 @@ private val G2 =
         G2_FIT,
         InputDevice(listOf(Input.Down, Input.Up, Input.Yes), listOf(InputSourceCapability(InputSource.Head))),
     )
+private val FACECLAW = GlassesLink.Connected(G2_FACECLAW_DISPLAY, G2PanelFit, null)
+private val LISTENING = GlassesStatus(VOICE_LISTENING_TEXT, R.drawable.ic_mic)
 private val NO_INPUTS = emptyFlow<WearerInput>()
 private val NOD = WearerInput(Input.Yes, InputSource.Head, null)
 private val SWIPE_UP = WearerInput(Input.Up, InputSource.Temple, InputSide.Left)
@@ -103,58 +108,59 @@ class GlassesTranscriptTest {
         assertEquals(
             GlassesFrame.Text(
                 "You: What time is it?\nIt is noon.\nYou: What is the code word?\nThe code word is cedar.",
-                VOICE_LISTENING_TEXT,
+                LISTENING,
             ),
-            glassesVoiceText(state, true, G2_FIT).copy(source = null),
+            glassesVoiceText(state, true, G2).copy(source = null),
         )
     }
 
     @Test
     fun newTurnsAppendAtTheBottomAndTheOldestLeaveTheTopOnceTheyNoLongerFit() {
-        for (fit in listOf(HaloScreenFit, G2_FIT, G2PanelFit)) {
+        for (screen in listOf(HALO, G2, FACECLAW)) {
             var transcript = emptyList<TranscriptEntry>()
             var shown = emptyList<String>()
             for (turn in 1..30) {
                 transcript = transcript +
                     TranscriptEntry(TranscriptSpeaker.USER, "Question $turn?", final = true) +
                     TranscriptEntry(TranscriptSpeaker.ASSISTANT, "Answer $turn.", final = true)
-                val frame = glassesVoiceText(active(transcript), true, fit)
-                assertTrue(frame.shownText, fit.fits(frame.shownText))
+                val frame = glassesVoiceText(active(transcript), true, screen)
+                assertTrue(frame.shownText, screen.showsWhole(frame))
                 val lines = frame.text.lines()
                 assertEquals(listOf("You: Question $turn?", "Answer $turn."), lines.takeLast(2))
                 // The earlier lines scroll up: what showed before, less its oldest lines, stays above the new turn.
                 val kept = lines.dropLast(2)
                 assertEquals(shown.takeLast(kept.size), kept)
-                assertTrue("$fit keeps earlier turns: $kept", turn == 1 || kept.isNotEmpty())
+                assertTrue("$screen keeps earlier turns: $kept", turn == 1 || kept.isNotEmpty())
                 shown = lines
             }
-            assertFalse("$fit shows fewer than 30 turns", "You: Question 1?" in shown)
-            assertTrue("$fit shows earlier turns", "You: Question 29?" in shown)
+            assertFalse("$screen shows fewer than 30 turns", "You: Question 1?" in shown)
+            assertTrue("$screen shows earlier turns", "Answer 29." in shown)
         }
     }
 
     @Test
-    fun theStatusLineSaysWhatVoiceDoesNowWithThePhonesWords() {
+    fun theStatusLineSaysWhatVoiceDoesNowWithThePhonesWordsAndItsIcon() {
         val conversation = active(EARLIER)
         for ((state, status) in listOf(
-            conversation to VOICE_LISTENING_TEXT,
-            conversation.copy(microphoneMode = MicrophoneMode.MUTED) to "Muted",
-            conversation.copy(turnState = TurnState.Transcribing) to "Transcribing…",
-            conversation.copy(turnState = TurnState.Thinking) to "Thinking…",
-            conversation.copy(activeTool = "search") to "Calling tool: search…",
-            conversation.copy(speaking = true) to "Speaking…",
+            conversation to LISTENING,
+            conversation.copy(microphoneMode = MicrophoneMode.MUTED) to GlassesStatus("Muted", R.drawable.ic_mic_off),
+            conversation.copy(turnState = TurnState.Transcribing) to
+                GlassesStatus("Transcribing…", R.drawable.ic_subtitles),
+            conversation.copy(turnState = TurnState.Thinking) to GlassesStatus("Thinking…", R.drawable.ic_psychology),
+            conversation.copy(activeTool = "search") to GlassesStatus("Calling tool: search…", R.drawable.ic_build),
+            conversation.copy(speaking = true) to GlassesStatus("Speaking…", R.drawable.ic_volume_up),
             conversation.copy(connected = false, connectStatus = "Connection lost; reconnecting…") to
-                "Connection lost; reconnecting…",
+                GlassesStatus("Connection lost; reconnecting…", R.drawable.ic_cached),
         )) {
-            for (fit in listOf(HaloScreenFit, G2_FIT)) {
+            for (screen in listOf(HALO, G2, FACECLAW)) {
                 assertEquals(
                     GlassesFrame.Text("You: What time is it?\nIt is noon.", status),
-                    glassesVoiceText(state, true, fit).copy(source = null),
+                    glassesVoiceText(state, true, screen).copy(source = null),
                 )
                 assertEquals(
                     "the setting off shows the status alone",
-                    status,
-                    glassesVoiceText(state, false, fit).shownText,
+                    GlassesFrame.Text("", status),
+                    glassesVoiceText(state, false, screen),
                 )
             }
         }
@@ -163,8 +169,9 @@ class GlassesTranscriptTest {
     @Test
     fun aFullScreenKeepsItsSourceWhenALongerStatusLineCutsItDifferently() {
         val full = active((1..30).flatMap { exchange("Question $it?", "Answer $it.") }.drop(EARLIER.size))
-        val listening = glassesVoiceText(full, true, HaloScreenFit)
-        val tool = glassesVoiceText(full.copy(activeTool = "a_tool_with_a_rather_long_name"), true, HaloScreenFit)
+        // Stock Even G2 lays the status line out with the conversation; a long one wraps.
+        val listening = glassesVoiceText(full, true, G2)
+        val tool = glassesVoiceText(full.copy(activeTool = LONG_TOOL), true, G2)
         assertNotEquals(listening.text, tool.text)
         assertEquals(listening.source, tool.source)
         for ((change, state) in listOf(
@@ -179,7 +186,7 @@ class GlassesTranscriptTest {
             assertNotEquals(
                 "$change changes the source",
                 listening.source,
-                glassesVoiceText(state, true, HaloScreenFit).source,
+                glassesVoiceText(state, true, G2).source,
             )
         }
     }
@@ -192,7 +199,7 @@ class GlassesTranscriptTest {
             ).copy(transcriptDraft = TranscriptDraft(MessageKind.TranscriptDraft, "d1", "and the"))
         assertEquals(
             "You: What time is it?\nIt is noon.\nYou: and the",
-            glassesVoiceText(state, true, HaloScreenFit).text,
+            glassesVoiceText(state, true, HALO).text,
         )
     }
 
@@ -201,17 +208,17 @@ class GlassesTranscriptTest {
         val state = active(EARLIER + TranscriptEntry(TranscriptSpeaker.USER, "and the", final = false))
         assertEquals(
             "You: What time is it?\nIt is noon.\nYou: and the",
-            glassesVoiceText(state, true, HaloScreenFit).text,
+            glassesVoiceText(state, true, HALO).text,
         )
     }
 
     @Test
     fun aLongReplyKeepsItsNewestWordsAndDropsTheQuestion() {
-        val frame = glassesVoiceText(active(exchange(QUESTION, REPLY)), true, HaloScreenFit)
+        val frame = glassesVoiceText(active(exchange(QUESTION, REPLY)), true, HALO)
         val text = frame.text
         assertTrue(text, text.startsWith("…") && text.endsWith("Monday morning."))
         assertFalse(text, text.contains("You:") || text.contains('\n'))
-        assertOneHaloPage(frame.shownText)
+        assertTrue(text, HALO.showsWhole(frame))
         // The cut starts at a word.
         assertTrue(text, REPLY.contains(" " + text.removePrefix("…")))
     }
@@ -219,23 +226,27 @@ class GlassesTranscriptTest {
     @Test
     fun aLongQuestionKeepsItsLabelAndNewestWordsAboveAShortReply() {
         for (reply in listOf("Yes.", "Yes, the plumbing first.")) {
-            val frame = glassesVoiceText(active(exchange(QUESTION, reply)), true, HaloScreenFit)
+            val frame = glassesVoiceText(active(exchange(QUESTION, reply)), true, HALO)
             val lines = frame.text.lines()
             assertEquals(2, lines.size)
-            assertTrue(frame.text, lines[0].startsWith("You: …") && lines[0].endsWith("starting with the plumbing?"))
+            assertTrue(frame.text, lines[0].startsWith("You: …") && lines[0].endsWith("the plumbing?"))
             assertEquals(reply, lines[1])
-            assertOneHaloPage(frame.shownText)
+            assertTrue(frame.text, HALO.showsWhole(frame))
         }
     }
 
     @Test
-    fun wideCapitalsKeepTheNewestWordsOnOneHaloPage() {
-        assertFalse(HaloScreenFit.fits(WIDE_REPLY.takeLast(96)))
-        val frame = glassesVoiceText(active(exchange(QUESTION, WIDE_REPLY)), true, HaloScreenFit)
+    fun wideCapitalsKeepTheNewestWordsThatTheirWidthLeavesRoomFor() {
+        val frame = glassesVoiceText(active(exchange(QUESTION, WIDE_REPLY)), true, HALO)
         val text = frame.text
         assertTrue(text, text.startsWith("…") && text.endsWith("MAMMOTH MEMORY WAVE AT NOON."))
-        assertTrue(text, WIDE_REPLY.contains(" " + text.removePrefix("…")))
-        assertOneHaloPage(frame.shownText)
+        val kept = text.removePrefix("…")
+        assertTrue(text, WIDE_REPLY.contains(" $kept"))
+        assertTrue(text, HALO.showsWhole(frame))
+        // As many narrow letters fit, but not one more of the capitals' words.
+        assertTrue(HALO.showsWhole(frame.copy(text = "…" + "i".repeat(kept.length))))
+        val more = WIDE_REPLY.substringBeforeLast(" $kept").substringAfterLast(' ')
+        assertFalse(HALO.showsWhole(frame.copy(text = "…$more $kept")))
     }
 
     @Test
@@ -244,16 +255,16 @@ class GlassesTranscriptTest {
             active(exchange(QUESTION, LINK_REPLY)),
             active(EARLIER).withDraft(LINK_REPLY),
         )) {
-            val frame = glassesVoiceText(state, true, HaloScreenFit)
+            val frame = glassesVoiceText(state, true, HALO)
             val text = frame.text
             val label = if (state.transcriptDraft != null) "You: …" else "…"
             assertTrue(text, text.startsWith(label) && text.endsWith("XYZ-end"))
             // The cut falls inside the link, so the page shows its end and not the word before it.
             assertTrue(text, LINK_REPLY.endsWith(text.removePrefix(label)) && !text.contains("Open"))
-            assertOneHaloPage(frame.shownText)
-            // The page has no room for one more character of the link above the status line.
+            assertTrue(text, HALO.showsWhole(frame))
+            // The image has no room for one more character of the link above the status row.
             val kept = text.length - label.length
-            assertFalse(HaloScreenFit.fits(frame.copy(text = label + LINK_REPLY.takeLast(kept + 1)).shownText))
+            assertFalse(HALO.showsWhole(frame.copy(text = label + LINK_REPLY.takeLast(kept + 1))))
         }
     }
 
@@ -261,10 +272,10 @@ class GlassesTranscriptTest {
     fun theLargerG2DisplayShowsTheWholeConversationAndCutsALongerOne() {
         assertEquals(
             "You: What time is it?\nIt is noon.\nYou: $QUESTION\n$REPLY",
-            glassesVoiceText(active(exchange(QUESTION, REPLY)), true, G2_FIT).text,
+            glassesVoiceText(active(exchange(QUESTION, REPLY)), true, G2).text,
         )
         val reply = List(4) { REPLY }.joinToString(" ")
-        val frame = glassesVoiceText(active(exchange(QUESTION, reply)), true, G2_FIT)
+        val frame = glassesVoiceText(active(exchange(QUESTION, reply)), true, G2)
         val text = frame.text
         assertTrue(text, text.startsWith("…") && text.endsWith("Monday morning.") && !text.contains("You:"))
         assertTrue(text, text.length > 2 * REPLY.length)
@@ -275,7 +286,7 @@ class GlassesTranscriptTest {
     fun g2KeepsTheNewestCharactersAndTheStatusLineWithinItsByteLimit() {
         // U+1D400 takes 4 UTF-8 bytes and is drawn 4 px wide: 520 of them fit ten lines but not 1999 bytes.
         val bold = "\uD835\uDC00"
-        val frame = glassesVoiceText(active(exchange(QUESTION, bold.repeat(520))), true, G2_FIT)
+        val frame = glassesVoiceText(active(exchange(QUESTION, bold.repeat(520))), true, G2)
         val text = frame.shownText
         assertTrue(text.take(4), text.startsWith("…$bold") && text.endsWith("$bold\n$VOICE_LISTENING_TEXT"))
         assertTrue(text.toByteArray().size <= G2Display.MAX_TEXT_BYTES)
@@ -511,19 +522,12 @@ class GlassesTranscriptTest {
             assertEquals(listOf("You: What time is it?\nIt is noon.\n$VOICE_LISTENING_TEXT", ""), frames)
         }
 
-    // The Halo page that shows [text] holds all of it, whatever the fit says.
-    private fun assertOneHaloPage(text: String) {
-        val page = haloTextMessages(text).first().second as TextPageData
-        val shown = page.lineTexts.joinToString("").filterNot(Char::isWhitespace)
-        assertEquals(text.filterNot(Char::isWhitespace), shown)
-    }
-
     @Test
     fun heldToolTextReplacesTheTranscriptUntilTheUsersNextTurnStarts() =
         runTest {
             val held = active(EARLIER).withUserContent(listOf(UserContent.Text("Build green")), null)
             val voice = MutableStateFlow(held)
-            val frames = follow(voice)
+            val frames = follow(voice, screen = MutableStateFlow(G2))
             // The reply to the tool result keeps the content up.
             voice.value =
                 held.copy(transcript = EARLIER + TranscriptEntry(TranscriptSpeaker.ASSISTANT, "Done.", final = true))
@@ -590,7 +594,7 @@ class GlassesTranscriptTest {
                 listOf(
                     GlassesFrame.Image(image),
                     GlassesFrame.Text("2 running"),
-                    GlassesFrame.Text("", VOICE_LISTENING_TEXT),
+                    GlassesFrame.Text("", LISTENING),
                 )
             assertEquals(expected, frames)
         }
@@ -898,6 +902,11 @@ class GlassesTranscriptTest {
 }
 
 private fun GlassesFrame.text(): String = (this as GlassesFrame.Text).shownText
+
+// Whether this screen shows [frame]'s conversation whole: in the voice image's space above its status
+// row on glasses that draw images, or with the status line in one text screen.
+private fun GlassesLink.Connected.showsWhole(frame: GlassesFrame.Text): Boolean =
+    if (display.drawsImages) GlassesVoiceImage(display).fits(frame.text) else screenFit.fits(frame.shownText)
 
 private data class Sent(
     val handle: String,

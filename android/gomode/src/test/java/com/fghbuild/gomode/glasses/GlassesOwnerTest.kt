@@ -90,6 +90,8 @@ private val G2_PAIR =
         G2Arm(G2Side.RIGHT, G2_RIGHT_ADDRESS, "Even G2_7_R_335502"),
     )
 private val HALO = GlassesDevice.Halo(ADDRESS)
+private val LISTENING = GlassesStatus(VOICE_LISTENING_TEXT, R.drawable.ic_mic)
+private val MUTED = GlassesStatus("Muted", R.drawable.ic_mic_off)
 
 // Five LC3 frames of 40 bytes and a 5-byte trailer.
 private const val G2_MICROPHONE_PACKET_BYTES = 205
@@ -1210,39 +1212,60 @@ class GlassesOwnerTest {
             val halo = transport.halos.single()
             backgroundScope.launch { owner.trackVoice(MutableStateFlow(VoicePhase.CONNECTING)) }
             finishGreeting()
-            owner.show(GlassesFrame.Text("", VOICE_LISTENING_TEXT))
+            owner.show(GlassesFrame.Text("", LISTENING))
             runCurrent()
-            assertTrue(halo.lastSent(haloTextMessages(VOICE_LISTENING_TEXT)))
+            assertTrue(halo.lastSent(haloVoiceImage("", LISTENING)))
 
             owner.notify("Microphone muted")
             runCurrent()
-            owner.show(GlassesFrame.Text("", "Status"))
+            owner.show(GlassesFrame.Text("", MUTED))
             runCurrent()
             assertTrue(halo.lastSent(haloTextMessages("Microphone muted")))
             advanceTimeBy(glassesPageMillis("Microphone muted") + 1)
             runCurrent()
-            assertTrue(halo.lastSent(haloTextMessages("Status")))
+            assertTrue(halo.lastSent(haloVoiceImage("", MUTED)))
         }
 
+    // Halo draws the voice screen as an image, so a status change there draws another icon.
     @Test
     fun aStatusLineChangeUnderTheSameWordsKeepsANoticeAndNewWordsEndIt() =
         runOwnerTest {
             connectSavedGlasses()
             val halo = transport.halos.single()
-            owner.show(GlassesFrame.Text("You: hello\nHi.", VOICE_LISTENING_TEXT, source = 1))
+            owner.show(GlassesFrame.Text("You: hello\nHi.", LISTENING, source = 1))
             runCurrent()
-            assertTrue(halo.lastSent(haloTextMessages("You: hello\nHi.\n$VOICE_LISTENING_TEXT")))
+            assertTrue(halo.lastSent(haloVoiceImage("You: hello\nHi.", LISTENING)))
 
             owner.notify("Microphone muted")
             runCurrent()
-            // A longer status line cuts the same words differently.
-            owner.show(GlassesFrame.Text("Hi.", "Calling tool: search…", source = 1))
+            // A status line that stock Even G2 wraps cuts the same words differently there.
+            owner.show(GlassesFrame.Text("Hi.", GlassesStatus("Calling tool: search…", R.drawable.ic_build), 1))
             runCurrent()
             assertTrue(halo.lastSent(haloTextMessages("Microphone muted")))
-            owner.show(GlassesFrame.Text("Hi.\nYou: more", "Thinking…", source = 2))
+            val thinking = GlassesStatus("Thinking…", R.drawable.ic_psychology)
+            owner.show(GlassesFrame.Text("Hi.\nYou: more", thinking, source = 2))
             runCurrent()
-            assertTrue(halo.lastSent(haloTextMessages("Hi.\nYou: more\nThinking…")))
+            assertTrue(halo.lastSent(haloVoiceImage("Hi.\nYou: more", thinking)))
         }
+
+    // Stock Even G2 draws no images, so it shows the voice screen as text, its status line last.
+    @Test
+    fun aStatusFrameShowsAsTextOnGlassesThatDrawNoImages() =
+        runOwnerTest {
+            owner.start()
+            owner.connect(G2)
+            owner.state.first { it.link is GlassesLink.Connected }
+            runCurrent()
+            owner.show(GlassesFrame.Text("You: hello\nHi.", LISTENING, source = 1))
+            runCurrent()
+            assertEquals("You: hello\nHi.\n$VOICE_LISTENING_TEXT", firmware.shownText())
+        }
+
+    // The Halo messages of the voice screen of [text] above [status].
+    private fun haloVoiceImage(
+        text: String,
+        status: GlassesStatus,
+    ) = haloImageMessages(GlassesVoiceImage(HALO_DISPLAY).draw(context.resources, text, status))
 
     @Test
     fun aNoticeEndsTheGreeting() =

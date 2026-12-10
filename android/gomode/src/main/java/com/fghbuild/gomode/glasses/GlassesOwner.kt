@@ -563,11 +563,12 @@ internal class GlassesOwner(
 
     /**
      * Shows [frame] on the glasses now and after every reconnection, as [GlassesDisplay.showText] or
-     * [GlassesImageDisplay.showImage]. An image or text that is not blank ends the logo animation that
-     * plays, and a [notify] notice unless it only reports state: a [GlassesFrame.Text.status] line under
-     * blank text, or under the [GlassesFrame.Text.source] the frame before it showed. So a status line that
-     * changes, such as Listening… to Thinking…, leaves a notice up even where it cuts the content
-     * differently, and new words end it.
+     * [GlassesImageDisplay.showImage]; a text with a status line draws as the voice image on glasses
+     * that draw images, as GlassesVoiceImage.kt says. An image or text that is not blank ends the logo
+     * animation that plays, and a [notify] notice unless it only reports state: a [GlassesFrame.Text.status]
+     * line under blank text, or under the [GlassesFrame.Text.source] the frame before it showed. So a status
+     * line that changes, such as Listening… to Thinking…, leaves a notice up even where it cuts the content
+     * differently or draws another icon, and new words end it.
      */
     fun show(frame: GlassesFrame) {
         val before = this.frame.value as? GlassesFrame.Text
@@ -905,7 +906,13 @@ internal class GlassesOwner(
                             .collect { (shown, drawnNotice, drawnNotification) ->
                                 when (shown) {
                                     is GlassesFrame.Text -> {
-                                        glasses.showText(shown.shownText)
+                                        val status = shown.status
+                                        if (status != null && glasses is GlassesImageDisplay) {
+                                            val voice = GlassesVoiceImage(glasses.description)
+                                            glasses.showImage(voice.draw(appContext.resources, shown.text, status))
+                                        } else {
+                                            glasses.showText(shown.shownText)
+                                        }
                                     }
 
                                     is GlassesFrame.Image -> {

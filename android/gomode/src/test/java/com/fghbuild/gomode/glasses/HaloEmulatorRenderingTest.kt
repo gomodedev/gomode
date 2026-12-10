@@ -4,7 +4,7 @@
 // access to fetch the pinned emulator:
 //   ./gradlew :gomode:testDebugUnitTest --tests '*HaloEmulatorRenderingTest'
 // The bridge's stderr goes to build/halo-emulator/bridge.log, the frame of a two-line page to
-// build/halo-emulator/short.png, the frame of a transcript fitted to one page to build/halo-emulator/text.png, and
+// build/halo-emulator/short.png, the first screen of held tool text to build/halo-emulator/text.png, and
 // the frame of a tool's image to build/halo-emulator/image.png.
 package com.fghbuild.gomode.glasses
 
@@ -13,9 +13,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import com.fghbuild.gomode.voice.TranscriptEntry
-import com.fghbuild.gomode.voice.TranscriptSpeaker
-import com.fghbuild.gomode.voice.VoiceState
 import com.fghbuild.halo.ble.HaloEmulatorBridgeClient
 import com.fghbuild.halo.ble.HaloEmulatorEvent
 import com.fghbuild.halo.msg.HaloDisplay
@@ -60,20 +57,10 @@ private val OUTPUT_DIR = File("build/halo-emulator")
 // A tool's image, smaller than the display so the app centres it.
 private const val IMAGE_PX = 200
 
-// Wide capitals end the reply, so the fitted page is full and its widest lines matter.
-private val FITTED_TRANSCRIPT =
-    VoiceState(
-        connected = true,
-        transcript =
-            listOf(
-                TranscriptEntry(TranscriptSpeaker.USER, "What does the sign on the mountain say?", final = true),
-                TranscriptEntry(
-                    TranscriptSpeaker.ASSISTANT,
-                    "It says: WARNING. MAXIMUM WIND ON WOMBAT MOUNTAIN. WALK WITH A MAP AND MOW NO MEADOWS.",
-                    final = true,
-                ),
-            ),
-    )
+// Wide capitals end the text, so the first screen is full and its widest lines matter.
+private const val HELD_TEXT =
+    "The sign on the mountain says: WARNING. MAXIMUM WIND ON WOMBAT MOUNTAIN. WALK WITH A MAP AND MOW NO " +
+        "MEADOWS. WATCH THE WEATHER AND WAIT FOR CALM BEFORE THE WALK DOWN."
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -122,7 +109,7 @@ class HaloEmulatorRenderingTest {
                 println("lines: 2 bands of lit rows")
                 checkCentred("short", litPixels(short))
 
-                val fitted = glassesVoiceText(FITTED_TRANSCRIPT, true, HaloScreenFit).shownText
+                val fitted = glassesScreen(HaloScreenFit.lines(HELD_TEXT), 0, HaloScreenFit).text
                 val lines = (haloTextMessages(fitted).first().second as TextPageData).lineTexts
                 show(bridge, fitted)
                 val frame = awaitFrame(bridge) { rowBands(it.map { (_, y) -> y }) == lines.size }

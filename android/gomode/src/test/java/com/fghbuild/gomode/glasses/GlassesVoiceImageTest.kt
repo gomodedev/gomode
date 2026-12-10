@@ -1,0 +1,216 @@
+// Tests the voice image on Halo and Faceclaw: the status row's icon and words, the conversation's scroll, Halo's circle.
+//
+// Each test run writes the screens it checks to build/glasses-voice/<display>-<screen>.png, so a layout
+// change can be looked at in seconds:
+//
+// 	cd android && ./gradlew :gomode:testDebugUnitTest --tests '*GlassesVoiceImageTest'
+package com.fghbuild.gomode.glasses
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.sdk.v1.Display
+import com.fghbuild.gomode.sdk.v1.DisplayShape
+import com.fghbuild.gomode.voice.MicrophoneMode
+import com.fghbuild.gomode.voice.TranscriptEntry
+import com.fghbuild.gomode.voice.TranscriptSpeaker
+import com.fghbuild.gomode.voice.VoiceState
+import com.fghbuild.halo.msg.TextPageData
+import com.fghbuild.voicegateway.sdk.v2.TurnState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.hypot
+
+private val OUTPUT_DIR = File("build/glasses-voice")
+
+private val SCREENS =
+    listOf(
+        "halo" to GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit, null),
+        "faceclaw" to GlassesLink.Connected(G2_FACECLAW_DISPLAY, G2PanelFit, null),
+    )
+
+private val CONVERSATION =
+    VoiceState(
+        connected = true,
+        transcript =
+            listOf(
+                TranscriptEntry(TranscriptSpeaker.USER, "What time is it?", final = true),
+                TranscriptEntry(TranscriptSpeaker.ASSISTANT, "It is noon.", final = true),
+            ),
+    )
+
+// Each state whose status line has its own icon, named for its file.
+private val STATES =
+    listOf(
+        "listening" to CONVERSATION,
+        "muted" to CONVERSATION.copy(microphoneMode = MicrophoneMode.MUTED),
+        "transcribing" to CONVERSATION.copy(turnState = TurnState.Transcribing),
+        "thinking" to CONVERSATION.copy(turnState = TurnState.Thinking),
+        "tool" to CONVERSATION.copy(activeTool = "search_the_kitchen_renovation_items"),
+        "speaking" to CONVERSATION.copy(speaking = true),
+        "reconnecting" to CONVERSATION.copy(connected = false, connectStatus = "Connection lost; reconnecting…"),
+    )
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class GlassesVoiceImageTest {
+    private val resources = RuntimeEnvironment.getApplication().resources
+
+    @Test
+    fun eachStatusDrawsItsIconAtTheStartOfTheStatusRowAndItsWordsAfterIt() {
+        for ((name, screen) in SCREENS) {
+            val display = screen.display
+            val icons = mutableMapOf<String, Set<Pair<Int, Int>>>()
+            for ((state, voice) in STATES) {
+                val status = checkNotNull(glassesVoiceText(voice, true, screen).status)
+                val image = draw(display, "", status)
+                save("$name-status-$state", image)
+                val lit = lit(image)
+                // The status row is one row at the display's bottom.
+                val row = (display.height * 3 / 4)..display.height
+                assertTrue("$name $state", lit.isNotEmpty() && lit.all { (x, y) -> y in row && inside(display, x, y) })
+                assertTrue("$name $state", lit.maxOf { it.second } - lit.minOf { it.second } < display.height / 8)
+                // The icon's pixels: those another icon changes, at the row's start.
+                val other = if (status.icon == R.drawable.ic_mic) R.drawable.ic_check else R.drawable.ic_mic
+                val swapped = lit(draw(display, "", status.copy(icon = other))).toSet()
+                val icon = (lit.toSet() - swapped) + (swapped - lit.toSet())
+                assertTrue("$name $state icon", icon.isNotEmpty())
+                // Nothing lies before the icon, and the words follow it.
+                val iconEnd = icon.maxOf { it.first }
+                assertTrue("$name $state start", lit.none { (x, _) -> x < icon.minOf { it.first } })
+                assertTrue("$name $state words", lit.count { (x, _) -> x > iconEnd } > icon.size / 2)
+                icons[state] = lit.filter { (x, _) -> x <= iconEnd }.toSet()
+                if (state == "listening") {
+                    // A rectangle's row starts at the box; a circle's centres the icon and its words.
+                    val start = lit.minOf { it.first }
+                    val centre = (start + lit.maxOf { it.first }) / 2
+                    if (display.shape == DisplayShape.Circle) {
+                        assertTrue("$name: centred at $centre", abs(centre - display.width / 2) < display.width / 32)
+                    } else {
+                        assertTrue(
+                            "$name: starts at $start",
+                            abs(start - GlassesImageLayout(display).box.left) < display.width / 32,
+                        )
+                    }
+                }
+            }
+            assertEquals("$name: each status has its own icon", STATES.size, icons.values.toSet().size)
+            assertNotEquals("$name: the struck microphone", icons["listening"], icons["muted"])
+        }
+    }
+
+    @Test
+    fun theConversationSitsRightAboveTheStatusRowAndScrollsUpAsTurnsArrive() {
+        for ((name, screen) in SCREENS) {
+            val display = screen.display
+            val status = checkNotNull(glassesVoiceText(CONVERSATION, false, screen).status)
+            val statusTop = lit(draw(display, "", status)).minOf { it.second }
+            val bottoms = mutableSetOf<Int>()
+            var tops = emptyList<Int>()
+            var transcript = emptyList<TranscriptEntry>()
+            for (turn in 1..30) {
+                transcript = transcript +
+                    TranscriptEntry(TranscriptSpeaker.USER, "Question $turn?", final = true) +
+                    TranscriptEntry(TranscriptSpeaker.ASSISTANT, "Answer $turn.", final = true)
+                val frame = glassesVoiceText(CONVERSATION.copy(transcript = transcript), true, screen)
+                val image = draw(display, frame.text, status)
+                if (turn in setOf(1, 2, 30)) save("$name-conversation-$turn", image)
+                val text = lit(image).filter { (_, y) -> y < statusTop }
+                assertTrue("$name turn $turn", text.isNotEmpty() && text.all { (x, y) -> inside(display, x, y) })
+                // The newest line, "Answer N.", always ends at the same row, right above the status.
+                bottoms += text.maxOf { it.second }
+                tops += text.minOf { it.second }
+            }
+            assertEquals("$name: the newest line stays put", 1, bottoms.size)
+            assertTrue("$name: lines leave room for the gap", statusTop - bottoms.single() < display.height / 12)
+            // Older lines move up as turns arrive, until they fill the space and leave at the top.
+            assertTrue("$name: $tops", tops.zipWithNext().all { (a, b) -> b <= a } && tops.first() > tops.last())
+            assertTrue("$name: $tops", tops.last() < display.height / 4)
+        }
+    }
+
+    @Test
+    fun aConversationFittedForOtherGlassesLosesItsOldestLinesAtTheTop() {
+        for ((name, screen) in SCREENS) {
+            val long = (1..40).joinToString("\n") { "Line $it of a conversation fitted for a taller screen" }
+            assertTrue(!GlassesVoiceImage(screen.display).fits(long))
+            val image = draw(screen.display, long, GlassesStatus("Listening…", R.drawable.ic_mic))
+            save("$name-overflow", image)
+            assertTrue(name, lit(image).all { (x, y) -> inside(screen.display, x, y) })
+        }
+    }
+
+    // Halo's text page showed six conversation lines above the status line; the image's rows follow
+    // the same circle, so it holds as many. Lines short enough for any row count the rows.
+    @Test
+    fun haloHoldsAsManyConversationLinesAsItsTextPageWithinTheCircle() {
+        val transcript =
+            (1..30).flatMap {
+                listOf(
+                    TranscriptEntry(TranscriptSpeaker.USER, "Q$it?", final = true),
+                    TranscriptEntry(TranscriptSpeaker.ASSISTANT, "A$it.", final = true),
+                )
+            }
+        val state = CONVERSATION.copy(transcript = transcript)
+        val textOnly = GlassesLink.Connected(HALO_DISPLAY.copy(imageTypes = null), HaloScreenFit, null)
+        val page = glassesVoiceText(state, true, textOnly).shownText
+        val pageLines = (haloTextMessages(page).first().second as TextPageData).lineTexts.size - 1
+        val screen = SCREENS.toMap().getValue("halo")
+        val frame = glassesVoiceText(state, true, screen)
+        val status = checkNotNull(frame.status)
+        val statusTop = lit(draw(HALO_DISPLAY, "", status)).minOf { it.second }
+        val image = draw(HALO_DISPLAY, frame.text, status)
+        save("halo-capacity", image)
+        val lit = lit(image)
+        assertTrue(lit.all { (x, y) -> inside(HALO_DISPLAY, x, y) })
+        val rows = rowBands(lit.map { it.second }.filter { it < statusTop })
+        assertTrue("$rows image rows, $pageLines page lines", pageLines >= 6 && rows >= pageLines)
+    }
+
+    // Draws [text] above [status] as the owner would on [display].
+    private fun draw(
+        display: Display,
+        text: String,
+        status: GlassesStatus,
+    ): Bitmap = GlassesVoiceImage(display).draw(resources, text, status)
+
+    private fun save(
+        name: String,
+        image: Bitmap,
+    ) {
+        OUTPUT_DIR.mkdirs()
+        OUTPUT_DIR.resolve("$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}
+
+// The pixels [image] lights, as x to y.
+private fun lit(image: Bitmap): List<Pair<Int, Int>> {
+    val pixels = IntArray(image.width * image.height)
+    image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+    return pixels.indices.filter { pixels[it] != Color.BLACK }.map { it % image.width to it / image.width }
+}
+
+// Whether a pixel at [x], [y] lies in [display]'s circle, or in the box of a rectangle's images.
+private fun inside(
+    display: Display,
+    x: Int,
+    y: Int,
+): Boolean {
+    if (display.shape != DisplayShape.Circle) return GlassesImageLayout(display).box.contains(x + 0.5f, y + 0.5f)
+    val radius = display.width / 2.0
+    return hypot(x + 0.5 - radius, y + 0.5 - display.height / 2.0) <= radius
+}
+
+// Counts runs of consecutive lit rows: one per drawn line.
+private fun rowBands(rows: List<Int>): Int {
+    val sorted = rows.distinct().sorted()
+    return sorted.zipWithNext().count { (a, b) -> b - a > 1 } + if (sorted.isEmpty()) 0 else 1
+}

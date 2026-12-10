@@ -1060,16 +1060,37 @@ private fun MicLevelIndicator(micLevel: Float = 0f) {
 // What voice says while it waits for the user, on the phone and on glasses.
 internal const val VOICE_LISTENING_TEXT = "Listening…"
 
+/** What a connected voice session does now, as its status line says it. */
+internal enum class VoiceActivity {
+    CALLING_TOOL,
+    SPEAKING,
+    TRANSCRIBING,
+    THINKING,
+    MUTED,
+    LISTENING,
+}
+
 /**
  * Tool execution outranks speech, speech outranks gateway work, and gateway work outranks muting
  * because a muted user still waits for the reply.
  */
-internal fun voiceStatusText(state: VoiceState): String =
+internal fun voiceActivity(state: VoiceState): VoiceActivity =
     when {
-        state.activeTool != null -> "Calling tool: ${state.activeTool}…"
-        state.speaking -> "Speaking…"
-        state.turnState == TurnState.Transcribing -> "Transcribing…"
-        state.turnState == TurnState.Thinking -> "Thinking…"
-        state.muted -> "Muted"
-        else -> VOICE_LISTENING_TEXT
+        state.activeTool != null -> VoiceActivity.CALLING_TOOL
+        state.speaking -> VoiceActivity.SPEAKING
+        state.turnState == TurnState.Transcribing -> VoiceActivity.TRANSCRIBING
+        state.turnState == TurnState.Thinking -> VoiceActivity.THINKING
+        state.muted -> VoiceActivity.MUTED
+        else -> VoiceActivity.LISTENING
+    }
+
+/** The status line of [state]'s [voiceActivity]. */
+internal fun voiceStatusText(state: VoiceState): String =
+    when (voiceActivity(state)) {
+        VoiceActivity.CALLING_TOOL -> "Calling tool: ${state.activeTool}…"
+        VoiceActivity.SPEAKING -> "Speaking…"
+        VoiceActivity.TRANSCRIBING -> "Transcribing…"
+        VoiceActivity.THINKING -> "Thinking…"
+        VoiceActivity.MUTED -> "Muted"
+        VoiceActivity.LISTENING -> VOICE_LISTENING_TEXT
     }
