@@ -131,7 +131,14 @@ internal sealed interface GlassesLink {
         val display: Display,
         val screenFit: ScreenFit,
         val input: InputDevice?,
-    ) : GlassesLink
+    ) : GlassesLink {
+        /**
+         * The voice image's layout on [display], or null when it draws no images. The connection builds it
+         * once for the owner, which draws it, and the transcript, which fits the conversation to it; both run
+         * on the main thread, as its paints measure for one thread at a time.
+         */
+        val voiceImage: GlassesVoiceImage? = if (display.drawsImages) GlassesVoiceImage(display) else null
+    }
 
     /** The connection ended or failed with [problem]; the owner tries again on its own. */
     data class Reconnecting(
@@ -892,9 +899,8 @@ internal class GlassesOwner(
             mutableSensing.value = glasses as? GlassesSensing
             buzzer = glasses as? GlassesBuzzer
             // Connected last, so whoever sees it finds the glasses' microphone, sensors, and buzzer.
-            mutableState.update {
-                it.copy(link = GlassesLink.Connected(glasses.description, glasses.screenFit, glasses.input))
-            }
+            val link = GlassesLink.Connected(glasses.description, glasses.screenFit, glasses.input)
+            mutableState.update { it.copy(link = link) }
             coroutineScope {
                 if (state.value.logoPinned || frame.value.let { it is GlassesFrame.Text && it.shownText.isBlank() }) {
                     animationJob = launch { play(glasses, LogoAnimation.GREETING) }
@@ -906,7 +912,7 @@ internal class GlassesOwner(
                             animationJob = launch { play(glasses, it.animation, it.hold) }
                         }
                     }
-                val drawing = launch { drawFrames(glasses) }
+                val drawing = launch { drawFrames(glasses, link) }
                 val acting =
                     launch {
                         launch { glasses.actions.collect(::act) }
@@ -1001,83 +1007,85 @@ internal class GlassesOwner(
         }
     }
 
-    // Draws on [glasses] what the connection shows: input inspection, a notice, a phone notification, or
-    // the animation or frame, in that order, until cancelled. The phone keeps what it last sent and sends
-    // nothing for output that equals it, the same text or the same pixels, since a frame that changes in
-    // ways the glasses do not show, such as its source, would otherwise send a whole image again. The voice
-    // image shows the time, so while the glasses show it, and only then, a ticker draws it again as each
-    // minute starts; a blank display or any other screen wakes nothing.
-    private suspend fun drawFrames(glasses: GlassesDisplay) =
-        coroutineScope {
-            val images = glasses as? GlassesImageDisplay
-            // Image glasses with the layout of their voice image.
-            val voice = images?.let { it to GlassesVoiceImage(it.description) }
-            // Counts the minutes that started while the glasses showed the voice image.
-            val ticks = MutableStateFlow(0L)
-            // Whether the glasses show the voice image now.
-            val voiceShown = MutableStateFlow(false)
-            launch {
-                voiceShown.collectLatest { shown ->
-                    while (shown) {
-                        delay(MINUTE_MS - clock() % MINUTE_MS)
-                        ticks.update { it + 1 }
-                    }
+    // Draws on [glasses], connected as [link], what the connection shows: input inspection, a notice, a
+    // phone notification, or the animation or frame, in that order, until cancelled. The phone keeps what
+    // it last sent and sends nothing for output that equals it, the same text or the same pixels, since a
+    // frame that changes in ways the glasses do not show, such as its source, would otherwise send a whole
+    // image again. The voice image shows the time, so while the glasses show it, and only then, a ticker
+    // draws it again as each minute starts; a blank display or any other screen wakes nothing.
+    private suspend fun drawFrames(
+        glasses: GlassesDisplay,
+        link: GlassesLink.Connected,
+    ) = coroutineScope {
+        val images = glasses as? GlassesImageDisplay
+        // Image glasses with the layout of their voice image.
+        val voice = images?.let { display -> link.voiceImage?.let { display to it } }
+        // Counts the minutes that started while the glasses showed the voice image.
+        val ticks = MutableStateFlow(0L)
+        // Whether the glasses show the voice image now.
+        val voiceShown = MutableStateFlow(false)
+        launch {
+            voiceShown.collectLatest { shown ->
+                while (shown) {
+                    delay(MINUTE_MS - clock() % MINUTE_MS)
+                    ticks.update { it + 1 }
                 }
             }
-            var sent: GlassesFrame? = null
-
-            suspend fun send(
-                output: GlassesFrame,
-                show: suspend () -> Unit,
-            ) {
-                if (output.showsAs(sent)) return
-                show()
-                sent = output
-            }
-
-            // The inputs inspection shows, if any, and the minutes counted.
-            val aside =
-                combine(inspections, mutableInputs, ticks) { count, inputs, tick ->
-                    Pair(inputs.takeIf { count > 0 }, tick)
-                }
-            combine(frame, animation, notice, notification, aside) { frame, animation, notice, phone, (inputs, tick) ->
-                when {
-                    inputs != null -> Drawn(GlassesFrame.Text(inspectionText(inputs, glasses.screenFit)))
-                    notice != null -> Drawn(GlassesFrame.Text(notice.message), notice)
-                    phone != null -> Drawn(phone.frame, notification = phone)
-                    else -> drawnWithTick(animation ?: frame, tick)
-                }
-            }.distinctUntilChanged()
-                .collect { (shown, drawnNotice, drawnNotification) ->
-                    var drewVoice = false
-                    when (shown) {
-                        is GlassesFrame.Text -> {
-                            val status = shown.status
-                            if (status != null && voice != null) {
-                                val (display, layout) = voice
-                                val clock = glassesClock(clock())
-                                val image = layout.draw(appContext.resources, shown.text, status, clock)
-                                send(GlassesFrame.Image(image)) { display.showImage(image) }
-                                drewVoice = true
-                            } else {
-                                send(GlassesFrame.Text(shown.shownText)) { glasses.showText(shown.shownText) }
-                            }
-                        }
-
-                        is GlassesFrame.Image -> {
-                            // An image shown before the switch to glasses without images clears them.
-                            if (images != null) {
-                                send(shown) { images.showImage(shown.image) }
-                            } else {
-                                send(GlassesFrame.Text("")) { glasses.showText("") }
-                            }
-                        }
-                    }
-                    voiceShown.value = drewVoice
-                    drawnNotice?.let(::noticeDrawn)
-                    drawnNotification?.drawn?.complete(Unit)
-                }
         }
+        var sent: GlassesFrame? = null
+
+        suspend fun send(
+            output: GlassesFrame,
+            show: suspend () -> Unit,
+        ) {
+            if (output.showsAs(sent)) return
+            show()
+            sent = output
+        }
+
+        // The inputs inspection shows, if any, and the minutes counted.
+        val aside =
+            combine(inspections, mutableInputs, ticks) { count, inputs, tick ->
+                Pair(inputs.takeIf { count > 0 }, tick)
+            }
+        combine(frame, animation, notice, notification, aside) { frame, animation, notice, phone, (inputs, tick) ->
+            when {
+                inputs != null -> Drawn(GlassesFrame.Text(inspectionText(inputs, glasses.screenFit)))
+                notice != null -> Drawn(GlassesFrame.Text(notice.message), notice)
+                phone != null -> Drawn(phone.frame, notification = phone)
+                else -> drawnWithTick(animation ?: frame, tick)
+            }
+        }.distinctUntilChanged()
+            .collect { (shown, drawnNotice, drawnNotification) ->
+                var drewVoice = false
+                when (shown) {
+                    is GlassesFrame.Text -> {
+                        val status = shown.status
+                        if (status != null && voice != null) {
+                            val (display, layout) = voice
+                            val time = glassesClock(clock())
+                            val image = layout.draw(appContext.resources, shown.text, status, time)
+                            send(GlassesFrame.Image(image)) { display.showImage(image) }
+                            drewVoice = true
+                        } else {
+                            send(GlassesFrame.Text(shown.shownText)) { glasses.showText(shown.shownText) }
+                        }
+                    }
+
+                    is GlassesFrame.Image -> {
+                        // An image shown before the switch to glasses without images clears them.
+                        if (images != null) {
+                            send(shown) { images.showImage(shown.image) }
+                        } else {
+                            send(GlassesFrame.Text("")) { glasses.showText("") }
+                        }
+                    }
+                }
+                voiceShown.value = drewVoice
+                drawnNotice?.let(::noticeDrawn)
+                drawnNotification?.drawn?.complete(Unit)
+            }
+    }
 
     private fun hasConnectPermission(): Boolean =
         appContext.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED

@@ -133,11 +133,8 @@ internal fun glassesVoiceText(
     val status = glassesStatus(state)
     if (!transcriptOn) return GlassesFrame.Text("", status)
     val fits: (String) -> Boolean =
-        if (screen.display.drawsImages) {
-            GlassesVoiceImage(screen.display).fits(status)
-        } else {
-            { screen.screenFit.fits(GlassesFrame.Text(it, status).shownText) }
-        }
+        screen.voiceImage?.fits(status)
+            ?: { screen.screenFit.fits(GlassesFrame.Text(it, status).shownText) }
     val text = fitNewest(newestTurns(state), fits)
     // Without words, the frame equals the status line alone, so a change that shows nothing new sends nothing.
     return GlassesFrame.Text(text, status, VoiceWords.of(state).takeIf { text.isNotEmpty() })

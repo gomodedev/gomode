@@ -76,7 +76,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
-import java.util.TimeZone
 
 private const val ADDRESS = "00:11:22:33:44:55"
 private const val OTHER_ADDRESS = "00:11:22:33:44:66"
@@ -100,6 +99,7 @@ private const val G2_MICROPHONE_PACKET_BYTES = 205
 private val G2 = GlassesDevice.EvenG2(G2_PAIR)
 private val STOCK_G2_INPUT =
     InputDevice(listOf(Input.Down, Input.Up, Input.Yes), listOf(InputSourceCapability(InputSource.Head)))
+
 private val FACECLAW_G2_INPUT =
     InputDevice(listOf(Input.Down, Input.No, Input.Up, Input.Yes), listOf(InputSourceCapability(InputSource.Head)))
 
@@ -112,6 +112,9 @@ class GlassesOwnerTest {
     private val transport = ScanningHaloTransport(context)
     private val firmware = FakeG2Firmware()
     private lateinit var owner: GlassesOwner
+
+    // The owner's wall clock, in milliseconds since the epoch; a test moves it.
+    private var wallClock = 0L
 
     @Before
     fun setUp() {
@@ -1304,7 +1307,7 @@ class GlassesOwnerTest {
             assertEquals("You: hello\nHi.\n$VOICE_LISTENING_TEXT", firmware.shownText())
         }
 
-    // The Halo messages of the voice screen of [text] above [status] at the time now.
+    // The Halo messages of the voice screen of [text] above [status] at the owner's time now.
     private fun haloVoiceImage(
         text: String,
         status: GlassesStatus,
@@ -1313,7 +1316,7 @@ class GlassesOwnerTest {
             context.resources,
             text,
             status,
-            glassesClock(System.currentTimeMillis()),
+            glassesClock(wallClock),
         ),
     )
 
@@ -1349,38 +1352,30 @@ class GlassesOwnerTest {
         }
 
     // The clock turns only on a voice image that shows, so the glasses never draw on their own while blank.
-    // Robolectric keeps the phone's wall time real, so a time zone change turns the clock instead.
     @Test
-    fun theVoiceImageDrawsAgainEachMinuteOnlyWhileItShows() {
-        val zone = TimeZone.getDefault()
-        try {
-            TimeZone.setDefault(TimeZone.getTimeZone("GMT"))
-            runOwnerTest {
-                connectSavedGlasses()
-                val halo = transport.halos.single()
-                owner.show(GlassesFrame.Text("Hi.", LISTENING, source = 1))
-                runCurrent()
-                val before = haloVoiceImage("Hi.", LISTENING)
-                assertTrue(halo.lastSent(before))
+    fun theVoiceImageDrawsAgainEachMinuteOnlyWhileItShows() =
+        runOwnerTest {
+            connectSavedGlasses()
+            val halo = transport.halos.single()
+            owner.show(GlassesFrame.Text("Hi.", LISTENING, source = 1))
+            runCurrent()
+            val before = haloVoiceImage("Hi.", LISTENING)
+            assertTrue(halo.lastSent(before))
 
-                TimeZone.setDefault(TimeZone.getTimeZone("GMT+01:00"))
-                advanceTimeBy(60_000)
-                runCurrent()
-                assertFalse(halo.lastSent(before))
-                assertTrue(halo.lastSent(haloVoiceImage("Hi.", LISTENING)))
+            wallClock += Duration.ofMinutes(1).toMillis()
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertFalse(halo.lastSent(before))
+            assertTrue(halo.lastSent(haloVoiceImage("Hi.", LISTENING)))
 
-                owner.show(GlassesFrame.Text(""))
-                runCurrent()
-                val sent = halo.messages.size
-                TimeZone.setDefault(TimeZone.getTimeZone("GMT+02:00"))
-                advanceTimeBy(5 * 60_000)
-                runCurrent()
-                assertEquals(sent, halo.messages.size)
-            }
-        } finally {
-            TimeZone.setDefault(zone)
+            owner.show(GlassesFrame.Text(""))
+            runCurrent()
+            val sent = halo.messages.size
+            wallClock += Duration.ofMinutes(5).toMillis()
+            advanceTimeBy(5 * 60_000)
+            runCurrent()
+            assertEquals(sent, halo.messages.size)
         }
-    }
 
     @Test
     fun aNoticeEndsTheGreeting() =
@@ -1479,6 +1474,7 @@ class GlassesOwnerTest {
                     firmware.connector,
                     VoiceIssues(),
                     ioDispatcher = StandardTestDispatcher(testScheduler),
+                    clock = { wallClock },
                 )
             body()
         }
