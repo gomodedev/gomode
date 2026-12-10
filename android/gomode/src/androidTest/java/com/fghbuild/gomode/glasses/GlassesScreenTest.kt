@@ -16,12 +16,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import com.fghbuild.eveng2.G2Arm
+import com.fghbuild.eveng2.G2ArmConnector
+import com.fghbuild.eveng2.G2ArmLink
 import com.fghbuild.eveng2.G2Pair
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.gomode.GOMODE_DEFAULT_TIMEOUT_MS
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.GoModeE2eTestBase
 import com.fghbuild.gomode.data.GlassesDevice
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertNotEquals
@@ -55,6 +58,7 @@ class GlassesScreenTest : GoModeE2eTestBase() {
             app.glassesOwner.stopScan()
             app.glassesOwner.disconnect()
         }
+        app.g2ArmConnector = null
     }
 
     @Test
@@ -94,10 +98,14 @@ class GlassesScreenTest : GoModeE2eTestBase() {
 
     @Test
     fun savedEvenG2StaysLinkedAcrossActivityReplacementUntilDisconnected() {
+        // The platform would pair with the right arm until its 35 s page timeout, after the test, and
+        // then toast "Can't communicate with" over the next one; public APIs cannot cancel a pairing.
+        app.g2ArmConnector = PendingG2Arms
         savedGlassesStayLinkedAcrossActivityReplacement(GlassesDevice.EvenG2(UNREACHABLE_G2), UNREACHABLE_SERIAL)
     }
 
-    // Both models connect through the platform's Bluetooth stack, which retries the unreachable glasses.
+    // Halo connects through the platform's Bluetooth stack, which retries the unreachable glasses; Even G2
+    // arms wait in PendingG2Arms. Either way the link stays connecting until Disconnect.
     private fun savedGlassesStayLinkedAcrossActivityReplacement(
         glasses: GlassesDevice,
         identity: String,
@@ -143,4 +151,14 @@ class GlassesScreenTest : GoModeE2eTestBase() {
             composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
         }
     }
+}
+
+// Arms that never answer: bonding waits until the session ends it.
+private object PendingG2Arms : G2ArmConnector {
+    override suspend fun bond(arm: G2Arm): Unit = awaitCancellation()
+
+    override suspend fun connect(
+        arm: G2Arm,
+        background: Boolean,
+    ): G2ArmLink = awaitCancellation()
 }

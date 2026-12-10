@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 
-from android_devices import adb_path, ready_device_serials
+from android_devices import adb_path, claim_device, ready_device_serials
 
 
 def main() -> int:
@@ -21,6 +21,7 @@ def main() -> int:
 
     apk = "android/gomode/build/outputs/apk/release/gomode-release.apk"
     for serial in ready:
+        claim_device(serial)
         print(f"Installing Go Mode on {serial}", flush=True)
         subprocess.run([adb, "-s", serial, "install", "-r", apk], check=True)
         subprocess.run(

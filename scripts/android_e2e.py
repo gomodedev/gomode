@@ -33,6 +33,7 @@ from collections.abc import Iterator
 
 from android_devices import (
     adb_path,
+    claim_device,
     ensure_emulator_ipv4_route,
     lock_screen,
     print_failure,
@@ -812,6 +813,7 @@ def main() -> int:
         if len(emulators) != 1:
             raise RuntimeError(f"Expected one ready emulator, found {len(emulators)}; set ANDROID_SERIAL")
         serial = emulators[0]
+    claim_device(serial)
     require_emulator(adb, serial)
     require_no_models(adb, serial)
     # A previous run or a person can leave the screen off or locked, which fails UI tests.

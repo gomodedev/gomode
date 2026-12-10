@@ -1,12 +1,15 @@
 """Locate Android adb, select connected devices, and keep the stock emulator routed, awake, and unlocked."""
 
+import fcntl
 import os
 import pathlib
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from typing import TextIO
 
 from android_sdk import AVD_NAME
 
@@ -63,6 +66,29 @@ def selected_device_serial(adb: str) -> str:
     if len(ready) != 1:
         raise RuntimeError(f"Expected one ready Android device, found {len(ready)}; set ANDROID_SERIAL")
     return ready[0]
+
+
+# Open device lock files; the kernel releases each lock when the process exits, however it exits.
+_CLAIMS: dict[str, TextIO] = {}
+
+
+def claim_device(serial: str) -> None:
+    """Hold serial for the rest of this process, or fail at once when another run holds it.
+
+    Runs that install APKs or change device state take it before their first change: two such runs on
+    one device reinstall the app under each other and can leave fixture state, such as a PIN, behind.
+    The lock lives in the host's temporary directory, so runs from every checkout share it.
+    """
+    if serial in _CLAIMS:
+        return
+    path = pathlib.Path(tempfile.gettempdir()) / f"gomode-android-{serial}.lock"
+    handle = path.open("a", encoding="utf-8")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        raise RuntimeError(f"Another Go Mode run is using {serial}; wait for it to end") from None
+    _CLAIMS[serial] = handle
 
 
 def print_failure(error: BaseException) -> None:

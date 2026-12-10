@@ -9,6 +9,9 @@ import android.util.AtomicFile
 import androidx.annotation.VisibleForTesting
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.work.Configuration
+import com.fghbuild.eveng2.G2Arm
+import com.fghbuild.eveng2.G2ArmConnector
+import com.fghbuild.eveng2.G2ArmLink
 import com.fghbuild.eveng2.G2GattConnector
 import com.fghbuild.eveng2.G2Scanner
 import com.fghbuild.gomode.data.LocalLlmModel
@@ -158,6 +161,13 @@ class GoModeApplication :
         val voice: GlassesVoiceOwner,
     )
 
+    // Bonds and connects Even G2 arms when set; otherwise the platform does. Only instrumentation sets it:
+    // pairing with unreachable arms runs on in the platform after its test ends, and Android then shows
+    // a toast over whatever runs next.
+    @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
+    @Volatile
+    internal var g2ArmConnector: G2ArmConnector? = null
+
     // Created at the first read of either owner: no glasses connect before then.
     private val glassesDelegate =
         lazy {
@@ -168,12 +178,24 @@ class GoModeApplication :
                     settingsRepository,
                     HaloConnection(this),
                     G2Scanner(this),
-                    G2GattConnector(this),
+                    platformOr(G2GattConnector(this)),
                     voiceIssues,
                 )
             Glasses(owner, attachGlasses(owner))
         }
     internal val glassesOwner: GlassesOwner get() = glassesDelegate.value.owner
+
+    // Reads g2ArmConnector at each call, since the glasses owner outlives the tests that set it.
+    private fun platformOr(platform: G2ArmConnector): G2ArmConnector =
+        object : G2ArmConnector {
+            override suspend fun bond(arm: G2Arm) = (g2ArmConnector ?: platform).bond(arm)
+
+            override suspend fun connect(
+                arm: G2Arm,
+                background: Boolean,
+            ): G2ArmLink = (g2ArmConnector ?: platform).connect(arm, background)
+        }
+
     internal val glassesVoiceOwner: GlassesVoiceOwner get() = glassesDelegate.value.voice
 
     /**

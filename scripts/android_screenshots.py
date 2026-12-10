@@ -3,7 +3,9 @@
 
 The runner renders the real Go Mode app twice in each system appearance against
 a host-neutral demo, compares decoded pixels, then publishes lossless WebP images
-named <scene>-light.webp and <scene>-dark.webp. It builds and installs the APKs
+named <scene>-light.webp and <scene>-dark.webp. Unlike the browser, the device
+draws over the app on its own schedule; the second pass catches such intrusions,
+such as a system toast that an earlier run's Bluetooth pairing raised. It builds and installs the APKs
 once for all passes. First, without the emulator, it records the glasses
 animations twice through the GlassesAnimationCaptureTest unit test, requires
 identical bytes, and publishes them as animated lossless WebP named
@@ -25,7 +27,7 @@ import tempfile
 import threading
 import time
 
-from android_devices import adb_path, print_failure, selected_device_serial
+from android_devices import adb_path, claim_device, print_failure, selected_device_serial
 from android_e2e import FixtureHandler, gradle, prepare_apks, require_emulator, run_capture_tests
 from screenshot_publish import (
     dimensions,
@@ -282,6 +284,7 @@ def _capture() -> int:
     """Own selection, fixture/device mutations, publication and restoration under the run lock."""
     adb = adb_path()
     serial = selected_device_serial(adb)
+    claim_device(serial)
     require_emulator(adb, serial)
     recover_images(ROOT, PUBLISHED, validate_previous_android_images)
     recover_images(ROOT, PUBLISHED_GLASSES, validate_previous_glasses_animations)
