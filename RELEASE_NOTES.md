@@ -17,6 +17,8 @@
   the line follows **Server tools**, as on web.
 - Web `VoiceSettings` renders `tabAction`, such as the overlay's Close button, at the inline end of the
   **Voice** heading, at the panel's top right, instead of in the setup row.
+- The Android **Glasses** screen drops the Auto-connect explanation and the Even G2 arm addresses, whose serial
+  already names them. While a scan runs, a spinner shows beside **Devices** in place of "No Halo or Even G2 found."
 - When voice starts, Android glasses keep the Go Mode logo up until the session listens, then say
   **Listening…** while unmuted until the first words show, whether or not the transcript setting is on.
   Before, the logo left after 1.5 s and the glasses went blank while voice connected.

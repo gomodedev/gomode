@@ -2,6 +2,7 @@
 package com.fghbuild.gomode.ui.glasses
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.app.KeyguardManager
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
@@ -25,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,6 +62,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -161,11 +164,6 @@ internal fun GlassesScreen(
             }
 
             ListItem(
-                supportingContent = {
-                    Text(
-                        "Connect to the saved glasses now, whenever Go Mode opens, and when they come back.",
-                    )
-                },
                 trailingContent = {
                     Switch(
                         checked = state.autoConnect,
@@ -218,8 +216,12 @@ internal fun GlassesScreen(
                 )
             }
 
-            Text("Devices", style = MaterialTheme.typography.titleMedium)
-            if (state.devices.isEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Devices", style = MaterialTheme.typography.titleMedium)
+                if (state.scanning) ScanningIndicator()
+            }
+            // While a scan runs, its indicator says the list may still grow.
+            if (state.devices.isEmpty() && !state.scanning) {
                 Text(
                     text = "No Halo or Even G2 found.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -244,6 +246,23 @@ internal fun GlassesScreen(
                 )
             }
         }
+    }
+}
+
+// A spinner while a scan runs. With animations removed, a frozen spinner is a speck, so the word
+// replaces it. Screen readers skip both: the Stop scan button already says a scan runs.
+@Composable
+private fun ScanningIndicator() {
+    val modifier = Modifier.clearAndSetSemantics { testTag = "gomode-glasses-scanning" }
+    if (ValueAnimator.areAnimatorsEnabled()) {
+        CircularProgressIndicator(strokeWidth = 2.dp, modifier = modifier.size(16.dp))
+    } else {
+        Text(
+            "Scanning…",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = modifier,
+        )
     }
 }
 
@@ -439,16 +458,15 @@ private fun GlassesRow(
     linked: Boolean,
     onConnect: () -> Unit,
 ) {
+    // An Even G2's name already holds its serial, which tells pairs apart; a Halo needs its address.
     val detail =
         when (val device = scanned.device) {
             is GlassesDevice.Halo -> "${device.address} · ${scanned.rssi} dBm"
-
-            // One arm per line: two addresses do not fit beside the button on one line.
-            is GlassesDevice.EvenG2 -> "Left ${device.pair.left.address}\nRight ${device.pair.right.address}"
+            is GlassesDevice.EvenG2 -> null
         }
     ListItem(
         modifier = Modifier.testTag("gomode-glasses-found"),
-        supportingContent = { Text(detail) },
+        supportingContent = detail?.let { { Text(it) } },
         trailingContent = {
             Button(onClick = onConnect, enabled = !linked) {
                 Text("Connect")

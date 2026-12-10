@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -66,8 +67,13 @@ class GlassesScreenTest : GoModeE2eTestBase() {
         composeRule.onNodeWithTag("gomode-glasses-scan").performClick()
         // The emulator's Bluetooth stack scans for both models; no glasses advertise there.
         waitForTag("gomode-glasses-stop-scan")
+        // A running scan shows its indicator instead of claiming nothing was found.
+        composeRule.onNodeWithTag("gomode-glasses-scanning").assertExists()
+        composeRule.onNodeWithText("No Halo or Even G2 found.").assertDoesNotExist()
         composeRule.onNodeWithTag("gomode-glasses-stop-scan").performClick()
         waitForTag("gomode-glasses-scan")
+        composeRule.onNodeWithTag("gomode-glasses-scanning").assertDoesNotExist()
+        composeRule.onNodeWithText("No Halo or Even G2 found.").assertExists()
         composeRule.onNodeWithTag("gomode-glasses-error").assertDoesNotExist()
 
         composeRule.onNodeWithTag("gomode-glasses-auto-connect").assertIsOff().performClick()
