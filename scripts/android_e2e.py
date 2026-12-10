@@ -5,7 +5,8 @@ Real model inference/transfers and documentation captures are excluded; run
 @ModelAcceptance through Gradle. The script refuses a device holding model files
 and fails a run whose logcat shows a local model load. Use
 --module and --class for focused app or independent Telecom instrumentation, and
---ci for the subset that skips @LocalEmulatorOnly variants. Without --class, the
+--ci for the subset that skips @LocalEmulatorOnly variants. --shard splits one
+module's instrumentation across emulators, so CI runs it in parallel jobs. Without --class, the
 debug app's locked-voice scenario runs last, outside instrumentation, on a
 PIN-locked screen whose PIN it always removes. A failed run ends with one command per
 module that reruns only its failed tests on the APKs it installed.
@@ -741,6 +742,18 @@ def run_capture_tests(port: int, arguments: dict[str, str], serial: str) -> int:
         return 0 if result.passed and result.tests else 1
 
 
+def shard(value: str) -> tuple[int, int]:
+    """Parse INDEX/COUNT into AndroidJUnitRunner's zero-based shardIndex and numShards."""
+    index, _, count = value.partition("/")
+    try:
+        parsed = int(index), int(count)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected INDEX/COUNT, got {value!r}") from None
+    if not 0 <= parsed[0] < parsed[1]:
+        raise argparse.ArgumentTypeError(f"expected 0 <= INDEX < COUNT, got {value!r}")
+    return parsed
+
+
 def exit_on_signal(signum: int, _frame: object) -> None:
     raise SystemExit(128 + signum)
 
@@ -760,8 +773,17 @@ def main() -> int:
     )
     parser.add_argument("--ci", action="store_true", help="skip @LocalEmulatorOnly variants to fit slower CI runners")
     parser.add_argument("--skip-build", action="store_true", help="install existing APKs without invoking Gradle")
+    parser.add_argument(
+        "--shard",
+        type=shard,
+        metavar="INDEX/COUNT",
+        help="run the zero-based INDEX of COUNT runner shards of --module app or telecom",
+    )
     parser.add_argument("--verbose", action="store_true", help="log every Gradle task and its outcome")
     args = parser.parse_args()
+    # The locked-voice scenario runs outside instrumentation, so every shard would repeat it.
+    if args.shard and args.module not in ("app", "telecom"):
+        parser.error("--shard requires --module app or --module telecom")
     module = args.module or ("app" if args.test_class else None)
     adb = adb_path()
     if os.environ.get("ANDROID_SERIAL"):
@@ -778,6 +800,9 @@ def main() -> int:
     started = time.monotonic()
     prepare_apks(adb, serial, module in (None, "telecom"), args.verbose, args.skip_build)
     selection = {"class": args.test_class} if args.test_class else {}
+    if args.shard:
+        # The runner hashes each test to one shard, in discovery and in the run alike.
+        selection |= {"shardIndex": str(args.shard[0]), "numShards": str(args.shard[1])}
     app_excluded = [*EXCLUDED, APP_LOCAL_ONLY] if args.ci else EXCLUDED
     telecom_excluded = {"notAnnotation": TELECOM_LOCAL_ONLY} if args.ci else {}
     # Each suite's result, keyed by the --module that reruns it.

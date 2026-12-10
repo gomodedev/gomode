@@ -1,6 +1,6 @@
 # Build and verification targets for the standalone Go Mode contracts and shell.
 .DEFAULT_GOAL := help
-.PHONY: android-e2e android-e2e-ci android-lint android-push android-sdk android-start-emulator android-stop-emulator android-test benchmark build custom-gcl fix frontend-build git-hooks help lint-variants screenshots-update test test-smoke upgrade verify
+.PHONY: android-e2e android-e2e-apks android-e2e-ci android-lint android-push android-sdk android-start-emulator android-stop-emulator android-test benchmark build custom-gcl fix frontend-build git-hooks help lint-variants screenshots-update test test-smoke upgrade verify
 
 ANDROID_LINT_TASKS := \
 	:car-dial-fixture:ktlintCheck \
@@ -32,6 +32,17 @@ ANDROID_TEST_TASKS := \
 	:mcp-sdk:assemble \
 	:oauth-sdk:assemble \
 	:voicegateway-sdk:assemble
+
+# The app and Telecom fixture APKs that android-e2e-ci installs.
+ANDROID_E2E_APK_TASKS := \
+	:car-dial-fixture:assembleDebug \
+	:car-dial-fixture:assembleDebugAndroidTest \
+	:gomode:assembleDebug \
+	:gomode:assembleDebugAndroidTest
+
+# Arguments of scripts/android_e2e.py that select one CI job's tests, such as
+# '--module app --shard 0/2'; empty runs every model-free suite.
+ANDROID_E2E_SELECTION ?=
 
 # ANDROID_VERBOSE=true replaces Gradle's --quiet with a plain log of every task
 # and its outcome, so gate logs show which Android checks ran.
@@ -197,10 +208,15 @@ android-e2e:
 	@uv run --locked python scripts/android_start_emulator.py --auto-reuse
 	@uv run --locked python scripts/android_e2e.py $(E2E_LOG_ARGS)
 
-# Slow: runs the CI subset of model-free emulator tests, reusing APKs built by make android-test.
+# Builds the APKs that android-e2e-ci installs, so CI builds them once for its test shards.
+android-e2e-apks: android-sdk
+	@cd ./android && ./gradlew $(ANDROID_E2E_APK_TASKS) $(GRADLE_LOG_ARGS)
+
+# Slow: runs the CI subset of model-free emulator tests in ANDROID_E2E_SELECTION,
+# reusing APKs built by make android-e2e-apks or make android-test.
 android-e2e-ci:
 	@uv run --locked python scripts/android_start_emulator.py --auto-reuse
-	@uv run --locked python scripts/android_e2e.py --ci --skip-build $(E2E_LOG_ARGS)
+	@uv run --locked python scripts/android_e2e.py --ci --skip-build $(ANDROID_E2E_SELECTION) $(E2E_LOG_ARGS)
 
 # Slow: runs the real app on the emulator twice, requires matching passes, and
 # publishes lossless WebP files.

@@ -6,13 +6,14 @@ on:
 permissions:
   contents: read
 
+env:
+  ANDROID_HOME: /usr/local/lib/android/sdk
+
 jobs:
-  android:
-    name: Build and test Android
+  check:
+    name: Lint and unit test Android
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
@@ -21,6 +22,75 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v6
+      - name: Lint and test Android
+        run: make android-lint android-test
+      - name: Upload Android results on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-check-failure-results
+          path: |
+            android/gomode/build/halo-emulator/
+            android/gomode/build/reports/lint-results-debug.xml
+            android/gomode/build/reports/tests/
+            android/gomode/build/test-results/
+            android/car-dial-fixture/build/reports/
+            android/evenG2/build/reports/tests/
+            android/evenG2/build/test-results/
+            android/halo/build/reports/tests/
+            android/halo/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  apks:
+    name: Build Android test APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build the APKs that the emulator tests install
+        run: make android-e2e-apks
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-e2e-apks
+          path: |
+            android/car-dial-fixture/build/outputs/apk/
+            android/gomode/build/outputs/apk/
+          if-no-files-found: error
+          retention-days: 1
+
+  e2e:
+    name: Emulator tests (${{ matrix.name }})
+    needs: apks
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      # Each shard reports its own failures; one failing shard must not hide another's.
+      fail-fast: false
+      matrix:
+        include:
+          - name: app 1 of 2
+            selection: --module app --shard 0/2
+          - name: app 2 of 2
+            selection: --module app --shard 1/2
+          - name: Telecom
+            selection: --module telecom
+          - name: locked voice
+            selection: --module locked-voice
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      # sdkmanager, which provisions the emulator, runs on Java.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
       # setup-go's cache key needs an exact go.sum match, which nearly every
       # dependency roll changes; restore the newest entry for this OS instead.
       - uses: actions/setup-go@v7
@@ -34,8 +104,10 @@ jobs:
             ~/go/pkg/mod
           key: android-e2e-go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: android-e2e-go-${{ runner.os }}-
-      - name: Lint and test Android
-        run: make android-lint android-test
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-e2e-apks
+          path: android
       - name: Enable KVM
         shell: bash
         run: |
@@ -44,24 +116,15 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Run the CI subset of model-free Android tests
+        env:
+          ANDROID_E2E_SELECTION: ${{ matrix.selection }}
         run: make android-e2e-ci
       - name: Upload Android results on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: android-failure-results
+          name: android-e2e-failure-results-${{ strategy.job-index }}
           path: |
-            android/gomode/build/halo-emulator/
-            android/gomode/build/reports/lint-results-debug.xml
-            android/gomode/build/reports/tests/
-            android/gomode/build/test-results/
-            android/car-dial-fixture/build/reports/
-            android/evenG2/build/reports/tests/
-            android/evenG2/build/test-results/
-            android/halo/build/reports/tests/
-            android/halo/build/test-results/
-            android/gomode/build/reports/androidTests/connected/
-            android/gomode/build/outputs/androidTest-results/connected/
             android/gomode/build/outputs/model-free-tests/
             /tmp/gomode_test_stock-emulator.log
           if-no-files-found: ignore
