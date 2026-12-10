@@ -287,6 +287,8 @@ class CarDialServerSwitchTest {
                         PackageManager.DONT_KILL_APP,
                     )
                     previousHolders.forEach { device.executeShellCommand("cmd role add-role-holder $role $it") }
+                    cookie.close()
+                    bearer.close()
                 }
             }
         }
