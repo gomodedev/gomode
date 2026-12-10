@@ -90,7 +90,7 @@ help:
 	@printf '  %-27s - %s\n' 'make android-push' 'Build and install Go Mode on connected devices'
 	@printf '  %-27s - %s\n' 'make android-start-emulator' 'Provision, start, or reuse the Android emulator'
 	@printf '  %-27s - %s\n' 'make android-stop-emulator' 'Stop the Android emulator'
-	@printf '  %-27s - %s\n' 'make screenshots-update' 'Capture and publish repeatable native Android scenes'
+	@printf '  %-27s - %s\n' 'make screenshots-update' 'Capture and publish repeatable web and Android scenes'
 	@printf '  %-27s - %s\n' 'make git-hooks' 'Install versioned Git hooks'
 	@printf '  %-27s - %s\n' 'make upgrade' 'Upgrade Go and pnpm dependencies'
 	@echo ''
@@ -218,8 +218,9 @@ android-e2e-ci:
 	@uv run --locked python scripts/android_start_emulator.py --auto-reuse
 	@uv run --locked python scripts/android_e2e.py --ci --skip-build $(ANDROID_E2E_SELECTION) $(E2E_LOG_ARGS)
 
-# Slow: runs the real app on the emulator twice, requires matching passes, and
-# publishes lossless WebP files.
-screenshots-update: android-sdk
+# Slow: renders the browser voice preview once, and the real app on the emulator
+# twice with matching passes, and publishes lossless WebP files.
+screenshots-update: android-sdk node_modules/.modules.yaml
+	@uv run --locked python scripts/web_screenshots.py
 	@uv run --locked python scripts/android_start_emulator.py --auto-reuse
 	@uv run --locked python scripts/android_screenshots.py

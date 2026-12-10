@@ -3,7 +3,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { defaultVoiceMessages } from "../../web/src/VoiceMessages";
 import VoiceOverlay from "../../web/src/VoiceOverlay";
-import { voiceSession, type TranscriptEntry } from "../../web/src/VoiceSession";
+import { configureVoiceGateway, voiceSession, type TranscriptEntry } from "../../web/src/VoiceSession";
 import { voiceMessages as de } from "../../web/src/voiceMessages/de";
 import { voiceMessages as es } from "../../web/src/voiceMessages/es";
 import { voiceMessages as fr } from "../../web/src/voiceMessages/fr";
@@ -19,20 +19,22 @@ const translated = lang === "de" || lang === "es" || lang === "fr" ? lang : null
 const messages = translated === null ? defaultVoiceMessages : translations[translated];
 document.documentElement.lang = translated ?? "en";
 
-// The Android documentation fixture serves the same choices, so both platforms' captures compare.
-// ?choices=loading keeps discovery pending; ?choices=error fails it, as an unreachable gateway does.
+// The Android documentation fixture advertises the same gateway, choices, and version, so both platforms'
+// captures compare. ?choices=loading keeps discovery pending; ?choices=error fails it, as an unreachable gateway
+// does. The preview never connects, so the gateway needs no server.
+configureVoiceGateway("http://localhost:3479/", null);
 const choicesScene = new URLSearchParams(location.search).get("choices");
+const json = (body: unknown) =>
+  Promise.resolve(new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
 const originalFetch = window.fetch.bind(window);
-window.fetch = (input, init) =>
-  (input instanceof Request ? input.url : String(input)).endsWith("/voice/choices")
-    ? choicesScene === "loading"
-      ? new Promise<Response>(() => {})
-      : choicesScene === "error"
-        ? Promise.reject(new TypeError("Failed to fetch"))
-        : Promise.resolve(
-            new Response(JSON.stringify(voiceChoices), { headers: { "Content-Type": "application/json" } }),
-          )
-    : originalFetch(input, init);
+window.fetch = (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  if (url.endsWith("/voice/info")) return json({ version: "v0.7.1" });
+  if (!url.endsWith("/voice/choices")) return originalFetch(input, init);
+  if (choicesScene === "loading") return new Promise<Response>(() => {});
+  if (choicesScene === "error") return Promise.reject(new TypeError("Failed to fetch"));
+  return json(voiceChoices);
+};
 
 // Installed voices vary by platform and load after the first paint, which made captures depend on timing.
 // A fixed catalog covers each shipped translation; en-GB's long names exercise the picker's widest option.

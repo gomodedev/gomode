@@ -1,13 +1,75 @@
 """Validate screenshot images, serialize managed operations, and preserve recoverable prior versions."""
 
 import fcntl
+import json
 import pathlib
 import shutil
+import subprocess
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 MAX_IMAGE_BYTES = 16_000_000
+
+
+def dimensions(path: pathlib.Path) -> tuple[int, int]:
+    """Return an image's decoded width and height."""
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "json",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    stream = json.loads(result.stdout)["streams"][0]
+    return stream["width"], stream["height"]
+
+
+def pixels(path: pathlib.Path) -> bytes:
+    """Return an image's decoded RGB pixels for exact comparison."""
+    width, height = dimensions(path)
+    if width * height > 4_000_000:
+        raise RuntimeError(f"Capture exceeds the 4-megapixel comparison bound: {path.name}")
+    return subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-threads",
+            "1",
+            "-i",
+            str(path),
+            "-threads",
+            "1",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "-",
+        ],
+        check=True,
+        capture_output=True,
+    ).stdout
+
+
+def encode_lossless_webp(source: pathlib.Path, destination: pathlib.Path) -> None:
+    """Encode one image as lossless WebP and verify that it decodes."""
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-threads", "1", "-i", str(source)]
+        + ["-threads", "1", "-lossless", "1", str(destination)],
+        check=True,
+    )
+    dimensions(destination)
 
 
 def validate_images(

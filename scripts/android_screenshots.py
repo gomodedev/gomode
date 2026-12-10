@@ -16,7 +16,6 @@ The emulator must use the en-US display locale. Run through
 import argparse
 import concurrent.futures
 import http.server
-import json
 import pathlib
 import re
 import shutil
@@ -28,7 +27,15 @@ import time
 
 from android_devices import adb_path, print_failure, selected_device_serial
 from android_e2e import FixtureHandler, gradle, prepare_apks, require_emulator, run_capture_tests
-from screenshot_publish import publication_lock, publish_images, recover_images, validate_images
+from screenshot_publish import (
+    dimensions,
+    encode_lossless_webp,
+    pixels,
+    publication_lock,
+    publish_images,
+    recover_images,
+    validate_images,
+)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PUBLISHED = ROOT / "e2e" / "screenshots" / "android"
@@ -170,54 +177,6 @@ def animated_webp_dimensions(path: pathlib.Path) -> tuple[int, int]:
     return int.from_bytes(header[24:27], "little") + 1, int.from_bytes(header[27:30], "little") + 1
 
 
-def dimensions(path: pathlib.Path) -> tuple[int, int]:
-    result = subprocess.run(
-        [
-            "ffprobe",
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "stream=width,height",
-            "-of",
-            "json",
-            str(path),
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    stream = json.loads(result.stdout)["streams"][0]
-    return stream["width"], stream["height"]
-
-
-def pixels(path: pathlib.Path) -> bytes:
-    width, height = dimensions(path)
-    if width * height > 4_000_000:
-        raise RuntimeError(f"Capture exceeds the 4-megapixel comparison bound: {path.name}")
-    return subprocess.run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-threads",
-            "1",
-            "-i",
-            str(path),
-            "-threads",
-            "1",
-            "-pix_fmt",
-            "rgb24",
-            "-f",
-            "rawvideo",
-            "-",
-        ],
-        check=True,
-        capture_output=True,
-    ).stdout
-
-
 def status_bar_height(adb: str, serial: str) -> int:
     windows = adb_command(adb, serial, "shell", "dumpsys", "window", "displays")
     heights = {int(value) for value in re.findall(r"type=statusBars frame=\[0,0\]\[\d+,(\d+)\]", windows)}
@@ -256,26 +215,7 @@ def compare(first: pathlib.Path, second: pathlib.Path, status_height: int) -> No
 
 
 def encode(source: pathlib.Path, output: pathlib.Path, name: str, appearance: str) -> None:
-    destination = output / f"{name}-{appearance}.webp"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-y",
-            "-threads",
-            "1",
-            "-i",
-            str(source / f"{name}.png"),
-            "-threads",
-            "1",
-            "-lossless",
-            "1",
-            str(destination),
-        ],
-        check=True,
-    )
-    dimensions(destination)
+    encode_lossless_webp(source / f"{name}.png", output / f"{name}-{appearance}.webp")
 
 
 def validate_android_images(directory: pathlib.Path, expected_files: frozenset[str] | None) -> None:

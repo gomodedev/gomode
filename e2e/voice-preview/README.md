@@ -116,7 +116,7 @@ conversation turns, and a long running tool name. These are layout references,
 not pixel-comparison goldens or live voice sessions. Android renders the real
 `VoicePanel` with the shared page in a WebView under the app theme. It does not
 exercise the full app navigation or gateway. Web renders the real `VoiceOverlay`
-with seeded session state and a stubbed voice-choice response.
+with seeded session state and stubbed gateway choice and info responses.
 
 Inspect all three after changing shared controls. Check long activity, short
 activity, transcript scrolling, 320 px width, 200% browser zoom, and Android
@@ -216,11 +216,11 @@ exercises dismissal, both denials, and the actual Settings grant on the stock em
 The [Android reference](../screenshots/voice/android-microphone-denied.webp) uses
 the standalone hosted-shell fixture and the production app.
 
-Web shows instructions for browser site permissions and an Enable microphone
-action. A grant updates the notice without connecting; temporary permission
-streams are released. The [web reference](../screenshots/voice/web-microphone-denied.webp)
+Web replaces the start control with Enable microphone and shows instructions for
+browser site permissions. A grant updates the notice without connecting; temporary
+permission streams are released. The [web reference](../screenshots/voice/web-microphone-denied.webp)
 uses the controlled preview at 320 × 740 with the microphone permission reported
-denied, including a real click on Enable microphone. This verifies permission
+denied, after a real click on Enable microphone. This verifies permission
 recovery UI, not gateway transport. Blocked cloud voice playback has an
 independent Enable sound action that preserves the connection.
 
@@ -235,94 +235,25 @@ device and a click on Enable microphone exercises the real rejection path.
 
 ## Refresh web references
 
-Run from the repository root after `pnpm install --frozen-lockfile`:
+`make screenshots-update` runs [`scripts/web_screenshots.py`](../../scripts/web_screenshots.py)
+before the Android captures. It serves the preview, captures every `web-*.webp`
+reference through isolated `agent-browser` sessions, and replaces only those
+files; the Android references beside them come from instrumented tests. The script holds each reference's viewport and
+steps; its flows document why each one waits, reloads, or clears storage.
+
+To inspect a scene by hand, serve the preview from the repository root after
+`pnpm install --frozen-lockfile`:
 
 ```bash
 node scripts/voice_preview.mjs
 ```
 
-Stop it with Ctrl-C. Stop a background server by its exact command line;
-`pkill -f voice_preview.mjs` also matches, and kills, any shell whose command
-line names the script:
+Stop a background server by its exact command line; `pkill -f voice_preview.mjs`
+also matches, and kills, any shell whose command line names the script:
 
 ```bash
 kill $(pgrep -f '^node scripts/voice_preview.mjs')
 ```
-
-In another terminal, use an isolated `agent-browser` session:
-
-```bash
-agent-browser --session voice-reference open http://127.0.0.1:4179/
-agent-browser --session voice-reference eval 'localStorage.clear()'
-agent-browser --session voice-reference set viewport 390 844
-agent-browser --session voice-reference reload
-agent-browser --session voice-reference screenshot /tmp/gomode-voice-mobile.png
-agent-browser --session voice-reference click '[aria-label="Hide transcript"]'
-agent-browser --session voice-reference screenshot /tmp/gomode-voice-mobile-hidden.png
-agent-browser --session voice-reference click '[aria-label="End voice session"]'
-agent-browser --session voice-reference screenshot /tmp/gomode-voice-mobile-idle.png
-agent-browser --session voice-reference set viewport 1440 900
-agent-browser --session voice-reference reload
-agent-browser --session voice-reference screenshot /tmp/gomode-voice-desktop.png
-agent-browser --session voice-reference click '[aria-label="Hide transcript"]'
-agent-browser --session voice-reference screenshot /tmp/gomode-voice-desktop-hidden.png
-agent-browser --session voice-reference click '[aria-label="End voice session"]'
-agent-browser --session voice-reference screenshot /tmp/gomode-voice-desktop-idle.png
-agent-browser --session voice-reference close
-```
-
-Refresh the microphone-denied reference at 320 × 740 with the same preview:
-
-```bash
-agent-browser --session voice-denied --init-script e2e/voice-preview/microphone-denied.js open http://127.0.0.1:4179/
-agent-browser --session voice-denied eval 'localStorage.clear()'
-agent-browser --session voice-denied set viewport 320 740
-agent-browser --session voice-denied reload
-agent-browser --session voice-denied click '[aria-label="End voice session"]'
-agent-browser --session voice-denied click '[role="status"] button'
-agent-browser --session voice-denied wait 600
-agent-browser --session voice-denied screenshot /tmp/gomode-voice-web-microphone-denied.png
-agent-browser --session voice-denied close
-```
-
-The second click is the real Enable microphone action. It leaves the notice with
-its Enable microphone label and no error line. The wait settles the toolbar
-button transition; without it repeated captures differ by a few pixels.
-
-Refresh the voice settings reference at Android's 411 dp width and 1.75
-density. The settings panel stops at 55% of the viewport height, so a tall
-viewport shows the whole Voice and Display sections. The capture is the voice
-overlay alone:
-
-```bash
-agent-browser --session voice-settings open 'http://127.0.0.1:4179/?state=idle'
-agent-browser --session voice-settings eval 'localStorage.clear()'
-agent-browser --session voice-settings set viewport 411 1700 1.75
-agent-browser --session voice-settings reload
-agent-browser --session voice-settings click '[aria-label="Voice settings"]'
-agent-browser --session voice-settings click '[role="radiogroup"]:has(input[value="model:kitten-mini"]) input[value="browser"]'
-agent-browser --session voice-settings eval 'document.activeElement.blur()'
-agent-browser --session voice-settings mouse move 0 0
-agent-browser --session voice-settings wait 1000
-agent-browser --session voice-settings screenshot '[role="region"][aria-label="Voice assistant"]' /tmp/gomode-voice-web-settings.png
-agent-browser --session voice-settings set viewport 1280 1400
-agent-browser --session voice-settings wait 1000
-agent-browser --session voice-settings screenshot '[role="region"][aria-label="Voice assistant"]' /tmp/gomode-voice-web-desktop-settings.png
-agent-browser --session voice-settings close
-```
-
-Without the waits, the panel can still be laying out, and the capture clips
-its right side.
-
-Each procedure clears the preview origin's saved settings first, so an earlier
-session's language or setup does not leak into the capture. The preview serves a
-fixed browser voice list, so the speaking voice picker does not depend on when
-the browser loads its own voices.
-
-Wait for the complete conversation before each capture. Reload at the target
-viewport so the initial transcript position matches the reference. Stop the
-preview server after use. It serves build output from memory without creating
-build directories.
 
 ## Refresh the Android reference
 

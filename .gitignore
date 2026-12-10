@@ -20,6 +20,9 @@
 /e2e/screenshots/.glasses.capture.lock
 /e2e/screenshots/.glasses.previous/
 /e2e/screenshots/.glasses.publish.lock
+/e2e/screenshots/.voice.capture.lock
+/e2e/screenshots/.voice.publish.lock
+/e2e/screenshots/voice/.*.incoming
 /go.work
 /go.work.sum
 /models/
