@@ -51,6 +51,9 @@ image, or connected device is NOT a reason to skip Android tests. Use
 Use `uv run --locked python scripts/android_e2e.py --class <Class[#method]>` for focused app coverage,
 adding `--module telecom` for the independent fixture APK. Real model inference
 and large transfers require explicit acceptance-test selection and opt-in arguments.
+Host memory is scarce: run `make android-stop-emulator` once the emulator has no
+further use. Keep it running between consecutive runs or when another run is
+expected soon.
 
 The TypeScript package `@gomodedev/gomode` exports source for Solid/Vite hosts.
 Keep `web/src` host neutral and configure its MCP endpoint in each host.
