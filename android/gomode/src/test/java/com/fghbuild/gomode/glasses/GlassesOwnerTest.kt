@@ -1280,6 +1280,37 @@ class GlassesOwnerTest {
         ),
     )
 
+    // The phone sends nothing for output the glasses already show: a voice frame from another source that
+    // draws the same pixels, or a notice in the words on the display, whose reading time still runs.
+    @Test
+    fun outputTheGlassesAlreadyShowSendsNothing() =
+        runOwnerTest {
+            connectSavedGlasses()
+            val halo = transport.halos.single()
+            owner.show(GlassesFrame.Text("Hi.", LISTENING, source = 1))
+            runCurrent()
+            assertTrue(halo.lastSent(haloVoiceImage("Hi.", LISTENING)))
+            val voice = halo.messages.size
+            owner.show(GlassesFrame.Text("Hi.", LISTENING, source = 2))
+            runCurrent()
+            assertEquals(voice, halo.messages.size)
+
+            owner.show(GlassesFrame.Text("Hello"))
+            runCurrent()
+            assertTrue(halo.lastSent(haloTextMessages("Hello")))
+            val text = halo.messages.size
+            owner.notify("Hello")
+            runCurrent()
+            assertEquals(text, halo.messages.size)
+            // A status under blank text leaves the notice up until its reading time ends.
+            owner.show(GlassesFrame.Text("", LISTENING))
+            runCurrent()
+            assertEquals(text, halo.messages.size)
+            advanceTimeBy(glassesPageMillis("Hello") + 1)
+            runCurrent()
+            assertTrue(halo.lastSent(haloVoiceImage("", LISTENING)))
+        }
+
     // The clock turns only on a voice image that shows, so the glasses never draw on their own while blank.
     // Robolectric keeps the phone's wall time real, so a time zone change turns the clock instead.
     @Test

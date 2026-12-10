@@ -16,7 +16,7 @@
 // both, as at the bottom of Halo's circle, the clock takes the lowest row wide enough for CLOCK_SAMPLE
 // and the status row the lowest right above it; the smaller clock fits where the status would not, so
 // the conversation keeps its rows. The owner draws the clock again at each minute while the voice screen
-// shows (see GlassesOwner.showUntilClosed), so a blank display stays blank. Longer status words are cut
+// shows (see GlassesOwner.drawFrames), so a blank display stays blank. Longer status words are cut
 // with an ellipsis before the clock. The icon says what voice does at a glance: a microphone while
 // it listens, the struck microphone while muted, subtitles while transcribing, a head while thinking, a
 // wrench while calling a tool, a speaker while speaking, and circling arrows while reconnecting
