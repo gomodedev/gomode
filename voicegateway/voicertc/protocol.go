@@ -208,7 +208,7 @@ func genaiToolDefs(tools []voicev2.ToolDeclaration) ([]genai.ToolDef, error) {
 func acceptGatewayRealtimeSession(rt genai.RealtimeSession) error {
 	info := rt.Info()
 	if !voicegateway.ValidOpusRate(info.InputFormat.SampleRate) || info.OutputFormat != (genai.AudioFormat{SampleRate: backendOutputSampleRate}) {
-		return errors.Join(fmt.Errorf("gateway requires an Opus input rate and 24000 Hz output; provider reports input %+v and output %+v: %w", info.InputFormat, info.OutputFormat, &base.ErrNotSupported{Options: []string{"audio format"}}), rt.Close())
+		return errors.Join(fmt.Errorf("gateway requires an Opus input rate and 24000 Hz output; provider reports input %+v and output %+v: %w", info.InputFormat, info.OutputFormat, &base.ErrNotSupported{}), rt.Close())
 	}
 	return nil
 }

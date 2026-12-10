@@ -582,7 +582,7 @@ func TestLiveASR(t *testing.T) {
 				want string
 			}{
 				{errors.New("engine failed"), "asr: engine failed"},
-				{fmt.Errorf("input language: %w", &base.ErrNotSupported{Options: []string{"language"}}), "asr: batch-model does not support French"},
+				{fmt.Errorf("transcription language: %w", &base.ErrNotSupported{Options: []string{"Transcribe.language"}}), "asr: batch-model does not support French"},
 			} {
 				t.Run(tc.want, func(t *testing.T) {
 					t.Parallel()
@@ -875,6 +875,42 @@ func TestLiveASR(t *testing.T) {
 			waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "turn on the light", 1)
 			if err := s.turns.Wait(); err != nil {
 				t.Fatal(err)
+			}
+		})
+		t.Run("connect rejects the language", func(t *testing.T) {
+			t.Parallel()
+			// genai's Mistral client rejects a language without an ISO-639-1 code
+			// before it dials.
+			p, err := mistral.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("voxtral-mini-transcribe-realtime-3"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := p.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			s, sink, _ := newLiveTestSession(t, newLiveASR(p, p.ModelID()), "fil")
+			startSpeech(t, s)
+			endSpeech(t, s)
+			waitLiveMessage(t, sink, voicev2.MessageKindError, "", 1)
+			if err := s.turns.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			sink.mu.Lock()
+			defer sink.mu.Unlock()
+			var got []string
+			for _, raw := range sink.msgs {
+				var msg voicev2.Error
+				if err := json.Unmarshal(raw, &msg); err != nil {
+					t.Fatal(err)
+				}
+				if msg.Kind == voicev2.MessageKindError {
+					got = append(got, msg.Message)
+				}
+			}
+			if want := []string{"asr: voxtral-mini-transcribe-realtime-3 does not support Filipino"}; !slices.Equal(got, want) {
+				t.Errorf("errors %q, want %q", got, want)
 			}
 		})
 		t.Run("mistral", func(t *testing.T) {

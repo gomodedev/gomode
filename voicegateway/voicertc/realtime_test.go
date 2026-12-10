@@ -1152,7 +1152,17 @@ func TestLlamaRealtimeSession(t *testing.T) {
 				done <- s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","voice":{"language":"en-AU"},"context":{"systemInstruction":"Speak concisely"},"includeReasoning":true}`))
 			})
 			t.Cleanup(func() { s.cancel(); workers.Wait() })
-			waitRealtimeSignal(t, accepted)
+			// A setup that fails before reaching the provider reports its error
+			// instead of timing out on the barrier.
+			timer := time.NewTimer(5 * time.Second)
+			t.Cleanup(func() { timer.Stop() })
+			select {
+			case <-accepted:
+			case err := <-done:
+				t.Fatalf("setup ended before the provider received it: %v", err)
+			case <-timer.C:
+				t.Fatal("missing realtime barrier")
+			}
 			if sink.isReady() {
 				t.Fatal("ready before accepted provider setup")
 			}
