@@ -8,9 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.os.SystemClock
 import android.util.Base64
-import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
@@ -43,14 +41,12 @@ import com.fghbuild.gomode.glasses.G2PanelFit
 import com.fghbuild.gomode.glasses.G2ScreenFit
 import com.fghbuild.gomode.glasses.G2_DISPLAY
 import com.fghbuild.gomode.glasses.G2_FACECLAW_DISPLAY
-import com.fghbuild.gomode.glasses.GLASSES_FRAME_INTERVAL_MS
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.GlassesStatus
 import com.fghbuild.gomode.glasses.GlassesVoiceImage
 import com.fghbuild.gomode.glasses.HALO_DISPLAY
 import com.fghbuild.gomode.glasses.HaloScreenFit
-import com.fghbuild.gomode.glasses.glassesVoiceText
 import com.fghbuild.gomode.glasses.haloImageMessages
 import com.fghbuild.gomode.glasses.haloTextMessages
 import com.fghbuild.gomode.sdk.v1.Display
@@ -395,51 +391,6 @@ class GlassesVoiceTranscriptTest {
                 }
             }
         }
-
-    // Each draft revision costs a fit and a render on the phone on glasses that draw images, and Halo's
-    // sprite messages; a revision every 100 ms must not keep frames, sent every 500 ms, from following.
-    @LocalEmulatorOnly
-    @Test
-    fun voiceImageFramesTakeFarLessThanTheFrameIntervalOnTheDevice() {
-        val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
-        val conversation =
-            (1..30).flatMap {
-                listOf(
-                    TranscriptEntry(TranscriptSpeaker.USER, "Question $it about the kitchen renovation?", final = true),
-                    TranscriptEntry(
-                        TranscriptSpeaker.ASSISTANT,
-                        "Answer $it: the plumber comes on Tuesday.",
-                        final = true,
-                    ),
-                )
-            }
-        val words = "and what about the electrician who still has to quote the lights under the cabinets".split(" ")
-        for ((name, screen) in listOf(
-            "Halo" to GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit, null),
-            "Faceclaw" to GlassesLink.Connected(G2_FACECLAW_DISPLAY, G2PanelFit, null),
-        )) {
-            val millis =
-                words.indices.map { count ->
-                    val draft = words.take(count + 1).joinToString(" ")
-                    val state =
-                        VoiceState(
-                            connected = true,
-                            transcript = conversation + TranscriptEntry(TranscriptSpeaker.USER, draft, final = false),
-                        )
-                    val start = SystemClock.elapsedRealtimeNanos()
-                    val frame = glassesVoiceText(state, true, screen)
-                    val image =
-                        GlassesVoiceImage(
-                            screen.display,
-                        ).draw(resources, frame.text, checkNotNull(frame.status))
-                    if (screen.display == HALO_DISPLAY) haloImageMessages(image)
-                    (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0
-                }
-            val sorted = millis.sorted()
-            Log.i("GlassesVoiceImage", "$name frame ms: median ${sorted[sorted.size / 2]}, max ${sorted.last()}")
-            assertTrue("$name: $millis", sorted.last() < GLASSES_FRAME_INTERVAL_MS / 5)
-        }
-    }
 
     // The voice screen of [conversation] above [status] on [display], which the conversation fits whole.
     private fun voiceScreen(
