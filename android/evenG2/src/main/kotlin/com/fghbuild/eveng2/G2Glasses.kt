@@ -7,8 +7,10 @@
 // when to call connect() again, for example after a retryable cause. A session creates its page
 // again each time the glasses close it; see G2Session. Request and page session IDs stay unique
 // across the sessions of one G2Glasses, and each page starts with the latest content from show().
-// A superseded session never publishes state. A replaced or stopped session stays in `job` until
-// it has finished, so a later connect() joins it and never runs two sessions at once. An exception
+// A superseded session never publishes state. connect() returns the session's G2Connection, whose
+// close() stops that session only, so a host that closes a superseded connection late never ends a
+// newer one. A replaced or stopped session stays in `job` until it has finished, so a later
+// connect() joins it and never runs two sessions at once. An exception
 // that escapes a session ends it with G2CloseCause.Failed. gestures, events, battery, sensors, and
 // microphone report the current session's only; battery and sensors are empty again when a session
 // starts or ends. The microphone, and the sensors that cost power, run while anything collects them, in
@@ -141,29 +143,30 @@ class G2Glasses(
             .onCompletion { listeners.update { it - 1 } }
 
     /**
-     * Run one session with [pair], replacing any previous one. The state is [G2State.Connecting]
-     * when this returns, so every later state belongs to this session until the next [connect] or
-     * [disconnect]. A [background] session waits without a deadline for the arms to advertise,
+     * Run one session with [pair], replacing any previous one, and return it. The state is
+     * [G2State.Connecting] when this returns, so every later state belongs to this session until the
+     * next [connect] or until [G2Connection.close]. A [background] session waits without a deadline for the arms to advertise,
      * through Android's background connection; use it to reconnect a pair that went away. The first
      * connection to a scanned pair is direct; see [G2GattConnector].
      */
     fun connect(
         pair: G2Pair,
         background: Boolean = false,
-    ) {
+    ): G2Connection =
         synchronized(lock) {
             val previous = job
             val current = ++generation
             mutableState.value = G2State.Connecting(pair)
             mutableBattery.value = G2Battery()
             mutableSensors.value = G2Sensors()
-            job =
+            val session =
                 scope.launch {
                     previous?.cancelAndJoin()
                     runSession(current, pair, background)
                 }
+            job = session
+            G2Connection(this, current, session)
         }
-    }
 
     /**
      * Show [text], at most [G2Display.MAX_TEXT_BYTES] UTF-8 bytes. It is updated in place while
@@ -194,18 +197,19 @@ class G2Glasses(
         synchronized(lock) { sounds?.trySend(tones) }
     }
 
-    /** Close the page and both links; the state becomes [G2State.Closed] with [G2CloseCause.Stopped]. */
-    suspend fun disconnect() {
-        val (stopping, current) =
+    // See G2Connection.close. Only the current session bumps the generation, so a superseded one
+    // publishes nothing and leaves the newer session running.
+    internal suspend fun close(connection: G2Connection) {
+        val stopped =
             synchronized(lock) {
-                job?.cancel()
-                job to ++generation
+                connection.session.cancel()
+                if (connection.generation == generation) ++generation else null
             }
-        stopping?.join()
+        connection.session.join()
         synchronized(lock) {
-            if (job === stopping) job = null
+            if (job === connection.session) job = null
         }
-        publish(current, G2State.Closed(G2CloseCause.Stopped))
+        if (stopped != null) publish(stopped, G2State.Closed(G2CloseCause.Stopped))
     }
 
     // A host connector may throw anything; the session still ends with a cause.

@@ -231,6 +231,9 @@ internal class GlassesOwner(
     g2Connector: G2ArmConnector,
     voiceIssues: VoiceIssues,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    // The wall clock in milliseconds since the epoch: the voice image's time, when its minute turns, and
+    // when each input arrived.
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val appContext = context.applicationContext
     private val scope =
@@ -669,7 +672,7 @@ internal class GlassesOwner(
 
     private fun record(event: GlassesEvent) {
         Log.i(GLASSES_LOG_TAG, "Glasses input: ${event.label}")
-        val shown = GlassesInput(System.currentTimeMillis(), event)
+        val shown = GlassesInput(clock(), event)
         mutableInputs.update { (listOf(shown) + it).take(GLASSES_INPUT_HISTORY) }
     }
 
@@ -805,8 +808,8 @@ internal class GlassesOwner(
         mutableState.update { it.copy(logoPinned = false, batteries = emptyList()) }
         val previous = linkJob
         previous?.cancel()
-        // A stopped link stays in linkJob, so a connection after disconnect() waits for it too: its
-        // teardown closes the one G2Glasses, which would end the new session.
+        // A stopped link stays in linkJob, so a connection after disconnect() also waits for its
+        // glasses to close.
         linkJob =
             connect?.let {
                 scope.launch {
@@ -1014,7 +1017,7 @@ internal class GlassesOwner(
             launch {
                 voiceShown.collectLatest { shown ->
                     while (shown) {
-                        delay(MINUTE_MS - System.currentTimeMillis() % MINUTE_MS)
+                        delay(MINUTE_MS - clock() % MINUTE_MS)
                         ticks.update { it + 1 }
                     }
                 }
@@ -1050,7 +1053,7 @@ internal class GlassesOwner(
                             val status = shown.status
                             if (status != null && voice != null) {
                                 val (display, layout) = voice
-                                val clock = glassesClock(System.currentTimeMillis())
+                                val clock = glassesClock(clock())
                                 val image = layout.draw(appContext.resources, shown.text, status, clock)
                                 send(GlassesFrame.Image(image)) { display.showImage(image) }
                                 drewVoice = true

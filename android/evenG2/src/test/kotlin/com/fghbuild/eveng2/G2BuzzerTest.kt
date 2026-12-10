@@ -89,9 +89,9 @@ class G2BuzzerTest {
             firmware.revision = "Faceclaw/45"
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             glasses.play(listOf(G2Tone(523, 120)))
-            glasses.connect(pair())
+            val connection = glasses.connect(pair())
             glasses.state.first { it is G2State.Ready }
-            glasses.disconnect()
+            connection.close()
             glasses.play(listOf(G2Tone(659, 120)))
             glasses.connect(pair())
             glasses.state.first { it is G2State.Ready }

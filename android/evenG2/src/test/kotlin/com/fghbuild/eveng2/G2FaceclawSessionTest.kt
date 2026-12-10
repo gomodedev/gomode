@@ -109,11 +109,11 @@ class G2FaceclawSessionTest {
         }
 
     @Test
-    fun renewsTheLeaseOnBothArmsAndReleasesItOnDisconnect() =
+    fun renewsTheLeaseOnBothArmsAndReleasesItOnClose() =
         runTest {
             val firmware = firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
+            val connection = glasses.connect(pair)
             glasses.ready(G2Content.Text(""))
             firmware.requests.clear()
 
@@ -124,7 +124,7 @@ class G2FaceclawSessionTest {
             )
 
             firmware.requests.clear()
-            glasses.disconnect()
+            connection.close()
             assertEquals(listOf("RIGHT lease release", "LEFT lease release", "RIGHT shutdown"), firmware.requestList())
             assertEquals(emptySet<G2Side>(), firmware.leased)
         }
@@ -251,14 +251,14 @@ class G2FaceclawSessionTest {
                 val glasses = G2Glasses(firmware.connector, backgroundScope)
                 val image = G2Image(1, 1, byteArrayOf(15))
                 glasses.show(image)
-                glasses.connect(pair)
+                val connection = glasses.connect(pair)
                 // Stock firmware shows an image as empty text.
                 assertEquals(
                     G2State.Ready(pair, G2Firmware.EvenHub(revision), G2Content.Text("")),
                     glasses.state.first { it is G2State.Ready },
                 )
                 assertEquals(listOf("RIGHT settings", "RIGHT create "), firmware.requestList().drop(3))
-                glasses.disconnect()
+                connection.close()
             }
         }
 

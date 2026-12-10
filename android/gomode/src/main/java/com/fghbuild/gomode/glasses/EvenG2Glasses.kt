@@ -20,13 +20,15 @@
 //
 // GlassesOwner keeps one G2Glasses across attempts, so request and page session IDs never repeat
 // on the glasses. G2Glasses.connect() publishes Connecting before it returns, so every state
-// connect() and the watcher read belongs to this attempt.
+// connect() and the watcher read belongs to this attempt. close() closes this attempt's
+// G2Connection only, so it never ends a later attempt's session.
 package com.fghbuild.gomode.glasses
 
 import android.graphics.Bitmap
 import com.fghbuild.eveng2.G2Battery
 import com.fghbuild.eveng2.G2Charge
 import com.fghbuild.eveng2.G2CloseCause
+import com.fghbuild.eveng2.G2Connection
 import com.fghbuild.eveng2.G2Content
 import com.fghbuild.eveng2.G2Display
 import com.fghbuild.eveng2.G2Firmware
@@ -136,6 +138,7 @@ internal data object G2PanelFit : ScreenFit {
 
 internal sealed class EvenG2Glasses(
     protected val glasses: G2Glasses,
+    private val connection: G2Connection,
     firmware: G2Firmware,
 ) : GlassesMicrophone,
     GlassesSensing {
@@ -188,7 +191,7 @@ internal sealed class EvenG2Glasses(
 
     override suspend fun close() {
         watcher?.cancel()
-        glasses.disconnect()
+        connection.close()
         end(G2CloseCause.Stopped)
     }
 
@@ -201,8 +204,9 @@ internal sealed class EvenG2Glasses(
     /** Stock firmware: one text container. */
     private class Stock(
         glasses: G2Glasses,
+        connection: G2Connection,
         firmware: G2Firmware.EvenHub,
-    ) : EvenG2Glasses(glasses, firmware) {
+    ) : EvenG2Glasses(glasses, connection, firmware) {
         override val description = G2_DISPLAY
         override val screenFit = G2ScreenFit(glasses.page)
     }
@@ -210,8 +214,9 @@ internal sealed class EvenG2Glasses(
     /** Faceclaw firmware: text and images drawn on the whole panel, and tones on the arms' buzzer. */
     private class Faceclaw(
         glasses: G2Glasses,
+        connection: G2Connection,
         firmware: G2Firmware.Faceclaw,
-    ) : EvenG2Glasses(glasses, firmware),
+    ) : EvenG2Glasses(glasses, connection, firmware),
         GlassesImageDisplay,
         GlassesBuzzer {
         override val description = G2_FACECLAW_DISPLAY
@@ -254,18 +259,18 @@ internal sealed class EvenG2Glasses(
             scope: CoroutineScope,
             ioDispatcher: CoroutineDispatcher,
         ): EvenG2Glasses {
+            // Before the first transcript frame measures on the main thread.
+            G2TextPage.loadMetrics(ioDispatcher)
+            val connection = glasses.connect(pair, background)
             var connected: EvenG2Glasses? = null
             try {
-                // Before the first transcript frame measures on the main thread.
-                G2TextPage.loadMetrics(ioDispatcher)
-                glasses.connect(pair, background)
                 val first = glasses.state.first { it is G2State.Ready || it is G2State.Closed }
                 if (first is G2State.Closed) throw first.cause.toGlassesException()
                 val firmware = (first as G2State.Ready).firmware
                 val display =
                     when (firmware) {
-                        is G2Firmware.Faceclaw -> Faceclaw(glasses, firmware)
-                        is G2Firmware.EvenHub -> Stock(glasses, firmware)
+                        is G2Firmware.Faceclaw -> Faceclaw(glasses, connection, firmware)
+                        is G2Firmware.EvenHub -> Stock(glasses, connection, firmware)
                     }
                 display.watcher =
                     scope.launch {
@@ -275,7 +280,7 @@ internal sealed class EvenG2Glasses(
                 connected = display
                 return display
             } finally {
-                if (connected == null) withContext(NonCancellable) { glasses.disconnect() }
+                if (connected == null) withContext(NonCancellable) { connection.close() }
             }
         }
     }

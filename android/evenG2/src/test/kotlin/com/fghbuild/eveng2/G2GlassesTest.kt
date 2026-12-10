@@ -186,15 +186,15 @@ class G2GlassesTest {
         }
 
     @Test
-    fun disconnectShutsThePageDownAndStops() =
+    fun closeShutsThePageDownAndStops() =
         runTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
+            val connection = glasses.connect(pair)
             glasses.await { it is G2State.Ready }
             firmware.requests.clear()
 
-            glasses.disconnect()
+            connection.close()
             assertEquals(G2State.Closed(G2CloseCause.Stopped), glasses.state.value)
             assertFalse(G2CloseCause.Stopped.retryable)
             assertEquals(listOf("RIGHT shutdown"), firmware.requests.map { it.toString() })
@@ -530,22 +530,38 @@ class G2GlassesTest {
         }
 
     @Test
-    fun connectDuringDisconnectWaitsForTheStoppingSession() =
+    fun connectDuringCloseWaitsForTheStoppingSession() =
         runTest {
             val firmware = FakeG2Firmware()
             firmware.answersShutdown = false
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
+            val connection = glasses.connect(pair)
             glasses.await { it is G2State.Ready }
 
             // The shutdown goes unanswered, so the stopping session lingers for its timeout.
-            val stopping = launch { glasses.disconnect() }
+            val stopping = launch { connection.close() }
             runCurrent()
             glasses.connect(pair)
             glasses.await { it is G2State.Ready && firmware.links.size == 4 }
             stopping.join()
             assertEquals(2, firmware.maxOpen)
             assertTrue(glasses.state.value is G2State.Ready)
+        }
+
+    @Test
+    fun closingAReplacedConnectionLeavesTheNewerSessionRunning() =
+        runTest {
+            val firmware = FakeG2Firmware()
+            val glasses = G2Glasses(firmware.connector, backgroundScope)
+            val replaced = glasses.connect(pair)
+            glasses.await { it is G2State.Ready }
+            glasses.connect(pair)
+            glasses.await { it is G2State.Ready && firmware.links.size == 4 }
+
+            replaced.close()
+            advanceTimeBy(60_000)
+            assertTrue(glasses.state.value.toString(), glasses.state.value is G2State.Ready)
+            assertEquals(2, firmware.links.count { !it.closed })
         }
 
     @Test

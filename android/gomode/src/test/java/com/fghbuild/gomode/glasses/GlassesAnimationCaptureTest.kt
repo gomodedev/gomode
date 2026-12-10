@@ -33,11 +33,13 @@ import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.eveng2.testing.FakeG2Frame
 import com.fghbuild.eveng2.testing.fakeG2Scanner
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.notifications.statusBarNotification
 import com.fghbuild.gomode.testing.MemoryPreferences
+import com.fghbuild.gomode.voice.VOICE_LISTENING_TEXT
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.testing.FakeHaloTransport
 import kotlinx.coroutines.CoroutineScope
@@ -65,6 +67,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.util.TimeZone
 
 // Documentation-range addresses for the fake pair.
 private val CAPTURE_G2 =
@@ -95,6 +98,9 @@ private const val CONNECTING_MS = 5_000L
 // Longer than the farewell, so a scene that ends voice ends on the blank display.
 private const val FAREWELL_TAIL_MS = 2_000L
 
+// The wall clock when a scene starts, 2027-01-15 09:41 UTC.
+private const val CAPTURE_EPOCH_MS = 1_800_006_060_000L
+
 // The conversation on the voice screen when the voice-end scene ends voice.
 private const val CAPTURE_CONVERSATION = "You: When does the plumber come?\nTuesday at nine."
 
@@ -121,9 +127,12 @@ private val OUTPUT_DIR = File("build/glasses-animations")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class GlassesAnimationCaptureTest {
     private val context: Application = RuntimeEnvironment.getApplication()
+    private val timeZone = TimeZone.getDefault()
 
     @Before
     fun setUp() {
+        // The voice screen's clock reads the default time zone; a fixed one keeps the bytes the same on every host.
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
         Dispatchers.setMain(StandardTestDispatcher())
         shadowOf(context).grantPermissions(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         shadowOf(context.getSystemService(BluetoothManager::class.java).adapter).setEnabled(true)
@@ -132,6 +141,7 @@ class GlassesAnimationCaptureTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+        TimeZone.setDefault(timeZone)
     }
 
     @Test
@@ -155,12 +165,12 @@ class GlassesAnimationCaptureTest {
                 voice.value = VoicePhase.OFF
                 advanceTimeBy(FAREWELL_TAIL_MS)
             }
-            // The farewell after a conversation: the logo shows before it collapses. The conversation is
-            // plain text: the voice image's clock is the wall clock, which two runs would not share.
+            // The farewell after a conversation on the voice screen: the logo shows before it collapses.
             scene(directory, "voice-end", connected = true) { owner, voice ->
                 voice.value = VoicePhase.READY
                 runCurrent()
-                owner.show(GlassesFrame.Text(CAPTURE_CONVERSATION))
+                val listening = GlassesStatus(VOICE_LISTENING_TEXT, R.drawable.ic_mic)
+                owner.show(GlassesFrame.Text(CAPTURE_CONVERSATION, listening))
                 advanceTimeBy(SESSION_MS)
                 voice.value = VoicePhase.OFF
                 owner.show(GlassesFrame.Text(""))
@@ -180,7 +190,7 @@ class GlassesAnimationCaptureTest {
                 backgroundScope.launch { showPhoneNotifications(context, store.notifications, flowOf(true), owner) }
                 runCurrent()
                 val posted =
-                    statusBarNotification(CAPTURE_APP, 1, System.currentTimeMillis()) {
+                    statusBarNotification(CAPTURE_APP, 1, CAPTURE_EPOCH_MS + currentTime) {
                         setSmallIcon(Icon.createWithBitmap(chatIcon()))
                         setContentTitle("Ana")
                         setContentText("Lunch at noon? I booked the place on 5th, the one with the patio.")
@@ -220,6 +230,7 @@ class GlassesAnimationCaptureTest {
                     firmware.connector,
                     VoiceIssues(),
                     ioDispatcher = StandardTestDispatcher(testScheduler),
+                    clock = { CAPTURE_EPOCH_MS + testScheduler.currentTime },
                 )
             val voice = MutableStateFlow(VoicePhase.OFF)
             scope.launch { owner.trackVoice(voice) }

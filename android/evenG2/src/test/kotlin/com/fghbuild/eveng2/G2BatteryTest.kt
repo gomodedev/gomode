@@ -276,11 +276,13 @@ class G2BatteryTest {
     fun readingsBelongToTheirSession() =
         runTest {
             val firmware = FakeG2Firmware()
-            val glasses = firmware.connected(this)
+            val glasses = G2Glasses(firmware.connector, backgroundScope)
+            val connection = glasses.connect(pair)
+            glasses.state.first { it is G2State.Ready }
             settle()
             assertEquals(G2Charge(80, false), glasses.battery.value.glasses)
 
-            glasses.disconnect()
+            connection.close()
             assertEquals(G2Battery(), glasses.battery.value)
 
             firmware.charge = null

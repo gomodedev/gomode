@@ -88,7 +88,7 @@ sealed interface G2CloseCause {
         override val retryable: Boolean get() = false
     }
 
-    /** The host called [G2Glasses.disconnect]. */
+    /** The host called [G2Connection.close]. */
     data object Stopped : G2CloseCause {
         override val retryable: Boolean get() = false
     }

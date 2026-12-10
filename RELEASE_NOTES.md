@@ -62,6 +62,10 @@
   SDK adds `G2Glasses.play(tones)` and `G2Tone`; stock firmware drops the sounds.
 - With speech **Off**, Android still plays the voice connection and disconnection chimes; it plays no speech
   or thinking music. Before, it played no chimes either.
+- The Even G2 SDK's `G2Glasses.connect()` returns the session's `G2Connection`, and
+  `G2Connection.close()` replaces `G2Glasses.disconnect()`. Closing a connection that a later `connect()`
+  replaced leaves the newer session running; `disconnect()` stopped whichever session ran. Keep the
+  connection that `connect()` returns and close it instead of calling `disconnect()`.
 
 ## Fixes
 
