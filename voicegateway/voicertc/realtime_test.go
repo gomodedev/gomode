@@ -1149,7 +1149,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 			done := make(chan error, 1)
 			var workers sync.WaitGroup
 			workers.Go(func() {
-				done <- s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","voice":{"language":"en-AU"},"context":{"systemInstruction":"Speak concisely"}}`))
+				done <- s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","voice":{"language":"en-AU"},"context":{"systemInstruction":"Speak concisely"},"includeReasoning":true}`))
 			})
 			t.Cleanup(func() { s.cancel(); workers.Wait() })
 			waitRealtimeSignal(t, accepted)

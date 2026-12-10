@@ -35,6 +35,10 @@
 
 ## Fixes
 
+- Voice on a native llama.cpp realtime backend connects when the client asks for reasoning output. Setup failed
+  with `unsupported llama.cpp realtime option genai.ReasoningOutput`; the session now connects without reasoning,
+  which that backend does not produce. OpenAI Realtime had the same failure. genai is pinned past v0.12.1 for
+  the fix.
 - Android voice that runs speech on the phone and the language model on the voice gateway reacts at once when
   the gateway closes the session. A restart close (1001, 1011–1014) reconnects the call; another close ends it.
   Until then, Android noticed only on its next send or after a missed 30-second ping.
