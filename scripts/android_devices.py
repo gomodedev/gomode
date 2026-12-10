@@ -1,4 +1,4 @@
-"""Locate Android adb, select connected devices, and ensure stock emulator IPv4 routing and an unlocked screen."""
+"""Locate Android adb, select connected devices, and keep the stock emulator routed, awake, and unlocked."""
 
 import os
 import pathlib
@@ -17,9 +17,9 @@ _IPV4_RECOVERY_ATTEMPTS = 3
 _IPV4_ATTEMPT_WAIT_SECONDS = 15.0
 # Right after boot, and on a host busy with builds, a Wi-Fi toggle has taken more than 10 seconds to settle.
 _WIFI_STATE_SECONDS = 30.0
-# A freshly booted emulator's SystemUI and a pending sleep transition can each take seconds to
-# accept a dismissal.
-_UNLOCK_SECONDS = 30.0
+# A freshly booted emulator's SystemUI and a pending sleep transition can each take seconds to accept a
+# dismissal, and a loaded host stretches both; a secure credential fails at once instead of at this deadline.
+_UNLOCK_SECONDS = 120.0
 
 
 def adb_path() -> str:
@@ -226,13 +226,39 @@ def _screen_state(adb: str, serial: str) -> tuple[str, bool]:
     return wakefulness[1], keyguard[1] == "true"
 
 
+def disable_auto_lock(adb: str, serial: str) -> None:
+    """Keep [serial] awake and without a lock screen, so only a test that locks it shows a keyguard.
+
+    The stock emulator image boots this way, but its revision follows sdkmanager updates, so the owned AVD
+    sets it after each wiped boot. Tests that need a lock screen enable it and restore what they found.
+    """
+    shell = [adb, "-s", serial, "shell"]
+    for command in (
+        ["locksettings", "set-disabled", "true"],
+        ["settings", "put", "system", "screen_off_timeout", "2147483647"],
+        ["svc", "power", "stayon", "true"],
+    ):
+        subprocess.run([*shell, *command], capture_output=True, timeout=ADB_COMMAND_SECONDS, check=True)
+
+
 def unlock_screen(adb: str, serial: str) -> None:
     """Wake [serial] and dismiss its keyguard, returning once Android reports both.
 
     Android ignores a wake or dismissal that arrives during a pending sleep or keyguard
-    transition, so both are reissued until dumpsys confirms them. A secure credential keeps the
-    keyguard until the deadline.
+    transition, so both are reissued until dumpsys confirms them. A secure credential would keep the
+    keyguard, so it fails at once: `locksettings verify` without a credential succeeds only when none is set.
     """
+    verify = subprocess.run(
+        [adb, "-s", serial, "shell", "locksettings", "verify"],
+        capture_output=True,
+        text=True,
+        timeout=ADB_COMMAND_SECONDS,
+        check=False,
+    )
+    if verify.returncode != 0:
+        raise RuntimeError(
+            f"{serial} has a secure lock screen credential; remove it with 'adb shell locksettings clear --old <PIN>'"
+        )
     deadline = time.monotonic() + _UNLOCK_SECONDS
     while True:
         wakefulness, keyguard = _screen_state(adb, serial)
@@ -241,8 +267,7 @@ def unlock_screen(adb: str, serial: str) -> None:
         if time.monotonic() >= deadline:
             raise RuntimeError(
                 f"{serial} did not wake and dismiss its keyguard in {_UNLOCK_SECONDS:.0f}s: "
-                f"wakefulness={wakefulness}, keyguard showing={keyguard}; "
-                "remove a secure credential with 'adb shell locksettings clear --old <PIN>'"
+                f"wakefulness={wakefulness}, keyguard showing={keyguard}"
             )
         shell = [adb, "-s", serial, "shell"]
         if wakefulness != "Awake":

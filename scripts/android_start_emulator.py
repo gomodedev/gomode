@@ -16,6 +16,7 @@ import time
 from android_devices import (
     ADB_COMMAND_SECONDS,
     adb_path,
+    disable_auto_lock,
     ensure_emulator_ipv4_route,
     ready_device_serials,
     unlock_screen,
@@ -223,6 +224,7 @@ def _wait_for_boot(adb: str, emulator_proc: subprocess.Popen, log_path: str, dea
                 if serial is not None:
                     try:
                         ensure_emulator_ipv4_route(adb, serial, 5.0)
+                        disable_auto_lock(adb, serial)
                         unlock_screen(adb, serial)
                     except (RuntimeError, subprocess.SubprocessError) as error:
                         print(error, file=sys.stderr)
@@ -251,6 +253,7 @@ def _wait_for_existing_boot(adb: str, serial: str) -> int:
             if result.stdout.strip() == "1":
                 try:
                     ensure_emulator_ipv4_route(adb, serial, 5.0)
+                    disable_auto_lock(adb, serial)
                     unlock_screen(adb, serial)
                 except (RuntimeError, subprocess.SubprocessError) as error:
                     print(error, file=sys.stderr)
