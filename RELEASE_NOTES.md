@@ -61,6 +61,9 @@
 
 ## Fixes
 
+- Even G2 glasses connected right after a disconnection keep their connection. The previous connection's
+  teardown ended the new session, so the glasses stopped showing anything while Go Mode still reported them
+  connected.
 - Android plays the voice connection chime once Telecom has the call active. It played as the call became
   active, while Android switched the audio mode and route, and was often not heard.
 - Voice on a native llama.cpp realtime backend connects when the client asks for reasoning output. Setup failed

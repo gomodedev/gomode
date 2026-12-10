@@ -92,8 +92,11 @@ private const val SESSION_MS = 2_000L
 // Voice connecting for the greeting and two turns of the arc around the logo.
 private const val CONNECTING_MS = 5_000L
 
-// Longer than the farewell, so the loop ends on the blank display.
+// Longer than the farewell, so a scene that ends voice ends on the blank display.
 private const val FAREWELL_TAIL_MS = 2_000L
+
+// The conversation on the voice screen when the voice-end scene ends voice.
+private const val CAPTURE_CONVERSATION = "You: When does the plumber come?\nTuesday at nine."
 
 // The approximate colour the G2 lenses show at full level; G2Panel.GREY_LEVELS steps run from black to it.
 private const val G2_RED = 0x33
@@ -152,12 +155,23 @@ class GlassesAnimationCaptureTest {
                 voice.value = VoicePhase.OFF
                 advanceTimeBy(FAREWELL_TAIL_MS)
             }
+            // The farewell after a conversation: the logo shows before it collapses. The conversation is
+            // plain text: the voice image's clock is the wall clock, which two runs would not share.
+            scene(directory, "voice-end", connected = true) { owner, voice ->
+                voice.value = VoicePhase.READY
+                runCurrent()
+                owner.show(GlassesFrame.Text(CAPTURE_CONVERSATION))
+                advanceTimeBy(SESSION_MS)
+                voice.value = VoicePhase.OFF
+                owner.show(GlassesFrame.Text(""))
+                advanceTimeBy(FAREWELL_TAIL_MS)
+            }
             // The arc orbiting the logo while voice connects, until it listens.
             scene(directory, "voice-connecting", connected = true) { _, voice ->
                 voice.value = VoicePhase.CONNECTING
                 advanceTimeBy(CONNECTING_MS)
                 voice.value = VoicePhase.READY
-                advanceTimeBy(FAREWELL_TAIL_MS)
+                advanceTimeBy(IDLE_MS)
             }
             // A phone notification with its app's icon, for its time.
             scene(directory, "notification", connected = true) { owner, _ ->
@@ -172,7 +186,7 @@ class GlassesAnimationCaptureTest {
                         setContentText("Lunch at noon? I booked the place on 5th, the one with the patio.")
                     }
                 store.post(posted) { "Messages" }
-                advanceTimeBy(GLASSES_NOTIFICATION_MS + FAREWELL_TAIL_MS)
+                advanceTimeBy(GLASSES_NOTIFICATION_MS + IDLE_MS)
             }
         }
 

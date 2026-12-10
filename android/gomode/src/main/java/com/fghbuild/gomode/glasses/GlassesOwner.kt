@@ -805,13 +805,15 @@ internal class GlassesOwner(
         mutableState.update { it.copy(logoPinned = false, batteries = emptyList()) }
         val previous = linkJob
         previous?.cancel()
+        // A stopped link stays in linkJob, so a connection after disconnect() waits for it too: its
+        // teardown closes the one G2Glasses, which would end the new session.
         linkJob =
             connect?.let {
                 scope.launch {
                     previous?.join()
                     keepConnected(it)
                 }
-            }
+            } ?: previous
     }
 
     // Runs until cancelled, or until a permanent failure leaves the glasses disconnected.
@@ -833,9 +835,6 @@ internal class GlassesOwner(
                 try {
                     val glasses = if (background) connectInBackground(connect) else connect(false)
                     retryDelayMs = RECONNECT_INITIAL_DELAY_MS
-                    mutableState.update {
-                        it.copy(link = GlassesLink.Connected(glasses.description, glasses.screenFit, glasses.input))
-                    }
                     showUntilClosed(glasses)
                 } catch (e: GlassesException) {
                     Log.w(GLASSES_LOG_TAG, "Glasses connection failed: ${e.message}")
@@ -877,15 +876,20 @@ internal class GlassesOwner(
         }
     }
 
-    // Shows each frame, reports each action, and keeps the state's batteries, the microphone, and the
-    // sensors until the connection ends, and returns why it ended: the glasses' close cause once they
-    // report one. Cancellation clears the display, best effort, and every exit empties the batteries,
-    // drops the microphone, the sensors, and the buzzer, and closes the glasses.
+    // Reports the link connected, then shows each frame, reports each action, and keeps the state's
+    // batteries, the microphone, and the sensors until the connection ends, and returns why it ended:
+    // the glasses' close cause once they report one. Cancellation clears the display, best effort, and
+    // every exit empties the batteries, drops the microphone, the sensors, and the buzzer, and closes
+    // the glasses.
     private suspend fun showUntilClosed(glasses: GlassesDisplay): GlassesException =
         try {
             mutableMicrophone.value = glasses as? GlassesMicrophone
             mutableSensing.value = glasses as? GlassesSensing
             buzzer = glasses as? GlassesBuzzer
+            // Connected last, so whoever sees it finds the glasses' microphone, sensors, and buzzer.
+            mutableState.update {
+                it.copy(link = GlassesLink.Connected(glasses.description, glasses.screenFit, glasses.input))
+            }
             coroutineScope {
                 if (state.value.logoPinned || frame.value.let { it is GlassesFrame.Text && it.shownText.isBlank() }) {
                     animationJob = launch { play(glasses, LogoAnimation.GREETING) }

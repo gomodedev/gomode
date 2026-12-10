@@ -519,6 +519,26 @@ class GlassesOwnerTest {
             assertEquals(emptyList<GlassesBattery>(), owner.state.value.batteries)
         }
 
+    // The owner keeps one G2Glasses: the old link's teardown closes it, and must not end the new session.
+    @Test
+    fun anEvenG2ConnectedRightAfterADisconnectKeepsItsNewSession() =
+        runOwnerTest {
+            owner.start()
+            owner.connect(G2)
+            owner.state.first { it.link is GlassesLink.Connected }
+            runCurrent()
+
+            owner.disconnect()
+            owner.connect(G2)
+            owner.state.first { it.link is GlassesLink.Connected }
+            runCurrent()
+            owner.show(GlassesFrame.Text("still here"))
+            runCurrent()
+            assertEquals("RIGHT update still here", firmware.requests.last { it.kind == "update" }.toString())
+            assertTrue(firmware.links.takeLast(2).none { it.closed })
+        }
+
+    // As soon as the link reports connected, the buzzer plays.
     @Test
     fun aChimePlaysOnTheBuzzerOfAnEvenG2OnFaceclawFirmware() =
         runOwnerTest {
@@ -527,7 +547,6 @@ class GlassesOwnerTest {
             owner.start()
             owner.connect(G2)
             owner.state.first { it.link is GlassesLink.Connected }
-            runCurrent()
             owner.chime(chime)
             runCurrent()
             assertEquals(
