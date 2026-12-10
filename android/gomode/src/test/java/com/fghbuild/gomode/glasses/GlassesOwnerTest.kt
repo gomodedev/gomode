@@ -1186,7 +1186,7 @@ class GlassesOwnerTest {
         }
 
     @Test
-    fun voiceHoldsTheLogoWhileItConnects() =
+    fun voiceHoldsTheLogoWithAnOrbitingArcWhileItConnects() =
         runOwnerTest {
             connectSavedGlasses()
             val halo = transport.halos.single()
@@ -1195,14 +1195,19 @@ class GlassesOwnerTest {
             runCurrent()
             phase.value = VoicePhase.CONNECTING
             finishGreeting()
-            val logo = halo.shown().last()
-            assertNotEquals(Shown.Clear, logo)
+            assertNotEquals(Shown.Clear, halo.shown().last())
+            val greeted = halo.messages.size
             advanceTimeBy(60_000)
             runCurrent()
-            assertEquals("the logo stays while voice connects", logo, halo.shown().last())
+            assertNotEquals("the arc keeps moving while voice connects", greeted, halo.messages.size)
+            assertNotEquals(Shown.Clear, halo.shown().last())
             phase.value = VoicePhase.READY
             runCurrent()
             assertEquals(Shown.Clear, halo.shown().last())
+            val ready = halo.messages.size
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals("the arc stops once voice is ready", ready, halo.messages.size)
         }
 
     @Test

@@ -47,7 +47,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -90,8 +89,11 @@ private const val SETTLE_MS = 4_000L
 // with no blank display between them.
 private const val SESSION_MS = 2_000L
 
+// Voice connecting for the greeting and two turns of the arc around the logo.
+private const val CONNECTING_MS = 5_000L
+
 // Longer than the farewell, so the loop ends on the blank display.
-private const val FAREWELL_TAIL_MS = 1_000L
+private const val FAREWELL_TAIL_MS = 2_000L
 
 // The approximate colour the G2 lenses show at full level; G2Panel.GREY_LEVELS steps run from black to it.
 private const val G2_RED = 0x33
@@ -145,9 +147,16 @@ class GlassesAnimationCaptureTest {
             }
             // The greeting when voice starts, and the farewell when it ends.
             scene(directory, "voice", connected = true) { _, voice ->
-                voice.value = true
+                voice.value = VoicePhase.READY
                 advanceTimeBy(SESSION_MS)
-                voice.value = false
+                voice.value = VoicePhase.OFF
+                advanceTimeBy(FAREWELL_TAIL_MS)
+            }
+            // The arc orbiting the logo while voice connects, until it listens.
+            scene(directory, "voice-connecting", connected = true) { _, voice ->
+                voice.value = VoicePhase.CONNECTING
+                advanceTimeBy(CONNECTING_MS)
+                voice.value = VoicePhase.READY
                 advanceTimeBy(FAREWELL_TAIL_MS)
             }
             // A phone notification with its app's icon, for its time.
@@ -173,7 +182,7 @@ class GlassesAnimationCaptureTest {
         directory: File,
         name: String,
         connected: Boolean,
-        play: suspend TestScope.(GlassesOwner, MutableStateFlow<Boolean>) -> Unit,
+        play: suspend TestScope.(GlassesOwner, MutableStateFlow<VoicePhase>) -> Unit,
     ) {
         val firmware =
             FakeG2Firmware().apply {
@@ -198,8 +207,8 @@ class GlassesAnimationCaptureTest {
                     VoiceIssues(),
                     ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
-            val voice = MutableStateFlow(false)
-            scope.launch { owner.trackVoice(voice.map(::readyWhile)) }
+            val voice = MutableStateFlow(VoicePhase.OFF)
+            scope.launch { owner.trackVoice(voice) }
             if (connected) {
                 owner.connect(CAPTURE_G2)
                 owner.state.first { it.link is GlassesLink.Connected }

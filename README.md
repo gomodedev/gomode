@@ -38,6 +38,10 @@ the logo collapsing like a picture tube switching off:
 
 ![Go Mode logo at voice start and end on Even G2 glasses](e2e/screenshots/glasses/voice.webp)
 
+While voice connects, an arc orbits the logo:
+
+![An arc orbiting the Go Mode logo while voice connects on Even G2 glasses](e2e/screenshots/glasses/voice-connecting.webp)
+
 Go package documentation is on [pkg.go.dev](https://pkg.go.dev/github.com/gomodedev/gomode).
 [contrib/config.toml](contrib/config.toml) documents the standalone gateway settings, and
 [voicegateway/voice-choices.toml](voicegateway/voice-choices.toml) the default voice choices and stages

@@ -473,8 +473,9 @@ internal class GlassesOwner(
      * Until [phase] completes or the observer is cancelled, follows one voice session's phase: the
      * connection's shared detector recognizes and forwards head gestures while it runs, and the glasses
      * show the greeting, the Go Mode logo, when it starts while no other session runs, and the farewell
-     * when it ends while no other session runs. The greeting's logo stays up while any followed session
-     * is in VoicePhase.CONNECTING, unless content, a notice, or the farewell ends it. Main thread only.
+     * when it ends while no other session runs. The greeting's logo stays up, an arc orbiting its ring,
+     * while any followed session is in VoicePhase.CONNECTING, unless content, a notice, or the farewell
+     * ends it. Main thread only.
      */
     suspend fun trackVoice(phase: Flow<VoicePhase>) {
         val observer = Any()
@@ -976,7 +977,7 @@ internal class GlassesOwner(
         }
 
     // Plays [played] on [glasses] over the frame, then yields to it once no followed voice session
-    // connects, with [hold], unless the logo is pinned.
+    // connects, with [hold], unless the logo is pinned. While it holds, the waiting loop plays.
     private suspend fun play(
         glasses: GlassesDisplay,
         played: LogoAnimation,
@@ -996,7 +997,26 @@ internal class GlassesOwner(
                 animation.value = step.frame
                 delay(step.durationMs)
             }
-            if (hold) activeVoiceObservers.first { VoicePhase.CONNECTING !in it.values }
+            if (hold) {
+                coroutineScope {
+                    val waiting =
+                        if (animate) {
+                            val loop = waitingSteps(images, width, height)
+                            launch {
+                                while (true) {
+                                    for (step in loop) {
+                                        animation.value = step.frame
+                                        delay(step.durationMs)
+                                    }
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                    activeVoiceObservers.first { VoicePhase.CONNECTING !in it.values }
+                    waiting?.cancel()
+                }
+            }
             // A pinned logo stays until toggleLogo, content, a notice, or the connection's end cancels it.
             if (state.value.logoPinned) awaitCancellation()
         } finally {

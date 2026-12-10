@@ -20,7 +20,11 @@
 - The Android **Glasses** screen drops the Auto-connect explanation and the Even G2 arm addresses, whose serial
   already names them. While a scan runs, a spinner shows beside **Devices** in place of "No Halo or Even G2 found."
 - When voice starts, Android glasses keep the Go Mode logo up until the session listens. Before, the logo left
-  after 1.5 s and the glasses went blank while voice connected.
+  after 1.5 s and the glasses went blank while voice connected. While it waits, a bright arc orbits the dimmed
+  ring on glasses that draw images, and dots fill a line under the greeting on stock Even G2. With Android
+  animations off, the logo stays still.
+- When voice ends, Android glasses show the Go Mode logo for 0.8 s before it collapses; on stock Even G2 the
+  name stays as long before it is erased. Before, the collapse started at once and the logo was barely visible.
 - Android captures Go Mode's own notifications like any other app's: its service alerts show on glasses
   and `read_notifications` lists them. Block Go Mode under **Settings → Notifications** to skip them.
 - During Android voice, phone notifications posted since the conversation began reach the model as a silent

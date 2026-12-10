@@ -1,4 +1,4 @@
-// Animates the Go Mode logo on glasses: a ring closing around a check mark, then a picture-tube collapse; or text.
+// Animates the Go Mode logo on glasses: a ring closing on a check, an arc orbiting while voice connects, a collapse.
 package com.fghbuild.gomode.glasses
 
 import android.graphics.Bitmap
@@ -36,8 +36,17 @@ internal const val GREETING_TEXT = "Go Mode connected"
 // The name under the ring, which says what connected.
 internal const val GREETING_LABEL = "Go Mode"
 
+// Each step of the arc orbiting the ring while voice connects: a turn a second.
+internal const val WAITING_STEP_MS = 125L
+
+// Each step of the dots under the greeting text while voice connects; text glasses redraw slowly.
+internal const val WAITING_TEXT_STEP_MS = 400L
+
 // Each step of the farewell, quicker than the greeting's, as a picture tube switches off at once.
 internal const val FAREWELL_STEP_MS = 60L
+
+// How long the farewell shows the whole logo, or the name, before it collapses: long enough to see.
+internal const val FAREWELL_LOGO_MS = 800L
 
 // How long the farewell's last frame, a dot or a letter, stays before the display goes blank.
 internal const val FAREWELL_HOLD_MS = 200L
@@ -49,6 +58,12 @@ private const val SHRINK_STEPS = 3
 // How much the collapsing logo's lit pixels brighten: its anti-aliased greys reach white as it closes.
 private const val BRIGHTEN_GAIN = 3f
 private const val CHECK_STEPS = 4
+private const val WAITING_STEPS = 8
+private const val WAITING_DOTS = 3
+
+// The orbiting arc's length, and the brightness of the rest of the ring under it while voice connects.
+private const val ARC_DEGREES = 90f
+private const val DIM_RING = 0x55
 private const val FULL_SWEEP_DEGREES = 360f
 private const val TOP_DEGREES = -90f
 
@@ -92,10 +107,33 @@ internal fun greetingSteps(
 }
 
 /**
- * The farewell on a display like [greetingSteps]'s: glasses that draw images see the logo collapse as a
- * picture tube switching off, squashed into a bright line, the line shrunk to a dot; others see
- * [GREETING_LABEL] erased. The display goes blank after it. Without [animate] it is empty. Each image
- * has the logo's size, so the collapse stays centred where the logo shows. It lasts under a second.
+ * The loop that follows the greeting while voice connects, on a display like [greetingSteps]'s: glasses
+ * that draw images see the ring dim and a bright arc orbit it clockwise around the check mark; others
+ * see dots fill a line under [GREETING_TEXT]. The caller repeats it, and shows nothing of it without
+ * animations.
+ */
+internal fun waitingSteps(
+    images: Boolean,
+    width: Int,
+    height: Int,
+): List<GreetingStep> =
+    if (images) {
+        val side = minOf(width, height) / 2
+        (0 until WAITING_STEPS).map {
+            GreetingStep(ringFrame(side, sweep = 1f, check = 1f, arc = it.toFloat() / WAITING_STEPS), WAITING_STEP_MS)
+        }
+    } else {
+        (1..WAITING_DOTS).map {
+            GreetingStep(GlassesFrame.Text("$GREETING_TEXT\n${".".repeat(it)}"), WAITING_TEXT_STEP_MS)
+        }
+    }
+
+/**
+ * The farewell on a display like [greetingSteps]'s: glasses that draw images see the whole logo for
+ * [FAREWELL_LOGO_MS], then see it collapse as a picture tube switching off, squashed into a bright line,
+ * the line shrunk to a dot; others see [GREETING_LABEL] as long, then erased. The display goes blank
+ * after it. Without [animate] it is empty. Each image has the logo's size, so the collapse stays centred
+ * where the logo shows. It lasts under 1.5 s.
  */
 internal fun farewellSteps(
     images: Boolean,
@@ -111,7 +149,7 @@ internal fun farewellSteps(
             val line = side * STROKE_FRACTION
             val squashed = (1..SQUASH_STEPS).map { squashedFrame(logo, it.toFloat() / (SQUASH_STEPS + 1), line) }
             val shrunk = (SHRINK_STEPS downTo 1).map { lineFrame(logo, logo.width * it.toFloat() / SHRINK_STEPS, line) }
-            squashed + shrunk + lineFrame(logo, line, line)
+            listOf(GlassesFrame.Image(logo)) + squashed + shrunk + lineFrame(logo, line, line)
         } else {
             // Erased a word piece at a time, as the greeting types it.
             GREETING_LABEL.indices
@@ -120,7 +158,13 @@ internal fun farewellSteps(
                 .map { GlassesFrame.Text(GREETING_LABEL.substring(0, it + 1)) }
         }
     return frames.mapIndexed { index, frame ->
-        GreetingStep(frame, if (index == frames.lastIndex) FAREWELL_HOLD_MS else FAREWELL_STEP_MS)
+        val duration =
+            when (index) {
+                0 -> FAREWELL_LOGO_MS
+                frames.lastIndex -> FAREWELL_HOLD_MS
+                else -> FAREWELL_STEP_MS
+            }
+        GreetingStep(frame, duration)
     }
 }
 
@@ -166,11 +210,13 @@ private fun blank(logo: Bitmap): Pair<Bitmap, Canvas> {
 }
 
 // Light on black, [side] pixels wide: a ring swept clockwise from the top over [sweep] of a turn, the
-// first [check] of the check mark inside it, and [GREETING_LABEL] under it from the first frame.
+// first [check] of the check mark inside it, and [GREETING_LABEL] under it from the first frame. With
+// [arc], the ring is dim but for a bright arc that starts [arc] of a turn clockwise from the top.
 private fun ringFrame(
     side: Int,
     sweep: Float,
     check: Float,
+    arc: Float? = null,
 ): GlassesFrame.Image {
     val label =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -195,7 +241,14 @@ private fun ringFrame(
             strokeJoin = Paint.Join.ROUND
         }
     val inset = paint.strokeWidth
-    canvas.drawArc(inset, inset, side - inset, side - inset, TOP_DEGREES, sweep * FULL_SWEEP_DEGREES, false, paint)
+    val ring = RectF(inset, inset, side - inset, side - inset)
+    if (arc != null) {
+        val dim = Paint(paint).apply { color = Color.rgb(DIM_RING, DIM_RING, DIM_RING) }
+        canvas.drawArc(ring, TOP_DEGREES, sweep * FULL_SWEEP_DEGREES, false, dim)
+        canvas.drawArc(ring, TOP_DEGREES + arc * FULL_SWEEP_DEGREES, ARC_DEGREES, false, paint)
+    } else {
+        canvas.drawArc(ring, TOP_DEGREES, sweep * FULL_SWEEP_DEGREES, false, paint)
+    }
     if (check > 0f) {
         val mark =
             Path().apply {

@@ -53,16 +53,46 @@ class GlassesLogoTest {
     }
 
     @Test
-    fun imageDisplaysSeeTheLogoCollapseIntoALineThenADot() {
+    fun imageDisplaysSeeABrightArcOrbitTheDimmedRingAroundTheCheckMark() {
+        val steps = waitingSteps(images = true, width = 640, height = 480)
+        val images = steps.map { (it.frame as GlassesFrame.Image).image }
+        // The greeting's ring, check mark and name keep their place.
+        assertTrue(images.all { it.width == 240 && it.height > 240 })
+        assertTrue(images.all { Color.green(it.getPixel(105, 158)) > BRIGHT })
+        // Each point of the ring's midline lights brightly in some frames and stays dimly lit in the others.
+        val ring = listOf(120 to 17, 223 to 120, 120 to 223, 17 to 120)
+        for ((x, y) in ring) {
+            val levels = images.map { Color.green(it.getPixel(x, y)) }
+            assertTrue(levels.toString(), levels.any { it > BRIGHT } && levels.any { it in 1..DIM })
+        }
+        // Clockwise from the top: the top right lights before the bottom right, which lights before the bottom left.
+        val firstBright = { x: Int, y: Int -> images.indexOfFirst { Color.green(it.getPixel(x, y)) > BRIGHT } }
+        assertTrue(firstBright(193, 47) < firstBright(193, 193))
+        assertTrue(firstBright(193, 193) < firstBright(47, 193))
+        assertTrue(steps.all { it.durationMs < 1_000L })
+    }
+
+    @Test
+    fun textDisplaysSeeDotsFillALineUnderTheGreeting() {
+        val texts = waitingSteps(images = false, width = 576, height = 288).map { (it.frame as GlassesFrame.Text).text }
+        assertTrue(texts.all { it.startsWith("$GREETING_TEXT\n") })
+        assertEquals(texts.size, texts.distinct().size)
+    }
+
+    @Test
+    fun imageDisplaysSeeTheLogoThenItsCollapseIntoALineThenADot() {
         val still = greetingSteps(images = true, width = 640, height = 480, animate = false)
         val logo = (still.single().frame as GlassesFrame.Image).image
         val steps = farewellSteps(images = true, width = 640, height = 480, animate = true)
         val images = steps.map { (it.frame as GlassesFrame.Image).image }
         // Each frame keeps the logo's size, so the collapse stays where the logo showed.
         assertTrue(images.all { it.width == logo.width && it.height == logo.height })
-        val lit = images.map(::litBounds)
+        // The whole logo shows first, for long enough to see it.
+        assertTrue(images.first().sameAs(logo))
+        assertTrue(steps.first().durationMs >= SEEN_MS)
+        val lit = images.drop(1).map(::litBounds)
         val logoLit = litBounds(logo)
-        // The picture flattens into a line, then the line narrows to a dot at the centre.
+        // Then the picture flattens into a line, and the line narrows to a dot at the centre.
         assertTrue(lit.first().height() < logoLit.height())
         assertTrue(lit.zipWithNext().all { (a, b) -> b.height() <= a.height() })
         val line = lit.indexOfFirst { it.height() < logo.height / 8 }
@@ -71,18 +101,26 @@ class GlassesLogoTest {
         val dot = lit.last()
         assertTrue(dot.toString(), dot.width() < logo.width / 8 && dot.height() < logo.width / 8)
         assertTrue(dot.toString(), dot.contains(logo.width / 2, logo.height / 2))
-        assertTrue(steps.sumOf { it.durationMs } < 1_000L)
+        assertTrue(steps.sumOf { it.durationMs } < 1_500L)
     }
 
     @Test
-    fun textDisplaysSeeTheNameErased() {
+    fun textDisplaysSeeTheNameThenItsErasure() {
         val steps = farewellSteps(images = false, width = 576, height = 288, animate = true)
         val texts = steps.map { (it.frame as GlassesFrame.Text).text }
         assertEquals(GREETING_LABEL, texts.first())
+        assertTrue(steps.first().durationMs >= SEEN_MS)
         assertTrue(texts.zipWithNext().all { (a, b) -> a.startsWith(b) && b.length < a.length && b.isNotEmpty() })
-        assertTrue(steps.sumOf { it.durationMs } < 1_000L)
+        assertTrue(steps.sumOf { it.durationMs } < 1_500L)
     }
 }
+
+// How long a frame must stay for the wearer to see it rather than glimpse it.
+private const val SEEN_MS = 500L
+
+// Green levels above which a pixel is lit brightly, and up to which a lit pixel is dim.
+private const val BRIGHT = 0xC0
+private const val DIM = 0x80
 
 // The smallest rectangle that holds every pixel of [image] that is not black.
 private fun litBounds(image: Bitmap): Rect {
