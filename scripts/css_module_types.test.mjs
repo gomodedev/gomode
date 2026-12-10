@@ -49,13 +49,11 @@ async function compositionFixture(t) {
   return source;
 }
 
-test("CSS exports reject unknown classes even with a bundler wildcard declaration", async (t) => {
+test("CSS exports match the esbuild bundle and reject unknown classes even with a bundler wildcard declaration", async (t) => {
   const source = await compositionFixture(t);
   assert.deepEqual(declaredKeys(await readFile(join(source, "style.module.css.d.ts"), "utf8")), [
     "child",
     "dash-name",
-    "duration",
-    "gap",
     "local",
     "pulse",
   ]);
@@ -145,7 +143,7 @@ test("watch mode follows module changes and reports failure and recovery", async
   const valid = await content();
   await writeFile(cssPath, ".broken {\n");
   await waitFor(() => errors.includes("CSS types stale:"));
-  assert.match(errors, /Unclosed block/);
+  assert.match(errors, /Expected "}" to go with "{"/);
   assert.equal(await content(), valid);
   assert.equal(output.includes("CSS types recovered"), false);
   await writeFile(cssPath, ".recovered {}\n");
