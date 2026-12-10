@@ -20,6 +20,8 @@
 - When voice starts, Android glasses keep the Go Mode logo up until the session listens, then say
   **Listening…** while unmuted until the first words show, whether or not the transcript setting is on.
   Before, the logo left after 1.5 s and the glasses went blank while voice connected.
+- Android captures Go Mode's own notifications like any other app's: its service alerts show on glasses
+  and `read_notifications` lists them. Block Go Mode under **Settings → Notifications** to skip them.
 
 ## Fixes
 

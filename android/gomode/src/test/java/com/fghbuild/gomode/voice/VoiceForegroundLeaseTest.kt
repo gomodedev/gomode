@@ -67,7 +67,7 @@ class VoiceForegroundLeaseTest {
                                 CoroutineScope(SupervisorJob() + Dispatchers.Main),
                                 glassesExtensions = { null },
                             ),
-                            PhoneNotifications("com.fghbuild.gomode"),
+                            PhoneNotifications(),
                         ) { emptyMap() },
                     languageTag = "en-US",
                     issues = VoiceIssues(),

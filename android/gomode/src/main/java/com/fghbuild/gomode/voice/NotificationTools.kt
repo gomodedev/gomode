@@ -3,9 +3,9 @@
 // The model receives them only through this tool, never as context, and its description asks it to call the
 // tool only when the user asks about notifications or messages. Reading changes nothing on the phone: every
 // notification stays in the shade. The result lists the store's clearable notifications, newest first; ongoing
-// and non-clearable ones (media, navigation, downloads, always-on app status) are left out, and Go Mode's own
-// never reach the store. Each entry carries the store's short ID, stable while the notification stays in the
-// store and never reused, so dismiss_notification can name it.
+// and non-clearable ones (media, navigation, downloads, always-on app status) are left out. Each entry carries
+// the store's short ID, stable while the notification stays in the store and never reused, so
+// dismiss_notification can name it.
 //
 // dismiss_notification dismisses one notification as a swipe would, through the listener (PhoneNotifications
 // .dismiss), without a confirmation, since a swipe has none. It acts only on an ID that one of the

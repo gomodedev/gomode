@@ -88,7 +88,7 @@ class SpeechTextFilterSessionTest {
                             repository,
                             ServiceSettingsClient(),
                             catalog,
-                            PhoneNotifications("com.fghbuild.gomode"),
+                            PhoneNotifications(),
                         ) { mapOf(page.key to page) },
                     languageTag = "en-US",
                     issues = VoiceIssues(),

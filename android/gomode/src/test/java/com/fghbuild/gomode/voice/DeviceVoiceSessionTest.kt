@@ -926,7 +926,7 @@ class DeviceVoiceSessionTest {
                         repository,
                         ServiceSettingsClient(http.client(credentialedHTTPClient)),
                         catalog,
-                        PhoneNotifications("com.fghbuild.gomode"),
+                        PhoneNotifications(),
                         gatewayHTTPClient = http.client(voiceGatewayHTTPClient),
                     ) { entries }
                 val speech = FakeSpeech(completeSpeechImmediately = false)
@@ -3078,7 +3078,7 @@ class DeviceVoiceSessionTest {
         settingsRepo,
         ServiceSettingsClient(),
         ServiceCatalog(kotlinx.coroutines.CoroutineScope(Dispatchers.Main), glassesExtensions = { null }),
-        PhoneNotifications("com.fghbuild.gomode"),
+        PhoneNotifications(),
     ) { entries }
 
     // Settings publish in the test's background scope, in the test's time; they have once this returns.
@@ -3153,7 +3153,7 @@ class DeviceVoiceSessionTest {
                     repository,
                     ServiceSettingsClient(http.client(credentialedHTTPClient)),
                     catalog,
-                    PhoneNotifications("com.fghbuild.gomode"),
+                    PhoneNotifications(),
                     voiceTokenClient = VoiceTokenClient(http.client(credentialedHTTPClient), http.dispatcher),
                     gatewayHTTPClient = http.client(voiceGatewayHTTPClient),
                 ) {

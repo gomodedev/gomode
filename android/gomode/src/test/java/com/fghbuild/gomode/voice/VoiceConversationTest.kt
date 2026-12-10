@@ -83,7 +83,7 @@ class VoiceConversationTest {
                     repository,
                     ServiceSettingsClient(),
                     catalog,
-                    PhoneNotifications("com.fghbuild.gomode"),
+                    PhoneNotifications(),
                 ) { entries }
             try {
                 owner.begin(false)
@@ -157,7 +157,7 @@ class VoiceConversationTest {
                     repository,
                     ServiceSettingsClient(),
                     catalog,
-                    PhoneNotifications("com.fghbuild.gomode"),
+                    PhoneNotifications(),
                 ) { entries }
             try {
                 owner.begin(false)
@@ -193,7 +193,7 @@ class VoiceConversationTest {
                     repository,
                     ServiceSettingsClient(),
                     catalog,
-                    PhoneNotifications("com.fghbuild.gomode"),
+                    PhoneNotifications(),
                 ) {
                     mapOf(entry.key to entry)
                 }
@@ -231,7 +231,7 @@ class VoiceConversationTest {
                     repository,
                     ServiceSettingsClient(),
                     catalog,
-                    PhoneNotifications("com.fghbuild.gomode"),
+                    PhoneNotifications(),
                 ) {
                     mapOf(entry.key to entry)
                 }
@@ -315,7 +315,7 @@ class VoiceConversationTest {
                     repository,
                     ServiceSettingsClient(),
                     catalog,
-                    PhoneNotifications("com.fghbuild.gomode"),
+                    PhoneNotifications(),
                 ) {
                     mapOf(entry.key to entry)
                 }
@@ -369,9 +369,7 @@ class VoiceConversationTest {
                     repository,
                     ServiceSettingsClient(),
                     catalog,
-                    PhoneNotifications(
-                        "com.fghbuild.gomode",
-                    ),
+                    PhoneNotifications(),
                     {
                         authorized
                     },
@@ -409,9 +407,7 @@ class VoiceConversationTest {
                     repository,
                     ServiceSettingsClient(),
                     catalog,
-                    PhoneNotifications(
-                        "com.fghbuild.gomode",
-                    ),
+                    PhoneNotifications(),
                     {
                         authorized
                     },
@@ -481,7 +477,7 @@ class VoiceConversationTest {
                             repository,
                             ServiceSettingsClient(),
                             catalog,
-                            PhoneNotifications("com.fghbuild.gomode"),
+                            PhoneNotifications(),
                         ) {
                             mapOf(key to page)
                         }
@@ -545,7 +541,7 @@ class VoiceConversationTest {
                         repository,
                         ServiceSettingsClient(),
                         catalog,
-                        PhoneNotifications("com.fghbuild.gomode"),
+                        PhoneNotifications(),
                     ) {
                         mapOf(key to page)
                     }
@@ -617,7 +613,7 @@ class VoiceConversationTest {
                         repository,
                         ServiceSettingsClient(),
                         catalog,
-                        PhoneNotifications("com.fghbuild.gomode"),
+                        PhoneNotifications(),
                     ) { entries }
                 try {
                     owner.begin(false)
@@ -675,7 +671,7 @@ class VoiceConversationTest {
                     repository,
                     ServiceSettingsClient(),
                     catalog,
-                    PhoneNotifications("com.fghbuild.gomode"),
+                    PhoneNotifications(),
                 ) { entries }
             try {
                 owner.begin(false)
@@ -730,7 +726,7 @@ class VoiceConversationTest {
                     repository,
                     ServiceSettingsClient(),
                     catalog,
-                    PhoneNotifications("com.fghbuild.gomode"),
+                    PhoneNotifications(),
                 ) { entries }
             val cookies = CookieManager.getInstance()
 
@@ -797,7 +793,7 @@ class VoiceConversationTest {
                     repository,
                     ServiceSettingsClient(),
                     catalog,
-                    PhoneNotifications("com.fghbuild.gomode"),
+                    PhoneNotifications(),
                 ) {
                     mapOf(key to entry)
                 }
@@ -838,7 +834,7 @@ class VoiceConversationTest {
                     repository,
                     ServiceSettingsClient(),
                     catalog,
-                    PhoneNotifications("com.fghbuild.gomode"),
+                    PhoneNotifications(),
                 ) { entries }
             try {
                 val preparation = owner.prepareLocal()
@@ -891,7 +887,7 @@ class VoiceConversationTest {
                     key to ServiceShellSession(key) {}.also { prepareSignedInPage(it, "identity") }
                 }
             val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
-            val store = PhoneNotifications("com.fghbuild.gomode")
+            val store = PhoneNotifications()
             val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog, store) { entries }
             try {
                 val setup = owner.prepareLocal().setup
@@ -921,7 +917,7 @@ class VoiceConversationTest {
                     repository,
                     ServiceSettingsClient(),
                     catalog,
-                    PhoneNotifications("com.fghbuild.gomode"),
+                    PhoneNotifications(),
                 ) {
                     emptyMap()
                 }

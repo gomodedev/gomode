@@ -326,7 +326,7 @@ class ServiceCatalogTest {
                             settings,
                             ServiceSettingsClient(),
                             catalog,
-                            PhoneNotifications("com.fghbuild.gomode"),
+                            PhoneNotifications(),
                         ) {
                             mapOf(a.key to a, b.key to b)
                         }
@@ -388,7 +388,7 @@ class ServiceCatalogTest {
                             settings,
                             ServiceSettingsClient(),
                             catalog,
-                            PhoneNotifications("com.fghbuild.gomode"),
+                            PhoneNotifications(),
                         ) {
                             mapOf(a.key to a, b.key to b)
                         }
@@ -533,7 +533,7 @@ class ServiceCatalogTest {
                             settings,
                             ServiceSettingsClient(),
                             catalog,
-                            PhoneNotifications("com.fghbuild.gomode"),
+                            PhoneNotifications(),
                         ) {
                             mapOf(a.key to a, b.key to b)
                         }
@@ -584,7 +584,7 @@ class ServiceCatalogTest {
                         settings,
                         ServiceSettingsClient(),
                         catalog,
-                        PhoneNotifications("com.fghbuild.gomode"),
+                        PhoneNotifications(),
                     ) {
                         mapOf(entry.key to entry)
                     }
@@ -639,7 +639,7 @@ class ServiceCatalogTest {
                             settings,
                             ServiceSettingsClient(),
                             catalog,
-                            PhoneNotifications("com.fghbuild.gomode"),
+                            PhoneNotifications(),
                         ) {
                             mapOf(a.key to a, b.key to b)
                         }

@@ -136,7 +136,7 @@ class VoiceRecordingReplayTest(
                     repository,
                     ServiceSettingsClient(),
                     catalog,
-                    PhoneNotifications("com.fghbuild.gomode"),
+                    PhoneNotifications(),
                 ) { entries }
             val session =
                 DeviceVoiceSession(

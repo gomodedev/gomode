@@ -24,7 +24,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeVoiceToolsTest {
-    private val notifications = ConversationNotifications(PhoneNotifications("com.fghbuild.gomode"))
+    private val notifications = ConversationNotifications(PhoneNotifications())
 
     @Test
     fun `conversational tools offer hang up and require multiple servers for switching`() {

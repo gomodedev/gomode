@@ -219,7 +219,7 @@ class ControlledLocalConversationTest {
                                 repository,
                                 ServiceSettingsClient(),
                                 catalog,
-                                PhoneNotifications("com.fghbuild.gomode"),
+                                PhoneNotifications(),
                             ) { entries.associateBy { it.key } }
                         }
                     session =
@@ -364,7 +364,7 @@ class ControlledLocalConversationTest {
                                 repository,
                                 ServiceSettingsClient(),
                                 catalog,
-                                PhoneNotifications("com.fghbuild.gomode"),
+                                PhoneNotifications(),
                             ) {
                                 entries.associateBy { it.key }
                             }
@@ -492,7 +492,7 @@ class ControlledLocalConversationTest {
                                     repository,
                                     ServiceSettingsClient(),
                                     catalog,
-                                    PhoneNotifications("com.fghbuild.gomode"),
+                                    PhoneNotifications(),
                                 ) {
                                     mapOf(entry.key to entry)
                                 }

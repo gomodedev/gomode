@@ -367,7 +367,7 @@ class CarDialVoiceOwnerTest {
                                 CoroutineScope(SupervisorJob() + Dispatchers.Main),
                                 glassesExtensions = { null },
                             ),
-                            PhoneNotifications("com.fghbuild.gomode"),
+                            PhoneNotifications(),
                         ) { emptyMap() },
                     languageTag = "en-US",
                     issues = VoiceIssues(),
@@ -588,7 +588,7 @@ class CarDialVoiceOwnerTest {
                     repository,
                     http.settingsClient,
                     pages.catalog,
-                    PhoneNotifications("com.fghbuild.gomode"),
+                    PhoneNotifications(),
                 ) {
                     pages.entries
                 }

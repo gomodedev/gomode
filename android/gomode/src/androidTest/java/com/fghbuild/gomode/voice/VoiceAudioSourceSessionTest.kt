@@ -256,7 +256,7 @@ class VoiceAudioSourceSessionTest {
                     repository,
                     ServiceSettingsClient(),
                     pages.catalog,
-                    PhoneNotifications("com.fghbuild.gomode"),
+                    PhoneNotifications(),
                 ) {
                     pages.entries
                 }

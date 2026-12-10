@@ -93,7 +93,7 @@ class GoModeApplication :
 
     // The active notifications of the apps the user does not block, which NotificationCaptureService feeds
     // while access lasts.
-    internal val phoneNotifications by lazy { PhoneNotifications(packageName) }
+    internal val phoneNotifications by lazy { PhoneNotifications() }
 
     override fun onCreate() {
         super.onCreate()

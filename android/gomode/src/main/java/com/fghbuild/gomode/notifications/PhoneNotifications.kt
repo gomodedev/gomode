@@ -26,8 +26,9 @@
 //
 // The store is the app's only copy: nothing in the Android app writes a notification or its icon to disk, a
 // log, or analytics, and a consumer that does must not exist. The read_notifications voice tool sends them to the
-// model; see NotificationTools for where its results go. The store skips Go Mode's own notifications, group
-// summaries, which repeat their children, and notifications with neither title nor text.
+// model; see NotificationTools for where its results go. The store captures Go Mode's own notifications like
+// any other app's, so its service alerts reach the glasses and the voice tools. It skips group summaries, which
+// repeat their children, and notifications with neither title nor text.
 package com.fghbuild.gomode.notifications
 
 import android.app.Notification
@@ -87,9 +88,7 @@ enum class Dismissal {
     NOT_CONNECTED,
 }
 
-class PhoneNotifications(
-    private val ownPackage: String,
-) {
+class PhoneNotifications {
     private val lock = Any()
     private var blocked: Set<String> = emptySet()
     private var serial = 0L
@@ -181,7 +180,6 @@ class PhoneNotifications(
     ): PhoneNotification? {
         val notification = posted.notification
         if (cancel == null ||
-            posted.packageName == ownPackage ||
             posted.packageName in blocked ||
             notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
         ) {

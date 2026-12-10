@@ -1488,7 +1488,7 @@ class VoiceSessionLifecycleTest {
         cleanup += registry::close
         cleanup += catalog::close
         val owner =
-            VoiceConversation(settings, ServiceSettingsClient(), catalog, PhoneNotifications("com.fghbuild.gomode")) {
+            VoiceConversation(settings, ServiceSettingsClient(), catalog, PhoneNotifications()) {
                 registry
                     .reconcile(
                         settings.settings.value.services

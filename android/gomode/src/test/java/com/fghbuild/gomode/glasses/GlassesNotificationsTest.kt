@@ -91,7 +91,7 @@ class GlassesNotificationsTest {
     private val voice = MutableStateFlow(false)
     private val started = System.currentTimeMillis()
     private var posts = 0
-    private val captured = PhoneNotifications(context.packageName)
+    private val captured = PhoneNotifications()
     private val firmware = FakeG2Firmware()
     private lateinit var owner: GlassesOwner
 

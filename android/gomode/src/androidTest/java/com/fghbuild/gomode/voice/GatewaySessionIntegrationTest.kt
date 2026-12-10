@@ -95,7 +95,7 @@ class GatewaySessionIntegrationTest {
                         repository,
                         ServiceSettingsClient(),
                         pages.catalog,
-                        PhoneNotifications("com.fghbuild.gomode"),
+                        PhoneNotifications(),
                     ) {
                         pages.entries
                     }
@@ -176,7 +176,7 @@ class GatewaySessionIntegrationTest {
                         repository,
                         ServiceSettingsClient(),
                         catalog,
-                        PhoneNotifications("com.fghbuild.gomode"),
+                        PhoneNotifications(),
                     ) { mapOf(page.key to page) }
                 val session =
                     DeviceVoiceSession(

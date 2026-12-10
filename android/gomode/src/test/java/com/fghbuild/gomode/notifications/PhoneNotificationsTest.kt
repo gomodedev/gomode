@@ -13,19 +13,22 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class PhoneNotificationsTest {
-    private val store = PhoneNotifications(OWN)
+    private val store = PhoneNotifications()
 
     @Test
-    fun capturesEveryAppButBlockedOnesAndNeverGoMode() {
+    fun capturesEveryAppButBlockedOnesIncludingGoMode() {
         store.connect(emptySet(), listOf(posted(CHAT, 1, "Ana")), {}, ::label)
         assertEquals(listOf("Ana"), titles())
         store.connect(setOf(MAIL), listOf(posted(CHAT, 1, "Ana"), posted(MAIL, 2, "Invoice")), {}, ::label)
-        store.post(posted(OWN, 3, "Voice is on"), ::label)
         store.post(posted(MAIL, 4, "Reminder"), ::label)
         assertEquals(listOf("Ana"), titles())
         val ana = store.notifications.value.single()
         assertEquals("Label of $CHAT", ana.appName)
         assertEquals(CHAT, ana.packageName)
+        store.post(posted(GO_MODE, 3, "Build failed"), ::label)
+        assertEquals(listOf("Build failed", "Ana"), titles())
+        store.connect(setOf(GO_MODE), listOf(posted(CHAT, 1, "Ana"), posted(GO_MODE, 3, "Build failed")), {}, ::label)
+        assertEquals(listOf("Ana"), titles())
     }
 
     @Test
@@ -214,7 +217,7 @@ class PhoneNotificationsTest {
         }
 
     private companion object {
-        const val OWN = "com.fghbuild.gomode"
+        const val GO_MODE = "com.fghbuild.gomode"
         const val CHAT = "com.example.chat"
         const val MAIL = "com.example.mail"
     }

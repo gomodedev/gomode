@@ -147,7 +147,7 @@ class GatewayAuthorizationTest {
                         repository,
                         ServiceSettingsClient(),
                         catalog,
-                        PhoneNotifications("com.fghbuild.gomode"),
+                        PhoneNotifications(),
                     ) { entries }
 
                 fun settle() {

@@ -22,7 +22,7 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class NotificationToolsTest {
-    private val store = PhoneNotifications(OWN)
+    private val store = PhoneNotifications()
     private val tools = ConversationNotifications(store)
 
     // The keys the listener was asked to cancel.
@@ -201,7 +201,6 @@ class NotificationToolsTest {
 
     private companion object {
         const val CONVERSATION = "conversation"
-        const val OWN = "com.fghbuild.gomode"
         const val CHAT = "com.example.chat"
         const val MINUTE = 60_000L
         const val NOW = 1_000_000_000L
