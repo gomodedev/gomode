@@ -88,15 +88,13 @@ sealed interface G2CloseCause {
         override val retryable: Boolean get() = false
     }
 
-    /** The host called [G2Connection.close]. */
+    /** The host called [G2Connection.close], or [G2Glasses.connect] again. */
     data object Stopped : G2CloseCause {
         override val retryable: Boolean get() = false
     }
 }
 
 sealed interface G2State {
-    data object Idle : G2State
-
     /** Connecting, authenticating, and opening the page. */
     data class Connecting(
         val pair: G2Pair,

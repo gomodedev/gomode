@@ -1,31 +1,28 @@
 // G2Glasses: one Even G2 session per connect() showing text, or images on custom firmware, until a typed close cause.
 //
-// Entry point of the SDK. connect() publishes G2State.Connecting before it returns and runs one
-// G2Session in the owner's scope: the state becomes G2State.Ready, naming the firmware the
+// Entry point of the SDK. connect() returns the G2Connection of one G2Session that runs in the
+// owner's scope: its state is G2State.Connecting, becomes G2State.Ready, naming the firmware the
 // session found, each time the glasses acknowledge what they show, and G2State.Closed with the
 // session's G2CloseCause when it ends. The SDK never reconnects; the host decides whether and
 // when to call connect() again, for example after a retryable cause. A session creates its page
 // again each time the glasses close it; see G2Session. Request and page session IDs stay unique
 // across the sessions of one G2Glasses, and each page starts with the latest content from show().
-// A superseded session never publishes state. connect() returns the session's G2Connection, whose
-// close() stops that session only, so a host that closes a superseded connection late never ends a
-// newer one. A replaced or stopped session stays in `job` until it has finished, so a later
-// connect() joins it and never runs two sessions at once. An exception
-// that escapes a session ends it with G2CloseCause.Failed. gestures, events, battery, sensors, and
-// microphone report the current session's only; battery and sensors are empty again when a session
-// starts or ends. The microphone, and the sensors that cost power, run while anything collects them, in
-// whichever session runs then. A buzzer sound goes to the session that runs when play() is called, and
-// ends with it.
+// A later connect() stops the previous session, which ends with G2CloseCause.Stopped;
+// G2Connection.close() stops that session only, so a host that closes a replaced connection late
+// never ends a newer one. A replaced or stopped session stays in `latest` until it has finished, so
+// a later connect() joins it and never runs two sessions at once. An exception that escapes a
+// session ends it with G2CloseCause.Failed. gestures, events, battery, sensors, and microphone
+// report the latest session's only; battery and sensors are empty again when a session starts or
+// ends. The microphone, and the sensors that cost power, run while anything collects them, in
+// whichever session runs then.
 
 package com.fghbuild.eveng2
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,16 +49,10 @@ class G2Glasses(
     private val log: (String) -> Unit = {},
 ) {
     private val lock = Any()
-    private val mutableState = MutableStateFlow<G2State>(G2State.Idle)
     private val desired = MutableStateFlow<G2Content>(G2Content.Text(""))
     private val ids = G2Ids()
-    private var job: Job? = null
+    private var latest: G2Connection? = null
     private var generation = 0L
-
-    // The running session's buzzer sounds; each session has its own, so a sound never outlives it.
-    private var sounds: SendChannel<List<G2Tone>>? = null
-
-    val state: StateFlow<G2State> = mutableState.asStateFlow()
 
     private val mutableBattery = MutableStateFlow(G2Battery())
 
@@ -143,9 +134,7 @@ class G2Glasses(
             .onCompletion { listeners.update { it - 1 } }
 
     /**
-     * Run one session with [pair], replacing any previous one, and return it. The state is
-     * [G2State.Connecting] when this returns, so every later state belongs to this session until the
-     * next [connect] or until [G2Connection.close]. A [background] session waits without a deadline for the arms to advertise,
+     * Run one session with [pair], replacing any previous one, and return it. A [background] session waits without a deadline for the arms to advertise,
      * through Android's background connection; use it to reconnect a pair that went away. The first
      * connection to a scanned pair is direct; see [G2GattConnector].
      */
@@ -154,18 +143,20 @@ class G2Glasses(
         background: Boolean = false,
     ): G2Connection =
         synchronized(lock) {
-            val previous = job
-            val current = ++generation
-            mutableState.value = G2State.Connecting(pair)
+            val previous = latest
+            val connection = G2Connection(this, ++generation, pair)
             mutableBattery.value = G2Battery()
             mutableSensors.value = G2Sensors()
-            val session =
-                scope.launch {
-                    previous?.cancelAndJoin()
-                    runSession(current, pair, background)
+            connection.session =
+                scope.launch(start = CoroutineStart.LAZY) {
+                    previous?.session?.cancelAndJoin()
+                    runSession(connection, pair, background)
                 }
-            job = session
-            G2Connection(this, current, session)
+            // A session cancelled before or while it runs ends here.
+            connection.session.invokeOnCompletion { connection.publish(G2State.Closed(G2CloseCause.Stopped)) }
+            latest = connection
+            connection.session.start()
+            connection
         }
 
     /**
@@ -187,41 +178,31 @@ class G2Glasses(
         desired.value = G2Content.Image(image)
     }
 
-    /**
-     * Play [tones], 1 to [MAX_TONES], on the buzzer while a session runs on [G2Firmware.Faceclaw], once,
-     * then silence it; otherwise drop them. A later sound replaces one that plays. The buzzer plays
-     * square waves only; see [G2Tone].
-     */
-    fun play(tones: List<G2Tone>) {
-        require(tones.size in 1..MAX_TONES) { "${tones.size} tones is outside 1..$MAX_TONES" }
-        synchronized(lock) { sounds?.trySend(tones) }
-    }
-
-    // See G2Connection.close. Only the current session bumps the generation, so a superseded one
-    // publishes nothing and leaves the newer session running.
+    // See G2Connection.close. Only the latest session bumps the generation and empties the readings,
+    // so closing a replaced one leaves the newer session's alone.
     internal suspend fun close(connection: G2Connection) {
-        val stopped =
-            synchronized(lock) {
-                connection.session.cancel()
-                if (connection.generation == generation) ++generation else null
-            }
-        connection.session.join()
         synchronized(lock) {
-            if (job === connection.session) job = null
+            connection.session.cancel()
+            if (connection.generation == generation) {
+                generation++
+                mutableBattery.value = G2Battery()
+                mutableSensors.value = G2Sensors()
+            }
         }
-        if (stopped != null) publish(stopped, G2State.Closed(G2CloseCause.Stopped))
+        connection.session.join()
+        connection.publish(G2State.Closed(G2CloseCause.Stopped))
+        synchronized(lock) {
+            if (latest === connection) latest = null
+        }
     }
 
     // A host connector may throw anything; the session still ends with a cause.
     private suspend fun runSession(
-        current: Long,
+        connection: G2Connection,
         pair: G2Pair,
         background: Boolean,
     ) {
-        val played = Channel<List<G2Tone>>(SOUND_BUFFER, BufferOverflow.DROP_OLDEST)
-        synchronized(lock) {
-            if (current == generation) sounds = played
-        }
+        val current = connection.generation
         val session =
             G2Session(
                 pair,
@@ -233,8 +214,8 @@ class G2Glasses(
                 listeners,
                 motionReaders,
                 lightReaders,
-                played,
-                onReady = { firmware, shown -> publish(current, G2State.Ready(pair, firmware, shown)) },
+                connection.sounds,
+                onReady = { firmware, shown -> connection.publish(G2State.Ready(pair, firmware, shown)) },
                 onGesture = { gesture(current, it) },
                 onEvent = { event(current, it) },
                 onBattery = { battery(current, it) },
@@ -251,24 +232,12 @@ class G2Glasses(
                 G2CloseCause.Failed(e)
             }
         synchronized(lock) {
-            if (sounds === played) sounds = null
-        }
-        publish(current, G2State.Closed(cause))
-    }
-
-    private fun publish(
-        current: Long,
-        state: G2State,
-    ) {
-        synchronized(lock) {
             if (current == generation) {
-                mutableState.value = state
-                if (state is G2State.Closed) {
-                    mutableBattery.value = G2Battery()
-                    mutableSensors.value = G2Sensors()
-                }
+                mutableBattery.value = G2Battery()
+                mutableSensors.value = G2Sensors()
             }
         }
+        connection.publish(G2State.Closed(cause))
     }
 
     private fun battery(
@@ -319,9 +288,6 @@ class G2Glasses(
     companion object {
         /** The most tones one sound holds. */
         const val MAX_TONES = G2Buzzer.MAX_TONES
-
-        // Sounds that wait for a frame to finish; a chime is rarer than a frame.
-        private const val SOUND_BUFFER = 4
 
         // Gestures a slow collector may lag behind; a person gestures far slower than one is handled.
         private const val GESTURE_BUFFER = 8

@@ -59,13 +59,15 @@
 
 - Even G2 glasses on Faceclaw firmware play the voice connection and disconnection chimes on their buzzer,
   with the phone's: two rising notes when voice starts listening, two falling notes when it ends. The Even G2
-  SDK adds `G2Glasses.play(tones)` and `G2Tone`; stock firmware drops the sounds.
+  SDK adds `G2Connection.play(tones)` and `G2Tone`; stock firmware drops the sounds.
 - With speech **Off**, Android still plays the voice connection and disconnection chimes; it plays no speech
   or thinking music. Before, it played no chimes either.
-- The Even G2 SDK's `G2Glasses.connect()` returns the session's `G2Connection`, and
-  `G2Connection.close()` replaces `G2Glasses.disconnect()`. Closing a connection that a later `connect()`
-  replaced leaves the newer session running; `disconnect()` stopped whichever session ran. Keep the
-  connection that `connect()` returns and close it instead of calling `disconnect()`.
+- The Even G2 SDK's `G2Glasses.connect()` returns the session's `G2Connection`, which owns that session's
+  `state`, `play(tones)`, and `close()`. They replace `G2Glasses.state`, `G2Glasses.play()`, and
+  `G2Glasses.disconnect()`; `G2State.Idle` is gone. A connection keeps its own state: a later `connect()`
+  or `close()` ends it with `G2CloseCause.Stopped`, and closing a replaced connection leaves the newer
+  session running. Before, `disconnect()` stopped whichever session ran. Keep the connection that `connect()`
+  returns, read its `state`, and play and close through it.
 
 ## Fixes
 

@@ -231,9 +231,11 @@ internal class GlassesOwner(
     g2Connector: G2ArmConnector,
     voiceIssues: VoiceIssues,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    // The wall clock in milliseconds since the epoch: the voice image's time, when its minute turns, and
-    // when each input arrived.
-    private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * The wall clock in milliseconds since the epoch: the voice image's time, when its minute turns, when
+     * each input arrived, and which phone notifications are recent enough to show.
+     */
+    val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val appContext = context.applicationContext
     private val scope =

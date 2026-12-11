@@ -19,9 +19,8 @@
 // itself creates its page again when the glasses close it, so that ends no connection.
 //
 // GlassesOwner keeps one G2Glasses across attempts, so request and page session IDs never repeat
-// on the glasses. G2Glasses.connect() publishes Connecting before it returns, so every state
-// connect() and the watcher read belongs to this attempt. close() closes this attempt's
-// G2Connection only, so it never ends a later attempt's session.
+// on the glasses. Each attempt reads the state of its own G2Connection and closes that one only,
+// so it never ends or reads a later attempt's session.
 package com.fghbuild.gomode.glasses
 
 import android.graphics.Bitmap
@@ -138,7 +137,7 @@ internal data object G2PanelFit : ScreenFit {
 
 internal sealed class EvenG2Glasses(
     protected val glasses: G2Glasses,
-    private val connection: G2Connection,
+    protected val connection: G2Connection,
     firmware: G2Firmware,
 ) : GlassesMicrophone,
     GlassesSensing {
@@ -185,7 +184,7 @@ internal sealed class EvenG2Glasses(
     }
 
     protected suspend fun awaitShown(content: G2Content) {
-        val state = glasses.state.first { (it is G2State.Ready && it.shown == content) || it is G2State.Closed }
+        val state = connection.state.first { (it is G2State.Ready && it.shown == content) || it is G2State.Closed }
         if (state is G2State.Closed) throw end(state.cause)
     }
 
@@ -223,7 +222,7 @@ internal sealed class EvenG2Glasses(
         override val screenFit = G2PanelFit
 
         override fun play(tones: List<GlassesTone>) {
-            glasses.play(
+            connection.play(
                 tones.map {
                     if (it.frequencyHz ==
                         0
@@ -264,7 +263,7 @@ internal sealed class EvenG2Glasses(
             val connection = glasses.connect(pair, background)
             var connected: EvenG2Glasses? = null
             try {
-                val first = glasses.state.first { it is G2State.Ready || it is G2State.Closed }
+                val first = connection.state.first { it is G2State.Ready || it is G2State.Closed }
                 if (first is G2State.Closed) throw first.cause.toGlassesException()
                 val firmware = (first as G2State.Ready).firmware
                 val display =
@@ -274,7 +273,7 @@ internal sealed class EvenG2Glasses(
                     }
                 display.watcher =
                     scope.launch {
-                        val closed = glasses.state.filterIsInstance<G2State.Closed>().first()
+                        val closed = connection.state.filterIsInstance<G2State.Closed>().first()
                         display.end(closed.cause)
                     }
                 connected = display

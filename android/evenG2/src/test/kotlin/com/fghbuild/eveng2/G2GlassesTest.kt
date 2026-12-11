@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -37,17 +38,17 @@ class G2GlassesTest {
         text: String,
     ) = G2State.Ready(pair, G2Firmware.EvenHub(null), G2Content.Text(text))
 
-    private suspend fun G2Glasses.await(predicate: (G2State) -> Boolean): G2State = state.first(predicate)
+    private suspend fun G2Connection.await(predicate: (G2State) -> Boolean): G2State = state.first(predicate)
 
-    private suspend fun G2Glasses.closeCause(): G2CloseCause = (await { it is G2State.Closed } as G2State.Closed).cause
+    private suspend fun G2Connection.closeCause(): G2CloseCause = state.filterIsInstance<G2State.Closed>().first().cause
 
     // The requests apart from the battery reads, which these tests do not concern.
     private fun FakeG2Firmware.requestsBesideBattery() =
         requests.filterNot { it.kind == "settings" || it.kind == "case" }.map { it.toString() }
 
-    private fun TestScope.record(glasses: G2Glasses): List<G2State> {
+    private fun TestScope.record(connection: G2Connection): List<G2State> {
         val states = mutableListOf<G2State>()
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { glasses.state.toList(states) }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { connection.state.toList(states) }
         return states
     }
 
@@ -57,8 +58,8 @@ class G2GlassesTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             glasses.show("Hello")
-            glasses.connect(pair)
-            assertEquals(ready(pair, "Hello"), glasses.await { it is G2State.Ready })
+            val connection = glasses.connect(pair)
+            assertEquals(ready(pair, "Hello"), connection.await { it is G2State.Ready })
             assertEquals(
                 listOf("RIGHT auth", "LEFT auth", "RIGHT prelude", "RIGHT settings", "RIGHT create Hello"),
                 firmware.requests.map { it.toString() },
@@ -70,7 +71,7 @@ class G2GlassesTest {
 
             firmware.requests.clear()
             glasses.show("Updated")
-            assertEquals(ready(pair, "Updated"), glasses.await { it == ready(pair, "Updated") })
+            assertEquals(ready(pair, "Updated"), connection.await { it == ready(pair, "Updated") })
             assertEquals(listOf("RIGHT update Updated"), firmware.requests.map { it.toString() })
             assertTrue(firmware.links.none { it.closed })
         }
@@ -81,13 +82,13 @@ class G2GlassesTest {
             val firmware = FakeG2Firmware()
             firmware.reachable = { false }
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair, background = true)
+            val connection = glasses.connect(pair, background = true)
             advanceTimeBy(60 * 60_000L)
-            assertEquals(G2State.Connecting(pair), glasses.state.value)
+            assertEquals(G2State.Connecting(pair), connection.state.value)
             assertEquals(2, firmware.waiting.value)
 
             firmware.reachable = { true }
-            glasses.await { it is G2State.Ready }
+            connection.await { it is G2State.Ready }
             assertEquals(listOf(G2Side.LEFT, G2Side.RIGHT), firmware.backgroundAttempts.sorted())
             assertEquals(0, firmware.waiting.value)
         }
@@ -98,12 +99,12 @@ class G2GlassesTest {
             val firmware = FakeG2Firmware()
             firmware.reachable = { false }
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair, background = true)
+            val connection = glasses.connect(pair, background = true)
             advanceTimeBy(60_000)
             val start = currentTime
 
             firmware.reachable = { it == G2Side.RIGHT }
-            val cause = glasses.closeCause()
+            val cause = connection.closeCause()
             assertEquals(G2CloseCause.ConnectFailed(G2Side.LEFT, "timed out"), cause)
             assertTrue(cause.retryable)
             assertEquals(start + G2Protocol.CONNECT_TIMEOUT_MS, currentTime)
@@ -119,8 +120,8 @@ class G2GlassesTest {
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             val long = "é".repeat(600) // 1,200 UTF-8 bytes.
             glasses.show(long)
-            glasses.connect(pair)
-            glasses.await { it == ready(pair, long) }
+            val connection = glasses.connect(pair)
+            connection.await { it == ready(pair, long) }
             assertEquals(listOf("RIGHT create ", "RIGHT update $long"), firmware.requests.drop(4).map { it.toString() })
         }
 
@@ -130,8 +131,8 @@ class G2GlassesTest {
             val firmware = FakeG2Firmware()
             firmware.authenticates = { it == G2Side.LEFT }
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            val cause = glasses.closeCause()
+            val connection = glasses.connect(pair)
+            val cause = connection.closeCause()
             assertEquals(G2CloseCause.AuthTimedOut(G2Side.RIGHT), cause)
             assertTrue(cause.retryable)
             assertEquals(G2Protocol.AUTH_TIMEOUT_MS, currentTime)
@@ -146,13 +147,13 @@ class G2GlassesTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             glasses.show("First")
-            glasses.connect(pair)
-            glasses.await { it is G2State.Ready }
+            val connection = glasses.connect(pair)
+            connection.await { it is G2State.Ready }
             val firstPage = firmware.pageSession
             firmware.requests.clear()
 
             firmware.link(G2Side.RIGHT).drop(status = 8)
-            val cause = glasses.closeCause()
+            val cause = connection.closeCause()
             assertEquals(G2CloseCause.Disconnected(G2Side.RIGHT, 8), cause)
             assertTrue(cause.retryable)
             // The right link is gone, so no shutdown is attempted; the left link is released.
@@ -163,9 +164,9 @@ class G2GlassesTest {
             assertEquals(2, firmware.links.size)
 
             glasses.show("Second")
-            glasses.connect(pair)
-            assertEquals(G2State.Connecting(pair), glasses.state.value)
-            assertEquals(ready(pair, "Second"), glasses.await { it is G2State.Ready })
+            val next = glasses.connect(pair)
+            assertEquals(G2State.Connecting(pair), next.state.value)
+            assertEquals(ready(pair, "Second"), next.await { it is G2State.Ready })
             assertEquals("RIGHT create Second", firmware.requests.last().toString())
             assertTrue(firmware.pageSession != firstPage)
         }
@@ -175,12 +176,12 @@ class G2GlassesTest {
         runTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            glasses.await { it is G2State.Ready }
+            val connection = glasses.connect(pair)
+            connection.await { it is G2State.Ready }
             firmware.requests.clear()
 
             firmware.link(G2Side.LEFT).drop(status = 19)
-            assertEquals(G2CloseCause.Disconnected(G2Side.LEFT, 19), glasses.closeCause())
+            assertEquals(G2CloseCause.Disconnected(G2Side.LEFT, 19), connection.closeCause())
             assertEquals(listOf("RIGHT shutdown"), firmware.requests.map { it.toString() })
             assertTrue(firmware.links.all { it.closed })
         }
@@ -191,11 +192,11 @@ class G2GlassesTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             val connection = glasses.connect(pair)
-            glasses.await { it is G2State.Ready }
+            connection.await { it is G2State.Ready }
             firmware.requests.clear()
 
             connection.close()
-            assertEquals(G2State.Closed(G2CloseCause.Stopped), glasses.state.value)
+            assertEquals(G2State.Closed(G2CloseCause.Stopped), connection.state.value)
             assertFalse(G2CloseCause.Stopped.retryable)
             assertEquals(listOf("RIGHT shutdown"), firmware.requests.map { it.toString() })
             assertTrue(firmware.links.all { it.closed })
@@ -208,11 +209,11 @@ class G2GlassesTest {
         runTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            val states = record(glasses)
             val sent = { firmware.requests.filter { it.kind != "heartbeat" }.map { it.toString() } }
             glasses.show("First")
-            glasses.connect(pair)
-            glasses.await { it is G2State.Ready }
+            val connection = glasses.connect(pair)
+            val states = record(connection)
+            connection.await { it is G2State.Ready }
             advanceTimeBy(G2Protocol.PAGE_SETTLED_MS)
             val first = firmware.pageSession
             firmware.requests.clear()
@@ -235,7 +236,7 @@ class G2GlassesTest {
             glasses.show("Second")
             advanceTimeBy(G2Protocol.PAGE_RETURN_DELAY_MS)
             assertEquals(listOf("RIGHT create First"), sent())
-            assertEquals(ready(pair, "Second"), glasses.await { it == ready(pair, "Second") })
+            assertEquals(ready(pair, "Second"), connection.await { it == ready(pair, "Second") })
             assertEquals("RIGHT create Second", sent().last())
             assertTrue(firmware.pageSession != second)
             assertTrue(states.none { it is G2State.Closed })
@@ -250,8 +251,8 @@ class G2GlassesTest {
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             val gestures = mutableListOf<G2Gesture>()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { glasses.gestures.toList(gestures) }
-            glasses.connect(pair)
-            glasses.await { it is G2State.Ready }
+            val connection = glasses.connect(pair)
+            connection.await { it is G2State.Ready }
             val creates = { firmware.requests.count { it.kind == "create" } }
 
             for (pause in listOf(1_000L, 2_000L, 4_000L, 8_000L, 8_000L)) {
@@ -278,7 +279,7 @@ class G2GlassesTest {
             firmware.exitPage(type = G2InputEvent.EXIT, session = firmware.pageSession)
             runCurrent()
             assertEquals(1, creates())
-            assertTrue(glasses.state.value is G2State.Ready)
+            assertTrue(connection.state.value is G2State.Ready)
         }
 
     @Test
@@ -286,15 +287,15 @@ class G2GlassesTest {
         runTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            glasses.await { it is G2State.Ready }
+            val connection = glasses.connect(pair)
+            connection.await { it is G2State.Ready }
             firmware.exitPage(type = G2InputEvent.EXIT, session = firmware.pageSession)
             runCurrent()
             val paused = currentTime
             firmware.requests.clear()
 
             firmware.link(G2Side.LEFT).drop(status = 19)
-            assertEquals(G2CloseCause.Disconnected(G2Side.LEFT, 19), glasses.closeCause())
+            assertEquals(G2CloseCause.Disconnected(G2Side.LEFT, 19), connection.closeCause())
             assertEquals(paused, currentTime)
             // No page is open, so none is shut down.
             assertEquals(emptyList<String>(), firmware.requests.map { it.toString() })
@@ -308,8 +309,8 @@ class G2GlassesTest {
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             val gestures = mutableListOf<G2Gesture>()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { glasses.gestures.toList(gestures) }
-            glasses.connect(pair)
-            glasses.await { it is G2State.Ready }
+            val connection = glasses.connect(pair)
+            connection.await { it is G2State.Ready }
             firmware.requests.clear()
 
             // A text event names no source; either arm reports either temple.
@@ -344,7 +345,7 @@ class G2GlassesTest {
                 ).sortedBy { it.toString() },
                 gestures.sortedBy { it.toString() },
             )
-            assertTrue(glasses.state.value is G2State.Ready)
+            assertTrue(connection.state.value is G2State.Ready)
             assertEquals(emptyList<String>(), firmware.requests.map { it.toString() })
             assertTrue(firmware.links.none { it.closed })
         }
@@ -356,8 +357,8 @@ class G2GlassesTest {
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             val events = mutableListOf<G2InputEvent>()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { glasses.events.toList(events) }
-            glasses.connect(pair)
-            glasses.await { it is G2State.Ready }
+            val connection = glasses.connect(pair)
+            connection.await { it is G2State.Ready }
             // Proto3 omits a zero type and source: a click, of an unspecified source.
             firmware.touch(G2Side.LEFT, type = 0)
             firmware.systemInput(G2Side.RIGHT, type = G2InputEvent.RELEASE, source = G2InputEvent.SOURCE_LEFT_TEMPLE)
@@ -389,11 +390,11 @@ class G2GlassesTest {
             val firmware = FakeG2Firmware()
             firmware.answersUpdates = false
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            glasses.await { it is G2State.Ready }
+            val connection = glasses.connect(pair)
+            connection.await { it is G2State.Ready }
             val sent = currentTime
             glasses.show("Lost")
-            val cause = glasses.closeCause()
+            val cause = connection.closeCause()
             assertEquals(G2CloseCause.CommandTimedOut(G2HubCommand.UPDATE_TEXT), cause)
             assertTrue(cause.retryable)
             assertEquals(G2Protocol.COMMAND_TIMEOUT_MS, currentTime - sent)
@@ -404,11 +405,11 @@ class G2GlassesTest {
         runTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            glasses.await { it is G2State.Ready }
+            val connection = glasses.connect(pair)
+            connection.await { it is G2State.Ready }
             firmware.link(G2Side.RIGHT).writeFailure = "busy"
             glasses.show("Lost")
-            val cause = glasses.closeCause()
+            val cause = connection.closeCause()
             assertEquals(G2CloseCause.WriteFailed(G2Side.RIGHT, "busy"), cause)
             assertTrue(cause.retryable)
             assertTrue(firmware.links.all { it.closed })
@@ -421,8 +422,8 @@ class G2GlassesTest {
             val bondsAtFirstConnect = mutableListOf<G2Side>()
             firmware.connected = { if (bondsAtFirstConnect.isEmpty()) bondsAtFirstConnect += firmware.bonds }
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            glasses.await { it is G2State.Ready }
+            val connection = glasses.connect(pair)
+            connection.await { it is G2State.Ready }
             assertEquals(listOf(G2Side.RIGHT, G2Side.LEFT), bondsAtFirstConnect)
         }
 
@@ -432,8 +433,8 @@ class G2GlassesTest {
             val firmware = FakeG2Firmware()
             firmware.bondFailure = { if (it == G2Side.RIGHT) G2Exception("refused") else null }
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            val cause = glasses.closeCause()
+            val connection = glasses.connect(pair)
+            val cause = connection.closeCause()
             assertEquals(G2CloseCause.PairingFailed(G2Side.RIGHT, "refused"), cause)
             assertFalse(cause.retryable)
             // The left arm is not asked to pair, and neither arm connects.
@@ -447,8 +448,8 @@ class G2GlassesTest {
             val firmware = FakeG2Firmware()
             firmware.reachable = { it == G2Side.LEFT }
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            val cause = glasses.closeCause()
+            val connection = glasses.connect(pair)
+            val cause = connection.closeCause()
             assertEquals(G2CloseCause.ConnectFailed(G2Side.RIGHT, "unreachable"), cause)
             assertTrue(cause.retryable)
             assertEquals(listOf(G2Side.LEFT), firmware.links.map { it.side })
@@ -461,8 +462,8 @@ class G2GlassesTest {
             val firmware = FakeG2Firmware()
             firmware.answersPrelude = false
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            val cause = glasses.closeCause()
+            val connection = glasses.connect(pair)
+            val cause = connection.closeCause()
             assertEquals(G2CloseCause.PreludeTimedOut, cause)
             assertTrue(cause.retryable)
             assertEquals(G2Protocol.COMMAND_TIMEOUT_MS, currentTime)
@@ -491,8 +492,8 @@ class G2GlassesTest {
             val firmware = FakeG2Firmware()
             firmware.answersCreate = false
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            assertEquals(G2CloseCause.CommandTimedOut(G2HubCommand.CREATE_PAGE), glasses.closeCause())
+            val connection = glasses.connect(pair)
+            assertEquals(G2CloseCause.CommandTimedOut(G2HubCommand.CREATE_PAGE), connection.closeCause())
             // The create request may have opened the page although its ACK never came.
             assertEquals(listOf("RIGHT create ", "RIGHT shutdown"), firmware.requests.drop(4).map { it.toString() })
             assertTrue(firmware.links.all { it.closed })
@@ -504,8 +505,8 @@ class G2GlassesTest {
             val firmware = FakeG2Firmware()
             firmware.createResult = 1
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            val cause = glasses.closeCause()
+            val connection = glasses.connect(pair)
+            val cause = connection.closeCause()
             assertEquals(G2CloseCause.CommandRejected(G2HubCommand.CREATE_PAGE, 1), cause)
             assertTrue(cause.retryable)
             assertEquals(listOf("RIGHT create ", "RIGHT shutdown"), firmware.requests.drop(4).map { it.toString() })
@@ -519,8 +520,8 @@ class G2GlassesTest {
             val failure = SecurityException("BLUETOOTH_CONNECT")
             firmware.failure = { side -> failure.takeIf { side == G2Side.RIGHT } }
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            val cause = glasses.closeCause()
+            val connection = glasses.connect(pair)
+            val cause = connection.closeCause()
             assertFalse(cause.retryable)
             // Coroutine stack trace recovery may hand over a copy of the exception.
             val error = (cause as G2CloseCause.Failed).error
@@ -536,16 +537,17 @@ class G2GlassesTest {
             firmware.answersShutdown = false
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             val connection = glasses.connect(pair)
-            glasses.await { it is G2State.Ready }
+            connection.await { it is G2State.Ready }
 
             // The shutdown goes unanswered, so the stopping session lingers for its timeout.
             val stopping = launch { connection.close() }
             runCurrent()
-            glasses.connect(pair)
-            glasses.await { it is G2State.Ready && firmware.links.size == 4 }
+            val next = glasses.connect(pair)
+            next.await { it is G2State.Ready && firmware.links.size == 4 }
             stopping.join()
             assertEquals(2, firmware.maxOpen)
-            assertTrue(glasses.state.value is G2State.Ready)
+            assertEquals(G2State.Closed(G2CloseCause.Stopped), connection.state.value)
+            assertTrue(next.state.value is G2State.Ready)
         }
 
     @Test
@@ -554,32 +556,28 @@ class G2GlassesTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             val replaced = glasses.connect(pair)
-            glasses.await { it is G2State.Ready }
-            glasses.connect(pair)
-            glasses.await { it is G2State.Ready && firmware.links.size == 4 }
+            replaced.await { it is G2State.Ready }
+            val connection = glasses.connect(pair)
+            connection.await { it is G2State.Ready && firmware.links.size == 4 }
 
             replaced.close()
             advanceTimeBy(60_000)
-            assertTrue(glasses.state.value.toString(), glasses.state.value is G2State.Ready)
+            assertTrue(connection.state.value.toString(), connection.state.value is G2State.Ready)
             assertEquals(2, firmware.links.count { !it.closed })
         }
 
     @Test
-    fun replacedConnectionPublishesNothing() =
+    fun aReplacedConnectionEndsStoppedOnceItsLinksClose() =
         runTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            val states = record(glasses)
             val other = pair("2")
-            glasses.connect(pair)
-            glasses.await { it is G2State.Ready }
-            val replacedAt = states.size
+            val replaced = glasses.connect(pair)
+            replaced.await { it is G2State.Ready }
 
-            glasses.connect(other)
-            assertEquals(ready(other, ""), glasses.await { it is G2State.Ready && it.pair == other })
-            val after = states.drop(replacedAt)
-            val pairs = after.map { (it as? G2State.Connecting)?.pair ?: (it as? G2State.Ready)?.pair }
-            assertEquals(after.toString(), List(after.size) { other }, pairs)
+            val connection = glasses.connect(other)
+            assertEquals(ready(other, ""), connection.await { it is G2State.Ready })
+            assertEquals(G2State.Closed(G2CloseCause.Stopped), replaced.state.value)
             assertTrue(firmware.links.filter { it.arm.address.startsWith("1-") }.all { it.closed })
             assertEquals(
                 "RIGHT shutdown",

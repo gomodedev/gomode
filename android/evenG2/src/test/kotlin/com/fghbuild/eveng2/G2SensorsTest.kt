@@ -43,8 +43,8 @@ class G2SensorsTest {
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             val seen = mutableListOf<G2Sensors>()
             read(glasses, seen)
-            glasses.connect(pair())
-            glasses.state.first { it is G2State.Ready }
+            val connection = glasses.connect(pair())
+            connection.state.first { it is G2State.Ready }
             runCurrent()
             assertNull(seen.last().wearing)
             assertTrue(firmware.requests.none { it.kind == "wear query" })
@@ -66,8 +66,8 @@ class G2SensorsTest {
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             val seen = mutableListOf<G2Sensors>()
             read(glasses, seen)
-            glasses.connect(pair())
-            glasses.state.first { it is G2State.Ready }
+            val connection = glasses.connect(pair())
+            connection.state.first { it is G2State.Ready }
             runCurrent()
             assertEquals(true, seen.last().wearing)
 
@@ -84,8 +84,8 @@ class G2SensorsTest {
         runTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair())
-            glasses.state.first { it is G2State.Ready }
+            val connection = glasses.connect(pair())
+            connection.state.first { it is G2State.Ready }
             runCurrent()
             assertEquals(emptyList<String>(), firmware.imuRequests())
             val events = mutableListOf<G2InputEvent>()
@@ -113,8 +113,8 @@ class G2SensorsTest {
             val firmware = FakeG2Firmware()
             firmware.revision = "Faceclaw/45"
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair())
-            glasses.state.first { it is G2State.Ready }
+            val connection = glasses.connect(pair())
+            connection.state.first { it is G2State.Ready }
             runCurrent()
             val seen = mutableListOf<G2Sensors>()
             val reading = read(glasses, seen)
@@ -144,8 +144,8 @@ class G2SensorsTest {
             val firmware = FakeG2Firmware()
             firmware.revision = "Faceclaw/45"
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair())
-            glasses.state.first { it is G2State.Ready }
+            val connection = glasses.connect(pair())
+            connection.state.first { it is G2State.Ready }
             runCurrent()
             val seen = mutableListOf<G2Sensors>()
             val collecting = UnconfinedTestDispatcher(testScheduler)
@@ -172,8 +172,8 @@ class G2SensorsTest {
         runTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair())
-            glasses.state.first { it is G2State.Ready }
+            val connection = glasses.connect(pair())
+            connection.state.first { it is G2State.Ready }
             read(glasses, mutableListOf())
             advanceTimeBy(G2Protocol.COMMAND_TIMEOUT_MS + 1)
             assertTrue(firmware.requests.none { it.kind == "light" || it.kind == "compass" })

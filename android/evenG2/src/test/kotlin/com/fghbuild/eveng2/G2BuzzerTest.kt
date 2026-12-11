@@ -42,9 +42,9 @@ class G2BuzzerTest {
             assertThrows(IllegalArgumentException::class.java) { G2Tone(0, 100) }
             assertThrows(IllegalArgumentException::class.java) { G2Tone(440, 0) }
             assertThrows(IllegalArgumentException::class.java) { G2Tone(440, 100, dutyPercent = 51) }
-            val glasses = G2Glasses(FakeG2Firmware().connector, backgroundScope)
-            assertThrows(IllegalArgumentException::class.java) { glasses.play(emptyList()) }
-            assertThrows(IllegalArgumentException::class.java) { glasses.play(List(49) { G2Tone(440, 10) }) }
+            val connection = G2Glasses(FakeG2Firmware().connector, backgroundScope).connect(pair())
+            assertThrows(IllegalArgumentException::class.java) { connection.play(emptyList()) }
+            assertThrows(IllegalArgumentException::class.java) { connection.play(List(49) { G2Tone(440, 10) }) }
         }
 
     @Test
@@ -53,11 +53,11 @@ class G2BuzzerTest {
             val firmware = FakeG2Firmware()
             firmware.revision = "Faceclaw/45"
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair())
-            glasses.state.first { it is G2State.Ready }
+            val connection = glasses.connect(pair())
+            connection.state.first { it is G2State.Ready }
             runCurrent()
 
-            glasses.play(listOf(G2Tone(523, 120), G2Tone.rest(35), G2Tone(659, 120)))
+            connection.play(listOf(G2Tone(523, 120), G2Tone.rest(35), G2Tone(659, 120)))
             runCurrent()
             assertEquals(
                 listOf(FakeG2Tone(523, 50, 120), FakeG2Tone(1, 0, 35), FakeG2Tone(659, 50, 120)),
@@ -66,7 +66,7 @@ class G2BuzzerTest {
             // The session goes on: a sound is no frame.
             glasses.show("after")
             runCurrent()
-            assertTrue(glasses.state.value is G2State.Ready)
+            assertTrue(connection.state.value is G2State.Ready)
         }
 
     @Test
@@ -74,27 +74,25 @@ class G2BuzzerTest {
         runTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair())
-            glasses.state.first { it is G2State.Ready }
-            glasses.play(listOf(G2Tone(523, 120)))
+            val connection = glasses.connect(pair())
+            connection.state.first { it is G2State.Ready }
+            connection.play(listOf(G2Tone(523, 120)))
             advanceTimeBy(G2Protocol.COMMAND_TIMEOUT_MS + 1)
             assertTrue(firmware.sounds.isEmpty())
-            assertTrue(glasses.state.value is G2State.Ready)
+            assertTrue(connection.state.value is G2State.Ready)
         }
 
     @Test
-    fun aSoundPlayedWithoutASessionIsDropped() =
+    fun aSoundPlayedAfterItsSessionIsDropped() =
         runTest {
             val firmware = FakeG2Firmware()
             firmware.revision = "Faceclaw/45"
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.play(listOf(G2Tone(523, 120)))
-            val connection = glasses.connect(pair())
-            glasses.state.first { it is G2State.Ready }
-            connection.close()
-            glasses.play(listOf(G2Tone(659, 120)))
-            glasses.connect(pair())
-            glasses.state.first { it is G2State.Ready }
+            val closed = glasses.connect(pair())
+            closed.state.first { it is G2State.Ready }
+            closed.close()
+            closed.play(listOf(G2Tone(659, 120)))
+            glasses.connect(pair()).state.first { it is G2State.Ready }
             runCurrent()
             assertTrue(firmware.sounds.toString(), firmware.sounds.isEmpty())
         }

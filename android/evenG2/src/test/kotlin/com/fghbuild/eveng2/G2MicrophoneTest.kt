@@ -125,8 +125,8 @@ class G2MicrophoneTest {
         runTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair())
-            glasses.state.first { it is G2State.Ready }
+            val connection = glasses.connect(pair())
+            connection.state.first { it is G2State.Ready }
             runCurrent()
             assertEquals(emptyList<String>(), firmware.microphoneRequests())
 
@@ -151,8 +151,8 @@ class G2MicrophoneTest {
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             val heard = mutableListOf<ShortArray>()
             listen(glasses, heard)
-            glasses.connect(pair())
-            glasses.state.first { it is G2State.Ready }
+            val connection = glasses.connect(pair())
+            connection.state.first { it is G2State.Ready }
             runCurrent()
             firmware.speak(packet(0))
             advanceTimeBy(G2Protocol.PAGE_SETTLED_MS)
@@ -176,14 +176,14 @@ class G2MicrophoneTest {
             val glasses = G2Glasses(firmware.connector, backgroundScope, log = { logs += it })
             val heard = mutableListOf<ShortArray>()
             listen(glasses, heard)
-            glasses.connect(pair())
-            glasses.state.first { it is G2State.Ready }
+            val connection = glasses.connect(pair())
+            connection.state.first { it is G2State.Ready }
             runCurrent()
             firmware.speak(packet(0), listOf(G2Side.RIGHT))
             firmware.speak(packet(1), listOf(G2Side.RIGHT))
             runCurrent()
 
-            assertTrue(glasses.state.value is G2State.Ready)
+            assertTrue(connection.state.value is G2State.Ready)
             assertArrayEquals(expected(0, 2), heard.joined())
             assertEquals(
                 listOf("Even G2 MICROPHONE_ON answered G2HubEcho(command=99, branch=19, result=1, header=0)"),
@@ -203,8 +203,8 @@ class G2MicrophoneTest {
             firmware.microphoneReply = null
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             listen(glasses, mutableListOf())
-            glasses.connect(pair())
-            val closed = glasses.state.first { it is G2State.Closed } as G2State.Closed
+            val connection = glasses.connect(pair())
+            val closed = connection.state.first { it is G2State.Closed } as G2State.Closed
             assertEquals(G2CloseCause.CommandTimedOut(G2HubCommand.MICROPHONE_ON), closed.cause)
         }
 

@@ -108,8 +108,7 @@ class G2BatteryTest {
 
     private suspend fun FakeG2Firmware.connected(scope: TestScope): G2Glasses {
         val glasses = G2Glasses(connector, scope.backgroundScope)
-        glasses.connect(pair)
-        glasses.state.first { it is G2State.Ready }
+        glasses.connect(pair).state.first { it is G2State.Ready }
         return glasses
     }
 
@@ -185,12 +184,14 @@ class G2BatteryTest {
             firmware.charge = null
             firmware.answersCase = false
             firmware.case = G2Charge(50, charging = false)
-            val glasses = firmware.connected(this)
+            val glasses = G2Glasses(firmware.connector, backgroundScope)
+            val connection = glasses.connect(pair)
+            connection.state.first { it is G2State.Ready }
 
             advanceTimeBy(3 * G2Protocol.BATTERY_POLL_MS)
             assertTrue(firmware.rounds >= 3)
             assertEquals(G2Battery(), glasses.battery.value)
-            assertTrue(glasses.state.value is G2State.Ready)
+            assertTrue(connection.state.value is G2State.Ready)
 
             // The next reply with a level counts.
             firmware.charge = G2Charge(90, charging = false)
@@ -278,7 +279,7 @@ class G2BatteryTest {
             val firmware = FakeG2Firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             val connection = glasses.connect(pair)
-            glasses.state.first { it is G2State.Ready }
+            connection.state.first { it is G2State.Ready }
             settle()
             assertEquals(G2Charge(80, false), glasses.battery.value.glasses)
 
@@ -286,8 +287,7 @@ class G2BatteryTest {
             assertEquals(G2Battery(), glasses.battery.value)
 
             firmware.charge = null
-            glasses.connect(pair)
-            glasses.state.first { it is G2State.Ready }
+            glasses.connect(pair).state.first { it is G2State.Ready }
             assertEquals(G2Battery(), glasses.battery.value)
             firmware.charge = G2Charge(79, charging = false)
             settle()

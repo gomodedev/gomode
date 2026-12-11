@@ -30,13 +30,13 @@ class G2FaceclawSessionTest {
 
     private fun firmware(revision: String? = "Faceclaw/45") = FakeG2Firmware().also { it.revision = revision }
 
-    private suspend fun G2Glasses.ready(shown: G2Content): G2State =
+    private suspend fun G2Connection.ready(shown: G2Content): G2State =
         state.first {
             it is G2State.Ready &&
                 it.shown == shown
         }
 
-    private suspend fun G2Glasses.closeCause(): G2CloseCause =
+    private suspend fun G2Connection.closeCause(): G2CloseCause =
         (
             state.first {
                 it is G2State.Closed
@@ -51,10 +51,10 @@ class G2FaceclawSessionTest {
             val firmware = firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             glasses.show("Hello\nworld")
-            glasses.connect(pair)
+            val connection = glasses.connect(pair)
             assertEquals(
                 G2State.Ready(pair, faceclaw, G2Content.Text("Hello\nworld")),
-                glasses.ready(G2Content.Text("Hello\nworld")),
+                connection.ready(G2Content.Text("Hello\nworld")),
             )
             assertEquals(
                 listOf(
@@ -81,7 +81,7 @@ class G2FaceclawSessionTest {
 
             firmware.requests.clear()
             glasses.show("Updated")
-            glasses.ready(G2Content.Text("Updated"))
+            connection.ready(G2Content.Text("Updated"))
             assertEquals(listOf("LEFT draw", "LEFT present"), firmware.requestList())
             assertEquals(listOf("Updated"), firmware.presented.last().lines)
         }
@@ -92,14 +92,14 @@ class G2FaceclawSessionTest {
             val firmware = firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             glasses.show("Before")
-            glasses.connect(pair)
-            glasses.ready(G2Content.Text("Before"))
+            val connection = glasses.connect(pair)
+            connection.ready(G2Content.Text("Before"))
 
             // A 200 × 100 image whose level is its column modulo 16, on the panel at 220, 190.
             val image = G2Image(200, 100, ByteArray(200 * 100) { (it % 200 % 16).toByte() })
             firmware.requests.clear()
             glasses.show(image)
-            glasses.ready(G2Content.Image(image))
+            connection.ready(G2Content.Image(image))
             // Rows 0 to 95, then 96 to 99.
             assertEquals(listOf("LEFT draw", "LEFT draw", "LEFT present"), firmware.requestList())
             val frame = firmware.presented.last()
@@ -114,7 +114,7 @@ class G2FaceclawSessionTest {
             val firmware = firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             val connection = glasses.connect(pair)
-            glasses.ready(G2Content.Text(""))
+            connection.ready(G2Content.Text(""))
             firmware.requests.clear()
 
             advanceTimeBy(G2Settings.LEASE_RENEW_MS + 1)
@@ -137,8 +137,8 @@ class G2FaceclawSessionTest {
             // A 200 × 100 image whose level is its column modulo 16, on the panel at 220, 190.
             val image = G2Image(200, 100, ByteArray(200 * 100) { (it % 200 % 16).toByte() })
             glasses.show(image)
-            glasses.connect(pair)
-            glasses.ready(G2Content.Image(image))
+            val connection = glasses.connect(pair)
+            connection.ready(G2Content.Image(image))
             advanceTimeBy(G2Protocol.PAGE_SETTLED_MS)
             val first = firmware.pageSession
             val presented = firmware.presented.size
@@ -154,7 +154,7 @@ class G2FaceclawSessionTest {
             assertEquals(setOf(G2Side.LEFT, G2Side.RIGHT), firmware.leased)
             assertEquals(presented + 1, firmware.presented.size)
             assertEquals(17 % 16, firmware.presented.last().level(220 + 17, 190 + 50))
-            assertEquals(G2State.Ready(pair, faceclaw, G2Content.Image(image)), glasses.state.value)
+            assertEquals(G2State.Ready(pair, faceclaw, G2Content.Image(image)), connection.state.value)
         }
 
     @Test
@@ -162,12 +162,12 @@ class G2FaceclawSessionTest {
         runTest {
             val firmware = firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            glasses.ready(G2Content.Text(""))
+            val connection = glasses.connect(pair)
+            connection.ready(G2Content.Text(""))
             firmware.requests.clear()
 
             firmware.link(G2Side.LEFT).drop(status = 8)
-            assertEquals(G2CloseCause.Disconnected(G2Side.LEFT, 8), glasses.closeCause())
+            assertEquals(G2CloseCause.Disconnected(G2Side.LEFT, 8), connection.closeCause())
             assertEquals(listOf("RIGHT lease release", "RIGHT shutdown"), firmware.requestList())
             assertEquals(setOf(G2Side.LEFT), firmware.leased)
         }
@@ -178,8 +178,8 @@ class G2FaceclawSessionTest {
             val firmware = firmware()
             firmware.answersStream = false
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            val cause = glasses.closeCause()
+            val connection = glasses.connect(pair)
+            val cause = connection.closeCause()
             assertEquals(G2CloseCause.DrawFailed(rejected = false), cause)
             assertTrue(cause.retryable)
             assertTrue(firmware.links.all { it.closed })
@@ -194,12 +194,12 @@ class G2FaceclawSessionTest {
         runTest {
             val firmware = firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
-            glasses.connect(pair)
-            glasses.ready(G2Content.Text(""))
+            val connection = glasses.connect(pair)
+            connection.ready(G2Content.Text(""))
             firmware.draws = false
             val sent = currentTime
             glasses.show("Refused")
-            assertEquals(G2CloseCause.DrawFailed(rejected = true), glasses.closeCause())
+            assertEquals(G2CloseCause.DrawFailed(rejected = true), connection.closeCause())
             assertEquals(sent, currentTime)
         }
 
@@ -210,8 +210,8 @@ class G2FaceclawSessionTest {
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             val gestures = mutableListOf<G2Gesture>()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { glasses.gestures.toList(gestures) }
-            glasses.connect(pair)
-            glasses.ready(G2Content.Text(""))
+            val connection = glasses.connect(pair)
+            connection.ready(G2Content.Text(""))
 
             // Report type 1 is a click, sent as system event 0; one within 100 ring ticks repeats it.
             firmware.ringReport(type = 1, event = 0, tick = 1_000)
@@ -240,7 +240,7 @@ class G2FaceclawSessionTest {
                 ),
                 gestures,
             )
-            assertTrue(glasses.state.value is G2State.Ready)
+            assertTrue(connection.state.value is G2State.Ready)
         }
 
     @Test
@@ -255,7 +255,7 @@ class G2FaceclawSessionTest {
                 // Stock firmware shows an image as empty text.
                 assertEquals(
                     G2State.Ready(pair, G2Firmware.EvenHub(revision), G2Content.Text("")),
-                    glasses.state.first { it is G2State.Ready },
+                    connection.state.first { it is G2State.Ready },
                 )
                 assertEquals(listOf("RIGHT settings", "RIGHT create "), firmware.requestList().drop(3))
                 connection.close()
@@ -269,10 +269,10 @@ class G2FaceclawSessionTest {
             firmware.answersSettings = false
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             glasses.show("Hello")
-            glasses.connect(pair)
+            val connection = glasses.connect(pair)
             assertEquals(
                 G2State.Ready(pair, G2Firmware.EvenHub(null), G2Content.Text("Hello")),
-                glasses.state.first { it is G2State.Ready },
+                connection.state.first { it is G2State.Ready },
             )
             assertEquals(G2Protocol.COMMAND_TIMEOUT_MS, currentTime)
             assertEquals(listOf("RIGHT settings", "RIGHT create Hello"), firmware.requestList().drop(3))

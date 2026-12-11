@@ -96,7 +96,7 @@ internal suspend fun showPhoneNotifications(
     val fresh = FreshNotifications()
     launch {
         notifications.collect { list ->
-            val added = fresh.of(list, System.currentTimeMillis())
+            val added = fresh.of(list, glasses.clock())
             val present = list.mapTo(HashSet()) { it.key }
             val joining = if (on.value && screen.value != null) added else emptyList()
             queue.update { queued ->
