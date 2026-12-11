@@ -11,27 +11,27 @@
 // aligned. The status row holds the status's icon, white, STATUS_ICON_SCALE times the text's size as the
 // phone sizes its metric icons, then its words; it is the lowest row wide enough for the icon and
 // "Listening…", the status that shows most, beside the clock. The clock is the phone's time in hours and
-// minutes as glassesClock formats it, CLOCK_SCALE times the text's size as a status bar's clock is
-// smaller than the text below it, at the right end of the status row. When the lowest row cannot hold
-// both, as at the bottom of Halo's circle, the clock takes the lowest row wide enough for CLOCK_SAMPLE
-// and the status row the lowest right above it; the smaller clock fits where the status would not, so
-// the conversation keeps its rows. The owner draws the clock again at each minute while the voice screen
-// shows (see GlassesOwner.drawFrames), so a blank display stays blank. The icon says what voice does at
-// a glance: a microphone while it listens, the struck microphone while muted, subtitles while
-// transcribing, a head while thinking, a wrench while calling a tool, a speaker while speaking, and
-// circling arrows while reconnecting (glassesStatus picks it). Words that the status row does not hold
-// before the clock, such as "Calling tool: <name>…" on Halo, wrap at spaces onto the row above, which
-// starts beside the icon's column and ends at that row's edge; the rest stays on the icon's row and only
-// words past these two rows are cut with an ellipsis. A word with no space to wrap at, such as
-// "Transcribing…" on Halo, splits with a hyphen. Conversation rows stack above the status's rows, a gap
-// between them, half of one in a circle, up to the highest row at least MIN_ROW_EM text sizes wide, so a
-// two-row status takes about one conversation row. The conversation's last line takes the bottom
-// conversation row, so new lines show at the same place and push older ones up until they leave at the
-// top, as on the text screen. Its lines wrap at spaces into the rows they take, and a line feed starts a
-// row. glassesVoiceText fits the conversation with GlassesVoiceImage.fits for the status it shows, which
-// wraps both as the drawing does, so the wearer sees every line it kept. Should a frame fitted for other
-// glasses draw before the next one replaces it, the drawing drops its oldest words a top row at a time
-// until it fits.
+// minutes as glassesClock formats it, HH:mm in every locale, CLOCK_SCALE times the text's size as a
+// status bar's clock is smaller than the text below it, at the right end of the status row. When the
+// lowest row cannot hold both, as at the bottom of Halo's circle, the clock takes the lowest row wide
+// enough for CLOCK_SAMPLE and the status row the lowest right above it; the smaller clock fits where
+// the status would not, so the conversation keeps its rows. The owner draws the clock again at each
+// minute while the voice screen shows (see GlassesOwner.drawFrames), so a blank display stays blank. The
+// icon says what voice does at a glance: a microphone while it listens, the struck microphone while
+// muted, subtitles while transcribing, a head while thinking, a wrench while calling a tool, a speaker
+// while speaking, and circling arrows while reconnecting (glassesStatus picks it). Words that the status
+// row does not hold before the clock, such as "Calling tool: <name>…" on Halo, wrap at spaces onto the
+// row above, which starts beside the icon's column and ends at that row's edge; the rest stays on the
+// icon's row and only words past these two rows are cut with an ellipsis. A word with no space to wrap
+// at, such as "Transcribing…" on Halo, splits with a hyphen. Conversation rows stack above the status's
+// rows, a gap between them, half of one in a circle, up to the highest row at least MIN_ROW_EM text sizes
+// wide, so a two-row status takes about one conversation row. The conversation's last line takes the
+// bottom conversation row, so new lines show at the same place and push older ones up until they leave at
+// the top, as on the text screen. Its lines wrap at spaces into the rows they take, and a line feed
+// starts a row. glassesVoiceText fits the conversation with GlassesVoiceImage.fits for the status it
+// shows, which wraps both as the drawing does, so the wearer sees every line it kept. Should a frame
+// fitted for other glasses draw before the next one replaces it, the drawing drops its oldest words a top
+// row at a time until it fits.
 package com.fghbuild.gomode.glasses
 
 import android.content.res.Resources
@@ -50,7 +50,6 @@ import com.fghbuild.halo.msg.CircularTextLayout
 import com.fghbuild.halo.msg.LineLayout
 import com.fghbuild.halo.msg.RectangularTextLayout
 import com.fghbuild.halo.msg.TextLayout
-import java.util.Locale
 import kotlin.math.roundToInt
 
 // The status icon's side as a multiple of the text's size.
@@ -61,6 +60,9 @@ private const val MIN_ROW_EM = 4f
 
 // The clock's text size as a multiple of the text's.
 private const val CLOCK_SCALE = 0.75f
+
+// The clock's format in every locale: 24-hour hours and minutes, as a status bar shows them.
+private const val CLOCK_FORMAT = "HH:mm"
 
 // The room the clock takes: the font's digits share one width, so any hours and minutes take as much.
 private const val CLOCK_SAMPLE = "00:00"
@@ -77,6 +79,8 @@ internal class GlassesVoiceImage(
     private val clockPaint = whiteText(layout.text * CLOCK_SCALE)
     private val icon = (layout.text * STATUS_ICON_SCALE).roundToInt()
     private val lineHeight = paint.fontMetrics.let { it.descent - it.ascent }.coerceAtLeast(layout.text)
+
+    private val clockWidth = clockPaint.measureText(CLOCK_SAMPLE)
 
     // The display's text layout, where its origin sits on the display, and the gap above the status row.
     private val rows: TextLayout
@@ -111,11 +115,10 @@ internal class GlassesVoiceImage(
     private val clockHeight: Float
 
     init {
-        val clock = clockPaint.measureText(CLOCK_SAMPLE)
         val needed = icon + layout.gap + paint.measureText(VOICE_LISTENING_TEXT)
         val bottom = display.height - originY
         val (top, lowest) = lowestRow(bottom - icon, 1f, icon.toFloat())
-        if (lowest.width >= needed + layout.gap + clock) {
+        if (lowest.width >= needed + layout.gap + clockWidth) {
             statusTop = top
             statusRow = lowest
             clockBeside = true
@@ -124,7 +127,7 @@ internal class GlassesVoiceImage(
             clockHeight = icon.toFloat()
         } else {
             clockHeight = clockPaint.fontMetrics.let { it.descent - it.ascent }
-            val (timeTop, timeRow) = lowestRow(bottom - clockHeight, clock, clockHeight)
+            val (timeTop, timeRow) = lowestRow(bottom - clockHeight, clockWidth, clockHeight)
             clockTop = timeTop
             clockRow = timeRow
             // No gap: the room above the digits in the clock's ascent keeps them from the status.
@@ -139,8 +142,7 @@ internal class GlassesVoiceImage(
     private val wordsStart = icon + layout.gap
 
     // The status row's width before the clock, when the clock shares it.
-    private val statusWidth =
-        statusRow.width - if (clockBeside) layout.gap + clockPaint.measureText(CLOCK_SAMPLE) else 0f
+    private val statusWidth = statusRow.width - if (clockBeside) layout.gap + clockWidth else 0f
 
     // The top of the words' row above the status row, the words' line height above their baseline.
     private val aboveTop = statusTop + icon / 2f - lineHeight * 1.5f
@@ -163,11 +165,11 @@ internal class GlassesVoiceImage(
     private val conversation = conversationRows(statusTop)
     private val conversationAboveTwo = conversationRows(aboveTop)
 
-    /** Whether the conversation's rows above [status] show all of [text]. */
-    fun fits(
-        text: String,
-        status: GlassesStatus,
-    ): Boolean = text.isEmpty() || wrap(text, conversationAbove(statusLines(status.text))) != null
+    /** Whether the conversation's rows above [status] show all of a text; it wraps [status] once. */
+    fun fits(status: GlassesStatus): (String) -> Boolean {
+        val slots = conversationAbove(statusLines(status.text))
+        return { text -> text.isEmpty() || wrap(text, slots) != null }
+    }
 
     /**
      * The voice screen of conversation [text] above [status], loading its icon from [resources], with
@@ -232,9 +234,7 @@ internal class GlassesVoiceImage(
         var top = text.substring(0, end).trim()
         if (text[end - 1] != ' ') {
             val half = minOf(paint.measureText(text) / 2, aboveRoom - paint.measureText(HYPHEN))
-            end = paint.breakText(text, true, half, null)
-            if (end > 0 && text[end - 1].isHighSurrogate()) end--
-            end = end.coerceAtLeast(Character.charCount(text.codePointAt(0)))
+            end = codePointsIn(text, half)
             top = text.substring(0, end) + HYPHEN
         }
         val rest = text.substring(end).trim()
@@ -314,6 +314,16 @@ internal class GlassesVoiceImage(
         if (measured >= feed) return minOf(feed + 1, text.length)
         val space = text.lastIndexOf(' ', measured)
         if (space > 0) return space + 1
+        return codePointsIn(text, width)
+    }
+
+    // How many characters of [text]'s start fit [width] pixels without splitting a code point, at least
+    // one code point.
+    private fun codePointsIn(
+        text: String,
+        width: Float,
+    ): Int {
+        val measured = paint.breakText(text, true, width, null)
         val end = if (measured > 0 && text[measured - 1].isHighSurrogate()) measured - 1 else measured
         return end.coerceAtLeast(Character.charCount(text.codePointAt(0)))
     }
@@ -326,8 +336,7 @@ internal class GlassesVoiceImage(
 }
 
 /**
- * The time at [millis] in hours and minutes in the default locale's 24-hour format, whatever format the
- * phone uses: the glasses show no AM or PM.
+ * The time at [millis] as HH:mm in every locale, whatever format the phone uses: the glasses show no AM
+ * or PM.
  */
-internal fun glassesClock(millis: Long): String =
-    DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), "Hm"), millis).toString()
+internal fun glassesClock(millis: Long): String = DateFormat.format(CLOCK_FORMAT, millis).toString()

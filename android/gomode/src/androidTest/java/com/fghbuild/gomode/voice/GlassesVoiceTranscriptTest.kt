@@ -406,7 +406,7 @@ class GlassesVoiceTranscriptTest {
         status: GlassesStatus,
     ): Bitmap {
         val layout = GlassesVoiceImage(display)
-        check(layout.fits(conversation, status)) { "The voice image cuts \"$conversation\"" }
+        check(layout.fits(status)(conversation)) { "The voice image cuts \"$conversation\"" }
         val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
         return layout.draw(resources, conversation, status, glassesClock(System.currentTimeMillis()))
     }

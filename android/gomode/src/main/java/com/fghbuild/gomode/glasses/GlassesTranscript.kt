@@ -134,7 +134,7 @@ internal fun glassesVoiceText(
     if (!transcriptOn) return GlassesFrame.Text("", status)
     val fits: (String) -> Boolean =
         if (screen.display.drawsImages) {
-            GlassesVoiceImage(screen.display).let { image -> { image.fits(it, status) } }
+            GlassesVoiceImage(screen.display).fits(status)
         } else {
             { screen.screenFit.fits(GlassesFrame.Text(it, status).shownText) }
         }

@@ -907,7 +907,7 @@ private fun GlassesFrame.text(): String = (this as GlassesFrame.Text).shownText
 // rows on glasses that draw images, or with the status line in one text screen.
 private fun GlassesLink.Connected.showsWhole(frame: GlassesFrame.Text): Boolean =
     if (display.drawsImages) {
-        GlassesVoiceImage(display).fits(frame.text, checkNotNull(frame.status))
+        GlassesVoiceImage(display).fits(checkNotNull(frame.status))(frame.text)
     } else {
         screenFit.fits(frame.shownText)
     }

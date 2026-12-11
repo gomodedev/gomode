@@ -1,4 +1,4 @@
-// Tests the voice image on Halo and Faceclaw: the status and its wrap, the clock, the conversation's scroll, the circle.
+// Tests the voice image on Halo and Faceclaw: the status and its wrap, the clock, the conversation's scroll, circles.
 //
 // Each test run writes the screens it checks to build/glasses-voice/<display>-<screen>.png, so a layout
 // change can be looked at in seconds:
@@ -29,6 +29,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -53,7 +54,8 @@ private val CONVERSATION =
 // A tool per display whose "Calling tool: …" status is longer than the status row and shorter than two rows.
 private val LONG_TOOLS = mapOf("halo" to "lookup", "faceclaw" to "search_the_kitchen_renovation")
 
-// The display and state pairs whose words are long enough to wrap onto a second row.
+// The display and state pairs whose words wrap onto a second row: on Halo, Transcribing… splits with a
+// hyphen and the tool and reconnect statuses wrap at spaces; on Faceclaw, the tool status wraps.
 private val WRAPPING_STATES =
     setOf("halo" to "transcribing", "halo" to "tool", "halo" to "reconnecting", "faceclaw" to "tool")
 
@@ -80,24 +82,16 @@ class GlassesVoiceImageTest {
             val display = screen.display
             val icons = mutableMapOf<String, Set<Pair<Int, Int>>>()
             for ((state, voice) in STATES) {
-                val status = checkNotNull(glassesVoiceText(voice, true, screen).status)
-                val image = draw(display, "", status, clock = "")
+                val shown = statusScreen(screen, voice)
+                val image = draw(display, "", shown.status, clock = "")
                 save("$name-status-$state", image)
                 val lit = lit(image)
                 // The status's rows lie at the display's bottom.
                 val rows = (display.height * 2 / 3)..display.height
                 assertTrue("$name $state", lit.isNotEmpty() && lit.all { (x, y) -> y in rows && inside(display, x, y) })
-                // A status that fits beside its icon keeps one row; the tool and reconnect statuses may wrap.
-                if (name to state !in WRAPPING_STATES) {
-                    assertTrue(
-                        "$name $state one row",
-                        lit.maxOf { it.second } - lit.minOf { it.second } < display.height / 8,
-                    )
-                }
-                // The icon's pixels: those another icon changes, at the row's start.
-                val other = if (status.icon == R.drawable.ic_mic) R.drawable.ic_check else R.drawable.ic_mic
-                val swapped = lit(draw(display, "", status.copy(icon = other), clock = "")).toSet()
-                val icon = (lit.toSet() - swapped) + (swapped - lit.toSet())
+                // A status that fits beside its icon keeps one row; a longer one wraps onto a second.
+                assertEquals("$name $state rows", if (name to state in WRAPPING_STATES) 2 else 1, shown.wordRows)
+                val icon = shown.icon
                 assertTrue("$name $state icon", icon.isNotEmpty())
                 // Nothing lies before the icon, and the words follow it.
                 val iconEnd = icon.maxOf { it.first }
@@ -164,20 +158,31 @@ class GlassesVoiceImageTest {
         }
     }
 
-    // The glasses show 24-hour time even on a phone set to 12-hour time.
+    // The glasses show HH:mm even on a phone set to 12-hour time, and in locales that write time otherwise,
+    // such as fr_CA's "15 h 07" and fi_FI's "15.07".
     @Test
-    fun theClockShowsTwentyFourHourTime() {
+    fun theClockShowsHoursAndMinutesInEveryLocale() {
         val context = RuntimeEnvironment.getApplication()
         Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "12")
         val zone = ZoneId.systemDefault()
-        assertEquals(
-            "15:07",
-            glassesClock(ZonedDateTime.of(2026, 12, 10, 15, 7, 0, 0, zone).toInstant().toEpochMilli()),
-        )
-        assertEquals(
-            "00:30",
-            glassesClock(ZonedDateTime.of(2026, 12, 10, 0, 30, 0, 0, zone).toInstant().toEpochMilli()),
-        )
+        val saved = Locale.getDefault()
+        try {
+            for (locale in listOf(Locale.US, Locale.CANADA_FRENCH, Locale.forLanguageTag("fi-FI"))) {
+                Locale.setDefault(locale)
+                assertEquals(
+                    "$locale",
+                    "15:07",
+                    glassesClock(ZonedDateTime.of(2026, 12, 10, 15, 7, 0, 0, zone).toInstant().toEpochMilli()),
+                )
+                assertEquals(
+                    "$locale",
+                    "00:30",
+                    glassesClock(ZonedDateTime.of(2026, 12, 10, 0, 30, 0, 0, zone).toInstant().toEpochMilli()),
+                )
+            }
+        } finally {
+            Locale.setDefault(saved)
+        }
     }
 
     @Test
@@ -212,12 +217,19 @@ class GlassesVoiceImageTest {
         val transcribing = statusScreen(screen, CONVERSATION.copy(turnState = TurnState.Transcribing))
         assertEquals("Transcribing… takes two rows", 2, transcribing.wordRows)
         // Its last letter shows: the second row ends where the word does, not at an ellipsis.
-        val text = transcribing.status.text
-        val other = transcribing.status.copy(text = text.dropLast(2) + "x" + text.last())
-        assertTrue(
-            lit(draw(screen.display, "", transcribing.status, clock = "")) !=
-                lit(draw(screen.display, "", other, clock = "")),
-        )
+        val status = transcribing.status
+        val text = status.text
+        val image = draw(screen.display, "", status, clock = "")
+        val other = status.copy(text = text.dropLast(2) + "x" + text.last())
+        assertTrue(lit(image) != lit(draw(screen.display, "", other, clock = "")))
+        // The top row ends with a hyphen: the word split at some letter with a hyphen and a space, which
+        // wraps at the space, draws the same.
+        val split =
+            (1 until text.length).firstOrNull {
+                val hyphenated = status.copy(text = text.substring(0, it) + "- " + text.substring(it))
+                draw(screen.display, "", hyphenated, clock = "").sameAs(image)
+            }
+        assertTrue("$text with a hyphen", split != null)
     }
 
     @Test
@@ -255,7 +267,7 @@ class GlassesVoiceImageTest {
         for ((name, screen) in SCREENS) {
             val long = (1..40).joinToString("\n") { "Line $it of a conversation fitted for a taller screen" }
             val status = GlassesStatus("Listening…", R.drawable.ic_mic)
-            assertTrue(!GlassesVoiceImage(screen.display).fits(long, status))
+            assertTrue(!GlassesVoiceImage(screen.display).fits(status)(long))
             val image = draw(screen.display, long, status)
             save("$name-overflow", image)
             assertTrue(name, lit(image).all { (x, y) -> inside(screen.display, x, y) })
@@ -297,15 +309,15 @@ class GlassesVoiceImageTest {
         val frame = glassesVoiceText(state, true, screen)
         val status = checkNotNull(frame.status)
         val alone = lit(draw(screen.display, "", status, clock = ""))
-        // The icon's pixels change with another icon; the words lie past its column.
-        val other = if (status.icon == R.drawable.ic_mic) R.drawable.ic_check else R.drawable.ic_mic
-        val swapped = lit(draw(screen.display, "", status.copy(icon = other), clock = "")).toSet()
-        val iconEnd = ((alone.toSet() - swapped) + (swapped - alone.toSet())).maxOf { it.first }
+        // The words lie past the icon's column.
+        val icon = iconPixels(screen.display, status)
+        val iconEnd = icon.maxOf { it.first }
         val image = draw(screen.display, frame.text, status, clock = "")
         val statusTop = alone.minOf { it.second }
         return StatusScreen(
             status,
             image,
+            icon,
             rowBands(alone.filter { (x, _) -> x > iconEnd }.map { it.second }),
             rowBands(lit(image).map { it.second }.filter { it < statusTop }),
         )
@@ -314,9 +326,21 @@ class GlassesVoiceImageTest {
     private class StatusScreen(
         val status: GlassesStatus,
         val image: Bitmap,
+        val icon: Set<Pair<Int, Int>>,
         val wordRows: Int,
         val conversationRows: Int,
     )
+
+    // The pixels of [status]'s icon on [display], without a clock: those another icon changes.
+    private fun iconPixels(
+        display: Display,
+        status: GlassesStatus,
+    ): Set<Pair<Int, Int>> {
+        val lit = lit(draw(display, "", status, clock = "")).toSet()
+        val other = if (status.icon == R.drawable.ic_mic) R.drawable.ic_check else R.drawable.ic_mic
+        val swapped = lit(draw(display, "", status.copy(icon = other), clock = "")).toSet()
+        return (lit - swapped) + (swapped - lit)
+    }
 
     // Draws [text] above [status] as the owner would on [display] at [clock].
     private fun draw(
