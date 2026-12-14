@@ -144,11 +144,14 @@ type retryPolicy403 struct {
 	*roundtrippers.ExponentialBackoff
 }
 
-func (p *retryPolicy403) ShouldRetry(ctx context.Context, start time.Time, try int, err error, resp *http.Response) bool {
+func (p *retryPolicy403) ShouldRetry(req *http.Request, start time.Time, try int, err error, resp *http.Response) bool {
 	if resp != nil && resp.StatusCode == http.StatusForbidden {
-		return p.ExponentialBackoff.ShouldRetry(ctx, start, try, err, nil)
+		// Present the 403 as a 429 so that the limits of the default policy still apply.
+		r := *resp
+		r.StatusCode = http.StatusTooManyRequests
+		resp = &r
 	}
-	return p.ExponentialBackoff.ShouldRetry(ctx, start, try, err, resp)
+	return p.ExponentialBackoff.ShouldRetry(req, start, try, err, resp)
 }
 
 // defaultGitHubMetaURL is the canonical GitHub meta API endpoint.

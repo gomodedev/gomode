@@ -1,4 +1,4 @@
-// Tests for OpenAI published IP range parsing and registration.
+// Tests for fetching and parsing published IP ranges.
 
 package geoip
 
@@ -8,7 +8,41 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/maruel/roundtrippers"
 )
+
+func TestRetryPolicy403(t *testing.T) {
+	t.Parallel()
+	limits := roundtrippers.DefaultRetryPolicy
+	for _, tc := range []struct {
+		name    string
+		status  int
+		try     int
+		elapsed time.Duration
+		want    bool
+	}{
+		{name: "forbidden", status: http.StatusForbidden, want: true},
+		{name: "forbidden after the last retry", status: http.StatusForbidden, try: limits.MaxTryCount},
+		{name: "forbidden after the maximum duration", status: http.StatusForbidden, elapsed: 2 * limits.MaxDuration},
+		{name: "too many requests", status: http.StatusTooManyRequests, want: true},
+		{name: "not found", status: http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := retryPolicy403{ExponentialBackoff: &limits}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.com/", http.NoBody)
+			resp := &http.Response{StatusCode: tc.status}
+			if got := p.ShouldRetry(req, time.Now().Add(-tc.elapsed), tc.try, nil, resp); got != tc.want {
+				t.Errorf("ShouldRetry() = %t, want %t", got, tc.want)
+			}
+			if resp.StatusCode != tc.status {
+				t.Errorf("response status changed to %d", resp.StatusCode)
+			}
+		})
+	}
+}
 
 func TestFetchOpenAICIDRsFrom(t *testing.T) {
 	t.Parallel()

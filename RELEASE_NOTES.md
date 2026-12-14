@@ -69,6 +69,9 @@
   session running. Before, `disconnect()` stopped whichever session ran. Keep the connection that `connect()`
   returns, read its `state`, and play and close through it.
 
+- The voice gateway no longer sends a model provider's API key when a redirect leaves the scheme, host, or port
+  of the request. If a model's `server` is an `http://` URL that redirects to `https://`, set the `https://` URL.
+
 ## Fixes
 
 - Even G2 glasses connected right after a disconnection keep their connection. The previous connection's
@@ -90,3 +93,8 @@
   interim model session hears that the server is still loading. After 15 seconds, the phone and the glasses list
   **<server> is not ready. Voice continues without its tools.**, and the current model session hears the
   handoff once. Before, the wearer heard nothing and the handoff never reached a session.
+- The server retries a GitHub or OpenAI IP range download that returns HTTP 403, up to three times within the 10
+  seconds allowed per origin, then uses its cached ranges. It gave up on the first 403. While
+  the 403 persists, a server without fresh cached ranges starts up to 10 seconds later per origin.
+- A voice gateway request to a model provider fails at once when the provider's `Retry-After` exceeds the
+  60-second retry budget or the request deadline. It slept first, then failed.
