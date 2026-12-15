@@ -2,6 +2,7 @@
 package com.fghbuild.gomode.ui
 
 import android.net.Uri
+import com.fghbuild.gomode.sdk.v1.Widget
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.gomode.ui.web.completeFrontendPreparation
@@ -174,6 +175,7 @@ class PendingMicrophoneVoiceStartTest {
 
     private class Voice : VoiceSessionController {
         override val state = MutableStateFlow(VoiceState())
+        override val widget = MutableStateFlow<Widget?>(null)
         override val issues = VoiceIssues()
         var connections = 0
 

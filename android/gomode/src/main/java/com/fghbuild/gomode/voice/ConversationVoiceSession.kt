@@ -4,6 +4,7 @@ package com.fghbuild.gomode.voice
 import android.util.Log
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.notifications.PhoneNotifications
+import com.fghbuild.gomode.sdk.v1.Widget
 import com.fghbuild.voicegateway.sdk.v3.ToolCall
 import com.fghbuild.voicegateway.sdk.v3.TurnState
 import kotlinx.coroutines.CancellationException
@@ -51,6 +52,7 @@ internal abstract class ConversationVoiceSession(
 ) : VoiceSessionController {
     protected val voiceState = MutableStateFlow(VoiceState())
     final override val state: StateFlow<VoiceState> = voiceState.asStateFlow()
+    final override val widget: StateFlow<Widget?> = conversation.widget
 
     // The client-owned identity every model session of one conversation sends.
     protected var conversationID = UUID.randomUUID().toString()

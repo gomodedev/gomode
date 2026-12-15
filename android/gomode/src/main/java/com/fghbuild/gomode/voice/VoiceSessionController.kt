@@ -8,6 +8,7 @@
 // stops monitoring.
 package com.fghbuild.gomode.voice
 
+import com.fghbuild.gomode.sdk.v1.Widget
 import com.fghbuild.gomode.service.MODEL_CONTEXT_LIMIT
 import kotlinx.coroutines.flow.StateFlow
 
@@ -19,6 +20,9 @@ import kotlinx.coroutines.flow.StateFlow
  */
 internal interface VoiceSessionController {
     val state: StateFlow<VoiceState>
+
+    /** The widget of the server this session talks to, which the glasses draw beside their clock; see widget.go. */
+    val widget: StateFlow<Widget?>
 
     /** The list this session raises its problems into, which its creator supplies; see VoiceIssues. */
     val issues: VoiceIssues

@@ -1325,6 +1325,7 @@ class GlassesOwnerTest {
             status,
             glassesClock(wallClock),
             null,
+            null,
         ),
     )
 

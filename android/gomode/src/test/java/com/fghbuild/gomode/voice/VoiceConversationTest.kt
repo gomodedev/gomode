@@ -12,6 +12,8 @@ import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.notifications.statusBarNotification
 import com.fghbuild.gomode.service.ServiceCatalog
+import com.fghbuild.gomode.service.ServiceCatalogTest
+import com.fghbuild.gomode.service.ServiceReadiness
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.web.ServiceShellKey
@@ -27,6 +29,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -949,6 +953,69 @@ class VoiceConversationTest {
                 owner.finish()
                 catalog.close()
                 entries.values.forEach { it.close() }
+            }
+        }
+
+    // The conversation shows the active server's widget, follows a switch, and shows none once it ends,
+    // when a new conversation replaces it until that one reads its own, or while it is not current.
+    @Test
+    fun theWidgetIsTheActiveServersWhileTheConversationIsCurrent() =
+        runTest {
+            ServiceCatalogTest.Fixture("A").use { first ->
+                ServiceCatalogTest.Fixture("B").use { second ->
+                    first.widgetText = """{"items":[{"icon":"a","text":"1"}]}"""
+                    second.widgetText = """{"items":[{"icon":"b","text":"2"}]}"""
+                    val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
+                    val a = repository.addService("A", first.server.url("/").toString())
+                    val b = repository.addService("B", second.server.url("/").toString())
+                    repository.settings.first { it.activeServiceId == b }
+                    val entries =
+                        listOf(first.entry(a), second.entry(b)).associateBy { it.key }.also { entries ->
+                            val saved =
+                                repository.settings.value.services
+                                    .map { ServiceShellKey(it.id, it.url) }
+                            check(entries.keys == saved.toSet()) { "Fixture URLs ${entries.keys} differ from $saved" }
+                        }
+                    val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                    var authority = true
+                    val owner =
+                        VoiceConversation(
+                            repository,
+                            ServiceSettingsClient(),
+                            catalog,
+                            PhoneNotifications(),
+                            authorityCurrent = { authority },
+                        ) { entries }
+
+                    suspend fun shows(text: String?) =
+                        withContext(Dispatchers.Default) {
+                            withTimeout(5_000) { owner.widget.first { it?.items?.singleOrNull()?.text == text } }
+                        }
+                    try {
+                        catalog.reconcile(entries, emptyMap())
+                        catalog.state.first { s -> s.values.all { it.readiness == ServiceReadiness.READY } }
+                        assertNull("no conversation", owner.widget.value)
+                        owner.begin(false)
+                        shows("2")
+                        repository.switchService(a)
+                        shows("1")
+                        owner.finish()
+                        assertNull("finished", owner.widget.value)
+                        owner.begin(false)
+                        shows("1")
+                        // A new conversation drops the widget of the one it replaces until it reads its own.
+                        owner.begin(false)
+                        assertNull("replaced", owner.widget.value)
+                        shows("1")
+                        authority = false
+                        repository.switchService(b)
+                        shows(null)
+                    } finally {
+                        owner.finish()
+                        catalog.close()
+                        entries.values.forEach { it.close() }
+                    }
+                }
             }
         }
 

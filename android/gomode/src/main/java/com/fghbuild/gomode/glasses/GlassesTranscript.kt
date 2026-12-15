@@ -18,6 +18,9 @@
 // VoicePhase.CONNECTING, so GlassesOwner keeps the logo up and the glasses show nothing else. A live
 // phone notification that GlassesOwner.pinned holds takes the top row of the voice screen, with or
 // without the transcript, and the conversation fits the rows below it (see GlassesNotifications.kt).
+// On glasses that draw images, the voice frame also carries the gomode://widget of the server the session
+// talks to, its VoiceSessionController.widget, which GlassesVoiceImage draws beside the clock; a widget
+// change sends a frame, and held content shows no widget.
 //
 // A tool result's user content, as VoiceState.heldUserContent holds it, replaces the conversation and
 // the status line until the user's next turn starts, whether or not the transcript setting is on: its
@@ -48,6 +51,7 @@ package com.fghbuild.gomode.glasses
 
 import android.util.Log
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.sdk.v1.Widget
 import com.fghbuild.gomode.voice.HeldUserContent
 import com.fghbuild.gomode.voice.InputReply
 import com.fghbuild.gomode.voice.ServerInput
@@ -72,6 +76,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -330,8 +335,10 @@ private fun shownHolding(
 private fun UserContent.drawnOn(screen: GlassesLink.Connected): Boolean =
     this is UserContent.Text || screen.display.drawsImages
 
+// What the glasses show for [state], with [widget] beside the clock of a voice image.
 private fun glassesView(
     state: VoiceState,
+    widget: GlassesWidget?,
     transcriptOn: Boolean,
     screen: GlassesLink.Connected?,
     pin: GlassesPin?,
@@ -341,9 +348,18 @@ private fun glassesView(
     if (!state.active || screen == null) return null
     val held = shownHolding(state, screen, answered)?.content?.lastOrNull { it.drawnOn(screen) }
     return when {
-        held != null -> GlassesView.Held(held, screen.screenFit)
-        phase == VoicePhase.READY -> GlassesView.Voice(glassesVoiceText(state, transcriptOn, screen, pin))
-        else -> null
+        held != null -> {
+            GlassesView.Held(held, screen.screenFit)
+        }
+
+        phase == VoicePhase.READY -> {
+            val frame = glassesVoiceText(state, transcriptOn, screen, pin)
+            GlassesView.Voice(if (screen.voiceImage != null) frame.copy(widget = widget) else frame)
+        }
+
+        else -> {
+            null
+        }
     }
 }
 
@@ -484,6 +500,7 @@ internal suspend fun followCallOnGlasses(
             if (voice != null) {
                 showVoiceTranscript(
                     voice.state,
+                    voice.widget,
                     transcriptOn,
                     glasses.screen,
                     glasses.pinned,
@@ -520,15 +537,17 @@ internal fun voicePhases(states: Flow<VoiceState>): Flow<VoicePhase> =
  * are connected, fitted to the connected [screen], null without glasses: the held user content of a
  * tool result, which the wearer's [inputs] answer or scroll as the header says, or else, from when the
  * session first listens or has words, the status line under the conversation while [transcriptOn]
- * holds, below the live notification [pin] row. Clears the display when the session ends, nothing is
- * left to show, the glasses disconnect, or the caller cancels. Frames follow the state at most once per [GLASSES_FRAME_INTERVAL_MS], always
- * ending on the newest; a state change that leaves the frame as it was, such as the microphone level,
- * sends nothing, while one the status line reports, such as speaking, sends a frame. Returns only when
- * cancelled.
+ * holds, below the live notification [pin] row, with the server's [widget] beside the clock where
+ * glasses draw the voice image. Clears the display when the session ends, nothing is left to show, the
+ * glasses disconnect, or the caller cancels. Frames follow the state at most once per
+ * [GLASSES_FRAME_INTERVAL_MS], always ending on the newest; a state change that leaves the frame as it
+ * was, such as the microphone level, sends nothing, while one the status line reports, such as speaking,
+ * sends a frame. Returns only when cancelled.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // flatMapLatest restarts a held text's screens on each change.
 internal suspend fun showVoiceTranscript(
     voice: Flow<VoiceState>,
+    widget: StateFlow<Widget?>,
     transcriptOn: Flow<Boolean>,
     screen: Flow<GlassesLink.Connected?>,
     pin: Flow<GlassesPin?>,
@@ -551,9 +570,11 @@ internal suspend fun showVoiceTranscript(
                     scrolls,
                 )
             }
-            val screens = combine(glasses, pin, ::Pair)
-            combine(state, transcriptOn, screens, answered, voicePhases(state)) { now, on, screen, reply, phase ->
-                glassesView(now, on, screen.first, screen.second, reply, phase)
+            // Decoded once per change of the widget, not per frame.
+            val drawn = combine(state, widget.map { it?.let(::glassesWidget) }, pin, ::Triple)
+            combine(drawn, transcriptOn, glasses, answered, voicePhases(state)) { shown, on, link, held, phase ->
+                val (now, items, pinned) = shown
+                glassesView(now, items, on, link, pinned, held, phase)
             }.distinctUntilChanged()
                 .flatMapLatest { frames(it, scrolls) }
                 .conflate()

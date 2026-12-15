@@ -35,6 +35,7 @@ var SDKAPI = apispec.Config[string]{
 		reflect.TypeFor[InputSource](),
 		reflect.TypeFor[InputTarget](),
 		reflect.TypeFor[SkillFrontmatter](),
+		reflect.TypeFor[Widget](),
 	},
 	DocumentExtraSeeds: true,
 	KotlinPackage:      "com.fghbuild.gomode.sdk.v1",

@@ -546,6 +546,40 @@
           "toolGroups",
           "voiceGateway"
         ]
+      },
+      "Widget": {
+        "type": "object",
+        "description": "Widget is the content of `WidgetResourceURI`, whose contract the constant\ndocuments. Clients ignore fields they do not know.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "Items holds 0 to 4 (`MaxWidgetItems`) items, drawn in order from the\nleft.",
+            "items": {
+              "$ref": "#/components/schemas/WidgetItem"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "WidgetItem": {
+        "type": "object",
+        "description": "WidgetItem is one icon and the text after it.",
+        "properties": {
+          "icon": {
+            "type": "string",
+            "description": "Icon is \"data:image/png;base64,\" (`WidgetIconPrefix`) followed by a\nPNG in standard, padded base64, of at most 4096 bytes\n(`MaxWidgetIconBytes`), each side from 1 to 64 pixels\n(`MaxWidgetIconSide`)."
+          },
+          "text": {
+            "type": "string",
+            "description": "Text is at most 8 code points (`MaxWidgetTextRunes`) on one line,\nwithout control characters, such as a count. It may be empty."
+          }
+        },
+        "required": [
+          "icon",
+          "text"
+        ]
       }
     },
     "responses": {

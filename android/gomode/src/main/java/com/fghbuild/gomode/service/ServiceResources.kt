@@ -15,6 +15,10 @@
 // MCP server instructions own domain interpretation and stay unchanged and scoped to their server,
 // including instructions obtained through catalog tools. Clients add no behavioral prompt prose;
 // voicegateway/policy owns the common policy.
+//
+// A conversation also follows the gomode://widget resource that widget.go at the repository root defines;
+// the voice image draws it beside the glasses clock and the model never sees it, even when its descriptor
+// carries the model-context mark. A widget descriptor of another MIME type is absent.
 package com.fghbuild.gomode.service
 
 import com.fghbuild.mcp.sdk.v1.ResourceDescriptor
@@ -29,9 +33,10 @@ import kotlinx.serialization.json.booleanOrNull
 data class ServiceMonitoringPlan(
     val modelResources: List<ResourceDescriptor>,
     val notificationResourceURI: String?,
+    val widgetResourceURI: String?,
 ) {
     val resourceURIs: List<String>
-        get() = modelResources.map { it.uri } + listOfNotNull(notificationResourceURI)
+        get() = modelResources.map { it.uri } + listOfNotNull(notificationResourceURI, widgetResourceURI)
 }
 
 data class ServiceMonitoringSnapshot(
@@ -52,7 +57,7 @@ fun serviceMonitoringPlan(resources: List<ResourceDescriptor>): ServiceMonitorin
     val models =
         resources.filter { resource ->
             val mark = resource._meta?.get(MODEL_CONTEXT_META_KEY) as? JsonPrimitive
-            mark != null && !mark.isString && mark.booleanOrNull == true
+            mark != null && !mark.isString && mark.booleanOrNull == true && resource.uri != GOMODE_WIDGET_RESOURCE_URI
         }
     require(models.size <= MAX_MODEL_RESOURCES) { "Too many model context resources" }
     require(
@@ -61,7 +66,15 @@ fun serviceMonitoringPlan(resources: List<ResourceDescriptor>): ServiceMonitorin
     ) { "Invalid model resource identities" }
     val alerts = resources.firstOrNull { it.uri == GOMODE_NOTIFICATIONS_RESOURCE_URI }
     require(alerts?.mimeType == null || alerts.mimeType == "application/json") { "Invalid notifications resource type" }
-    return ServiceMonitoringPlan(modelResources = models, notificationResourceURI = alerts?.uri)
+    val widget =
+        resources.firstOrNull {
+            it.uri == GOMODE_WIDGET_RESOURCE_URI && (it.mimeType == null || it.mimeType == "application/json")
+        }
+    return ServiceMonitoringPlan(
+        modelResources = models,
+        notificationResourceURI = alerts?.uri,
+        widgetResourceURI = widget?.uri,
+    )
 }
 
 // Model context is advisory; cancellation still propagates.
@@ -115,3 +128,6 @@ internal fun resourceText(
 }
 
 internal const val GOMODE_NOTIFICATIONS_RESOURCE_URI = "gomode://notifications"
+
+/** The widget resource that widget.go at the repository root defines. */
+internal const val GOMODE_WIDGET_RESOURCE_URI = "gomode://widget"

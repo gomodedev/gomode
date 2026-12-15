@@ -1,7 +1,12 @@
 // Owns independent advertised model resources or background alerts with cancellable stream lifetimes.
+//
+// A CONVERSATION_CONTEXT monitor also follows the server's gomode://widget, as widget.go at the repository
+// root defines it: ServiceMonitorState.widget holds its latest well-formed JSON, and a failed read,
+// malformed JSON, or a list without it clears it. BACKGROUND_ALERTS monitors never read it.
 package com.fghbuild.gomode.service
 
 import com.fghbuild.gomode.sdk.v1.Settings
+import com.fghbuild.gomode.sdk.v1.Widget
 import com.fghbuild.mcp.sdk.v1.ApiException
 import com.fghbuild.mcp.sdk.v1.CacheScope
 import com.fghbuild.mcp.sdk.v1.JSONRPCNotification
@@ -74,6 +79,8 @@ data class ServiceMonitorState(
     val resources: Set<String>? = null,
     val notifications: List<ServiceNotification> = emptyList(),
     val activeNotifications: List<ServiceNotification>? = null,
+    // The server's widget content, before the voice image checks its items; null without one.
+    val widget: Widget? = null,
     // Why the monitor will retry, cleared by the next successful attempt. A planned stream end and
     // a transport failure both land here because neither is a permanent service failure.
     val retryReason: String? = null,
@@ -280,6 +287,7 @@ class ServiceMonitor(
             state.copy(
                 resources = advertised,
                 notifications = emptyList(),
+                widget = state.widget.takeIf { plan.widgetResourceURI != null },
                 activeNotifications =
                     if (plan.notificationResourceURI ==
                         null
@@ -305,7 +313,7 @@ class ServiceMonitor(
     private fun monitoringPlan(resources: List<ResourceDescriptor>): ServiceMonitoringPlan {
         val plan = serviceMonitoringPlan(resources)
         return when (purpose) {
-            ServiceMonitorPurpose.BACKGROUND_ALERTS -> plan.copy(modelResources = emptyList())
+            ServiceMonitorPurpose.BACKGROUND_ALERTS -> plan.copy(modelResources = emptyList(), widgetResourceURI = null)
             ServiceMonitorPurpose.CONVERSATION_CONTEXT -> plan.copy(notificationResourceURI = null)
         }
     }
@@ -328,7 +336,10 @@ class ServiceMonitor(
                 Result.failure(error)
             }
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
-        if (uri == plan.notificationResourceURI) {
+        if (uri == plan.widgetResourceURI) {
+            val widget = read.getOrNull()?.let { parseWidget(resourceText(it.result, uri)) }
+            _state.update { state -> state.copy(widget = widget, retryReason = null) }
+        } else if (uri == plan.notificationResourceURI) {
             val active = readServiceNotifications(mapOf(uri to read.getOrThrow()), plan)
             val unseen = active.filter { it.id !in observedNotificationIDs }
             observedNotificationIDs.addAll(active.map { it.id })
@@ -344,7 +355,6 @@ class ServiceMonitor(
                 val previous = state.snapshot?.resources.orEmpty()
                 state.copy(
                     snapshot = ServiceMonitoringSnapshot(previous + (uri to newerResource(uri, previous[uri], read))),
-                    notifications = emptyList(),
                     retryReason = null,
                 )
             }
@@ -395,6 +405,14 @@ class ServiceMonitor(
         _state.update { state -> state.copy(activeNotifications = active, notifications = emptyList()) }
     }
 }
+
+// The widget [text] holds, or null when it is not a widget's JSON.
+private fun parseWidget(text: String): Widget? =
+    try {
+        mcpJson.decodeFromString<Widget>(text)
+    } catch (_: SerializationException) {
+        null
+    }
 
 private fun readServiceNotifications(
     readResults: Map<String, ServiceResourceRead>,

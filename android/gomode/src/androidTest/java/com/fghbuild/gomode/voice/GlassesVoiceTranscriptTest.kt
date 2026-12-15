@@ -409,7 +409,7 @@ class GlassesVoiceTranscriptTest {
         val layout = GlassesVoiceImage(display)
         check(layout.fits(status, false)(conversation)) { "The voice image cuts \"$conversation\"" }
         val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
-        return layout.draw(resources, conversation, status, glassesClock(System.currentTimeMillis()), null)
+        return layout.draw(resources, conversation, status, glassesClock(System.currentTimeMillis()), null, null)
     }
 
     // The Halo messages of the voice screen of [conversation] above Listening….

@@ -2,6 +2,7 @@
 package com.fghbuild.gomode.glasses
 
 import android.graphics.Bitmap
+import android.graphics.Color
 import com.fghbuild.eveng2.G2Display
 import com.fghbuild.eveng2.G2TextPage
 import com.fghbuild.gomode.R
@@ -11,6 +12,8 @@ import com.fghbuild.gomode.sdk.v1.InputSide
 import com.fghbuild.gomode.sdk.v1.InputSource
 import com.fghbuild.gomode.sdk.v1.InputSourceCapability
 import com.fghbuild.gomode.sdk.v1.InputTarget
+import com.fghbuild.gomode.sdk.v1.Widget
+import com.fghbuild.gomode.sdk.v1.WidgetItem
 import com.fghbuild.gomode.voice.InputReply
 import com.fghbuild.gomode.voice.MicrophoneMode
 import com.fghbuild.gomode.voice.ServerInput
@@ -91,6 +94,7 @@ private val NO_INPUTS = emptyFlow<WearerInput>()
 
 // No live phone notification pins a row.
 private val NO_PIN = flowOf<GlassesPin?>(null)
+private val NO_WIDGET = MutableStateFlow<Widget?>(null)
 private val NOD = WearerInput(Input.Yes, InputSource.Head, null)
 private val SWIPE_UP = WearerInput(Input.Up, InputSource.Temple, InputSide.Left)
 private val SWIPE_DOWN = WearerInput(Input.Down, InputSource.Ring, null)
@@ -517,9 +521,14 @@ class GlassesTranscriptTest {
             val voice = MutableStateFlow(VoiceState(transcript = EARLIER))
             val job =
                 launch {
-                    showVoiceTranscript(voice, MutableStateFlow(true), MutableStateFlow(HALO), NO_PIN, NO_INPUTS) {
-                        error("Idle sent $it")
-                    }
+                    showVoiceTranscript(
+                        voice,
+                        NO_WIDGET,
+                        MutableStateFlow(true),
+                        MutableStateFlow(HALO),
+                        NO_PIN,
+                        NO_INPUTS,
+                    ) { error("Idle sent $it") }
                 }
             runCurrent()
             job.cancel()
@@ -534,6 +543,7 @@ class GlassesTranscriptTest {
                 launch {
                     showVoiceTranscript(
                         MutableStateFlow(active(EARLIER)),
+                        NO_WIDGET,
                         MutableStateFlow(true),
                         MutableStateFlow(HALO),
                         NO_PIN,
@@ -599,6 +609,7 @@ class GlassesTranscriptTest {
             backgroundScope.launch {
                 showVoiceTranscript(
                     voice,
+                    NO_WIDGET,
                     MutableStateFlow(false),
                     screen,
                     NO_PIN,
@@ -622,6 +633,47 @@ class GlassesTranscriptTest {
                     GlassesFrame.Text("", LISTENING),
                 )
             assertEquals(expected, frames)
+        }
+
+    // The server's widget rides on the voice frame of glasses that draw the voice image, and a change of it
+    // sends a frame; text glasses, which show no clock, get the same frame without it.
+    @Test
+    fun theVoiceFrameCarriesTheWidgetOnlyOnGlassesThatDrawImages() =
+        runTest {
+            val widget = MutableStateFlow<Widget?>(null)
+            val screen = MutableStateFlow<GlassesLink.Connected?>(HALO)
+            val frames = mutableListOf<GlassesFrame>()
+            backgroundScope.launch {
+                showVoiceTranscript(
+                    MutableStateFlow(active(EARLIER)),
+                    widget,
+                    MutableStateFlow(false),
+                    screen,
+                    NO_PIN,
+                    NO_INPUTS,
+                    frames::add,
+                )
+            }
+            runCurrent()
+            val shown = Widget(listOf(WidgetItem(widgetIcon(Color.WHITE), "3")))
+
+            fun settle() {
+                advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
+                runCurrent()
+            }
+            widget.value = shown
+            settle()
+            widget.value = null
+            settle()
+            widget.value = shown
+            settle()
+            screen.value = G2
+            settle()
+            assertEquals(
+                listOf(null, listOf("3"), null, listOf("3"), null),
+                frames.map { frame -> (frame as GlassesFrame.Text).widget?.items?.map { it.text } },
+            )
+            assertTrue(frames.all { it is GlassesFrame.Text && it.status == LISTENING && it.text.isEmpty() })
         }
 
     @Test
@@ -920,7 +972,9 @@ class GlassesTranscriptTest {
         inputs: Flow<WearerInput> = NO_INPUTS,
     ): MutableList<String> {
         val frames = mutableListOf<String>()
-        backgroundScope.launch { showVoiceTranscript(voice, enabled, screen, NO_PIN, inputs) { frames += it.text() } }
+        backgroundScope.launch {
+            showVoiceTranscript(voice, NO_WIDGET, enabled, screen, NO_PIN, inputs) { frames += it.text() }
+        }
         runCurrent()
         return frames
     }

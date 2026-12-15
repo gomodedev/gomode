@@ -13,9 +13,18 @@
 // "Listening…", the status that shows most, beside the clock. The clock is the phone's time in hours and
 // minutes as glassesClock formats it, HH:mm in every locale, CLOCK_SCALE times the text's size as a
 // status bar's clock is smaller than the text below it, at the right end of the status row. When the
-// lowest row cannot hold both, as at the bottom of Halo's circle, the clock takes the lowest row wide
-// enough for CLOCK_SAMPLE and the status row the lowest right above it; the smaller clock fits where
-// the status would not, so the conversation keeps its rows. The owner draws the clock again at each
+// lowest row cannot hold both, as at the bottom of Halo's circle, the status row is the lowest right
+// above the lowest row wide enough for CLOCK_SAMPLE, and the clock takes the row right below the status
+// row, which is at least as wide; the smaller clock fits where the status would not, so the conversation
+// keeps its rows. A server's widget (see GlassesWidget.kt) draws left of the clock on the clock's row:
+// each item's icon scaled to the clock's text size in height, keeping its aspect ratio and its colours,
+// then its text at the clock's size, the items in order and ending a gap before the clock. The widget
+// takes only the room the clock's row has left: on the status row, the room after the status's words,
+// so a longer status, such as a tool's name, hides items; on a row of its own, the row's width, the
+// clock and the items centred together as the layout centres lines. In a circle, that row is the chord
+// of the display's circle that the row's far edge cuts, past Halo's text margin, which would leave no
+// item room; at Halo's bottom it holds the clock and one short item. Items that the room does not hold
+// are dropped whole from the end; the widget never moves a row. The owner draws the clock again at each
 // minute while the voice screen shows (see GlassesOwner.drawFrames), so a blank display stays blank. The
 // icon says what voice does at a glance: a microphone while it listens, the struck microphone while
 // muted, subtitles while transcribing, a head while thinking, a wrench while calling a tool, a speaker
@@ -41,6 +50,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.text.TextUtils
 import android.text.format.DateFormat
 import androidx.core.content.res.ResourcesCompat
@@ -52,7 +62,11 @@ import com.fghbuild.halo.msg.CircularTextLayout
 import com.fghbuild.halo.msg.LineLayout
 import com.fghbuild.halo.msg.RectangularTextLayout
 import com.fghbuild.halo.msg.TextLayout
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 // The status icon's side as a multiple of the text's size.
 private const val STATUS_ICON_SCALE = 1.25f
@@ -133,19 +147,45 @@ internal class GlassesVoiceImage(
             clockHeight = iconSide.toFloat()
         } else {
             clockHeight = clockPaint.fontMetrics.let { it.descent - it.ascent }
-            val (timeTop, timeRow) = lowestRow(bottom - clockHeight, clockWidth, clockHeight)
-            clockTop = timeTop
-            clockRow = timeRow
+            val (timeTop, _) = lowestRow(bottom - clockHeight, clockWidth, clockHeight)
             // No gap: the room above the digits in the clock's ascent keeps them from the status.
             val (wordsTop, wordsRow) = lowestRow(timeTop - iconSide, needed, iconSide.toFloat())
             statusTop = wordsTop
             statusRow = wordsRow
             clockBeside = false
+            // Right below the status row, the clock's row is at least as wide as the lowest one it fits.
+            clockTop = wordsTop + iconSide
+            clockRow =
+                checkNotNull(rows.lineLayout(clockTop, clockHeight)?.takeIf { it.width >= clockWidth }) {
+                    "No clock row below the status row fits $display"
+                }
         }
     }
 
     // Where the status's words start: the icon's column ends there.
     private val wordsStart = iconSide + layout.gap
+
+    // The row the clock shares with the widget: the clock's row, except where the clock has a row of its own
+    // in a circle. There, Halo's text margin leaves the clock's row too narrow for an item beside the clock,
+    // so the widget takes the chord of the display's circle that the far edge of the clock's row cuts, and
+    // stays inside the circle.
+    private val widgetRow: LineLayout =
+        if (clockBeside || display.shape != DisplayShape.Circle) {
+            clockRow
+        } else {
+            val radius = minOf(display.width, display.height) / 2f
+            val centre = display.height / 2f
+            val far = maxOf(abs(originY + clockTop - centre), abs(originY + clockTop + clockHeight - centre))
+            val half = sqrt(radius * radius - far * far)
+            LineLayout(width = floor(half * 2).toInt(), xOffset = ceil(display.width / 2f - half - originX).toInt())
+        }
+
+    // The widget's sizes, the clock's text size scaled like the text: its icons' height, the gap between
+    // its items and before the clock, and the one between an icon and its text.
+    private val widgetIcon = clockPaint.textSize
+    private val widgetGap = layout.gap * CLOCK_SCALE
+    private val widgetTextGap = widgetGap / 2
+    private val iconPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     // The status row's width before the clock, when the clock shares it.
     private val statusWidth = statusRow.width - if (clockBeside) layout.gap + clockWidth else 0f
@@ -200,7 +240,8 @@ internal class GlassesVoiceImage(
 
     /**
      * The voice screen of conversation [text] above [status], loading its icon from [resources], with
-     * [clock] at the lower right, and [pin], if any, in the top row.
+     * [clock] at the lower right with the items of [widget] that fit before it, and [pin], if any, in the
+     * top row.
      */
     fun draw(
         resources: Resources,
@@ -208,6 +249,7 @@ internal class GlassesVoiceImage(
         status: GlassesStatus,
         clock: String,
         pin: GlassesPin?,
+        widget: GlassesWidget?,
     ): Bitmap {
         val bitmap = createBitmap(display.width, display.height)
         val canvas = Canvas(bitmap)
@@ -222,13 +264,30 @@ internal class GlassesVoiceImage(
             val x = originX + row.xOffset + slack(row.width.toFloat(), paint.measureText(line))
             canvas.drawText(line, x, originY + top + baseline, paint)
         }
-        val time =
-            TextUtils.ellipsize(clock, clockPaint, clockRow.width.toFloat(), TextUtils.TruncateAt.END).toString()
-        val clockLeft = originX + clockRow.xOffset + clockRow.width - clockPaint.measureText(time)
-        canvas.drawText(time, clockLeft, rowBaseline(clockTop, clockHeight, clockPaint), clockPaint)
         val drawable = checkNotNull(ResourcesCompat.getDrawable(resources, status.icon, null))
         val left = originX + statusRow.xOffset + slack(statusWidth, wordsStart + words.maxOf(paint::measureText))
         canvas.drawBitmap(whiteIcon(drawable, iconSide), left, originY + statusTop, null)
+        val time =
+            TextUtils.ellipsize(clock, clockPaint, clockRow.width.toFloat(), TextUtils.TruncateAt.END).toString()
+        val timeWidth = clockPaint.measureText(time)
+        val rowLeft = originX + widgetRow.xOffset
+        val rowRight = rowLeft + widgetRow.width
+        // The widget takes the room between the clock and the row's start, or the status's words on its row.
+        val start = if (clockBeside) left + wordsStart + paint.measureText(words.last()) + layout.gap else rowLeft
+        val items = widgetItems(widget, rowRight - timeWidth - widgetGap - start)
+        val itemsWidth = items.sumOf { it.width.toDouble() }.toFloat() + widgetGap * items.size
+        // A row of its own centres the clock with the items as the layout centres its lines.
+        val centring = if (clockBeside) 0f else slack(widgetRow.width.toFloat(), itemsWidth + timeWidth)
+        val clockLeft = rowRight - centring - timeWidth
+        val clockBaseline = rowBaseline(clockTop, clockHeight, clockPaint)
+        canvas.drawText(time, clockLeft, clockBaseline, clockPaint)
+        var x = clockLeft - itemsWidth
+        val iconTop = originY + clockTop + (clockHeight - widgetIcon) / 2
+        for (item in items) {
+            canvas.drawBitmap(item.item.icon, null, RectF(x, iconTop, x + item.icon, iconTop + widgetIcon), iconPaint)
+            canvas.drawText(item.item.text, x + item.icon + widgetTextGap, clockBaseline, clockPaint)
+            x += item.width + widgetGap
+        }
         val wordsBaseline = rowBaseline(statusTop, iconSide.toFloat(), paint)
         for ((index, line) in words.asReversed().withIndex()) {
             canvas.drawText(line, left + wordsStart, wordsBaseline - index * lineHeight, paint)
@@ -248,6 +307,33 @@ internal class GlassesVoiceImage(
         pin.icon?.let { canvas.drawBitmap(it.bitmap, left, originY + pinTop, null) }
         canvas.drawText(words, left + start, rowBaseline(pinTop, iconSide.toFloat(), paint), paint)
     }
+
+    // The items of [widget] that [room] pixels hold, in order: whole items from the start, each with its width.
+    private fun widgetItems(
+        widget: GlassesWidget?,
+        room: Float,
+    ): List<PlacedItem> {
+        var left = room
+        return widget
+            ?.items
+            .orEmpty()
+            .asSequence()
+            .map { item ->
+                val icon = widgetIcon * item.icon.width / item.icon.height
+                val text = if (item.text.isEmpty()) 0f else widgetTextGap + clockPaint.measureText(item.text)
+                PlacedItem(item, icon, icon + text)
+            }.takeWhile { placed ->
+                left -= placed.width + widgetGap
+                left + widgetGap >= 0f
+            }.toList()
+    }
+
+    // A widget item as the clock's row draws it: its icon's width and the item's.
+    private class PlacedItem(
+        val item: GlassesWidget.Item,
+        val icon: Float,
+        val width: Float,
+    )
 
     // The conversation rows above a status drawn as [words], below the pin row when [pinned].
     private fun conversationAbove(

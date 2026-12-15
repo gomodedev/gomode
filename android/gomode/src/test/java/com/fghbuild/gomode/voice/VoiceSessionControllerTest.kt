@@ -1,6 +1,7 @@
 // Tests how a service sign-in change ends voice for active and idle sessions.
 package com.fghbuild.gomode.voice
 
+import com.fghbuild.gomode.sdk.v1.Widget
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -24,6 +25,7 @@ class VoiceSessionControllerTest {
         initial: VoiceState,
     ) : VoiceSessionController {
         override val state = MutableStateFlow(initial)
+        override val widget = MutableStateFlow<Widget?>(null)
         override val issues = VoiceIssues()
         val calls = mutableListOf<String>()
 

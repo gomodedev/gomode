@@ -9,10 +9,13 @@ package com.fghbuild.gomode.glasses
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.provider.Settings
+import android.util.Base64
 import androidx.core.graphics.createBitmap
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.sdk.v1.Display
 import com.fghbuild.gomode.sdk.v1.DisplayShape
+import com.fghbuild.gomode.sdk.v1.Widget
+import com.fghbuild.gomode.sdk.v1.WidgetItem
 import com.fghbuild.gomode.voice.MicrophoneMode
 import com.fghbuild.gomode.voice.TranscriptEntry
 import com.fghbuild.gomode.voice.TranscriptSpeaker
@@ -21,12 +24,14 @@ import com.fghbuild.halo.msg.TextPageData
 import com.fghbuild.voicegateway.sdk.v3.TurnState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -339,6 +344,92 @@ class GlassesVoiceImageTest {
         assertTrue("$rows image rows, $pageLines page lines", pageLines >= 6 && rows >= pageLines)
     }
 
+    // An item draws left of the clock on the clock's row, its icon in its own colour; the status, its words,
+    // and the conversation stay where they were.
+    @Test
+    fun theWidgetDrawsLeftOfTheClockOnItsRowAndMovesNothingElse() {
+        val widget = checkNotNull(glassesWidget(Widget(listOf(WidgetItem(widgetIcon(Color.RED), "3")))))
+        for ((name, screen) in SCREENS) {
+            val display = screen.display
+            val frame = glassesVoiceText(CONVERSATION, true, screen, null)
+            val status = checkNotNull(frame.status)
+            val base = lit(draw(display, frame.text, status, clock = "")).toSet()
+            val image = draw(display, frame.text, status, widget = widget)
+            save("$name-widget", image)
+            val shown = lit(image).toSet()
+            assertTrue("$name: the conversation and the status stay", shown.containsAll(base))
+            val other = lit(draw(display, frame.text, status, clock = "03:47", widget = widget)).toSet()
+            // The clock's box holds every pixel another time changes; the colon changes none.
+            val changed = (shown - other) + (other - shown)
+            val xs = changed.minOf { it.first }..changed.maxOf { it.first }
+            val ys = changed.minOf { it.second }..changed.maxOf { it.second }
+            val clock = shown.filter { (x, y) -> x in xs && y in ys }.toSet()
+            val items = shown - base - clock
+            assertTrue(name, items.isNotEmpty() && items.all { (x, y) -> inside(display, x, y) })
+            assertTrue("$name: left of the clock", items.maxOf { it.first } < clock.minOf { it.first })
+            val clockRows = clock.minOf { it.second }..clock.maxOf { it.second }
+            assertTrue("$name: on the clock's row", items.any { (_, y) -> y in clockRows })
+            val pixels = items.map { (x, y) -> image.getPixel(x, y) }
+            assertTrue("$name: the icon keeps its colour", pixels.any { Color.red(it) > 2 * Color.green(it) })
+        }
+    }
+
+    // Items the clock's row does not hold drop whole from the end; on Faceclaw, a status whose words fill the
+    // clock's row leaves the widget no room.
+    @Test
+    fun itemsTheRowDoesNotHoldDropWholeFromTheEnd() {
+        val icons = listOf(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW).map { widgetIcon(it) }
+        // Texts as long as the room on each row makes an overflow: Halo holds about one short item.
+        val texts = mapOf("halo" to "3", "faceclaw" to "12345678")
+        for ((name, screen) in SCREENS) {
+            val items = icons.map { WidgetItem(it, texts.getValue(name)) }
+            val display = screen.display
+            val status = checkNotNull(glassesVoiceText(CONVERSATION, false, screen, null).status)
+            val image = draw(display, "", status, widget = glassesWidget(Widget(items)))
+            save("$name-widget-overflow", image)
+            // The fewest first items that draw the same: the row shows them whole and drops the rest.
+            val kept =
+                (0..items.size).first { count ->
+                    draw(display, "", status, widget = glassesWidget(Widget(items.take(count)))).sameAs(image)
+                }
+            assertTrue("$name: $kept items", kept in 1 until items.size)
+        }
+        val (_, faceclaw) = SCREENS.first { it.first == "faceclaw" }
+        val calling = CONVERSATION.copy(activeTool = LONG_TOOLS.getValue("faceclaw"))
+        val tool = checkNotNull(glassesVoiceText(calling, false, faceclaw, null).status)
+        val short = glassesWidget(Widget(listOf(WidgetItem(icons.first(), "3"))))
+        assertTrue(draw(faceclaw.display, "", tool, widget = short).sameAs(draw(faceclaw.display, "", tool)))
+    }
+
+    // An empty or malformed widget shows nothing: one item out of the bounds of widget.go spoils it whole.
+    @Test
+    fun anEmptyOrMalformedWidgetShowsNothing() {
+        val icon = widgetIcon(Color.WHITE)
+        val item = WidgetItem(icon, "3")
+        assertTrue(glassesWidget(Widget(List(4) { item })) != null)
+        assertTrue(glassesWidget(Widget(listOf(WidgetItem(widgetIcon(Color.WHITE, 64, 1), "é".repeat(8))))) != null)
+        // A PNG whose base64 ends in padding, which a lenient decoder would take without it.
+        val padded = (1..16).map { widgetIcon(Color.WHITE, it, 1) }.first { it.endsWith("=") }
+        assertTrue(glassesWidget(Widget(listOf(WidgetItem(padded, "3")))) != null)
+        val prefix = "data:image/png;base64,"
+        for ((case, widget) in listOf(
+            "empty" to Widget(emptyList()),
+            "five items" to Widget(List(5) { item }),
+            "long text" to Widget(listOf(item, WidgetItem(icon, "123456789"))),
+            "line feed" to Widget(listOf(WidgetItem(icon, "1\n2"))),
+            "wide icon" to Widget(listOf(WidgetItem(widgetIcon(Color.WHITE, 65, 1), "3"))),
+            "not a data URI" to Widget(listOf(WidgetItem(icon.removePrefix("data:"), "3"))),
+            "not base64" to Widget(listOf(WidgetItem("${prefix}AAA!", "3"))),
+            "short base64" to Widget(listOf(WidgetItem("${prefix}AA", "3"))),
+            "unpadded" to Widget(listOf(WidgetItem(padded.trimEnd('='), "3"))),
+            "line break" to Widget(listOf(WidgetItem(prefix + "\n" + icon.removePrefix(prefix), "3"))),
+            "noise" to Widget(listOf(WidgetItem(icon.replaceFirst(prefix, "$prefix!!!!"), "3"))),
+            "not a PNG" to Widget(listOf(WidgetItem("data:image/png;base64,R0lGODlh", "3"))),
+        )) {
+            assertNull(case, glassesWidget(widget))
+        }
+    }
+
     // The voice screen [screen] shows for [state], with the rows its status words and conversation take.
     private fun statusScreen(
         screen: GlassesLink.Connected,
@@ -380,14 +471,15 @@ class GlassesVoiceImageTest {
         return (lit - swapped) + (swapped - lit)
     }
 
-    // Draws [text] above [status], below [pin], as the owner would on [display] at [clock].
+    // Draws [text] above [status], below [pin], as the owner would on [display] at [clock], with [widget].
     private fun draw(
         display: Display,
         text: String,
         status: GlassesStatus,
         clock: String = "12:58",
         pin: GlassesPin? = null,
-    ): Bitmap = GlassesVoiceImage(display).draw(resources, text, status, clock, pin)
+        widget: GlassesWidget? = null,
+    ): Bitmap = GlassesVoiceImage(display).draw(resources, text, status, clock, pin, widget)
 
     private fun save(
         name: String,
@@ -396,6 +488,19 @@ class GlassesVoiceImageTest {
         OUTPUT_DIR.mkdirs()
         OUTPUT_DIR.resolve("$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+}
+
+/** A widget icon: the data URI of a [width] by [height] PNG of [color]. */
+internal fun widgetIcon(
+    color: Int,
+    width: Int = 16,
+    height: Int = 16,
+): String = widgetIcon(Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(color) })
+
+/** A widget icon: the data URI of [image] as a PNG. */
+internal fun widgetIcon(image: Bitmap): String {
+    val png = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    return "data:image/png;base64," + Base64.encodeToString(png, Base64.NO_WRAP)
 }
 
 // The pixels [image] lights, as x to y.

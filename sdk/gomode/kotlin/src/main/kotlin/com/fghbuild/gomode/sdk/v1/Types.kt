@@ -520,6 +520,36 @@ data class SkillFrontmatter(
     val gomode: SkillGoMode,
 )
 
+/** WidgetItem is one icon and the text after it. */
+@Serializable
+data class WidgetItem(
+    /**
+     * Icon is "data:image/png;base64," (`WidgetIconPrefix`) followed by a
+     * PNG in standard, padded base64, of at most 4096 bytes
+     * (`MaxWidgetIconBytes`), each side from 1 to 64 pixels
+     * (`MaxWidgetIconSide`).
+     */
+    val icon: String,
+    /**
+     * Text is at most 8 code points (`MaxWidgetTextRunes`) on one line,
+     * without control characters, such as a count. It may be empty.
+     */
+    val text: String,
+)
+
+/**
+ * Widget is the content of `WidgetResourceURI`, whose contract the constant
+ * documents. Clients ignore fields they do not know.
+ */
+@Serializable
+data class Widget(
+    /**
+     * Items holds 0 to 4 (`MaxWidgetItems`) items, drawn in order from the
+     * left.
+     */
+    val items: List<WidgetItem>,
+)
+
 /** ErrorDetails holds the code, message, and request ID of an API error. */
 @Serializable
 data class ErrorDetails(

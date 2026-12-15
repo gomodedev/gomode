@@ -30,6 +30,9 @@
 // resource reads, tools, and subscriptions. It stays stable across transport recovery and belongs
 // to the conversation, not a transport connection. Background monitoring stays sessionless and is
 // the sole owner of user-visible alerts.
+//
+// widget holds the gomode://widget content of the active server while the conversation is current,
+// for the glasses clock; it follows the active server and never reaches the model.
 package com.fghbuild.gomode.voice
 
 import android.util.Log
@@ -37,6 +40,7 @@ import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.notifications.PhoneNotifications
+import com.fghbuild.gomode.sdk.v1.Widget
 import com.fghbuild.gomode.service.DeclaredServerTools
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceMonitorState
@@ -138,6 +142,10 @@ internal class VoiceConversation(
 ) {
     private val mutableState = MutableStateFlow<VoiceConversationState?>(null)
     val state = mutableState.asStateFlow()
+    private val mutableWidget = MutableStateFlow<Widget?>(null)
+
+    /** The active server's widget while this conversation is current, as the header says. */
+    val widget: StateFlow<Widget?> = mutableWidget.asStateFlow()
     private var conversation: Conversation? = null
 
     fun begin(
@@ -162,6 +170,7 @@ internal class VoiceConversation(
         }
         if (sponsor != null && !frontendReadyForConnection()) throw VoiceSetupException(FRONTEND_NOT_READY)
         conversation?.lifetime?.finish()
+        mutableWidget.value = null
         sentContext = emptyMap()
         sentActive = null
         requestedSwitch = null
@@ -204,6 +213,11 @@ internal class VoiceConversation(
             }
         }
         current.lifetime.scope.launch {
+            combine(snapshots, settingsRepository.settings) { snapshots, settings ->
+                snapshots[ServiceShellKey(settings.activeServiceId, settings.activeServiceURL)]?.widget
+            }.collect { widget -> mutableWidget.value = widget.takeIf { conversation === current && isCurrent() } }
+        }
+        current.lifetime.scope.launch {
             phoneNotifications.notifications.collect { notifications ->
                 if (conversation === current && isCurrent()) {
                     mutableState.value =
@@ -219,6 +233,7 @@ internal class VoiceConversation(
         conversation?.lifetime?.finish()
         conversation = null
         mutableState.value = null
+        mutableWidget.value = null
     }
 
     val sessionID: String

@@ -134,6 +134,17 @@
   page signs in to another account, sends a bearer, or changes its cookies. Opening a released server loads its page fresh, so its in-page state, such as scroll position or an
   unsaved form, is gone. Starting voice no longer reloads a released page. Settings no longer offers "Load page"
   for a released or never-loaded server; selecting the server loads its page.
+- An MCP server can show a widget beside the glasses clock: up to 4 items, each a PNG icon and a short text such
+  as a count. A host lists the resource `gomode://widget` (`application/json`) and serves
+  `{"items": [{"icon": "data:image/png;base64,…", "text": "3"}]}`; it notifies `notifications/resources/updated`
+  for that URI on each change, and stops listing it to withdraw the widget. `gomode.WidgetResourceURI` documents
+  the contract and `gomode.Widget.Validate` its bounds: an icon is a PNG of at most 4096 bytes and 64 pixels a
+  side, a text at most 8 code points on one line. Android draws the widget of the server the voice session talks
+  to on Halo and Even G2 on Faceclaw firmware, left of the clock: each icon scaled to the clock's height in its
+  own colours, then its text at the clock's size. Items the row cannot hold drop from the end; on Even G2 the
+  widget takes only the room the status words leave. An empty, absent, or malformed widget shows nothing, and the
+  model never sees it. On Halo the clock now sits right below the status row, where the circle is wider; the
+  clock and the widget centre together there, which holds one short item, such as an icon and a count.
 
 ## Upgrading
 - Android Go Mode requires each host to sign its page in with cookies, which `gomodeAuth`'s `authChanged`
@@ -293,3 +304,11 @@
   language, after the MCP server instructions. Realtime models that have their own language settings also
   receive it: MOSS-Live as its reply language when MOSS offers that language, Gemini Live as its voice's
   language and accent and its input transcription hint.
+- [Host guide](https://docs.gomode.dev/guide/host): add a "Widget beside the glasses clock" section next to
+  "Alerts". A host lists `gomode://widget` (`application/json`) in `resources/list` and serves
+  `{"items": [{"icon": "data:image/png;base64,…", "text": "3"}]}`: up to 4 items, each a PNG icon of at most
+  4096 bytes and 64 pixels a side in standard padded base64, and a text of at most 8 code points on one line.
+  It sends `notifications/resources/updated` for the URI on each change, and stops listing the URI to withdraw
+  the widget. The model never sees it. Link to
+  [`gomode.WidgetResourceURI`](https://pkg.go.dev/github.com/gomodedev/gomode#WidgetResourceURI) for the
+  contract and `gomode.Widget.Validate` for the bounds.

@@ -264,6 +264,83 @@ class ServiceMonitorTest {
             monitor.stop()
         }
 
+    // The conversation's monitor follows the widget apart from the model's context; the background monitor
+    // never reads it.
+    @Test
+    fun `the conversation reads, updates, and withdraws the widget without the model seeing it`() =
+        runTest {
+            val client = Fixture()
+            // Marked as model context, which the widget ignores.
+            client.resources += model(GOMODE_WIDGET_RESOURCE_URI)
+            client.text[GOMODE_WIDGET_RESOURCE_URI] = """{"items":[{"icon":"data:image/png;base64,AA==","text":"3"}]}"""
+            val background = ServiceMonitor(backgroundScope) { _, _ -> client }
+            background.start("https://service.test", settings())
+            runCurrent()
+            assertFalse(GOMODE_WIDGET_RESOURCE_URI in client.reads)
+            assertNull(background.state.value.widget)
+            background.stop()
+            val monitor =
+                ServiceMonitor(
+                    backgroundScope,
+                    "conversation",
+                    ServiceMonitorPurpose.CONVERSATION_CONTEXT,
+                ) { _, _ -> client }
+            monitor.start("https://service.test", settings())
+            runCurrent()
+            assertEquals(
+                listOf("3"),
+                monitor.state.value.widget
+                    ?.items
+                    ?.map { it.text },
+            )
+            assertTrue(
+                client.filters
+                    .last()
+                    .resourceSubscriptions
+                    .orEmpty()
+                    .contains(GOMODE_WIDGET_RESOURCE_URI),
+            )
+            assertFalse(GOMODE_WIDGET_RESOURCE_URI in checkNotNull(monitor.state.value.snapshot).resources)
+            assertFalse(
+                monitor.state.value.voiceContext
+                    .contains("items"),
+            )
+            client.text[GOMODE_WIDGET_RESOURCE_URI] = """{"items":[],"future":1}"""
+            client.changed(GOMODE_WIDGET_RESOURCE_URI)
+            runCurrent()
+            assertEquals(
+                emptyList<Any>(),
+                monitor.state.value.widget
+                    ?.items,
+            )
+            client.text[GOMODE_WIDGET_RESOURCE_URI] = """{"items":[{"text":"no icon"}]}"""
+            client.changed(GOMODE_WIDGET_RESOURCE_URI)
+            runCurrent()
+            assertNull("malformed", monitor.state.value.widget)
+            client.text[GOMODE_WIDGET_RESOURCE_URI] = """{"items":[{"icon":"","text":"5"}]}"""
+            client.changed(GOMODE_WIDGET_RESOURCE_URI)
+            runCurrent()
+            assertEquals(
+                "5",
+                monitor.state.value.widget
+                    ?.items
+                    ?.single()
+                    ?.text,
+            )
+            client.resources = client.resources.filter { it.uri != GOMODE_WIDGET_RESOURCE_URI }
+            client.listChanged()
+            runCurrent()
+            assertNull("withdrawn", monitor.state.value.widget)
+            assertFalse(
+                client.filters
+                    .last()
+                    .resourceSubscriptions
+                    .orEmpty()
+                    .contains(GOMODE_WIDGET_RESOURCE_URI),
+            )
+            monitor.stop()
+        }
+
     @Test
     fun `discovery failures retry with bounded backoff and stop retires the retry owner`() =
         runTest {

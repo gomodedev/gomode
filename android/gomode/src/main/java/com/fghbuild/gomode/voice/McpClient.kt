@@ -501,27 +501,54 @@ internal fun userOnlyContent(content: List<ContentBlock>): List<UserContent> {
 
 private fun ContentBlock.isUserOnly(): Boolean = annotations?.audience == listOf(Role.User)
 
+// Released clients take the base64 that android.util.Base64.DEFAULT takes, line-wrapped or unpadded, so
+// a user image block keeps that leniency; only the byte bound and the PNG check are shared.
 private fun decodeUserImage(data: String): UserContent.Image? {
     // Base64 holds 3 bytes in 4 characters; refuse a larger block before decoding it.
     if (data.length / 4 * 3 > MAX_USER_IMAGE_BYTES) return null
-    val png =
+    val bytes =
         try {
             Base64.decode(data, Base64.DEFAULT)
         } catch (e: IllegalArgumentException) {
             Log.w("GoModeMcp", "User image block is not base64", e)
             return null
         }
-    if (png.size > MAX_USER_IMAGE_BYTES) return null
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || bounds.outMimeType != PNG_MIME_TYPE) {
-        Log.w("GoModeMcp", "User image block is not a PNG")
+    val png = BoundedPng.of(bytes, MAX_USER_IMAGE_BYTES)
+    if (png == null) {
+        Log.w("GoModeMcp", "User image block is not a PNG of at most $MAX_USER_IMAGE_BYTES bytes")
         return null
     }
     var sample = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_USER_IMAGE_PX) sample *= 2
-    val options = BitmapFactory.Options().apply { inSampleSize = sample }
-    return BitmapFactory.decodeByteArray(png, 0, png.size, options)?.let(UserContent::Image)
+    while (maxOf(png.width, png.height) / sample > MAX_USER_IMAGE_PX) sample *= 2
+    return png.decode(sample)?.let(UserContent::Image)
+}
+
+/**
+ * A PNG that an MCP payload carries, of [bytes] and [width] by [height] pixels, not yet decoded, so each
+ * caller applies its own size policy before it allocates the bitmap. Each caller decodes its own base64.
+ */
+internal class BoundedPng private constructor(
+    private val bytes: ByteArray,
+    val width: Int,
+    val height: Int,
+) {
+    /** The bitmap, sampled down by [sample] on each side, or null when the PNG's data is broken. */
+    fun decode(sample: Int = 1): Bitmap? =
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+
+    companion object {
+        /** [bytes] as a PNG, or null when they are more than [maxBytes] or another image type. */
+        fun of(
+            bytes: ByteArray,
+            maxBytes: Int,
+        ): BoundedPng? {
+            if (bytes.size > maxBytes) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || bounds.outMimeType != PNG_MIME_TYPE) return null
+            return BoundedPng(bytes, bounds.outWidth, bounds.outHeight)
+        }
+    }
 }
 
 private fun mcpParamHeaders(

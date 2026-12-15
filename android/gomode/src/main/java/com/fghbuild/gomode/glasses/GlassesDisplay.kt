@@ -160,13 +160,15 @@ internal sealed interface GlassesFrame {
      * Content [text] above one [status] line, if any, below a [pin] row, if any. A text display shows
      * them as [shownText]; a [GlassesImageDisplay] draws a frame with a status as the voice image (see
      * GlassesVoiceImage.kt). [source], when set, identifies the content [text] was fitted from, which
-     * the status line can cut differently; only its value equality matters.
+     * the status line can cut differently; only its value equality matters. The voice image draws
+     * [widget] beside its clock; a text display ignores it.
      */
     data class Text(
         val text: String,
         val status: GlassesStatus? = null,
         val source: Any? = null,
         val pin: GlassesPin? = null,
+        val widget: GlassesWidget? = null,
     ) : GlassesFrame {
         val shownText: String
             get() = listOfNotNull(pin?.text, text, status?.text).filter { it.isNotEmpty() }.joinToString("\n")

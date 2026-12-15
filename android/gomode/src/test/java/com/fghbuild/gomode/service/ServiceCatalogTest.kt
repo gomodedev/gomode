@@ -2059,7 +2059,8 @@ class ServiceCatalogTest {
         }
     }
 
-    private class Fixture(
+    // VoiceConversationTest serves its conversations' servers with it too.
+    internal class Fixture(
         val source: String,
     ) : AutoCloseable {
         var instructions = "$source instructions"
@@ -2080,6 +2081,9 @@ class ServiceCatalogTest {
         val resourceReads = CopyOnWriteArrayList<Pair<String, String?>>()
 
         @Volatile var includeContext = false
+
+        // The gomode://widget text the server lists and serves; null lists none.
+        @Volatile var widgetText: String? = null
 
         @Volatile var contextFailureStatus: Int? = null
         var holdSubscriptions = false
@@ -2226,6 +2230,12 @@ class ServiceCatalogTest {
                                                         "mimeType":"application/json"}""",
                                                 )
                                         }
+                                        if (widgetText != null) {
+                                            resources +=
+                                                Json.parseToJsonElement(
+                                                    """{"name":"widget","uri":"gomode://widget","mimeType":"application/json"}""",
+                                                )
+                                        }
                                         if (includeAlerts) {
                                             resources +=
                                                 Json.parseToJsonElement(
@@ -2294,6 +2304,8 @@ class ServiceCatalogTest {
                                     val text =
                                         if (uri == FIXTURE_CONTEXT_URI) {
                                             contextText
+                                        } else if (uri == GOMODE_WIDGET_RESOURCE_URI) {
+                                            checkNotNull(widgetText)
                                         } else {
                                             """
                                             {"items":[{"id":"same","title":"$title","state":"ready"}],

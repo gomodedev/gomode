@@ -1083,7 +1083,8 @@ internal class GlassesOwner(
                         if (status != null && voice != null) {
                             val (display, layout) = voice
                             val time = glassesClock(clock())
-                            val image = layout.draw(appContext.resources, shown.text, status, time, shown.pin)
+                            val image =
+                                layout.draw(appContext.resources, shown.text, status, time, shown.pin, shown.widget)
                             send(GlassesFrame.Image(image)) { display.showImage(image) }
                             drewVoice = true
                         } else {

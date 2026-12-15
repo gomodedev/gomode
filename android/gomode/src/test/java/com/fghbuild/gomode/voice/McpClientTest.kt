@@ -311,6 +311,10 @@ class McpClientTest {
                 val broken = userOnly("""{"type":"image","data":"not base64!","mimeType":"image/png"}""")
                 val audio = userOnly("""{"type":"audio","data":"AAAA","mimeType":"audio/wav"}""")
                 assertEquals(listOf(UserContent.Text("Glasses card")), call("$jpeg,$card,$broken,$audio").userContent)
+                // Released clients take line-wrapped base64, as MIME writes it, so a wrapped block still shows.
+                val wrapped = image(4, 3).replace(Regex(""""data":"(.{8})""")) { """"data":"${it.groupValues[1]}\n""" }
+                val decoded = call(wrapped).userContent.single() as UserContent.Image
+                assertEquals(4 to 3, decoded.image.width to decoded.image.height)
                 assertEquals(emptyList<UserContent>(), call(both).userContent)
             }
         }

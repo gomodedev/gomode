@@ -38,6 +38,8 @@ import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.notifications.statusBarNotification
+import com.fghbuild.gomode.sdk.v1.Widget
+import com.fghbuild.gomode.sdk.v1.WidgetItem
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.voice.VOICE_LISTENING_TEXT
 import com.fghbuild.gomode.voice.VoiceIssues
@@ -119,6 +121,9 @@ private const val CAPTURE_APP = "com.example.messages"
 private const val ICON_PX = 96f
 private const val DOT_RADIUS = 7f
 
+// A widget mark's side: a server's icon larger than the clock, which the voice image scales down.
+private const val MARK_PX = 32
+
 // Where the scenes go, relative to the module directory that Gradle runs unit tests in.
 private val OUTPUT_DIR = File("build/glasses-animations")
 
@@ -182,6 +187,21 @@ class GlassesAnimationCaptureTest {
                 advanceTimeBy(CONNECTING_MS)
                 voice.value = VoicePhase.READY
                 advanceTimeBy(IDLE_MS)
+            }
+            // A server's widget beside the clock: it shows, its counts change, and it leaves.
+            scene(directory, "voice-widget", connected = true) { owner, voice ->
+                voice.value = VoicePhase.READY
+                runCurrent()
+                val listening = GlassesStatus(VOICE_LISTENING_TEXT, R.drawable.ic_mic)
+                val ring = widgetIcon(markIcon(filled = false))
+                val dot = widgetIcon(markIcon(filled = true))
+                for ((working, waiting) in listOf(null to null, "3" to "1", "2" to "2", null to null)) {
+                    val items =
+                        listOfNotNull(working?.let { WidgetItem(ring, it) }, waiting?.let { WidgetItem(dot, it) })
+                    val widget = glassesWidget(Widget(items))
+                    owner.show(GlassesFrame.Text(CAPTURE_CONVERSATION, listening, widget = widget))
+                    advanceTimeBy(if (working == null) SETTLE_MS else SESSION_MS)
+                }
             }
             // A phone notification with its app's icon, for its time.
             scene(directory, "notification", connected = true) { owner, _ ->
@@ -267,6 +287,19 @@ private fun chatIcon(): Bitmap {
     canvas.drawPath(tail, paint)
     paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
     for (x in 1..3) canvas.drawCircle(ICON_PX * x / 4, ICON_PX * 3 / 8, DOT_RADIUS, paint)
+    return bitmap
+}
+
+// A widget mark, a ring or a dot, white on transparent as a server might send it.
+private fun markIcon(filled: Boolean): Bitmap {
+    val bitmap = createBitmap(MARK_PX, MARK_PX)
+    val paint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = if (filled) Paint.Style.FILL else Paint.Style.STROKE
+            strokeWidth = MARK_PX / 6f
+        }
+    Canvas(bitmap).drawCircle(MARK_PX / 2f, MARK_PX / 2f, MARK_PX / 2f - paint.strokeWidth, paint)
     return bitmap
 }
 
