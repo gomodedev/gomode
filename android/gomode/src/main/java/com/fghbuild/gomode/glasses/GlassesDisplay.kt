@@ -157,23 +157,19 @@ internal val Display.drawsImages: Boolean
  */
 internal sealed interface GlassesFrame {
     /**
-     * Content [text] above one [status] line, if any. A text display shows them as [shownText]; a
-     * [GlassesImageDisplay] draws a frame with a status as the voice image (see GlassesVoiceImage.kt).
-     * [source], when set, identifies the content [text] was fitted from, which the status line can cut
-     * differently; only its value equality matters.
+     * Content [text] above one [status] line, if any, below a [pin] row, if any. A text display shows
+     * them as [shownText]; a [GlassesImageDisplay] draws a frame with a status as the voice image (see
+     * GlassesVoiceImage.kt). [source], when set, identifies the content [text] was fitted from, which
+     * the status line can cut differently; only its value equality matters.
      */
     data class Text(
         val text: String,
         val status: GlassesStatus? = null,
         val source: Any? = null,
+        val pin: GlassesPin? = null,
     ) : GlassesFrame {
         val shownText: String
-            get() =
-                when {
-                    status == null -> text
-                    text.isEmpty() -> status.text
-                    else -> "$text\n${status.text}"
-                }
+            get() = listOfNotNull(pin?.text, text, status?.text).filter { it.isNotEmpty() }.joinToString("\n")
     }
 
     /** Equal only to a frame of the same [image], since a Bitmap compares by identity. */
@@ -181,6 +177,17 @@ internal sealed interface GlassesFrame {
         val image: Bitmap,
     ) : GlassesFrame
 }
+
+/**
+ * A live phone notification that the voice screen keeps in one row above the conversation on [screen],
+ * as glassesPin builds it: its [text] beside its app's white [icon], or, without an icon, a bullet that
+ * starts [text]. Text displays show [text] as their first line.
+ */
+internal data class GlassesPin(
+    val text: String,
+    val icon: IconPixels?,
+    val screen: GlassesLink.Connected,
+)
 
 /** A status line: its [text], and the white vector [icon] that image displays draw before it. */
 internal data class GlassesStatus(

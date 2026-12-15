@@ -120,6 +120,7 @@ class GlassesNotificationsTest {
                 started - 60_000,
                 alerts = true,
                 clearable = true,
+                live = false,
                 messages = emptyList(),
                 icon = null,
             ),
@@ -185,6 +186,65 @@ class GlassesNotificationsTest {
             advanceTimeBy(GLASSES_NOTIFICATION_MS + 1)
             runCurrent()
             assertTrue(halo.shows("• Chat · Bo\nSecond"))
+        }
+
+    @Test
+    fun theNewestLiveNotificationPinsWhileVoiceRunsWithoutATimeAndFollowsItsUpdates() =
+        runRelayTest(notifications = captured.notifications, device = G2) {
+            val navigation: Notification.Builder.() -> Unit = {
+                setOngoing(true)
+                setCategory(Notification.CATEGORY_NAVIGATION)
+            }
+            post(1, "250 m", "Turn left", navigation)
+            assertEquals("no pin without voice", null, owner.pinned.value)
+
+            voice.value = true
+            runCurrent()
+            assertEquals("• 250 m · Turn left", owner.pinned.value?.text)
+            post(1, "100 m", "Turn left") {
+                navigation()
+                setOnlyAlertOnce(true)
+            }
+            post(2, "Ana", "Lunch?")
+            advanceTimeBy(2 * GLASSES_NOTIFICATION_MS)
+            runCurrent()
+            assertEquals(
+                "quiet updates follow, other posts do not pin",
+                "• 100 m · Turn left",
+                owner.pinned.value?.text,
+            )
+
+            // A long one keeps one row of the stock text container.
+            post(
+                1,
+                "100 m",
+                "Turn left onto the road that follows the river past the old mill and the bridge",
+                navigation,
+            )
+            val pin = checkNotNull(owner.pinned.value)
+            assertTrue(pin.text, pin.text.startsWith("• 100 m · Turn left") && pin.text.endsWith("…"))
+            assertEquals(
+                1,
+                pin.screen.screenFit
+                    .lines(pin.text)
+                    .size,
+            )
+
+            enabled.value = false
+            runCurrent()
+            assertEquals("the setting gates the pin", null, owner.pinned.value)
+            enabled.value = true
+            runCurrent()
+            assertTrue(owner.pinned.value != null)
+            captured.remove(chatNotification(1, "", "").key)
+            runCurrent()
+            assertEquals("a removed notification unpins", null, owner.pinned.value)
+
+            post(1, "50 m", "Turn left", navigation)
+            assertTrue(owner.pinned.value != null)
+            voice.value = false
+            runCurrent()
+            assertEquals("the end of voice unpins", null, owner.pinned.value)
         }
 
     @Test
@@ -580,6 +640,7 @@ class GlassesNotificationsTest {
                 started + 60_000 + ++posts,
                 alerts = true,
                 clearable = true,
+                live = false,
                 messages = emptyList(),
                 icon = null,
             )

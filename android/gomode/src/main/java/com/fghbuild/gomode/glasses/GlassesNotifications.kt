@@ -1,4 +1,4 @@
-// Shows each new notification of the apps the user does not block on connected glasses, between voice sessions.
+// Shows each new notification of the apps the user does not block on connected glasses, and pins a live one during voice.
 //
 // A notification is new when the store gains it, or an update of it that alerts (see
 // PhoneNotification.alerts), posted within the last GLASSES_NOTIFICATION_RECENT_MS: one an app posts
@@ -26,6 +26,13 @@
 // that shows goes down and waits, with new ones, in the queue until the session ends, then shows again
 // whole. With the setting off or no glasses connected, the queue empties and nothing new joins it, so
 // connecting glasses never replays older notifications.
+//
+// A live notification (PhoneNotification.live), such as turn-by-turn navigation, stays in view while a
+// voice session runs: the newest one becomes the GlassesOwner.pinned row of the voice screen, above the
+// conversation, with its latest title and text on one line, until it leaves the store or the session
+// ends. glassesPin builds the row: beside the app's icon at the voice status icon's size on glasses that
+// draw images, otherwise after a bullet, cut to one row with an ellipsis. Held tool content still takes
+// the whole display. The setting and the connection gate the pin as they gate the queue.
 //
 // Notification text and icons reach the glasses only: nothing here logs them (see PhoneNotifications), and
 // icons load without Icon.loadDrawable for resources, which logs the icon it fails to find.
@@ -114,6 +121,14 @@ internal suspend fun showPhoneNotifications(
         combine(on, screen) { enabled, connected -> enabled && connected != null }
             .collect { open -> if (!open) queue.value = emptyList() }
     }
+    launch {
+        combine(notifications, on, screen, glasses.voiceRuns) { list, enabled, connected, voice ->
+            connected?.takeIf { enabled && voice }?.let { shown -> list.firstOrNull { it.live }?.let { it to shown } }
+        }.distinctUntilChanged()
+            .map { pinned -> pinned?.let { (notification, connected) -> glassesPin(context, notification, connected) } }
+            .distinctUntilChanged()
+            .collect(glasses::pin)
+    }
     combine(queue, on, screen, glasses.voiceRuns) { queued, enabled, connected, voice ->
         queued.firstOrNull()?.takeIf { enabled && connected != null && !voice }
     }.distinctUntilChanged()
@@ -198,8 +213,8 @@ private data class NotificationCard(
     }
 }
 
-// A loaded icon, equal to another of the same pixels, since each post of a notification brings a new Icon.
-private class IconPixels(
+/** A loaded icon, equal to another of the same pixels, since each post of a notification brings a new Icon. */
+internal class IconPixels(
     val bitmap: Bitmap,
 ) {
     override fun equals(other: Any?): Boolean = other is IconPixels && bitmap.sameAs(other.bitmap)
@@ -208,6 +223,26 @@ private class IconPixels(
 }
 
 private fun oneLine(text: String) = text.trim().replace(WHITESPACE, " ")
+
+/**
+ * The pinned row of live [notification] on [screen], as the header says: its title and text on one line,
+ * after its app's icon on glasses that draw images, otherwise after a bullet.
+ */
+internal fun glassesPin(
+    context: Context,
+    notification: PhoneNotification,
+    screen: GlassesLink.Connected,
+): GlassesPin {
+    val line =
+        listOf(notification.title, notification.text).map(::oneLine).filter { it.isNotEmpty() }.joinToString(SEPARATOR)
+    val image = screen.voiceImage
+    if (image == null) {
+        val row = cutToFit(BULLET + line) { screen.screenFit.lines(it).size <= 1 }
+        return GlassesPin(row, null, screen)
+    }
+    val icon = notification.icon?.let { iconBitmap(context, it, image.iconSide) }
+    return if (icon == null) GlassesPin(BULLET + line, null, screen) else GlassesPin(line, IconPixels(icon), screen)
+}
 
 // The notification's app and title.
 private fun heading(notification: PhoneNotification): String =
@@ -224,13 +259,20 @@ internal fun glassesNotificationText(
     fit: ScreenFit,
 ): String {
     val text = listOf(BULLET + heading, body).filter { it.isNotEmpty() }.joinToString("\n")
-    if (fit.fits(text)) return text
-    // Bisects the longest start of [text] that fits with the ellipsis.
+    return cutToFit(text, fit::fits)
+}
+
+// [text] when it [fits], otherwise its longest start, cut after a word, that fits with an ellipsis.
+private fun cutToFit(
+    text: String,
+    fits: (String) -> Boolean,
+): String {
+    if (fits(text)) return text
     var fitting = 0
     var tooLong = text.length
     while (tooLong - fitting > 1) {
         val end = (fitting + tooLong) / 2
-        if (fit.fits(head(text, end) + ELLIPSIS)) fitting = end else tooLong = end
+        if (fits(head(text, end) + ELLIPSIS)) fitting = end else tooLong = end
     }
     return head(text, fitting) + ELLIPSIS
 }

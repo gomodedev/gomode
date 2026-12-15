@@ -31,6 +31,11 @@
   animations off, the logo stays still.
 - When voice ends, Android glasses show the Go Mode logo for 0.8 s before it collapses; on stock Even G2 the
   name stays as long before it is erased. Before, the collapse started at once and the logo was barely visible.
+- During voice, Android glasses keep a live phone notification in view: the newest ongoing navigation
+  notification, or one Android 16 promotes as a Live Update, takes the top row of the voice screen with its
+  title and text, updated as the app changes them, until it goes away or voice ends. The conversation fits
+  the rows below it. It follows **Show notifications on glasses**; other notifications still wait for the end
+  of voice.
 - Android captures Go Mode's own notifications like any other app's: its service alerts show on glasses
   and `read_notifications` lists them. Block Go Mode under **Settings → Notifications** to skip them.
 - During Android voice, phone notifications posted since the conversation began reach the model as a silent

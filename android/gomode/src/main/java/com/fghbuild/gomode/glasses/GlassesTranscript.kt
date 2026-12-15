@@ -15,7 +15,9 @@
 // the cut. Reasoning is never shown. With the transcript setting off, the status line shows alone. The
 // status line is a GlassesFrame.Text.status, which GlassesOwner.show tells apart from content. It shows
 // from when the session first listens or has words; until then, followCallOnGlasses reports
-// VoicePhase.CONNECTING, so GlassesOwner keeps the logo up and the glasses show nothing else.
+// VoicePhase.CONNECTING, so GlassesOwner keeps the logo up and the glasses show nothing else. A live
+// phone notification that GlassesOwner.pinned holds takes the top row of the voice screen, with or
+// without the transcript, and the conversation fits the rows below it (see GlassesNotifications.kt).
 //
 // A tool result's user content, as VoiceState.heldUserContent holds it, replaces the conversation and
 // the status line until the user's next turn starts, whether or not the transcript setting is on: its
@@ -123,21 +125,23 @@ private fun VoiceState.hasSpokenText(): Boolean = spokenDraft != null || transcr
 /**
  * The voice screen that [screen] shows for [state] in a ready session: the newest words of the
  * conversation that one screen shows whole above the status line, as the header says, or the status
- * line alone unless [transcriptOn].
+ * line alone unless [transcriptOn], below [pin] when it was built for [screen].
  */
 internal fun glassesVoiceText(
     state: VoiceState,
     transcriptOn: Boolean,
     screen: GlassesLink.Connected,
+    pin: GlassesPin?,
 ): GlassesFrame.Text {
     val status = glassesStatus(state)
-    if (!transcriptOn) return GlassesFrame.Text("", status)
+    val shownPin = pin?.takeIf { it.screen == screen }
+    if (!transcriptOn) return GlassesFrame.Text("", status, pin = shownPin)
     val fits: (String) -> Boolean =
-        screen.voiceImage?.fits(status)
-            ?: { screen.screenFit.fits(GlassesFrame.Text(it, status).shownText) }
+        screen.voiceImage?.fits(status, shownPin != null)
+            ?: { screen.screenFit.fits(GlassesFrame.Text(it, status, pin = shownPin).shownText) }
     val text = fitNewest(newestTurns(state), fits)
     // Without words, the frame equals the status line alone, so a change that shows nothing new sends nothing.
-    return GlassesFrame.Text(text, status, VoiceWords.of(state).takeIf { text.isNotEmpty() })
+    return GlassesFrame.Text(text, status, VoiceWords.of(state).takeIf { text.isNotEmpty() }, shownPin)
 }
 
 // The status line of [state] and its icon, as GlassesVoiceImage.kt lists them.
@@ -330,6 +334,7 @@ private fun glassesView(
     state: VoiceState,
     transcriptOn: Boolean,
     screen: GlassesLink.Connected?,
+    pin: GlassesPin?,
     answered: Holding?,
     phase: VoicePhase,
 ): GlassesView? {
@@ -337,7 +342,7 @@ private fun glassesView(
     val held = shownHolding(state, screen, answered)?.content?.lastOrNull { it.drawnOn(screen) }
     return when {
         held != null -> GlassesView.Held(held, screen.screenFit)
-        phase == VoicePhase.READY -> GlassesView.Voice(glassesVoiceText(state, transcriptOn, screen))
+        phase == VoicePhase.READY -> GlassesView.Voice(glassesVoiceText(state, transcriptOn, screen, pin))
         else -> null
     }
 }
@@ -477,7 +482,14 @@ internal suspend fun followCallOnGlasses(
     launch {
         session.collectLatest { voice ->
             if (voice != null) {
-                showVoiceTranscript(voice.state, transcriptOn, glasses.screen, glasses.wearerInputs, glasses::show)
+                showVoiceTranscript(
+                    voice.state,
+                    transcriptOn,
+                    glasses.screen,
+                    glasses.pinned,
+                    glasses.wearerInputs,
+                    glasses::show,
+                )
             }
         }
     }
@@ -508,8 +520,8 @@ internal fun voicePhases(states: Flow<VoiceState>): Flow<VoicePhase> =
  * are connected, fitted to the connected [screen], null without glasses: the held user content of a
  * tool result, which the wearer's [inputs] answer or scroll as the header says, or else, from when the
  * session first listens or has words, the status line under the conversation while [transcriptOn]
- * holds. Clears the display when the session ends, nothing is left to show, the glasses disconnect, or
- * the caller cancels. Frames follow the state at most once per [GLASSES_FRAME_INTERVAL_MS], always
+ * holds, below the live notification [pin] row. Clears the display when the session ends, nothing is
+ * left to show, the glasses disconnect, or the caller cancels. Frames follow the state at most once per [GLASSES_FRAME_INTERVAL_MS], always
  * ending on the newest; a state change that leaves the frame as it was, such as the microphone level,
  * sends nothing, while one the status line reports, such as speaking, sends a frame. Returns only when
  * cancelled.
@@ -519,6 +531,7 @@ internal suspend fun showVoiceTranscript(
     voice: Flow<VoiceState>,
     transcriptOn: Flow<Boolean>,
     screen: Flow<GlassesLink.Connected?>,
+    pin: Flow<GlassesPin?>,
     inputs: Flow<WearerInput>,
     show: (GlassesFrame) -> Unit,
 ) {
@@ -538,8 +551,10 @@ internal suspend fun showVoiceTranscript(
                     scrolls,
                 )
             }
-            combine(state, transcriptOn, glasses, answered, voicePhases(state), ::glassesView)
-                .distinctUntilChanged()
+            val screens = combine(glasses, pin, ::Pair)
+            combine(state, transcriptOn, screens, answered, voicePhases(state)) { now, on, screen, reply, phase ->
+                glassesView(now, on, screen.first, screen.second, reply, phase)
+            }.distinctUntilChanged()
                 .flatMapLatest { frames(it, scrolls) }
                 .conflate()
                 .collect { frame ->

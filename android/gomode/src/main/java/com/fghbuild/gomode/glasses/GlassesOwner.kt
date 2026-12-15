@@ -643,6 +643,19 @@ internal class GlassesOwner(
         notification.value = null
     }
 
+    private val mutablePinned = MutableStateFlow<GlassesPin?>(null)
+
+    /**
+     * The live phone notification that the voice screen keeps above its conversation, or null; its one
+     * writer, showPhoneNotifications, sets it only while a voice session runs, and voice transcripts read it.
+     */
+    val pinned: StateFlow<GlassesPin?> = mutablePinned.asStateFlow()
+
+    /** Makes [pin] the [pinned] row. Main thread only; one caller, showPhoneNotifications. */
+    fun pin(pin: GlassesPin?) {
+        mutablePinned.value = pin
+    }
+
     // Starts [drawn]'s reading time once, if it is still the notice.
     private fun noticeDrawn(drawn: Notice) {
         if (notice.value !== drawn || noticeJob != null) return
@@ -1064,7 +1077,7 @@ internal class GlassesOwner(
                         if (status != null && voice != null) {
                             val (display, layout) = voice
                             val time = glassesClock(clock())
-                            val image = layout.draw(appContext.resources, shown.text, status, time)
+                            val image = layout.draw(appContext.resources, shown.text, status, time, shown.pin)
                             send(GlassesFrame.Image(image)) { display.showImage(image) }
                             drewVoice = true
                         } else {

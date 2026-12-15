@@ -80,6 +80,22 @@ class PhoneNotificationsTest {
     }
 
     @Test
+    fun ongoingNavigationAndLiveUpdatesAreLiveAndOtherNotificationsAreNot() {
+        store.connect(emptySet(), emptyList(), {}, ::label)
+        store.post(posted(MAPS, 1, "Turn left", ongoing = true, category = Notification.CATEGORY_NAVIGATION), ::label)
+        store.post(posted(MAPS, 2, "Route saved", category = Notification.CATEGORY_NAVIGATION), ::label)
+        store.post(posted(CHAT, 3, "Song", ongoing = true, category = Notification.CATEGORY_TRANSPORT), ::label)
+        // Android sets the flag on the notifications it promotes; an app cannot.
+        val ride = posted(CHAT, 4, "Driver arriving", ongoing = true)
+        ride.notification.flags = ride.notification.flags or Notification.FLAG_PROMOTED_ONGOING
+        store.post(ride, ::label)
+        assertEquals(
+            mapOf("Turn left" to true, "Route saved" to false, "Song" to false, "Driver arriving" to true),
+            store.notifications.value.associate { it.title to it.live },
+        )
+    }
+
+    @Test
     fun anUpdateTheStoreSkipsRemovesWhatItReplaces() {
         store.connect(emptySet(), emptyList(), {}, ::label)
         store.post(posted(CHAT, 1, "Ana"), ::label)
@@ -206,6 +222,7 @@ class PhoneNotificationsTest {
         summary: Boolean = false,
         onlyAlertOnce: Boolean = false,
         ongoing: Boolean = false,
+        category: String? = null,
     ): StatusBarNotification =
         statusBarNotification(packageName, id, postTime) {
             setContentTitle(title)
@@ -214,11 +231,13 @@ class PhoneNotificationsTest {
             setGroupSummary(summary)
             setOnlyAlertOnce(onlyAlertOnce)
             setOngoing(ongoing)
+            setCategory(category)
         }
 
     private companion object {
         const val GO_MODE = "com.fghbuild.gomode"
         const val CHAT = "com.example.chat"
         const val MAIL = "com.example.mail"
+        const val MAPS = "com.example.maps"
     }
 }

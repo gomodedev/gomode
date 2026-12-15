@@ -17,7 +17,9 @@
 // the store drops and gains again gets a new ID.
 //
 // Each notification also records whether the user can swipe it away (clearable: neither ongoing nor
-// FLAG_NO_CLEAR), its small icon, the status-bar icon its app set, and, for a Notification.MessagingStyle
+// FLAG_NO_CLEAR), whether it is live: ongoing, and either of CATEGORY_NAVIGATION, as turn-by-turn navigation
+// posts, or promoted by Android 16 as a Live Update (FLAG_PROMOTED_ONGOING), such as a ride or a delivery
+// the user follows as it changes; its small icon, the status-bar icon its app set, and, for a Notification.MessagingStyle
 // notification, its last MESSAGES_LIMIT messages.
 //
 // dismiss() cancels a clearable notification by ID through the connected listener, as a swipe does; connect()
@@ -33,6 +35,7 @@ package com.fghbuild.gomode.notifications
 
 import android.app.Notification
 import android.graphics.drawable.Icon
+import android.os.Build
 import android.os.Parcelable
 import android.service.notification.StatusBarNotification
 import com.fghbuild.gomode.service.boundedModelText
@@ -58,6 +61,8 @@ data class PhoneNotification(
     val alerts: Boolean,
     /** Whether the user can swipe it away: false for ongoing ones such as media, navigation, or downloads. */
     val clearable: Boolean,
+    /** Whether it reports an activity the user follows while it lasts, as the store's header says. */
+    val live: Boolean,
     /** A messaging-style notification's last messages, oldest first; empty for other styles. */
     val messages: List<PhoneMessage>,
     /**
@@ -202,10 +207,20 @@ class PhoneNotifications {
             postedAt = posted.postTime,
             alerts = !update || (notification.flags and QUIET_UPDATE_FLAGS) == 0,
             clearable = posted.isClearable && !posted.isOngoing,
+            live = posted.isOngoing && followed(notification),
             messages = messages(extras.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable::class.java)),
             icon = notification.smallIcon,
         )
     }
+
+    // Whether [notification] is navigation, or Android 16 or later promoted it as a Live Update; earlier
+    // releases promote none.
+    private fun followed(notification: Notification): Boolean =
+        notification.category == Notification.CATEGORY_NAVIGATION ||
+            (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+                    notification.flags and Notification.FLAG_PROMOTED_ONGOING != 0
+            )
 
     // The last MESSAGES_LIMIT messages of a MessagingStyle's EXTRA_MESSAGES that have text.
     private fun messages(bundles: Array<Parcelable>?): List<PhoneMessage> =

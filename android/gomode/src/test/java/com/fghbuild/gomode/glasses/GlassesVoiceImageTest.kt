@@ -9,6 +9,7 @@ package com.fghbuild.gomode.glasses
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.provider.Settings
+import androidx.core.graphics.createBitmap
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.sdk.v1.Display
 import com.fghbuild.gomode.sdk.v1.DisplayShape
@@ -124,7 +125,7 @@ class GlassesVoiceImageTest {
         for ((name, screen) in SCREENS) {
             val display = screen.display
             for ((state, voice) in STATES) {
-                val status = checkNotNull(glassesVoiceText(voice, true, screen).status)
+                val status = checkNotNull(glassesVoiceText(voice, true, screen, null).status)
                 val image = draw(display, "", status)
                 save("$name-clock-$state", image)
                 // A time as wide with other digits changes the clock's box alone; the status row is the rest.
@@ -150,9 +151,9 @@ class GlassesVoiceImageTest {
                 }
             }
             // The conversation stays above both rows.
-            val status = checkNotNull(glassesVoiceText(CONVERSATION, false, screen).status)
+            val status = checkNotNull(glassesVoiceText(CONVERSATION, false, screen, null).status)
             val statusTop = lit(draw(display, "", status)).minOf { it.second }
-            val frame = glassesVoiceText(CONVERSATION, true, screen)
+            val frame = glassesVoiceText(CONVERSATION, true, screen, null)
             val conversation = lit(draw(display, frame.text, status)).toSet() - lit(draw(display, "", status)).toSet()
             assertTrue(name, conversation.isNotEmpty() && conversation.all { (_, y) -> y < statusTop })
         }
@@ -236,7 +237,7 @@ class GlassesVoiceImageTest {
     fun theConversationSitsRightAboveTheStatusRowAndScrollsUpAsTurnsArrive() {
         for ((name, screen) in SCREENS) {
             val display = screen.display
-            val status = checkNotNull(glassesVoiceText(CONVERSATION, false, screen).status)
+            val status = checkNotNull(glassesVoiceText(CONVERSATION, false, screen, null).status)
             val statusTop = lit(draw(display, "", status)).minOf { it.second }
             val bottoms = mutableSetOf<Int>()
             var tops = emptyList<Int>()
@@ -245,7 +246,7 @@ class GlassesVoiceImageTest {
                 transcript = transcript +
                     TranscriptEntry(TranscriptSpeaker.USER, "Question $turn?", final = true) +
                     TranscriptEntry(TranscriptSpeaker.ASSISTANT, "Answer $turn.", final = true)
-                val frame = glassesVoiceText(CONVERSATION.copy(transcript = transcript), true, screen)
+                val frame = glassesVoiceText(CONVERSATION.copy(transcript = transcript), true, screen, null)
                 val image = draw(display, frame.text, status)
                 if (turn in setOf(1, 2, 30)) save("$name-conversation-$turn", image)
                 val text = lit(image).filter { (_, y) -> y < statusTop }
@@ -267,10 +268,47 @@ class GlassesVoiceImageTest {
         for ((name, screen) in SCREENS) {
             val long = (1..40).joinToString("\n") { "Line $it of a conversation fitted for a taller screen" }
             val status = GlassesStatus("Listening…", R.drawable.ic_mic)
-            assertTrue(!GlassesVoiceImage(screen.display).fits(status)(long))
+            assertTrue(!GlassesVoiceImage(screen.display).fits(status, false)(long))
             val image = draw(screen.display, long, status)
             save("$name-overflow", image)
             assertTrue(name, lit(image).all { (x, y) -> inside(screen.display, x, y) })
+        }
+    }
+
+    @Test
+    fun aPinnedNotificationTakesTheTopRowAndTheConversationFitsBelowIt() {
+        val transcript =
+            (1..30).flatMap {
+                listOf(
+                    TranscriptEntry(TranscriptSpeaker.USER, "Question $it?", final = true),
+                    TranscriptEntry(TranscriptSpeaker.ASSISTANT, "Answer $it.", final = true),
+                )
+            }
+        val state = CONVERSATION.copy(transcript = transcript)
+        for ((name, screen) in SCREENS) {
+            val display = screen.display
+            val side = GlassesVoiceImage(display).iconSide
+            val icon = IconPixels(createBitmap(side, side).apply { eraseColor(Color.WHITE) })
+            val pin = GlassesPin("250 m · Turn left onto Main Street toward the river crossing", icon, screen)
+            val unpinned = glassesVoiceText(state, true, screen, null)
+            val frame = glassesVoiceText(state, true, screen, pin)
+            assertEquals(pin, frame.pin)
+            assertTrue("$name: the pin takes conversation rows", frame.text.length < unpinned.text.length)
+            val status = checkNotNull(frame.status)
+            val image = draw(display, frame.text, status, pin = pin)
+            save("$name-pinned", image)
+            assertTrue(name, lit(image).all { (x, y) -> inside(display, x, y) })
+            val bare = lit(draw(display, "", status)).toSet()
+            val pinned = lit(draw(display, "", status, pin = pin)).toSet() - bare
+            assertTrue(
+                "$name: the pin is at the top",
+                pinned.isNotEmpty() && pinned.maxOf { it.second } < display.height / 4,
+            )
+            val conversation = lit(image).toSet() - bare - pinned
+            assertTrue(
+                "$name: the conversation is below the pin",
+                conversation.isNotEmpty() && conversation.minOf { it.second } > pinned.maxOf { it.second },
+            )
         }
     }
 
@@ -287,10 +325,10 @@ class GlassesVoiceImageTest {
             }
         val state = CONVERSATION.copy(transcript = transcript)
         val textOnly = GlassesLink.Connected(HALO_DISPLAY.copy(imageTypes = null), HaloScreenFit, null)
-        val page = glassesVoiceText(state, true, textOnly).shownText
+        val page = glassesVoiceText(state, true, textOnly, null).shownText
         val pageLines = (haloTextMessages(page).first().second as TextPageData).lineTexts.size - 1
         val screen = SCREENS.toMap().getValue("halo")
-        val frame = glassesVoiceText(state, true, screen)
+        val frame = glassesVoiceText(state, true, screen, null)
         val status = checkNotNull(frame.status)
         val statusTop = lit(draw(HALO_DISPLAY, "", status)).minOf { it.second }
         val image = draw(HALO_DISPLAY, frame.text, status)
@@ -306,7 +344,7 @@ class GlassesVoiceImageTest {
         screen: GlassesLink.Connected,
         state: VoiceState,
     ): StatusScreen {
-        val frame = glassesVoiceText(state, true, screen)
+        val frame = glassesVoiceText(state, true, screen, null)
         val status = checkNotNull(frame.status)
         val alone = lit(draw(screen.display, "", status, clock = ""))
         // The words lie past the icon's column.
@@ -342,13 +380,14 @@ class GlassesVoiceImageTest {
         return (lit - swapped) + (swapped - lit)
     }
 
-    // Draws [text] above [status] as the owner would on [display] at [clock].
+    // Draws [text] above [status], below [pin], as the owner would on [display] at [clock].
     private fun draw(
         display: Display,
         text: String,
         status: GlassesStatus,
         clock: String = "12:58",
-    ): Bitmap = GlassesVoiceImage(display).draw(resources, text, status, clock)
+        pin: GlassesPin? = null,
+    ): Bitmap = GlassesVoiceImage(display).draw(resources, text, status, clock, pin)
 
     private fun save(
         name: String,

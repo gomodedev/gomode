@@ -1323,6 +1323,7 @@ class GlassesOwnerTest {
             text,
             status,
             glassesClock(wallClock),
+            null,
         ),
     )
 

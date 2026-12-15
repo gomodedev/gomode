@@ -31,7 +31,9 @@
 // starts a row. glassesVoiceText fits the conversation with GlassesVoiceImage.fits for the status it
 // shows, which wraps both as the drawing does, so the wearer sees every line it kept. Should a frame
 // fitted for other glasses draw before the next one replaces it, the drawing drops its oldest words a top
-// row at a time until it fits.
+// row at a time until it fits. A frame's GlassesFrame.Text.pin, a live phone notification, takes the
+// highest row as wide as the status row needs: its app's icon at the status icon's size, or a bullet,
+// then its text on that row alone, cut with an ellipsis. The conversation's rows then stop a gap below it.
 package com.fghbuild.gomode.glasses
 
 import android.content.res.Resources
@@ -77,7 +79,9 @@ internal class GlassesVoiceImage(
     private val layout = GlassesImageLayout(display)
     private val paint = whiteText(layout.text)
     private val clockPaint = whiteText(layout.text * CLOCK_SCALE)
-    private val icon = (layout.text * STATUS_ICON_SCALE).roundToInt()
+
+    /** The side of the status icon, and of a pinned notification's icon. */
+    val iconSide = (layout.text * STATUS_ICON_SCALE).roundToInt()
     private val lineHeight = paint.fontMetrics.let { it.descent - it.ascent }.coerceAtLeast(layout.text)
 
     private val clockWidth = clockPaint.measureText(CLOCK_SAMPLE)
@@ -105,6 +109,9 @@ internal class GlassesVoiceImage(
         }
     }
 
+    // The width the status row needs for its icon and "Listening…", the status that shows most.
+    private val needed = iconSide + layout.gap + paint.measureText(VOICE_LISTENING_TEXT)
+
     // The status row and its top, and whether it holds the clock too; then the clock's row, its top, and
     // its height, which are the status row's when it does.
     private val statusTop: Float
@@ -115,23 +122,22 @@ internal class GlassesVoiceImage(
     private val clockHeight: Float
 
     init {
-        val needed = icon + layout.gap + paint.measureText(VOICE_LISTENING_TEXT)
         val bottom = display.height - originY
-        val (top, lowest) = lowestRow(bottom - icon, 1f, icon.toFloat())
+        val (top, lowest) = lowestRow(bottom - iconSide, 1f, iconSide.toFloat())
         if (lowest.width >= needed + layout.gap + clockWidth) {
             statusTop = top
             statusRow = lowest
             clockBeside = true
             clockTop = top
             clockRow = lowest
-            clockHeight = icon.toFloat()
+            clockHeight = iconSide.toFloat()
         } else {
             clockHeight = clockPaint.fontMetrics.let { it.descent - it.ascent }
             val (timeTop, timeRow) = lowestRow(bottom - clockHeight, clockWidth, clockHeight)
             clockTop = timeTop
             clockRow = timeRow
             // No gap: the room above the digits in the clock's ascent keeps them from the status.
-            val (wordsTop, wordsRow) = lowestRow(timeTop - icon, needed, icon.toFloat())
+            val (wordsTop, wordsRow) = lowestRow(timeTop - iconSide, needed, iconSide.toFloat())
             statusTop = wordsTop
             statusRow = wordsRow
             clockBeside = false
@@ -139,13 +145,13 @@ internal class GlassesVoiceImage(
     }
 
     // Where the status's words start: the icon's column ends there.
-    private val wordsStart = icon + layout.gap
+    private val wordsStart = iconSide + layout.gap
 
     // The status row's width before the clock, when the clock shares it.
     private val statusWidth = statusRow.width - if (clockBeside) layout.gap + clockWidth else 0f
 
     // The top of the words' row above the status row, the words' line height above their baseline.
-    private val aboveTop = statusTop + icon / 2f - lineHeight * 1.5f
+    private val aboveTop = statusTop + iconSide / 2f - lineHeight * 1.5f
 
     // How wide the words beside the icon may be on the status row and, from the same column, on the row
     // above. The row above spans the status row's words, as rows do below a circle's middle, so words that
@@ -160,32 +166,55 @@ internal class GlassesVoiceImage(
             room
         }
 
-    // The conversation rows, top to bottom, each with its top in the layout's coordinates: above a status
-    // on one row, and above one wrapped onto the row above.
-    private val conversation = conversationRows(statusTop)
-    private val conversationAboveTwo = conversationRows(aboveTop)
+    // The pin row, the highest as wide as the status row needs, and its top; the conversation stays a gap
+    // below it.
+    private val pinTop: Float
+    private val pinRow: LineLayout
 
-    /** Whether the conversation's rows above [status] show all of a text; it wraps [status] once. */
-    fun fits(status: GlassesStatus): (String) -> Boolean {
-        val slots = conversationAbove(statusLines(status.text))
+    init {
+        val (top, row) = highestRow(needed, iconSide.toFloat())
+        pinTop = top
+        pinRow = row
+    }
+
+    private val pinBottom = pinTop + iconSide + above
+
+    // The conversation rows, top to bottom, each with its top in the layout's coordinates: above a status
+    // on one row, and above one wrapped onto the row above; then the same below a pin row.
+    private val conversation = conversationRows(statusTop, 0f)
+    private val conversationAboveTwo = conversationRows(aboveTop, 0f)
+    private val pinnedConversation = conversationRows(statusTop, pinBottom)
+    private val pinnedConversationAboveTwo = conversationRows(aboveTop, pinBottom)
+
+    /**
+     * Whether the conversation's rows above [status], and below a pin row when [pinned], show all of a
+     * text; it wraps [status] once.
+     */
+    fun fits(
+        status: GlassesStatus,
+        pinned: Boolean,
+    ): (String) -> Boolean {
+        val slots = conversationAbove(statusLines(status.text), pinned)
         return { text -> text.isEmpty() || wrap(text, slots) != null }
     }
 
     /**
      * The voice screen of conversation [text] above [status], loading its icon from [resources], with
-     * [clock] at the lower right.
+     * [clock] at the lower right, and [pin], if any, in the top row.
      */
     fun draw(
         resources: Resources,
         text: String,
         status: GlassesStatus,
         clock: String,
+        pin: GlassesPin?,
     ): Bitmap {
         val bitmap = createBitmap(display.width, display.height)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.BLACK)
+        pin?.let { drawPin(canvas, it) }
         val words = statusLines(status.text)
-        val slots = conversationAbove(words)
+        val slots = conversationAbove(words, pin != null)
         val baseline = -paint.fontMetrics.ascent
         val lines = shownLines(text, slots)
         for ((line, placed) in lines.zip(slots.takeLast(lines.size))) {
@@ -199,23 +228,48 @@ internal class GlassesVoiceImage(
         canvas.drawText(time, clockLeft, rowBaseline(clockTop, clockHeight, clockPaint), clockPaint)
         val drawable = checkNotNull(ResourcesCompat.getDrawable(resources, status.icon, null))
         val left = originX + statusRow.xOffset + slack(statusWidth, wordsStart + words.maxOf(paint::measureText))
-        canvas.drawBitmap(whiteIcon(drawable, icon), left, originY + statusTop, null)
-        val wordsBaseline = rowBaseline(statusTop, icon.toFloat(), paint)
+        canvas.drawBitmap(whiteIcon(drawable, iconSide), left, originY + statusTop, null)
+        val wordsBaseline = rowBaseline(statusTop, iconSide.toFloat(), paint)
         for ((index, line) in words.asReversed().withIndex()) {
             canvas.drawText(line, left + wordsStart, wordsBaseline - index * lineHeight, paint)
         }
         return bitmap
     }
 
-    // The conversation rows above a status drawn as [words].
-    private fun conversationAbove(words: List<String>): List<Pair<Float, LineLayout>> =
-        if (words.size > 1) conversationAboveTwo else conversation
+    // [pin] in the pin row: its icon, or its text alone when it has none, then its text cut with an
+    // ellipsis at the row's end.
+    private fun drawPin(
+        canvas: Canvas,
+        pin: GlassesPin,
+    ) {
+        val start = if (pin.icon == null) 0f else wordsStart
+        val words = TextUtils.ellipsize(pin.text, paint, pinRow.width - start, TextUtils.TruncateAt.END).toString()
+        val left = originX + pinRow.xOffset + slack(pinRow.width.toFloat(), start + paint.measureText(words))
+        pin.icon?.let { canvas.drawBitmap(it.bitmap, left, originY + pinTop, null) }
+        canvas.drawText(words, left + start, rowBaseline(pinTop, iconSide.toFloat(), paint), paint)
+    }
 
-    // The rows from the one a gap above [bottom] up to the highest wide enough, top to bottom.
-    private fun conversationRows(bottom: Float): List<Pair<Float, LineLayout>> =
+    // The conversation rows above a status drawn as [words], below the pin row when [pinned].
+    private fun conversationAbove(
+        words: List<String>,
+        pinned: Boolean,
+    ): List<Pair<Float, LineLayout>> =
+        when {
+            pinned && words.size > 1 -> pinnedConversationAboveTwo
+            pinned -> pinnedConversation
+            words.size > 1 -> conversationAboveTwo
+            else -> conversation
+        }
+
+    // The rows from the one a gap above [bottom] up to the highest wide enough at or below [ceiling], top to
+    // bottom.
+    private fun conversationRows(
+        bottom: Float,
+        ceiling: Float,
+    ): List<Pair<Float, LineLayout>> =
         buildList {
             var top = bottom - above - lineHeight
-            while (top >= 0f) {
+            while (top >= ceiling) {
                 val row = rows.lineLayout(top, lineHeight)
                 if (row == null || row.width < layout.text * MIN_ROW_EM) break
                 add(0, top to row)
@@ -247,6 +301,20 @@ internal class GlassesVoiceImage(
         height: Float,
         text: Paint,
     ): Float = originY + top + height / 2f - (text.fontMetrics.ascent + text.fontMetrics.descent) / 2f
+
+    // The highest row [height] high at least [width] pixels wide, and its top.
+    private fun highestRow(
+        width: Float,
+        height: Float,
+    ): Pair<Float, LineLayout> {
+        var top = 0f
+        while (true) {
+            check(top + height <= display.height - originY) { "No row $width pixels wide fits $display" }
+            val row = rows.lineLayout(top, height)
+            if (row != null && row.width >= width) return top to row
+            top += 1f
+        }
+    }
 
     // The lowest row [height] high at or above [from] at least [width] pixels wide, and its top.
     private fun lowestRow(
