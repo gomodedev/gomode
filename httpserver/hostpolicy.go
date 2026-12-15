@@ -23,7 +23,7 @@ type HostPolicyOptions struct {
 }
 
 // HostPolicy enforces one public authority and publishes its external URL.
-// Proxy trust belongs to Options.TrustedProxies, not the policy. Only the
+// Proxy trust belongs to [Options.TrustedProxies], not the policy. Only the
 // request middleware may discover an origin; ExternalURL is a read-only view.
 // A policy is shared by one server and its OAuth/redirect consumers.
 type HostPolicy struct {

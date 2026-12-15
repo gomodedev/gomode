@@ -15,9 +15,9 @@ import (
 // AccessLog wraps an HTTP handler and logs each request after it completes.
 //
 // It records the response status, transmitted byte count, duration, and
-// hijack state. The ip field uses ClientIP from request context; origin is
+// hijack state. The ip field uses [ClientIP] from request context; origin is
 // included only when Origin is nonempty, and rid only when the request has an
-// X-Request-ID. NewHandler populates this metadata, and its
+// X-Request-ID. [NewHandler] populates this metadata, and its
 // [apidto.RequestIDHandler] bounds the request ID. Responses below 300 use
 // SuccessLevel; all other responses are logged at info level.
 type AccessLog struct {

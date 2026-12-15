@@ -234,9 +234,9 @@ Voice is one selectable voice of a voice choice or synthesis model.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
-| `name` | `string` | Name is the SessionSetup.voice.name that selects this voice. | yes |
+| `name` | `string` | Name is the [SessionSetup].voice.name that selects this voice. | yes |
 | `language` | `string` | Language is the ISO 639-1 code of the only language the voice speaks, such as "fr". Clients offer the voice only in sessions whose language tag has that base subtag, and session.setup rejects it in another. Empty means the voice speaks every language the model does. |  |
-| `default` | `boolean` | Default marks the voice a session speaks with when SessionSetup.voice.name is empty and the session language is one the voice speaks. A list has either one default without a language or at most one default per language; clients reject a list that mixes both. A list without a default leaves the choice to the provider. |  |
+| `default` | `boolean` | Default marks the voice a session speaks with when [SessionSetup].voice.name is empty and the session language is one the voice speaks. A list has either one default without a language or at most one default per language; clients reject a list that mixes both. A list without a default leaves the choice to the provider. |  |
 
 ### SpeechConfig
 

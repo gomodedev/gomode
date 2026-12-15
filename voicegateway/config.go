@@ -42,7 +42,7 @@ import (
 	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 )
 
-// Config declares reusable voice stages and presets. ReadConfig loads it from
+// Config declares reusable voice stages and presets. [ReadConfig] loads it from
 // [ConfigFileName] or the defaults embedded in this module. Stage entries
 // retain declaration order. Resolve validates references and produces runtime
 // configuration without changing declarations.
@@ -56,7 +56,7 @@ import (
 // [[llm]] entry may share an id; [[voice]] references each stage in its own
 // namespace.
 //
-// An embedding host calls ReadConfig with its configuration directory and
+// An embedding host calls [ReadConfig] with its configuration directory and
 // Resolve during configuration validation, and passes the result through
 // startup. It restarts or reloads when [ConfigFileName] appears, changes, or
 // disappears. Before creating the bridge it calls
@@ -438,8 +438,8 @@ type providerProbeKey struct {
 	auth     openairesponses.Auth
 }
 
-// Choice is a typed pipeline configuration: *RealtimeConfig, *LLMConfig, or
-// *PipelineConfig. Resolve selects their defaults; each validates itself.
+// Choice is a typed pipeline configuration: [*RealtimeConfig], [*LLMConfig], or
+// [*PipelineConfig]. Resolve selects their defaults; each validates itself.
 type Choice interface {
 	validate() error
 }
@@ -656,11 +656,20 @@ type modelBearerTransport struct {
 
 func (t *modelBearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.String() != t.remote {
+		// RoundTripper must close the body even when it does not send the request.
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
 		return nil, errors.New("refusing to send LLM bearer token to a different endpoint")
 	}
 	r := req.Clone(req.Context())
 	r.Header.Set("Authorization", "Bearer "+t.key)
 	return t.transport.RoundTrip(r)
+}
+
+// Unwrap lets the roundtrippers above reach the idle connections.
+func (t *modelBearerTransport) Unwrap() http.RoundTripper {
+	return t.transport
 }
 
 // LLMConfig selects an LLM with independently chosen speech stages.
@@ -677,7 +686,7 @@ type LLMConfig struct {
 	// kept whole, so requests that outgrow it fail.
 	ContextSize int
 	// Slots is the number of concurrent requests of a managed llama.cpp
-	// server, 1 to 16; zero selects DefaultSlots. Further requests queue. The
+	// server, 1 to 16; zero selects [DefaultSlots]. Further requests queue. The
 	// server holds Slots × ContextSize tokens of KV cache.
 	Slots int
 }
@@ -701,9 +710,9 @@ type configFile struct {
 }
 
 // LoadConfig reads standalone gateway settings with listener defaults, and the
-// voice declarations from ReadConfig in the same directory; call Resolve
+// voice declarations from [ReadConfig] in the same directory; call Resolve
 // before startup. Relative geo_db paths resolve beside this file; leading ~
-// expands to home. Hosts call ReadConfig and [Config.Resolve] instead.
+// expands to home. Hosts call [ReadConfig] and [Config.Resolve] instead.
 func LoadConfig(path string) (configFile, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // config path is selected by the operator.
 	if err != nil {
@@ -974,7 +983,7 @@ type ASRConfig struct {
 	// utterance of at most a minute.
 	ContextSize int
 	// Slots is the number of concurrent utterances of a managed llama.cpp
-	// server, 1 to 16; zero selects DefaultSlots. A transcription session
+	// server, 1 to 16; zero selects [DefaultSlots]. A transcription session
 	// holds its slot until the utterance's final transcript, so further
 	// utterances wait for a slot while their audio queues. The server holds
 	// Slots × ContextSize tokens of KV cache.
@@ -1006,7 +1015,7 @@ func ValidOpusRate(rate int) bool {
 }
 
 // TranscriptionSampleRate returns the input rate of the live transcription
-// session that score qualifies for model at a ValidOpusRate, or 0 when score
+// session that score qualifies for model at a [ValidOpusRate], or 0 when score
 // qualifies none. A row listing model wins; otherwise the provider's first
 // qualifying row stands for every model, since a llama.cpp model is an
 // arbitrary GGUF and providers fix the transcription rate in their client.
@@ -1121,8 +1130,8 @@ type ASREngine string
 const (
 	// ASREngineGenAI transcribes through a genai provider, the default when
 	// Provider is set. Model is required. When the provider's genai scoreboard
-	// qualifies a transcription session at a ValidOpusRate, each utterance
-	// streams through one, fed at the rate TranscriptionSampleRate selects.
+	// qualifies a transcription session at a [ValidOpusRate], each utterance
+	// streams through one, fed at the rate [TranscriptionSampleRate] selects.
 	// Otherwise the provider's client must be a [Transcriber], as cohere, groq
 	// and ollama are, and each complete utterance goes to its Transcribe once.
 	// Validation rejects any other provider. Provider llamacpp with
@@ -1174,7 +1183,7 @@ type TTSConfig struct {
 	// reply.
 	ContextSize int
 	// Slots is the number of concurrent requests of a managed llama.cpp
-	// server, 1 to 16; zero selects DefaultSlots. Further requests queue. The
+	// server, 1 to 16; zero selects [DefaultSlots]. Further requests queue. The
 	// server holds Slots × ContextSize tokens of KV cache.
 	Slots int
 }

@@ -56,7 +56,7 @@ type VoiceChoiceProvider interface {
 }
 
 // ChoiceMediaBridge advertises and selects named voice backends.
-// The MediaBridge methods continue to operate on the default choice.
+// The [MediaBridge] methods continue to operate on the default choice.
 type ChoiceMediaBridge interface {
 	VoiceChoiceProvider
 	HandleChoiceOffer(ctx context.Context, sdp, choiceID string) (sdpAnswer, sessionID string, err error)

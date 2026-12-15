@@ -36,7 +36,7 @@ func ParseTrustedProxies(raw []string) ([]netip.Prefix, error) {
 // untrusted address. Malformed headers and all-trusted chains use the direct
 // peer. X-Forwarded-For takes precedence over X-Real-IP, including on failure.
 // IPv4-mapped addresses are returned and compared as IPv4. Prefixes should be
-// parsed once at startup with ParseTrustedProxies. A bare IP peer is returned
+// parsed once at startup with [ParseTrustedProxies]. A bare IP peer is returned
 // directly without honoring headers. An invalid peer yields "".
 func ResolveClientIP(r *http.Request, prefixes []netip.Prefix) string {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)

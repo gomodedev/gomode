@@ -248,7 +248,7 @@ export interface VoiceGatewayInfoResp {
 
 /** Voice is one selectable voice of a voice choice or synthesis model. */
 export interface Voice {
-  /** Name is the SessionSetup.voice.name that selects this voice. */
+  /** Name is the [SessionSetup].voice.name that selects this voice. */
   name: string;
   /**
    * Language is the ISO 639-1 code of the only language the voice speaks,
@@ -258,7 +258,7 @@ export interface Voice {
    */
   language?: string;
   /**
-   * Default marks the voice a session speaks with when SessionSetup.voice.name
+   * Default marks the voice a session speaks with when [SessionSetup].voice.name
    * is empty and the session language is one the voice speaks. A list has
    * either one default without a language or at most one default per
    * language; clients reject a list that mixes both. A list without a

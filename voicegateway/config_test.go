@@ -33,6 +33,7 @@ import (
 	"github.com/maruel/genaipy/providers/crispasr"
 	"github.com/maruel/genaipy/providers/nemospeech"
 	"github.com/maruel/genaipy/providers/vosk"
+	"github.com/maruel/roundtrippers"
 )
 
 // testRuntime holds the limits Resolve selects when they are omitted.
@@ -2147,4 +2148,54 @@ tts = "mouth"
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("LoadConfig() =\n%+v\nwant\n%+v", got, want)
 	}
+}
+
+func TestModelBearerTransport(t *testing.T) {
+	t.Parallel()
+	t.Run("redirected body is closed", func(t *testing.T) {
+		t.Parallel()
+		transport := &modelBearerTransport{remote: "https://example.com/v1/chat/completions", key: "test"}
+		body := &closeSpy{Reader: strings.NewReader("{}")}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://example.org/v1/chat/completions", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp, err := transport.RoundTrip(req); err == nil {
+			_ = resp.Body.Close()
+			t.Fatal("bearer token sent to another endpoint")
+		}
+		if !body.closed {
+			t.Error("request body left open")
+		}
+	})
+	t.Run("idle connections", func(t *testing.T) {
+		t.Parallel()
+		next := &idleSpy{}
+		client := &http.Client{Transport: &roundtrippers.Retry{Transport: &modelBearerTransport{transport: next}}}
+		client.CloseIdleConnections()
+		if !next.closed {
+			t.Error("idle connections stay open")
+		}
+	})
+}
+
+type closeSpy struct {
+	io.Reader
+
+	closed bool
+}
+
+func (s *closeSpy) Close() error {
+	s.closed = true
+	return nil
+}
+
+type idleSpy struct {
+	http.RoundTripper
+
+	closed bool
+}
+
+func (s *idleSpy) CloseIdleConnections() {
+	s.closed = true
 }

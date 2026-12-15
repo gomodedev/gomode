@@ -2,8 +2,8 @@
 //
 // It uses only the standard library, so the oauth protocol packages can depend on it.
 //
-// Every host and Go Mode handler that answers 429 sets Retry-After with SetRetryAfter, or with
-// WriteHeaders for a Limiter result, so clients see one rule: whole seconds, rounded up, at least one.
+// Every host and Go Mode handler that answers 429 sets Retry-After with [SetRetryAfter], or with
+// [WriteHeaders] for a Limiter result, so clients see one rule: whole seconds, rounded up, at least one.
 package ratelimit
 
 import (

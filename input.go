@@ -97,7 +97,7 @@ import (
 // line, and [InputYes] and [InputNo] do nothing.
 const InputExtension = "com.fghbuild.gomode/input"
 
-// MaxInputHandleBytes bounds [InputTarget].Handle.
+// MaxInputHandleBytes bounds [InputTarget.Handle].
 const MaxInputHandleBytes = 1024
 
 // Input is one input of the wearer.
@@ -197,7 +197,7 @@ func (t *InputTarget) Validate() error {
 }
 
 // ValidateInputHandle returns an error if h is not a well-formed
-// [InputTarget].Handle.
+// [InputTarget.Handle].
 func ValidateInputHandle(h string) error {
 	if h == "" || len(h) > MaxInputHandleBytes {
 		return fmt.Errorf("handle of %d bytes must hold 1 to %d", len(h), MaxInputHandleBytes)

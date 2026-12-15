@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/oschwald/maxminddb-golang/v2"
 )
@@ -20,6 +21,10 @@ type Checker struct {
 	origins   []origin
 	reader    *maxminddb.Reader
 	allowlist *allowlist
+
+	// stop ends the refreshes of the remote origins. It is nil without any.
+	stop      context.CancelFunc
+	refreshes sync.WaitGroup
 }
 
 // Open opens an MMDB file for enrichment without filtering. It classifies
@@ -35,11 +40,13 @@ func Open(dbPath string) (*Checker, error) {
 }
 
 // NewChecker builds a Checker from a comma-separated allowlist string and an
-// optional geo DB path. Named origins that require network fetches are resolved
-// automatically. Country codes must occur in the database; their presence is
-// checked at startup before fetching named origins. Results are cached under
-// cacheDir for 24 hours; stale cache entries are used when refresh fails. Fetch failures are logged as warnings and
-// do not abort startup.
+// optional geo DB path. Country codes must occur in the database.
+//
+// It downloads the ranges of remote named origins in the background every 24
+// hours, until ctx is done or the checker is closed. It starts with the ranges
+// cached under cacheDir, whatever their age; without any, the origin matches no
+// address until the first download completes. A failed download is logged,
+// keeps the previous ranges, and is retried.
 func NewChecker(ctx context.Context, log *slog.Logger, allowlistStr, dbPath, cacheDir string) (*Checker, error) {
 	if log == nil {
 		return nil, errors.New("logger is required")
@@ -64,20 +71,26 @@ func NewChecker(ctx context.Context, log *slog.Logger, allowlistStr, dbPath, cac
 		}
 	}
 	cache := loadOriginCache(ctx, log, cacheDir)
+	ctx, c.stop = context.WithCancel(ctx)
 	for _, o := range defaultOrigins() {
-		if remote, ok := o.(cachedOrigin); ok {
+		if remote, ok := o.(*urlOrigin); ok {
 			if !al.allowed(o.Name()) {
 				continue
 			}
-			remote.load(ctx, log, cache)
+			delay := remote.loadCache(cache)
+			c.refreshes.Go(func() { remote.refresh(ctx, log, cache, delay) })
 		}
 		c.origins = append(c.origins, o)
 	}
 	return c, nil
 }
 
-// Close releases MMDB reader resources.
+// Close stops the refreshes and releases MMDB reader resources.
 func (c *Checker) Close() error {
+	if c.stop != nil {
+		c.stop()
+		c.refreshes.Wait()
+	}
 	if c.reader != nil {
 		return c.reader.Close()
 	}

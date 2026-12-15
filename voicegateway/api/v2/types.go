@@ -247,14 +247,14 @@ type VoiceChoice struct {
 
 // Voice is one selectable voice of a voice choice or synthesis model.
 type Voice struct {
-	// Name is the SessionSetup.voice.name that selects this voice.
+	// Name is the [SessionSetup].voice.name that selects this voice.
 	Name string `json:"name"`
 	// Language is the ISO 639-1 code of the only language the voice speaks,
 	// such as "fr". Clients offer the voice only in sessions whose language
 	// tag has that base subtag, and session.setup rejects it in another.
 	// Empty means the voice speaks every language the model does.
 	Language string `json:"language,omitempty"`
-	// Default marks the voice a session speaks with when SessionSetup.voice.name
+	// Default marks the voice a session speaks with when [SessionSetup].voice.name
 	// is empty and the session language is one the voice speaks. A list has
 	// either one default without a language or at most one default per
 	// language; clients reject a list that mixes both. A list without a

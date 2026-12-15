@@ -43,7 +43,7 @@ type ProviderConfig struct {
 	ParseUser  func(data []byte) (providerID, username, avatarURL string, err error)
 }
 
-// NewGitHubConfig returns a ProviderConfig for github.com
+// NewGitHubConfig returns a [ProviderConfig] for github.com
 // with scopes ["repo", "read:user"].
 //
 //nolint:gosec // ClientSecret is a function parameter, not a hardcoded credential
@@ -60,7 +60,7 @@ func NewGitHubConfig(clientID, clientSecret string, redirectURI RedirectURIFunc)
 	}
 }
 
-// NewGitLabConfig returns a ProviderConfig for a GitLab instance
+// NewGitLabConfig returns a [ProviderConfig] for a GitLab instance
 // with scopes ["api", "read_user"]. gitlabURL defaults to "https://gitlab.com".
 func NewGitLabConfig(clientID, clientSecret, gitlabURL string, redirectURI RedirectURIFunc) *ProviderConfig {
 	if gitlabURL == "" {
@@ -79,7 +79,7 @@ func NewGitLabConfig(clientID, clientSecret, gitlabURL string, redirectURI Redir
 	}
 }
 
-// NewGoogleConfig returns a ProviderConfig for Google Sign-In (OpenID Connect)
+// NewGoogleConfig returns a [ProviderConfig] for Google Sign-In (OpenID Connect)
 // with scopes ["openid", "email", "profile"].
 //
 // Google issues a refresh token only when the authorization request carries

@@ -400,7 +400,7 @@ data class ClientExtensions(
     @SerialName("com.fghbuild.gomode/display") @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val display: Display? = null,
     /**
      * Input is present while connected glasses can produce input; see
-     * InputExtension.
+     * [InputExtension].
      */
     @SerialName("com.fghbuild.gomode/input") @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val input: InputDevice? = null,
 )

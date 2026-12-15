@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gomodedev/gomode/internal/testlog"
@@ -330,6 +331,21 @@ func TestNewChecker(t *testing.T) {
 		if name, allowed := c.CheckOrigin("192.30.252.1"); name != "" || allowed {
 			t.Fatalf("failed fetch must not allow an origin: %q,%t", name, allowed)
 		}
+	})
+	t.Run("Close stops refreshes", func(t *testing.T) {
+		t.Parallel()
+		// The bubble fails when a refresh goroutine outlives Close.
+		synctest.Test(t, func(t *testing.T) {
+			dir := t.TempDir()
+			writeOriginCache(t, dir, "github", time.Now(), []string{"192.30.252.0/22"})
+			c, err := NewChecker(context.WithoutCancel(t.Context()), testlog.New(t), "github", "", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	})
 	t.Run("country code without DB returns error", func(t *testing.T) {
 		t.Parallel()

@@ -71,19 +71,7 @@ func loadOriginCache(ctx context.Context, log *slog.Logger, cacheDir string) *or
 	return cache
 }
 
-func (c *originCache) fresh(name string) ([]netip.Prefix, bool) {
-	prefixes, updated, ok := c.get(name)
-	if !ok || time.Since(updated) >= originCacheMaxAge {
-		return nil, false
-	}
-	return prefixes, true
-}
-
-func (c *originCache) stale(name string) ([]netip.Prefix, bool) {
-	prefixes, _, ok := c.get(name)
-	return prefixes, ok
-}
-
+// get returns the cached prefixes and when they were downloaded.
 func (c *originCache) get(name string) ([]netip.Prefix, time.Time, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

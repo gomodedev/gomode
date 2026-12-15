@@ -57,7 +57,8 @@ func (c *Config) Validate() error {
 // setting it returns nil, nil. DB alone enriches without filtering or network
 // fetches. Origin filtering uses the named-network cache in cacheDir; Open
 // creates that directory only when a registered source needs caching. Empty
-// cacheDir selects uncached resolution. The caller owns the returned checker.
+// cacheDir selects uncached resolution. The caller owns the returned checker,
+// which refreshes remote origins until ctx is done; see [NewChecker].
 func (c *Config) Open(ctx context.Context, log *slog.Logger, cacheDir string) (*Checker, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
@@ -77,7 +78,7 @@ func (c *Config) Open(ctx context.Context, log *slog.Logger, cacheDir string) (*
 	}
 	if cacheDir != "" {
 		for _, source := range defaultOrigins() {
-			if _, ok := source.(cachedOrigin); ok && slices.ContainsFunc(c.AllowOrigins, func(value string) bool {
+			if _, ok := source.(*urlOrigin); ok && slices.ContainsFunc(c.AllowOrigins, func(value string) bool {
 				return strings.EqualFold(strings.TrimSpace(value), source.Name())
 			}) {
 				if err := os.MkdirAll(cacheDir, 0o700); err != nil {

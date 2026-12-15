@@ -93,8 +93,10 @@
   interim model session hears that the server is still loading. After 15 seconds, the phone and the glasses list
   **<server> is not ready. Voice continues without its tools.**, and the current model session hears the
   handoff once. Before, the wearer heard nothing and the handoff never reached a session.
-- The server retries a GitHub or OpenAI IP range download that returns HTTP 403, up to three times within the 10
-  seconds allowed per origin, then uses its cached ranges. It gave up on the first 403. While
-  the 403 persists, a server without fresh cached ranges starts up to 10 seconds later per origin.
+- The GitHub and OpenAI IP ranges of `allow_origins` refresh every 24 hours while the server runs. They loaded only at
+  startup, so a server rejected ranges published after it started. A failed download, including one that returns HTTP
+  403, keeps the previous ranges and is retried after 1 minute, then at growing intervals up to 1 hour.
+- The server starts without waiting for these downloads. It uses the cached ranges whatever their age; without a cache,
+  it rejects these origins until the first download completes, usually within seconds.
 - A voice gateway request to a model provider fails at once when the provider's `Retry-After` exceeds the
   60-second retry budget or the request deadline. It slept first, then failed.

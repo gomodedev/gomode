@@ -1,4 +1,4 @@
-// Named IP origin matching and startup preparation of remote network ranges.
+// Named IP origin matching and background refresh of remote network ranges.
 
 package geoip
 
@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/maruel/roundtrippers"
@@ -21,13 +22,6 @@ import (
 type origin interface {
 	Name() string
 	Contains(a netip.Addr) bool
-}
-
-// cachedOrigin prepares remote ranges before the origin is used for matching.
-// Its cache is shared across startup loads, never consulted by Contains.
-type cachedOrigin interface {
-	origin
-	load(ctx context.Context, log *slog.Logger, cache *originCache)
 }
 
 type localOrigin struct{}
@@ -60,46 +54,94 @@ func (o *prefixOrigin) Contains(addr netip.Addr) bool {
 
 type fetchPrefixesFromURL func(ctx context.Context, url string) ([]netip.Prefix, error)
 
-// urlOrigin loads published prefixes once, then matches them through prefixOrigin.
-type urlOrigin struct {
-	prefixOrigin
+// Delays before downloading the ranges of an origin again after a failure. They double from the first to the last.
+const (
+	originRetryMin = time.Minute
+	originRetryMax = time.Hour
+)
 
+// urlOrigin matches published prefixes that refresh replaces while requests are served.
+type urlOrigin struct {
+	name  string
 	urls  []string
 	fetch fetchPrefixesFromURL
+
+	// prefixes is nil until the first load.
+	prefixes atomic.Pointer[[]netip.Prefix]
+	// partial is true when prefixes misses the ranges of a URL that failed. Only refresh uses it once started.
+	partial bool
 }
 
-func (o *urlOrigin) load(ctx context.Context, log *slog.Logger, cache *originCache) {
-	if cache != nil {
-		if prefixes, ok := cache.fresh(o.Name()); ok {
-			o.prefixes = prefixes
+func (o *urlOrigin) Name() string { return o.name }
+
+func (o *urlOrigin) Contains(addr netip.Addr) bool {
+	prefixes := o.prefixes.Load()
+	return prefixes != nil && slices.ContainsFunc(*prefixes, func(p netip.Prefix) bool { return p.Contains(addr) })
+}
+
+// loadCache uses the cached prefixes whatever their age, and returns how long they stay fresh.
+func (o *urlOrigin) loadCache(cache *originCache) time.Duration {
+	if cache == nil {
+		return 0
+	}
+	prefixes, updated, ok := cache.get(o.name)
+	if !ok {
+		return 0
+	}
+	o.prefixes.Store(&prefixes)
+	// A timestamp in the future must not postpone the refresh further.
+	return min(originCacheMaxAge-time.Since(updated), originCacheMaxAge)
+}
+
+// refresh downloads the prefixes after delay, then each time they expire, until ctx is done.
+func (o *urlOrigin) refresh(ctx context.Context, log *slog.Logger, cache *originCache, delay time.Duration) {
+	retry := originRetryMin
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		err := o.download(ctx, log, cache)
+		if ctx.Err() != nil {
 			return
 		}
+		if err == nil {
+			delay, retry = originCacheMaxAge, originRetryMin
+			continue
+		}
+		delay, retry = retry, min(2*retry, originRetryMax)
+		loaded := 0
+		if prefixes := o.prefixes.Load(); prefixes != nil {
+			loaded = len(*prefixes)
+		}
+		log.WarnContext(ctx, "failed to refresh IP origin", "origin", o.name, "prefixes", loaded, "partial", o.partial, "retry", delay, "err", err)
 	}
-	fetchCtx, fetchCancel := context.WithTimeout(ctx, 10*time.Second)
+}
+
+// download replaces the prefixes. On failure it keeps a complete list, even when stale, over a partial one.
+func (o *urlOrigin) download(ctx context.Context, log *slog.Logger, cache *originCache) error {
+	fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	prefixes, err := o.fetchPrefixes(fetchCtx)
-	fetchCancel()
-	if err == nil {
-		if cache != nil {
-			if err := cache.set(o.Name(), prefixes); err != nil {
-				log.WarnContext(ctx, "failed to update IP origin cache", "origin", o.Name(), "err", err)
-			}
-		}
-		o.prefixes = prefixes
-		return
+	if err == nil && len(prefixes) == 0 {
+		err = errors.New("no IP range published")
 	}
+	if err != nil {
+		if len(prefixes) > 0 && (o.partial || o.prefixes.Load() == nil) {
+			o.partial = true
+			o.prefixes.Store(&prefixes)
+		}
+		return err
+	}
+	o.partial = false
+	o.prefixes.Store(&prefixes)
 	if cache != nil {
-		if prefixes, ok := cache.stale(o.Name()); ok {
-			log.WarnContext(ctx, "failed to refresh IP origin; using stale cache", "origin", o.Name(), "err", err)
-			o.prefixes = prefixes
-			return
+		if err := cache.set(o.name, prefixes); err != nil {
+			log.WarnContext(ctx, "failed to update IP origin cache", "origin", o.name, "err", err)
 		}
 	}
-	if len(prefixes) > 0 {
-		log.WarnContext(ctx, "partially fetched IP origin; using uncached partial prefixes", "origin", o.Name(), "err", err)
-		o.prefixes = prefixes
-		return
-	}
-	log.WarnContext(ctx, "failed to fetch IP origin; origin IPs will not be auto-allowed", "origin", o.Name(), "err", err)
+	return nil
 }
 
 func (o *urlOrigin) fetchPrefixes(ctx context.Context) ([]netip.Prefix, error) {
@@ -122,7 +164,7 @@ func builtInOrigins() []origin {
 }
 
 // defaultOrigins registers built-in and provider origins in matching order.
-// Each call returns fresh origins so startup loading never mutates another checker.
+// Each call returns new origins so that a refresh never changes another checker.
 func defaultOrigins() []origin {
 	return append(builtInOrigins(),
 		// Anthropic outbound API range, listed at https://platform.claude.com/docs/en/api/ip-addresses.

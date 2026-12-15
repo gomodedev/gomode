@@ -12,7 +12,7 @@ import (
 // ErrorCode is a machine-readable error identifier.
 type ErrorCode string
 
-// Error is a voice gateway API error; WriteError writes it.
+// Error is a voice gateway API error; [WriteError] writes it.
 type Error = apidto.Error[ErrorCode]
 
 // ErrorResponse is the JSON body of a voice gateway error response.

@@ -175,7 +175,7 @@ func TestConfig(t *testing.T) {
 		t.Run("creates remote cache parent", func(t *testing.T) {
 			t.Parallel()
 			for _, source := range defaultOrigins() {
-				if _, ok := source.(cachedOrigin); !ok {
+				if _, ok := source.(*urlOrigin); !ok {
 					continue
 				}
 				t.Run(source.Name(), func(t *testing.T) {

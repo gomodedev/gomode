@@ -2,8 +2,8 @@
 
 // Package oauthserver is a generic OAuth 2.0 authorization server.
 //
-// The caller supplies SessionManager for login and account authority, and
-// AuthorizationUI for consent rendering.
+// The caller supplies [SessionManager] for login and account authority, and
+// [AuthorizationUI] for consent rendering.
 // The server owns durable OAuth authorization state and uses the standard library.
 package oauthserver
 
@@ -81,9 +81,9 @@ var ErrUserAuthority = errors.New("oauth: account authority is no longer valid")
 // Only the supplied user's ID and Authority are guaranteed to be populated.
 // WithUserAuthority must check that user.ID is enabled and user.Authority matches
 // its current generation, then hold the same account lock used for
-// disabling or retiring generations until publish returns. Return ErrUserAuthority
+// disabling or retiring generations until publish returns. Return [ErrUserAuthority]
 // for a stale account. Call publish exactly once on success, and propagate its error.
-// The callback only accesses OAuth state; it never calls SessionManager or the host.
+// The callback only accesses OAuth state; it never calls [SessionManager] or the host.
 // Lock order is host authority followed by OAuth state. Do not call Server methods
 // from publish or hold an OAuth lock while invoking this interface.
 //
@@ -449,7 +449,7 @@ func (s *Server) RevokeUserGrant(userID, grantID string) (bool, error) {
 // When disabling an account, the session owner must durably retire its generation
 // even if OAuth cleanup fails, so credentials remain unusable across restart or
 // re-enablement. Retry
-// cleanup independently. SessionManager's authority barrier rejects stale requests
+// cleanup independently. [SessionManager]'s authority barrier rejects stale requests
 // that raced revocation before publishing new authority.
 func (s *Server) RevokeAllUserGrants(userID string) error {
 	s.mu.Lock()

@@ -21,7 +21,7 @@ type OriginChecker interface {
 	CheckOrigin(clientIP string) (origin string, allowed bool)
 }
 
-// Options selects host policies for NewHandler. Immutable after construction.
+// Options selects host policies for [NewHandler]. Immutable after construction.
 type Options struct {
 	// TrustedProxies authorizes forwarded client-IP and host/scheme headers.
 	// It does not restrict which peers may connect. Empty trusts no proxies.
@@ -46,7 +46,7 @@ type Options struct {
 // filtering and host checks. [apidto.RequestIDHandler] runs first, so the
 // access log, rejections, and next see the same X-Request-ID that the response
 // echoes.
-// ClientIP, Origin and RequestOrigin expose the resolved metadata even for
+// [ClientIP], Origin and [RequestOrigin] expose the resolved metadata even for
 // rejected requests.
 // The request's RemoteAddr and Host are never rewritten. Routing, authentication,
 // cross-origin policy, server lifetime and starting execution traces stay with
@@ -87,14 +87,14 @@ func NewHandler(next http.Handler, opts Options) (http.Handler, error) {
 	})), nil
 }
 
-// ClientIP returns the trusted client address resolved by NewHandler, or empty
+// ClientIP returns the trusted client address resolved by [NewHandler], or empty
 // when no shared request middleware populated the context.
 func ClientIP(ctx context.Context) string {
 	info, _ := ctx.Value(requestInfoKey{}).(requestInfo)
 	return info.clientIP
 }
 
-// Origin returns the country code or network label resolved by NewHandler.
+// Origin returns the country code or network label resolved by [NewHandler].
 // Empty means origin enrichment was disabled or the address was unknown.
 func Origin(ctx context.Context) string {
 	info, _ := ctx.Value(requestInfoKey{}).(requestInfo)

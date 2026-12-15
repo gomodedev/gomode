@@ -3,13 +3,11 @@
 package geoip
 
 import (
-	"context"
 	"encoding/json/v2"
-	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,17 +15,6 @@ import (
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/maruel/apisdkgen/apidto"
 )
-
-type prefixFetchSpy struct {
-	prefixes []netip.Prefix
-	err      error
-	calls    int
-}
-
-func (s *prefixFetchSpy) fetch(context.Context, string) ([]netip.Prefix, error) {
-	s.calls++
-	return s.prefixes, s.err
-}
 
 func TestOriginCache(t *testing.T) {
 	t.Parallel()
@@ -41,32 +28,6 @@ func TestOriginCache(t *testing.T) {
 		}
 		if got := originOf(c, "203.0.113.5"); got != "github" {
 			t.Fatalf("cached origin=%q, want github", got)
-		}
-	})
-	t.Run("valid_stale_cache_refreshes", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		writeOriginCache(t, dir, "svc", time.Now().Add(-25*time.Hour), []string{"198.51.100.0/24"})
-		fetch := &prefixFetchSpy{prefixes: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}}
-		o := loadTestOrigin(t, dir, "svc", fetch)
-		if !o.Contains(netip.MustParseAddr("203.0.113.5")) || o.Contains(netip.MustParseAddr("198.51.100.5")) {
-			t.Fatal("matching did not use the refreshed prefixes")
-		}
-		if fetch.calls != 1 {
-			t.Fatalf("fetches=%d, want one startup fetch and none during matching", fetch.calls)
-		}
-	})
-	t.Run("valid_stale_cache_used_on_refresh_failure", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		writeOriginCache(t, dir, "svc", time.Now().Add(-25*time.Hour), []string{"203.0.113.0/24"})
-		fetch := &prefixFetchSpy{err: errors.New("offline")}
-		o := loadTestOrigin(t, dir, "svc", fetch)
-		if !o.Contains(netip.MustParseAddr("203.0.113.5")) {
-			t.Fatal("matching did not use stale prefixes")
-		}
-		if fetch.calls != 1 {
-			t.Fatalf("fetches=%d, want one startup attempt and none during matching", fetch.calls)
 		}
 	})
 	t.Run("static_origin_ignores_cache", func(t *testing.T) {
@@ -84,19 +45,6 @@ func TestOriginCache(t *testing.T) {
 			t.Fatalf("static origin used cached prefixes: %q", got)
 		}
 	})
-}
-
-func loadTestOrigin(t *testing.T, dir, name string, fetch *prefixFetchSpy) *urlOrigin {
-	cache, err := openOriginCache(t.Context(), testlog.New(t), filepath.Join(dir, "ip-origins.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	o := &urlOrigin{name: name, urls: []string{"https://example.invalid"}, fetch: fetch.fetch}
-	o.load(t.Context(), testlog.New(t), cache)
-	if len(o.prefixes) == 0 {
-		t.Fatal("startup loading returned no prefixes")
-	}
-	return o
 }
 
 func writeOriginCache(t *testing.T, dir, name string, updated time.Time, prefixes []string) {
@@ -132,22 +80,19 @@ func TestOriginCacheRecovery(t *testing.T) {
 			if c == nil {
 				t.Fatal("malformed file disabled cache")
 			}
-			if _, ok := c.stale("github"); ok {
+			if _, _, ok := c.get("github"); ok {
 				t.Fatal("retained partially decoded prefixes")
 			}
-			fetch := &prefixFetchSpy{prefixes: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}}
-			source := &urlOrigin{name: "github", urls: []string{"https://example.invalid"}, fetch: fetch.fetch}
-			source.load(t.Context(), testlog.New(t), c)
-			prefixes := source.prefixes
-			if fetch.calls != 1 {
-				t.Fatal("did not refetch discarded cache")
+			prefixes := []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}
+			if err := c.set("github", prefixes); err != nil {
+				t.Fatal(err)
 			}
 			reopened, err := openOriginCache(t.Context(), testlog.New(t), path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, ok := reopened.fresh("github")
-			if !ok || !reflect.DeepEqual(got, prefixes) {
+			got, _, ok := reopened.get("github")
+			if !ok || !slices.Equal(got, prefixes) {
 				t.Fatalf("recovery: %v, hit=%t", got, ok)
 			}
 		})

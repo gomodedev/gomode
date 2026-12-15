@@ -188,7 +188,7 @@ export interface ClientExtensions {
   "com.fghbuild.gomode/display"?: Display;
   /**
    * Input is present while connected glasses can produce input; see
-   * InputExtension.
+   * [InputExtension].
    */
   "com.fghbuild.gomode/input"?: InputDevice;
 }

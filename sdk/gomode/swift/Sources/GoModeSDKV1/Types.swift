@@ -330,7 +330,7 @@ public struct ClientExtensions: Codable {
     /// Display is present while glasses are connected.
     public let display: Display?
     /// Input is present while connected glasses can produce input; see
-    /// InputExtension.
+    /// [InputExtension].
     public let input: InputDevice?
 
     private enum CodingKeys: String, CodingKey {

@@ -2,7 +2,7 @@
 //
 // Implement [SubscriptionRegistry] to publish resource changes. Draft clients use
 // subscriptions/listen. For released Streamable HTTP clients, configure one [NewSessionStore] for the
-// server lifetime and pass it through [Handler].Sessions. Its owner returns a stable authenticated
+// server lifetime and pass it through [Handler.Sessions]. Its owner returns a stable authenticated
 // principal key, including login session, task, or authorization scope boundaries, never
 // credentials. Authenticate every request before dispatch; a session ID grants no authorization.
 // Handlers and their authorized registries may be request-local while sharing the store. Bind
@@ -19,8 +19,8 @@
 // voice clients distinguish passive context from alerts that require a response.
 //
 // openai/session in request _meta is the client's optional conversation identity, independent of the
-// host login session. [Registry].Instructions receives request metadata, and
-// [SubscriptionRegistry].SubscribeResourceUpdates receives the complete subscription params. Resource
+// host login session. [Registry.Instructions] receives request metadata, and
+// [SubscriptionRegistry.SubscribeResourceUpdates] receives the complete subscription params. Resource
 // reads, including initial subscription snapshots and deduplication reads, receive the same
 // metadata. Hosts own session validation, bounded retention, authorization, and sessionless
 // fallback.
@@ -1276,7 +1276,7 @@ type RawToolResult struct {
 	Meta       MetaObject
 	Structured any
 	// Content follows the text block that represents Structured in the
-	// result's content, such as the blocks GlassesText and GlassesImage build.
+	// result's content, such as the blocks [GlassesText] and [GlassesImage] build.
 	Content []ContentBlock
 	IsError bool
 }
@@ -1347,7 +1347,7 @@ type OpenAIUserLocation struct {
 }
 
 // OpenAIRequestMeta contains OpenAI-specific client metadata extensions.
-// Embedding it in RequestMeta keeps its namespaced fields flat on the wire.
+// Embedding it in [RequestMeta] keeps its namespaced fields flat on the wire.
 // These optional, self-reported values do not establish authenticated identity.
 //
 // Reference: https://developers.openai.com/plugins/reference#_meta-fields-the-client-provides
@@ -2131,7 +2131,7 @@ type HeaderParam struct {
 //
 // It walks the whole schema, so nested properties, array items, and union
 // branches are included. A malformed marker (wrong type or invalid token) or
-// two properties claiming the same header is an error; ValidateToolSchema
+// two properties claiming the same header is an error; [ValidateToolSchema]
 // surfaces those at startup and in catalog tests.
 func HeaderParams(schema *jsonschema.Schema) ([]HeaderParam, error) {
 	var params []HeaderParam
@@ -2548,9 +2548,9 @@ type ToolSpec struct {
 }
 
 // ToolResult carries a tool handler's output. The T type parameter exists only
-// to drive output-schema generation in NewToolSpec (via the [0]T phantom field);
+// to drive output-schema generation in [NewToolSpec] (via the [0]T phantom field);
 // it does NOT constrain Structured, which stays any so error paths can substitute
-// a different payload. Concretely, ToolError[T] puts an ErrorOutput in
+// a different payload. Concretely, ToolError[T] puts an [ErrorOutput] in
 // Structured regardless of T, so the emitted structuredContent is not guaranteed
 // to match the advertised outputSchema — IsError signals when it diverges. Treat
 // outputSchema as a hint for success results, not a wire contract.
@@ -2617,7 +2617,7 @@ func toolResultText(v any) string {
 	return string(data)
 }
 
-// NewToolSpec builds a ToolSpec with reflected input and output schemas.
+// NewToolSpec builds a [ToolSpec] with reflected input and output schemas.
 func NewToolSpec[In, Out any](name, title, description string, handler func(context.Context, *ToolRequest[In]) ToolResult[Out]) ToolSpec {
 	inputSchema := SchemaFor[In]()
 	AddHeaderToProperty(inputSchema, "task_number", "Task-Number")

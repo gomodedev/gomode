@@ -43,7 +43,7 @@
           },
           "com.fghbuild.gomode/input": {
             "$ref": "#/components/schemas/InputDevice",
-            "description": "Input is present while connected glasses can produce input; see\nInputExtension."
+            "description": "Input is present while connected glasses can produce input; see\n[InputExtension]."
           }
         }
       },

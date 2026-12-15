@@ -176,7 +176,7 @@ build that map, so generated SDKs carry each extension identifier.
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `com.fghbuild.gomode/display` | `Display` | Display is present while glasses are connected. |  |
-| `com.fghbuild.gomode/input` | `InputDevice` | Input is present while connected glasses can produce input; see InputExtension. |  |
+| `com.fghbuild.gomode/input` | `InputDevice` | Input is present while connected glasses can produce input; see [InputExtension]. |  |
 
 ### ResourceDependency
 

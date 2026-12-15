@@ -48,7 +48,7 @@ import (
 // A tool draws on the declared display by adding glasses blocks to the
 // content of its CallToolResult: content blocks whose annotations.audience is
 // exactly ["user"]. A glasses block is a text block, or an image block of a
-// MIME type in [Display].ImageTypes whose image is at most Width by Height
+// MIME type in [Display.ImageTypes] whose image is at most Width by Height
 // pixels. The client never gives the model a block whose audience is exactly
 // ["user"], with or without glasses, so a tool returns its model-facing result
 // in structuredContent or in other blocks beside its glasses blocks. In Go,
@@ -81,7 +81,7 @@ type ClientExtensions struct {
 	// Display is present while glasses are connected.
 	Display *Display `json:"com.fghbuild.gomode/display,omitzero"`
 	// Input is present while connected glasses can produce input; see
-	// InputExtension.
+	// [InputExtension].
 	Input *InputDevice `json:"com.fghbuild.gomode/input,omitzero"`
 }
 

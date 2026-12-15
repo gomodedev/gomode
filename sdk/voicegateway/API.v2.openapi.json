@@ -1129,7 +1129,7 @@
         "properties": {
           "default": {
             "type": "boolean",
-            "description": "Default marks the voice a session speaks with when SessionSetup.voice.name\nis empty and the session language is one the voice speaks. A list has\neither one default without a language or at most one default per\nlanguage; clients reject a list that mixes both. A list without a\ndefault leaves the choice to the provider."
+            "description": "Default marks the voice a session speaks with when [SessionSetup].voice.name\nis empty and the session language is one the voice speaks. A list has\neither one default without a language or at most one default per\nlanguage; clients reject a list that mixes both. A list without a\ndefault leaves the choice to the provider."
           },
           "language": {
             "type": "string",
@@ -1137,7 +1137,7 @@
           },
           "name": {
             "type": "string",
-            "description": "Name is the SessionSetup.voice.name that selects this voice."
+            "description": "Name is the [SessionSetup].voice.name that selects this voice."
           }
         },
         "required": [

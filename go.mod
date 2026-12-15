@@ -12,7 +12,7 @@ require (
 	github.com/klauspost/compress v1.20.5
 	github.com/lmittmann/tint v1.2.1
 	github.com/maruel/apisdkgen v0.5.0
-	github.com/maruel/genai v0.12.2-0.20261214050207-6375b0728570
+	github.com/maruel/genai v0.12.2-0.20261215051202-c4e7156c3e65
 	github.com/maruel/genaipy v0.3.0
 	github.com/maruel/roundtrippers v0.7.0
 	github.com/mattn/go-colorable v0.1.16
@@ -157,8 +157,8 @@ require (
 	github.com/manuelarte/funcorder v0.6.1 // indirect
 	github.com/maratori/testableexamples v1.0.1 // indirect
 	github.com/maratori/testpackage v1.1.2 // indirect
-	github.com/maruel/httpjson v0.5.3 // indirect
-	github.com/maruel/release v0.1.6 // indirect
+	github.com/maruel/httpjson v0.6.0 // indirect
+	github.com/maruel/release v0.1.7 // indirect
 	github.com/matoous/godox v1.1.0 // indirect
 	github.com/mattn/go-runewidth v0.0.31 // indirect
 	github.com/mgechev/revive v1.17.1 // indirect

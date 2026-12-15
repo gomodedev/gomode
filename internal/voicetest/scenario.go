@@ -31,7 +31,7 @@ const ScenarioVersion = 1
 // ServerTools names how a recorded client declared the active server's tools to the gateway.
 type ServerTools string
 
-// ServerTools values match the Android ServerTools setting, in lower case.
+// Values of [ServerTools] match the Android server tools setting, in lower case.
 const (
 	// ServerToolsDeclare declares the active server's MCP tools by name; a switch starts a new gateway
 	// session that hears only switch_server's handoff.
