@@ -793,18 +793,29 @@ class CarDialInterceptionTest {
         assertNotNull("$text not shown; visible: ${visibleText()}", awaitFresh(By.text(text)))
     }
 
+    // SystemUI can verify the PIN and finish its bouncer-to-gone transition yet
+    // never run the keyguard exit animation, leaving the keyguard locked. Seen
+    // on CI when a launcher relaunch's CLOSE transition overlapped the unlock.
+    // Dismiss again then, entering the PIN only if SystemUI asks for it again.
     private fun unlockFixtureKeyguard() {
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        val pinEntry = By.res("com.android.systemui", "pinEntry")
         shell("wm dismiss-keyguard")
-        assertNotNull(
-            "PIN entry did not appear",
-            awaitFresh(By.res("com.android.systemui", "pinEntry")),
-        )
-        shell("input text $PROBE_PIN")
-        shell("input keyevent 66")
-        val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (keyguard.isKeyguardLocked && System.nanoTime() < deadline) Thread.sleep(50)
-        assertFalse("PIN entry did not unlock keyguard", keyguard.isKeyguardLocked)
+        assertNotNull("PIN entry did not appear", awaitFresh(pinEntry))
+        for (attempt in 1..3) {
+            if (attempt > 1) {
+                Log.w("CarDialTestDiagnostics", "Keyguard still locked after PIN; dismissing again ($attempt)")
+                shell("wm dismiss-keyguard")
+            }
+            if (awaitFresh(pinEntry, 2_000) != null) {
+                shell("input text $PROBE_PIN")
+                shell("input keyevent 66")
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (keyguard.isKeyguardLocked && System.nanoTime() < deadline) Thread.sleep(50)
+            if (!keyguard.isKeyguardLocked) return
+        }
+        throw AssertionError("PIN entry did not unlock keyguard")
     }
 
     private fun assertUnlockedShell() {
