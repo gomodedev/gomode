@@ -17,6 +17,7 @@ internal enum class GlassesGesture(
     HEAD_NOD("Head nod"),
     HEAD_SHAKE("Head shake"),
     RING_TOUCH("Ring touch"),
+    WAKE_WORD("Wake word"),
     PAGE_SHOWN("Page shown"),
     PAGE_HIDDEN("Page hidden"),
     PAGE_CLOSED("Page closed"),

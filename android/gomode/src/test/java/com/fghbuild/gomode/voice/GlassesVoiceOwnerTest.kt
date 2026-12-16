@@ -116,6 +116,14 @@ class GlassesVoiceOwnerTest {
         }
 
     @Test
+    fun whileAnActivityIsStartedTheShellTakesTheWakeWordAsAStart() =
+        withGlasses(activityStarted = true) { firmware, _, shell ->
+            firmware.sayWakeWord()
+            runCurrent()
+            assertEquals(listOf(GlassesAction.START_VOICE), shell)
+        }
+
+    @Test
     fun withTheGlassesMicrophoneOffTheGestureAsksToTurnItOn() =
         withGlasses(activityStarted = false) { firmware, owner, shell ->
             firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
@@ -142,6 +150,19 @@ class GlassesVoiceOwnerTest {
             repository.updateGlassesMicrophoneForVoice(true)
             repository.settings.first { it.glassesMicrophoneForVoice }
             firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
+            runCurrent()
+            assertFalse(owner.busy)
+            assertEquals(emptyList<GlassesAction>(), shell)
+            assertTrue(notices().contains(context.getString(R.string.glasses_notice_voice_unavailable)))
+        }
+
+    // As the double tap does, the wake word starts a session, which fails at once here.
+    @Test
+    fun theWakeWordStartsASession() =
+        withGlasses(activityStarted = false) { firmware, owner, shell ->
+            repository.updateGlassesMicrophoneForVoice(true)
+            repository.settings.first { it.glassesMicrophoneForVoice }
+            firmware.sayWakeWord()
             runCurrent()
             assertFalse(owner.busy)
             assertEquals(emptyList<GlassesAction>(), shell)

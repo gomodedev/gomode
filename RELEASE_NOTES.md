@@ -50,8 +50,25 @@
 - Halo and Even G2 on Faceclaw firmware show the phone's time as HH:MM on the voice screen, whatever format or
   language the phone uses: at the lower right on Even G2, and below the status line at the bottom of Halo's
   circle. It turns with each minute while the voice screen shows; a blank display stays blank.
+- Saying "Hey Even" to Even G2 glasses starts Android voice, as a double tap does; it never ends voice or a car
+  call. The glasses detect the wake word themselves and report it to Go Mode. On Faceclaw firmware Go Mode also
+  holds the firmware's wake lease, so the wake word no longer opens the stock Even AI screen; on stock firmware
+  that screen opens and Go Mode's page returns after it closes. The Android **Input events** screen lists
+  **Wake word**. Nobody has tried it on a pair yet: if the glasses report nothing, turn the wake word on in the
+  Even app.
+- On Faceclaw firmware, a double tap on Even G2 glasses that shows no Go Mode page, such as with the display
+  asleep, brings Go Mode's page back and starts or ends voice, as a double tap on the page does. The stock
+  dashboard no longer opens on that double tap; lifting the head still opens it. Nobody has tried it on a pair
+  yet.
 
 ## Upgrading
+
+- The Even G2 SDK's `G2GestureType` adds `WAKE_WORD`, which `G2Glasses.gestures` reports with a null source when
+  the right arm reports the wake word, page or not. A host's exhaustive `when` over `G2GestureType` adds the
+  branch. On Faceclaw firmware a session also holds g2flash's wake lease, which defers a double tap or head-up
+  that wakes the glasses with no page open by 400 ms. The session claims a deferred double tap, reports it as a
+  `DOUBLE_CLICK` with a null source, and brings its page back; a deferred head-up opens the stock dashboard
+  400 ms late.
 
 - `mcp.Registry.Tools` takes the request metadata: `Tools(ctx context.Context, meta *mcp.RequestMeta)`.
   tools/list passes the request's `_meta`, so a host can list a tool only for the client capabilities the
@@ -100,3 +117,10 @@
   it rejects these origins until the first download completes, usually within seconds.
 - A voice gateway request to a model provider fails at once when the provider's `Retry-After` exceeds the
   60-second retry budget or the request deadline. It slept first, then failed.
+
+## Documentation updates
+
+- In `docs.gomode.dev/guide/android.md`, where it describes Even G2 gestures, add that "Hey Even" starts voice and
+  never ends it, that stock firmware briefly shows its Even AI screen, and that the wake word may need turning
+  on in the Even app, and that on Faceclaw firmware a double tap with the display asleep brings Go Mode back and
+  toggles voice. Confirm on a pair before publishing.

@@ -110,8 +110,4 @@ internal object G2BatteryCodec {
         val level = info.first(CASE_LEVEL)?.scalar?.takeIf { it in 1..100 } ?: return null
         return G2CaseInfo.InCase(G2Charge(level.toInt(), charging = info.first(CASE_CHARGING)?.scalar == 1L))
     }
-
-    // The first field [number] of a leniently read message level.
-    private fun List<Pair<Int, G2ProtoField>>.first(number: Int): G2ProtoField? =
-        firstOrNull { it.first == number }?.second
 }

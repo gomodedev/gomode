@@ -139,6 +139,10 @@ internal object G2ProtoReader {
     }
 }
 
+/** The first field [number] of a message level that [G2ProtoReader.all] read, or null when absent. */
+internal fun List<Pair<Int, G2ProtoField>>.first(number: Int): G2ProtoField? =
+    firstOrNull { it.first == number }?.second
+
 /** The varint value of [field], or null when absent or of another wire type. */
 internal fun Map<Int, G2ProtoField>.scalar(field: Int): Long? = get(field)?.takeIf { it.wire == 0 }?.scalar
 

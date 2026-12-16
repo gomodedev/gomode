@@ -479,8 +479,8 @@ internal class GlassesOwner(
      * Each action of the connected glasses that every [takeActionsFirst] handler leaves; see
      * [GlassesDisplay.actions], while nobody [inspectInputs]. While nothing collects them, as when
      * no Activity collects them and no handler took the action, it instead shows a notice that says
-     * why it cannot act: a voice toggle points at the link notification's Talk action, which Android
-     * lets start the microphone where a gesture alone cannot.
+     * why it cannot act: a voice start or toggle points at the link notification's Talk action, which
+     * Android lets start the microphone where a gesture alone cannot.
      */
     val actions: SharedFlow<GlassesAction> = mutableActions.asSharedFlow()
 
@@ -698,7 +698,7 @@ internal class GlassesOwner(
                             R.string.glasses_notice_voice_off
                         }
 
-                        GlassesAction.TOGGLE_VOICE -> {
+                        GlassesAction.START_VOICE, GlassesAction.TOGGLE_VOICE -> {
                             val service = settingsRepository.settings.value.activeServiceURL
                             GlassesService.backgroundVoiceNotice(appContext, service.isNotBlank())
                         }

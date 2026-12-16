@@ -1,4 +1,4 @@
-// G2InputEvent: one input or system event that an Even G2 arm reports while a page is open, and its gestures.
+// G2InputEvent: one input or system event that an Even G2 arm reports while a page is open, and gestures.
 
 package com.fghbuild.eveng2
 
@@ -41,8 +41,10 @@ data class G2InputEvent(
 }
 
 /**
- * A deliberate gesture on the open page, which [G2EvenHub.gesture] reads from an input event: its
- * [type], and its [source], null for a text event, which names none.
+ * A deliberate gesture of the wearer: one on the open page, which [G2EvenHub.gesture] reads from an
+ * input event; on Faceclaw firmware, a double tap with no page on screen, which [G2Settings.wake] reads;
+ * or the spoken wake word, which [G2EvenAi] reads. Its [type], and its [source], null for a text event,
+ * a double tap with no page on screen, and the wake word, which name none.
  */
 data class G2Gesture(
     val type: G2GestureType,
@@ -57,6 +59,9 @@ enum class G2GestureType {
     // A swipe; the firmware names its direction, not the content it moves.
     SCROLL_UP,
     SCROLL_DOWN,
+
+    // "Hey Even", which the glasses detect whether a page is open or not.
+    WAKE_WORD,
 }
 
 enum class G2GestureSource {

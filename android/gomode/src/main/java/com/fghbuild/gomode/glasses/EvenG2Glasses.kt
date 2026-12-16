@@ -4,8 +4,9 @@
 // draws: on stock firmware, one text container, created on connect and updated in place; on
 // Faceclaw firmware (G2Firmware.Faceclaw), text and images that the SDK draws on the whole panel.
 // The page's text container captures the touchpads and an R1 ring, whose gestures g2Action maps to
-// actions and g2Swipe to swipes. Both firmwares report the accelerometer that a nod needs; only
-// Faceclaw reports the compass that a shake needs, so only it declares the no input.
+// actions and g2Swipe to swipes; g2Action also maps the wake word the glasses hear, which the input
+// events list too. Both firmwares report the accelerometer that a nod needs; only Faceclaw reports
+// the compass that a shake needs, so only it declares the no input.
 // The session polls the glasses' battery and the case's; batteries are G2Glasses.battery. The
 // microphone is G2Glasses.microphone and the sensors G2Glasses.sensors, or G2Glasses.motion without the
 // light sensor, which run while collected; they outlive the connection, so a connection's flows complete when that connection ends. Head up
@@ -31,6 +32,7 @@ import com.fghbuild.eveng2.G2Connection
 import com.fghbuild.eveng2.G2Content
 import com.fghbuild.eveng2.G2Display
 import com.fghbuild.eveng2.G2Firmware
+import com.fghbuild.eveng2.G2GestureType
 import com.fghbuild.eveng2.G2Glasses
 import com.fghbuild.eveng2.G2Head
 import com.fghbuild.eveng2.G2Image
@@ -62,10 +64,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -160,7 +164,13 @@ internal sealed class EvenG2Glasses(
                 ),
             sources = listOf(InputSourceCapability(InputSource.Head)),
         )
-    override val events: Flow<GlassesEvent> = glasses.events.map(::glassesEvent)
+    override val events: Flow<GlassesEvent> =
+        merge(
+            glasses.events.map(::glassesEvent),
+            glasses.gestures
+                .filter { it.type == G2GestureType.WAKE_WORD }
+                .map { GlassesEvent(GlassesGesture.WAKE_WORD) },
+        )
     override val batteries: Flow<List<GlassesBattery>> = glasses.battery.map(::glassesBatteries)
     override val microphone: Flow<ShortArray> = whileConnected(glasses.microphone).buffer(Channel.RENDEZVOUS)
     override val sensors: Flow<GlassesSensors> =

@@ -41,6 +41,7 @@ import com.fghbuild.gomode.glasses.G2PanelFit
 import com.fghbuild.gomode.glasses.G2ScreenFit
 import com.fghbuild.gomode.glasses.G2_DISPLAY
 import com.fghbuild.gomode.glasses.G2_FACECLAW_DISPLAY
+import com.fghbuild.gomode.glasses.GlassesGesture
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.GlassesStatus
@@ -524,6 +525,25 @@ class GlassesVoiceTranscriptTest {
         }
 
     @Test
+    fun theEvenG2WakeWordStartsVoiceAndNeverEndsItWhileADoubleTapDoes() =
+        withVoiceReady(GlassesDevice.EvenG2(G2_PAIR)) { ready ->
+            val firmware = ready.firmware
+            firmware.sayWakeWord()
+            ready.awaitVoice(on = true)
+            firmware.sayWakeWord()
+            // The owner lists the second wake word as it acts on it, both on the main thread; once idle, both ran.
+            composeRule.waitUntil(TIMEOUT_MS) {
+                ready.glasses.inputs.value
+                    .count { it.event.gesture == GlassesGesture.WAKE_WORD } == 2
+            }
+            composeRule.waitForIdle()
+            assertTrue(composeRule.onAllNodesWithContentDescription("End voice").fetchSemanticsNodes().isNotEmpty())
+            firmware.systemInput(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK, G2InputEvent.SOURCE_RIGHT_TEMPLE)
+            ready.awaitVoice(on = false)
+            assertEquals(1, ready.fixture.sessions.size)
+        }
+
+    @Test
     fun onFaceclawFirmwareALongPressMutesVoiceAndTheNextUnmutesIt() =
         withVoiceReady(GlassesDevice.EvenG2(G2_PAIR), revision = "Faceclaw/45") { ready ->
             val firmware = ready.firmware
@@ -552,6 +572,7 @@ class GlassesVoiceTranscriptTest {
         }
 
     private inner class VoiceReady(
+        val glasses: GlassesOwner,
         val transport: FakeHaloTransport,
         val firmware: FakeG2Firmware,
         val fixture: ServerVoiceSwitchTest.HostedVoiceFixture,
@@ -619,7 +640,7 @@ class GlassesVoiceTranscriptTest {
                         .isNotEmpty()
                 }
 
-                body(VoiceReady(transport, firmware, fixture))
+                body(VoiceReady(glasses, transport, firmware, fixture))
                 assertTrue(glasses.state.value.link is GlassesLink.Connected)
             } finally {
                 composeRule.runOnUiThread {

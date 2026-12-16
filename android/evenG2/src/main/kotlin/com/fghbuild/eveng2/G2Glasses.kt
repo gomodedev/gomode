@@ -65,8 +65,10 @@ class G2Glasses(
     private val mutableGestures = MutableSharedFlow<G2Gesture>(extraBufferCapacity = GESTURE_BUFFER)
 
     /**
-     * Each click, double click, long press, and scroll of a touchpad or an R1 ring while a page is open; see
-     * [G2EvenHub.gesture]. A gesture that nobody collects is lost.
+     * Each click, double click, long press, and scroll of a touchpad or an R1 ring while a page is open, see
+     * [G2EvenHub.gesture]; on Faceclaw firmware, each double tap with no page on screen, as a double click
+     * with a null source, see [G2Settings.wake]; and each wake word the glasses hear, see [G2EvenAi]. A
+     * gesture that nobody collects is lost.
      */
     val gestures: SharedFlow<G2Gesture> = mutableGestures.asSharedFlow()
 

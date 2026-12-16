@@ -934,7 +934,13 @@ class GlassesOwnerTest {
             // A tap, which acts on nothing, is listed too.
             firmware.touch(G2Side.LEFT, type = G2InputEvent.CLICK)
             runCurrent()
-            assertEquals(listOf(GlassesEvent(GlassesGesture.TAP)) + older, owner.inputs.value.map { it.event })
+            val tapped = listOf(GlassesEvent(GlassesGesture.TAP)) + older
+            assertEquals(tapped, owner.inputs.value.map { it.event })
+
+            // The wake word is no Even Hub event, but is listed with them.
+            firmware.sayWakeWord()
+            runCurrent()
+            assertEquals(listOf(GlassesEvent(GlassesGesture.WAKE_WORD)) + tapped, owner.inputs.value.map { it.event })
         }
 
     @Test

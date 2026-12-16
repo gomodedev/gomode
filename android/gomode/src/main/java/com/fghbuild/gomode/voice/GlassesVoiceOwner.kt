@@ -138,7 +138,7 @@ internal class GlassesVoiceOwner(
             actOnCall(action, session.value, glasses, context) { end("glasses gesture") }
             return true
         }
-        if (action != GlassesAction.TOGGLE_VOICE || activityStarted.value || glasses.voiceActive) return false
+        if (action == GlassesAction.TOGGLE_MUTE || activityStarted.value || glasses.voiceActive) return false
         val settings = settingsRepository.settings.value
         val refusal =
             glassesVoiceRefusal(

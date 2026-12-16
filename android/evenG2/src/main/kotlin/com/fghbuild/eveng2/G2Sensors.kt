@@ -208,8 +208,4 @@ internal object G2SensorCodec {
     }
 
     private fun u16(value: Int) = byteArrayOf(value.toByte(), (value ushr 8).toByte())
-
-    // The first field [number] of a leniently read message level.
-    private fun List<Pair<Int, G2ProtoField>>.first(number: Int): G2ProtoField? =
-        firstOrNull { it.first == number }?.second
 }

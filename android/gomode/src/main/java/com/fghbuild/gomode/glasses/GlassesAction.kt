@@ -5,6 +5,8 @@
 // mis-tap, acts on nothing. The R1 ring extends it the same way: its double tap and long press act
 // as a temple's, and its single tap acts on nothing. Stock firmware opens its own
 // menu on a long press, so only Faceclaw firmware, which forwards the long press instead, mutes.
+// Saying "Hey Even" starts voice and never ends it, so the wake word spoken during a call, or heard
+// in its audio, changes nothing.
 // Halo's one reported gesture, a single press of its button, starts or stops voice.
 //
 // A swipe of either temple or the ring, as g2Swipe maps it, and a nod or shake of the head are the
@@ -28,6 +30,9 @@ import com.fghbuild.halo.msg.ClickType
 
 /** What a bound glasses gesture asks the shell to do. */
 internal enum class GlassesAction {
+    // Start voice unless voice or a car call starts or runs.
+    START_VOICE,
+
     // Mute the microphone of the running voice until unmuted, or unmute it.
     TOGGLE_MUTE,
 
@@ -51,6 +56,7 @@ internal fun g2Action(
         G2GestureType.DOUBLE_CLICK -> GlassesAction.TOGGLE_VOICE
         G2GestureType.LONG_PRESS -> GlassesAction.TOGGLE_MUTE.takeIf { firmware is G2Firmware.Faceclaw }
         G2GestureType.SCROLL_UP, G2GestureType.SCROLL_DOWN -> null
+        G2GestureType.WAKE_WORD -> GlassesAction.START_VOICE
     }
 
 /**
@@ -76,9 +82,17 @@ internal data class WearerInput(
 internal fun g2Swipe(gesture: G2Gesture): WearerInput? {
     val input =
         when (gesture.type) {
-            G2GestureType.SCROLL_DOWN -> Input.Down
-            G2GestureType.SCROLL_UP -> Input.Up
-            G2GestureType.CLICK, G2GestureType.DOUBLE_CLICK, G2GestureType.LONG_PRESS -> return null
+            G2GestureType.SCROLL_DOWN -> {
+                Input.Down
+            }
+
+            G2GestureType.SCROLL_UP -> {
+                Input.Up
+            }
+
+            G2GestureType.CLICK, G2GestureType.DOUBLE_CLICK, G2GestureType.LONG_PRESS, G2GestureType.WAKE_WORD -> {
+                return null
+            }
         }
     return when (gesture.source) {
         G2GestureSource.LEFT_TEMPLE -> WearerInput(input, InputSource.Temple, InputSide.Left)
@@ -105,8 +119,8 @@ internal fun haloAction(click: ClickType): GlassesAction? =
 
 /**
  * Acts on [action] for a call that starts or runs, as the car call and the background glasses call do: the
- * voice action [end]s it, and the mute action toggles the microphone of its [session], once it exists; a mute
- * before then does nothing.
+ * voice toggle [end]s it, the start of voice does nothing, and the mute action toggles the microphone of its
+ * [session], once it exists; a mute before then does nothing.
  */
 internal fun actOnCall(
     action: GlassesAction,
@@ -116,8 +130,15 @@ internal fun actOnCall(
     end: () -> Unit,
 ) {
     when (action) {
-        GlassesAction.TOGGLE_MUTE -> session?.let { toggleMute(it, glasses, context) }
-        GlassesAction.TOGGLE_VOICE -> end()
+        GlassesAction.START_VOICE -> {}
+
+        GlassesAction.TOGGLE_MUTE -> {
+            session?.let { toggleMute(it, glasses, context) }
+        }
+
+        GlassesAction.TOGGLE_VOICE -> {
+            end()
+        }
     }
 }
 

@@ -686,6 +686,49 @@ class CarDialVoiceOwnerTest {
             }
         }
 
+    // The wake word starts voice and never ends it: heard during a call, it acts on nothing.
+    @Test
+    fun theWakeWordDuringACallKeepsIt() =
+        runTest {
+            shadowOf(context).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+            shadowOf(context.getSystemService(BluetoothManager::class.java).adapter).setEnabled(true)
+            val firmware = FakeG2Firmware().apply { revision = "Faceclaw/45" }
+            val fakeGlasses =
+                GlassesOwner(
+                    backgroundScope,
+                    context,
+                    repository,
+                    FakeHaloTransport(context),
+                    G2Scanner(context),
+                    firmware.connector,
+                    VoiceIssues(),
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                )
+            val carDial =
+                CarDialVoiceOwner(context, repository, lazyOf(model), lazyOf(pages), lazyOf(fakeGlasses), VoiceIssues())
+            try {
+                val shell = mutableListOf<GlassesAction>()
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    fakeGlasses.actions.collect { shell += it }
+                }
+                fakeGlasses.connect(GlassesDevice.EvenG2(G2_PAIR))
+                fakeGlasses.state.first { it.link is GlassesLink.Connected }
+                val identity = carDial.request(server)
+                firmware.sayWakeWord()
+                runCurrent()
+                assertEquals(emptyList<GlassesAction>(), shell)
+                assertEquals(CarDialStatus.WAITING, carDial.state.value.status)
+
+                // Without a call, the shell gets it.
+                carDial.cancel(identity)
+                firmware.sayWakeWord()
+                runCurrent()
+                assertEquals(listOf(GlassesAction.START_VOICE), shell)
+            } finally {
+                carDial.close()
+            }
+        }
+
     // The shell's sessions write AUDIO_ROUTE and GATEWAY; only the car call writes its CAR_ keys.
     @Test
     fun aCarCallsProblemsStayListedUntilTheCallResolvesThem() =

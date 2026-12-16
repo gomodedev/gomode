@@ -351,6 +351,37 @@ class G2GlassesTest {
         }
 
     @Test
+    fun theRightArmsWakeWordIsAGestureThatWritesNothingWithOrWithoutAPage() =
+        runTest {
+            val firmware = FakeG2Firmware()
+            val glasses = G2Glasses(firmware.connector, backgroundScope)
+            val gestures = mutableListOf<G2Gesture>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { glasses.gestures.toList(gestures) }
+            val connection = glasses.connect(pair)
+            connection.await { it is G2State.Ready }
+            firmware.requests.clear()
+            val wakeWord = G2Gesture(G2GestureType.WAKE_WORD, source = null)
+
+            firmware.sayWakeWord(G2Side.RIGHT)
+            // faceclaw takes the glasses' input from the right arm alone.
+            firmware.sayWakeWord(G2Side.LEFT)
+            runCurrent()
+            assertEquals(listOf(wakeWord), gestures)
+            assertTrue(connection.state.value is G2State.Ready)
+            assertEquals(emptyList<String>(), firmware.requests.map { it.toString() })
+
+            // On stock firmware the wake word opens Even AI, which closes the page: the next one comes after
+            // a pause, during which the wake word still counts.
+            firmware.exitPage(type = G2InputEvent.EXIT, session = firmware.pageSession)
+            runCurrent()
+            firmware.requests.clear()
+            firmware.sayWakeWord(G2Side.RIGHT)
+            runCurrent()
+            assertEquals(0, firmware.requests.count { it.kind == "create" })
+            assertEquals(listOf(wakeWord, wakeWord), gestures)
+        }
+
+    @Test
     fun eachInputAndSystemEventButImuSamplesIsReportedWithItsArmAndSource() =
         runTest {
             val firmware = FakeG2Firmware()

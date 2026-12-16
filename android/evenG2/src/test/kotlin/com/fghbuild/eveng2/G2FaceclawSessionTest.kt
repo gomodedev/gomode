@@ -1,4 +1,4 @@
-// G2Glasses sessions on fake Faceclaw custom firmware: detection, lease, drawing, page return, gestures, failures.
+// G2Glasses sessions on fake Faceclaw firmware: detection, lease, drawing, page return, gestures, wakes, failures.
 
 package com.fghbuild.eveng2
 
@@ -64,6 +64,8 @@ class G2FaceclawSessionTest {
                     "RIGHT settings",
                     "RIGHT lease acquire",
                     "LEFT lease acquire",
+                    "RIGHT wake lease acquire",
+                    "LEFT wake lease acquire",
                     "RIGHT wear detection on",
                     "RIGHT wear query",
                     "LEFT wear query",
@@ -109,7 +111,7 @@ class G2FaceclawSessionTest {
         }
 
     @Test
-    fun renewsTheLeaseOnBothArmsAndReleasesItOnClose() =
+    fun renewsBothLeasesOnBothArmsAndReleasesThemOnClose() =
         runTest {
             val firmware = firmware()
             val glasses = G2Glasses(firmware.connector, backgroundScope)
@@ -119,13 +121,27 @@ class G2FaceclawSessionTest {
 
             advanceTimeBy(G2Settings.LEASE_RENEW_MS + 1)
             assertEquals(
-                listOf("RIGHT lease acquire", "LEFT lease acquire"),
+                listOf(
+                    "RIGHT lease acquire",
+                    "LEFT lease acquire",
+                    "RIGHT wake lease acquire",
+                    "LEFT wake lease acquire",
+                ),
                 firmware.requestList().filter { it.contains("lease") },
             )
 
             firmware.requests.clear()
             connection.close()
-            assertEquals(listOf("RIGHT lease release", "LEFT lease release", "RIGHT shutdown"), firmware.requestList())
+            assertEquals(
+                listOf(
+                    "RIGHT lease release",
+                    "RIGHT wake lease release",
+                    "LEFT lease release",
+                    "LEFT wake lease release",
+                    "RIGHT shutdown",
+                ),
+                firmware.requestList(),
+            )
             assertEquals(emptySet<G2Side>(), firmware.leased)
         }
 
@@ -157,6 +173,93 @@ class G2FaceclawSessionTest {
             assertEquals(G2State.Ready(pair, faceclaw, G2Content.Image(image)), connection.state.value)
         }
 
+    // The wake claims and readies, both arms each, in order.
+    private fun FakeG2Firmware.wakeRequests() =
+        requestList().filter {
+            it.contains(" wake claim ") ||
+                it.contains(" wake ready ")
+        }
+
+    @Test
+    fun aDeferredDoubleTapOnTheOpenPageIsADoubleClickReadiedOnceItsFrameIsPresentedAgain() =
+        runTest {
+            val firmware = firmware()
+            val glasses = G2Glasses(firmware.connector, backgroundScope)
+            val gestures = mutableListOf<G2Gesture>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { glasses.gestures.toList(gestures) }
+            val connection = glasses.connect(pair)
+            connection.ready(G2Content.Text(""))
+            firmware.requests.clear()
+            val presented = firmware.presented.size
+
+            val nonce = firmware.wakeFromIdle()
+            runCurrent()
+            assertEquals(listOf(G2Gesture(G2GestureType.DOUBLE_CLICK, null)), gestures)
+            assertEquals(
+                listOf(
+                    "RIGHT wake claim $nonce",
+                    "LEFT wake claim $nonce",
+                    "LEFT root",
+                    "LEFT present",
+                    "RIGHT wake ready $nonce",
+                    "LEFT wake ready $nonce",
+                ),
+                firmware.requestList().filter {
+                    it.contains(" wake ") || it.endsWith(" root") || it.endsWith(" present")
+                },
+            )
+            assertEquals(presented + 1, firmware.presented.size)
+        }
+
+    @Test
+    fun aDeferredDoubleTapEndsThePauseAndIsReadiedOnceThePageShows() =
+        runTest {
+            val firmware = firmware()
+            val glasses = G2Glasses(firmware.connector, backgroundScope)
+            val connection = glasses.connect(pair)
+            connection.ready(G2Content.Text(""))
+            // A page that closes before it settles returns after a pause.
+            firmware.exitPage(type = G2InputEvent.EXIT, session = firmware.pageSession)
+            runCurrent()
+            firmware.requests.clear()
+            val tapped = currentTime
+
+            val nonce = firmware.wakeFromIdle()
+            runCurrent()
+            assertEquals(tapped, currentTime)
+            assertEquals(
+                listOf(
+                    "RIGHT wake claim $nonce",
+                    "LEFT wake claim $nonce",
+                    "RIGHT create ",
+                    "LEFT root",
+                    "LEFT present",
+                    "RIGHT wake ready $nonce",
+                    "LEFT wake ready $nonce",
+                ),
+                firmware.requestList().filter {
+                    it.contains(" wake ") || it.endsWith(" create ") || it.endsWith(" root") || it.endsWith(" present")
+                },
+            )
+            assertTrue(connection.state.value is G2State.Ready)
+        }
+
+    @Test
+    fun aDeferredHeadUpIsLeftToTheDashboard() =
+        runTest {
+            val firmware = firmware()
+            val glasses = G2Glasses(firmware.connector, backgroundScope)
+            val gestures = mutableListOf<G2Gesture>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { glasses.gestures.toList(gestures) }
+            val connection = glasses.connect(pair)
+            connection.ready(G2Content.Text(""))
+
+            firmware.wakeFromIdle(headUp = true)
+            runCurrent()
+            assertEquals(emptyList<G2Gesture>(), gestures)
+            assertEquals(emptyList<String>(), firmware.wakeRequests())
+        }
+
     @Test
     fun aLostArmReleasesTheLeaseOnTheOther() =
         runTest {
@@ -168,7 +271,10 @@ class G2FaceclawSessionTest {
 
             firmware.link(G2Side.LEFT).drop(status = 8)
             assertEquals(G2CloseCause.Disconnected(G2Side.LEFT, 8), connection.closeCause())
-            assertEquals(listOf("RIGHT lease release", "RIGHT shutdown"), firmware.requestList())
+            assertEquals(
+                listOf("RIGHT lease release", "RIGHT wake lease release", "RIGHT shutdown"),
+                firmware.requestList(),
+            )
             assertEquals(setOf(G2Side.LEFT), firmware.leased)
         }
 
@@ -184,8 +290,14 @@ class G2FaceclawSessionTest {
             assertTrue(cause.retryable)
             assertTrue(firmware.links.all { it.closed })
             assertEquals(
-                listOf("RIGHT lease release", "LEFT lease release", "RIGHT shutdown"),
-                firmware.requestList().takeLast(3),
+                listOf(
+                    "RIGHT lease release",
+                    "RIGHT wake lease release",
+                    "LEFT lease release",
+                    "LEFT wake lease release",
+                    "RIGHT shutdown",
+                ),
+                firmware.requestList().takeLast(5),
             )
         }
 

@@ -14,8 +14,11 @@
 // streams the test's samples from a start until a stop or the page's close, and answers neither,
 // since no source shows the reply. On Faceclaw firmware the lenses
 // take the light sensor's and the compass's controls, and buzzer tone sequences, without the lease, as
-// g2flash's zlib_glue.c does, and the right arm sends the test's light reports and headings. Also holds
-// a fake scan.
+// g2flash's zlib_glue.c does, and the right arm sends the test's light reports and headings. Faceclaw
+// firmware also holds the wake lease, and either firmware sends the wake word the test says, as stock
+// firmware does on SID 0x07 (faceclaw's G2Event.kt); it models no Even AI screen. While the right arm's
+// wake lease is held, it notifies the deferred wakes the test makes and records their CLAIM and READY,
+// as g2flash's settings_ext.c does; it models no stock dashboard. Also holds a fake scan.
 
 package com.fghbuild.eveng2.testing
 
@@ -124,6 +127,10 @@ class FakeG2Firmware {
     /** The arms whose framebuffer lease is held; the lenses refuse drawing unless both are. */
     val leased: Set<G2Side> @Synchronized get() = leases.toSet()
     private val leases = mutableSetOf<G2Side>()
+
+    // The arms whose wake lease is held, and the last deferred wake's nonce.
+    private val wakeLeases = mutableSetOf<G2Side>()
+    private var wakeNonce = 0
 
     /** Every screen buffer PRESENT showed, oldest first. */
     val presented = CopyOnWriteArrayList<FakeG2Frame>()
@@ -281,6 +288,39 @@ class FakeG2Firmware {
                 scalar(6, pageSession)
             }
         deviceEvent(side, proto { bytes(3, system) })
+    }
+
+    /** The wearer says "Hey Even", and [side] sends the Even AI wake event: {1: 1, 3: {1: 1}}. */
+    fun sayWakeWord(side: G2Side = G2Side.RIGHT) {
+        link(side).notify(
+            G2Protocol.SID_EVEN_AI,
+            0,
+            G2Protocol.FLAG_NOTIFY,
+            proto {
+                scalar(1, 1)
+                bytes(3, proto { scalar(1, 1) })
+            },
+        )
+    }
+
+    /**
+     * With no app on screen, the wearer double-taps, or lifts the head when [headUp]: while its wake lease
+     * is held, the right arm defers the dashboard and notifies the wake with a new nonce, which it returns;
+     * otherwise it notifies nothing and returns null.
+     */
+    @Synchronized
+    fun wakeFromIdle(headUp: Boolean = false): Int? {
+        if (G2Side.RIGHT !in wakeLeases) return null
+        val nonce = ++wakeNonce
+        val event = byteArrayOf('F'.code.toByte(), 'C'.code.toByte(), 1, if (headUp) 5 else 1) + u16(nonce)
+        val payload =
+            proto {
+                scalar(1, 3)
+                scalar(2, 0)
+                bytes(102, event)
+            }
+        link(G2Side.RIGHT).notify(G2Protocol.SID_SETTINGS, 0, G2Protocol.FLAG_NOTIFY, payload)
+        return nonce
     }
 
     /** The glasses go on the head, or off it when not [worn], and the right arm sends the wear event. */
@@ -532,6 +572,24 @@ class FakeG2Firmware {
                 // Stock firmware ignores the field.
                 if (revision == null || control == null || control.size != 6) return
                 when (control[3].toInt()) {
+                    1 -> {
+                        wakeLeases += link.side
+                        record("wake lease", "acquire")
+                        return
+                    }
+
+                    2 -> {
+                        wakeLeases -= link.side
+                        record("wake lease", "release")
+                        return
+                    }
+
+                    3, 4 -> {
+                        val nonce = (control[4].toInt() and 0xFF) or ((control[5].toInt() and 0xFF) shl 8)
+                        record(if (control[3].toInt() == 3) "wake claim" else "wake ready", "$nonce")
+                        return
+                    }
+
                     5 -> {
                         leases += link.side
                     }

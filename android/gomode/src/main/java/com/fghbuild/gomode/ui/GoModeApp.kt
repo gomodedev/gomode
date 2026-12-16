@@ -680,6 +680,10 @@ internal fun GoModeApp(
                 }
             }
 
+            GlassesAction.START_VOICE -> {
+                if (!manualVoiceSession.state.value.started) startVoice()
+            }
+
             GlassesAction.TOGGLE_VOICE -> {
                 toggleVoice()
             }

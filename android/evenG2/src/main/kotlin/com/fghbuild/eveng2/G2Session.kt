@@ -14,13 +14,22 @@
 //
 // On Faceclaw firmware, as faceclaw does: take the framebuffer lease on both arms before the page,
 // renew it every G2Settings.LEASE_RENEW_MS, and release it on every exit while a link remains, so
-// stock widgets repaint at once. The page is created with empty text: its container only captures
-// input. Each frame goes through the private stream (G2CfwStream) to the left arm, which hands it
-// to the right lens; every message waits for both lenses' ACK, and a missing or refused ACK ends
-// the session. Its packets go out back to back, which the stream allows, and carry up to 252
-// bytes, zlib-compressed, where the Even Hub messages carry 139 bytes 50 ms apart.
+// stock widgets repaint at once. The wake lease (G2Settings.WAKE_ACQUIRE) follows the same steps on
+// every session; faceclaw takes it only while its wake word or screen-off suspend is on. The page
+// is created with empty text: its container only captures input. Each frame goes through the
+// private stream (G2CfwStream) to the left arm, which hands it to the right lens; every message
+// waits for both lenses' ACK, and a missing or refused ACK ends the session. Its packets go out
+// back to back, which the stream allows, and carry up to 252 bytes, zlib-compressed, where the Even
+// Hub messages carry 139 bytes 50 ms apart.
 //
-// Once the page may be open, a gesture from either arm is reported and leaves the page open.
+// Once the page may be open, a gesture from either arm is reported and leaves the page open. The wake
+// word (G2EvenAi) is reported as a gesture from the right arm whenever it comes, page or not.
+//
+// On Faceclaw firmware, a double tap with no app on screen is the firmware's deferred wake
+// (G2Settings.wake), as faceclaw handles it: the session reports a double click, claims the wake on
+// both arms at once, ends any pause before the next page or presents the open page's frame again,
+// and then sends READY, so the page returns instead of the stock dashboard. A head-up wake is not claimed: the
+// firmware launches the stock dashboard 400 ms later, as without the lease.
 // A dropped link or a missing or refused reply ends the session with a G2CloseCause. From the
 // moment the create request is written, the page may be open: unless the right link is gone or
 // the glasses closed the page, every exit shuts it down before both links close, so a quick
@@ -199,6 +208,16 @@ internal class G2Session(
     // Whether the framebuffer lease may be held; set before its first request is written.
     private var leased = false
 
+    // The nonces of deferred wakes to claim, in arrival order.
+    private val wakes = Channel<Int>(Channel.UNLIMITED)
+
+    // The nonce of each wake whose CLAIM went out, for the page loop; a newer claim replaces an older one,
+    // whose dashboard the firmware launches.
+    private val claims = Channel<Int>(Channel.CONFLATED)
+
+    // The nonce of the claimed wake whose READY waits for a page; owned by the page loop.
+    private var claimedWake: Int? = null
+
     // Bumped by each Even Hub command, drawing message, and input event; battery reads wait for it to rest.
     @Volatile private var activity = 0L
 
@@ -256,8 +275,10 @@ internal class G2Session(
                 val firmware = firmware()
                 if (firmware is G2Firmware.Faceclaw) {
                     leased = true
-                    control(G2Settings.LEASE_ACQUIRE)
+                    control(G2Settings.FRAMEBUFFER_ACQUIRE)
+                    control(G2Settings.WAKE_ACQUIRE)
                     launch { renewLease() }
+                    launch { claimWakes() }
                     enableWearDetection()
                     control(G2Settings.WEAR_QUERY)
                 }
@@ -396,6 +417,8 @@ internal class G2Session(
                     onEvent(it)
                     readHead(inbound.side, it)
                 }
+                readWakeWord(inbound.side, inbound.message)
+                readWake(inbound.side, inbound.message)
                 readSensors(inbound.side, inbound.message)
                 readBattery(inbound.side, inbound.message)
                 val session = pageSession ?: return inbound
@@ -413,6 +436,53 @@ internal class G2Session(
                 return inbound
             }
         }
+    }
+
+    /** Reports the wake word when [message] from [side] says the wearer spoke it; logs every Even AI message. */
+    private fun readWakeWord(
+        side: G2Side,
+        message: G2Message,
+    ) {
+        if (message.sid != G2Protocol.SID_EVEN_AI) return
+        // TODO(hardware): see G2EvenAi.kt; delete this log once a pair has answered it.
+        log("Even G2 Even AI message from $side, flag ${message.flag}: ${message.payload.hex()}")
+        if (side != G2Side.RIGHT || !G2EvenAi.wakeWord(message)) return
+        activity++
+        onGesture(G2Gesture(G2GestureType.WAKE_WORD, source = null))
+    }
+
+    /** Reports a double tap and queues its claim when [message] from [side] is a deferred double-tap wake. */
+    private fun readWake(
+        side: G2Side,
+        message: G2Message,
+    ) {
+        if (!leased || side != G2Side.RIGHT) return
+        val wake = G2Settings.wake(message) ?: return
+        // TODO(hardware): Unverified on a pair: when the firmware has no app on screen while Go Mode
+        // holds a page. The log names the page the session believes open; on a pair, double-tap with
+        // the display asleep and while the page reopens, and check that the page and voice return.
+        log("Even G2 deferred ${if (wake.headUp) "head-up" else "double-tap"} wake ${wake.nonce}, page $pageSession")
+        if (wake.headUp) return
+        activity++
+        wakes.trySend(wake.nonce)
+        onGesture(G2Gesture(G2GestureType.DOUBLE_CLICK, source = null))
+    }
+
+    /** Claims each deferred wake on both arms, forever, before the page loop may send its READY. */
+    private suspend fun claimWakes(): Nothing {
+        while (true) {
+            val nonce = wakes.receive()
+            control(G2Settings.WAKE_CLAIM, nonce)
+            claims.trySend(nonce)
+        }
+    }
+
+    /** Tells both arms that the page of the claimed wake shows, so the firmware launches no dashboard. */
+    private suspend fun ready() {
+        val nonce = claimedWake ?: return
+        claimedWake = null
+        control(G2Settings.WAKE_READY, nonce)
+        log("Even G2 wake $nonce ready on page $pageSession")
     }
 
     /** Takes where the head went from [event] that [side] reported, when it is head up or down. */
@@ -612,22 +682,26 @@ internal class G2Session(
         log("Even G2 wear detection on: ${reply?.let { "result ${it.result}: ${it.payload.hex()}" } ?: "no answer"}")
     }
 
-    /** Send Faceclaw control [op] to both arms. */
-    private suspend fun control(op: Int) {
-        write(G2Side.RIGHT, G2Settings.control(op, ids.sync()))
-        write(G2Side.LEFT, G2Settings.control(op, ids.sync()))
+    /** Send Faceclaw control [op] with [nonce] to both arms, the right one first. */
+    private suspend fun control(
+        op: Int,
+        nonce: Int = 0,
+    ) {
+        write(G2Side.RIGHT, G2Settings.control(op, ids.sync(), nonce))
+        write(G2Side.LEFT, G2Settings.control(op, ids.sync(), nonce))
     }
 
     private suspend fun renewLease() {
         while (true) {
             delay(G2Settings.LEASE_RENEW_MS)
-            control(G2Settings.LEASE_ACQUIRE)
+            control(G2Settings.FRAMEBUFFER_ACQUIRE)
+            control(G2Settings.WAKE_ACQUIRE)
         }
     }
 
     /**
-     * Best effort, after the pumps stop: stop the compass, which nothing else stops, then release the
-     * lease on every arm whose link remains, which stops the light sensor.
+     * Best effort, after the pumps stop: stop the compass, which nothing else stops, then release both
+     * leases on every arm whose link remains, which stops the light sensor.
      */
     private suspend fun releaseLease() {
         if (!leased) return
@@ -643,9 +717,11 @@ internal class G2Session(
                 }
                 for (link in listOfNotNull(links[G2Side.RIGHT], links[G2Side.LEFT])) {
                     try {
-                        G2Settings.control(G2Settings.LEASE_RELEASE, ids.sync()).forEach { link.write(it) }
+                        for (op in listOf(G2Settings.FRAMEBUFFER_RELEASE, G2Settings.WAKE_RELEASE)) {
+                            G2Settings.control(op, ids.sync()).forEach { link.write(it) }
+                        }
                     } catch (_: G2Exception) {
-                        // The link is gone; the firmware drops the lease on its own.
+                        // The link is gone; the firmware drops the leases on their own.
                     }
                 }
             }
@@ -916,8 +992,14 @@ internal class G2Session(
             }
             if (pause > 0) {
                 log("Even G2 page reopens in $pause ms")
+                // A claimed wake ends the pause: the wearer asked for the page.
                 withTimeoutOrNull(pause) {
-                    while (true) accept(inbox.receive())
+                    while (claimedWake == null) {
+                        select<Unit> {
+                            inbox.onReceive { accept(it) }
+                            claims.onReceive { claimedWake = it }
+                        }
+                    }
                 }
             }
         }
@@ -934,6 +1016,8 @@ internal class G2Session(
     ): Nothing {
         var shown = initial
         while (true) {
+            // The page shows a frame: the claimed wake, if any, is answered.
+            ready()
             val target = shown(firmware, desired.value)
             val listen = listeners.value > 0
             val motion = motionReaders.value > 0
@@ -957,6 +1041,12 @@ internal class G2Session(
                     wake.onReceive { }
                     inbox.onReceive { accept(it) }
                     sounds.onReceive { if (faceclaw) buzz(it) }
+                    // The firmware shows no app though the page seems open: present its frame again.
+                    claims.onReceive {
+                        claimedWake = it
+                        cfw(G2Draw.clearRoot)
+                        draw(shown)
+                    }
                 }
             } else {
                 when (firmware) {

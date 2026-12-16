@@ -1,7 +1,8 @@
-// Faceclaw custom firmware's settings read, lease, private stream, draw calls, and ring reports against golden bytes.
+// Faceclaw firmware's settings read, leases, wakes, private stream, draw calls, and ring reports against golden bytes.
 //
 // The private-stream packets and draw calls marked faceclaw come from ProtocolTest.kt and
-// DrawWireTest.kt of jimrandomh/faceclaw commit 2e416b53679baf3c9e312c77f53a2b41f9b62d93. No
+// DrawWireTest.kt, and the deferred wakes from FaceclawGestureEventTest.java, of jimrandomh/faceclaw
+// commit 2e416b53679baf3c9e312c77f53a2b41f9b62d93. No
 // capture of real glasses exists: the settings replies, ACKs, and ring report are built by hand
 // from g2flash's patches/settings_ext.c, message_transport.c, and gesture_fwd.c at commit
 // c8fd8e85c77e8f378cce52029dd1225e4ab11caa, as faceclaw's own tests build them.
@@ -38,11 +39,43 @@ class G2FaceclawWireTest {
         assertEquals("0802102a22020801", payload(G2Settings.read(magic = 42, sync = 7).single()))
         assertEquals(
             "08011000aa0606464301050000",
-            payload(G2Settings.control(G2Settings.LEASE_ACQUIRE, sync = 8).single()),
+            payload(G2Settings.control(G2Settings.FRAMEBUFFER_ACQUIRE, sync = 8).single()),
         )
         assertEquals(
             "08011000aa0606464301060000",
-            payload(G2Settings.control(G2Settings.LEASE_RELEASE, sync = 9).single()),
+            payload(G2Settings.control(G2Settings.FRAMEBUFFER_RELEASE, sync = 9).single()),
+        )
+        // g2flash's FACECLAW_OP_ACQUIRE and FACECLAW_OP_RELEASE, in the same field 101.
+        assertEquals(
+            "08011000aa0606464301010000",
+            payload(G2Settings.control(G2Settings.WAKE_ACQUIRE, sync = 10).single()),
+        )
+        assertEquals(
+            "08011000aa0606464301020000",
+            payload(G2Settings.control(G2Settings.WAKE_RELEASE, sync = 11).single()),
+        )
+    }
+
+    @Test
+    fun aDeferredWakeIsReadAndClaimedWithItsNonce() {
+        assertEquals(G2Wake(headUp = false, nonce = 0x1234), G2Settings.wake(settings("08031000b20606464301013412")))
+        assertEquals(G2Wake(headUp = true, nonce = 0x1234), G2Settings.wake(settings("08031000b20606464301053412")))
+        // Idle taps, long presses, and releases carry a source, not a nonce; event 6 is unknown.
+        for (event in listOf("02", "03", "04", "06")) {
+            assertNull(event, G2Settings.wake(settings("08031000b20606464301${event}0100")))
+        }
+        // Another contract version, other letters, a short event, or a reply.
+        assertNull(G2Settings.wake(settings("08031000b20606464302013412")))
+        assertNull(G2Settings.wake(settings("08031000b20606464401013412")))
+        assertNull(G2Settings.wake(settings("08031000b205054643010134")))
+        assertNull(G2Settings.wake(G2Message(7, G2Protocol.SID_SETTINGS, 2, hex("08031000b20606464301013412"))))
+        assertEquals(
+            "08011000aa0606464301033412",
+            payload(G2Settings.control(G2Settings.WAKE_CLAIM, sync = 12, nonce = 0x1234).single()),
+        )
+        assertEquals(
+            "08011000aa0606464301043412",
+            payload(G2Settings.control(G2Settings.WAKE_READY, sync = 13, nonce = 0x1234).single()),
         )
     }
 

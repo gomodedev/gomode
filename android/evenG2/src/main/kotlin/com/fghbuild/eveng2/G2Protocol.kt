@@ -40,6 +40,9 @@ object G2Protocol {
     /** Service ID of the session prelude (shared with the native dashboard). */
     const val SID_PRELUDE = 0x01
 
+    /** Service ID of the stock Even AI app, whose notifications report the wake word; see [G2EvenAi]. */
+    const val SID_EVEN_AI = 0x07
+
     /** Service ID of device configuration, which carries AUTH. */
     const val SID_DEVICE_CONFIG = 0x80
 

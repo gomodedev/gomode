@@ -359,6 +359,7 @@ private fun GlassesGesture.icon(): Int =
         GlassesGesture.HEAD_NOD -> R.drawable.ic_check
         GlassesGesture.HEAD_SHAKE -> R.drawable.ic_close
         GlassesGesture.RING_TOUCH -> R.drawable.ic_adjust
+        GlassesGesture.WAKE_WORD -> R.drawable.ic_mic
         GlassesGesture.PAGE_SHOWN -> R.drawable.ic_visibility
         GlassesGesture.PAGE_HIDDEN -> R.drawable.ic_visibility_off
         GlassesGesture.PAGE_CLOSED -> R.drawable.ic_logout
