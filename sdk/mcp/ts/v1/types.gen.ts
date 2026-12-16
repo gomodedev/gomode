@@ -476,11 +476,11 @@ export interface SubscriptionsInitialStateParams {
 
 /**
  * InputParams is the request params payload for com.fghbuild.gomode/input;
- * see [gomode.InputExtension].
+ * see `gomode.InputExtension`.
  */
 export interface InputParams {
   _meta: RequestMeta;
-  /** Handle is the handle of the newest [gomode.InputTarget], verbatim. */
+  /** Handle is the handle of the newest `gomode.InputTarget`, verbatim. */
   handle: string;
   /** Input is what the wearer did; the target lists it. */
   input: string;
@@ -492,18 +492,18 @@ export interface InputParams {
 
 /**
  * InputResult is the response payload for com.fghbuild.gomode/input; see
- * [gomode.InputExtension].
+ * `gomode.InputExtension`.
  */
 export interface InputResult {
   /**
-   * Meta holds the next [gomode.InputTarget] under
-   * [gomode.InputExtension] when Content takes input.
+   * Meta holds the next `gomode.InputTarget` under
+   * `gomode.InputExtension` when Content takes input.
    */
   _meta?: MetaObject;
   resultType: ResultType;
   /**
    * Content holds the glasses blocks to show in place of the held ones,
-   * such as [GlassesText] builds. Without one the display draws, the held
+   * such as `GlassesText` builds. Without one the display draws, the held
    * content ends.
    */
   content: ContentBlock[];

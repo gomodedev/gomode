@@ -742,12 +742,12 @@ data class SubscriptionsInitialStateParams(
 
 /**
  * InputParams is the request params payload for com.fghbuild.gomode/input;
- * see [gomode.InputExtension].
+ * see `gomode.InputExtension`.
  */
 @Serializable
 data class InputParams(
     val _meta: RequestMeta,
-    /** Handle is the handle of the newest [gomode.InputTarget], verbatim. */
+    /** Handle is the handle of the newest `gomode.InputTarget`, verbatim. */
     val handle: String,
     /** Input is what the wearer did; the target lists it. */
     val input: String,
@@ -759,19 +759,19 @@ data class InputParams(
 
 /**
  * InputResult is the response payload for com.fghbuild.gomode/input; see
- * [gomode.InputExtension].
+ * `gomode.InputExtension`.
  */
 @Serializable
 data class InputResult(
     /**
-     * Meta holds the next [gomode.InputTarget] under
-     * [gomode.InputExtension] when Content takes input.
+     * Meta holds the next `gomode.InputTarget` under
+     * `gomode.InputExtension` when Content takes input.
      */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val _meta: MetaObject? = null,
     val resultType: ResultType,
     /**
      * Content holds the glasses blocks to show in place of the held ones,
-     * such as [GlassesText] builds. Without one the display draws, the held
+     * such as `GlassesText` builds. Without one the display draws, the held
      * content ends.
      */
     val content: List<ContentBlock>,

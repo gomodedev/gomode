@@ -943,10 +943,10 @@ public struct SubscriptionsInitialStateParams: Codable {
 }
 
 /// InputParams is the request params payload for com.fghbuild.gomode/input;
-/// see [gomode.InputExtension].
+/// see `gomode.InputExtension`.
 public struct InputParams: Codable {
     public let _meta: RequestMeta
-    /// Handle is the handle of the newest [gomode.InputTarget], verbatim.
+    /// Handle is the handle of the newest `gomode.InputTarget`, verbatim.
     public let handle: String
     /// Input is what the wearer did; the target lists it.
     public let input: String
@@ -965,14 +965,14 @@ public struct InputParams: Codable {
 }
 
 /// InputResult is the response payload for com.fghbuild.gomode/input; see
-/// [gomode.InputExtension].
+/// `gomode.InputExtension`.
 public struct InputResult: Codable {
-    /// Meta holds the next [gomode.InputTarget] under
-    /// [gomode.InputExtension] when Content takes input.
+    /// Meta holds the next `gomode.InputTarget` under
+    /// `gomode.InputExtension` when Content takes input.
     public let _meta: MetaObject?
     public let resultType: ResultType
     /// Content holds the glasses blocks to show in place of the held ones,
-    /// such as [GlassesText] builds. Without one the display draws, the held
+    /// such as `GlassesText` builds. Without one the display draws, the held
     /// content ends.
     public let content: [ContentBlock]
 

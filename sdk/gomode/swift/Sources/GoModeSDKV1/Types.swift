@@ -254,7 +254,7 @@ public struct Settings: Codable {
 
 /// Display describes one connected display so a server can fit its content to
 /// it. It is the settings object of the com.fghbuild.gomode/display client
-/// capability extension, whose contract the Go constant [DisplayExtension]
+/// capability extension, whose contract the Go constant `DisplayExtension`
 /// documents. Servers must ignore fields they do not know.
 public struct Display: Codable {
     /// Width is the number of pixel columns. It is positive.
@@ -292,7 +292,7 @@ public struct Display: Codable {
 }
 
 /// InputSourceCapability describes one identifiable source of input on an
-/// [InputDevice].
+/// `InputDevice`.
 public struct InputSourceCapability: Codable {
     /// Source is the kind of input source. A server ignores values it does not know.
     public let source: InputSource
@@ -310,7 +310,7 @@ public struct InputSourceCapability: Codable {
 /// InputDevice lists the inputs that the connected glasses produce and the
 /// sources the client can identify. It is the settings object of the
 /// com.fghbuild.gomode/input client capability extension, whose contract
-/// [InputExtension] documents. Servers must ignore fields they do not know.
+/// `InputExtension` documents. Servers must ignore fields they do not know.
 public struct InputDevice: Codable {
     /// Inputs is not empty. A server ignores values it does not know.
     public let inputs: [Input]
@@ -330,7 +330,7 @@ public struct ClientExtensions: Codable {
     /// Display is present while glasses are connected.
     public let display: Display?
     /// Input is present while connected glasses can produce input; see
-    /// [InputExtension].
+    /// `InputExtension`.
     public let input: InputDevice?
 
     private enum CodingKeys: String, CodingKey {
@@ -393,10 +393,10 @@ public struct ConversationResultMeta: Codable {
 
 /// InputTarget routes the wearer's inputs on held glasses content to the
 /// server that sent it. It is the value of _meta["com.fghbuild.gomode/input"]
-/// on a tool result or an input result, as [InputExtension] documents.
+/// on a tool result or an input result, as `InputExtension` documents.
 public struct InputTarget: Codable {
     /// Handle is opaque to the client, which returns it verbatim in the next
-    /// input request. It holds 1 to [MaxInputHandleBytes] bytes.
+    /// input request. It holds 1 to `MaxInputHandleBytes` bytes.
     public let handle: String
     /// Inputs lists the inputs the content takes; it is not empty. A client
     /// ignores values it does not know.

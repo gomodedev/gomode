@@ -59,7 +59,7 @@ Input is one input of the wearer.
 
 ### InputSide
 
-InputSide is the wearer's side of the [InputSource] that gave an [Input],
+InputSide is the wearer's side of the `InputSource` that gave an `Input`,
 when the client knows it and the wearer has one on each side, such as the
 two temples of a pair or one ring on each hand.
 
@@ -70,7 +70,7 @@ two temples of a pair or one ring on each hand.
 
 ### InputSource
 
-InputSource is what the wearer moved or touched to give an [Input].
+InputSource is what the wearer moved or touched to give an `Input`.
 
 | Value | Description |
 |-------|-------------|
@@ -132,7 +132,7 @@ Settings is the service compatibility document consumed by Go Mode clients.
 
 Display describes one connected display so a server can fit its content to
 it. It is the settings object of the com.fghbuild.gomode/display client
-capability extension, whose contract the Go constant [DisplayExtension]
+capability extension, whose contract the Go constant `DisplayExtension`
 documents. Servers must ignore fields they do not know.
 
 | Field | Type | Description | Required |
@@ -148,7 +148,7 @@ documents. Servers must ignore fields they do not know.
 ### InputSourceCapability
 
 InputSourceCapability describes one identifiable source of input on an
-[InputDevice].
+`InputDevice`.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
@@ -160,7 +160,7 @@ InputSourceCapability describes one identifiable source of input on an
 InputDevice lists the inputs that the connected glasses produce and the
 sources the client can identify. It is the settings object of the
 com.fghbuild.gomode/input client capability extension, whose contract
-[InputExtension] documents. Servers must ignore fields they do not know.
+`InputExtension` documents. Servers must ignore fields they do not know.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
@@ -176,7 +176,7 @@ build that map, so generated SDKs carry each extension identifier.
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `com.fghbuild.gomode/display` | `Display` | Display is present while glasses are connected. |  |
-| `com.fghbuild.gomode/input` | `InputDevice` | Input is present while connected glasses can produce input; see [InputExtension]. |  |
+| `com.fghbuild.gomode/input` | `InputDevice` | Input is present while connected glasses can produce input; see `InputExtension`. |  |
 
 ### ResourceDependency
 
@@ -217,11 +217,11 @@ ConversationResultMeta carries an authorized resource update after a tool.
 
 InputTarget routes the wearer's inputs on held glasses content to the
 server that sent it. It is the value of _meta["com.fghbuild.gomode/input"]
-on a tool result or an input result, as [InputExtension] documents.
+on a tool result or an input result, as `InputExtension` documents.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
-| `handle` | `string` | Handle is opaque to the client, which returns it verbatim in the next input request. It holds 1 to [MaxInputHandleBytes] bytes. | yes |
+| `handle` | `string` | Handle is opaque to the client, which returns it verbatim in the next input request. It holds 1 to `MaxInputHandleBytes` bytes. | yes |
 | `inputs` | `Input[]` | Inputs lists the inputs the content takes; it is not empty. A client ignores values it does not know. | yes |
 
 ### LocationWiFi
