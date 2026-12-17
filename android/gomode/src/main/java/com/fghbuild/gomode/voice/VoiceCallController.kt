@@ -21,8 +21,8 @@ internal data class CallAudioState(
  * call, arrives as [start]'s onTelecomDisconnect callback.
  *
  * The implementation owns the Telecom call lifecycle. A session calls [start]
- * once, [activate] when the voice transport is ready, and [endLocal] for an
- * overlay hang-up.
+ * once, [activate] when the voice transport is ready, and [endLocal] when voice
+ * ends.
  */
 internal interface VoiceCallController {
     // Before a call, selection is the desired starting route; during a call it is the confirmed route.
@@ -53,8 +53,12 @@ internal interface VoiceCallController {
      */
     fun activate(onActive: () -> Unit)
 
-    /** endLocal disconnects a call this app owns. It is a no-op after a Telecom hang-up. */
-    fun endLocal()
+    /**
+     * endLocal disconnects a call this app owns; after a Telecom hang-up it only forgets the call.
+     * [onEnded] runs once on the main thread when Telecom has disconnected the call, or at once
+     * without one.
+     */
+    fun endLocal(onEnded: () -> Unit = {})
 }
 
 /** NoopVoiceCallController serves devices and tests without Telecom. */
@@ -73,7 +77,7 @@ internal class NoopVoiceCallController : VoiceCallController {
 
     override fun activate(onActive: () -> Unit) = onActive()
 
-    override fun endLocal() = Unit
+    override fun endLocal(onEnded: () -> Unit) = onEnded()
 }
 
 internal fun VoiceState.withCallAudio(audio: CallAudioState): VoiceState =

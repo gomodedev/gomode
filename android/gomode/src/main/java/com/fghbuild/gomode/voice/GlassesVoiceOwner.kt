@@ -145,6 +145,9 @@ internal class GlassesVoiceOwner(
 
     private fun start(settings: SettingsState) {
         Log.i(GLASSES_LOG_TAG, "Glasses voice starts in the background")
+        // The gesture's note plays now; preparing the page can take seconds before the session starts.
+        val chimes = (context.applicationContext as GoModeApplication).voiceChimes
+        val startChime = chimes.startRequested()
         // Published before it runs: on the main thread, an attempt that fails before it suspends ends inline.
         val job =
             scope.launch(start = CoroutineStart.LAZY) {
@@ -208,6 +211,7 @@ internal class GlassesVoiceOwner(
                     conversation?.finish()
                     mutableSession.value?.close()
                     mutableSession.value = null
+                    chimes.startAbandoned(startChime)
                     pages.setVoiceConnected(false)
                     if (attempt === self) attempt = null
                     Log.i(GLASSES_LOG_TAG, "Glasses voice ended")

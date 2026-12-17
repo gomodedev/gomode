@@ -344,7 +344,7 @@ internal class VoiceSession(
     private var awaitingGatewayTurn = false
     private val recoveryPolicy = VoiceRecoveryPolicy()
     private val voiceModeChime =
-        VoiceModeChime((appContext.applicationContext as GoModeApplication).voiceChimes.player())
+        VoiceModeChime((appContext.applicationContext as GoModeApplication).voiceChimes)
     override val audioInput = (appContext.applicationContext as GoModeApplication).voiceAudioInput
 
     private fun hearsStream(): Boolean = audioInput.source.value is VoiceAudioSource.Stream
@@ -435,7 +435,7 @@ internal class VoiceSession(
         voiceTokenEndpointURL = null
         sessionTools = emptyList()
         if (!deferAudioRelease) finishDisconnectAudio(attempt)
-        callController.endLocal()
+        callController.endLocal { voiceModeChime.ended(::finishPendingDisconnectAudio) }
         telecomCallActive = false
         foreground.stop()
     }
@@ -460,7 +460,10 @@ internal class VoiceSession(
         preserveTranscript: Boolean,
         conversationID: String?,
     ) {
-        if (!preserveTranscript) startupTimingOwner = startupTiming()
+        if (!preserveTranscript) {
+            startupTimingOwner = startupTiming()
+            voiceModeChime.started()
+        }
         val timing = startupTimingOwner
         val attempt = invalidateAttempt()
         awaitingGatewayTurn = false
@@ -1344,7 +1347,7 @@ internal class VoiceSession(
         releaseTransport()
         releaseDeviceSpeech()
         if (!deferAudioRelease) finishDisconnectAudio(attempt)
-        callController.endLocal()
+        callController.endLocal { voiceModeChime.ended(::finishPendingDisconnectAudio) }
         telecomCallActive = false
         foreground.stop()
         closePeerConnection()
@@ -1359,11 +1362,11 @@ internal class VoiceSession(
         abandonAudioFocus()
     }
 
+    // Plays the end command's note; audio focus then waits for the end's completion note.
     private fun deferDisconnectAudio(attempt: Long): Boolean {
         val chimeAlreadyPlaying = disconnectAudioAttempt != null
         disconnectAudioAttempt = attempt
-        val chimeStarted = voiceModeChime.disconnected(::finishPendingDisconnectAudio)
-        return chimeStarted || chimeAlreadyPlaying
+        return voiceModeChime.ending() || chimeAlreadyPlaying
     }
 
     private fun finishPendingDisconnectAudio() {

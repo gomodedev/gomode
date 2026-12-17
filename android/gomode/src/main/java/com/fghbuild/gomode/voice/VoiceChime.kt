@@ -1,4 +1,4 @@
-// Plays native voice-mode connection and disconnection chimes on the glasses' buzzer, or the phone without one.
+// Plays native voice-mode start and end notes, each as its event happens, on the glasses' buzzer or the phone.
 package com.fghbuild.gomode.voice
 
 import android.media.AudioAttributes
@@ -30,117 +30,179 @@ private const val NOTE_GAP_MS = 35
 private const val ENVELOPE_MS = 12
 private const val CHIME_GAIN = 0.12
 
-internal enum class VoiceChimeCue {
-    CONNECTED,
-    DISCONNECTED,
+/**
+ * The notes of the voice-mode chimes. Starting rises and ending falls: the first note of each marks
+ * the command, the second its completion, so the time between them varies.
+ */
+internal enum class VoiceChimeNote(
+    val frequencyHz: Double,
+) {
+    // A start command arrived.
+    CONNECTING(523.25),
+
+    // The session is ready and Telecom has the call active.
+    CONNECTED(659.25),
+
+    // A hang-up command or failure arrived.
+    DISCONNECTING(659.25),
+
+    // The session ended and Telecom ended its call.
+    DISCONNECTED(523.25),
 }
 
-internal fun voiceChimeFrequencies(cue: VoiceChimeCue): DoubleArray =
-    when (cue) {
-        VoiceChimeCue.CONNECTED -> doubleArrayOf(523.25, 659.25)
-        VoiceChimeCue.DISCONNECTED -> doubleArrayOf(659.25, 523.25)
-    }
-
-// The chime as the glasses' buzzer plays it: the phone's notes and gap as square waves, to the nearest hertz.
-internal fun voiceChimeTones(cue: VoiceChimeCue): List<GlassesTone> =
-    voiceChimeFrequencies(cue)
-        .map { GlassesTone(it.roundToInt(), NOTE_DURATION_MS) }
-        .flatMapIndexed { index, note -> if (index == 0) listOf(note) else listOf(GlassesTone(0, NOTE_GAP_MS), note) }
-
-interface VoiceChimePlayer {
-    fun playConnected()
-
-    fun playDisconnected(onComplete: () -> Unit)
+internal interface VoiceChimePlayer {
+    /**
+     * Plays [note] once the notes before it end. [onComplete] runs once on the main thread when it
+     * ends, or at once for a note the player skips.
+     */
+    fun play(
+        note: VoiceChimeNote,
+        onComplete: () -> Unit = {},
+    )
 }
 
+/**
+ * VoiceModeChime is one session's chime lifecycle: a fresh start, readiness, the end command, and its
+ * completion. Readiness plays only after a start, so recovery inside a session plays nothing; the end
+ * plays only after a start, whether or not the session became ready. Main thread only.
+ */
 internal class VoiceModeChime(
     private val player: VoiceChimePlayer,
 ) {
-    private var active = false
+    private enum class Phase { IDLE, STARTING, CONNECTED, ENDING }
 
-    fun connected() {
-        if (active) return
-        active = true
-        player.playConnected()
+    private var phase = Phase.IDLE
+
+    /** A fresh start: plays [VoiceChimeNote.CONNECTING] unless the session already runs. */
+    fun started() {
+        if (phase == Phase.STARTING || phase == Phase.CONNECTED) return
+        phase = Phase.STARTING
+        player.play(VoiceChimeNote.CONNECTING)
     }
 
-    fun disconnected(onComplete: () -> Unit): Boolean {
-        if (!active) return false
-        active = false
-        player.playDisconnected(onComplete)
+    fun connected() {
+        if (phase != Phase.STARTING) return
+        phase = Phase.CONNECTED
+        player.play(VoiceChimeNote.CONNECTED)
+    }
+
+    /** The end command: returns whether it played [VoiceChimeNote.DISCONNECTING], so [ended] will play. */
+    fun ending(): Boolean {
+        if (phase != Phase.STARTING && phase != Phase.CONNECTED) return false
+        phase = Phase.ENDING
+        player.play(VoiceChimeNote.DISCONNECTING)
         return true
+    }
+
+    /**
+     * The end's completion: plays [VoiceChimeNote.DISCONNECTED] after [ending], then runs [onComplete].
+     * Without an end in progress, such as after a new start, it runs [onComplete] at once.
+     */
+    fun ended(onComplete: () -> Unit = {}) {
+        if (phase != Phase.ENDING) return onComplete()
+        phase = Phase.IDLE
+        player.play(VoiceChimeNote.DISCONNECTED, onComplete)
     }
 }
 
-// VoiceChimes owns the process's chime playback. A disconnection chime outlives the session that
-// ended: the session releases its audio focus when the chime completes, and a session closed while
-// connected plays one. No session can own it, so the process does: GoModeApplication creates one
-// and closes it on termination. Each chime goes first to [glasses], the connected glasses' buzzer,
-// which returns whether it plays it; the phone plays only a chime the glasses do not, so the wearer
-// hears one. Either way, the chime completes after its duration. close() stops every chime; each
-// still releases its track and runs its completion, so no session keeps audio focus. Chimes start, release their track, and complete
-// on the main thread, which sessions own; rendering, building, and starting the track, which calls
-// the audio server, run on backgroundDispatcher, Dispatchers.Default unless a unit test passes one on
-// its scheduler.
+/**
+ * VoiceChimes owns the process's chime playback. A note outlives the session that plays it: the
+ * session releases its audio focus when the last note completes, and a session closed while running
+ * plays its end. No session can own it, so the process does: GoModeApplication creates one and closes
+ * it on termination.
+ *
+ * Notes play in order, each after the one before ends plus a short gap, so close events stay two
+ * distinct notes. Each note goes first to [glasses], the connected glasses' buzzer, which returns
+ * whether it plays it; the phone plays only a note the glasses do not, so the wearer hears one.
+ * Either way, a note completes after its duration. close() stops every note; each still releases its
+ * track and runs its completion, so no session keeps audio focus.
+ *
+ * An owner that prepares before its session exists, such as a glasses gesture or a car dial, plays the
+ * start command's note through [startRequested]; the session's own [VoiceChimeNote.CONNECTING] then
+ * plays nothing. Notes start, release their track, and complete on the main thread; rendering,
+ * building, and starting the track, which calls the audio server, run on backgroundDispatcher,
+ * Dispatchers.Default unless a unit test passes one on its scheduler.
+ */
 internal class VoiceChimes(
     private val backgroundDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val glasses: (List<GlassesTone>) -> Boolean = { false },
-) : AutoCloseable {
+) : VoiceChimePlayer,
+    AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var lastNote: Job? = null
 
-    // Each session gets its own player, so one session's chime never cuts another's short.
-    fun player(): VoiceChimePlayer = AndroidVoiceChime(scope, backgroundDispatcher, glasses)
+    // The start that an owner announced and no session has taken yet.
+    private var announcedStart: StartRequest? = null
+
+    /** A start command whose owner announced it; pass it to [startAbandoned]. */
+    class StartRequest internal constructor()
+
+    /**
+     * Plays [VoiceChimeNote.CONNECTING] for a start command that reaches its session later. The next
+     * session start takes it over.
+     */
+    fun startRequested(): StartRequest {
+        val request = StartRequest()
+        announcedStart = request
+        enqueue(VoiceChimeNote.CONNECTING) {}
+        return request
+    }
+
+    /** Ends [request] with the end notes if no session took it over: the start failed before one began. */
+    fun startAbandoned(request: StartRequest) {
+        if (announcedStart !== request) return
+        announcedStart = null
+        enqueue(VoiceChimeNote.DISCONNECTING) {}
+        enqueue(VoiceChimeNote.DISCONNECTED) {}
+    }
+
+    override fun play(
+        note: VoiceChimeNote,
+        onComplete: () -> Unit,
+    ) {
+        if (note == VoiceChimeNote.CONNECTING && announcedStart != null) {
+            announcedStart = null
+            onComplete()
+            return
+        }
+        enqueue(note, onComplete)
+    }
 
     override fun close() {
         scope.cancel()
     }
-}
 
-private class AndroidVoiceChime(
-    private val scope: CoroutineScope,
-    private val backgroundDispatcher: CoroutineDispatcher,
-    private val glasses: (List<GlassesTone>) -> Boolean,
-) : VoiceChimePlayer {
-    private var playbackJob: Job? = null
-
-    override fun playConnected() {
-        play(VoiceChimeCue.CONNECTED)
-    }
-
-    override fun playDisconnected(onComplete: () -> Unit) {
-        play(VoiceChimeCue.DISCONNECTED, onComplete)
-    }
-
-    // A replacement or the owner's cancellation stops playback early; onComplete still runs once, on
-    // the main thread. UNDISPATCHED runs the body even when its owner is already closed, so its finally
-    // block always runs. withContext returns only after its block, so finally sees the track it built.
-    private fun play(
-        cue: VoiceChimeCue,
-        onComplete: (() -> Unit)? = null,
+    // The owner's cancellation stops playback early; onComplete still runs once, on the main thread.
+    // UNDISPATCHED runs the body even when its owner is already closed, so its finally block always runs.
+    // withContext returns only after its block, so finally sees the track it built.
+    private fun enqueue(
+        note: VoiceChimeNote,
+        onComplete: () -> Unit,
     ) {
-        val onGlasses = glasses(voiceChimeTones(cue))
-        playbackJob?.cancel()
-        playbackJob =
+        val previous = lastNote
+        lastNote =
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 var track: AudioTrack? = null
                 try {
+                    previous?.join()
+                    val onGlasses = glasses(listOf(GlassesTone(note.frequencyHz.roundToInt(), NOTE_DURATION_MS)))
                     if (!onGlasses) {
                         withContext(backgroundDispatcher) {
-                            val samples = renderVoiceChime(voiceChimeFrequencies(cue))
+                            val samples = renderVoiceChimeNote(note.frequencyHz)
                             val built = buildVoiceChimeTrack(samples.size).also { track = it }
                             built.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
                             ensureActive()
                             built.play()
                         }
                     }
-                    delay(voiceChimeDurationMs())
+                    delay((NOTE_DURATION_MS + NOTE_GAP_MS).toLong())
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
                     Log.w(TAG, "Could not play voice chime", error)
                 } finally {
                     track?.release()
-                    onComplete?.invoke()
+                    onComplete()
                 }
             }
     }
@@ -170,25 +232,18 @@ private fun buildVoiceChimeTrack(sampleCount: Int): AudioTrack {
         .build()
 }
 
-internal fun renderVoiceChime(frequencies: DoubleArray): ShortArray {
+// One sine note of NOTE_DURATION_MS that fades in and out over ENVELOPE_MS, so it starts and ends silent.
+internal fun renderVoiceChimeNote(frequencyHz: Double): ShortArray {
     val noteSamples = NOTE_DURATION_MS * SAMPLE_RATE / 1_000
-    val gapSamples = NOTE_GAP_MS * SAMPLE_RATE / 1_000
     val envelopeSamples = ENVELOPE_MS * SAMPLE_RATE / 1_000
-    val samples = ShortArray(noteSamples * frequencies.size + gapSamples * (frequencies.size - 1))
-    frequencies.forEachIndexed { noteIndex, frequency ->
-        val noteOffset = noteIndex * (noteSamples + gapSamples)
-        repeat(noteSamples) { sampleIndex ->
-            val envelope =
-                minOf(
-                    1.0,
-                    sampleIndex.toDouble() / envelopeSamples,
-                    (noteSamples - sampleIndex - 1).toDouble() / envelopeSamples,
-                )
-            val wave = sin(2.0 * PI * frequency * sampleIndex / SAMPLE_RATE)
-            samples[noteOffset + sampleIndex] = (wave * envelope * CHIME_GAIN * Short.MAX_VALUE).toInt().toShort()
-        }
+    return ShortArray(noteSamples) { sampleIndex ->
+        val envelope =
+            minOf(
+                1.0,
+                sampleIndex.toDouble() / envelopeSamples,
+                (noteSamples - sampleIndex - 1).toDouble() / envelopeSamples,
+            )
+        val wave = sin(2.0 * PI * frequencyHz * sampleIndex / SAMPLE_RATE)
+        (wave * envelope * CHIME_GAIN * Short.MAX_VALUE).toInt().toShort()
     }
-    return samples
 }
-
-private fun voiceChimeDurationMs(): Long = (NOTE_DURATION_MS * 2 + NOTE_GAP_MS).toLong()

@@ -1278,7 +1278,15 @@ class DeviceVoiceSessionTest {
             assertTrue(reply.final)
             assertTrue(speech.spoken.isEmpty())
             session.close()
-            assertEquals(listOf("connected", "disconnected"), chimes.events)
+            assertEquals(
+                listOf(
+                    VoiceChimeNote.CONNECTING,
+                    VoiceChimeNote.CONNECTED,
+                    VoiceChimeNote.DISCONNECTING,
+                    VoiceChimeNote.DISCONNECTED,
+                ),
+                chimes.events,
+            )
         }
 
     // A stream such as the glasses' microphone has no echo cancellation, so the conversation plays no speech.
@@ -1422,14 +1430,15 @@ class DeviceVoiceSessionTest {
             val (session, ready) = readyGatewaySession(calls, chimes)
             ready()
             assertEquals(1, calls.activated)
-            assertEquals(emptyList<String>(), chimes.events)
+            assertEquals(listOf(VoiceChimeNote.CONNECTING), chimes.events)
             calls.answerActivation()
-            assertEquals(listOf("connected"), chimes.events)
+            assertEquals(listOf(VoiceChimeNote.CONNECTING, VoiceChimeNote.CONNECTED), chimes.events)
             session.close()
         }
 
+    // A hang-up while starting still marks its command and completion, and a late activation adds nothing.
     @Test
-    fun `voice that ends before Telecom has the call active plays no chime`() =
+    fun `voice that ends before Telecom has the call active chimes its end without its readiness`() =
         runTest {
             val chimes = VoiceChimeTest.RecordingVoiceChimePlayer()
             val calls = FakeVoiceCallController(answerActivation = false)
@@ -1437,7 +1446,47 @@ class DeviceVoiceSessionTest {
             ready()
             session.disconnect("test")
             calls.answerActivation()
-            assertEquals(emptyList<String>(), chimes.events)
+            assertEquals(
+                listOf(VoiceChimeNote.CONNECTING, VoiceChimeNote.DISCONNECTING, VoiceChimeNote.DISCONNECTED),
+                chimes.events,
+            )
+            session.close()
+        }
+
+    // The end's second note marks the call's end, which Telecom completes after the hang-up command.
+    @Test
+    fun `the end's completion note waits until Telecom has ended the call`() =
+        runTest {
+            val chimes = VoiceChimeTest.RecordingVoiceChimePlayer()
+            val calls = FakeVoiceCallController(answerEnd = false)
+            val (session, ready) = readyGatewaySession(calls, chimes)
+            ready()
+            session.disconnect("test")
+            assertEquals(VoiceChimeNote.DISCONNECTING, chimes.events.last())
+            calls.answerEnd()
+            assertEquals(VoiceChimeNote.DISCONNECTED, chimes.events.last())
+            session.close()
+            assertEquals(1, chimes.events.count { it == VoiceChimeNote.DISCONNECTED })
+        }
+
+    // A failure ends voice like a hang-up does.
+    @Test
+    fun `a failure chimes the end once Telecom has ended the call`() =
+        runTest {
+            val chimes = VoiceChimeTest.RecordingVoiceChimePlayer()
+            val calls = FakeVoiceCallController()
+            val (session, ready) = readyGatewaySession(calls, chimes)
+            ready()
+            session.setError("test failure")
+            assertEquals(
+                listOf(
+                    VoiceChimeNote.CONNECTING,
+                    VoiceChimeNote.CONNECTED,
+                    VoiceChimeNote.DISCONNECTING,
+                    VoiceChimeNote.DISCONNECTED,
+                ),
+                chimes.events,
+            )
             session.close()
         }
 
@@ -3881,11 +3930,13 @@ class DeviceVoiceSessionTest {
         }
     }
 
-    // With [answerActivation] false, Telecom answers activate only when the test calls answerActivation().
+    // With [answerActivation] false, Telecom answers activate only when the test calls answerActivation();
+    // with [answerEnd] false, it reports a local end only when the test calls answerEnd().
     private class FakeVoiceCallController(
         private val supported: Boolean = true,
         private val startResult: Boolean = true,
         private val answerActivation: Boolean = true,
+        private val answerEnd: Boolean = true,
     ) : VoiceCallController {
         val audio = MutableStateFlow(CallAudioState())
         override val audioState = audio
@@ -3933,9 +3984,17 @@ class DeviceVoiceSessionTest {
             pendingActivation = null
         }
 
-        override fun endLocal() {
-            if (telecomEnded) return
+        private var pendingEnd: (() -> Unit)? = null
+
+        override fun endLocal(onEnded: () -> Unit) {
+            if (telecomEnded) return onEnded()
             endedLocal++
+            if (answerEnd) onEnded() else pendingEnd = onEnded
+        }
+
+        fun answerEnd() {
+            pendingEnd?.invoke()
+            pendingEnd = null
         }
 
         fun telecomDisconnect(error: String? = null) {

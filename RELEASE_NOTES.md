@@ -144,6 +144,9 @@
 - Even G2 glasses on Faceclaw firmware play the voice connection and disconnection chimes on their buzzer,
   and the phone stays silent: two rising notes when voice starts listening, two falling notes when it ends. The Even G2
   SDK adds `G2Connection.play(tones)` and `G2Tone`; stock firmware drops the sounds.
+- Android splits each voice chime: the first note plays as soon as a start or hang-up arrives, such as a glasses
+  gesture, a car dial, or the hang-up button, and the second once voice is listening or has fully ended, so the
+  pause between them varies. A hang-up while voice is still starting now chimes too.
 - With speech **Off**, Android still plays the voice connection and disconnection chimes; it plays no speech
   or thinking music. Before, it played no chimes either.
 - The Even G2 SDK's `G2Glasses.connect()` returns the session's `G2Connection`, which owns that session's

@@ -276,7 +276,7 @@ internal class TelecomCallController(
         }
     }
 
-    override fun endLocal() {
+    override fun endLocal(onEnded: () -> Unit) {
         // Mark the call terminal so later callbacks from it are ignored.
         val wasActive = activeCall
         val control = controlScope
@@ -288,11 +288,12 @@ internal class TelecomCallController(
         // A Telecom-initiated hang-up already ends the call; a second disconnect fails.
         if (endedByTelecom) {
             endpointUpdatesJob?.cancel()
-            return
+            return onEnded()
         }
-        if (wasActive == 0L) return
-        if (control == null) return
+        // A call still being added has no control yet; addCall's block disconnects it.
+        if (wasActive == 0L || control == null) return onEnded()
         val updates = endpointUpdatesJob
+        // close() cancels the scope only after this job, so onEnded runs.
         disconnectJob =
             scope.launch {
                 try {
@@ -300,6 +301,7 @@ internal class TelecomCallController(
                 } finally {
                     // Core-Telecom 1.0.1 leaves endpoint channels open after disconnect.
                     updates?.cancel()
+                    onEnded()
                 }
             }
     }

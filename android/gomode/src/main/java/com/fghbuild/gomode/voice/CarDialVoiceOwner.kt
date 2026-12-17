@@ -160,6 +160,10 @@ internal class CarDialVoiceOwner(
     private var lifetime: Job? = null
     private var contextUpdates: Job? = null
     private var callController: TelecomCallController? = null
+    private val chimes get() = (context.applicationContext as GoModeApplication).voiceChimes
+
+    // The current attempt's start note, until its session takes it over or the attempt finishes.
+    private var startChime: VoiceChimes.StartRequest? = null
     private val mutableSession = MutableStateFlow<VoiceSessionController?>(null)
     val session = mutableSession.asStateFlow()
     private var modelSelection: LocalModelSelection? = null
@@ -348,6 +352,8 @@ internal class CarDialVoiceOwner(
         attempt?.timing?.finish(VoiceStartupOutcome.SUPERSEDED)
         attempt?.authority?.set(false)
         attempt = next
+        // The dial's note plays now; the call and the page are prepared before the session starts.
+        startChime = chimes.startRequested()
         mutableState.value = mutableState.value.copy(status = CarDialStatus.CONNECTING)
         // Begin foreground ownership while the native Activity is visibly resumed.
         next.timing.enter(VoiceStartupStage.MICROPHONE)
@@ -621,6 +627,8 @@ internal class CarDialVoiceOwner(
         modelSelection = null
         session.value?.close()
         mutableSession.value = null
+        startChime?.let(chimes::startAbandoned)
+        startChime = null
         callController?.close()
         callController = null
         foreground.stop()

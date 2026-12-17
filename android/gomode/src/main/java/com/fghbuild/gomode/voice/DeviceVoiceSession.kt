@@ -120,7 +120,7 @@ internal class DeviceVoiceSession(
         },
     private val thinkingEarcon: ThinkingEarcon = AndroidThinkingEarcon(appContext),
     // Unit tests pass one that records the chimes on the test thread.
-    chimePlayer: VoiceChimePlayer = (appContext.applicationContext as GoModeApplication).voiceChimes.player(),
+    chimePlayer: VoiceChimePlayer = (appContext.applicationContext as GoModeApplication).voiceChimes,
     callController: VoiceCallController = NoopVoiceCallController(),
     beforeServerSwitch: suspend () -> Unit = {},
     private val startupTiming: () -> VoiceStartupTiming? = { null },
@@ -262,6 +262,7 @@ internal class DeviceVoiceSession(
         if (!preserveTranscript) {
             startupTimingOwner = startupTiming()
             silent = settingsRepository.settings.value.voiceSetup.speechOff
+            voiceModeChime.started()
         }
         val timing = startupTimingOwner
         thinkingEarcon.setThinking(false)
@@ -1094,8 +1095,8 @@ internal class DeviceVoiceSession(
         awaitingReply = false
         pendingCancellations = 0
         remoteTurnActive = false
-        voiceModeChime.disconnected { }
-        callController.endLocal()
+        voiceModeChime.ending()
+        callController.endLocal { voiceModeChime.ended() }
         foreground.stop()
         gatewaySetup = null
         voiceState.update { it.copy(transcript = it.transcript.withoutUserDraft()) }
@@ -1112,7 +1113,8 @@ internal class DeviceVoiceSession(
         speech.stopListening()
         suppressReply = true
         pendingNotifications.clear()
-        callController.endLocal()
+        voiceModeChime.ending()
+        callController.endLocal { voiceModeChime.ended() }
         foreground.stop()
         gatewaySetup = null
         voiceState.update { it.copy(micLevel = 0f, transcript = it.transcript.withoutUserDraft()) }
