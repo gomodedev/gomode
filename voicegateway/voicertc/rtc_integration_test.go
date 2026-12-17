@@ -145,17 +145,17 @@ func TestIntegrationVoiceRTCGeminiMute(t *testing.T) {
 	before := make(chan int, 1)
 	after := make(chan struct{}, 1)
 	b := newGeminiFixtureBackend(t, func(ctx context.Context, ws *websocket.Conn) {
-		readGeminiFixture(t, ctx, ws)
-		writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
-		writeGeminiFixture(t, ctx, ws, `{"toolCall":{"functionCalls":[{"id":"mute-call","name":"mute","args":{}}]}}`)
-		if msg := readGeminiFixture(t, ctx, ws); msg["toolResponse"] == nil {
+		readRealtimeFixture(t, ctx, ws)
+		writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
+		writeRealtimeFixture(t, ctx, ws, `{"toolCall":{"functionCalls":[{"id":"mute-call","name":"mute","args":{}}]}}`)
+		if msg := readRealtimeFixture(t, ctx, ws); msg["toolResponse"] == nil {
 			t.Errorf("missing tool response: %v", msg)
 			return
 		}
-		writeGeminiFixture(t, ctx, ws, `{"serverContent":{"turnComplete":true}}`)
+		writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"turnComplete":true}}`)
 		var audio int
 		for {
-			msg := readGeminiFixture(t, ctx, ws)
+			msg := readRealtimeFixture(t, ctx, ws)
 			if msg == nil {
 				return
 			}
@@ -167,7 +167,7 @@ func TestIntegrationVoiceRTCGeminiMute(t *testing.T) {
 				audio++
 			}
 		}
-		if msg := readGeminiFixture(t, ctx, ws); msg["realtimeInput"] == nil {
+		if msg := readRealtimeFixture(t, ctx, ws); msg["realtimeInput"] == nil {
 			t.Errorf("missing audio after mute: %v", msg)
 			return
 		}

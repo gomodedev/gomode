@@ -124,14 +124,14 @@ func TestApplySessionLanguage(t *testing.T) {
 	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
 		t.Parallel()
-		for _, tc := range []struct{ input, want string }{{"", "en-US"}, {"fr-ca", "fr-CA"}, {"en-US", "en-US"}} {
+		for _, tc := range []struct{ input, want, name string }{{"", "en-US", "American English"}, {"fr-ca", "fr-CA", "Canadian French"}, {"en-US", "en-US", "American English"}} {
 			t.Run(tc.input, func(t *testing.T) {
 				t.Parallel()
 				msg := voicev3.SessionSetup{Voice: voicev3.VoiceConfig{Language: tc.input}}
 				if err := applySessionPolicy(&msg); err != nil {
 					t.Fatal(err)
 				}
-				if msg.Voice.Language != tc.want || !strings.Contains(msg.Context.SystemInstruction, "Speak in "+tc.want+".") {
+				if msg.Voice.Language != tc.want || !strings.HasSuffix(msg.Context.SystemInstruction, "\n\nThe user speaks "+tc.name+". Reply in "+tc.name+".") {
 					t.Fatalf("setup = %+v, want language %s", msg, tc.want)
 				}
 			})

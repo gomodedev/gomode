@@ -8,9 +8,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"reflect"
 	"runtime"
 	"slices"
@@ -23,71 +20,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/maruel/genai"
 
-	"github.com/gomodedev/gomode/internal/testlog"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
-
-// realtimeTestTransport routes the configured HTTP transport to a local peer.
-// The real provider authentication wrapper and realtime client remain active.
-type realtimeTestTransport struct {
-	base     http.RoundTripper
-	endpoint *url.URL
-}
-
-func (t *realtimeTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	clone := req.Clone(req.Context())
-	u := *req.URL
-	u.Scheme = t.endpoint.Scheme
-	u.Host = t.endpoint.Host
-	clone.URL = &u
-	return t.base.RoundTrip(clone)
-}
-
-type realtimeFixtureBackend struct {
-	realtimeBridgeBackend
-
-	endpoint *url.URL
-}
-
-func newGeminiFixtureBackend(t *testing.T, script func(context.Context, *websocket.Conn)) *realtimeFixtureBackend {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Goog-Api-Key") != "test-key" || r.URL.RawQuery != "" {
-			t.Error("provider authentication did not use the HTTP header")
-		}
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		t.Cleanup(func() { _ = conn.CloseNow() })
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		t.Cleanup(cancel)
-		script(ctx, conn)
-	}))
-	t.Cleanup(srv.Close)
-	endpoint, err := url.Parse(srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &realtimeFixtureBackend{
-		log: testlog.New(t), provider: "gemini", apiKey: "test-key", model: "gemini-3.8-live",
-		endpoint: endpoint,
-	}
-}
-
-func (b *realtimeFixtureBackend) connect(ctx context.Context, id string, sink backendSink) (backendSession, error) {
-	s, err := b.realtimeBridgeBackend.connect(ctx, id, sink)
-	if err != nil {
-		return nil, err
-	}
-	rs, ok := s.(*realtimeBridgeSession)
-	if !ok {
-		return nil, errors.Join(fmt.Errorf("session is %T", s), s.close())
-	}
-	hc := rs.provider.HTTPClient()
-	hc.Transport = &realtimeTestTransport{base: hc.Transport, endpoint: b.endpoint}
-	return s, nil
-}
 
 func newGeminiGateway(t *testing.T, script func(context.Context, *websocket.Conn)) (*realtimeBridgeSession, *realtimeEventSink) {
 	sink := &realtimeEventSink{events: make(chan struct{}, 1)}
@@ -105,25 +39,6 @@ func newGeminiGateway(t *testing.T, script func(context.Context, *websocket.Conn
 	return s, sink
 }
 
-func readGeminiFixture(t *testing.T, ctx context.Context, ws *websocket.Conn) map[string]any {
-	_, data, err := ws.Read(ctx)
-	if err != nil {
-		t.Error(err)
-		return nil
-	}
-	var msg map[string]any
-	if err := json.Unmarshal(data, &msg); err != nil {
-		t.Error(err)
-	}
-	return msg
-}
-
-func writeGeminiFixture(t *testing.T, ctx context.Context, ws *websocket.Conn, data string) {
-	if err := ws.Write(ctx, websocket.MessageBinary, []byte(data)); err != nil {
-		t.Error(err)
-	}
-}
-
 func TestGeminiBridgeBackend(t *testing.T) {
 	t.Parallel()
 	t.Run("connect", func(t *testing.T) {
@@ -131,13 +46,13 @@ func TestGeminiBridgeBackend(t *testing.T) {
 		setupSeen := make(chan map[string]any, 1)
 		accept := make(chan struct{})
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-			setupSeen <- readGeminiFixture(t, ctx, ws)
+			setupSeen <- readRealtimeFixture(t, ctx, ws)
 			select {
 			case <-accept:
 			case <-ctx.Done():
 				return
 			}
-			writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
+			writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
 			_, _, _ = ws.Read(ctx)
 		})
 		if sink.isReady() {
@@ -175,13 +90,17 @@ func TestGeminiBridgeBackend(t *testing.T) {
 		if _, ok := setup["outputAudioTranscription"].(map[string]any); !ok {
 			t.Fatalf("output transcription must be enabled: %v", setup["outputAudioTranscription"])
 		}
-		voice := as[map[string]any](t, as[map[string]any](t, as[map[string]any](t, generation["speechConfig"])["voiceConfig"])["prebuiltVoiceConfig"])["voiceName"]
+		speech := as[map[string]any](t, generation["speechConfig"])
+		voice := as[map[string]any](t, as[map[string]any](t, speech["voiceConfig"])["prebuiltVoiceConfig"])["voiceName"]
 		if voice != "orus" {
 			t.Fatalf("selected voice: %v", voice)
 		}
+		if speech["languageCode"] != "fr-CA" {
+			t.Fatalf("speech language: %v", speech["languageCode"])
+		}
 		instruction := as[string](t, as[map[string]any](t, as[[]any](t, as[map[string]any](t, setup["systemInstruction"])["parts"])[0])["text"])
 		//nolint:gosmopolitan // Assert the actual provider received the non-Latin fixture unchanged.
-		if !strings.Contains(instruction, "この書庫の資料だけを説明してください。\n\nSpeak in fr-CA.") || !strings.Contains(instruction, "Bonjour 東京") {
+		if !strings.Contains(instruction, "この書庫の資料だけを説明してください。\n\nThe user speaks Canadian French. Reply in Canadian French.") || !strings.Contains(instruction, "Bonjour 東京") {
 			t.Fatalf("instruction: %s", instruction)
 		}
 		hints := as[[]any](t, as[map[string]any](t, setup["inputAudioTranscription"])["languageCodes"])
@@ -216,7 +135,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 	t.Run("response usage", func(t *testing.T) {
 		t.Parallel()
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-			readGeminiFixture(t, ctx, ws)
+			readRealtimeFixture(t, ctx, ws)
 			for _, frame := range []string{
 				`{"setupComplete":{}}`,
 				`{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQACAA=="}}]},"outputTranscription":{"text":"First reply.","finished":true},"generationComplete":true}}`,
@@ -225,7 +144,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 				`{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQACAA=="}}]},"outputTranscription":{"text":"Second reply.","finished":true},"generationComplete":true}}`,
 				`{"serverContent":{"turnComplete":true},"usageMetadata":{"promptTokenCount":20,"responseTokenCount":4,"totalTokenCount":24}}`,
 			} {
-				writeGeminiFixture(t, ctx, ws, frame)
+				writeRealtimeFixture(t, ctx, ws, frame)
 			}
 			_, _, _ = ws.Read(ctx)
 		})
@@ -282,9 +201,9 @@ func TestGeminiBridgeSession(t *testing.T) {
 				cancelCall := make(chan struct{})
 				sent := make(chan map[string]any, 1)
 				s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-					readGeminiFixture(t, ctx, ws)
-					writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
-					writeGeminiFixture(t, ctx, ws, `{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQACAA=="}}]}},"toolCall":{"functionCalls":[{"id":"cancelled-1","name":"lookup","args":{}}]}}`)
+					readRealtimeFixture(t, ctx, ws)
+					writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
+					writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQACAA=="}}]}},"toolCall":{"functionCalls":[{"id":"cancelled-1","name":"lookup","args":{}}]}}`)
 					select {
 					case <-cancelCall:
 					case <-ctx.Done():
@@ -292,9 +211,9 @@ func TestGeminiBridgeSession(t *testing.T) {
 					}
 					// Gemini has removed its correlation before the first normalized event
 					// reaches the gateway; the tool-cancellation event follows the transcript.
-					writeGeminiFixture(t, ctx, ws, `{"serverContent":{"interrupted":true,"outputTranscription":{"text":"stopping"}},"toolCallCancellation":{"ids":["cancelled-1"]}}`)
-					sent <- readGeminiFixture(t, ctx, ws)
-					writeGeminiFixture(t, ctx, ws, `{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AwA="}}]},"outputTranscription":{"text":"next","finished":true},"turnComplete":true}}`)
+					writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"interrupted":true,"outputTranscription":{"text":"stopping"}},"toolCallCancellation":{"ids":["cancelled-1"]}}`)
+					sent <- readRealtimeFixture(t, ctx, ws)
+					writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AwA="}}]},"outputTranscription":{"text":"next","finished":true},"turnComplete":true}}`)
 					_, _, _ = ws.Read(ctx)
 				})
 				reached, release := make(chan struct{}, 1), make(chan struct{})
@@ -359,16 +278,16 @@ func TestGeminiBridgeSession(t *testing.T) {
 		setups := make(chan map[string]any, 1)
 		sent := make(chan map[string]any, 1)
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-			setups <- readGeminiFixture(t, ctx, ws)
-			writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
+			setups <- readRealtimeFixture(t, ctx, ws)
+			writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
 			// The turn ends while the async call is pending.
-			writeGeminiFixture(t, ctx, ws, `{"toolCall":{"functionCalls":[{"id":"bg-1","name":"find","args":{}}]}}`)
-			writeGeminiFixture(t, ctx, ws, `{"serverContent":{"outputTranscription":{"text":"Checking.","finished":true},"turnComplete":true}}`)
-			sent <- readGeminiFixture(t, ctx, ws)
-			writeGeminiFixture(t, ctx, ws, `{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQA="}}]},"outputTranscription":{"text":"Found it.","finished":true},"turnComplete":true}}`)
-			writeGeminiFixture(t, ctx, ws, `{"toolCall":{"functionCalls":[{"id":"bg-2","name":"find","args":{}}]}}`)
-			writeGeminiFixture(t, ctx, ws, `{"toolCallCancellation":{"ids":["bg-2"]}}`)
-			sent <- readGeminiFixture(t, ctx, ws)
+			writeRealtimeFixture(t, ctx, ws, `{"toolCall":{"functionCalls":[{"id":"bg-1","name":"find","args":{}}]}}`)
+			writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"outputTranscription":{"text":"Checking.","finished":true},"turnComplete":true}}`)
+			sent <- readRealtimeFixture(t, ctx, ws)
+			writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQA="}}]},"outputTranscription":{"text":"Found it.","finished":true},"turnComplete":true}}`)
+			writeRealtimeFixture(t, ctx, ws, `{"toolCall":{"functionCalls":[{"id":"bg-2","name":"find","args":{}}]}}`)
+			writeRealtimeFixture(t, ctx, ws, `{"toolCallCancellation":{"ids":["bg-2"]}}`)
+			sent <- readRealtimeFixture(t, ctx, ws)
 			_, _, _ = ws.Read(ctx)
 		})
 		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","context":{"systemInstruction":"test"},"tools":[{"name":"lookup"},{"name":"find","readOnly":true,"async":true}]}`)); err != nil {
@@ -421,10 +340,10 @@ func TestGeminiBridgeSession(t *testing.T) {
 			replaced := make(chan error, 1)
 			var conns atomic.Int32
 			s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-				setups <- readGeminiFixture(t, ctx, ws)
-				writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
+				setups <- readRealtimeFixture(t, ctx, ws)
+				writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
 				if conns.Add(1) == 2 {
-					writeGeminiFixture(t, ctx, ws, `{"serverContent":{"outputTranscription":{"text":"resumed","finished":true},"turnComplete":true}}`)
+					writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"outputTranscription":{"text":"resumed","finished":true},"turnComplete":true}}`)
 					_, _, _ = ws.Read(ctx)
 					return
 				}
@@ -435,7 +354,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 					`{"sessionResumptionUpdate":{"resumable":false}}`,
 					`{"serverContent":{"outputTranscription":{"text":"before","finished":true},"turnComplete":true},"sessionResumptionUpdate":{"newHandle":"idle","resumable":true}}`,
 				} {
-					writeGeminiFixture(t, ctx, ws, frame)
+					writeRealtimeFixture(t, ctx, ws, frame)
 				}
 				// The gateway, not the fixture's deadline, must end this connection.
 				_, _, err := ws.Read(ctx)
@@ -479,7 +398,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 					release := make(chan struct{})
 					var conns atomic.Int32
 					s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-						setups <- readGeminiFixture(t, ctx, ws)
+						setups <- readRealtimeFixture(t, ctx, ws)
 						second := conns.Add(1) == 2
 						if second {
 							select {
@@ -488,9 +407,9 @@ func TestGeminiBridgeSession(t *testing.T) {
 								return
 							}
 						}
-						writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
+						writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
 						if second {
-							sent <- readGeminiFixture(t, ctx, ws)
+							sent <- readRealtimeFixture(t, ctx, ws)
 							_, _, _ = ws.Read(ctx)
 							return
 						}
@@ -499,7 +418,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 							`{"serverContent":{"outputTranscription":{"text":"Checking.","finished":true},"turnComplete":true},"sessionResumptionUpdate":{"newHandle":"idle","resumable":true}}`,
 							`{"goAway":{"timeLeft":"50s"}}`,
 						} {
-							writeGeminiFixture(t, ctx, ws, frame)
+							writeRealtimeFixture(t, ctx, ws, frame)
 						}
 						_, _, _ = ws.Read(ctx)
 					})
@@ -579,10 +498,10 @@ func TestGeminiBridgeSession(t *testing.T) {
 			connected := make(chan struct{})
 			var conns atomic.Int32
 			s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-				setups <- readGeminiFixture(t, ctx, ws)
-				writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
+				setups <- readRealtimeFixture(t, ctx, ws)
+				writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
 				if conns.Add(1) == 2 {
-					sent <- readGeminiFixture(t, ctx, ws)
+					sent <- readRealtimeFixture(t, ctx, ws)
 					_, _, _ = ws.Read(ctx)
 					return
 				}
@@ -591,8 +510,8 @@ func TestGeminiBridgeSession(t *testing.T) {
 				case <-ctx.Done():
 					return
 				}
-				writeGeminiFixture(t, ctx, ws, `{"sessionResumptionUpdate":{"newHandle":"before-call","resumable":true}}`)
-				writeGeminiFixture(t, ctx, ws, `{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQACAA=="}}]}},"toolCall":{"functionCalls":[{"id":"call-1","name":"lookup","args":{}}]}}`)
+				writeRealtimeFixture(t, ctx, ws, `{"sessionResumptionUpdate":{"newHandle":"before-call","resumable":true}}`)
+				writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQACAA=="}}]}},"toolCall":{"functionCalls":[{"id":"call-1","name":"lookup","args":{}}]}}`)
 				_ = ws.Close(websocket.StatusPolicyViolation, "connection reset")
 			})
 			// The barrier holds the swap after it starts, so the host result below
@@ -646,8 +565,8 @@ func TestGeminiBridgeSession(t *testing.T) {
 			var conns atomic.Int32
 			s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
 				conns.Add(1)
-				readGeminiFixture(t, ctx, ws)
-				writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
+				readRealtimeFixture(t, ctx, ws)
+				writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
 				select {
 				case <-connected:
 				case <-ctx.Done():
@@ -669,13 +588,13 @@ func TestGeminiBridgeSession(t *testing.T) {
 		t.Parallel()
 		sent := make(chan []map[string]any, 1)
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-			readGeminiFixture(t, ctx, ws)
-			writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
-			messages := []map[string]any{readGeminiFixture(t, ctx, ws), readGeminiFixture(t, ctx, ws)}
-			writeGeminiFixture(t, ctx, ws, `{"toolCall":{"functionCalls":[{"name":"lookup","args":{"key":7}}]}}`)
-			messages = append(messages, readGeminiFixture(t, ctx, ws))
+			readRealtimeFixture(t, ctx, ws)
+			writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
+			messages := []map[string]any{readRealtimeFixture(t, ctx, ws), readRealtimeFixture(t, ctx, ws)}
+			writeRealtimeFixture(t, ctx, ws, `{"toolCall":{"functionCalls":[{"name":"lookup","args":{"key":7}}]}}`)
+			messages = append(messages, readRealtimeFixture(t, ctx, ws))
 			sent <- messages
-			writeGeminiFixture(t, ctx, ws, `{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQACAA=="}}]},"outputTranscription":{"text":"done","finished":true},"turnComplete":true}}`)
+			writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQACAA=="}}]},"outputTranscription":{"text":"done","finished":true},"turnComplete":true}}`)
 			_, _, _ = ws.Read(ctx)
 		})
 		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","voice":{"name":"Kore"},"context":{"systemInstruction":"test"},"tools":[{"name":"lookup"}]}`)); err != nil {
@@ -764,8 +683,8 @@ func TestGeminiBridgeSession(t *testing.T) {
 		t.Parallel()
 		setups := make(chan map[string]any, 1)
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-			setups <- readGeminiFixture(t, ctx, ws)
-			writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
+			setups <- readRealtimeFixture(t, ctx, ws)
+			writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
 			_, _, _ = ws.Read(ctx)
 		})
 		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","context":{}}`)); err != nil {
@@ -773,7 +692,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 		}
 		setup := as[map[string]any](t, (<-setups)["setup"])
 		instruction := as[string](t, as[map[string]any](t, as[[]any](t, as[map[string]any](t, setup["systemInstruction"])["parts"])[0])["text"])
-		if strings.Count(instruction, "Speak in en-US.") != 1 {
+		if strings.Count(instruction, "Reply in American English.") != 1 {
 			t.Fatalf("empty server instructions must receive common policy exactly once: %q", instruction)
 		}
 		if !sink.isReady() {
@@ -784,7 +703,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 		t.Parallel()
 		seen := make(chan struct{})
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-			readGeminiFixture(t, ctx, ws)
+			readRealtimeFixture(t, ctx, ws)
 			close(seen)
 			_, _, _ = ws.Read(ctx)
 		})
@@ -808,9 +727,9 @@ func TestGeminiBridgeSession(t *testing.T) {
 	t.Run("receive failure", func(t *testing.T) {
 		t.Parallel()
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-			readGeminiFixture(t, ctx, ws)
-			writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
-			writeGeminiFixture(t, ctx, ws, `{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"bad","data":"AAAA"}}]}}}`)
+			readRealtimeFixture(t, ctx, ws)
+			writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
+			writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"bad","data":"AAAA"}}]}}}`)
 			_, _, _ = ws.Read(ctx)
 		})
 		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","context":{"systemInstruction":"test"}}`)); err != nil {

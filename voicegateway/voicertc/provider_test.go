@@ -7,11 +7,17 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/gomodedev/gomode/internal/testlog"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
@@ -292,6 +298,73 @@ func (s *realtimeEventSink) waitForKind(t *testing.T, kind voicev3.MessageKind, 
 	}
 }
 
+func TestRealtimeBridgeSessionRetriesWithoutOutputLanguage(t *testing.T) {
+	t.Parallel()
+	for _, provider := range []string{"openai", "openairesponses"} {
+		t.Run(provider, func(t *testing.T) {
+			t.Parallel()
+			var dials atomic.Int32
+			updates := make(chan map[string]any, 1)
+			endpoint := newRealtimeFixtureEndpoint(t, func(r *http.Request) {
+				dials.Add(1)
+				if r.Header.Get("Authorization") != "Bearer test-key" {
+					t.Error("provider authentication did not use the HTTP header")
+				}
+			}, func(ctx context.Context, ws *websocket.Conn) {
+				writeRealtimeFixture(t, ctx, ws, `{"type":"session.created","event_id":"e0","session":{"id":"sess_1","type":"realtime","instructions":"","output_modalities":["audio"],"audio":{"input":{"format":{"type":"audio/pcm","rate":24000},"turn_detection":null,"transcription":null},"output":{"format":{"type":"audio/pcm","rate":24000}}},"tools":[]}}`)
+				update := readRealtimeFixture(t, ctx, ws)
+				session, ok := update["session"].(map[string]any)
+				if !ok {
+					t.Errorf("setup: %v", update)
+					return
+				}
+				updates <- update
+				// Echo the requested session so genai accepts every field.
+				session["id"] = "sess_1"
+				b, err := json.Marshal(map[string]any{"type": "session.updated", "event_id": "e1", "session": session})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				writeRealtimeFixture(t, ctx, ws, string(b))
+				_, _, _ = ws.Read(ctx)
+			})
+			backend := &realtimeFixtureBackend{
+				log: testlog.New(t), provider: provider, apiKey: "test-key", model: "gpt-realtime-2.1",
+				endpoint: endpoint,
+			}
+			sink := &realtimeEventSink{events: make(chan struct{}, 1)}
+			session, err := backend.connect(t.Context(), "gateway-fixture", sink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := as[*realtimeBridgeSession](t, session)
+			t.Cleanup(func() {
+				if err := s.close(); err != nil {
+					t.Error(err)
+				}
+			})
+			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","voice":{"language":"fr-CA"},"context":{"systemInstruction":"Answer briefly."}}`)); err != nil {
+				t.Fatal(err)
+			}
+			if !sink.isReady() {
+				t.Fatal("session did not become ready")
+			}
+			config := as[map[string]any](t, (<-updates)["session"])
+			output := as[map[string]any](t, as[map[string]any](t, config["audio"])["output"])
+			if _, ok := output["language"]; ok {
+				t.Fatalf("audio.output carries a language: %v", output)
+			}
+			if instruction := as[string](t, config["instructions"]); !strings.HasSuffix(instruction, "Answer briefly.\n\nThe user speaks Canadian French. Reply in Canadian French.") {
+				t.Fatalf("instructions: %q", instruction)
+			}
+			if n := dials.Load(); n != 1 {
+				t.Fatalf("%d connections dialed, want 1", n)
+			}
+		})
+	}
+}
+
 func TestRealtimeBridgeSessionReportsProviderErrorsAsRecoverable(t *testing.T) {
 	t.Parallel()
 	sink := &captureSink{}
@@ -487,5 +560,95 @@ func TestRealtimeBridgeSessionHonorsAudioCommit(t *testing.T) {
 				t.Fatalf("commit = %v, want %v", committed, tc.commit)
 			}
 		})
+	}
+}
+
+// realtimeTestTransport routes the configured HTTP transport to a local peer.
+// The real provider authentication wrapper and realtime client remain active.
+type realtimeTestTransport struct {
+	base     http.RoundTripper
+	endpoint *url.URL
+}
+
+func (t *realtimeTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	u := *req.URL
+	u.Scheme = t.endpoint.Scheme
+	u.Host = t.endpoint.Host
+	clone.URL = &u
+	return t.base.RoundTrip(clone)
+}
+
+type realtimeFixtureBackend struct {
+	realtimeBridgeBackend
+
+	endpoint *url.URL
+}
+
+func newGeminiFixtureBackend(t *testing.T, script func(context.Context, *websocket.Conn)) *realtimeFixtureBackend {
+	endpoint := newRealtimeFixtureEndpoint(t, func(r *http.Request) {
+		if r.Header.Get("X-Goog-Api-Key") != "test-key" || r.URL.RawQuery != "" {
+			t.Error("provider authentication did not use the HTTP header")
+		}
+	}, script)
+	return &realtimeFixtureBackend{
+		log: testlog.New(t), provider: "gemini", apiKey: "test-key", model: "gemini-3.8-live",
+		endpoint: endpoint,
+	}
+}
+
+func (b *realtimeFixtureBackend) connect(ctx context.Context, id string, sink backendSink) (backendSession, error) {
+	s, err := b.realtimeBridgeBackend.connect(ctx, id, sink)
+	if err != nil {
+		return nil, err
+	}
+	rs, ok := s.(*realtimeBridgeSession)
+	if !ok {
+		return nil, errors.Join(fmt.Errorf("session is %T", s), s.close())
+	}
+	hc := rs.provider.HTTPClient()
+	hc.Transport = &realtimeTestTransport{base: hc.Transport, endpoint: b.endpoint}
+	return s, nil
+}
+
+// newRealtimeFixtureEndpoint serves each WebSocket connection with script
+// after onRequest inspects its upgrade request.
+func newRealtimeFixtureEndpoint(t *testing.T, onRequest func(*http.Request), script func(context.Context, *websocket.Conn)) *url.URL {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		onRequest(r)
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		t.Cleanup(cancel)
+		script(ctx, conn)
+	}))
+	t.Cleanup(srv.Close)
+	endpoint, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return endpoint
+}
+
+func readRealtimeFixture(t *testing.T, ctx context.Context, ws *websocket.Conn) map[string]any {
+	_, data, err := ws.Read(ctx)
+	if err != nil {
+		t.Error(err)
+		return nil
+	}
+	var msg map[string]any
+	if err := json.Unmarshal(data, &msg); err != nil {
+		t.Error(err)
+	}
+	return msg
+}
+
+func writeRealtimeFixture(t *testing.T, ctx context.Context, ws *websocket.Conn, data string) {
+	if err := ws.Write(ctx, websocket.MessageBinary, []byte(data)); err != nil {
+		t.Error(err)
 	}
 }

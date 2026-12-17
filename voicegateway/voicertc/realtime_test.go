@@ -1097,8 +1097,8 @@ func TestLlamaRealtimeSession(t *testing.T) {
 				})
 				ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 				t.Cleanup(cancel)
-				writeGeminiFixture(t, ctx, ws, `{"type":"session.created","session":{"id":"local","type":"realtime","instructions":"","output_modalities":null,"tools":[],"max_output_tokens":"inf","audio":{"input":{"format":{"type":"audio/pcm","rate":24000},"turn_detection":null},"output":{"format":{"type":"audio/pcm","rate":24000}}}}}`)
-				setup := readGeminiFixture(t, ctx, ws)
+				writeRealtimeFixture(t, ctx, ws, `{"type":"session.created","session":{"id":"local","type":"realtime","instructions":"","output_modalities":null,"tools":[],"max_output_tokens":"inf","audio":{"input":{"format":{"type":"audio/pcm","rate":24000},"turn_detection":null},"output":{"format":{"type":"audio/pcm","rate":24000}}}}}`)
+				setup := readRealtimeFixture(t, ctx, ws)
 				close(accepted)
 				select {
 				case <-release:
@@ -1113,7 +1113,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 				if mode, ok := session["output_modalities"]; !ok || mode != nil {
 					t.Errorf("output mode must let the model choose tool calls or speech: %v", session)
 				}
-				if instruction, ok := session["instructions"].(string); !ok || !strings.HasPrefix(instruction, "Respond with function calls, and interleaved text and audio.\n\n") || !strings.Contains(instruction, "Speak concisely\n\nSpeak in en-AU.\n") || !strings.HasSuffix(instruction, "List of tools:") {
+				if instruction, ok := session["instructions"].(string); !ok || !strings.HasPrefix(instruction, "Respond with function calls, and interleaved text and audio.\n\n") || !strings.Contains(instruction, "Speak concisely\n\nThe user speaks Australian English. Reply in Australian English.\n") || !strings.HasSuffix(instruction, "List of tools:") {
 					t.Errorf("tool-enabled instructions: %v", session["instructions"])
 				}
 				session["id"] = "local"
@@ -1122,12 +1122,12 @@ func TestLlamaRealtimeSession(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				writeGeminiFixture(t, ctx, ws, string(raw))
+				writeRealtimeFixture(t, ctx, ws, string(raw))
 				if _, _, err := ws.Read(ctx); err != nil {
 					return
 				}
 				// Even machine correlation fields can echo private tool content.
-				writeGeminiFixture(t, ctx, ws, `{"type":"error","error":{"code":"PRIVATE_RESULT","message":"bad tool output: PRIVATE_RESULT"}}`)
+				writeRealtimeFixture(t, ctx, ws, `{"type":"error","error":{"code":"PRIVATE_RESULT","message":"bad tool output: PRIVATE_RESULT"}}`)
 			}))
 			t.Cleanup(srv.Close)
 			b, err := newLlamaRealtimeBackend(t.Context(), slog.New(slog.NewTextHandler(&logs, nil)), &voicegateway.RealtimeConfig{Provider: "llamacpp", Server: voicegateway.ModelServer(srv.URL), Slots: 1})
@@ -1236,8 +1236,8 @@ func TestLlamaRealtimeSession(t *testing.T) {
 								t.Error(err)
 								return
 							}
-							writeGeminiFixture(t, ctx, ws, string(data))
-							update := readGeminiFixture(t, ctx, ws)
+							writeRealtimeFixture(t, ctx, ws, string(data))
+							update := readRealtimeFixture(t, ctx, ws)
 							session, ok := update["session"].(map[string]any)
 							if !ok {
 								t.Errorf("session.update session = %T", update["session"])
@@ -1249,7 +1249,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 								t.Error(err)
 								return
 							}
-							writeGeminiFixture(t, ctx, ws, string(data))
+							writeRealtimeFixture(t, ctx, ws, string(data))
 							if _, _, err := ws.Read(ctx); err == nil {
 								t.Error("gateway sent input before rejecting native media")
 							}

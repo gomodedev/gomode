@@ -1070,11 +1070,11 @@ func TestIndependentSpeechStages(t *testing.T) {
 					}
 					defer func() { _ = ws.CloseNow() }()
 					ctx := r.Context()
-					writeGeminiFixture(t, ctx, ws, `{"type":"session.created","session":{"type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":16000}}}}}`)
-					for msg := readGeminiFixture(t, ctx, ws); msg != nil && msg["type"] != "input_audio_buffer.commit"; msg = readGeminiFixture(t, ctx, ws) {
+					writeRealtimeFixture(t, ctx, ws, `{"type":"session.created","session":{"type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":16000}}}}}`)
+					for msg := readRealtimeFixture(t, ctx, ws); msg != nil && msg["type"] != "input_audio_buffer.commit"; msg = readRealtimeFixture(t, ctx, ws) {
 					}
 					requests <- "asr:" + model
-					writeGeminiFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","item_id":"u","transcript":"Hello"}`)
+					writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","item_id":"u","transcript":"Hello"}`)
 					_, _, _ = ws.Read(ctx)
 				default:
 					t.Errorf("unexpected request %s", r.URL.Path)

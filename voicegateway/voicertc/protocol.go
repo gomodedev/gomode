@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/maruel/genai"
@@ -118,12 +119,17 @@ func applySessionPolicy(msg *voicev3.SessionSetup) error {
 		return fmt.Errorf("invalid voice.language %q", tag)
 	}
 	msg.Voice.Language = parsed.String()
-	// Native-audio Gemini does not support speechConfig.languageCode. The system
-	// instruction selects its output language; transcription has a separate hint.
-	// Checked against https://ai.google.dev/gemini-api/docs/live-api/capabilities
-	// and googleapis/go-genai 5fed9374ce1a (types.go, live.go, live_converters.go).
-	msg.Context.SystemInstruction = policy.Render(msg.Context.SystemInstruction, msg.Voice.Language)
+	// The policy's language line names the user's language and the reply
+	// language for every backend.
+	msg.Context.SystemInstruction = policy.Render(msg.Context.SystemInstruction, parsed)
 	return nil
+}
+
+// rejectsOption reports whether err is a [base.ErrNotSupported] that names
+// option, such as "RealtimeOptionAudio.OutputLanguage".
+func rejectsOption(err error, option string) bool {
+	e, ok := errors.AsType[*base.ErrNotSupported](err)
+	return ok && slices.Contains(e.Options, option)
 }
 
 // baseLanguage returns the ISO 639 base subtag of a validated BCP 47 tag, such

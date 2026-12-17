@@ -19,11 +19,11 @@ func TestGeminiAudioGate(t *testing.T) {
 		t.Parallel()
 		received := make(chan []map[string]any, 1)
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-			readGeminiFixture(t, ctx, ws)
-			writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
+			readRealtimeFixture(t, ctx, ws)
+			writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
 			var messages []map[string]any
 			for {
-				msg := readGeminiFixture(t, ctx, ws)
+				msg := readRealtimeFixture(t, ctx, ws)
 				if msg == nil {
 					return
 				}

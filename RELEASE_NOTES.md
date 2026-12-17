@@ -5,6 +5,14 @@
 - Voice gateways offer **MOSS-Live**, MOSI's full-duplex voice model `moss-live-1.1`, as the `moss-live`
   realtime choice. Set `MOSS_API_KEY`; without it, standalone gateways hide the choice. A copied
   `voice-choices.toml` adds the `[[realtime]]` entry with `provider = "moss"` to offer it.
+- Voice instructions name the session language in English and apply it to both sides of the conversation:
+  the last line reads "The user speaks Canadian French. Reply in Canadian French." for `fr-CA`, where it read
+  "Speak in fr-CA.". This holds for every gateway model and for Android's on-device models, which name it as
+  "French (Canada)". Host instructions are unchanged and still precede the language line. Realtime choices also
+  pass the session language to the model's own reply language setting where genai supports one: MOSS-Live
+  now replies in the session language, as `en` for `en-US`, instead of picking one; a language MOSS does not
+  offer keeps its own choice. Gemini Live gets it as its voice's language and accent; its reply language
+  follows the instruction line, as does OpenAI Realtime's.
 - The `com.fghbuild.gomode/display` extension adds the optional `textSize`: the em size in pixels of the
   client's own glasses text. Android declares 24 on Halo, 20 on stock Even G2, and 30 on Faceclaw Even G2. A
   server that draws text into glasses images sizes it from `textSize` so it reads like the client's text.
@@ -230,3 +238,8 @@
   `gomode.text.v3`, and the SDK import to v3; handle `tool.cancel`; and stop reading `interrupted.source`,
   which v3 removes.
 - In `docs.gomode.dev/guide/voice.md`, change the closing line to the generated v3 API reference.
+- In `docs.gomode.dev/guide/voice.md`, **Audio and text modes**, in the paragraph on common voice instructions:
+  the instructions end with the session language named in English, as the user's language and the reply
+  language, after the MCP server instructions. Realtime models that have their own language settings also
+  receive it: MOSS-Live as its reply language when MOSS offers that language, Gemini Live as its voice's
+  language and accent and its input transcription hint.

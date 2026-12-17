@@ -94,7 +94,7 @@ class LocalModelOwnerTest {
             assertTrue(prefill.contains("Use the selected service"))
             assertTrue(prefill.contains("current item: alpha"))
             assertTrue(prefill.contains("\"required\":[\"item\"]"))
-            assertTrue(prefill.contains("fr-CA"))
+            assertTrue(prefill.contains("Reply in French (Canada)."))
             assertNull(shadowOf(app).nextStartedService)
             assertNull(shadowOf(app).nextStartedActivity)
             owner.close()

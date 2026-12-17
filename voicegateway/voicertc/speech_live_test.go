@@ -643,20 +643,20 @@ func TestLiveASR(t *testing.T) {
 		t.Run("llama.cpp", func(t *testing.T) {
 			t.Parallel()
 			remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
-				writeGeminiFixture(t, ctx, ws, `{"type":"session.created","session":{"type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":16000}}}}}`)
-				for msg := readGeminiFixture(t, ctx, ws); msg != nil; msg = readGeminiFixture(t, ctx, ws) {
+				writeRealtimeFixture(t, ctx, ws, `{"type":"session.created","session":{"type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":16000}}}}}`)
+				for msg := readRealtimeFixture(t, ctx, ws); msg != nil; msg = readRealtimeFixture(t, ctx, ws) {
 					if msg["type"] == "input_audio_buffer.append" {
 						break
 					}
 					t.Errorf("unexpected %v before audio", msg["type"])
 				}
-				writeGeminiFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.delta","item_id":"u","delta":"Revised draft"}`)
-				for msg := readGeminiFixture(t, ctx, ws); msg != nil; msg = readGeminiFixture(t, ctx, ws) {
+				writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.delta","item_id":"u","delta":"Revised draft"}`)
+				for msg := readRealtimeFixture(t, ctx, ws); msg != nil; msg = readRealtimeFixture(t, ctx, ws) {
 					if msg["type"] == "input_audio_buffer.commit" {
 						break
 					}
 				}
-				writeGeminiFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","item_id":"u","transcript":"Final words."}`)
+				writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","item_id":"u","transcript":"Final words."}`)
 				_, _, _ = ws.Read(ctx)
 			})
 			p, err := llamacpp.New(t.Context(), genai.ProviderOptionRemote(remote))
@@ -778,17 +778,17 @@ func TestLiveASR(t *testing.T) {
 				// The peer follows NeMo-Speech.cpp's realtime protocol: JSON
 				// control messages and binary PCM frames.
 				remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
-					writeGeminiFixture(t, ctx, ws, `{"type":"session.created"}`)
-					update := readGeminiFixture(t, ctx, ws)
+					writeRealtimeFixture(t, ctx, ws, `{"type":"session.created"}`)
+					update := readRealtimeFixture(t, ctx, ws)
 					if session, _ := update["session"].(map[string]any); session["language"] != "fr-FR" || session["sample_rate"] != float64(defaultInputSampleRate) {
 						t.Errorf("session.update %v, want fr-FR at %d Hz", update, defaultInputSampleRate)
 					}
-					writeGeminiFixture(t, ctx, ws, `{"type":"session.updated"}`)
+					writeRealtimeFixture(t, ctx, ws, `{"type":"session.updated"}`)
 					if typ, _, err := ws.Read(ctx); err != nil || typ != websocket.MessageBinary {
 						t.Errorf("first input %v, %v; want binary audio", typ, err)
 						return
 					}
-					writeGeminiFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.delta","delta":"Bonjour"}`)
+					writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.delta","delta":"Bonjour"}`)
 					for {
 						typ, data, err := ws.Read(ctx)
 						if err != nil {
@@ -799,8 +799,8 @@ func TestLiveASR(t *testing.T) {
 							break
 						}
 					}
-					writeGeminiFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","transcript":"Bonjour tout le monde."}`)
-					writeGeminiFixture(t, ctx, ws, `{"type":"input_audio_buffer.committed"}`)
+					writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","transcript":"Bonjour tout le monde."}`)
+					writeRealtimeFixture(t, ctx, ws, `{"type":"input_audio_buffer.committed"}`)
 					_, _, _ = ws.Read(ctx)
 				})
 				a := newTestLocalStackASR(t, &voicegateway.ASRConfig{Engine: voicegateway.ASREngineNemoSpeech, Model: string(nemospeech.NemotronASR), Server: voicegateway.ModelServer(remote)})
@@ -844,7 +844,7 @@ func TestLiveASR(t *testing.T) {
 			// The peer follows vosk-server's protocol: a configuration, then
 			// one result per binary PCM message and per end of input.
 			remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
-				if config := readGeminiFixture(t, ctx, ws); !reflect.DeepEqual(config, map[string]any{"config": map[string]any{"sample_rate": float64(defaultInputSampleRate)}}) {
+				if config := readRealtimeFixture(t, ctx, ws); !reflect.DeepEqual(config, map[string]any{"config": map[string]any{"sample_rate": float64(defaultInputSampleRate)}}) {
 					t.Errorf("config %v, want %d Hz", config, defaultInputSampleRate)
 				}
 				for {
@@ -859,9 +859,9 @@ func TestLiveASR(t *testing.T) {
 						}
 						break
 					}
-					writeGeminiFixture(t, ctx, ws, `{"partial" : "turn on"}`)
+					writeRealtimeFixture(t, ctx, ws, `{"partial" : "turn on"}`)
 				}
-				writeGeminiFixture(t, ctx, ws, `{"text" : "turn on the light"}`)
+				writeRealtimeFixture(t, ctx, ws, `{"text" : "turn on the light"}`)
 				_, _, _ = ws.Read(ctx)
 			})
 			c, err := vosk.New(http.DefaultClient, remote, vosk.English)
@@ -917,18 +917,18 @@ func TestLiveASR(t *testing.T) {
 			t.Parallel()
 			const session = `{"request_id":"r","model":"voxtral-mini-transcribe-realtime-3","audio_format":{"encoding":"pcm_s16le","sample_rate":16000}}`
 			remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
-				writeGeminiFixture(t, ctx, ws, `{"type":"session.created","session":`+session+`}`)
-				update := readGeminiFixture(t, ctx, ws)
+				writeRealtimeFixture(t, ctx, ws, `{"type":"session.created","session":`+session+`}`)
+				update := readRealtimeFixture(t, ctx, ws)
 				if cfg, _ := update["session"].(map[string]any); cfg["language"] != "fr" || as[map[string]any](t, cfg["audio_format"])["sample_rate"] != float64(defaultInputSampleRate) {
 					t.Errorf("session.update %v, want French at %d Hz", update, defaultInputSampleRate)
 				}
-				writeGeminiFixture(t, ctx, ws, `{"type":"session.updated","session":`+session+`}`)
-				for msg := readGeminiFixture(t, ctx, ws); msg != nil && msg["type"] != "input_audio.append"; msg = readGeminiFixture(t, ctx, ws) {
+				writeRealtimeFixture(t, ctx, ws, `{"type":"session.updated","session":`+session+`}`)
+				for msg := readRealtimeFixture(t, ctx, ws); msg != nil && msg["type"] != "input_audio.append"; msg = readRealtimeFixture(t, ctx, ws) {
 				}
-				writeGeminiFixture(t, ctx, ws, `{"type":"transcription.text.delta","text":"Initial draft"}`)
-				for msg := readGeminiFixture(t, ctx, ws); msg != nil && msg["type"] != "input_audio.end"; msg = readGeminiFixture(t, ctx, ws) {
+				writeRealtimeFixture(t, ctx, ws, `{"type":"transcription.text.delta","text":"Initial draft"}`)
+				for msg := readRealtimeFixture(t, ctx, ws); msg != nil && msg["type"] != "input_audio.end"; msg = readRealtimeFixture(t, ctx, ws) {
 				}
-				writeGeminiFixture(t, ctx, ws, `{"type":"transcription.done","text":"Final words."}`)
+				writeRealtimeFixture(t, ctx, ws, `{"type":"transcription.done","text":"Final words."}`)
 				_, _, _ = ws.Read(ctx)
 			})
 			target, err := url.Parse(remote)
@@ -961,9 +961,9 @@ func TestLiveASR(t *testing.T) {
 			const session = `{"id":"sess","type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":24000},"turn_detection":null}}}`
 			appended := make(chan []byte, 1)
 			remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
-				writeGeminiFixture(t, ctx, ws, `{"type":"session.created","session":`+session+`}`)
-				readGeminiFixture(t, ctx, ws)
-				writeGeminiFixture(t, ctx, ws, `{"type":"session.updated","session":`+session+`}`)
+				writeRealtimeFixture(t, ctx, ws, `{"type":"session.created","session":`+session+`}`)
+				readRealtimeFixture(t, ctx, ws)
+				writeRealtimeFixture(t, ctx, ws, `{"type":"session.updated","session":`+session+`}`)
 				var pcm []byte
 				for {
 					_, data, err := ws.Read(ctx)
@@ -983,12 +983,12 @@ func TestLiveASR(t *testing.T) {
 						break
 					}
 					if len(pcm) == 0 {
-						writeGeminiFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.delta","item_id":"u","delta":"Initial draft"}`)
+						writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.delta","item_id":"u","delta":"Initial draft"}`)
 					}
 					pcm = append(pcm, msg.Audio...)
 				}
 				appended <- pcm
-				writeGeminiFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","item_id":"u","transcript":"Final words."}`)
+				writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","item_id":"u","transcript":"Final words."}`)
 				_, _, _ = ws.Read(ctx)
 			})
 			target, err := url.Parse(remote)
@@ -1025,25 +1025,25 @@ func TestLiveASR(t *testing.T) {
 		t.Run("gemini", func(t *testing.T) {
 			t.Parallel()
 			remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
-				setup := readGeminiFixture(t, ctx, ws)
+				setup := readRealtimeFixture(t, ctx, ws)
 				transcription, _ := setup["setup"].(map[string]any)["inputAudioTranscription"].(map[string]any)
 				if codes, _ := transcription["languageCodes"].([]any); !slices.Equal(codes, []any{"fr"}) {
 					t.Errorf("input transcription %v, want languageCodes [fr]", transcription)
 				}
-				writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
-				for msg := readGeminiFixture(t, ctx, ws); msg != nil; msg = readGeminiFixture(t, ctx, ws) {
+				writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
+				for msg := readRealtimeFixture(t, ctx, ws); msg != nil; msg = readRealtimeFixture(t, ctx, ws) {
 					if as[map[string]any](t, msg["realtimeInput"])["audio"] != nil {
 						break
 					}
 				}
-				writeGeminiFixture(t, ctx, ws, `{"serverContent":{"interimInputTranscription":{"text":"Initial draft"}}}`)
-				for msg := readGeminiFixture(t, ctx, ws); msg != nil; msg = readGeminiFixture(t, ctx, ws) {
+				writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"interimInputTranscription":{"text":"Initial draft"}}}`)
+				for msg := readRealtimeFixture(t, ctx, ws); msg != nil; msg = readRealtimeFixture(t, ctx, ws) {
 					if as[map[string]any](t, msg["realtimeInput"])["activityEnd"] != nil {
 						break
 					}
 				}
-				writeGeminiFixture(t, ctx, ws, `{"serverContent":{"inputTranscription":{"text":"Final words."}}}`)
-				writeGeminiFixture(t, ctx, ws, `{"serverContent":{"generationComplete":true}}`)
+				writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"inputTranscription":{"text":"Final words."}}}`)
+				writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"generationComplete":true}}`)
 				_, _, _ = ws.Read(ctx)
 			})
 			target, err := url.Parse(remote)

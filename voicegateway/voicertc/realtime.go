@@ -202,6 +202,11 @@ func (s *llamaRealtimeSession) setup(msg *voicev3.SessionSetup) error {
 		return err
 	}
 	// The LFM3 realtime conversation supports English only.
+	//
+	// TODO: pass msg.Voice.Language as OutputLanguage, as
+	// realtimeBridgeSession.setup does, once TestSmokeLlamaRealtimeGateway shows
+	// LFM3 still calls tools with the "Speak in <Language>." line the server then
+	// adds ahead of this session's instruction.
 	if lang := baseLanguage(msg.Voice.Language); lang != "en" {
 		return newUnsupportedLanguageError(cmp.Or(s.backend.cfg.Model, s.backend.cfg.ID), lang)
 	}

@@ -357,10 +357,12 @@ func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 	s.workers.Add(1)
 	s.mu.Unlock()
 	defer s.workers.Done()
-	audio := &genai.RealtimeOptionAudio{Voice: msg.Voice.Name, OutputTranscription: true}
+	// The session language goes to the provider's reply language setting as
+	// well as to the policy's language line, which applySessionPolicy added to
+	// the instruction and which is the only lever on providers without one.
+	audio := &genai.RealtimeOptionAudio{Voice: msg.Voice.Name, OutputLanguage: msg.Voice.Language, OutputTranscription: true}
 	if s.backend.inputTranscription() {
-		// The language hints input transcription; the instruction selects the
-		// reply language.
+		// InputLanguage hints input transcription only, so it goes with it.
 		audio.InputTranscription, audio.InputLanguage = true, msg.Voice.Language
 	}
 	s.setupOpts = []genai.RealtimeOption{
@@ -372,6 +374,11 @@ func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 	}
 	s.setupMsg = msg
 	rt, err := s.dial("", nil)
+	if err != nil && rejectsOption(err, "RealtimeOptionAudio.OutputLanguage") {
+		// genai rejects the setting before connecting to a provider without one.
+		audio.OutputLanguage = ""
+		rt, err = s.dial("", nil)
+	}
 	s.mu.Lock()
 	s.configuring = false
 	if err != nil {
@@ -384,6 +391,12 @@ func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 	}
 	s.realtime = rt
 	s.audioGate = newRealtimeAudioGate(rt.Info().InputFormat.SampleRate, s.microphoneAudioMode())
+	// TODO: find why a MOSS-Live session set to en-US from the Android app
+	// transcribed and answered in Chinese: check this log's output_language and
+	// input_rate for that session, then capture its input audio and replay it
+	// against MOSS-Live.
+	s.backend.log.InfoContext(s.ctx, "voicertc: provider session configured", "session", s.id, "provider", s.backend.errorScope(),
+		"language", msg.Voice.Language, "output_language", audio.OutputLanguage, "input_rate", rt.Info().InputFormat.SampleRate)
 	// Ready precedes receive delivery and cannot be emitted after close wins.
 	s.sink.backendReady(s.ctx)
 	s.workers.Go(func() { s.rxLoop(rt) })

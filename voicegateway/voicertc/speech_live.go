@@ -190,7 +190,7 @@ func (a *liveASR) transcribe(s *localStackSession, u *liveUtterance, lang string
 	}
 	rt, err := a.provider.ConnectRealtime(u.ctx, genai.RealtimeOptionTranscription{}, audio)
 	if err != nil {
-		if e, ok := errors.AsType[*base.ErrNotSupported](err); ok && audio.InputLanguage != "" && slices.Contains(e.Options, "RealtimeOptionAudio.InputLanguage") {
+		if audio.InputLanguage != "" && rejectsOption(err, "RealtimeOptionAudio.InputLanguage") {
 			return "", newUnsupportedLanguageError(a.model, lang)
 		}
 		return "", err

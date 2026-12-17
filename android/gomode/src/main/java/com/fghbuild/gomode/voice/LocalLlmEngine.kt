@@ -43,6 +43,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -699,8 +700,10 @@ internal class LocalLlmEngine(
 
     private fun formatSystemPrompt(session: EngineSessionContext): String =
         buildString {
-            // Mirrors policy.Render in voicegateway/policy/policy.go.
+            // Mirrors policy.Render in voicegateway/policy/policy.go: models follow a language named in
+            // English, such as "French (Canada)", more reliably than its tag.
             val instructions = session.systemInstruction.trim()
+            val language = Locale.forLanguageTag(session.languageTag).getDisplayName(Locale.ENGLISH)
             append(
                 context.assets
                     .open("voice-policy.txt")
@@ -708,7 +711,7 @@ internal class LocalLlmEngine(
                     .use { it.readText() }
                     .trim()
                     .replace("\n\n{{instructions}}", if (instructions.isEmpty()) "" else "\n\n$instructions")
-                    .replace("{{language}}", session.languageTag),
+                    .replace("{{language}}", language),
             )
             if (session.serviceContextText.isNotBlank()) {
                 append(

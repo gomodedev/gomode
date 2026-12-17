@@ -639,9 +639,10 @@ class LocalLlmEngineTest {
             val prompt = configs.single().systemInstruction.toString()
             assertTrue(prompt.contains("Décris les documents de cette bibliothèque."))
             assertTrue(prompt.contains("Bonjour"))
-            assertTrue(prompt.contains("Speak in fr-CA."))
+            val language = "The user speaks French (Canada). Reply in French (Canada)."
+            assertTrue(prompt.contains(language))
             assertFalse(prompt.contains("{{language}}"))
-            assertTrue(prompt.indexOf("Décris les documents") < prompt.indexOf("Speak in fr-CA."))
+            assertTrue(prompt.indexOf("Décris les documents") < prompt.indexOf(language))
             engine.closeAndJoin()
         }
 
