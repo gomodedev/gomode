@@ -70,8 +70,8 @@ type Scenario struct {
 // matches ignore case.
 type Checks struct {
 	// Calls are the service tools the model must call with a result that is not an error, in any
-	// order and either mode: directly in Declare all, through dispatch_service_tool in Discover on
-	// demand.
+	// order and either mode: directly in Declare all, through dispatch_service_tool or
+	// query_service_tool in Discover on demand.
 	Calls []CallCheck `json:"calls,omitempty"`
 	// Replies are phrases the assistant's text over the whole conversation must contain.
 	Replies []string `json:"replies,omitempty"`

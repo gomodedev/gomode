@@ -174,9 +174,11 @@ private fun normalizedToolSchema(schema: JsonElement?): JsonObject =
     (schema as? JsonObject)?.takeUnless { it.isEmpty() } ?: emptyObjectSchema
 
 /**
- * Declares prepared catalog and native tools with normalized schemas. Only an MCP tool that declares
+ * Declares prepared catalog and native tools with normalized schemas. Only a tool that declares
  * readOnlyHint is declared readOnly and async: the gateway may cancel it, and the model may call it
- * again. Native, catalog, and frontend tools carry no annotations, so they stay sync.
+ * again. That is a read-only MCP tool in Declare all, or query_service_tool, which dispatches only
+ * those, in Discover on demand. Native, frontend, and the other catalog tools carry no annotations, so
+ * they stay sync.
  */
 internal fun voiceToolDeclarations(tools: List<ToolDescriptor>): List<ToolDeclaration> =
     tools.map { tool ->

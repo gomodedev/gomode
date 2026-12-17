@@ -92,12 +92,14 @@
   add `@gomodedev/gomode/sdk/voicegateway/v3/*`, Kotlin `com.fghbuild.voicegateway.sdk.v3`, and Swift
   `VoiceGatewaySDKV3`.
 - Web and Android voice speak gateway v3. They declare an MCP tool `readOnly` and `async` when its annotations
-  set `readOnlyHint: true`; every other tool, including native and frontend tools, stays sync. On Android this
-  applies to **Declare all**: **Discover on demand** reaches server tools through `dispatch_service_tool`, which
-  stays sync. On `tool.cancel`, the client stops the named call and sends no result: an MCP call closes its HTTP
-  response stream, which MCP's Streamable HTTP transport defines as cancellation, and a frontend tool sees its
-  abort signal or `cancelGoModeVoiceTool`. `McpClient`'s `mcpClient.callTool` takes an optional `AbortSignal` as
-  its fourth argument.
+  set `readOnlyHint: true`; every other tool, including native and frontend tools, stays sync. Android gateway
+  voice in **Discover on demand** adds `query_service_tool`, declared `readOnly` and `async`: it calls only an
+  MCP tool whose annotations set `readOnlyHint: true` and refuses any other with an error that names
+  `dispatch_service_tool`, which stays sync for every tool. `discover_service` adds `call_with` to each MCP
+  tool, naming which of the two calls it. On `tool.cancel`, the client stops the named call and sends no
+  result: an MCP call closes its HTTP response stream, which MCP's Streamable HTTP transport defines as
+  cancellation, and a frontend tool sees its abort signal or `cancelGoModeVoiceTool`. `McpClient`'s
+  `mcpClient.callTool` takes an optional `AbortSignal` as its fourth argument.
 
 ## Upgrading
 - The Even G2 SDK's `G2GestureType` adds `WAKE_WORD`, which `G2Glasses.gestures` reports with a null source when
@@ -178,6 +180,11 @@
 
 ## Documentation updates
 
+- In `docs.gomode.dev/guide/host.md`, **Add tools and voice**: set `annotations.readOnlyHint` on a tool that
+  changes nothing. Gateway voice then calls it in the background: the model may keep speaking, and a call it
+  cancels closes its MCP request. Android **Declare all** declares such a tool `readOnly` and `async`;
+  **Discover on demand** calls it through `query_service_tool`, and `discover_service` lists it with
+  `call_with` set to `query_service_tool`. Other tools, and every tool of an on-device model, hold the reply.
 - In `docs.gomode.dev/guide/android.md`, where it describes Even G2 gestures, add that "Hey Even" starts voice and
   never ends it, that stock firmware briefly shows its Even AI screen, and that the wake word may need turning
   on in the Even app, and that on Faceclaw firmware a double tap with the display asleep brings Go Mode back and

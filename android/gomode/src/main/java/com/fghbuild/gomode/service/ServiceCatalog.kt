@@ -51,7 +51,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -291,7 +293,7 @@ internal class ServiceCatalog(
             Log.w(TAG, "Frontend tools shadowed by MCP or native tools: ${shadowed.joinToString { it.name }}")
         }
         val resources =
-            serviceCatalogTools.filter {
+            serviceCatalogTools(query = false).filter {
                 it.name == READ_RESOURCE_TOOL && prepared.mcp?.capabilities?.resources != null
             }
         return DeclaredServerTools(
@@ -307,7 +309,8 @@ internal class ServiceCatalog(
     fun isDeclarable(key: ServiceShellKey): Boolean = isReady(key) && members[key]?.entry?.isFrontendReady == true
 
     // Tool failures are returned to the caller without affecting other services. With [declared],
-    // only its names dispatch, and only while its server is active; otherwise only catalog tools do.
+    // only its names dispatch, and only while its server is active; otherwise only catalog tools do,
+    // query_service_tool and discovery's call_with only when the session declared it: [query].
     suspend fun execute(
         name: String,
         args: JsonObject,
@@ -315,9 +318,11 @@ internal class ServiceCatalog(
         sessionID: String?,
         locale: String?,
         declared: DeclaredServerTools?,
+        query: Boolean,
         isCurrent: () -> Boolean,
     ): McpToolResult? {
         if (declared != null && declared.tools.none { it.name == name }) return null
+        if (name == QUERY_TOOL && !query) return null
         // A declared server tool takes the model's arguments as is; catalog tools wrap them.
         val direct = declared != null && name !in serviceCatalogToolNames
         if (!direct && name !in serviceCatalogToolNames) return null
@@ -346,8 +351,27 @@ internal class ServiceCatalog(
                         participant.dispatch(prepared, kind, name, args, frontend, sessionID, locale, isCurrent)
                     }
 
-                    name == "discover_service" -> {
-                        participant.discover(prepared, sessionID, isCurrent)
+                    name == DISCOVER_TOOL -> {
+                        participant.discover(prepared, sessionID, query, isCurrent)
+                    }
+
+                    name == QUERY_TOOL -> {
+                        val tool = args.getValue("tool").jsonPrimitive.content
+                        val descriptor = prepared.mcp?.tools?.find { it.name == tool }
+                        if (descriptor == null || catalogDispatcher(descriptor) != QUERY_TOOL) {
+                            catalogError("$tool is not a read-only MCP tool. Call it with $DISPATCH_TOOL.")
+                        } else {
+                            participant.dispatch(
+                                prepared,
+                                "mcp",
+                                tool,
+                                args.getValue("arguments").jsonObject,
+                                frontend,
+                                sessionID,
+                                locale,
+                                isCurrent,
+                            )
+                        }
                     }
 
                     name == READ_RESOURCE_TOOL -> {
@@ -635,6 +659,7 @@ internal class ServiceCatalog(
         suspend fun discover(
             value: PreparedService,
             sessionID: String?,
+            query: Boolean,
             isCurrent: () -> Boolean,
         ): McpToolResult {
             check(current(value) && isCurrent()) { "Caller or service changed before resource discovery." }
@@ -668,7 +693,19 @@ internal class ServiceCatalog(
                 buildJsonObject {
                     put("instructions", instructions)
                     put("context", context)
-                    put("mcp_tools", Json.encodeToJsonElement(value.mcp?.tools.orEmpty()))
+                    put(
+                        "mcp_tools",
+                        JsonArray(
+                            value.mcp?.tools.orEmpty().map {
+                                val tool = Json.encodeToJsonElement(it).jsonObject
+                                if (query) {
+                                    JsonObject(tool + ("call_with" to JsonPrimitive(catalogDispatcher(it))))
+                                } else {
+                                    tool
+                                }
+                            },
+                        ),
+                    )
                     put(
                         "frontend_tools",
                         Json.encodeToJsonElement(

@@ -311,14 +311,14 @@ internal class VoiceConversation(
                 choice = setup.voice?.choiceID.orEmpty(),
                 voice = setup.voice?.voiceName.orEmpty(),
             )
-        return withSessionTools(current, setup).copy(serviceContextText = initialContextText(current))
+        return withSessionTools(current, setup, gateway = true).copy(serviceContextText = initialContextText(current))
     }
 
     /** Setup for a new local model session in this conversation: [base] with the active server's tools. */
     fun restartLocal(base: VoiceSetup): VoiceSetup {
         val current = conversation ?: throw VoiceSetupException("Voice conversation ended")
         requireCurrent()
-        return withSessionTools(current, base).copy(serviceContextText = contextText())
+        return withSessionTools(current, base, gateway = false).copy(serviceContextText = contextText())
     }
 
     /**
@@ -395,10 +395,12 @@ internal class VoiceConversation(
 
     // Declares the tools of a new model session: the native tools for the servers saved now, after the
     // catalog tools in DISCOVER and before the active server's tools in DECLARE. Recovery reuses a
-    // cached setup, so it redeclares them too.
+    // cached setup, so it redeclares them too. Only a [gateway] session declares query_service_tool:
+    // the local model holds its reply for every call.
     private fun withSessionTools(
         current: Conversation,
         setup: VoiceSetup,
+        gateway: Boolean,
     ): VoiceSetup {
         val native =
             nativeVoiceTools(
@@ -406,7 +408,10 @@ internal class VoiceConversation(
                 settingsRepository.settings.value.services,
                 readNotifications = phoneNotifications.capturing,
             )
-        if (current.settings.serverTools != ServerTools.DECLARE) return setup.copy(tools = serviceCatalogTools + native)
+        if (current.settings.serverTools != ServerTools.DECLARE) {
+            current.query = gateway
+            return setup.copy(tools = serviceCatalogTools(query = gateway) + native)
+        }
         val declared = catalog.declare(activeKey())
         current.declared = declared
         switchWait?.let { wait ->
@@ -440,7 +445,7 @@ internal class VoiceConversation(
                     tools = emptyList(),
                     systemInstruction = "",
                     serviceContextText = "",
-                ).let { withSessionTools(current, it) }
+                ).let { withSessionTools(current, it, gateway = false) }
                     .copy(serviceContextText = initialContextText(current))
             prepared = true
             return LocalConversationPreparation(setup, current.lifetime)
@@ -633,8 +638,11 @@ internal class VoiceConversation(
         admitParticipants()
         requireCurrent()
         val declared = conversation?.declared
+        val query = conversation?.query == true
         val result =
-            catalog.execute(name, args, activeKey(), sessionID, locale, declared) { isCurrentAttempt() && isCurrent() }
+            catalog.execute(name, args, activeKey(), sessionID, locale, declared, query) {
+                isCurrentAttempt() && isCurrent()
+            }
         requireCurrent()
         return result
     }
@@ -715,6 +723,9 @@ private class Conversation(
 
     // The current model session's declaration in DECLARE mode; null in DISCOVER mode.
     var declared: DeclaredServerTools? = null
+
+    // Whether the current DISCOVER model session declared query_service_tool, as gateway sessions do.
+    var query = false
 }
 
 private fun com.fghbuild.gomode.service.ServiceMonitorState?.contextReady(): Boolean =

@@ -6,6 +6,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import com.fghbuild.gomode.LocalEmulatorOnly
 import com.fghbuild.gomode.MainActivity
 import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
@@ -14,6 +15,8 @@ import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.notifications.PhoneNotifications
+import com.fghbuild.gomode.service.DISPATCH_TOOL
+import com.fghbuild.gomode.service.QUERY_TOOL
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
@@ -255,6 +258,56 @@ class MixedSpeechSessionTest {
             assertEquals(listOf("note-1"), toolResultIDs(fixtureStats()).filter { it == "note-1" || it == "lookup-1" })
         }
 
+    // Discover on demand reaches the same read-only lookup through query_service_tool, which is declared
+    // readOnly and async while dispatch_service_tool stays sync; tool.cancel stops the dispatched call too.
+    // Local only: toolCancelAbortsTheAsyncMcpCallAndSendsNoResult covers the same cancellation in CI.
+    @LocalEmulatorOnly
+    @Test
+    fun toolCancelAbortsTheAsyncQueryDispatchAndSendsNoResult() =
+        withSession(SpeechStageLocation.GATEWAY, SpeechStageLocation.GATEWAY) { session, _ ->
+            awaitFixture { QUERY_TOOL in declaredHints(it) }
+            val hints = declaredHints(fixtureStats())
+            assertEquals("readOnly async", hints[QUERY_TOOL])
+            assertEquals("", hints[DISPATCH_TOOL])
+
+            val stats = fixtureStats()
+            val calls = stats.getJSONArray("mcpToolCalls").length()
+            val cancelled = stats.getJSONArray("mcpToolCallsCancelled").length()
+            fixtureRequest(
+                "/fixture/tool",
+                "POST",
+                """{"id":"query-lookup","name":"$QUERY_TOOL","args":{"tool":"fixture_lookup","arguments":{}}}""",
+            )
+            awaitFixture { it.getJSONArray("mcpToolCalls").length() > calls }
+            assertEquals("fixture_lookup", fixtureStats().getJSONArray("mcpToolCalls").getString(calls))
+            awaitState(session) { it.activeTool == QUERY_TOOL }
+            fixtureRequest("/fixture/cancel", "POST", """{"id":"query-lookup"}""")
+            awaitFixture { it.getJSONArray("mcpToolCallsCancelled").length() > cancelled }
+            awaitState(session) { it.activeTool == null }
+
+            // A tool that is not read-only is refused without an MCP call. The data channel is ordered: a
+            // result for the cancelled call would precede this one.
+            fixtureRequest(
+                "/fixture/tool",
+                "POST",
+                """{"id":"query-note","name":"$QUERY_TOOL","args":{"tool":"fixture_note","arguments":{}}}""",
+            )
+            awaitFixture { "query-note" in toolResultIDs(it) }
+            val after = fixtureStats()
+            assertEquals(
+                listOf("query-note"),
+                toolResultIDs(after).filter { it == "query-note" || it == "query-lookup" },
+            )
+            assertEquals(
+                "fixture_note is not a read-only MCP tool. Call it with $DISPATCH_TOOL.",
+                toolResult(after, "query-note")
+                    .getJSONObject("result")
+                    .getJSONObject("result")
+                    .getString("error"),
+            )
+            assertEquals(calls + 1, after.getJSONArray("mcpToolCalls").length())
+        }
+
     private fun withSession(
         recognition: SpeechStageLocation,
         speech: SpeechStageLocation,
@@ -367,6 +420,14 @@ class MixedSpeechSessionTest {
     private fun toolResultIDs(stats: JSONObject): List<String> {
         val results = stats.getJSONArray("toolResults")
         return (0 until results.length()).map { results.getJSONObject(it).getString("id") }
+    }
+
+    private fun toolResult(
+        stats: JSONObject,
+        id: String,
+    ): JSONObject {
+        val results = stats.getJSONArray("toolResults")
+        return (0 until results.length()).map { results.getJSONObject(it) }.single { it.getString("id") == id }
     }
 
     private fun strings(array: JSONArray): List<String> = (0 until array.length()).map { array.getString(it) }

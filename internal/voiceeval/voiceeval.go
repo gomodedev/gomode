@@ -533,8 +533,8 @@ func (v *conversation) call(ctx context.Context, svc *service, method mcp.Method
 
 // declarations returns the tools a new gateway session declares: the catalog tools then the native tools in
 // Discover on demand, the native tools then the active server's MCP tools in Declare all. switch_server
-// needs another server. As on Android, an MCP tool with readOnlyHint is declared readOnly and async; every other
-// tool stays sync and may have side effects.
+// needs another server. As on Android, an MCP tool with readOnlyHint, or query_service_tool, which calls only
+// those, is declared readOnly and async; every other tool stays sync and may have side effects.
 func (v *conversation) declarations() []voicev3.ToolDeclaration {
 	var out []voicev3.ToolDeclaration
 	if v.c.ServerTools == voicetest.ServerToolsDiscover {
@@ -658,8 +658,16 @@ func (v *conversation) catalog(ctx context.Context, name string, args jsontext.V
 	var result jsontext.Value
 	switch {
 	case name == discoverTool:
-		result = mustMarshal(&discovery{Instructions: active.instructions, MCPTools: active.tools})
-	case target.Kind != "mcp":
+		tools := make([]discoveredTool, 0, len(active.tools))
+		for i := range active.tools {
+			tools = append(tools, discoveredTool{ToolDescriptor: active.tools[i], CallWith: catalogDispatcher(&active.tools[i])})
+		}
+		result = mustMarshal(&discovery{Instructions: active.instructions, MCPTools: tools})
+	case name == queryTool && !slices.ContainsFunc(active.tools, func(t mcp.ToolDescriptor) bool {
+		return t.Name == target.Tool && catalogDispatcher(&t) == queryTool
+	}):
+		result = errorResult(target.Tool + " is not a read-only MCP tool. Call it with " + dispatchTool + ".")
+	case name == dispatchTool && target.Kind != "mcp":
 		// Scenario services have no hosted page, so no frontend tools.
 		result = errorResult("Unknown tool. Use an advertised tool name.")
 	default:

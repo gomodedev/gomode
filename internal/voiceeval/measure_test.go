@@ -99,6 +99,34 @@ func TestMeasure(t *testing.T) {
 				t.Errorf("got %+v\nwant %+v", got, want)
 			}
 		})
+		t.Run("dispatchers", func(t *testing.T) {
+			t.Parallel()
+			// A discover conversation: query_service_tool refuses garden's search, which is not
+			// read-only, and the model retries it through dispatch_service_tool; after the switch, a
+			// query of library's search succeeds. Both searches satisfy the call checks.
+			rec := voicetest.Recording{Scenario: "garden_to_library", ServerTools: voicetest.ServerToolsDiscover, Sessions: [][]activitydata.Record{{
+				record(t, 1, activitydata.SourceClient, `{"kind":"session.setup","tools":[]}`),
+				record(t, 2, activitydata.SourceClient, `{"kind":"user.message","text":"Which plants need water today?"}`),
+				record(t, 3, activitydata.SourceGateway, `{"kind":"tool.call","id":"1","name":"query_service_tool","args":{"tool":"search","arguments":{"query":"water"}}}`),
+				record(t, 4, activitydata.SourceClient, `{"kind":"tool.result","id":"1","name":"query_service_tool","result":{"server_id":"garden","url":"u","result":{"error":"search is not a read-only MCP tool. Call it with dispatch_service_tool."}}}`),
+				record(t, 5, activitydata.SourceGateway, `{"kind":"tool.call","id":"2","name":"dispatch_service_tool","args":{"kind":"mcp","tool":"search","arguments":{"query":"water"}}}`),
+				record(t, 6, activitydata.SourceClient, `{"kind":"tool.result","id":"2","name":"dispatch_service_tool","result":{"server_id":"garden","url":"u","result":{"plants":[]}}}`),
+				record(t, 7, activitydata.SourceGateway, `{"kind":"assistant.text.delta","text":"Your tomato needs water.","responseID":"r1"}`),
+				record(t, 8, activitydata.SourceGateway, `{"kind":"tool.call","id":"3","name":"switch_server","args":{"server_id":"library"}}`),
+				record(t, 9, activitydata.SourceClient, `{"kind":"tool.result","id":"3","name":"switch_server","result":{"server_id":"library"}}`),
+				record(t, 10, activitydata.SourceGateway, `{"kind":"tool.call","id":"4","name":"query_service_tool","args":{"tool":"search","arguments":{"query":"tomatoes"}}}`),
+				record(t, 11, activitydata.SourceClient, `{"kind":"tool.result","id":"4","name":"query_service_tool","result":{"server_id":"library","url":"u","result":{"books":[]}}}`),
+				record(t, 12, activitydata.SourceGateway, `{"kind":"assistant.text.delta","text":"The Grower's Handbook.","responseID":"r2"}`),
+			}}}
+			got, err := Measure(scenario, &rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Failed) != 0 || got.ToolCalls != 4 || got.InvalidCalls != 1 || got.RetriedCalls != 1 {
+				t.Errorf("Failed %q, ToolCalls %d, InvalidCalls %d, RetriedCalls %d; want none, 4, 1, 1",
+					got.Failed, got.ToolCalls, got.InvalidCalls, got.RetriedCalls)
+			}
+		})
 	})
 	t.Run("error", func(t *testing.T) {
 		t.Parallel()

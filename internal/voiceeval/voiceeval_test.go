@@ -3,6 +3,7 @@
 package voiceeval
 
 import (
+	"encoding/json/jsontext"
 	"fmt"
 	"maps"
 	"strings"
@@ -16,23 +17,57 @@ func TestConversation(t *testing.T) {
 	t.Parallel()
 	t.Run("declarations", func(t *testing.T) {
 		t.Parallel()
-		// Mirrors VoiceSessionTest.voiceToolDeclarationsMarkOnlyReadOnlyMcpToolsReadOnlyAndAsync.
-		v := &conversation{
-			c: &Client{ServerTools: voicetest.ServerToolsDeclare},
-			services: []*service{{ID: "a", Label: "A", tools: []mcp.ToolDescriptor{
-				{Name: "lookup", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
-				{Name: "write", Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
-				{Name: "plain"},
-			}}},
-			activeID: "a",
+		// Mirrors VoiceSessionTest.voiceToolDeclarationsMarkOnlyReadOnlyToolsReadOnlyAndAsync.
+		tools := []mcp.ToolDescriptor{
+			{Name: "lookup", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
+			{Name: "write", Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
+			{Name: "plain"},
 		}
-		got := map[string][2]bool{}
-		for _, d := range v.declarations() {
-			got[d.Name] = [2]bool{d.ReadOnly, d.Async}
+		hints := func(mode voicetest.ServerTools) map[string][2]bool {
+			v := &conversation{
+				c:        &Client{ServerTools: mode},
+				services: []*service{{ID: "a", Label: "A", tools: tools}},
+				activeID: "a",
+			}
+			got := map[string][2]bool{}
+			for _, d := range v.declarations() {
+				got[d.Name] = [2]bool{d.ReadOnly, d.Async}
+			}
+			return got
 		}
 		want := map[string][2]bool{"hang_up": {}, "mute": {}, "lookup": {true, true}, "write": {}, "plain": {}}
-		if !maps.Equal(got, want) {
-			t.Fatalf("ReadOnly, Async = %v, want %v", got, want)
+		if got := hints(voicetest.ServerToolsDeclare); !maps.Equal(got, want) {
+			t.Fatalf("Declare all: ReadOnly, Async = %v, want %v", got, want)
+		}
+		want = map[string][2]bool{
+			"hang_up": {}, "mute": {}, discoverTool: {}, dispatchTool: {}, queryTool: {true, true}, readResourceTool: {},
+		}
+		if got := hints(voicetest.ServerToolsDiscover); !maps.Equal(got, want) {
+			t.Fatalf("Discover on demand: ReadOnly, Async = %v, want %v", got, want)
+		}
+	})
+	t.Run("catalog", func(t *testing.T) {
+		t.Parallel()
+		// Mirrors ServiceCatalogTest's query of a tool that is not read-only: it is refused before any call.
+		schemas := map[string]jsontext.Value{}
+		for _, d := range catalogTools {
+			schemas[d.Name] = d.Parameters
+		}
+		catalog, err := newValidator(schemas)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := &conversation{
+			c:                &Client{ServerTools: voicetest.ServerToolsDiscover},
+			services:         []*service{{ID: "a", URL: "https://a.invalid", tools: []mcp.ToolDescriptor{{Name: "write"}}}},
+			activeID:         "a",
+			catalogValidator: catalog,
+		}
+		got := v.catalog(t.Context(), queryTool, jsontext.Value(`{"tool":"write","arguments":{}}`))
+		want := `{"server_id":"a","url":"https://a.invalid","result":` +
+			`{"error":"write is not a read-only MCP tool. Call it with dispatch_service_tool."}}`
+		if string(got) != want {
+			t.Fatalf("got %s\nwant %s", got, want)
 		}
 	})
 	t.Run("serverContext", func(t *testing.T) {

@@ -47,6 +47,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -920,6 +921,89 @@ class ServiceCatalogTest {
         }
 
     @Test
+    fun `query dispatches only read-only MCP tools and discovery names each tool's dispatcher`() =
+        runTest {
+            Fixture("A").use { server ->
+                val a = server.entry("a")
+                val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                try {
+                    catalog.reconcile(mapOf(a.key to a), mapOf("a" to "Alpha"))
+                    catalog.state.first { it[a.key]?.readiness == ServiceReadiness.READY }
+                    val discovered =
+                        requireNotNull(catalog.execute(DISCOVER_TOOL, objectOf("server_id" to "a")) { true })
+                            .structuredContent
+                            .getValue("result")
+                            .jsonObject
+                            .getValue("mcp_tools")
+                            .jsonArray
+                            .associate {
+                                it.jsonObject
+                                    .getValue("name")
+                                    .jsonPrimitive.content to
+                                    it.jsonObject
+                                        .getValue("call_with")
+                                        .jsonPrimitive.content
+                            }
+                    assertEquals(mapOf("duplicate" to DISPATCH_TOOL, "lookup" to QUERY_TOOL), discovered)
+
+                    fun query(tool: String) =
+                        buildJsonObject {
+                            put("tool", tool)
+                            put("arguments", buildJsonObject {})
+                        }
+                    val calls = server.calls
+                    val lookup = requireNotNull(catalog.execute(QUERY_TOOL, query("lookup")) { true })
+                    assertFalse(lookup.isError)
+                    assertEquals("A", lookup.resultString("source"))
+                    assertEquals(calls + 1, server.calls)
+                    for (tool in listOf("duplicate", "missing")) {
+                        val rejected = requireNotNull(catalog.execute(QUERY_TOOL, query(tool)) { true })
+                        assertTrue(rejected.isError)
+                        assertEquals(
+                            "$tool is not a read-only MCP tool. Call it with $DISPATCH_TOOL.",
+                            rejected.structuredContent
+                                .getValue("result")
+                                .jsonObject
+                                .getValue("error")
+                                .jsonPrimitive.content,
+                        )
+                    }
+                    assertEquals("a rejected query reaches no tool", calls + 1, server.calls)
+                    // The sync dispatcher still calls a read-only tool.
+                    val dispatched =
+                        requireNotNull(
+                            catalog.execute(
+                                DISPATCH_TOOL,
+                                buildJsonObject {
+                                    put("kind", "mcp")
+                                    put("tool", "lookup")
+                                    put("arguments", buildJsonObject {})
+                                },
+                            ) { true },
+                        )
+                    assertEquals("A", dispatched.resultString("source"))
+                    assertEquals(calls + 2, server.calls)
+
+                    // A local model session declares no query_service_tool: discovery names no dispatcher,
+                    // and a query is an unknown tool.
+                    val local =
+                        requireNotNull(
+                            catalog.execute(DISCOVER_TOOL, objectOf("server_id" to "a"), query = false) { true },
+                        ).structuredContent
+                            .getValue("result")
+                            .jsonObject
+                            .getValue("mcp_tools")
+                            .jsonArray
+                    assertTrue(local.none { "call_with" in it.jsonObject })
+                    assertNull(catalog.execute(QUERY_TOOL, query("lookup"), query = false) { true })
+                    assertEquals(calls + 2, server.calls)
+                } finally {
+                    catalog.close()
+                }
+            }
+        }
+
+    @Test
     fun `late sign in duplicate names and logout stay scoped without requiring a gateway`() =
         runTest {
             Fixture("A").use { first ->
@@ -977,6 +1061,7 @@ class ServiceCatalogTest {
                                     null,
                                     null,
                                     null,
+                                    true,
                                 ) { true },
                             )
                         assertEquals(
@@ -995,6 +1080,7 @@ class ServiceCatalogTest {
                                     null,
                                     null,
                                     null,
+                                    true,
                                 ) { true },
                             )
                         assertEquals("B", implicitB.resultString("source"))
@@ -1008,6 +1094,7 @@ class ServiceCatalogTest {
                                     null,
                                     null,
                                     null,
+                                    true,
                                 ) { true },
                             )
                         assertTrue(inactive.isError)
@@ -1679,6 +1766,11 @@ class ServiceCatalogTest {
                                             ],
                                             "additionalProperties": false
                                           }
+                                        },
+                                        {
+                                          "name": "lookup",
+                                          "inputSchema": {"type": "object"},
+                                          "annotations": {"readOnlyHint": true}
                                         }
                                       ]
                                     }

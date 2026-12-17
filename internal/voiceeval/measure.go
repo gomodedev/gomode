@@ -24,10 +24,10 @@ type Run struct {
 	// ToolCalls counts the model's tool calls, hang_up included.
 	ToolCalls int
 	// InvalidCalls counts the tool calls the client answered with an error, including errors the
-	// active server returned through dispatch_service_tool.
+	// active server returned through dispatch_service_tool or query_service_tool.
 	InvalidCalls int
 	// RetriedCalls counts the calls that repeat the tool of an earlier invalid call: the same name,
-	// or through dispatch_service_tool the same target tool. Each invalid call is retried once.
+	// or through either dispatcher the same target tool. Each invalid call is retried once.
 	RetriedCalls int
 	// SchemaBytes sums the bytes of the tools member of each session.setup as sent.
 	SchemaBytes int
@@ -190,7 +190,7 @@ func (m *measurement) result(call *voicev3.ToolCall, result jsontext.Value) erro
 	if err := json.Unmarshal(result, &out); err != nil {
 		return err
 	}
-	if out.Error == nil && call.Name == dispatchTool {
+	if out.Error == nil && (call.Name == dispatchTool || call.Name == queryTool) {
 		var inner answer
 		if err := json.Unmarshal(out.Result, &inner); err != nil {
 			return err
@@ -202,7 +202,7 @@ func (m *measurement) result(call *voicev3.ToolCall, result jsontext.Value) erro
 		m.invalid = append(m.invalid, retryKey(call))
 		return nil
 	}
-	// The client accepted the call, so switch_server and dispatch_service_tool arguments match their schemas.
+	// The client accepted the call, so switch_server and dispatcher arguments match their schemas.
 	switch call.Name {
 	case switchServerTool:
 		var args switchArgs
@@ -220,12 +220,13 @@ func (m *measurement) result(call *voicev3.ToolCall, result jsontext.Value) erro
 			}
 		}
 		m.run.Switches = append(m.run.Switches, sw)
-	case dispatchTool:
+	case dispatchTool, queryTool:
 		var args catalogArgs
 		if err := json.Unmarshal(call.Args, &args); err != nil {
 			return err
 		}
-		if args.Kind == "mcp" {
+		// query_service_tool calls only MCP tools.
+		if call.Name == queryTool || args.Kind == "mcp" {
 			m.called = append(m.called, voicetest.CallCheck{Service: out.ServerID, Tool: args.Tool})
 		}
 	case hangUpTool, muteTool, discoverTool, readResourceTool:
@@ -236,9 +237,10 @@ func (m *measurement) result(call *voicev3.ToolCall, result jsontext.Value) erro
 	return nil
 }
 
-// retryKey identifies the tool a call targets: its name, or dispatch_service_tool's target tool.
+// retryKey identifies the tool a call targets: its name, or a dispatcher's target tool. Either
+// dispatcher retries the other's call, since an invalid query is retried through dispatch_service_tool.
 func retryKey(call *voicev3.ToolCall) string {
-	if call.Name == dispatchTool {
+	if call.Name == dispatchTool || call.Name == queryTool {
 		var args targetTool
 		if json.Unmarshal(call.Args, &args) == nil && args.Tool != "" {
 			return dispatchTool + ":" + args.Tool
@@ -267,7 +269,7 @@ type answer struct {
 	Result   jsontext.Value `json:"result"`
 }
 
-// targetTool is the tool member alone of dispatch_service_tool's arguments, so that the other
+// targetTool is the tool member alone of a dispatcher's arguments, so that the other
 // members of an invalid call do not hide it.
 type targetTool struct {
 	Tool string `json:"tool"`

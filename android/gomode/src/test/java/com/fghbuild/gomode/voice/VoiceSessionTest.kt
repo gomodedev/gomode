@@ -5,7 +5,9 @@ import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.SpeechStageLocation.DEVICE
 import com.fghbuild.gomode.data.SpeechStageLocation.GATEWAY
+import com.fghbuild.gomode.service.QUERY_TOOL
 import com.fghbuild.gomode.service.credentialedHTTPClient
+import com.fghbuild.gomode.service.serviceCatalogTools
 import com.fghbuild.mcp.sdk.v1.ToolAnnotations
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
 import com.fghbuild.voicegateway.sdk.v3.ApiClient
@@ -95,10 +97,11 @@ class VoiceSessionTest {
     }
 
     @Test
-    fun voiceToolDeclarationsMarkOnlyReadOnlyMcpToolsReadOnlyAndAsync() {
+    fun voiceToolDeclarationsMarkOnlyReadOnlyToolsReadOnlyAndAsync() {
         val tools =
             voiceToolDeclarations(
-                nativeVoiceTools(SettingsState(), emptyList(), readNotifications = true) +
+                serviceCatalogTools(query = true) +
+                    nativeVoiceTools(SettingsState(), emptyList(), readNotifications = true) +
                     listOf(
                         ToolDescriptor(
                             name = "lookup",
@@ -114,11 +117,12 @@ class VoiceSessionTest {
                     ),
             )
 
-        assertEquals(
-            listOf("lookup"),
-            tools.filter { it.readOnly == true && it.async == true }.map { it.name },
-        )
-        assertTrue(tools.filter { it.name != "lookup" }.all { it.readOnly == null && it.async == null })
+        // query_service_tool dispatches only read-only MCP tools; dispatch_service_tool stays sync for all.
+        val readOnly = listOf(QUERY_TOOL, "lookup")
+        assertEquals(readOnly, tools.filter { it.readOnly == true && it.async == true }.map { it.name })
+        assertTrue(tools.filter { it.name !in readOnly }.all { it.readOnly == null && it.async == null })
+        // The local model holds its reply for every call, so its sessions have no query_service_tool.
+        assertTrue(serviceCatalogTools(query = false).none { it.name == QUERY_TOOL })
     }
 
     @Test
