@@ -858,6 +858,9 @@ internal sealed interface WebShellLoadState {
 
     data object Ready : WebShellLoadState
 
+    // The page was released after it loaded; requesting the page builds a fresh one.
+    data object Discarded : WebShellLoadState
+
     data class Failed(
         val message: String,
         val canRetry: Boolean = true,

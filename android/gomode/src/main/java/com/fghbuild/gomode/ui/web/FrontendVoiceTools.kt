@@ -6,6 +6,10 @@
 // on cancellation, expiry, call or transport replacement, preparation invalidation, and disposal.
 // Late, duplicate, old-page, subframe, and foreign-origin completions cannot settle a new
 // invocation.
+//
+// Discarding the page retires its registration but keeps its declarations, marked as needing a page:
+// the model still sees them, and a call answers unavailable. A new page's registration replaces them,
+// and every other clear drops them.
 package com.fghbuild.gomode.ui.web
 
 import android.os.Handler
@@ -68,6 +72,10 @@ internal class FrontendVoiceTools(
     var declarations: List<FrontendToolDeclaration> = emptyList()
         private set
 
+    // The declarations outlived their page, which must run again before they dispatch.
+    var needsPage = false
+        private set
+
     fun register(
         view: WebView,
         payload: String,
@@ -102,6 +110,7 @@ internal class FrontendVoiceTools(
         registeredURL = url
         binding = next
         declarations = tools
+        needsPage = false
     }
 
     fun clear(view: WebView) {
@@ -114,7 +123,15 @@ internal class FrontendVoiceTools(
         registeredURL = null
         binding = JsonObject(emptyMap())
         declarations = emptyList()
+        needsPage = false
         requiresSessionEcho = false
+    }
+
+    fun discard() {
+        val retained = declarations
+        clear()
+        declarations = retained
+        needsPage = true
     }
 
     // Main-thread ownership ensures cancellation and result delivery settle each invocation once.
@@ -168,6 +185,7 @@ internal class FrontendVoiceTools(
                 return@withContext error("Voice conversation is unavailable.")
             }
             if (!isCurrent()) return@withContext error("Voice session ended.")
+            if (needsPage) return@withContext error("Frontend tool is unavailable until its server's page loads.")
             if (!canDispatch()) return@withContext error("Hosted frontend is not ready.")
             if (declarations.none { it.name == name }) return@withContext null
             val view = owner.get() ?: return@withContext null

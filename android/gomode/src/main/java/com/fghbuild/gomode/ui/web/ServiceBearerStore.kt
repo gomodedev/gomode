@@ -13,6 +13,10 @@
 //
 // Access-granting messages receive an acknowledgement; revocations receive none. An unknown result
 // keeps access paused until the host validates the identity. No token is stored on disk.
+//
+// Discarding the page clears its bearer and page trust as a reload does. A settled cookie identity
+// keeps native access: its cookies live in the app-wide CookieManager, which native requests read,
+// and an account change on a same-origin page still revokes it.
 package com.fghbuild.gomode.ui.web
 
 import android.net.Uri
@@ -46,6 +50,12 @@ internal class ServiceBearerStore(
         _token.value = null
         _authReady.value = false
         _authEpoch.value += 1
+    }
+
+    fun discard() {
+        trustedPageActive = false
+        if (cookieIdentitySettled && _authReady.value && _token.value == null) return
+        invalidateIdentity()
     }
 
     fun deactivate() {

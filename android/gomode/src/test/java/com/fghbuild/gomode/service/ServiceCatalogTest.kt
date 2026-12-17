@@ -2,6 +2,7 @@
 package com.fghbuild.gomode.service
 
 import android.net.Uri
+import android.webkit.CookieManager
 import android.webkit.WebView
 import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
@@ -21,6 +22,7 @@ import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.completeFrontendPreparation
+import com.fghbuild.gomode.ui.web.prepareSignedInPage
 import com.fghbuild.gomode.voice.McpToolResult
 import com.fghbuild.gomode.voice.VoiceConversation
 import com.fghbuild.mcp.sdk.v1.ApiException
@@ -1556,6 +1558,106 @@ class ServiceCatalogTest {
                     assertTrue(fixture.requests.none { it.getHeader("Mcp-Method")?.startsWith("resources/") == true })
                 } finally {
                     catalog.close()
+                }
+            }
+        }
+
+    @Test
+    fun `a discarded page keeps a cookie identity's MCP access and declarations but drops a bearer's access`() =
+        runTest {
+            Fixture("Cookie").use { cookieFixture ->
+                Fixture("Bearer").use { bearerFixture ->
+                    val cookies = CookieManager.getInstance()
+                    val cookie = cookieFixture.entry("cookie", authenticated = false)
+                    val bearer = bearerFixture.entry("bearer", authenticated = false)
+                    cookies.setCookie(cookie.key.url, "session=cookie; path=/")
+                    val views =
+                        mapOf(cookie to null, bearer to "token-bearer").map { (entry, token) ->
+                            entry.openPage()
+                            entry.ownPage {}
+                            prepareSignedInPage(entry, token)
+                            DeferredWebView(entry.key.url, entry.frontendTools).also { view ->
+                                entry.frontendTools.register(
+                                    view,
+                                    """[{"name":"select","description":"Select","parameters":{"type":"object"}}]""",
+                                    org.json
+                                        .JSONObject()
+                                        .put("document", entry.frontendPreparation.document)
+                                        .put("token", "identity")
+                                        .put("scope", "scope"),
+                                )
+                            }
+                        }
+                    val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                    try {
+                        catalog.reconcile(mapOf(cookie.key to cookie, bearer.key to bearer), emptyMap())
+                        catalog.state.first {
+                            it[cookie.key]?.readiness == ServiceReadiness.READY &&
+                                it[bearer.key]?.readiness == ServiceReadiness.READY
+                        }
+
+                        val authorization = catalog.authorization(cookie.key)
+                        cookie.discard()
+                        bearer.discard()
+                        catalog.state.first { it[bearer.key]?.readiness == ServiceReadiness.NOT_LOADED }
+                        assertEquals(ServiceReadiness.READY, catalog.state.value[cookie.key]?.readiness)
+                        assertTrue(catalog.isReady(cookie.key))
+                        assertFalse(catalog.isReady(bearer.key))
+
+                        assertEquals("Cookie", dispatch(catalog, "cookie").resultString("source"))
+                        assertEquals("session=cookie", cookieFixture.requests.last().getHeader("Cookie"))
+                        assertNull(cookieFixture.requests.last().getHeader("Authorization"))
+                        val bearerCalls = bearerFixture.calls
+                        assertTrue(dispatch(catalog, "bearer").isError)
+                        assertEquals(bearerCalls, bearerFixture.calls)
+                        assertTrue(
+                            "the cookie participant kept its preparation",
+                            authorization != null && authorization === catalog.authorization(cookie.key),
+                        )
+
+                        val declared = catalog.declare(cookie.key)
+                        assertTrue(declared.complete)
+                        assertEquals(setOf("select"), declared.frontendNames)
+                        assertTrue(declared.tools.any { it.name == "duplicate" })
+                        assertTrue(catalog.isDeclarable(cookie.key))
+                        assertFalse(catalog.declare(bearer.key).complete)
+                        val detail =
+                            requireNotNull(
+                                catalog.execute("discover_service", objectOf("server_id" to "cookie")) { true },
+                            ).structuredContent
+                                .getValue("result")
+                                .jsonObject
+                        assertEquals(
+                            listOf("select"),
+                            detail.getValue("frontend_tools").jsonArray.map {
+                                it.jsonObject
+                                    .getValue("name")
+                                    .jsonPrimitive.content
+                            },
+                        )
+
+                        val frontend =
+                            requireNotNull(
+                                catalog.execute(
+                                    "dispatch_service_tool",
+                                    buildJsonObject {
+                                        put("server_id", "cookie")
+                                        put("kind", "frontend")
+                                        put("tool", "select")
+                                        put("arguments", buildJsonObject {})
+                                    },
+                                    "conversation",
+                                ) { true },
+                            )
+                        assertTrue("a discarded page's tool answers unavailable", frontend.isError)
+                        assertFalse(views.first().invoked.isCompleted)
+                    } finally {
+                        catalog.close()
+                        cookie.close()
+                        bearer.close()
+                        views.forEach { it.destroy() }
+                        cookies.removeAllCookies(null)
+                    }
                 }
             }
         }

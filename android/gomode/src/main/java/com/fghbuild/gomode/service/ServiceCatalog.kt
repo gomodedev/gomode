@@ -13,7 +13,9 @@
 // conversation restarts the model session with the new server's tools. Another service's context or
 // tools never reach the model until the user switches to it.
 // Hidden participants keep monitoring, so a switch has current context and their alerts still
-// reach shared voice.
+// reach shared voice. A participant whose page was discarded with a settled cookie identity stays
+// ready without reconnecting, and its declarations list the frontend tools the page left; a
+// bearer-only one is not loaded until a new page signs in.
 package com.fghbuild.gomode.service
 
 import android.util.Log
@@ -274,19 +276,20 @@ internal class ServiceCatalog(
         return snapshots.asStateFlow()
     }
 
-    // The active server's tools for one model session, from its prepared MCP schemas and ready page;
-    // incomplete while the server or its page is not ready. Server tools never shadow native tools,
-    // and an MCP tool shadows a frontend tool of the same name.
+    // The active server's tools for one model session, from its prepared MCP schemas and the frontend
+    // declarations of its ready or discarded page; incomplete while either is unavailable. Server tools
+    // never shadow native tools, and an MCP tool shadows a frontend tool of the same name.
     fun declare(active: ServiceShellKey): DeclaredServerTools {
         val participant = members[active]
         val prepared = participant?.prepared?.takeIf(participant::current)
-        if (participant == null || prepared == null || !participant.entry.isFrontendReady) {
+        val declarations = participant?.entry?.frontendDeclarations
+        if (prepared == null || declarations == null) {
             return DeclaredServerTools(active, emptyList(), "", emptySet(), complete = false)
         }
         val mcp = prepared.mcp?.tools.orEmpty()
         val taken = nativeVoiceToolNames + mcp.map { it.name }
         val (frontend, shadowed) =
-            participant.entry.frontendTools.declarations
+            declarations
                 .map { ToolDescriptor(name = it.name, description = it.description, inputSchema = it.parameters) }
                 .partition { it.name !in taken }
         if (shadowed.isNotEmpty()) {
@@ -306,7 +309,7 @@ internal class ServiceCatalog(
     }
 
     // Whether declare() would now return a complete tool set for [key].
-    fun isDeclarable(key: ServiceShellKey): Boolean = isReady(key) && members[key]?.entry?.isFrontendReady == true
+    fun isDeclarable(key: ServiceShellKey): Boolean = isReady(key) && members[key]?.entry?.frontendDeclarations != null
 
     // Tool failures are returned to the caller without affecting other services. With [declared],
     // only its names dispatch, and only while its server is active; otherwise only catalog tools do,
@@ -482,17 +485,20 @@ internal class ServiceCatalog(
                         entry.bearerStore.authEpoch,
                         entry.bearerStore.token,
                         retry,
-                    ) { page, ready, epoch, token, retry ->
+                    ) { (bootstrap, load, requested), ready, epoch, token, retry ->
+                        // A page discarded with a settled cookie identity keeps native access, so the
+                        // participant keeps its preparation as if the page were still loaded.
+                        val access = if (load == WebShellLoadState.Discarded && ready) WebShellLoadState.Ready else load
                         ParticipantIdentity(
-                            page.first,
-                            page.second,
-                            page.third,
+                            bootstrap,
+                            access,
+                            requested && access != WebShellLoadState.Ready,
                             ready,
                             epoch,
                             token,
                             retry,
                         )
-                    }.collectLatest { identity ->
+                    }.distinctUntilChanged().collectLatest { identity ->
                         identityGeneration = ++nextIdentityGeneration
                         prepared = null
                         val epoch = entry.bearerStore.identityEpoch.value
@@ -561,7 +567,8 @@ internal class ServiceCatalog(
                 members[entry.key] === this &&
                 prepared === value &&
                 entry.bearerStore.authReady.value &&
-                entry.state.value.load == WebShellLoadState.Ready &&
+                entry.state.value.load
+                    .let { it == WebShellLoadState.Ready || it == WebShellLoadState.Discarded } &&
                 value.identity.bootstrap == entry.state.value.bootstrap &&
                 value.identity.epoch == entry.bearerStore.authEpoch.value &&
                 value.identity.token == entry.bearerStore.token.value &&
@@ -708,12 +715,7 @@ internal class ServiceCatalog(
                     )
                     put(
                         "frontend_tools",
-                        Json.encodeToJsonElement(
-                            entry.frontendTools.declarations
-                                .takeIf {
-                                    entry.isFrontendReady
-                                }.orEmpty(),
-                        ),
+                        Json.encodeToJsonElement(entry.frontendDeclarations.orEmpty()),
                     )
                     put("resources", Json.encodeToJsonElement(resources))
                     put("resource_templates", Json.encodeToJsonElement(templates))

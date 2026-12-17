@@ -22,6 +22,12 @@
 // resumes after page readiness and freshly validated authentication. Recovery does not replay
 // pending tools or restore state after process death.
 //
+// Discarding a page releases its WebView like a reload: it clears the bearer, page access,
+// and pending frontend calls. Only its frontend declarations stay, listed for the model but needing
+// a page to run, and a settled cookie identity keeps native access, since cookies and the HTTP cache
+// live app-wide. A bearer-only service waits for a new page to sign in again. Requesting the page
+// builds a fresh one; the owner decides when to discard.
+//
 // Frontend tools dispatch only through their owning entry while native access is ready. Not-ready
 // signals, preparation-owner replacement, identity changes, page replacement, and failed main-frame
 // navigation clear declarations and reject pending results. A host without MCP groups can still
@@ -74,6 +80,11 @@ internal class ServiceShellSession(
                 bearerStore.authReady.value &&
                 frontendPreparation.ready.value &&
                 state.value.load == WebShellLoadState.Ready
+
+    // The frontend tools the model may see: a prepared page's, or those its discarded page left. Null
+    // while a page prepares them.
+    val frontendDeclarations: List<FrontendToolDeclaration>?
+        get() = frontendTools.declarations.takeIf { isFrontendReady || frontendTools.needsPage }
     private var active = true
     private var automaticRetryAvailable = true
     val canRetryAutomatically: Boolean get() = active && automaticRetryAvailable
@@ -246,6 +257,28 @@ internal class ServiceShellSession(
         val release = releasePage
         releasePage = null
         release?.invoke()
+    }
+
+    // A no-op without a live page. Declarations stay only from a prepared page.
+    fun discard() {
+        if (!active) return
+        val release = releasePage ?: return
+        val retain = isFrontendReady
+        frontendPreparation.navigate()
+        bearerStore.discard()
+        if (retain) frontendTools.discard() else frontendTools.clear()
+        pageGeneration++
+        releasePage = null
+        webPage = null
+        mutableState.update {
+            it.copy(
+                load = WebShellLoadState.Discarded,
+                webViewGeneration = it.webViewGeneration + 1,
+                pageRequested = false,
+                attentionRequired = false,
+            )
+        }
+        release()
     }
 
     fun invalidateIdentity() {

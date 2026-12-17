@@ -56,6 +56,83 @@ class ServiceShellSessionTest {
     }
 
     @Test
+    fun discardReleasesThePageLikeAReloadButKeepsItsDeclarations() {
+        for (bearer in listOf(null, "account")) {
+            val session = ServiceShellSession(ServiceShellKey("saved", "https://service.test")) {}
+            val view = WebView(RuntimeEnvironment.getApplication())
+            val page = preparedPage(session, view, bearer)
+            var released = 0
+            session.ownPage { released++ }
+            val authEpoch = session.bearerStore.authEpoch.value
+            val revision = session.frontendTools.revision
+            session.discard()
+            assertEquals(1, released)
+            assertFalse(session.isCurrentPage(page))
+            assertEquals(WebShellLoadState.Discarded, session.state.value.load)
+            assertEquals(1, session.state.value.webViewGeneration)
+            assertFalse("a discard must not rebuild the page", session.state.value.pageRequested)
+            assertFalse(session.isFrontendReady)
+            assertFalse(session.frontendPreparation.ready.value)
+            assertTrue(session.frontendTools.revision > revision)
+            assertTrue(session.frontendTools.needsPage)
+            assertEquals(listOf("select"), session.frontendDeclarations?.map { it.name })
+            assertNull(session.bearerStore.token.value)
+            assertNull(session.bearerStore.tokenFor(session.key.url))
+            // The cookie identity keeps native access; a bearer leaves with its page.
+            assertEquals(bearer == null, session.bearerStore.authReady.value)
+            assertEquals(bearer == null, session.bearerStore.authEpoch.value == authEpoch)
+            session.discard()
+            assertEquals("a discard without a page does nothing", 1, session.state.value.webViewGeneration)
+            session.requestPage()
+            assertTrue(session.state.value.pageRequested)
+            session.close()
+            assertEquals(1, released)
+            view.destroy()
+        }
+    }
+
+    @Test
+    fun revocationAndReplacementClearDeclarationsADiscardKept() {
+        val actions =
+            listOf<(ServiceShellSession) -> Unit>(
+                { it.invalidateIdentity() },
+                { it.invalidateSharedIdentity() },
+                { it.openPage() },
+                { it.close() },
+            )
+        for (action in actions) {
+            val session = ServiceShellSession(ServiceShellKey("saved", "https://service.test")) {}
+            val view = WebView(RuntimeEnvironment.getApplication())
+            preparedPage(session, view, bearer = null)
+            session.ownPage {}
+            session.discard()
+            action(session)
+            assertTrue(session.frontendTools.declarations.isEmpty())
+            assertFalse(session.frontendTools.needsPage)
+            assertNull(session.frontendDeclarations)
+            session.close()
+            view.destroy()
+        }
+        val registry = ServiceShellRegistry()
+        val discarded = ServiceShellKey("discarded", "https://shared.test/a")
+        val peer = ServiceShellKey("peer", "https://shared.test/b")
+        val entries = registry.reconcile(setOf(discarded, peer))
+        val session = entries.getValue(discarded)
+        val view = WebView(RuntimeEnvironment.getApplication())
+        preparedPage(session, view, bearer = null)
+        session.ownPage {}
+        session.discard()
+        val source = entries.getValue(peer)
+        source.bearerStore.onNavigation(source.key.url)
+        val handler = ServiceAuthMessageHandler(source.bearerStore, { registry.invalidateSharedOrigin(source) }) {}
+        assertTrue(handler.receive(Uri.parse(source.key.url), true, source.key.url, """{"authChanging":true}"""))
+        assertFalse("a same-origin account change revokes cookie access", session.bearerStore.authReady.value)
+        assertNull(session.frontendDeclarations)
+        registry.close()
+        view.destroy()
+    }
+
+    @Test
     fun serviceIdentityAndURLKeepAuthAndLoadStateIndependent() {
         val first = ServiceShellSession(ServiceShellKey("first", "https://first.test/mobile")) {}
         val second = ServiceShellSession(ServiceShellKey("second", "https://second.test/mobile")) {}
@@ -243,5 +320,24 @@ class ServiceShellSessionTest {
         assertFalse(first.bearerStore.authReady.value)
         assertFalse(second.bearerStore.authReady.value)
         registry.close()
+    }
+
+    // Opens a page signed in with [bearer], or a settled cookie identity, that registered one frontend tool.
+    private fun preparedPage(
+        session: ServiceShellSession,
+        view: WebView,
+        bearer: String?,
+    ): Long {
+        val page = session.openPage()
+        view.loadUrl(session.key.url)
+        prepareSignedInPage(session, bearer)
+        val preparation = session.frontendPreparation
+        session.frontendTools.register(
+            view,
+            """[{"name":"select","description":"Select","parameters":{}}]""",
+            JSONObject().put("document", preparation.document).put("token", "identity").put("scope", "scope"),
+        )
+        assertTrue(session.isFrontendReady)
+        return page
     }
 }
