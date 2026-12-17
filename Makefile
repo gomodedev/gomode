@@ -97,7 +97,6 @@ help:
 	@echo 'Set ANDROID_VERBOSE=true to log each Gradle task and its outcome.'
 
 fix: custom-gcl node_modules/.modules.yaml
-	@go run ./internal/cmd/gen-sdk
 	@pnpm exec node scripts/css_module_types.mjs --source-path web/src --write
 	@pnpm exec node scripts/css_module_types.mjs --source-path internal/gatewayfrontend/src --write
 	@go tool golangci-lint fmt
@@ -105,6 +104,8 @@ fix: custom-gcl node_modules/.modules.yaml
 	@# across files. It runs the version .custom-gcl.yml pins.
 	@go run github.com/maruel/methodfilecheck/cmd/methodfilecheck@$$(awk '/maruel\/methodfilecheck$$/ {getline; print $$2}' .custom-gcl.yml) -fix ./...
 	@./custom-gcl run --show-stats=false --fix ./...
+	@# gen-sdk copies Go doc comments, which the Go fixers above rewrite.
+	@go run ./internal/cmd/gen-sdk
 	@pnpm exec eslint e2e/voice-preview/*.js e2e/voice-preview/*.tsx internal/gatewayfrontend/src scripts/*.mjs web/src web/tests --fix
 	@pnpm exec prettier --write --log-level warn .github/workflows e2e/voice-preview eslint.config.js internal/gatewayfrontend/index.html internal/gatewayfrontend/src internal/gatewayfrontend/tsconfig.json package.json scripts/*.mjs web/src web/tests
 	@uv run --locked ruff check --quiet --fix scripts
