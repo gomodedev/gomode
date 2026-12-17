@@ -142,7 +142,7 @@ class G2GattConnectorTest {
         }
 
     @Test
-    fun anArmWithTheAudioCharacteristicNotifiesItsPacketsApartUntilTheLinkDrops() =
+    fun anArmWithTheAudioCharacteristicNotifiesItsPacketsApartOnceTurnedOnUntilTheLinkDrops() =
         runTest {
             ManualGatt.withAudio = true
             val opening = async { connector.connect(ARM, background = false) }
@@ -160,17 +160,29 @@ class G2GattConnectorTest {
             runCurrent()
             gatt.callback.onDescriptorWrite(gatt.real, gatt.config, BluetoothGatt.GATT_SUCCESS)
             runCurrent()
-            assertFalse(opening.isCompleted)
-            gatt.callback.onDescriptorWrite(gatt.real, gatt.audioConfig, BluetoothGatt.GATT_SUCCESS)
-            runCurrent()
             val link = opening.await()
+            // The audio characteristic's notifications stay off until the session asks for them.
+            assertEquals(listOf(gatt.config), gatt.described)
+
+            val enabling = async { link.setAudioNotifications(true) }
+            runCurrent()
+            assertFalse(enabling.isCompleted)
+            gatt.callback.onDescriptorWrite(gatt.real, gatt.audioConfig, BluetoothGatt.GATT_SUCCESS)
+            enabling.await()
             assertEquals(listOf(gatt.config, gatt.audioConfig), gatt.described)
+            assertArrayEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE, gatt.describedValues.last())
 
             gatt.callback.onCharacteristicChanged(gatt.real, gatt.audio, byteArrayOf(7))
             gatt.callback.onCharacteristicChanged(gatt.real, gatt.notify, byteArrayOf(9))
             assertArrayEquals(byteArrayOf(7), link.audio.receive().value)
             assertTrue(link.audio.isEmpty)
             assertArrayEquals(byteArrayOf(9), link.notifications.receive())
+
+            val disabling = async { link.setAudioNotifications(false) }
+            runCurrent()
+            gatt.callback.onDescriptorWrite(gatt.real, gatt.audioConfig, BluetoothGatt.GATT_SUCCESS)
+            disabling.await()
+            assertArrayEquals(BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE, gatt.describedValues.last())
 
             gatt.callback.onConnectionStateChange(gatt.real, 8, BluetoothProfile.STATE_DISCONNECTED)
             val lost = runCatching { link.audio.receive() }.exceptionOrNull() as G2LinkLostException
@@ -353,6 +365,7 @@ class ManualGatt : ShadowBluetoothGatt() {
     val started = mutableListOf<String>()
     val written = mutableListOf<ByteArray>()
     val described = mutableListOf<BluetoothGattDescriptor>()
+    val describedValues = mutableListOf<ByteArray>()
     val write =
         BluetoothGattCharacteristic(
             G2Protocol.WRITE_CHARACTERISTIC,
@@ -394,7 +407,7 @@ class ManualGatt : ShadowBluetoothGatt() {
     override fun setCharacteristicNotification(
         characteristic: BluetoothGattCharacteristic,
         enable: Boolean,
-    ): Boolean = (characteristic === notify || characteristic === audio) && enable
+    ): Boolean = characteristic === audio || (characteristic === notify && enable)
 
     @Implementation
     override fun writeDescriptor(
@@ -403,6 +416,7 @@ class ManualGatt : ShadowBluetoothGatt() {
     ): Int {
         started += "DESCRIPTOR_WRITE"
         described += descriptor
+        describedValues += value.copyOf()
         return 0
     }
 

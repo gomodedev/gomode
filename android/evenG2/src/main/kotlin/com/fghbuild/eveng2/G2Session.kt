@@ -242,6 +242,9 @@ internal class G2Session(
     // Packets that arrived while the microphone was off, since its last start; a count for the log.
     private val stray = AtomicLong()
 
+    // Whether both arms' audio notifications are on; only audioNotifications() changes it.
+    private var audioNotifying = false
+
     // The readings so far; only updateSensors() changes them.
     @Volatile private var sensors = G2Sensors()
 
@@ -861,18 +864,32 @@ internal class G2Session(
     // On a pair on 2.3.0.24 with Faceclaw/45, a worn 5 s recording came from the left arm alone: 100
     // packets, none lost, none duplicated, none from the right arm. Both pumps stay, since one recording
     // does not show which arm sends on other firmware or when an arm drops.
-    // TODO(hardware): Unverified on a pair: whether the glasses stop the microphone when they close the
-    // page. faceclaw takes a page that comes back as one with the microphone off, which this follows.
-    // Each start logs the packets that came while it was off. Record with the glasses on, take them off
-    // and on so that the page comes back, and read the log: if packets came between the close and the
-    // next start, the close leaves the microphone on, and the session must either stop it before the
-    // next page or keep its stream across pages. The decoding fixtures are liblc3's encoding of a
-    // synthetic signal: each start logs its first packet in hex, so a recording on a pair can give a
-    // fixture of the glasses' own encoder.
+    // On that pair, the left arm kept sending 20 packets a second after MICROPHONE_OFF was acknowledged,
+    // until the next start and across sessions; neither the off sent to the left arm nor a page shutdown
+    // stopped it, and a shutdown cost a reconnect. faceclaw sends the same off and drops the packets. Turning
+    // the audio notifications off stopped them, and turning them on before the next start lost none: so the
+    // audio notifications run only while someone listens, from before the start to after the stop or the
+    // page's close. Each start still logs the packets that came while the microphone was off. The decoding
+    // fixtures are liblc3's encoding of a synthetic signal: each start logs its first packet in hex, so a
+    // recording on a pair can give a fixture of the glasses' own encoder.
+
+    /** Turn both arms' audio notifications on or off; a failure ends the session as a failed write does. */
+    private suspend fun audioNotifications(on: Boolean) {
+        for (link in links.values) {
+            try {
+                link.setAudioNotifications(on)
+            } catch (e: G2LinkLostException) {
+                throw G2Closed(G2CloseCause.Disconnected(link.side, e.status), e)
+            } catch (e: G2Exception) {
+                throw G2Closed(G2CloseCause.WriteFailed(link.side, e.message.orEmpty()), e)
+            }
+        }
+        audioNotifying = on
+    }
 
     /** Start the microphone when [on], else stop it; any reply with the request's magic counts, as faceclaw counts it. */
     private suspend fun microphone(on: Boolean) {
-        if (!on) stopListening()
+        if (on) audioNotifications(true) else stopListening()
         val command = if (on) G2HubCommand.MICROPHONE_ON else G2HubCommand.MICROPHONE_OFF
         val reply =
             exchange(command, { magic, sync -> G2EvenHub.microphone(on, magic, sync) }) { message, magic, _ ->
@@ -1051,6 +1068,8 @@ internal class G2Session(
                 if (faceclaw) buzz(sound)
             } else if (listen != (listening != null)) {
                 microphone(listen)
+            } else if (!listen && audioNotifying) {
+                audioNotifications(false)
             } else if (motion != imu) {
                 imu(motion)
             } else if (compass != compassRuns) {

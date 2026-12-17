@@ -161,6 +161,7 @@ class G2MicrophoneTest {
             val listening = listen(glasses, heard)
             runCurrent()
             assertEquals(listOf("RIGHT microphone on"), firmware.microphoneRequests())
+            assertTrue(G2Side.entries.all { firmware.link(it).audioNotifications })
             repeat(3) { firmware.speak(packet(it)) }
             runCurrent()
             assertArrayEquals(expected(0, 3), heard.joined())
@@ -169,6 +170,8 @@ class G2MicrophoneTest {
             runCurrent()
             assertEquals(listOf("RIGHT microphone on", "RIGHT microphone off"), firmware.microphoneRequests())
             assertFalse(firmware.microphone)
+            // Glasses keep sending after the off, so the session stops their notifications.
+            assertFalse(G2Side.entries.any { firmware.link(it).audioNotifications })
         }
 
     @Test

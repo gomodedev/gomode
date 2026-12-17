@@ -116,6 +116,10 @@
   `mcpClient.callTool` takes an optional `AbortSignal` as its fourth argument.
 
 ## Upgrading
+- The Even G2 SDK's `G2ArmLink` adds `setAudioNotifications(enabled)`, and `G2GattConnector` opens each link
+  with the audio characteristic's notifications off. `G2Glasses` turns them on before each microphone start
+  and off once nobody listens. A host's own `G2ArmLink` implements it: an arm without the audio
+  characteristic ignores it.
 - The Even G2 SDK's `G2ArmLink.audio` carries `G2AudioNotification`s, each packet's `value` with the
   `System.nanoTime()` of its delivery in `receivedNanos`, in place of bare packets. A host's own
   `G2ArmConnector` wraps each audio notification it reads. `G2Glasses` reads and decodes the microphone on
@@ -169,6 +173,9 @@
 
 ## Fixes
 
+- Even G2 glasses stop sending microphone audio to the phone between voice sessions. Their left arm kept
+  streaming 20 packets a second after the microphone's off, across sessions, which kept the radio busy; Go
+  Mode now turns the arms' audio notifications on only while voice listens.
 - Android voice starts about 5 s sooner with several saved servers. Startup waited for each server page to
   publish its context, and a page hidden for a minute never did, since Android's WebView freezes it. Startup now
   waits only for pages on screen; a hidden page publishes its context when it next runs.

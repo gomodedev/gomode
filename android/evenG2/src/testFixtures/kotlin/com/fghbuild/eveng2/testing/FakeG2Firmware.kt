@@ -1005,6 +1005,10 @@ class FakeG2Link(
 
     @Volatile var closed = false
 
+    /** Whether the audio characteristic notifies: off until the session turns it on, as on a real arm. */
+    @Volatile var audioNotifications = false
+        private set
+
     /** When set, writes fail with this reason while the link stays up. */
     @Volatile var writeFailure: String? = null
 
@@ -1014,6 +1018,12 @@ class FakeG2Link(
 
     // As Android negotiates with the glasses.
     override val mtu = 512
+
+    override suspend fun setAudioNotifications(enabled: Boolean) {
+        lost?.let { throw it }
+        if (closed) throw G2Exception("closed")
+        audioNotifications = enabled
+    }
 
     override suspend fun write(packet: ByteArray) {
         lost?.let { throw it }
@@ -1038,8 +1048,9 @@ class FakeG2Link(
         audioChannel.close()
     }
 
-    /** The arm notifies [packet] on its audio characteristic. */
+    /** The arm notifies [packet] on its audio characteristic, unless its notifications are off. */
     fun hear(packet: ByteArray) {
+        if (!audioNotifications) return
         audioChannel.trySend(G2AudioNotification(packet.copyOf(), System.nanoTime()))
     }
 

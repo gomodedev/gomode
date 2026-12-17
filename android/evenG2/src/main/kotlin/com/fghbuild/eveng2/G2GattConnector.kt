@@ -6,8 +6,9 @@
 // Android shows a consent dialog; Android ends a pairing nobody answers.
 //
 // Sequence per bonded arm: connectGatt over LE, request MTU 512 and require at least
-// G2Protocol.MIN_MTU, discover services, enable notifications on 5402 through its CCCD, and on the
-// audio characteristic 6402 when the arm has it, then write packets to 5401 without response. One
+// G2Protocol.MIN_MTU, discover services, enable notifications on 5402 through its CCCD, then write
+// packets to 5401 without response. The audio characteristic 6402's notifications, when the arm has
+// it, stay off until setAudioNotifications turns them on. One
 // GATT operation runs at a time; each waits for its callback. A disconnect fails the pending
 // operation and closes both notification channels with G2LinkLostException. Every platform call that
 // throws on a missing BLUETOOTH_CONNECT permission or a rejected argument goes through
@@ -161,6 +162,8 @@ private class G2GattLink(
 
     @Volatile private var writeCharacteristic: BluetoothGattCharacteristic? = null
 
+    @Volatile private var audioCharacteristic: BluetoothGattCharacteristic? = null
+
     override val notifications: ReceiveChannel<ByteArray> = channel
 
     override val audio: ReceiveChannel<G2AudioNotification> = audioChannel
@@ -266,28 +269,36 @@ private class G2GattLink(
         val notify =
             characteristics.firstOrNull { it.uuid == G2Protocol.NOTIFY_CHARACTERISTIC }
                 ?: throw G2Exception("notify characteristic not found")
-        enableNotifications(gatt, notify)
-        val audio = characteristics.firstOrNull { it.uuid == G2Protocol.AUDIO_CHARACTERISTIC }
-        if (audio != null) enableNotifications(gatt, audio)
+        setNotifications(gatt, notify, true)
+        audioCharacteristic = characteristics.firstOrNull { it.uuid == G2Protocol.AUDIO_CHARACTERISTIC }
         writeCharacteristic = write
     }
 
-    private suspend fun enableNotifications(
+    private suspend fun setNotifications(
         gatt: BluetoothGatt,
         characteristic: BluetoothGattCharacteristic,
+        enabled: Boolean,
     ) {
         val config =
             characteristic.getDescriptor(G2Protocol.CLIENT_CONFIG_DESCRIPTOR)
                 ?: throw G2Exception("characteristic ${characteristic.uuid} has no configuration descriptor")
-        val enabled =
-            bluetoothCall("setCharacteristicNotification") { gatt.setCharacteristicNotification(characteristic, true) }
-        if (!enabled) {
-            throw G2Exception("notifications of ${characteristic.uuid} could not be enabled")
-        }
-        operation(Operation.DESCRIPTOR_WRITE) {
-            it.writeDescriptor(config, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ==
-                BluetoothStatusCodes.SUCCESS
-        }
+        val set =
+            bluetoothCall("setCharacteristicNotification") {
+                gatt.setCharacteristicNotification(characteristic, enabled)
+            }
+        if (!set) throw G2Exception("notifications of ${characteristic.uuid} could not be set to $enabled")
+        val value =
+            if (enabled) {
+                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            } else {
+                BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
+            }
+        operation(Operation.DESCRIPTOR_WRITE) { it.writeDescriptor(config, value) == BluetoothStatusCodes.SUCCESS }
+    }
+
+    override suspend fun setAudioNotifications(enabled: Boolean) {
+        val characteristic = audioCharacteristic ?: return
+        setNotifications(gatt ?: throw G2Exception("link is closed"), characteristic, enabled)
     }
 
     override suspend fun write(packet: ByteArray) {

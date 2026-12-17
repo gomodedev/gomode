@@ -37,6 +37,12 @@ interface G2ArmLink {
      */
     val audio: ReceiveChannel<G2AudioNotification>
 
+    /**
+     * Turn the audio characteristic's notifications on or off through its CCCD; a link opens with them
+     * off, and an arm without the characteristic ignores this. Throws [G2Exception].
+     */
+    suspend fun setAudioNotifications(enabled: Boolean)
+
     /** Write one packet to the write characteristic without response; throws [G2Exception]. */
     suspend fun write(packet: ByteArray)
 
