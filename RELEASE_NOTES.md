@@ -173,6 +173,8 @@
 
 ## Fixes
 
+- OpenAI Realtime voice lists no longer mark `alloy` as the default voice. Like Gemini Live, they leave the
+  default to the provider, so Android's voice setting shows **Provider default**.
 - Even G2 glasses stop sending microphone audio to the phone between voice sessions. Their left arm kept
   streaming 20 packets a second after the microphone's off, across sessions, which kept the radio busy; Go
   Mode now turns the arms' audio notifications on only while voice listens.

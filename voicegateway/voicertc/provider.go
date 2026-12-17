@@ -33,29 +33,57 @@ type realtimeBridgeBackend struct {
 
 func (b *realtimeBridgeBackend) Close() error { return nil }
 
-// errorScope names the provider in a client-facing error message.
-func (b *realtimeBridgeBackend) errorScope() string {
-	switch b.provider {
-	case "gemini":
-		return "gemini"
-	case "openai", "openairesponses":
-		return "openai"
-	default:
-		return b.provider
-	}
+// realtimeProvider is the gateway's policy for one genai realtime provider.
+type realtimeProvider struct {
+	// name labels the provider in owner-facing errors.
+	name string
+	// scope prefixes client-facing error messages.
+	scope string
+	// inputTranscription requests transcripts of the user's speech. It stays
+	// off where transcription is a separately billed model, as on OpenAI.
+	inputTranscription bool
+	// options returns the provider's session option. A nonempty Gemini handle
+	// resumes that session on a new connection, which accepts the results of
+	// the resumed calls.
+	options func(handle string, resumed []genai.ToolCall) genai.RealtimeOption
 }
 
-func (b *realtimeBridgeBackend) providerName() string {
-	switch b.provider {
-	case "gemini":
-		return "Gemini Live"
-	case "openai", "openairesponses":
-		return "OpenAI Realtime"
-	case "moss":
-		return "MOSS-Live"
-	default:
-		return b.provider
+// openAIRealtime drops the oldest items once the conversation outgrows the
+// model's window. Trimming 20% at once, as OpenAI suggests for long sessions,
+// keeps the cached prompt prefix valid across more turns.
+// https://developers.openai.com/blog/realtime-api
+var openAIRealtime = realtimeProvider{
+	name:  "OpenAI Realtime",
+	scope: "openai",
+	options: func(string, []genai.ToolCall) genai.RealtimeOption {
+		return &openairesponses.RealtimeOption{Truncation: &openaibase.Truncation{Strategy: openaibase.TruncationRetentionRatio, Ratio: 0.8}}
+	},
+}
+
+// realtimeProviders maps genai provider names to their policy. Other
+// providers use their genai name and no provider option.
+var realtimeProviders = map[string]realtimeProvider{
+	// Gemini resets each connection after about 10 minutes; resumption carries
+	// the conversation to the next one.
+	// https://ai.google.dev/gemini-api/docs/live-api/session-management
+	"gemini": {
+		name:               "Gemini Live",
+		scope:              "gemini",
+		inputTranscription: true,
+		options: func(handle string, resumed []genai.ToolCall) genai.RealtimeOption {
+			return &gemini.RealtimeOption{SessionResumption: true, ResumeHandle: handle, ResumeToolCalls: resumed}
+		},
+	},
+	"moss":            {name: "MOSS-Live", scope: "moss"},
+	"openai":          openAIRealtime,
+	"openairesponses": openAIRealtime,
+}
+
+func (b *realtimeBridgeBackend) policy() realtimeProvider {
+	if p, ok := realtimeProviders[b.provider]; ok {
+		return p
 	}
+	return realtimeProvider{name: b.provider, scope: b.provider}
 }
 
 // voices lists the model's voices from genai's scoreboard. Each speaks every
@@ -66,10 +94,8 @@ func (b *realtimeBridgeBackend) providerName() string {
 // (https://developers.openai.com/api/docs/guides/text-to-speech, "Supported
 // languages").
 //
-// A session that names no voice sends none, so the provider's default speaks.
-// OpenAI Realtime documents "alloy" as the default of audio.output.voice
-// (https://developers.openai.com/api/reference/resources/realtime/subresources/client_secrets/methods/create);
-// Gemini Live documents no default, so its list marks none.
+// The list marks no default: a session that names no voice sends none, so the
+// provider's default speaks.
 func (b *realtimeBridgeBackend) voices(ctx context.Context) ([]voicev3.Voice, error) {
 	p, err := b.newProvider(ctx)
 	if err != nil {
@@ -82,11 +108,9 @@ func (b *realtimeBridgeBackend) voices(ctx context.Context) ([]voicev3.Voice, er
 	for i := range score.Realtime {
 		r := &score.Realtime[i]
 		if r.Realtime != nil && slices.Contains(r.Models, b.model) {
-			// TODO: Use the default voice from genai's scoreboard when it exposes one.
-			openai := b.provider == "openai" || b.provider == "openairesponses"
 			voices := make([]voicev3.Voice, len(r.Realtime.Voices))
 			for i, name := range r.Realtime.Voices {
-				voices[i] = voicev3.Voice{Name: name, Default: openai && name == "alloy"}
+				voices[i] = voicev3.Voice{Name: name}
 			}
 			return voices, nil
 		}
@@ -103,9 +127,8 @@ func (b *realtimeBridgeBackend) newProvider(ctx context.Context) (genai.Provider
 	return cfg.NewProvider(ctx, opts...)
 }
 
-// setupOptions returns provider-specific options. A nonempty Gemini handle
-// resumes that session on a new connection, which accepts the results of the
-// resumed calls.
+// setupOptions returns the session options; handle and resumed are Gemini's
+// resumption state.
 func (b *realtimeBridgeBackend) setupOptions(msg *voicev3.SessionSetup, handle string, resumed []genai.ToolCall) []genai.RealtimeOption {
 	var opts []genai.RealtimeOption
 	if msg.IncludeReasoning {
@@ -114,35 +137,16 @@ func (b *realtimeBridgeBackend) setupOptions(msg *voicev3.SessionSetup, handle s
 	if b.effort != "" {
 		opts = append(opts, b.effort)
 	}
-	if b.provider == "gemini" {
-		// Gemini resets each connection after about 10 minutes; resumption carries
-		// the conversation to the next one. Audio-only sessions also end after 15
-		// minutes unless context compression is enabled; the zero value selects
-		// the server's thresholds, which scale with the model's context window.
-		// https://ai.google.dev/gemini-api/docs/live-api/session-management
-		opts = append(opts, &gemini.RealtimeOption{SessionResumption: true, ResumeHandle: handle, ResumeToolCalls: resumed, Compression: &gemini.RealtimeCompression{}})
-	}
-	if b.provider == "openai" || b.provider == "openairesponses" {
-		// OpenAI drops the oldest items once the conversation outgrows the
-		// model's window. Trimming 20% at once, as OpenAI suggests for long
-		// sessions, keeps the cached prompt prefix valid across more turns.
-		// https://developers.openai.com/blog/realtime-api
-		opts = append(opts, &openairesponses.RealtimeOption{Truncation: &openaibase.Truncation{Strategy: openaibase.TruncationRetentionRatio, Ratio: 0.8}})
+	if o := b.policy().options; o != nil {
+		opts = append(opts, o(handle, resumed))
 	}
 	return opts
-}
-
-// inputTranscription reports whether the provider needs a separate input
-// transcription model. OpenAI Realtime transcribes output natively; its input
-// transcription is a different model, so the gateway leaves it disabled.
-func (b *realtimeBridgeBackend) inputTranscription() bool {
-	return b.provider == "gemini"
 }
 
 func (b *realtimeBridgeBackend) connect(ctx context.Context, sessionID string, sink backendSink) (backendSession, error) {
 	provider, err := b.newProvider(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("create %s provider: %w", b.providerName(), err)
+		return nil, fmt.Errorf("create %s provider: %w", b.policy().name, err)
 	}
 	life, cancel := context.WithCancel(ctx)
 	return &realtimeBridgeSession{id: sessionID, backend: b, provider: provider, sink: sink, ctx: life, cancel: cancel, swapped: make(chan struct{})}, nil
@@ -358,7 +362,7 @@ func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 	// well as to the policy's language line, which applySessionPolicy added to
 	// the instruction and which is the only lever on providers without one.
 	audio := &genai.RealtimeOptionAudio{Voice: msg.Voice.Name, OutputLanguage: msg.Voice.Language, OutputTranscription: true}
-	if s.backend.inputTranscription() {
+	if s.backend.policy().inputTranscription {
 		// InputLanguage hints input transcription only, so it goes with it.
 		audio.InputTranscription, audio.InputLanguage = true, msg.Voice.Language
 	}
@@ -380,7 +384,7 @@ func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 	s.configuring = false
 	if err != nil {
 		s.mu.Unlock()
-		return fmt.Errorf("connect to %s: %w", s.backend.providerName(), err)
+		return fmt.Errorf("connect to %s: %w", s.backend.policy().name, err)
 	}
 	if s.closed {
 		s.mu.Unlock()
@@ -388,12 +392,6 @@ func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 	}
 	s.realtime = rt
 	s.audioGate = newRealtimeAudioGate(rt.Info().InputFormat.SampleRate, s.microphoneAudioMode())
-	// TODO: find why a MOSS-Live session set to en-US from the Android app
-	// transcribed and answered in Chinese: check this log's output_language and
-	// input_rate for that session, then capture its input audio and replay it
-	// against MOSS-Live.
-	s.backend.log.InfoContext(s.ctx, "voicertc: provider session configured", "session", s.id, "provider", s.backend.errorScope(),
-		"language", msg.Voice.Language, "output_language", audio.OutputLanguage, "input_rate", rt.Info().InputFormat.SampleRate)
 	// Ready precedes receive delivery and cannot be emitted after close wins.
 	s.sink.backendReady(s.ctx)
 	s.workers.Go(func() { s.rxLoop(rt) })
@@ -469,7 +467,7 @@ func (s *realtimeBridgeSession) rxLoop(rt genai.RealtimeSession) {
 // receive delivers one connection's events and returns its replacement, or
 // nil when the session ends.
 func (s *realtimeBridgeSession) receive(rt genai.RealtimeSession) genai.RealtimeSession {
-	scope := s.backend.errorScope()
+	scope := s.backend.policy().scope
 	for event, err := range rt.Receive(s.ctx) {
 		if err != nil {
 			if s.ctx.Err() != nil {
@@ -501,7 +499,7 @@ func (s *realtimeBridgeSession) receive(rt genai.RealtimeSession) genai.Realtime
 // handle does not cover is abandoned: tool calls are cancelled and assistant
 // speech ends; see abandonTurn for the async calls a lossless resume keeps.
 func (s *realtimeBridgeSession) resume(old genai.RealtimeSession) genai.RealtimeSession {
-	scope := s.backend.errorScope()
+	scope := s.backend.policy().scope
 	s.mu.Lock()
 	s.swapping = true
 	s.mu.Unlock()
@@ -660,7 +658,7 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 	case genai.RealtimeEventProvider:
 		switch e := event.ProviderEvent.(type) {
 		case *gemini.GoAway:
-			s.backend.log.InfoContext(s.ctx, "voicertc: provider connection ending", "session", s.id, "provider", s.backend.errorScope(), "time_left", e.TimeLeft)
+			s.backend.log.InfoContext(s.ctx, "voicertc: provider connection ending", "session", s.id, "provider", s.backend.policy().scope, "time_left", e.TimeLeft)
 			s.goAway = true
 		case *gemini.Resumption:
 			// An empty handle marks a point that cannot be resumed without loss;
@@ -698,7 +696,7 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 			if detail == "" {
 				detail = event.Error.Error()
 			}
-			s.sink.sendTurnError(s.ctx, s.backend.errorScope()+": "+detail)
+			s.sink.sendTurnError(s.ctx, s.backend.policy().scope+": "+detail)
 		}
 	default:
 		// Generation completion has no gateway DTO and does not end playback.

@@ -1089,13 +1089,10 @@ func TestBridge(t *testing.T) {
 			name    string
 			backend backendConnector
 			voice   string
-			// defaultVoice is the voice marked default: none for Gemini, whose
-			// default is undocumented.
-			defaultVoice string
 		}{
 			{name: "Gemini audio", backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "gemini", apiKey: "test", model: "gemini-3.8-live"}, voice: "orus"},
-			{name: "OpenAI alias", backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "openai", apiKey: "test", model: "gpt-realtime-2.1-mini"}, voice: "marin", defaultVoice: "alloy"},
-			{name: "OpenAI Responses", backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "openairesponses", apiKey: "test", model: "gpt-realtime-2.1"}, voice: "cedar", defaultVoice: "alloy"},
+			{name: "OpenAI alias", backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "openai", apiKey: "test", model: "gpt-realtime-2.1-mini"}, voice: "marin"},
+			{name: "OpenAI Responses", backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "openairesponses", apiKey: "test", model: "gpt-realtime-2.1"}, voice: "cedar"},
 			{name: "unknown model", backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "openai", apiKey: "test", model: "unknown"}},
 			{name: "local audio", backend: newTestLocalStackBackend(t, newFixedLiveASR("test"), &smokeLLM{text: "test"}, placeholderTTS{})},
 			{name: "local text", backend: newTestLocalStackBackend(t, nil, &smokeLLM{text: "test"}, nil)},
@@ -1112,20 +1109,11 @@ func TestBridge(t *testing.T) {
 					return
 				}
 				names := make([]string, len(ch.Voices))
-				defaultVoice := ""
-				var defaultVoiceSb1110 strings.Builder
 				for i, v := range ch.Voices {
 					if v.Language != "" {
 						t.Fatalf("realtime voice %+v carries a language", v)
 					}
-					if v.Default {
-						defaultVoiceSb1110.WriteString(v.Name)
-					}
 					names[i] = v.Name
-				}
-				defaultVoice += defaultVoiceSb1110.String()
-				if defaultVoice != tc.defaultVoice {
-					t.Fatalf("default voice %q, want %q", defaultVoice, tc.defaultVoice)
 				}
 				if !slices.IsSorted(names) || !slices.Contains(names, tc.voice) {
 					t.Fatalf("invalid catalog: %+v", ch)

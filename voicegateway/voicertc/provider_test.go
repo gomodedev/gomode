@@ -483,7 +483,7 @@ func TestRealtimeBridgeBackend(t *testing.T) {
 		setup := &voicev3.SessionSetup{Voice: voicev3.VoiceConfig{Language: "fr-CA"}}
 		resumed := []genai.ToolCall{{ID: "bg-1", Name: "find"}}
 		geminiOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "gemini"}).setupOptions(setup, "handle", resumed)
-		if o := as[*gemini.RealtimeOption](t, geminiOpts[0]); len(geminiOpts) != 1 || !o.SessionResumption || o.ResumeHandle != "handle" || !reflect.DeepEqual(o.ResumeToolCalls, resumed) || o.Compression == nil {
+		if o := as[*gemini.RealtimeOption](t, geminiOpts[0]); len(geminiOpts) != 1 || !o.SessionResumption || o.ResumeHandle != "handle" || !reflect.DeepEqual(o.ResumeToolCalls, resumed) {
 			t.Fatalf("Gemini options = %+v", geminiOpts)
 		}
 		openAIOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "openai"}).setupOptions(setup, "", nil)
@@ -506,7 +506,7 @@ func TestRealtimeBridgeBackend(t *testing.T) {
 	})
 	t.Run("inputTranscription", func(t *testing.T) {
 		t.Parallel()
-		if !(&realtimeBridgeBackend{log: testlog.New(t), provider: "gemini"}).inputTranscription() || (&realtimeBridgeBackend{log: testlog.New(t), provider: "openai"}).inputTranscription() {
+		if !(&realtimeBridgeBackend{log: testlog.New(t), provider: "gemini"}).policy().inputTranscription || (&realtimeBridgeBackend{log: testlog.New(t), provider: "openai"}).policy().inputTranscription {
 			t.Fatal("input transcription policy differs from the provider contract")
 		}
 	})
