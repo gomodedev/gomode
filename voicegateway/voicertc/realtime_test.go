@@ -1105,7 +1105,11 @@ func TestLlamaRealtimeSession(t *testing.T) {
 				case <-ctx.Done():
 					return
 				}
-				session := as[map[string]any](t, setup["session"])
+				session, ok := setup["session"].(map[string]any)
+				if !ok {
+					t.Errorf("session.update session = %T", setup["session"])
+					return
+				}
 				if mode, ok := session["output_modalities"]; !ok || mode != nil {
 					t.Errorf("output mode must let the model choose tool calls or speech: %v", session)
 				}
@@ -1234,7 +1238,11 @@ func TestLlamaRealtimeSession(t *testing.T) {
 							}
 							writeGeminiFixture(t, ctx, ws, string(data))
 							update := readGeminiFixture(t, ctx, ws)
-							session := as[map[string]any](t, update["session"])
+							session, ok := update["session"].(map[string]any)
+							if !ok {
+								t.Errorf("session.update session = %T", update["session"])
+								return
+							}
 							session["id"] = "native"
 							data, err = json.Marshal(map[string]any{"type": "session.updated", "session": session})
 							if err != nil {

@@ -11,6 +11,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json/v2"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -38,30 +39,31 @@ func newECKey(t *testing.T, kid string) signingKey {
 	return signingKey{kid: kid, alg: "ES256", priv: priv}
 }
 
-func (k signingKey) jwk(t *testing.T) oauth.JWK {
+// jwk returns an error instead of failing the test because the JWKS handler
+// calls it off the test goroutine.
+func (k signingKey) jwk() (oauth.JWK, error) {
 	switch pub := k.priv.Public().(type) {
 	case *ecdsa.PublicKey:
 		point, err := pub.Bytes() // 0x04 || X || Y
 		if err != nil {
-			t.Fatal(err)
+			return oauth.JWK{}, err
 		}
 		size := (len(point) - 1) / 2
 		return oauth.JWK{
 			Kty: "EC", Crv: pub.Curve.Params().Name, Kid: k.kid, Alg: k.alg, Use: "sig",
 			X: base64.RawURLEncoding.EncodeToString(point[1 : 1+size]),
 			Y: base64.RawURLEncoding.EncodeToString(point[1+size:]),
-		}
+		}, nil
 	case *rsa.PublicKey:
 		return oauth.JWK{
 			Kty: "RSA", Kid: k.kid, Alg: k.alg, Use: "sig",
 			N: base64.RawURLEncoding.EncodeToString(pub.N.Bytes()),
 			E: base64.RawURLEncoding.EncodeToString(big.NewInt(int64(pub.E)).Bytes()),
-		}
+		}, nil
 	case ed25519.PublicKey:
-		return oauth.JWK{Kty: "OKP", Crv: "Ed25519", Kid: k.kid, Alg: k.alg, Use: "sig", X: base64.RawURLEncoding.EncodeToString(pub)}
+		return oauth.JWK{Kty: "OKP", Crv: "Ed25519", Kid: k.kid, Alg: k.alg, Use: "sig", X: base64.RawURLEncoding.EncodeToString(pub)}, nil
 	default:
-		t.Fatalf("unsupported public key %T", pub)
-		return oauth.JWK{}
+		return oauth.JWK{}, fmt.Errorf("unsupported public key %T", pub)
 	}
 }
 
@@ -159,7 +161,13 @@ func newTestIssuer(t *testing.T, key signingKey) *testIssuer {
 		keys := append([]signingKey{ti.key}, ti.extraKeys...)
 		set := oauth.JWKSet{Keys: make([]oauth.JWK, 0, len(keys))}
 		for _, k := range keys {
-			set.Keys = append(set.Keys, k.jwk(t))
+			j, err := k.jwk()
+			if err != nil {
+				t.Error(err)
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			set.Keys = append(set.Keys, j)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.MarshalWrite(w, set); err != nil {
@@ -343,8 +351,8 @@ func TestVerifier(t *testing.T) {
 			v := New(nil)
 			var wg sync.WaitGroup
 			for range 20 {
+				token := ti.token(t, key, "voice-gateway", "voice.session", time.Now().Add(time.Minute))
 				wg.Go(func() {
-					token := ti.token(t, key, "voice-gateway", "voice.session", time.Now().Add(time.Minute))
 					if _, err := v.Verify(t.Context(), token, ti.issuer, "voice-gateway", "voice.session"); err != nil {
 						t.Errorf("Verify: %v", err)
 					}

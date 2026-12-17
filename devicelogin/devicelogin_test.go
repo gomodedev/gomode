@@ -187,6 +187,12 @@ func fixture(t testing.TB) (s *Server, sessions, audits *atomic.Int32) {
 	return New(testlog.New(t), h), &h.sessions, &h.audits
 }
 func call(t *testing.T, f http.HandlerFunc, body any, auth, csrf string) *httptest.ResponseRecorder {
+	return serve(f, newRequest(t, body, auth, csrf))
+}
+
+// newRequest builds the JSON request on the test goroutine so that concurrent
+// cases can [serve] it from another goroutine.
+func newRequest(t *testing.T, body any, auth, csrf string) *http.Request {
 	b, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
@@ -195,6 +201,9 @@ func call(t *testing.T, f http.HandlerFunc, body any, auth, csrf string) *httpte
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", auth)
 	r.Header.Set("X-Device-Login-Csrf", csrf)
+	return r
+}
+func serve(f http.HandlerFunc, r *http.Request) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	f(w, r)
 	return w
@@ -438,7 +447,8 @@ func TestServer(t *testing.T) {
 		call(t, s.Approve, map[string]any{"user_code": v.UserCode, "approve": true}, "user", d.CSRFToken)
 		var wg sync.WaitGroup
 		for range 20 {
-			wg.Go(func() { call(t, s.Poll, map[string]string{"device_code": v.DeviceCode}, "", "") })
+			r := newRequest(t, map[string]string{"device_code": v.DeviceCode}, "", "")
+			wg.Go(func() { serve(s.Poll, r) })
 		}
 		wg.Wait()
 		if sessions.Load() != 1 {
@@ -484,10 +494,9 @@ func testServerConcurrency(t *testing.T) {
 		t.Cleanup(unblock)
 		s.host = &blockingAuditHost{testHost: as[*testHost](t, s.host), entered: entered, release: release, approvedOnly: true}
 		done := make(chan *httptest.ResponseRecorder, 1)
+		r := newRequest(t, map[string]any{"user_code": first.UserCode, "approve": true}, "user", d.CSRFToken)
 		var wg sync.WaitGroup
-		wg.Go(func() {
-			done <- call(t, s.Approve, map[string]any{"user_code": first.UserCode, "approve": true}, "user", d.CSRFToken)
-		})
+		wg.Go(func() { done <- serve(s.Approve, r) })
 		awaitTestValue(t, entered)
 		// A different request can complete its own audit and transition while first is blocked.
 		other := lookup(t, s, second.UserCode)
@@ -522,10 +531,9 @@ func testServerConcurrency(t *testing.T) {
 		t.Cleanup(unblock)
 		s.host = &blockingAuditHost{testHost: as[*testHost](t, s.host), entered: entered, release: release}
 		done := make(chan *httptest.ResponseRecorder, 1)
+		r := newRequest(t, map[string]any{"user_code": v.UserCode, "approve": true}, "user", d.CSRFToken)
 		var wg sync.WaitGroup
-		wg.Go(func() {
-			done <- call(t, s.Approve, map[string]any{"user_code": v.UserCode, "approve": true}, "user", d.CSRFToken)
-		})
+		wg.Go(func() { done <- serve(s.Approve, r) })
 		awaitTestValue(t, entered)
 		s.engine.mu.Lock()
 		s.engine.codes[normalize(v.UserCode)].ExpiresAt = time.Now().Add(-time.Second)
@@ -605,7 +613,8 @@ func testServerConcurrency(t *testing.T) {
 		s.host = &blockingURLHost{testHost: as[*testHost](t, s.host), entered: entered, release: release}
 		done := make(chan struct{})
 		var wg sync.WaitGroup
-		wg.Go(func() { call(t, s.Start, struct{}{}, "", ""); close(done) })
+		r := newRequest(t, struct{}{}, "", "")
+		wg.Go(func() { serve(s.Start, r); close(done) })
 		awaitTestValue(t, entered)
 		lookup(t, s, v.UserCode)
 		unblock()

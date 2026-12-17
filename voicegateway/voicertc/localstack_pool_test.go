@@ -125,7 +125,8 @@ func TestLocalStackPool(t *testing.T) {
 				t.Fatal(err)
 			}
 			done := make(chan error, 1)
-			go func() { _, err := stackVariant(t, b, clientSpeechConfig()).acquire(t.Context()); done <- err }()
+			lb := stackVariant(t, b, clientSpeechConfig())
+			go func() { _, err := lb.acquire(t.Context()); done <- err }()
 			synctest.Wait()
 			select {
 			case err := <-done:
@@ -155,9 +156,8 @@ func TestLocalStackPool(t *testing.T) {
 			sink := &barrierSink{messages: make(chan []byte, 10)}
 			acquired := make(chan struct{})
 			finished := make(chan error, 1)
-			go func() {
-				finished <- stackVariant(t, a, clientSpeechConfig()).reportStartupProgress(t.Context(), sink, acquired)
-			}()
+			la := stackVariant(t, a, clientSpeechConfig())
+			go func() { finished <- la.reportStartupProgress(t.Context(), sink, acquired) }()
 			// The monitor has observed a cached backend; acquisition has not
 			// pinned it yet. A competing choice can evict it in this interval.
 			synctest.Wait()
@@ -552,8 +552,10 @@ func TestLocalStackPool(t *testing.T) {
 		default:
 		}
 		done := make(chan error, 2)
-		go func() { _, err := stackVariant(t, a, clientSpeechConfig()).acquire(ctx); done <- err }()
-		go func() { _, err := stackVariant(t, b, clientSpeechConfig()).acquire(ctx); done <- err }()
+		la := stackVariant(t, a, clientSpeechConfig())
+		lb := stackVariant(t, b, clientSpeechConfig())
+		go func() { _, err := la.acquire(ctx); done <- err }()
+		go func() { _, err := lb.acquire(ctx); done <- err }()
 		for range 2 {
 			select {
 			case <-started:
@@ -628,7 +630,8 @@ func TestLocalStackPool(t *testing.T) {
 				t.Fatalf("shared acquire = %p, %v", shared, err)
 			}
 			done := make(chan error, 1)
-			go func() { _, err := stackVariant(t, b, clientSpeechConfig()).acquire(t.Context()); done <- err }()
+			lb := stackVariant(t, b, clientSpeechConfig())
+			go func() { _, err := lb.acquire(t.Context()); done <- err }()
 			synctest.Wait()
 			stackVariant(t, a, clientSpeechConfig()).release()
 			synctest.Wait()
@@ -681,7 +684,8 @@ func TestLocalStackPool(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
-			go func() { _, err := stackVariant(t, b, clientSpeechConfig()).acquire(ctx); done <- err }()
+			lb := stackVariant(t, b, clientSpeechConfig())
+			go func() { _, err := lb.acquire(ctx); done <- err }()
 			synctest.Wait()
 			cancel()
 			if err := <-done; !errors.Is(err, context.Canceled) {

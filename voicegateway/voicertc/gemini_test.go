@@ -356,16 +356,10 @@ func TestGeminiBridgeSession(t *testing.T) {
 
 	t.Run("async tools answer after their turn and stop when cancelled", func(t *testing.T) {
 		t.Parallel()
-		behaviors := make(chan map[any]any, 1)
+		setups := make(chan map[string]any, 1)
 		sent := make(chan map[string]any, 1)
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-			setup := as[map[string]any](t, readGeminiFixture(t, ctx, ws)["setup"])
-			got := map[any]any{}
-			for _, d := range as[[]any](t, as[map[string]any](t, as[[]any](t, setup["tools"])[0])["functionDeclarations"]) {
-				decl := as[map[string]any](t, d)
-				got[decl["name"]] = decl["behavior"]
-			}
-			behaviors <- got
+			setups <- readGeminiFixture(t, ctx, ws)
 			writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
 			// The turn ends while the async call is pending.
 			writeGeminiFixture(t, ctx, ws, `{"toolCall":{"functionCalls":[{"id":"bg-1","name":"find","args":{}}]}}`)
@@ -380,7 +374,13 @@ func TestGeminiBridgeSession(t *testing.T) {
 		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","context":{"systemInstruction":"test"},"tools":[{"name":"lookup"},{"name":"find","readOnly":true,"async":true}]}`)); err != nil {
 			t.Fatal(err)
 		}
-		if got := <-behaviors; !reflect.DeepEqual(got, map[any]any{"lookup": "BLOCKING", "find": "NON_BLOCKING"}) {
+		setup := as[map[string]any](t, (<-setups)["setup"])
+		got := map[any]any{}
+		for _, d := range as[[]any](t, as[map[string]any](t, as[[]any](t, setup["tools"])[0])["functionDeclarations"]) {
+			decl := as[map[string]any](t, d)
+			got[decl["name"]] = decl["behavior"]
+		}
+		if !reflect.DeepEqual(got, map[any]any{"lookup": "BLOCKING", "find": "NON_BLOCKING"}) {
 			t.Fatalf("declared behaviors = %v", got)
 		}
 		sink.waitForKind(t, voicev3.MessageKindSpeechEnded, 1)
@@ -421,7 +421,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 			replaced := make(chan error, 1)
 			var conns atomic.Int32
 			s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-				setups <- as[map[string]any](t, readGeminiFixture(t, ctx, ws)["setup"])
+				setups <- readGeminiFixture(t, ctx, ws)
 				writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
 				if conns.Add(1) == 2 {
 					writeGeminiFixture(t, ctx, ws, `{"serverContent":{"outputTranscription":{"text":"resumed","finished":true},"turnComplete":true}}`)
@@ -444,7 +444,8 @@ func TestGeminiBridgeSession(t *testing.T) {
 			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","context":{"systemInstruction":"test"}}`)); err != nil {
 				t.Fatal(err)
 			}
-			first, second := <-setups, <-setups
+			first := as[map[string]any](t, (<-setups)["setup"])
+			second := as[map[string]any](t, (<-setups)["setup"])
 			if !reflect.DeepEqual(first["sessionResumption"], map[string]any{}) || !reflect.DeepEqual(second["sessionResumption"], map[string]any{"handle": "idle"}) {
 				t.Fatalf("resumption: first %v, second %v", first["sessionResumption"], second["sessionResumption"])
 			}
@@ -478,7 +479,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 					release := make(chan struct{})
 					var conns atomic.Int32
 					s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-						setups <- as[map[string]any](t, readGeminiFixture(t, ctx, ws)["setup"])
+						setups <- readGeminiFixture(t, ctx, ws)
 						second := conns.Add(1) == 2
 						if second {
 							select {
@@ -506,8 +507,8 @@ func TestGeminiBridgeSession(t *testing.T) {
 					if err := s.acceptClientMessage(t.Context(), []byte(setup)); err != nil {
 						t.Fatal(err)
 					}
-					<-setups
-					if second := <-setups; !reflect.DeepEqual(second["sessionResumption"], map[string]any{"handle": "idle"}) {
+					as[map[string]any](t, (<-setups)["setup"])
+					if second := as[map[string]any](t, (<-setups)["setup"]); !reflect.DeepEqual(second["sessionResumption"], map[string]any{"handle": "idle"}) {
 						t.Fatalf("resumed setup: %v", second["sessionResumption"])
 					}
 					if !async {
@@ -578,7 +579,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 			connected := make(chan struct{})
 			var conns atomic.Int32
 			s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-				setups <- as[map[string]any](t, readGeminiFixture(t, ctx, ws)["setup"])
+				setups <- readGeminiFixture(t, ctx, ws)
 				writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
 				if conns.Add(1) == 2 {
 					sent <- readGeminiFixture(t, ctx, ws)
@@ -602,7 +603,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			close(connected)
-			<-setups
+			as[map[string]any](t, (<-setups)["setup"])
 			<-barrier.reached
 			result := make(chan error, 1)
 			go func() {
@@ -618,7 +619,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 				runtime.Gosched()
 			}
 			close(barrier.release)
-			if second := <-setups; !reflect.DeepEqual(second["sessionResumption"], map[string]any{"handle": "before-call"}) {
+			if second := as[map[string]any](t, (<-setups)["setup"]); !reflect.DeepEqual(second["sessionResumption"], map[string]any{"handle": "before-call"}) {
 				t.Fatalf("resumed setup: %v", second["sessionResumption"])
 			}
 			if err := <-result; err != nil {
@@ -761,17 +762,19 @@ func TestGeminiBridgeSession(t *testing.T) {
 	})
 	t.Run("empty server instructions", func(t *testing.T) {
 		t.Parallel()
+		setups := make(chan map[string]any, 1)
 		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-			setup := as[map[string]any](t, readGeminiFixture(t, ctx, ws)["setup"])
-			instruction := as[string](t, as[map[string]any](t, as[[]any](t, as[map[string]any](t, setup["systemInstruction"])["parts"])[0])["text"])
-			if strings.Count(instruction, "Speak in en-US.") != 1 {
-				t.Errorf("empty server instructions must receive common policy exactly once: %q", instruction)
-			}
+			setups <- readGeminiFixture(t, ctx, ws)
 			writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
 			_, _, _ = ws.Read(ctx)
 		})
 		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","context":{}}`)); err != nil {
 			t.Fatal(err)
+		}
+		setup := as[map[string]any](t, (<-setups)["setup"])
+		instruction := as[string](t, as[map[string]any](t, as[[]any](t, as[map[string]any](t, setup["systemInstruction"])["parts"])[0])["text"])
+		if strings.Count(instruction, "Speak in en-US.") != 1 {
+			t.Fatalf("empty server instructions must receive common policy exactly once: %q", instruction)
 		}
 		if !sink.isReady() {
 			t.Fatal("empty server instructions prevented readiness")
