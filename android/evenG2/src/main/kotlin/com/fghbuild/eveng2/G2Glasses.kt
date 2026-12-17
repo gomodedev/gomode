@@ -19,8 +19,10 @@
 package com.fghbuild.eveng2
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
@@ -42,6 +44,11 @@ class G2Glasses(
     private val scope: CoroutineScope,
     /** The text container each session's page shows. */
     val page: G2TextPage = G2TextPage(),
+    /**
+     * Where each session reads and decodes the microphone's packets, apart from [scope]: on a Pixel 8 Pro,
+     * a main-thread [scope] held packets up to 414 ms in the background, which ran a host's buffer dry.
+     */
+    private val decoding: CoroutineDispatcher = Dispatchers.Default,
     /**
      * Diagnostics for the host's log: each page's request, acknowledgement, close, and reopen
      * delay, each battery round and reply, and each microphone start, with its first packet, and stop.
@@ -223,6 +230,7 @@ class G2Glasses(
                 onBattery = { battery(current, it) },
                 onSensors = { sensors(current, it) },
                 onAudio = { audio(current, it) },
+                decoding = decoding,
                 log = log,
             )
         val cause =

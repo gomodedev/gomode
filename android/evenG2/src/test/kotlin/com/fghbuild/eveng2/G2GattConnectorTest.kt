@@ -168,7 +168,7 @@ class G2GattConnectorTest {
 
             gatt.callback.onCharacteristicChanged(gatt.real, gatt.audio, byteArrayOf(7))
             gatt.callback.onCharacteristicChanged(gatt.real, gatt.notify, byteArrayOf(9))
-            assertArrayEquals(byteArrayOf(7), link.audio.receive())
+            assertArrayEquals(byteArrayOf(7), link.audio.receive().value)
             assertTrue(link.audio.isEmpty)
             assertArrayEquals(byteArrayOf(9), link.notifications.receive())
 

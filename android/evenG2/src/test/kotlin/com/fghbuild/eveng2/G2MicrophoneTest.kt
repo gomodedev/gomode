@@ -10,6 +10,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -21,6 +22,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+
+// The timing of notifications that all came at time 0, as decoded.
+private const val UNTIMED = "arrival gaps over 100 ms 0, longest 0 ms, longest wait to decode 0 ms"
 
 @OptIn(ExperimentalCoroutinesApi::class) // Virtual time: advanceTimeBy, runCurrent.
 class G2MicrophoneTest {
@@ -42,6 +46,12 @@ class G2MicrophoneTest {
         to: Int,
     ): ShortArray = pcm.copyOfRange(from * G2Microphone.SAMPLES_PER_PACKET, to * G2Microphone.SAMPLES_PER_PACKET)
 
+    // A notification of [packet] that the platform delivered at [atMs].
+    private fun note(
+        packet: ByteArray,
+        atMs: Long = 0,
+    ) = G2AudioNotification(packet, atMs * 1_000_000)
+
     private fun List<ShortArray>.joined(): ShortArray {
         val out = ShortArray(sumOf { it.size })
         var at = 0
@@ -55,11 +65,27 @@ class G2MicrophoneTest {
     @Test
     fun theFixtureDecodesAsLiblc3DecodesItWithItsInvalidFrameConcealed() {
         val stream = G2MicrophoneStream()
-        val decoded = (0 until PACKETS).map { checkNotNull(stream.accept(G2Side.RIGHT, packet(it))) }
+        val decoded = (0 until PACKETS).map { checkNotNull(stream.accept(G2Side.RIGHT, note(packet(it)), 0)) }
         assertArrayEquals(pcm, decoded.joined())
         assertEquals(
-            "received right 40 left 0, decoded 40, duplicate 0, missing 0, malformed 0, concealed frames 1",
+            "received right 40 left 0, decoded 40, duplicate 0, missing 0, malformed 0, concealed frames 1; $UNTIMED",
             stream.toString(),
+        )
+    }
+
+    @Test
+    fun theLogCountsArrivalGapsOfTwoPacketsAndTheLongestWaitToDecode() {
+        val stream = G2MicrophoneStream()
+        listOf(50L, 100L, 250L, 300L).forEachIndexed { index, atMs ->
+            checkNotNull(stream.accept(G2Side.LEFT, note(packet(index), atMs), 300_000_000))
+        }
+        // A copy from the other arm after a long wait is not a decoded packet's arrival.
+        assertNull(stream.accept(G2Side.RIGHT, note(packet(3), 900), 900_000_000))
+        assertTrue(
+            stream.toString(),
+            stream.toString().endsWith(
+                "arrival gaps over 100 ms 1, longest 150 ms, longest wait to decode 250 ms",
+            ),
         )
     }
 
@@ -67,16 +93,16 @@ class G2MicrophoneTest {
     fun copiesFromEitherArmAndLateCopiesDecodeOnce() {
         val stream = G2MicrophoneStream()
         val decoded = mutableListOf<ShortArray>()
-        decoded += checkNotNull(stream.accept(G2Side.LEFT, packet(0)))
-        assertNull(stream.accept(G2Side.RIGHT, packet(0)))
-        decoded += checkNotNull(stream.accept(G2Side.RIGHT, packet(1)))
-        decoded += checkNotNull(stream.accept(G2Side.RIGHT, packet(2)))
+        decoded += checkNotNull(stream.accept(G2Side.LEFT, note(packet(0)), 0))
+        assertNull(stream.accept(G2Side.RIGHT, note(packet(0)), 0))
+        decoded += checkNotNull(stream.accept(G2Side.RIGHT, note(packet(1)), 0))
+        decoded += checkNotNull(stream.accept(G2Side.RIGHT, note(packet(2)), 0))
         // The left arm's copies come after the next packet.
-        assertNull(stream.accept(G2Side.LEFT, packet(1)))
-        assertNull(stream.accept(G2Side.LEFT, packet(2)))
+        assertNull(stream.accept(G2Side.LEFT, note(packet(1)), 0))
+        assertNull(stream.accept(G2Side.LEFT, note(packet(2)), 0))
         assertArrayEquals(expected(0, 3), decoded.joined())
         assertEquals(
-            "received right 3 left 3, decoded 3, duplicate 3, missing 0, malformed 0, concealed frames 0",
+            "received right 3 left 3, decoded 3, duplicate 3, missing 0, malformed 0, concealed frames 0; $UNTIMED",
             stream.toString(),
         )
     }
@@ -86,13 +112,13 @@ class G2MicrophoneTest {
         val stream = G2MicrophoneStream()
         val decoded =
             listOf(packet(0, 254), packet(1, 255), packet(2, 0), packet(3, 3)).map {
-                checkNotNull(stream.accept(G2Side.RIGHT, it))
+                checkNotNull(stream.accept(G2Side.RIGHT, note(it), 0))
             }
         // 131 is 128 ahead of 3: a late copy, not 127 losses.
-        assertNull(stream.accept(G2Side.RIGHT, packet(4, 131)))
+        assertNull(stream.accept(G2Side.RIGHT, note(packet(4, 131)), 0))
         assertArrayEquals(expected(0, 4), decoded.joined())
         assertEquals(
-            "received right 5 left 0, decoded 4, duplicate 1, missing 2, malformed 0, concealed frames 0",
+            "received right 5 left 0, decoded 4, duplicate 1, missing 2, malformed 0, concealed frames 0; $UNTIMED",
             stream.toString(),
         )
     }
@@ -100,9 +126,9 @@ class G2MicrophoneTest {
     @Test
     fun aPacketOfAnotherSizeIsMalformed() {
         val stream = G2MicrophoneStream()
-        assertNull(stream.accept(G2Side.RIGHT, packet(0).copyOf(G2Microphone.PACKET_BYTES - 1)))
-        assertArrayEquals(expected(0, 1), stream.accept(G2Side.RIGHT, packet(0)))
-        assertTrue(stream.toString().endsWith("malformed 1, concealed frames 0"))
+        assertNull(stream.accept(G2Side.RIGHT, note(packet(0).copyOf(G2Microphone.PACKET_BYTES - 1)), 0))
+        assertArrayEquals(expected(0, 1), stream.accept(G2Side.RIGHT, note(packet(0)), 0))
+        assertTrue(stream.toString().endsWith("malformed 1, concealed frames 0; $UNTIMED"))
     }
 
     private fun pair() =
@@ -124,7 +150,8 @@ class G2MicrophoneTest {
     fun theMicrophoneRunsWhileTheHostListensAndBothArmsCopiesReachItOnce() =
         runTest {
             val firmware = FakeG2Firmware()
-            val glasses = G2Glasses(firmware.connector, backgroundScope)
+            val glasses =
+                G2Glasses(firmware.connector, backgroundScope, decoding = StandardTestDispatcher(testScheduler))
             val connection = glasses.connect(pair())
             connection.state.first { it is G2State.Ready }
             runCurrent()
@@ -148,7 +175,8 @@ class G2MicrophoneTest {
     fun aPageThatComesBackStartsTheMicrophoneAgainWithANewStream() =
         runTest {
             val firmware = FakeG2Firmware()
-            val glasses = G2Glasses(firmware.connector, backgroundScope)
+            val glasses =
+                G2Glasses(firmware.connector, backgroundScope, decoding = StandardTestDispatcher(testScheduler))
             val heard = mutableListOf<ShortArray>()
             listen(glasses, heard)
             val connection = glasses.connect(pair())
@@ -173,7 +201,13 @@ class G2MicrophoneTest {
             val firmware = FakeG2Firmware()
             firmware.microphoneReply = 99
             val logs = mutableListOf<String>()
-            val glasses = G2Glasses(firmware.connector, backgroundScope, log = { logs += it })
+            val glasses =
+                G2Glasses(
+                    firmware.connector,
+                    backgroundScope,
+                    decoding = StandardTestDispatcher(testScheduler),
+                    log = { logs += it },
+                )
             val heard = mutableListOf<ShortArray>()
             listen(glasses, heard)
             val connection = glasses.connect(pair())
@@ -201,7 +235,8 @@ class G2MicrophoneTest {
         runTest {
             val firmware = FakeG2Firmware()
             firmware.microphoneReply = null
-            val glasses = G2Glasses(firmware.connector, backgroundScope)
+            val glasses =
+                G2Glasses(firmware.connector, backgroundScope, decoding = StandardTestDispatcher(testScheduler))
             listen(glasses, mutableListOf())
             val connection = glasses.connect(pair())
             val closed = connection.state.first { it is G2State.Closed } as G2State.Closed

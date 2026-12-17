@@ -62,15 +62,18 @@
   call. The glasses detect the wake word themselves and report it to Go Mode. On Faceclaw firmware Go Mode also
   holds the firmware's wake lease, so the wake word no longer opens the stock Even AI screen; on stock firmware
   that screen opens and Go Mode's page returns after it closes. The Android **Input events** screen lists
-  **Wake word**. Nobody has tried it on a pair yet: if the glasses report nothing, turn the wake word on in the
-  Even app.
-- On Faceclaw firmware, a double tap on Even G2 glasses that shows no Go Mode page, such as with the display
-  asleep, brings Go Mode's page back and starts or ends voice, as a double tap on the page does. The stock
-  dashboard no longer opens on that double tap; lifting the head still opens it. Nobody has tried it on a pair
-  yet.
+  **Wake word**. On a pair on Faceclaw firmware, the wake word started voice with Go Mode open or in the
+  background and showed no Even AI screen; said during a call, it reached Go Mode not at all. If the glasses
+  report nothing, turn the wake word on in the Even app.
+- On Faceclaw firmware, a double tap on Even G2 glasses that shows nothing starts or ends voice, as a double
+  tap on Go Mode's page does, and the stock dashboard no longer opens. While Go Mode is linked, its page stays
+  open with nothing drawn, so on a pair the double tap reached it directly. Should the glasses show no Go Mode
+  page, the double tap brings it back; lifting the head then still opens the dashboard.
 - Android voice picks its microphone by itself, and **Settings** drops **Use glasses microphone for voice**. A
   connected Bluetooth headset or speaker always wins: voice hears and speaks through it. Without one, voice
-  hears worn glasses that have a microphone, and the phone otherwise. The voice panel's audio picker shows a
+  hears worn glasses that have a microphone, and the phone otherwise. Even G2 glasses report that they are off
+  only once their temples are folded or they are in the case; laid down open, they still count as worn. The
+  voice panel's audio picker shows a
   glasses icon beside the phone, speaker, and Bluetooth routes during a call while worn glasses offer a
   microphone; picking it or a route overrides that choice until the call ends. While voice hears the glasses,
   replies and thinking music go silent, since their microphone has no echo cancellation; the rest of a reply
@@ -105,6 +108,12 @@
   `mcpClient.callTool` takes an optional `AbortSignal` as its fourth argument.
 
 ## Upgrading
+- The Even G2 SDK's `G2ArmLink.audio` carries `G2AudioNotification`s, each packet's `value` with the
+  `System.nanoTime()` of its delivery in `receivedNanos`, in place of bare packets. A host's own
+  `G2ArmConnector` wraps each audio notification it reads. `G2Glasses` reads and decodes the microphone on
+  its new `decoding` dispatcher, `Dispatchers.Default` unless the host names one, instead of its scope: on a
+  main-thread scope, packets waited up to 414 ms. The log line that ends a microphone stream adds the gaps
+  between packets longer than two packets, the longest one, and the longest wait from delivery to decoding.
 - The Even G2 SDK's `G2GestureType` adds `WAKE_WORD`, which `G2Glasses.gestures` reports with a null source when
   the right arm reports the wake word, page or not. A host's exhaustive `when` over `G2GestureType` adds the
   branch. On Faceclaw firmware a session also holds g2flash's wake lease, which defers a double tap or head-up
@@ -190,10 +199,12 @@
   `call_with` set to `query_service_tool`. Other tools, and every tool of an on-device model, hold the reply.
 - In `docs.gomode.dev/guide/android.md`, where it describes Even G2 gestures, add that "Hey Even" starts voice and
   never ends it, that stock firmware briefly shows its Even AI screen, and that the wake word may need turning
-  on in the Even app, and that on Faceclaw firmware a double tap with the display asleep brings Go Mode back and
-  toggles voice. Confirm on a pair before publishing.
+  on in the Even app, and that on Faceclaw firmware a double tap on blank glasses toggles voice. A pair on
+  Faceclaw firmware confirmed all but the stock Even AI screen; hold that sentence until a pair on stock
+  firmware shows it.
 - In `docs.gomode.dev/guide/android.md`, remove **Use glasses microphone for voice** and say that voice uses a
-  connected Bluetooth headset first, then worn glasses with a microphone, then the phone; that the glasses
+  connected Bluetooth headset first, then worn glasses with a microphone, then the phone; that Even G2 glasses
+  count as taken off only once folded or in their case; that the glasses
   icon in the voice panel's audio picker picks them during a call, for that call; and that replies show without
   speaking while voice hears the glasses.
 - In `docs.gomode.dev/guide/voice.md`, **Discovery**: change the route to `GET /api/voicegateway/v3/voice/choices`.

@@ -212,8 +212,8 @@ internal data class GlassesState(
  * [connect] to other glasses, or the end of [parentScope], releases its pending GATT clients.
  *
  * Halo scans and connects through [halo], Even G2 through [g2Scanner] and [g2Connector], reading its
- * font table on [ioDispatcher]; the link logic depends on [GlassesDisplay] alone. A scan looks for
- * both models at once.
+ * font table and decoding its microphone on [ioDispatcher]; the link logic depends on [GlassesDisplay]
+ * alone. A scan looks for both models at once.
  *
  * The owner's coroutines, including a connected Even G2's heartbeat, run on the main thread as
  * children of [parentScope], the application's: cancelling it ends the owner and its connection.
@@ -249,7 +249,7 @@ internal class GlassesOwner(
         parentScope.coroutineContext.let { parent ->
             CoroutineScope(parent + SupervisorJob(parent[Job]) + Dispatchers.Main.immediate)
         }
-    private val g2 = G2Glasses(g2Connector, scope, log = { Log.i(GLASSES_LOG_TAG, it) })
+    private val g2 = G2Glasses(g2Connector, scope, decoding = ioDispatcher, log = { Log.i(GLASSES_LOG_TAG, it) })
     private val companion = GlassesCompanion(appContext)
 
     // Halo devices a scan found by address; connecting prefers them to a device made from the address.

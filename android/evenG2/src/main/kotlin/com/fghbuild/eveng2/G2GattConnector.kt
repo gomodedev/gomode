@@ -144,7 +144,7 @@ private class G2GattLink(
     override val side: G2Side,
 ) : G2ArmLink {
     private val channel = Channel<ByteArray>(NOTIFICATION_CAPACITY, BufferOverflow.DROP_OLDEST)
-    private val audioChannel = Channel<ByteArray>(AUDIO_CAPACITY, BufferOverflow.DROP_OLDEST)
+    private val audioChannel = Channel<G2AudioNotification>(AUDIO_CAPACITY, BufferOverflow.DROP_OLDEST)
     private val operations = Mutex()
     private val connected = CompletableDeferred<Unit>()
 
@@ -163,7 +163,7 @@ private class G2GattLink(
 
     override val notifications: ReceiveChannel<ByteArray> = channel
 
-    override val audio: ReceiveChannel<ByteArray> = audioChannel
+    override val audio: ReceiveChannel<G2AudioNotification> = audioChannel
 
     private val callback =
         object : BluetoothGattCallback() {
@@ -222,8 +222,13 @@ private class G2GattLink(
                 value: ByteArray,
             ) {
                 when (characteristic.uuid) {
-                    G2Protocol.NOTIFY_CHARACTERISTIC -> channel.trySend(value.copyOf())
-                    G2Protocol.AUDIO_CHARACTERISTIC -> audioChannel.trySend(value.copyOf())
+                    G2Protocol.NOTIFY_CHARACTERISTIC -> {
+                        channel.trySend(value.copyOf())
+                    }
+
+                    G2Protocol.AUDIO_CHARACTERISTIC -> {
+                        audioChannel.trySend(G2AudioNotification(value.copyOf(), System.nanoTime()))
+                    }
                 }
             }
         }

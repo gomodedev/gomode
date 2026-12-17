@@ -95,6 +95,7 @@ package com.fghbuild.eveng2
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
@@ -113,6 +114,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /** Request identifiers that stay unique across the sessions of one [G2Glasses]. */
 internal class G2Ids {
@@ -170,7 +172,7 @@ private sealed interface Inbound {
 
 private class G2AudioPacket(
     val side: G2Side,
-    val packet: ByteArray,
+    val notification: G2AudioNotification,
 )
 
 internal class G2Session(
@@ -194,6 +196,8 @@ internal class G2Session(
     private val onBattery: (G2Battery) -> Unit,
     private val onSensors: (G2Sensors) -> Unit,
     private val onAudio: (ShortArray) -> Unit,
+    // Where the microphone's packets are read and decoded, so the session's dispatcher never holds them up.
+    private val decoding: CoroutineDispatcher,
     private val log: (String) -> Unit,
 ) {
     private val links = ConcurrentHashMap<G2Side, G2ArmLink>()
@@ -228,7 +232,7 @@ internal class G2Session(
     // Wakes the battery poll when the glasses enter the case.
     private val docked = Channel<Unit>(Channel.CONFLATED)
 
-    // Both arms' microphone packets, in arrival order, for one decoder.
+    // Both arms' microphone packets, in arrival order, for one decoder that runs on [decoding].
     private val audio = Channel<G2AudioPacket>(AUDIO_CAPACITY, BufferOverflow.DROP_OLDEST)
 
     // The microphone's stream from the acknowledgement of its start to its stop or the page's close;
@@ -236,7 +240,7 @@ internal class G2Session(
     @Volatile private var listening: G2MicrophoneStream? = null
 
     // Packets that arrived while the microphone was off, since its last start; a count for the log.
-    @Volatile private var stray = 0L
+    private val stray = AtomicLong()
 
     // The readings so far; only updateSensors() changes them.
     @Volatile private var sensors = G2Sensors()
@@ -269,7 +273,7 @@ internal class G2Session(
                     pump(this, it)
                     pumpAudio(this, it)
                 }
-                launch { decodeAudio() }
+                launch(decoding) { decodeAudio() }
                 authenticate(G2Side.RIGHT)
                 authenticate(G2Side.LEFT)
                 prelude()
@@ -378,9 +382,9 @@ internal class G2Session(
         scope: CoroutineScope,
         link: G2ArmLink,
     ) {
-        scope.launch {
+        scope.launch(decoding) {
             try {
-                for (packet in link.audio) audio.send(G2AudioPacket(link.side, packet))
+                for (notification in link.audio) audio.send(G2AudioPacket(link.side, notification))
             } catch (_: G2LinkLostException) {
                 // The notification pump reports it.
             }
@@ -395,14 +399,14 @@ internal class G2Session(
             val received = audio.receive()
             val stream = listening
             if (stream == null) {
-                stray++
+                stray.incrementAndGet()
                 continue
             }
             if (stream !== logged) {
                 logged = stream
-                log("Even G2 first microphone packet from ${received.side}: ${received.packet.hex()}")
+                log("Even G2 first microphone packet from ${received.side}: ${received.notification.value.hex()}")
             }
-            stream.accept(received.side, received.packet)?.let(onAudio)
+            stream.accept(received.side, received.notification, System.nanoTime())?.let(onAudio)
         }
     }
 
@@ -876,8 +880,7 @@ internal class G2Session(
             }
         if (!reply.expected(command)) log("Even G2 $command answered $reply")
         if (on) {
-            log("Even G2 microphone on; $stray packets came while it was off")
-            stray = 0
+            log("Even G2 microphone on; ${stray.getAndSet(0)} packets came while it was off")
             listening = G2MicrophoneStream()
         }
     }

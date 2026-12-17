@@ -32,10 +32,10 @@ interface G2ArmLink {
     val notifications: ReceiveChannel<ByteArray>
 
     /**
-     * Notification values of the audio characteristic, [G2Microphone]'s packets, in arrival order;
-     * none when the arm has no such characteristic. The channel closes with the link.
+     * Notifications of the audio characteristic, [G2Microphone]'s packets, in arrival order; none when
+     * the arm has no such characteristic. The channel closes with the link.
      */
-    val audio: ReceiveChannel<ByteArray>
+    val audio: ReceiveChannel<G2AudioNotification>
 
     /** Write one packet to the write characteristic without response; throws [G2Exception]. */
     suspend fun write(packet: ByteArray)
@@ -43,6 +43,12 @@ interface G2ArmLink {
     /** Disconnect and release the link; idempotent. */
     fun close()
 }
+
+/** One notification of the audio characteristic: its [value], and [receivedNanos], System.nanoTime() on delivery. */
+class G2AudioNotification(
+    val value: ByteArray,
+    val receivedNanos: Long,
+)
 
 /** Bonds with and opens [G2ArmLink]s to arms; throws [G2Exception] on failure. */
 interface G2ArmConnector {

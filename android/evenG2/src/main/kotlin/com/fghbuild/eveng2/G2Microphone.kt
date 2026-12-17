@@ -34,7 +34,7 @@ object G2Microphone {
     internal const val LATE_GAP = 128
 }
 
-/** Decodes one stream of microphone packets from both arms; one caller at a time. */
+/** Decodes one stream of microphone packets from both arms; one decoder thread, and any thread logs it. */
 internal class G2MicrophoneStream {
     private val decoder = G2Lc3Decoder()
     private var lastCounter = -1
@@ -45,11 +45,29 @@ internal class G2MicrophoneStream {
     private var malformed = 0L
     private var concealed = 0L
 
-    /** The PCM of [packet] from [side], or null when it is malformed, a copy, or late. */
+    // Delivery timing of the decoded packets: the platform's waits between them, and the session's wait
+    // from delivery to decoding.
+    private var lastReceivedNanos = 0L
+    private var lateArrivals = 0L
+    private var longestArrivalGapNanos = 0L
+    private var longestDecodeWaitNanos = 0L
+
+    /**
+     * The PCM of [notification]'s packet from [side], or null when it is malformed, a copy, or late;
+     * [nowNanos] is System.nanoTime() as it decodes.
+     */
     fun accept(
         side: G2Side,
-        packet: ByteArray,
+        notification: G2AudioNotification,
+        nowNanos: Long,
+    ): ShortArray? = synchronized(this) { decode(side, notification, nowNanos) }
+
+    private fun decode(
+        side: G2Side,
+        notification: G2AudioNotification,
+        nowNanos: Long,
     ): ShortArray? {
+        val packet = notification.value
         received[side] = (received[side] ?: 0) + 1
         if (packet.size != G2Microphone.PACKET_BYTES) {
             malformed++
@@ -66,6 +84,13 @@ internal class G2MicrophoneStream {
         }
         lastCounter = counter
         decoded++
+        val arrivalGap = notification.receivedNanos - lastReceivedNanos
+        if (lastReceivedNanos != 0L) {
+            longestArrivalGapNanos = maxOf(longestArrivalGapNanos, arrivalGap)
+            if (arrivalGap > LATE_ARRIVAL_NANOS) lateArrivals++
+        }
+        lastReceivedNanos = notification.receivedNanos
+        longestDecodeWaitNanos = maxOf(longestDecodeWaitNanos, nowNanos - notification.receivedNanos)
         val pcm = ShortArray(G2Microphone.SAMPLES_PER_PACKET)
         for (frame in 0 until G2Microphone.FRAMES_PER_PACKET) {
             val valid =
@@ -82,7 +107,20 @@ internal class G2MicrophoneStream {
     }
 
     /** The counts so far, for the host's log. */
-    override fun toString(): String =
-        "received right ${received[G2Side.RIGHT] ?: 0} left ${received[G2Side.LEFT] ?: 0}, decoded $decoded, " +
-            "duplicate $duplicates, missing $missing, malformed $malformed, concealed frames $concealed"
+    override fun toString(): String = synchronized(this) { describe() }
+
+    private fun describe(): String {
+        val gapMs = longestArrivalGapNanos / 1_000_000
+        val waitMs = longestDecodeWaitNanos / 1_000_000
+        return "received right ${received[G2Side.RIGHT] ?: 0} left ${received[G2Side.LEFT] ?: 0}, decoded $decoded, " +
+            "duplicate $duplicates, missing $missing, malformed $malformed, concealed frames $concealed; " +
+            "arrival gaps over ${LATE_ARRIVAL_NANOS / 1_000_000} ms $lateArrivals, " +
+            "longest $gapMs ms, longest wait to decode $waitMs ms"
+    }
+
+    private companion object {
+        // Two packets' time: a packet this late arrives together with the next one.
+        const val LATE_ARRIVAL_NANOS =
+            2 * G2Microphone.SAMPLES_PER_PACKET * 1_000_000_000L / G2Microphone.SAMPLE_RATE
+    }
 }

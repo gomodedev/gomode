@@ -153,6 +153,18 @@ internal class TelecomCallController(
                                 callType = CallAttributesCompat.CALL_TYPE_AUDIO_CALL,
                                 // Voice disconnects when Telecom yields; it never holds.
                                 callCapabilities = 0,
+                                // TODO(hardware): On a Pixel 8 Pro on Android 17, every voice call started
+                                // on this endpoint, the speaker after a pick, then moved to the earpiece about
+                                // 150 ms later, with no pick in between. Telecom's system log then shows
+                                // CallAudioRouteController "No cached route for new foreground call" and
+                                // "getPreferredAudioRouteFromDefault: Audio routing defaulting to available
+                                // non-BT route", then CallSession "onCallEndpointChanged" from SPEAKER to
+                                // EARPIECE in Go Mode's process. Confirmed on that phone only; whether other
+                                // Android 17 devices override the preferred starting endpoint is unknown.
+                                // Follow-up: when the first live endpoint differs
+                                // from startingEndpoint within the call's first second and the user picked
+                                // nothing, request startingEndpoint again through requestEndpointChange, and
+                                // check on that phone that a speaker pick survives the next call's start.
                                 preferredStartingCallEndpoint = startingEndpoint,
                             ),
                         onAnswer = {},

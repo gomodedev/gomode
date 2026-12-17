@@ -25,6 +25,7 @@ package com.fghbuild.eveng2.testing
 import com.fghbuild.eveng2.G2Arm
 import com.fghbuild.eveng2.G2ArmConnector
 import com.fghbuild.eveng2.G2ArmLink
+import com.fghbuild.eveng2.G2AudioNotification
 import com.fghbuild.eveng2.G2Charge
 import com.fghbuild.eveng2.G2Exception
 import com.fghbuild.eveng2.G2Frame
@@ -997,7 +998,7 @@ class FakeG2Link(
     private val firmware: FakeG2Firmware,
 ) : G2ArmLink {
     private val channel = Channel<ByteArray>(Channel.UNLIMITED)
-    private val audioChannel = Channel<ByteArray>(Channel.UNLIMITED)
+    private val audioChannel = Channel<G2AudioNotification>(Channel.UNLIMITED)
     private val partial = mutableMapOf<Int, ByteArray>()
 
     @Volatile private var lost: G2LinkLostException? = null
@@ -1039,7 +1040,7 @@ class FakeG2Link(
 
     /** The arm notifies [packet] on its audio characteristic. */
     fun hear(packet: ByteArray) {
-        audioChannel.trySend(packet.copyOf())
+        audioChannel.trySend(G2AudioNotification(packet.copyOf(), System.nanoTime()))
     }
 
     fun notify(

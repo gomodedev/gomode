@@ -30,24 +30,60 @@ class RtcStreamCaptureTest {
         val capture = RtcStreamCapture()
         val processing = RtcCaptureProcessing({ capture }, MicrophoneDucking { false })
         processing.initialize(16_000, 1)
-        capture.write(pcm(ShortArray(800) { 5_000 }), 1_600)
-        val drained = (1..6).flatMap { process(processing, 160).toList() }
-        assertTrue(drained.subList(10, 800).all { it == 5_000f })
+        capture.write(pcm(ShortArray(1_600) { 5_000 }), 3_200)
+        val drained = (1..12).flatMap { process(processing, 160).toList() }
+        assertTrue(drained.subList(10, 1_600).all { it == 5_000f })
         assertTrue(drained.takeLast(100).all { it == 0f })
-        capture.write(pcm(ShortArray(320) { 5_000 }), 640)
-        assertTrue("20 ms must not restart the stream", process(processing, 160).all { it == 0f })
-        capture.write(pcm(ShortArray(320) { 5_000 }), 640)
+        capture.write(pcm(ShortArray(800) { 5_000 }), 1_600)
+        assertTrue("50 ms, one glasses packet, must not restart the stream", process(processing, 160).all { it == 0f })
+        capture.write(pcm(ShortArray(800) { 5_000 }), 1_600)
         assertEquals(5_000f, process(processing, 160).last())
+        assertTrue(capture.describe(), capture.describe().startsWith("1 underruns, 0 dropped samples; 0 skipped"))
     }
 
     @Test
-    fun `stream faster than the capture clock keeps only its newest 160 ms`() {
+    fun `stream written before the first read starts 100 ms behind and counts the rest as skipped`() {
         val capture = RtcStreamCapture()
         val processing = RtcCaptureProcessing({ capture }, MicrophoneDucking { false })
         processing.initialize(16_000, 1)
         capture.write(pcm(ShortArray(16_000) { it.toShort() }), 32_000)
         val sent = process(processing, 160)
-        assertTrue(sent.drop(2).all { it >= 16_000 - 2_560 })
+        assertTrue(sent.drop(2).all { it >= 16_000 - 1_600 })
+        assertTrue(capture.describe(), capture.describe().startsWith("0 underruns, 0 dropped samples; 14400 skipped"))
+    }
+
+    @Test
+    fun `stream faster than the capture clock keeps only its newest 300 ms`() {
+        val capture = RtcStreamCapture()
+        val processing = RtcCaptureProcessing({ capture }, MicrophoneDucking { false })
+        processing.initialize(16_000, 1)
+        capture.write(pcm(ShortArray(1_600)), 3_200)
+        process(processing, 160)
+        capture.write(pcm(ShortArray(8_000) { 1_000 }), 16_000)
+        val sent = (1..30).flatMap { process(processing, 160).toList() }
+        assertTrue(sent.drop(3).take(4_500).all { it == 1_000f })
+        assertTrue(capture.describe(), capture.describe().startsWith("1 underruns, 4640 dropped samples; 0 skipped"))
+    }
+
+    @Test
+    fun `stream 0_25 percent faster than the capture clock loses nothing over two minutes`() {
+        val capture = RtcStreamCapture()
+        val processing = RtcCaptureProcessing({ capture }, MicrophoneDucking { false })
+        processing.initialize(16_000, 1)
+        val packet = pcm(ShortArray(802) { 3_000 })
+        repeat(2_400) {
+            capture.write(packet, packet.size)
+            repeat(5) { process(processing, 160) }
+        }
+        val report = capture.describe()
+        assertTrue(report, report.startsWith("0 underruns, 0 dropped samples"))
+        val deepest =
+            Regex("deepest fill (\\d+) ms")
+                .find(report)
+                ?.groupValues
+                ?.get(1)
+                ?.toInt()
+        assertTrue(report, deepest != null && deepest <= 160)
     }
 
     @Test
