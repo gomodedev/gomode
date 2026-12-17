@@ -107,8 +107,9 @@ func (b *realtimeBridgeBackend) newProvider(ctx context.Context) (genai.Provider
 }
 
 // setupOptions returns provider-specific options. A nonempty Gemini handle
-// resumes that session on a new connection.
-func (b *realtimeBridgeBackend) setupOptions(msg *voicev3.SessionSetup, handle string) []genai.RealtimeOption {
+// resumes that session on a new connection, which accepts the results of the
+// resumed calls.
+func (b *realtimeBridgeBackend) setupOptions(msg *voicev3.SessionSetup, handle string, resumed []genai.ToolCall) []genai.RealtimeOption {
 	var opts []genai.RealtimeOption
 	if msg.IncludeReasoning {
 		opts = append(opts, genai.IncludeReasoning)
@@ -122,7 +123,7 @@ func (b *realtimeBridgeBackend) setupOptions(msg *voicev3.SessionSetup, handle s
 		// minutes unless context compression is enabled; the zero value selects
 		// the server's thresholds, which scale with the model's context window.
 		// https://ai.google.dev/gemini-api/docs/live-api/session-management
-		opts = append(opts, &gemini.RealtimeOption{SessionResumption: true, ResumeHandle: handle, Compression: &gemini.RealtimeCompression{}})
+		opts = append(opts, &gemini.RealtimeOption{SessionResumption: true, ResumeHandle: handle, ResumeToolCalls: resumed, Compression: &gemini.RealtimeCompression{}})
 	}
 	if b.provider == "openai" || b.provider == "openairesponses" {
 		// OpenAI drops the oldest items once the conversation outgrows the
@@ -227,7 +228,9 @@ func (*realtimeBridgeSession) microphoneAudioMode() realtimeAudioMode { return r
 // internal/realtime/conn.go). With one, wait on swapped and retry once.
 //
 // Tool results that waited out a swap answer calls the replacement connection
-// never issued; the resumed handle predates them. They are reported cancelled.
+// never issued; the resumed handle predates them. They are reported cancelled,
+// unless the resume kept every one of them: abandonTurn passes those async calls
+// to the replacement and cancels the others.
 func (s *realtimeBridgeSession) sendLocked(ctx context.Context, input genai.RealtimeInput) error {
 	for waited := false; ; waited = true {
 		s.mu.Lock()
@@ -245,7 +248,9 @@ func (s *realtimeBridgeSession) sendLocked(ctx context.Context, input genai.Real
 				for i := range c.ToolResults {
 					ids[i] = c.ToolResults[i].ID
 				}
-				return &genai.RealtimeToolCallCancelledError{ToolCallIDs: ids}
+				if s.tools.anyCancelled(ids) {
+					return &genai.RealtimeToolCallCancelledError{ToolCallIDs: ids}
+				}
 			}
 			return rt.Send(ctx, input)
 		}
@@ -366,7 +371,7 @@ func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 		audio,
 	}
 	s.setupMsg = msg
-	rt, err := s.dial("")
+	rt, err := s.dial("", nil)
 	s.mu.Lock()
 	s.configuring = false
 	if err != nil {
@@ -388,8 +393,8 @@ func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 
 // dial connects to the provider with the setup policy, resuming handle when
 // nonempty.
-func (s *realtimeBridgeSession) dial(handle string) (genai.RealtimeSession, error) {
-	opts := append(slices.Clip(s.setupOpts), s.backend.setupOptions(s.setupMsg, handle)...)
+func (s *realtimeBridgeSession) dial(handle string, resumed []genai.ToolCall) (genai.RealtimeSession, error) {
+	opts := append(slices.Clip(s.setupOpts), s.backend.setupOptions(s.setupMsg, handle, resumed)...)
 	rt, err := s.provider.ConnectRealtime(s.ctx, opts...)
 	if err != nil {
 		return nil, err
@@ -484,24 +489,26 @@ func (s *realtimeBridgeSession) receive(rt genai.RealtimeSession) genai.Realtime
 
 // resume replaces old with a connection resuming the latest handle. Work the
 // handle does not cover is abandoned: tool calls are cancelled and assistant
-// speech ends.
+// speech ends; see abandonTurn for the async calls a lossless resume keeps.
 func (s *realtimeBridgeSession) resume(old genai.RealtimeSession) genai.RealtimeSession {
 	scope := s.backend.errorScope()
 	s.mu.Lock()
 	s.swapping = true
 	s.mu.Unlock()
 	handle := s.resumeHandle
+	lossless := s.resumable
 	s.resumeHandle, s.resumable, s.goAway = "", false, false
 	s.inputTranscript.text.Reset()
 	s.outputTranscript.text.Reset()
-	if err := s.abandonTurn(); err != nil {
+	resumed, err := s.abandonTurn(lossless)
+	if err != nil {
 		s.publish(nil)
 		s.backend.log.WarnContext(s.ctx, "voicertc: gateway delivery failed", "session", s.id, "provider", scope, "err", err)
 		s.sink.sendGatewayError(s.ctx, "session: "+err.Error())
 		s.sink.cancelSession()
 		return nil
 	}
-	rt, err := s.dial(handle)
+	rt, err := s.dial(handle, resumed)
 	if err != nil {
 		s.publish(nil)
 		if s.ctx.Err() == nil {
@@ -535,15 +542,19 @@ func (s *realtimeBridgeSession) publish(rt genai.RealtimeSession) bool {
 	return !s.closed
 }
 
-// abandonTurn ends assistant speech and cancels every tool call the previous
+// abandonTurn ends assistant speech and cancels the tool calls the previous
 // connection issued. It sends speech.ended, a tool.cancel for each call the
 // client still runs, then interrupted when it discarded speech or a call.
 //
-// A resume cancels async calls too, even a lossless one: the genai
-// Gemini session matches a tool result only to a call its own connection
-// received and rejects any other ID, so the replacement connection cannot
-// accept the result of a call the previous one issued.
-func (s *realtimeBridgeSession) abandonTurn() error {
+// A [lossless] resume keeps the batches whose every call the client declared
+// async, and returns those calls for [gemini.RealtimeOption.ResumeToolCalls]:
+// the resumed connection accepts their late results as its own, so they keep
+// running and send no tool.cancel. Gemini declares async tools NON_BLOCKING; a
+// live probe in genai showed a resumed connection accepting the result of such a
+// call issued before the resume. A sync call holds the previous connection's
+// turn, which the resumed one cannot continue, and a lossy resume loses the turn
+// that issued the calls, so both cancel as before.
+func (s *realtimeBridgeSession) abandonTurn(lossless bool) ([]genai.ToolCall, error) {
 	var out [][]byte
 	spoke := s.assistantSpeaking
 	if spoke {
@@ -551,9 +562,17 @@ func (s *realtimeBridgeSession) abandonTurn() error {
 		s.assistantSpeaking = false
 		out = append(out, mustGatewayServerMessage(&voicev3.SpeechEnded{Kind: voicev3.MessageKindSpeechEnded, Speaker: voicev3.SpeakerAssistant}))
 	}
-	running, discarded, err := s.tools.cancelAll()
+	var async []string
+	if lossless {
+		for i := range s.setupMsg.Tools {
+			if s.setupMsg.Tools[i].Async {
+				async = append(async, s.setupMsg.Tools[i].Name)
+			}
+		}
+	}
+	resumed, running, discarded, err := s.tools.abandon(async)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	out = appendToolCancels(out, running)
 	if spoke || discarded {
@@ -561,10 +580,10 @@ func (s *realtimeBridgeSession) abandonTurn() error {
 	}
 	for _, msg := range out {
 		if err := s.sink.sendGatewayMessage(s.ctx, msg); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return resumed, nil
 }
 
 func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
@@ -759,19 +778,69 @@ func (t *gatewayRealtimeTools) cancel(ids []string) ([]string, error) {
 	return t.cancelLocked(ids)
 }
 
-// cancelAll cancels every outstanding call. It returns the calls whose results
-// the client still owes, and reports whether any call was outstanding.
-func (t *gatewayRealtimeTools) cancelAll() (running []string, discarded bool, err error) {
+// abandon keeps each outstanding batch whose every call names a tool in async,
+// returning its calls in batch order, and cancels every other outstanding call.
+// It returns the cancelled calls whose results the client still owes, and
+// reports whether it cancelled any call.
+func (t *gatewayRealtimeTools) abandon(async []string) (resumed []genai.ToolCall, running []string, discarded bool, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	ids := slices.Sorted(maps.Keys(t.active))
-	ids = append(ids, slices.Sorted(maps.Keys(t.sending))...)
-	ids = append(ids, slices.Sorted(maps.Keys(t.pending))...)
+	kept := map[string]struct{}{}
+	for _, batchID := range slices.Sorted(maps.Keys(t.batches)) {
+		order := t.batches[batchID].order
+		calls := make([]genai.ToolCall, 0, len(order))
+		for _, id := range order {
+			if name := t.nameLocked(id); slices.Contains(async, name) {
+				calls = append(calls, genai.ToolCall{ID: id, Name: name})
+			}
+		}
+		if len(calls) != len(order) {
+			continue
+		}
+		resumed = append(resumed, calls...)
+		for _, id := range order {
+			kept[id] = struct{}{}
+		}
+	}
+	var ids []string
+	for _, m := range []map[string]string{t.active, t.sending} {
+		for _, id := range slices.Sorted(maps.Keys(m)) {
+			if _, ok := kept[id]; !ok {
+				ids = append(ids, id)
+			}
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(t.pending)) {
+		if _, ok := kept[id]; !ok {
+			ids = append(ids, id)
+		}
+	}
 	if len(ids) == 0 {
-		return nil, false, nil
+		return resumed, nil, false, nil
 	}
 	running, err = t.cancelLocked(ids)
-	return running, true, err
+	return resumed, running, true, err
+}
+
+// anyCancelled reports whether a call in ids was cancelled.
+func (t *gatewayRealtimeTools) anyCancelled(ids []string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.ContainsFunc(ids, func(id string) bool {
+		_, ok := t.cancelled[id]
+		return ok
+	})
+}
+
+// nameLocked is the tool name of outstanding call id, or "" when none is.
+func (t *gatewayRealtimeTools) nameLocked(id string) string {
+	if name, ok := t.active[id]; ok {
+		return name
+	}
+	if name, ok := t.sending[id]; ok {
+		return name
+	}
+	return t.pending[id].Name
 }
 
 // cancelLocked tombstones ids and their batch siblings, and returns the active
@@ -859,16 +928,8 @@ func (t *gatewayRealtimeTools) sendResult(ctx context.Context, send func(context
 		return errors.New("tool result does not match a pending call")
 	}
 	delete(t.active, result.ID)
+	// register files every active call under its batch.
 	batchID := t.batchByCall[result.ID]
-	if batchID == "" {
-		if t.sending == nil {
-			t.sending = make(map[string]string)
-		}
-		t.sending[result.ID] = name
-		t.mu.Unlock()
-		err := send(ctx, genai.RealtimeInputContent{ToolResults: []genai.ToolCallResult{result}})
-		return t.finishSend([]string{result.ID}, map[string]string{result.ID: name}, "", err)
-	}
 	batch := t.batches[batchID]
 	if t.pending == nil {
 		t.pending = make(map[string]genai.ToolCallResult)
@@ -933,14 +994,10 @@ func (t *gatewayRealtimeTools) finishSend(ids []string, names map[string]string,
 		return err
 	}
 	for _, id := range ids {
-		if batchID != "" {
-			delete(t.pending, id)
-			delete(t.batchByCall, id)
-		}
+		delete(t.pending, id)
+		delete(t.batchByCall, id)
 	}
-	if batchID != "" {
-		delete(t.batches, batchID)
-	}
+	delete(t.batches, batchID)
 	return nil
 }
 

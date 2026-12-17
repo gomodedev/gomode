@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -360,7 +361,10 @@ func TestRealtimeBridgeSessionSerializesSends(t *testing.T) {
 
 func TestGatewayRealtimeToolsCancelsDuringSend(t *testing.T) {
 	t.Parallel()
-	tools := gatewayRealtimeTools{active: map[string]string{"call": "lookup_code"}}
+	var tools gatewayRealtimeTools
+	if err := tools.register([]genai.ToolCall{{ID: "call", Name: "lookup_code"}}); err != nil {
+		t.Fatal(err)
+	}
 	started := make(chan struct{})
 	release := make(chan struct{})
 	sendDone := make(chan error, 1)
@@ -404,23 +408,24 @@ func TestRealtimeBridgeBackend(t *testing.T) {
 	t.Run("setupOptions", func(t *testing.T) {
 		t.Parallel()
 		setup := &voicev3.SessionSetup{Voice: voicev3.VoiceConfig{Language: "fr-CA"}}
-		geminiOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "gemini"}).setupOptions(setup, "handle")
-		if o := as[*gemini.RealtimeOption](t, geminiOpts[0]); len(geminiOpts) != 1 || !o.SessionResumption || o.ResumeHandle != "handle" || o.Compression == nil {
+		resumed := []genai.ToolCall{{ID: "bg-1", Name: "find"}}
+		geminiOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "gemini"}).setupOptions(setup, "handle", resumed)
+		if o := as[*gemini.RealtimeOption](t, geminiOpts[0]); len(geminiOpts) != 1 || !o.SessionResumption || o.ResumeHandle != "handle" || !reflect.DeepEqual(o.ResumeToolCalls, resumed) || o.Compression == nil {
 			t.Fatalf("Gemini options = %+v", geminiOpts)
 		}
-		openAIOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "openai"}).setupOptions(setup, "")
+		openAIOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "openai"}).setupOptions(setup, "", nil)
 		if o, ok := openAIOpts[0].(*openairesponses.RealtimeOption); len(openAIOpts) != 1 || !ok || *o.Truncation != (openaibase.Truncation{Strategy: openaibase.TruncationRetentionRatio, Ratio: 0.8}) {
 			t.Fatalf("OpenAI options = %+v", openAIOpts)
 		}
 		for _, provider := range []string{"gemini", "openai"} {
-			opts := (&realtimeBridgeBackend{log: testlog.New(t), provider: provider, effort: genai.EffortLow}).setupOptions(setup, "")
+			opts := (&realtimeBridgeBackend{log: testlog.New(t), provider: provider, effort: genai.EffortLow}).setupOptions(setup, "", nil)
 			if opts[0] != genai.EffortLow {
 				t.Fatalf("%s effort option = %v", provider, opts[0])
 			}
 		}
 		setup.IncludeReasoning = true
 		for _, provider := range []string{"gemini", "openai"} {
-			opts := (&realtimeBridgeBackend{log: testlog.New(t), provider: provider}).setupOptions(setup, "")
+			opts := (&realtimeBridgeBackend{log: testlog.New(t), provider: provider}).setupOptions(setup, "", nil)
 			if opts[0] != genai.IncludeReasoning {
 				t.Fatalf("%s omitted requested reasoning output: %v", provider, opts)
 			}

@@ -102,8 +102,8 @@ genai owns setup acknowledgements, binary audio framing, tool-result
 continuation and server playback acknowledgements. Voice IDs come from MOSS's
 voice list; an empty voice keeps the server default. Connections end after 60
 minutes without resumption, which ends the gateway session. genai declares a
-tool with both `async` and `readOnly` `async_query`; an `async` tool with side
-effects stays sync, and `readOnly` marks any other tool `read_only`.
+tool with both `async` and `readOnly` `async_query`, an `async` tool with side
+effects `async_effect`, and a sync `readOnly` tool `read_only`.
 `MOSS_API_KEY=... go test -tags smoke -run TestSmokeMOSSBridgeSession
 ./voicegateway/voicertc/` runs live sync and async tool round trips
 through the bridge.

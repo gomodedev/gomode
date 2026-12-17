@@ -464,51 +464,115 @@ func TestGeminiBridgeSession(t *testing.T) {
 				t.Fatalf("lossless move disturbed the client: %v", sink.kinds())
 			}
 		})
-		t.Run("lossless resume cancels pending async calls", func(t *testing.T) {
+		t.Run("lossless resume", func(t *testing.T) {
 			t.Parallel()
-			setups := make(chan map[string]any, 2)
-			sent := make(chan map[string]any, 1)
-			var conns atomic.Int32
-			s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
-				setups <- as[map[string]any](t, readGeminiFixture(t, ctx, ws)["setup"])
-				writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
-				if conns.Add(1) == 2 {
-					sent <- readGeminiFixture(t, ctx, ws)
-					_, _, _ = ws.Read(ctx)
-					return
-				}
-				for _, frame := range []string{
-					`{"toolCall":{"functionCalls":[{"id":"bg-1","name":"find","args":{}}]}}`,
-					`{"serverContent":{"outputTranscription":{"text":"Checking.","finished":true},"turnComplete":true},"sessionResumptionUpdate":{"newHandle":"idle","resumable":true}}`,
-					`{"goAway":{"timeLeft":"50s"}}`,
-				} {
-					writeGeminiFixture(t, ctx, ws, frame)
-				}
-				_, _, _ = ws.Read(ctx)
-			})
-			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","context":{"systemInstruction":"test"},"tools":[{"name":"find","readOnly":true,"async":true}]}`)); err != nil {
-				t.Fatal(err)
-			}
-			<-setups
-			if second := <-setups; !reflect.DeepEqual(second["sessionResumption"], map[string]any{"handle": "idle"}) {
-				t.Fatalf("resumed setup: %v", second["sessionResumption"])
-			}
-			sink.waitForKind(t, voicev3.MessageKindInterrupted, 1)
-			if got := sink.toolCancels(t); !slices.Equal(got, []string{"bg-1"}) {
-				t.Fatalf("tool.cancel IDs = %v, want [bg-1]", got)
-			}
-			// The resumed connection cannot correlate the result, so the gateway drops it.
-			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"tool.result","id":"bg-1","name":"find","result":{"value":"shelf"}}`)); err != nil {
-				t.Fatalf("late result ended voice: %v", err)
-			}
-			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"again"}`)); err != nil {
-				t.Fatal(err)
-			}
-			if _, ok := (<-sent)["clientContent"]; !ok {
-				t.Fatal("abandoned async result reached the resumed connection")
-			}
-			if slices.Contains(sink.kinds(), voicev3.MessageKindError) || sink.wasCanceled() {
-				t.Fatalf("resume ended voice: %v", sink.kinds())
+			// The resumed connection accepts an async call's late result; a sync call held the
+			// previous connection's turn, so it is cancelled and its result dropped.
+			for _, async := range []bool{true, false} {
+				t.Run(fmt.Sprintf("async=%t", async), func(t *testing.T) {
+					t.Parallel()
+					setups := make(chan map[string]any, 2)
+					sent := make(chan map[string]any, 1)
+					// The resumed connection completes setup only once the test releases it, so the
+					// client's result below is sent while the swap is still in progress.
+					release := make(chan struct{})
+					var conns atomic.Int32
+					s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
+						setups <- as[map[string]any](t, readGeminiFixture(t, ctx, ws)["setup"])
+						second := conns.Add(1) == 2
+						if second {
+							select {
+							case <-release:
+							case <-ctx.Done():
+								return
+							}
+						}
+						writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
+						if second {
+							sent <- readGeminiFixture(t, ctx, ws)
+							_, _, _ = ws.Read(ctx)
+							return
+						}
+						for _, frame := range []string{
+							`{"toolCall":{"functionCalls":[{"id":"bg-1","name":"find","args":{}}]}}`,
+							`{"serverContent":{"outputTranscription":{"text":"Checking.","finished":true},"turnComplete":true},"sessionResumptionUpdate":{"newHandle":"idle","resumable":true}}`,
+							`{"goAway":{"timeLeft":"50s"}}`,
+						} {
+							writeGeminiFixture(t, ctx, ws, frame)
+						}
+						_, _, _ = ws.Read(ctx)
+					})
+					setup := fmt.Sprintf(`{"kind":"session.setup","context":{"systemInstruction":"test"},"tools":[{"name":"find","readOnly":true,"async":%t}]}`, async)
+					if err := s.acceptClientMessage(t.Context(), []byte(setup)); err != nil {
+						t.Fatal(err)
+					}
+					<-setups
+					if second := <-setups; !reflect.DeepEqual(second["sessionResumption"], map[string]any{"handle": "idle"}) {
+						t.Fatalf("resumed setup: %v", second["sessionResumption"])
+					}
+					if !async {
+						sink.waitForKind(t, voicev3.MessageKindInterrupted, 1)
+						if got := sink.toolCancels(t); !slices.Equal(got, []string{"bg-1"}) {
+							t.Fatalf("tool.cancel IDs = %v, want [bg-1]", got)
+						}
+					}
+					// A kept call's result reaches send during the swap and waits for it; a cancelled
+					// call's result is dropped before send.
+					entered := make(chan bool, 1)
+					hook := func(ctx context.Context, input genai.RealtimeInput) error {
+						s.mu.Lock()
+						entered <- s.swapping
+						s.mu.Unlock()
+						return s.send(ctx, input)
+					}
+					result := make(chan error, 1)
+					go func() {
+						result <- s.tools.sendResult(t.Context(), hook, genai.ToolCallResult{ID: "bg-1", Name: "find", Result: `{"value":"shelf"}`})
+					}()
+					if async {
+						select {
+						case swapping := <-entered:
+							if !swapping {
+								t.Fatal("the kept result was sent after the swap")
+							}
+						case err := <-result:
+							t.Fatalf("the kept result never reached send: %v", err)
+						case <-time.After(10 * time.Second):
+							t.Fatal("the kept result never reached send")
+						}
+					}
+					close(release)
+					if err := <-result; err != nil {
+						t.Fatalf("late result ended voice: %v", err)
+					}
+					if !async {
+						// The gateway drops the cancelled call's result; the next frame is this turn.
+						if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"again"}`)); err != nil {
+							t.Fatal(err)
+						}
+					}
+					var first map[string]any
+					select {
+					case first = <-sent:
+					case <-time.After(10 * time.Second):
+						t.Fatal("the resumed connection received no frame")
+					}
+					if _, ok := first["toolResponse"]; ok != async {
+						t.Fatalf("first frame on the resumed connection = %v; want a toolResponse: %t", first, async)
+					}
+					if async {
+						responses := as[[]any](t, as[map[string]any](t, first["toolResponse"])["functionResponses"])
+						if id := as[map[string]any](t, responses[0])["id"]; len(responses) != 1 || id != "bg-1" {
+							t.Fatalf("functionResponses = %v, want bg-1", responses)
+						}
+						if got := sink.toolCancels(t); len(got) != 0 || slices.Contains(sink.kinds(), voicev3.MessageKindInterrupted) {
+							t.Fatalf("lossless resume disturbed the async call: cancels %v, kinds %v", got, sink.kinds())
+						}
+					}
+					if slices.Contains(sink.kinds(), voicev3.MessageKindError) || sink.wasCanceled() {
+						t.Fatalf("resume ended voice: %v", sink.kinds())
+					}
+				})
 			}
 		})
 		t.Run("lost connection cancels unresumable work", func(t *testing.T) {

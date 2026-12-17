@@ -78,19 +78,22 @@
   the muted replies, at the same cost as when they play. The transcript and the glasses still show the replies,
   and the connection chimes still play. A double tap with Go Mode in the background no longer asks to turn the
   setting on.
-- Voice gateway v3 lets a client run tools without holding the reply. A `ToolDeclaration` takes two hints, both
-  false by default. `readOnly` states that the tool does not change state, like MCP `readOnlyHint`. `async` asks
-  that the call not hold the reply: the model may keep speaking and end its turn first, and the late
-  `tool.result` starts a new reply. Gemini Live declares `async` tools `NON_BLOCKING`, and its other calls hold
-  the reply. Gemini Live Thinking declares every tool `NON_BLOCKING`, so none of its calls holds the reply.
-  MOSS-Live declares a tool with both hints `async_query` with `read_only` and runs an `async` tool with side
-  effects as sync; `readOnly` marks any other tool `read_only`. Other choices hold the reply for every call. When
+- Voice gateway v3 lets a client run tools without holding the reply. A `ToolDeclaration` takes two hints,
+  both false by default. `readOnly` states that the tool does not change state, like MCP `readOnlyHint`.
+  `async` asks that the call not hold the reply: the model may keep speaking and end its turn first, and the
+  late `tool.result` starts a new reply. Gemini Live declares `async` tools `NON_BLOCKING`, and its other
+  calls hold the reply. Gemini Live Thinking declares every tool `NON_BLOCKING`, so none of its calls holds
+  the reply. MOSS-Live declares a tool with both hints `async_query`, an `async` tool with side effects
+  `async_effect`, and a sync `readOnly` tool `read_only`. Other choices hold the reply for every call. When
   the model cancels a pending call, the gateway sends `tool.cancel` with the call's `id`; it drops a
-  `tool.result` that still arrives for it. `interrupted` drops `source`: it means user speech, `turn.cancel`, or
-  a model connection the gateway replaced, after a `tool.cancel` for each discarded call the client has not
-  answered. v3 is served at `/api/voicegateway/v3/voice/` with the `gomode.text.v3` text subprotocol. The SDKs
-  add `@gomodedev/gomode/sdk/voicegateway/v3/*`, Kotlin `com.fghbuild.voicegateway.sdk.v3`, and Swift
-  `VoiceGatewaySDKV3`.
+  `tool.result` that still arrives for it. `interrupted` drops `source`: it means user speech, `turn.cancel`,
+  or a model connection the gateway replaced, after a `tool.cancel` for each discarded call the client has not
+  answered. When Gemini Live moves a session to a new connection without loss, pending `async` calls keep
+  running, unless the model issued them together with a sync call, and their late `tool.result` reaches the
+  new connection with no `tool.cancel`; after a lossy move, or for a sync call and the calls issued with it,
+  the gateway sends `tool.cancel` as before. v3 is served at `/api/voicegateway/v3/voice/` with the
+  `gomode.text.v3` text subprotocol. The SDKs add `@gomodedev/gomode/sdk/voicegateway/v3/*`, Kotlin
+  `com.fghbuild.voicegateway.sdk.v3`, and Swift `VoiceGatewaySDKV3`.
 - Web and Android voice speak gateway v3. They declare an MCP tool `readOnly` and `async` when its annotations
   set `readOnlyHint: true`; every other tool, including native and frontend tools, stays sync. Android gateway
   voice in **Discover on demand** adds `query_service_tool`, declared `readOnly` and `async`: it calls only an
@@ -201,10 +204,12 @@
   takes two hints, both false by default. `readOnly` states that the tool does not change state. `async` asks
   that the call not hold the reply: the model may keep speaking and end its turn, and the late `tool.result`
   starts a new reply. Set `async` only on a tool that tolerates cancellation and repeated calls. Gemini Live
-  honors `async`; Gemini Live Thinking never holds the reply, whatever `async` is; MOSS-Live honors `async` only
-  with `readOnly`; other choices hold the reply for every call. On `tool.cancel`, the client stops the named
-  call; the gateway drops a result that still arrives. `interrupted` reports user speech, `turn.cancel`, or a
-  model connection the gateway replaced; pending calls continue unless `tool.cancel` names them.
+  honors `async`; Gemini Live Thinking never holds the reply, whatever `async` is; MOSS-Live honors `async`;
+  other choices hold the reply for every call. On `tool.cancel`, the client stops the named call; the gateway
+  drops a result that still arrives. `interrupted` reports user speech, `turn.cancel`, or a model connection
+  the gateway replaced; pending calls continue unless `tool.cancel` names them. When Gemini Live replaces its
+  connection without loss, pending `async` calls keep running, unless the model issued them together with a
+  sync call, and their results reach the new connection.
 - In `docs.gomode.dev/guide/voice.md`, add **Upgrade to** the first release tag that contains v3, beside
   **Upgrade to v0.7.0**: v2 stays served until two release tags contain v3, and not before 2026-12-22. To move
   a client, switch the route prefix to `/api/voicegateway/v3/voice/`, the text subprotocol to
