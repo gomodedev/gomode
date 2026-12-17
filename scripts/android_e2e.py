@@ -134,6 +134,12 @@ APP_PACKAGE = "com.fghbuild.gomode"
 APP_RUNNER = APP_PACKAGE + ".test/" + APP_PACKAGE + ".GoModeTestRunner"
 TELECOM_PACKAGE = "com.fghbuild.gomode.cardialfixture"
 TELECOM_RUNNER = TELECOM_PACKAGE + ".test/androidx.test.runner.AndroidJUnitRunner"
+# The instrumentation sources of each --module that --class resolves simple class names against. Each
+# test class lives in a file of its name, in the directory of its package.
+TEST_SOURCES = {
+    "app": ROOT / "android" / "gomode" / "src" / "androidTest" / "java",
+    "telecom": ROOT / "android" / "car-dial-fixture" / "src" / "androidTest" / "java",
+}
 EXCLUDED = [APP_PACKAGE + ".DocumentationCapture", APP_PACKAGE + ".ModelAcceptance"]
 DENIED_MICROPHONE = APP_PACKAGE + ".DeniedMicrophonePermission"
 # Each instrumentation APK declares its own annotation; the runner rejects unknown classes.
@@ -182,6 +188,24 @@ class InstrumentationResult:
     tests: list[TestResult]
     # Discovered tests that did not report a result, such as those after an instrumentation crash.
     missing: list[str]
+
+
+def qualify_test_classes(selection: str, sources: pathlib.Path) -> str:
+    """Qualify each simple class name in the comma-separated CLASS[#METHOD] [selection].
+
+    A name that contains a dot is already qualified and passes through unchanged. A simple name must
+    match exactly one NAME.kt file under [sources]; its path gives the package.
+    """
+    qualified = []
+    for item in selection.split(","):
+        name, hash_sign, method = item.partition("#")
+        if "." not in name:
+            files = sorted(sources.rglob(name + ".kt"))
+            if len(files) != 1:
+                raise ValueError(f"--class {name} matches {len(files)} files named {name}.kt under {sources}")
+            name = ".".join(files[0].relative_to(sources).with_suffix("").parts)
+        qualified.append(name + hash_sign + method)
+    return ",".join(qualified)
 
 
 def shell(adb: str, serial: str, *arguments: str) -> str:
@@ -789,7 +813,8 @@ def main() -> int:
         "--class",
         dest="test_class",
         metavar="CLASS[#METHOD]",
-        help="focus a class/method (app unless --module telecom)",
+        help="focus a comma-separated list of classes or methods (app unless --module telecom); a simple "
+        "class name resolves through the one file of that name in the module's instrumentation sources",
     )
     parser.add_argument("--ci", action="store_true", help="skip @LocalEmulatorOnly variants to fit slower CI runners")
     parser.add_argument("--skip-build", action="store_true", help="install existing APKs without invoking Gradle")
@@ -805,6 +830,11 @@ def main() -> int:
     if args.shard and args.module not in ("app", "telecom"):
         parser.error("--shard requires --module app or --module telecom")
     module = args.module or ("app" if args.test_class else None)
+    if args.test_class and module in TEST_SOURCES:
+        try:
+            args.test_class = qualify_test_classes(args.test_class, TEST_SOURCES[module])
+        except ValueError as error:
+            parser.error(str(error))
     adb = adb_path()
     if os.environ.get("ANDROID_SERIAL"):
         serial = selected_device_serial(adb)
