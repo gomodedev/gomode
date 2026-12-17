@@ -1908,7 +1908,12 @@ internal class VoiceSession(
     private fun followHearing() {
         speechOutput?.silence(hearsStream())
         if (clientSpeech) return
-        if (clientCancellation == ClientCancellation.NONE) remoteAudioTrack?.setEnabled(gatewayPlays)
+        if (clientCancellation == ClientCancellation.NONE) {
+            remoteAudioTrack?.let {
+                it.setEnabled(gatewayPlays)
+                Log.i(TAG, "WebRTC remote audio track enabled=$gatewayPlays as voice hears the source")
+            }
+        }
         val speaking = gatewaySpeaking && gatewayPlays
         if (speaking == voiceState.value.speaking) return
         if (speaking) speakerActive = true
