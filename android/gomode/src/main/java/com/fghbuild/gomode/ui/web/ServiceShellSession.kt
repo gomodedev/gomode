@@ -32,9 +32,9 @@
 // paused before it is attached: WebView reports a never-attached, unpaused page as visible, so Blink
 // runs it without a window and does not freeze it, even in a background call with no Activity. It
 // still has no native UI, focus, audio, or media capture, like every hidden page. Opening the service
-// attaches that page instead of building another. Discarding does not support bearer-only services:
-// without a settled cookie identity, a discarded service has no MCP access or tool list, and its tools
-// return only once its page is opened.
+// attaches that page instead of building another. Go Mode does not support bearer-only services (see
+// ServiceBearerStore): without a settled cookie identity, a discarded service has no MCP access or
+// tool list, and its tools return only once its page is opened.
 //
 // Frontend tools dispatch only through their owning entry while native access is ready. Not-ready
 // signals, preparation-owner replacement, identity changes, page replacement, and failed main-frame

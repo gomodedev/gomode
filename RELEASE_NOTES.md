@@ -125,6 +125,10 @@
   follows added routes and retired versions without an edit.
 
 ## Upgrading
+- Android Go Mode requires each host to sign its page in with cookies, which `gomodeAuth`'s `authChanged`
+  reports as a settled identity. A `bearerToken` still supplements it for MCP and voice requests, but a host
+  that signs in with a bearer alone is not supported: Android may release a hidden server's page and rebuild
+  it later, and only cookies sign the rebuilt page in.
 - The Even G2 SDK's `G2ArmLink` adds `setAudioNotifications(enabled)`, and `G2GattConnector` opens each link
   with the audio characteristic's notifications off. `G2Glasses` turns them on before each microphone start
   and off once nobody listens. A host's own `G2ArmLink` implements it: an arm without the audio

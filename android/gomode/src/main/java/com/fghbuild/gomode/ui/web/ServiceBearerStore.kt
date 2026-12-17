@@ -1,5 +1,9 @@
 // Holds hosted-service auth signals in memory for native requests to the active service origin.
 //
+// Go Mode requires a cookie-backed identity, which the app-wide CookieManager keeps for app start and
+// for a page rebuilt after a discard. A bearer only supplements it, for MCP and voice requests; a
+// service that signs in with a bearer alone is not supported.
+//
 // window.gomodeAuth is exposed to the exact service origin through AndroidX WebView's message
 // listener and accepts messages only from the main frame while the page stays on that origin. Every
 // message also carries the captured frontendDocument and a fresh frontendRequest:
