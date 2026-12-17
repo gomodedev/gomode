@@ -245,6 +245,10 @@ internal class GlassesOwner(
     val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val appContext = context.applicationContext
+
+    // TODO(hardware): move off the main thread the work that skips 40 to 50 frames as a voice
+    // call starts with Even G2 glasses linked; this scope's link coroutines share that thread.
+    // Identify it from a Perfetto trace (sched, gfx, view, am) across a call start on a phone.
     private val scope =
         parentScope.coroutineContext.let { parent ->
             CoroutineScope(parent + SupervisorJob(parent[Job]) + Dispatchers.Main.immediate)
