@@ -13,7 +13,7 @@ export function createVoiceSession(audio?: { chime?: VoiceChimePlayer; thinking?
 
 /** A chime that records its calls and plays nothing. */
 export function silentChime(): VoiceChimePlayer {
-  return { prepare: vi.fn(), playConnected: vi.fn(), playDisconnected: vi.fn() };
+  return { prepare: vi.fn(), play: vi.fn() };
 }
 
 /** A thinking earcon that records its calls and plays nothing. */

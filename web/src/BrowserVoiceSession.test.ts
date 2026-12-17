@@ -42,7 +42,7 @@ class FakeWebSocket {
 }
 
 const originalFetch = globalThis.fetch;
-const chime = { prepare: vi.fn(), playConnected: vi.fn(), playDisconnected: vi.fn() };
+const chime = { prepare: vi.fn(), play: vi.fn() };
 const earcon = { prepare: vi.fn(), setThinking: vi.fn() };
 const callTool = vi.spyOn(mcpClient, "callTool");
 let restore: () => void;
@@ -358,8 +358,7 @@ describe("speech off", () => {
     session.disconnect();
     expect(chime.prepare).not.toHaveBeenCalled();
     expect(earcon.prepare).not.toHaveBeenCalled();
-    expect(chime.playConnected).not.toHaveBeenCalled();
-    expect(chime.playDisconnected).not.toHaveBeenCalled();
+    expect(chime.play).not.toHaveBeenCalled();
   });
 });
 
@@ -1450,9 +1449,9 @@ describe("browser voice sessions", () => {
     expect(earcon.prepare).not.toHaveBeenCalled();
     socket.message({ kind: "turn.status", state: "thinking" });
     expect(earcon.setThinking).toHaveBeenLastCalledWith(false);
-    expect(chime.playConnected).not.toHaveBeenCalled();
     session.disconnect();
-    expect(chime.playDisconnected).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(chime.play).not.toHaveBeenCalled();
     await session.connect();
     vi.advanceTimersByTime(15000);
     expect(session.issues.message("connection")).toContain("timed out");

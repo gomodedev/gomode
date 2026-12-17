@@ -79,7 +79,7 @@ import {
 } from "./FrontendVoiceTools";
 import { modelContextText, readInitialModelContext } from "./ModelContext";
 import { MODEL_CONTEXT_LIMIT } from "./ConversationContext";
-import { WebAudioVoiceChime, type VoiceChimePlayer } from "./VoiceChime";
+import { VoiceModeChime, WebAudioVoiceChime, type VoiceChimePlayer } from "./VoiceChime";
 import { WebAudioThinkingEarcon, type ThinkingEarcon } from "./ThinkingEarcon";
 import {
   BrowserSpeech,
@@ -916,6 +916,8 @@ class VoiceConnection {
   reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   stopObservingNetwork: (() => void) | null = null;
   recovering = false;
+  /** Settles once dispose() closed the gateway session, or at once without one. */
+  closed: Promise<void> = Promise.resolve();
 
   constructor(readonly gateway: GatewaySnapshot) {}
 
@@ -954,9 +956,11 @@ class VoiceConnection {
     this.answerSDP = "";
     this.reconnectTimer = null;
     if (this.rtc !== null) {
-      void closeVoiceGatewaySession(this.gateway, this.rtc.sessionID, this.rtc.service).catch((error: unknown) => {
-        console.warn("Could not close voice gateway session", error);
-      });
+      this.closed = closeVoiceGatewaySession(this.gateway, this.rtc.sessionID, this.rtc.service).catch(
+        (error: unknown) => {
+          console.warn("Could not close voice gateway session", error);
+        },
+      );
       this.rtc = null;
     }
   }
@@ -1030,6 +1034,7 @@ export class VoiceSession {
   private readonly _audioRoutes: AudioRoutes;
   private _callMetadata: MediaMetadata | null = null;
   private readonly _chime: VoiceChimePlayer;
+  private readonly _modeChime: VoiceModeChime;
   private readonly _thinkingEarcon: ThinkingEarcon;
 
   /** Problems this session reports; its sources raise and resolve them. */
@@ -1104,6 +1109,7 @@ export class VoiceSession {
     });
     this.setState = setState;
     this._chime = chime ?? new WebAudioVoiceChime();
+    this._modeChime = new VoiceModeChime(this._chime, () => this._chimesAudible());
     this._thinkingEarcon = thinkingEarcon ?? new WebAudioThinkingEarcon();
   }
 
@@ -1892,6 +1898,7 @@ export class VoiceSession {
         this._choicesVersion === this._sessionGateway.version && this.state.choicesStatus === "ready";
       const setup = this._restoreColdSetup(this._sessionGateway);
       this.prepareAudio();
+      this._modeChime.started();
       for (const stage of ["input", "output"] as const) {
         this._sessionSpeechModelIDs[stage] = catalogReady
           ? this.state.speechModelIDs[stage]
@@ -2379,7 +2386,7 @@ export class VoiceSession {
       this._sessionGateway?.preparation?.retireSession(this.conversationID);
       this._leaveVoiceMode();
       this._reconnectEnabled = false;
-      this._replaceConnection(null, false);
+      this._closeConnection();
       // Preserve transcript for review; mark all entries final.
       this._update((s) => {
         s.connected = false;
@@ -2700,7 +2707,7 @@ export class VoiceSession {
       this._releaseSessionIssues();
       this.issues.raise(key, message, null);
       this._leaveVoiceMode();
-      this._replaceConnection(null, false);
+      this._closeConnection();
       this._update((s) => {
         s.connectStatus = null;
         s.connectPhase = null;
@@ -2714,6 +2721,7 @@ export class VoiceSession {
   }
 
   private _leaveVoiceMode(): void {
+    this._modeChime.ending();
     if (this._callMetadata !== null) {
       if (navigator.mediaSession.metadata === this._callMetadata) {
         navigator.mediaSession.metadata = null;
@@ -2725,8 +2733,18 @@ export class VoiceSession {
     this._update((s) => {
       s.conversationActive = false;
     });
-    if (!this.state.speechOff && (this.state.speechOutput !== "client" || !browserSpeechAvoidsChimes()))
-      this._chime.playDisconnected();
+  }
+
+  // Speech off plays nothing, and iOS recognition can stall after UI audio, so browser speech skips chimes there.
+  private _chimesAudible(): boolean {
+    return !this.state.speechOff && (this.state.speechOutput !== "client" || !browserSpeechAvoidsChimes());
+  }
+
+  // Ends the connection; the end's completion note waits until the gateway closed its session.
+  private _closeConnection(): void {
+    const previous = this._connection;
+    this._replaceConnection(null, false);
+    void (previous?.closed ?? Promise.resolve()).then(() => this._modeChime.ended());
   }
 
   private async _publishCallMetadata(attempt: VoiceConnection): Promise<void> {
@@ -2961,9 +2979,8 @@ export class VoiceSession {
         this._update((s) => {
           s.conversationActive = true;
         });
-        if (!this.state.speechOff && (this.state.speechOutput !== "client" || !browserSpeechAvoidsChimes()))
-          this._chime.playConnected();
       }
+      this._modeChime.connected();
       if (this._callMetadata === null) void this._publishCallMetadata(attempt);
       if (this._recoveryContext !== "") {
         this._send(JSON.stringify(gatewayContextUpdate(this._recoveryContext)));

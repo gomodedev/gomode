@@ -10,6 +10,7 @@ import { installBrowserSpeech } from "../tests/browser-speech";
 import VoiceSettings from "./VoiceSettings";
 import { allDisabled, checkedValue, chip, chips } from "../tests/chips";
 import { deferred } from "../tests/deferred";
+import { FakeAudioContext } from "../tests/thinking-audio";
 import { configureVoiceGateway, voiceSession } from "./VoiceSession";
 
 const metadata = {
@@ -33,6 +34,8 @@ let restore: () => void;
 beforeEach(() => {
   localStorage.clear();
   restore = installBrowserSpeech("Chrome desktop");
+  // A start that fails plays the voice session's end notes.
+  vi.stubGlobal("AudioContext", FakeAudioContext);
   voiceSession.disconnect();
   voiceSession.issues.resolve(...voiceSession.issues.list().map((issue) => issue.key));
   voiceSession.setState((s) => ({
@@ -55,6 +58,7 @@ afterEach(() => {
   voiceSession.disconnect();
   globalThis.fetch = originalFetch;
   restore();
+  vi.unstubAllGlobals();
 });
 
 async function readyModel(): Promise<HTMLElement> {

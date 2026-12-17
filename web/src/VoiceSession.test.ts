@@ -327,7 +327,7 @@ describe("VoiceSession", () => {
     it(`prepares real audio for the cold restored ${native ? "native" : "browser"} setup`, async () => {
       const restore = installBrowserSpeech("Chrome desktop");
       configureVoiceGateway("https://unrelated.example", null);
-      const chime = { prepare: vi.fn(), playConnected: vi.fn(), playDisconnected: vi.fn() };
+      const chime = { prepare: vi.fn(), play: vi.fn() };
       const thinking = { prepare: vi.fn(), setThinking: vi.fn() };
       const session = createVoiceSession({ chime, thinking });
       session.setState((s) => ({
@@ -2309,11 +2309,7 @@ describe("VoiceSession", () => {
       ),
     ).toThrow('MCP tool "hang_up" conflicts with the reserved voice command.');
 
-    const chime = {
-      prepare: vi.fn(),
-      playConnected: vi.fn(),
-      playDisconnected: vi.fn(),
-    };
+    const chime = { prepare: vi.fn(), play: vi.fn() };
     const session = createVoiceSession({ chime });
     await session.connect();
     const channel = FakePeerConnection.dataChannels[0];
@@ -2321,7 +2317,7 @@ describe("VoiceSession", () => {
     dispatchToolCall(channel, "hang-up-1", "hang_up");
 
     expect(mcpMocks.mcpCallTool).not.toHaveBeenCalled();
-    expect(chime.playDisconnected).toHaveBeenCalledOnce();
+    expect(chime.play).toHaveBeenLastCalledWith("disconnecting");
     expect(session.state.connected).toBe(false);
   });
 
@@ -2666,15 +2662,13 @@ describe("VoiceSession", () => {
     expect(session.state.turnState).toBe(TurnStateIdle);
   });
 
-  it("chimes once when voice mode connects and disconnects", async () => {
-    const chime = {
-      prepare: vi.fn(),
-      playConnected: vi.fn(),
-      playDisconnected: vi.fn(),
-    };
+  it("chimes each start and end note once, as its command arrives and as it completes", async () => {
+    const chime = { prepare: vi.fn(), play: vi.fn() };
     const session = createVoiceSession({ chime });
 
-    await session.connect();
+    const connecting = session.connect();
+    expect(chime.play.mock.calls).toEqual([["connecting"]]);
+    await connecting;
     const channel = FakePeerConnection.dataChannels[0];
     channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
     channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
@@ -2682,8 +2676,45 @@ describe("VoiceSession", () => {
     session.disconnect();
 
     expect(chime.prepare).toHaveBeenCalledOnce();
-    expect(chime.playConnected).toHaveBeenCalledOnce();
-    expect(chime.playDisconnected).toHaveBeenCalledOnce();
+    await vi.waitFor(() =>
+      expect(chime.play.mock.calls).toEqual([["connecting"], ["connected"], ["disconnecting"], ["disconnected"]]),
+    );
+  });
+
+  it("plays the end's completion note once the gateway closed its session", async () => {
+    const chime = { prepare: vi.fn(), play: vi.fn() };
+    const closing = deferred<Response>();
+    const fetchGateway = globalThis.fetch;
+    globalThis.fetch = async (input, init) =>
+      String(input).endsWith("/voice/rtc/session-1") ? closing.promise : fetchGateway(input, init);
+    const session = createVoiceSession({ chime });
+    await session.connect();
+    const channel = FakePeerConnection.dataChannels[0];
+    channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
+
+    session.disconnect();
+    // The service token refresh and the close request both wait on the network.
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(chime.play).toHaveBeenLastCalledWith("disconnecting");
+    closing.resolve(new Response(JSON.stringify({ status: "closed" })));
+    await vi.waitFor(() => expect(chime.play).toHaveBeenLastCalledWith("disconnected"));
+  });
+
+  it("ends a start that is still connecting with the end notes but not its readiness", async () => {
+    const chime = { prepare: vi.fn(), play: vi.fn() };
+    const offer = deferred<VoiceRTCAnswerResp>();
+    offerResponse = offer.promise.then((answer) => new Response(JSON.stringify(answer)));
+    const session = createVoiceSession({ chime });
+
+    const connecting = session.connect();
+    await vi.waitFor(() => expect(offerRequests).toHaveLength(1));
+    session.disconnect();
+    offer.resolve({ sdp: "answer-sdp", sessionID: "late-session" });
+    await connecting;
+
+    await vi.waitFor(() =>
+      expect(chime.play.mock.calls).toEqual([["connecting"], ["disconnecting"], ["disconnected"]]),
+    );
   });
 
   it("sends an MCP result through its originating voice connection", async () => {
@@ -3881,7 +3912,7 @@ describe("VoiceSession", () => {
         ? JSON.stringify({ items: [{ id: "livre", title: "L’été à 東京", reference: "Livre 2" }] })
         : "Aucune sélection.",
     );
-    const chime = { prepare: vi.fn(), playConnected: vi.fn(), playDisconnected: vi.fn() };
+    const chime = { prepare: vi.fn(), play: vi.fn() };
     const session = createVoiceSession({ chime });
     session.selectLanguage("es-MX");
     await session.connect();
@@ -3895,7 +3926,7 @@ describe("VoiceSession", () => {
     channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
     // Readiness is the chime; the model receives no content until the user speaks.
     expect(channel?.send.mock.calls.map(([text]) => JSON.parse(text as string).kind)).toEqual(["session.setup"]);
-    expect(chime.playConnected).toHaveBeenCalledOnce();
+    expect(chime.play.mock.calls).toEqual([["connecting"], ["connected"]]);
     session.disconnect();
   });
 
