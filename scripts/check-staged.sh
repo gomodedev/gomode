@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Checks staged source files without validating a different worktree snapshot.
 
 set -euo pipefail

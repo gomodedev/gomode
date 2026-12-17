@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Runs independent commands concurrently, or sequentially in serial mode.
 # Serial mode: pass --serial as the first argument or set RUN_CONCURRENTLY_SERIAL=1.
 

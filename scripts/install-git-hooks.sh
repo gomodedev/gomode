@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Configures this checkout to run the repository's versioned Git hooks.
 
 set -euo pipefail

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Runs focused checks against the staged snapshot.
 
 set -euo pipefail

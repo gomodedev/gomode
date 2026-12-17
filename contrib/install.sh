@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Install the latest checksummed voice gateway release and start its per-user service.
 
 set -euo pipefail

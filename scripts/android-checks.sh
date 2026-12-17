@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Runs Android Gradle checks only when Android sources, SDKs, or build inputs changed.
 
 set -euo pipefail

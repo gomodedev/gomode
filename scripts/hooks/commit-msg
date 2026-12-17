@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Rejects malformed, overlong, or co-authored commit messages.
 
 set -euo pipefail
