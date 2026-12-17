@@ -8,7 +8,8 @@
 // replacing its URL releases its view, credentials, and pending frontend calls. Page generations
 // reject callbacks from replaced or disposed WebViews.
 //
-// Hidden pages stay authenticated and can publish frontend declarations. Native permission
+// Hidden pages stay authenticated and can publish frontend declarations. Voice startup does not
+// wait for a hidden page's context publication, since Blink freezes a hidden page. Native permission
 // requests, file pickers, JavaScript dialogs, external windows, and cross-origin navigation require
 // a selected page in a started, unlocked shell; otherwise the entry needs attention. Hidden pages
 // are paused individually, cannot take focus, mute audio, and stop hosted camera and microphone

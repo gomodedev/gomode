@@ -665,6 +665,7 @@ internal class ServiceWebPage(
         if (closed || rendererLost || (visibility == visible && nativeInteractionAllowed == nativeAllowed)) return
         visibility = visible
         nativeInteractionAllowed = nativeAllowed
+        serviceSession.frontendPreparation.setPageHidden(!visible)
         hostBridge.setPageVisible(visible)
         hostBridge.setMediaAllowed(nativeAllowed)
         webView.isFocusable = visible

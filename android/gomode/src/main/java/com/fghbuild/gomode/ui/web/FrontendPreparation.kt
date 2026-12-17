@@ -45,6 +45,13 @@ internal class FrontendPreparation {
     private var voiceSessionCurrent: () -> Boolean = { false }
     private var voiceSubscriber: VoiceSubscriber? = null
 
+    // Blink freezes a page about a minute after it is hidden (kStopInBackground), so a hidden page may
+    // never acknowledge a voice session; call start does not wait for it.
+    private val hidden = MutableStateFlow(false)
+    private var readinessNanos: Long? = null
+    private var acknowledgedVoiceSession: String? = null
+    private var sentVoiceSession: Pair<String, Long>? = null
+
     private class VoiceSubscriber(
         val document: String,
         val token: String,
@@ -98,6 +105,8 @@ internal class FrontendPreparation {
         reply: (String) -> Unit,
     ) {
         check(accepts(payload))
+        readinessNanos = System.nanoTime()
+        acknowledgedVoiceSession = payload.opt("voiceSessionPrepared") as? String
         mutableReady.value = payload.getBoolean("ready")
         val scope = payload.opt("scope") as? String
         voiceSubscriber =
@@ -134,13 +143,38 @@ internal class FrontendPreparation {
         publishVoiceSession(null)
     }
 
-    // Older clients have no subscriber and do not acquire an initial-publication gate.
+    fun setPageHidden(value: Boolean) {
+        hidden.value = value
+    }
+
+    // Older clients have no subscriber and do not acquire an initial-publication gate. A hidden page
+    // still receives the session and publishes its context when it next runs.
     suspend fun awaitVoiceSessionPrepared(sessionID: String) {
         if (voiceSubscriber == null) return
-        combine(ready, preparedVoiceSession, voiceSessionID) { ready, prepared, active ->
-            !ready || voiceSubscriber == null || active != sessionID || prepared == sessionID
+        combine(ready, preparedVoiceSession, voiceSessionID, hidden) { ready, prepared, active, hidden ->
+            !ready || hidden || voiceSubscriber == null || active != sessionID || prepared == sessionID
         }.first { it }
     }
+
+    // Diagnoses a page that has not acknowledged sessionID: missing delivery versus slow host preparation.
+    fun describeVoiceSession(sessionID: String): String {
+        val now = System.nanoTime()
+        val sent = sentVoiceSession?.takeIf { it.first == sessionID }?.second
+        val acknowledged =
+            when (acknowledgedVoiceSession) {
+                sessionID -> "it"
+                null -> "none"
+                else -> "another"
+            }
+        return "page ready ${ready.value}, session receiver ${voiceSubscriber != null}, " +
+            "session active ${voiceSessionID.value == sessionID}, sent ${ago(now, sent)}, " +
+            "last readiness ${ago(now, readinessNanos)} acknowledging $acknowledged"
+    }
+
+    private fun ago(
+        now: Long,
+        nanos: Long?,
+    ) = nanos?.let { "${(now - it) / 1_000_000} ms ago" } ?: "never"
 
     private fun publishVoiceSession(sessionID: String?) {
         val subscriber = voiceSubscriber ?: return
@@ -152,9 +186,11 @@ internal class FrontendPreparation {
                 .put("voiceSessionVersion", 1)
                 .put("sessionID", sessionID ?: JSONObject.NULL)
                 .toString()
-        runCatching { subscriber.reply(message) }.onFailure {
-            voiceSubscriber = null
-            Log.w("GoModePreparation", "Hosted voice-lifetime receiver is unavailable", it)
-        }
+        runCatching { subscriber.reply(message) }
+            .onSuccess { if (sessionID != null) sentVoiceSession = sessionID to System.nanoTime() }
+            .onFailure {
+                voiceSubscriber = null
+                Log.w("GoModePreparation", "Hosted voice-lifetime receiver is unavailable", it)
+            }
     }
 }

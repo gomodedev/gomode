@@ -58,6 +58,28 @@ class FrontendPreparationTest {
         }
 
     @Test
+    fun hidingAPageReleasesAWaitForItsContext() =
+        runTest {
+            val state = FrontendPreparation()
+            val request = JSONObject().put("frontendDocument", state.document).put("frontendRequest", "identity")
+            val ack = JSONObject(checkNotNull(state.acknowledge(request)))
+            val signal =
+                JSONObject()
+                    .put("document", state.document)
+                    .put("token", ack.getString("frontendToken"))
+                    .put("scope", "scope-one")
+                    .put("ready", true)
+                    .put("voiceSessionVersion", 1)
+            state.update(signal) {}
+            state.setVoiceSession("conversation-one") { true }
+            val pending = async { state.awaitVoiceSessionPrepared("conversation-one") }
+            yield()
+            assertFalse(pending.isCompleted)
+            state.setPageHidden(true)
+            pending.await()
+        }
+
+    @Test
     fun explicitReadyAndNotReadyDoNotDependOnToolCount() {
         val state = FrontendPreparation()
         val request = JSONObject().put("frontendDocument", state.document).put("frontendRequest", "identity")

@@ -169,6 +169,9 @@
 
 ## Fixes
 
+- Android voice starts about 5 s sooner with several saved servers. Startup waited for each server page to
+  publish its context, and a page hidden for a minute never did, since Android's WebView freezes it. Startup now
+  waits only for pages on screen; a hidden page publishes its context when it next runs.
 - Even G2 glasses that show "Setup your glasses using the Even Realities app" show Go Mode. Each connection
   now ends the glasses' setup tutorial, as the Even Realities app does; before, the glasses ignored Go Mode's
   page while it ran, and Go Mode reconnected over and over.

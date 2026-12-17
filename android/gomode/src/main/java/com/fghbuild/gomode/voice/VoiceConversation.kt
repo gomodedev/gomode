@@ -686,7 +686,12 @@ internal class VoiceConversation(
                 }
                 true
             }
-        if (prepared == null) Log.w("GoModeVoice", "Hosted voice context publication timed out")
+        if (prepared == null) {
+            for (identity in current.admitted.values) {
+                val state = identity.entry.frontendPreparation.describeVoiceSession(current.lifetime.sessionID)
+                Log.w("GoModeVoice", "Hosted voice context publication timed out: $state")
+            }
+        }
         requireCurrent()
     }
 }
