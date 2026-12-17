@@ -8,8 +8,8 @@
 // invocation.
 //
 // Discarding the page retires its registration but keeps its declarations, marked as needing a page:
-// the model still sees them, and a call answers unavailable. A new page's registration replaces them,
-// and every other clear drops them.
+// the model still sees them, and a call must rebuild the page before it dispatches. A new page keeps them
+// until its registration replaces them; every other clear drops them.
 package com.fghbuild.gomode.ui.web
 
 import android.os.Handler
@@ -45,6 +45,13 @@ internal data class FrontendToolDeclaration(
     val description: String,
     val parameters: JsonElement?,
 )
+
+// The deadline of one frontend tool invocation, from its dispatch to a live page.
+internal const val FRONTEND_TOOL_TIMEOUT_MS = 5_000L
+
+// The deadline of a frontend tool invocation whose discarded page must load first: on a slow network, a page
+// load takes seconds even from the HTTP cache, then the page signs in and its server's MCP session reconnects.
+internal const val FRONTEND_REBUILD_TIMEOUT_MS = 15_000L
 
 internal class FrontendVoiceTools(
     private val canDispatch: () -> Boolean = { true },
@@ -127,6 +134,11 @@ internal class FrontendVoiceTools(
         requiresSessionEcho = false
     }
 
+    // Retires the page's registration. Declarations a discarded page left stay until a new page registers.
+    fun retirePage() {
+        if (!needsPage) clear()
+    }
+
     fun discard() {
         val retained = declarations
         clear()
@@ -191,7 +203,7 @@ internal class FrontendVoiceTools(
             val view = owner.get() ?: return@withContext null
             if (!ownsOrigin(view)) return@withContext error("Hosted page origin changed.")
             val id = UUID.randomUUID().toString()
-            withTimeoutOrNull(5_000) {
+            withTimeoutOrNull(FRONTEND_TOOL_TIMEOUT_MS) {
                 suspendCancellableCoroutine { continuation ->
                     val call =
                         Invocation(continuation, view, generation, binding, sessionID, requiresSessionEcho, isCurrent)

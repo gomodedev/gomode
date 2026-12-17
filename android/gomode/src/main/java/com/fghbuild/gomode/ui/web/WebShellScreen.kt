@@ -148,6 +148,8 @@ internal fun WebShellScreen(
 
 // One actual page survives Activity replacement. Only an attached visible shell can
 // launch native prompts; background car tools use the same document without pixels.
+// Hiding a page mutes it and stops its media capture; it also pauses the page, except one built to
+// replace a discarded page before it is first attached (see ServiceShellSession).
 @SuppressLint("SetJavaScriptEnabled")
 internal class ServiceWebPage(
     context: Context,
@@ -167,6 +169,11 @@ internal class ServiceWebPage(
     private val bearerStore = serviceSession.bearerStore
     private val frontendTools = serviceSession.frontendTools
     private val pageGeneration = serviceSession.openPage()
+
+    // Built to replace a discarded page and never attached since. Pausing it would make WebView report it
+    // hidden, after which Blink freezes it.
+    var unattached = serviceSession.frontendTools.needsPage
+        private set
     private var closed = false
     private var visibility: Boolean? = null
     private val currentVisible get() = visibility == true
@@ -601,6 +608,7 @@ internal class ServiceWebPage(
         }
         if (mediaPermissions !== hostMediaPermissions) mediaPermissions.onNavigation()
         attachment = owner
+        unattached = false
         mediaPermissions = hostMediaPermissions
         pageContext.baseContext = context
         onAuthInvalidated = authInvalidated
@@ -695,7 +703,7 @@ internal class ServiceWebPage(
             webView.onResume()
         } else {
             webView.clearFocus()
-            webView.onPause()
+            if (!unattached) webView.onPause()
         }
         // Android may answer while the page is hidden; decide once capture is allowed again.
         if (nativeAllowed) mediaPermissions.settle()

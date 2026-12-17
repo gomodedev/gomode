@@ -70,6 +70,8 @@ import org.robolectric.RuntimeEnvironment
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -1563,7 +1565,7 @@ class ServiceCatalogTest {
         }
 
     @Test
-    fun `a discarded page keeps a cookie identity's MCP access and declarations but drops a bearer's access`() =
+    fun `a discarded page keeps a cookie identity's MCP access and declarations and rebuilds for a frontend call`() =
         runTest {
             Fixture("Cookie").use { cookieFixture ->
                 Fixture("Bearer").use { bearerFixture ->
@@ -1579,7 +1581,8 @@ class ServiceCatalogTest {
                             DeferredWebView(entry.key.url, entry.frontendTools).also { view ->
                                 entry.frontendTools.register(
                                     view,
-                                    """[{"name":"select","description":"Select","parameters":{"type":"object"}}]""",
+                                    """[{"name":"select","description":"Select","parameters":{"type":"object"}},""" +
+                                        """{"name":"removed","description":"Removed","parameters":{"type":"object"}}]""",
                                     org.json
                                         .JSONObject()
                                         .put("document", entry.frontendPreparation.document)
@@ -1617,7 +1620,7 @@ class ServiceCatalogTest {
 
                         val declared = catalog.declare(cookie.key)
                         assertTrue(declared.complete)
-                        assertEquals(setOf("select"), declared.frontendNames)
+                        assertEquals(setOf("select", "removed"), declared.frontendNames)
                         assertTrue(declared.tools.any { it.name == "duplicate" })
                         assertTrue(catalog.isDeclarable(cookie.key))
                         assertFalse(catalog.declare(bearer.key).complete)
@@ -1628,7 +1631,7 @@ class ServiceCatalogTest {
                                 .getValue("result")
                                 .jsonObject
                         assertEquals(
-                            listOf("select"),
+                            listOf("select", "removed"),
                             detail.getValue("frontend_tools").jsonArray.map {
                                 it.jsonObject
                                     .getValue("name")
@@ -1636,21 +1639,77 @@ class ServiceCatalogTest {
                             },
                         )
 
-                        val frontend =
+                        // A call waiting on real MCP reconnection runs its deadline in real time.
+                        fun frontendCall(
+                            tool: String,
+                            context: CoroutineContext = EmptyCoroutineContext,
+                        ) = async(context) {
                             requireNotNull(
                                 catalog.execute(
                                     "dispatch_service_tool",
                                     buildJsonObject {
                                         put("server_id", "cookie")
                                         put("kind", "frontend")
-                                        put("tool", "select")
+                                        put("tool", tool)
                                         put("arguments", buildJsonObject {})
                                     },
                                     "conversation",
                                 ) { true },
                             )
-                        assertTrue("a discarded page's tool answers unavailable", frontend.isError)
+                        }
+
+                        // No page arrives: the call times out and releases its page request.
+                        val unbuilt = frontendCall("select")
+                        cookie.state.first { it.pageRequested }
+                        assertEquals(
+                            "Frontend voice tool timed out.",
+                            unbuilt
+                                .await()
+                                .structuredContent
+                                .getValue("error")
+                                .jsonPrimitive.content,
+                        )
+                        assertFalse(cookie.state.value.pageRequested)
+                        assertEquals(WebShellLoadState.Discarded, cookie.state.value.load)
+                        assertTrue(cookie.frontendTools.needsPage)
+                        assertTrue(catalog.isReady(cookie.key))
                         assertFalse(views.first().invoked.isCompleted)
+
+                        // Stand in for the page the shell owner builds: a new document signs in through its
+                        // cookie and declares select alone.
+                        val removed = frontendCall("removed", Dispatchers.Default)
+                        cookie.state.first { it.pageRequested }
+                        cookie.openPage()
+                        cookie.ownPage {}
+                        cookie.invalidatePageAuthentication()
+                        cookie.updateLoad(WebShellLoadState.Loading)
+                        assertEquals(listOf("select", "removed"), cookie.frontendDeclarations?.map { it.name })
+                        prepareSignedInPage(cookie)
+                        val rebuilt = DeferredWebView(cookie.key.url, cookie.frontendTools)
+                        cookie.frontendTools.register(
+                            rebuilt,
+                            """[{"name":"select","description":"Select","parameters":{"type":"object"}}]""",
+                            org.json
+                                .JSONObject()
+                                .put("document", cookie.frontendPreparation.document)
+                                .put("token", "identity")
+                                .put("scope", "scope"),
+                        )
+                        val unavailable = removed.await()
+                        assertTrue(unavailable.isError)
+                        assertTrue(
+                            unavailable.structuredContent.toString(),
+                            unavailable.structuredContent
+                                .toString()
+                                .contains("Frontend tool is unavailable on its owning page."),
+                        )
+                        assertFalse(rebuilt.invoked.isCompleted)
+
+                        val selected = frontendCall("select", Dispatchers.Default)
+                        rebuilt.invoked.await()
+                        rebuilt.complete("""{"source":"rebuilt"}""")
+                        assertEquals("rebuilt", selected.await().resultString("source"))
+                        rebuilt.destroy()
                     } finally {
                         catalog.close()
                         cookie.close()

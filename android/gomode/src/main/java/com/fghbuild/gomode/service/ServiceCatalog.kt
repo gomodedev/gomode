@@ -15,12 +15,15 @@
 // Hidden participants keep monitoring, so a switch has current context and their alerts still
 // reach shared voice. A participant whose page was discarded with a settled cookie identity stays
 // ready without reconnecting, and its declarations list the frontend tools the page left; a
-// bearer-only one is not loaded until a new page signs in.
+// bearer-only one is not loaded until a new page signs in. A call to one of those frontend tools
+// rebuilds the page, waits until the participant reconnects with it, then dispatches, all within the
+// invocation's deadline. A tool the rebuilt page no longer declares answers unavailable.
 package com.fghbuild.gomode.service
 
 import android.util.Log
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.ui.ServiceBootstrapState
+import com.fghbuild.gomode.ui.web.FRONTEND_REBUILD_TIMEOUT_MS
 import com.fghbuild.gomode.ui.web.FrontendVoiceTools
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
@@ -49,9 +52,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -337,6 +343,34 @@ internal class ServiceCatalog(
         val id = args["server_id"]?.takeIf { !direct }?.jsonPrimitive?.content ?: active.serviceID
         if (id != active.serviceID) return catalogError("Server is not active. Use the active server from context.")
         val participant = members[active] ?: return catalogError("Active server is unavailable.")
+        val directKind = if (direct) (if (name in declared.frontendNames) "frontend" else "mcp") else null
+        val frontend =
+            directKind == "frontend" || (name == DISPATCH_TOOL && args["kind"]?.jsonPrimitive?.content == "frontend")
+        // A bearer-only service has no access while discarded, so it is not ready and cannot rebuild.
+        if (!frontend || !participant.entry.frontendTools.needsPage || !isReady(active)) {
+            return executeOn(participant, name, args, id, directKind, query, sessionID, locale, isCurrent)
+        }
+        // The invocation's deadline covers the rebuild of its discarded page, then its dispatch.
+        return withTimeoutOrNull(FRONTEND_REBUILD_TIMEOUT_MS) {
+            if (!participant.entry.rebuildPage(participant::awaitRebuilt)) {
+                return@withTimeoutOrNull catalogError("Server page did not load.")
+            }
+            executeOn(participant, name, args, id, directKind, query, sessionID, locale, isCurrent)
+        } ?: catalogError("Frontend voice tool timed out.")
+    }
+
+    // [directKind] is the kind of a declared server tool, and null for a catalog tool.
+    private suspend fun executeOn(
+        participant: Participant,
+        name: String,
+        args: JsonObject,
+        id: String,
+        directKind: String?,
+        query: Boolean,
+        sessionID: String?,
+        locale: String?,
+        isCurrent: () -> Boolean,
+    ): McpToolResult {
         var prepared = participant.prepared ?: return catalogError("Server is not ready. ${participant.status.text}.")
         if (!participant.current(prepared) || !isCurrent()) return catalogError("Service authentication changed.")
         if (name == READ_RESOURCE_TOOL && prepared.mcp?.capabilities?.resources == null) {
@@ -349,9 +383,8 @@ internal class ServiceCatalog(
                 prepared = participant.refreshTools(prepared, isCurrent)
                 if (!participant.current(prepared) || !isCurrent()) return catalogError("Caller or service changed.")
                 when {
-                    direct -> {
-                        val kind = if (name in declared.frontendNames) "frontend" else "mcp"
-                        participant.dispatch(prepared, kind, name, args, frontend, sessionID, locale, isCurrent)
+                    directKind != null -> {
+                        participant.dispatch(prepared, directKind, name, args, frontend, sessionID, locale, isCurrent)
                     }
 
                     name == DISCOVER_TOOL -> {
@@ -426,7 +459,7 @@ internal class ServiceCatalog(
         ) {
             return catalogError("Service identity or connection changed during the request.")
         }
-        if (direct) return result
+        if (directKind != null) return result
         return McpToolResult(
             buildJsonObject {
                 put("server_id", id)
@@ -561,6 +594,22 @@ internal class ServiceCatalog(
                     }
                 }
         }
+
+        // Waits until a rebuilt page prepared its frontend and this participant reconnected with it; false once
+        // the page failed to load.
+        suspend fun awaitRebuilt(): Boolean =
+            combine(
+                mutableState,
+                entry.state,
+                entry.bearerStore.authReady,
+                entry.frontendPreparation.ready,
+            ) { _, page, _, _ ->
+                when {
+                    page.load is WebShellLoadState.Failed -> false
+                    entry.isFrontendReady && !entry.frontendTools.needsPage && prepared?.let(::current) == true -> true
+                    else -> null
+                }
+            }.filterNotNull().first()
 
         fun current(value: PreparedService): Boolean =
             networkAvailable &&
@@ -752,6 +801,10 @@ internal class ServiceCatalog(
                         return catalogError("Hosted page changed before execution.")
                     }
                     val declarations = frontend.owner.declarations
+                    // A rebuilt page may no longer declare a tool its discarded page left.
+                    if (declarations.none { it.name == tool }) {
+                        return catalogError("Frontend tool is unavailable on its owning page.")
+                    }
                     val validator =
                         ToolCallValidator(
                             declarations.map { ToolDescriptor(name = it.name, inputSchema = it.parameters) },

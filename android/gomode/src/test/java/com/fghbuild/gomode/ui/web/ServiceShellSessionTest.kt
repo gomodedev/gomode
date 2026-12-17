@@ -3,6 +3,11 @@ package com.fghbuild.gomode.ui.web
 
 import android.net.Uri
 import android.webkit.WebView
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -92,12 +97,69 @@ class ServiceShellSessionTest {
     }
 
     @Test
-    fun revocationAndReplacementClearDeclarationsADiscardKept() {
+    fun aNewPageKeepsADiscardedPagesDeclarationsUntilItRegistersItsOwn() {
+        val session = ServiceShellSession(ServiceShellKey("saved", "https://service.test")) {}
+        val view = WebView(RuntimeEnvironment.getApplication())
+        preparedPage(session, view, bearer = null)
+        session.ownPage {}
+        session.discard()
+        session.openPage()
+        session.invalidatePageAuthentication()
+        session.updateLoad(WebShellLoadState.Loading)
+        assertTrue(session.frontendTools.needsPage)
+        assertEquals(listOf("select"), session.frontendDeclarations?.map { it.name })
+        val next = WebView(RuntimeEnvironment.getApplication())
+        next.loadUrl(session.key.url)
+        session.frontendTools.register(
+            next,
+            """[{"name":"other","description":"Other","parameters":{}}]""",
+            JSONObject().put("document", "document").put("token", "identity").put("scope", "scope"),
+        )
+        assertFalse(session.frontendTools.needsPage)
+        assertEquals(listOf("other"), session.frontendTools.declarations.map { it.name })
+        session.close()
+        view.destroy()
+        next.destroy()
+    }
+
+    @Test
+    fun aCancelledRebuildReleasesItsPendingPageAndKeepsTheDeclarations() =
+        runTest {
+            val session = ServiceShellSession(ServiceShellKey("saved", "https://service.test")) {}
+            val view = WebView(RuntimeEnvironment.getApplication())
+            preparedPage(session, view, bearer = null)
+            session.ownPage {}
+            session.discard()
+            val unbuilt = launch(start = CoroutineStart.UNDISPATCHED) { session.rebuildPage { awaitCancellation() } }
+            assertTrue(session.state.value.pageRequested)
+            unbuilt.cancelAndJoin()
+            assertFalse("a page not built yet is no longer requested", session.state.value.pageRequested)
+
+            var released = 0
+            val first = launch(start = CoroutineStart.UNDISPATCHED) { session.rebuildPage { awaitCancellation() } }
+            val second = launch(start = CoroutineStart.UNDISPATCHED) { session.rebuildPage { awaitCancellation() } }
+            session.openPage()
+            session.ownPage { released++ }
+            session.invalidatePageAuthentication()
+            session.updateLoad(WebShellLoadState.Loading)
+            first.cancelAndJoin()
+            assertEquals("another call still waits for the page", 0, released)
+            second.cancelAndJoin()
+            assertEquals(1, released)
+            assertEquals(WebShellLoadState.Discarded, session.state.value.load)
+            assertFalse(session.state.value.pageRequested)
+            assertTrue(session.frontendTools.needsPage)
+            assertEquals(listOf("select"), session.frontendDeclarations?.map { it.name })
+            session.close()
+            view.destroy()
+        }
+
+    @Test
+    fun revocationClearsDeclarationsADiscardKept() {
         val actions =
             listOf<(ServiceShellSession) -> Unit>(
                 { it.invalidateIdentity() },
                 { it.invalidateSharedIdentity() },
-                { it.openPage() },
                 { it.close() },
             )
         for (action in actions) {
