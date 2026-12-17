@@ -363,9 +363,11 @@ internal class GlassesOwner(
     // The connected glasses' buzzer, while they have one.
     @Volatile private var buzzer: GlassesBuzzer? = null
 
-    /** Plays [tones] on the connected glasses' buzzer, as a chime; glasses without one play nothing. */
-    fun chime(tones: List<GlassesTone>) {
-        buzzer?.play(tones)
+    /** Plays [tones] on the connected glasses' buzzer, as a chime, and returns whether they have one. */
+    fun chime(tones: List<GlassesTone>): Boolean {
+        val connected = buzzer ?: return false
+        connected.play(tones)
+        return true
     }
 
     /**

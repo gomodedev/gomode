@@ -541,16 +541,17 @@ class GlassesOwnerTest {
             assertTrue(firmware.links.takeLast(2).none { it.closed })
         }
 
-    // As soon as the link reports connected, the buzzer plays.
+    // As soon as the link reports connected, the buzzer plays; before, the phone must play the chime.
     @Test
     fun aChimePlaysOnTheBuzzerOfAnEvenG2OnFaceclawFirmware() =
         runOwnerTest {
             val chime = listOf(GlassesTone(523, 120), GlassesTone(0, 35), GlassesTone(659, 120))
             firmware.revision = "Faceclaw/45"
             owner.start()
+            assertFalse(owner.chime(chime))
             owner.connect(G2)
             owner.state.first { it.link is GlassesLink.Connected }
-            owner.chime(chime)
+            assertTrue(owner.chime(chime))
             runCurrent()
             assertEquals(
                 listOf(FakeG2Tone(523, 50, 120), FakeG2Tone(1, 0, 35), FakeG2Tone(659, 50, 120)),

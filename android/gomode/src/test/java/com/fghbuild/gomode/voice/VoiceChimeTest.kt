@@ -32,12 +32,29 @@ class VoiceChimeTest {
     }
 
     // The glasses' buzzer plays the same two notes, rising to connect and falling to disconnect, apart.
+    // The phone stays silent, and the disconnection still completes after the chime's duration.
     @Test
-    fun eachChimeAlsoGoesToTheGlassesAsTwoTonesAroundARest() {
+    @Config(shadows = [StaticAudioTracks::class])
+    fun glassesThatPlayAChimeSilenceThePhoneAndItStillCompletes() {
+        StaticAudioTracks.played.clear()
+        val looper = Shadow.extract<ShadowPausedLooper>(Looper.getMainLooper())
+        val background = TestCoroutineScheduler()
         val sent = mutableListOf<List<GlassesTone>>()
-        val chimes = VoiceChimes(StandardTestDispatcher(TestCoroutineScheduler())) { sent += it }
+        val chimes =
+            VoiceChimes(StandardTestDispatcher(background)) {
+                sent += it
+                true
+            }
+        var completed = 0
+
         chimes.player().playConnected()
-        chimes.player().playDisconnected {}
+        chimes.player().playDisconnected { completed++ }
+        background.runCurrent()
+        looper.idle()
+        assertEquals(0, completed)
+        looper.idleFor(Duration.ofSeconds(1))
+        assertEquals(1, completed)
+        assertTrue(StaticAudioTracks.played.isEmpty())
         chimes.close()
 
         val (connected, disconnected) = sent

@@ -1,4 +1,4 @@
-// Plays native voice-mode connection and disconnection chimes on the phone and the glasses' buzzer, for the process.
+// Plays native voice-mode connection and disconnection chimes on the glasses' buzzer, or the phone without one.
 package com.fghbuild.gomode.voice
 
 import android.media.AudioAttributes
@@ -75,15 +75,16 @@ internal class VoiceModeChime(
 // VoiceChimes owns the process's chime playback. A disconnection chime outlives the session that
 // ended: the session releases its audio focus when the chime completes, and a session closed while
 // connected plays one. No session can own it, so the process does: GoModeApplication creates one
-// and closes it on termination. Each chime also goes to [glasses], the connected glasses' buzzer,
-// which plays it on its own; its completion follows the phone's track alone. close() stops every chime; each still releases its track and runs
-// its completion, so no session keeps audio focus. Chimes start, release their track, and complete
+// and closes it on termination. Each chime goes first to [glasses], the connected glasses' buzzer,
+// which returns whether it plays it; the phone plays only a chime the glasses do not, so the wearer
+// hears one. Either way, the chime completes after its duration. close() stops every chime; each
+// still releases its track and runs its completion, so no session keeps audio focus. Chimes start, release their track, and complete
 // on the main thread, which sessions own; rendering, building, and starting the track, which calls
 // the audio server, run on backgroundDispatcher, Dispatchers.Default unless a unit test passes one on
 // its scheduler.
 internal class VoiceChimes(
     private val backgroundDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val glasses: (List<GlassesTone>) -> Unit = {},
+    private val glasses: (List<GlassesTone>) -> Boolean = { false },
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -98,7 +99,7 @@ internal class VoiceChimes(
 private class AndroidVoiceChime(
     private val scope: CoroutineScope,
     private val backgroundDispatcher: CoroutineDispatcher,
-    private val glasses: (List<GlassesTone>) -> Unit,
+    private val glasses: (List<GlassesTone>) -> Boolean,
 ) : VoiceChimePlayer {
     private var playbackJob: Job? = null
 
@@ -117,18 +118,20 @@ private class AndroidVoiceChime(
         cue: VoiceChimeCue,
         onComplete: (() -> Unit)? = null,
     ) {
-        glasses(voiceChimeTones(cue))
+        val onGlasses = glasses(voiceChimeTones(cue))
         playbackJob?.cancel()
         playbackJob =
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 var track: AudioTrack? = null
                 try {
-                    withContext(backgroundDispatcher) {
-                        val samples = renderVoiceChime(voiceChimeFrequencies(cue))
-                        val built = buildVoiceChimeTrack(samples.size).also { track = it }
-                        built.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
-                        ensureActive()
-                        built.play()
+                    if (!onGlasses) {
+                        withContext(backgroundDispatcher) {
+                            val samples = renderVoiceChime(voiceChimeFrequencies(cue))
+                            val built = buildVoiceChimeTrack(samples.size).also { track = it }
+                            built.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+                            ensureActive()
+                            built.play()
+                        }
                     }
                     delay(voiceChimeDurationMs())
                 } catch (error: CancellationException) {

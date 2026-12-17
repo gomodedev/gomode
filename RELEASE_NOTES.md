@@ -133,7 +133,7 @@
   request declares, such as glasses through `mcp.ClientDisplay`. Add the parameter to each registry.
 
 - Even G2 glasses on Faceclaw firmware play the voice connection and disconnection chimes on their buzzer,
-  with the phone's: two rising notes when voice starts listening, two falling notes when it ends. The Even G2
+  and the phone stays silent: two rising notes when voice starts listening, two falling notes when it ends. The Even G2
   SDK adds `G2Connection.play(tones)` and `G2Tone`; stock firmware drops the sounds.
 - With speech **Off**, Android still plays the voice connection and disconnection chimes; it plays no speech
   or thinking music. Before, it played no chimes either.
