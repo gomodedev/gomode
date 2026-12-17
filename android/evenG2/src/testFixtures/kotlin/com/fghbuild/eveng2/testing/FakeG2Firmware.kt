@@ -69,6 +69,12 @@ class FakeG2Firmware {
 
     @Volatile var answersCreate = true
 
+    /**
+     * Whether the stock setup tutorial runs, as on a pair that showed "Setup your glasses": it leaves every
+     * page creation unanswered until a FINISH (G2Onboarding) ends it.
+     */
+    @Volatile var setupTutorial = false
+
     /** Result code of page creation replies; 0 is success. */
     @Volatile var createResult = 0L
 
@@ -529,6 +535,23 @@ class FakeG2Firmware {
                 settings(link, sync, root, magic, ::record)
             }
 
+            G2Protocol.SID_ONBOARDING -> {
+                val finish = root.scalar(1) == 1L && root.bytes(3)?.let(::fields)?.scalar(1) == 4L
+                if (link.side == G2Side.RIGHT && finish) {
+                    setupTutorial = false
+                    link.notify(
+                        sid,
+                        sync,
+                        0,
+                        proto {
+                            scalar(1, 1)
+                            scalar(2, magic)
+                            bytes(3, proto { scalar(1, 4) })
+                        },
+                    )
+                }
+            }
+
             G2Protocol.SID_CASE -> {
                 record("case")
                 if (link.side == G2Side.RIGHT && answersCase && root.scalar(1) == 1L) {
@@ -712,7 +735,11 @@ class FakeG2Firmware {
                 record("create", String(checkNotNull(container.bytes(12))))
                 // Proto3 omits a zero result.
                 val result = createResult
-                if (answersCreate) ack(1, 4, if (result == 0L) byteArrayOf() else proto { scalar(1, result) })
+                if (answersCreate &&
+                    !setupTutorial
+                ) {
+                    ack(1, 4, if (result == 0L) byteArrayOf() else proto { scalar(1, result) })
+                }
             }
 
             5L -> {

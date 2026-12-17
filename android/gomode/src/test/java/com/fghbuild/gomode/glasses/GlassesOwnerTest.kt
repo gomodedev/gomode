@@ -656,25 +656,6 @@ class GlassesOwnerTest {
         }
 
     @Test
-    fun anEvenG2NobodyWearsWaitsAsNotWornUntilWorn() =
-        runOwnerTest {
-            val links = recordLinks()
-            firmware.answersCreate = false
-            owner.connect(G2)
-            runCurrent()
-            firmware.wear(false)
-            runCurrent()
-            assertEquals(GlassesLink.NotWorn, owner.state.value.link)
-
-            // The glasses go on: the session's next page opens on the same link.
-            firmware.answersCreate = true
-            firmware.wear(true)
-            owner.state.first { it.link is GlassesLink.Connected }
-            assertTrue("$links", links.none { it is GlassesLink.Reconnecting })
-            assertEquals(2, firmware.links.size)
-        }
-
-    @Test
     fun anEvenG2ThatStopsAnsweringReconnectsAsUnresponsive() =
         runOwnerTest {
             owner.connect(G2)

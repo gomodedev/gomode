@@ -11,7 +11,9 @@
 package com.fghbuild.eveng2
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class G2PythonGoldenTest {
@@ -20,6 +22,14 @@ class G2PythonGoldenTest {
     @Test
     fun authFrame() {
         assertEquals("aa212a0c010180000804102a1a04080110041573", G2Auth.request(magic = 42, sync = 42).hex())
+    }
+
+    @Test
+    fun setupTutorialFinish() {
+        assertEquals("aa21400a01011020080110401a0208042848", G2Onboarding.finish(0x40, 0x40).single().hex())
+        val reply = G2Message(0x31, G2Protocol.SID_ONBOARDING, 0, hex("080110401a020804"))
+        assertTrue(G2Onboarding.finished(reply, 0x40))
+        assertFalse(G2Onboarding.finished(reply, 0x41))
     }
 
     @Test

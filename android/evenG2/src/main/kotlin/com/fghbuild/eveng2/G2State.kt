@@ -56,10 +56,7 @@ sealed interface G2CloseCause {
         override val retryable: Boolean get() = true
     }
 
-    /**
-     * The right arm did not answer an Even Hub command within [G2Protocol.COMMAND_TIMEOUT_MS]. An
-     * unanswered CREATE_PAGE ends no session: the session creates the page again; see G2Session.
-     */
+    /** The right arm did not answer an Even Hub command within [G2Protocol.COMMAND_TIMEOUT_MS]. */
     data class CommandTimedOut(
         val command: G2HubCommand,
     ) : G2CloseCause {
@@ -98,10 +95,7 @@ sealed interface G2CloseCause {
 }
 
 sealed interface G2State {
-    /**
-     * Connecting, authenticating, and opening the page. The state lasts while the glasses leave the
-     * page's creation unanswered, as they have while nobody wore them; [G2Glasses.wearing] tells why.
-     */
+    /** Connecting, authenticating, and opening the page. */
     data class Connecting(
         val pair: G2Pair,
     ) : G2State

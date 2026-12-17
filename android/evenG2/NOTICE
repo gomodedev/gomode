@@ -46,6 +46,9 @@ G2Prelude.kt, G2Auth.kt, G2EvenHub.kt, G2Arm.kt, and the golden bytes in
 G2PythonGoldenTest.kt follow its message builders, device event decoder, and
 advertisement format; the device events come from its tests.
 G2Session.kt follows its order after AUTH: prelude, text page, heartbeat.
+G2Onboarding.kt follows build_onboarding_finish and decode_onboarding of
+device/device.py, and G2PythonGoldenTest.kt holds the bytes of its captured
+FINISH request and reply.
 G2Microphone.kt and G2GattConnector.kt follow enable_mic of
 transport/session.py, which enables the audio characteristic on both arms, and
 G2PythonGoldenTest.kt holds the bytes of build_audio_control.
