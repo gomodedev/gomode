@@ -71,6 +71,7 @@ func TestMicAudioClock(t *testing.T) {
 		t.Parallel()
 		c := micAudioClock{rate: defaultInputSampleRate}
 		g := newRealtimeAudioGate(defaultInputSampleRate, realtimeAudioServer)
+		manual := newRealtimeAudioGate(defaultInputSampleRate, realtimeAudioManual)
 		v := newEnergyVAD()
 		now := time.Now()
 		for i := range 10 {
@@ -79,9 +80,11 @@ func TestMicAudioClock(t *testing.T) {
 			v.push(pcm)
 			for range g.push(pcm) {
 			}
+			for range manual.push(pcm) {
+			}
 		}
-		var endedAt, utteranceAt time.Duration
-		var ends int
+		var endedAt, utteranceAt, manualEndedAt time.Duration
+		var ends, manualEnds int
 		for elapsed := 200 * time.Millisecond; elapsed <= 1500*time.Millisecond; elapsed += 20 * time.Millisecond {
 			gap := c.idle(now.Add(elapsed))
 			for gap > 0 {
@@ -94,6 +97,12 @@ func TestMicAudioClock(t *testing.T) {
 					if chunk.end {
 						ends++
 						endedAt = elapsed
+					}
+				}
+				for chunk := range manual.push(pcm) {
+					if chunk.end {
+						manualEnds++
+						manualEndedAt = elapsed
 					}
 				}
 				gap -= n
@@ -115,6 +124,9 @@ func TestMicAudioClock(t *testing.T) {
 		}
 		if utteranceAt == 0 || utteranceAt > 600*time.Millisecond {
 			t.Fatalf("local utterance ended at %s, want within 400ms of speech ending", utteranceAt)
+		}
+		if manualEnds != 1 || manualEndedAt >= 600*time.Millisecond {
+			t.Fatalf("manual stream ended %d times at %s, want one end before the first comfort-noise packet", manualEnds, manualEndedAt)
 		}
 		if ends != 1 || endedAt > 1400*time.Millisecond {
 			t.Fatalf("Gemini stream ended %d times at %s, want one timely end", ends, endedAt)

@@ -82,16 +82,29 @@ func TestIntegrationVoiceRTCLocalStackPlaceholders(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		t.Cleanup(cancel)
-		s := newVoiceRTCTestSession(ctx, t, newTestLocalStackBackend(t, newFixedLiveASR("DTX turn"), &smokeLLM{text: "ack"}, placeholderTTS{}))
-		s.writeMicAudio(ctx, t, 10)
-		started := time.Now()
-		s.waitMessage(ctx, t, voicev3.MessageKindTranscriptDelta)
-		if elapsed := time.Since(started); elapsed > time.Second {
-			t.Fatalf("turn ending took %s after the microphone stopped sending", elapsed)
+		const transcript = "DTX turn"
+		s := newVoiceRTCTestSession(ctx, t, newTestLocalStackBackend(t, newFixedLiveASR(transcript), &smokeLLM{text: "ack"}, placeholderTTS{}))
+		// TestMicAudioClock checks the turn timing with controlled timestamps.
+		// Each burst here must produce its own user transcript while RTP is idle.
+		var lastDraftID string
+		for range 2 {
+			s.writeMicAudio(ctx, t, 10)
+			for {
+				data := s.waitMessage(ctx, t, voicev3.MessageKindTranscriptDelta)
+				var msg voicev3.TranscriptDelta
+				if err := json.Unmarshal(data, &msg); err != nil {
+					t.Fatal(err)
+				}
+				if msg.Speaker != voicev3.SpeakerUser {
+					continue
+				}
+				if msg.Text != transcript || msg.DraftID == "" || msg.DraftID == lastDraftID {
+					t.Fatalf("transcript = %+v, want %q with a new draft ID after %q", msg, transcript, lastDraftID)
+				}
+				lastDraftID = msg.DraftID
+				break
+			}
 		}
-		// Speech can resume on the same track after idle synthesis.
-		s.writeMicAudio(ctx, t, 10)
-		s.waitMessage(ctx, t, voicev3.MessageKindTranscriptDelta)
 	})
 	t.Run("mute tool skips one microphone turn", func(t *testing.T) {
 		t.Parallel()
