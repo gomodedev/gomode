@@ -74,7 +74,6 @@ internal fun SettingsScreen(
     settings: SettingsState,
     settingsRepository: SettingsRepository,
     voiceSessionActive: Boolean,
-    voiceHearsGlasses: Boolean,
     onDone: () -> Unit,
     onOpenGlasses: () -> Unit,
     edits: SettingsEdits,
@@ -257,11 +256,6 @@ internal fun SettingsScreen(
             ) {
                 Text("Device")
             }
-            GlassesMicrophoneSetting(
-                checked = settings.glassesMicrophoneForVoice,
-                hearsGlasses = voiceHearsGlasses,
-                enabled = settings.loadState == SettingsLoadState.Ready,
-            ) { value -> scope.launch { edits.setGlassesMicrophoneForVoice(value) } }
             HorizontalDivider()
             CreditsSetting(voiceSessionActive)
         }
@@ -331,42 +325,6 @@ private fun ThinkingMusicPreview(enabled: Boolean) {
         }
     }
     if (failed) Text("Could not play thinking music.", color = MaterialTheme.colorScheme.error)
-}
-
-// Voice switches sources under a running conversation, so the choice stays available during calls. While on,
-// the row says which microphone voice hears now, the selected VoiceAudioInput source: the phone's without
-// glasses that have one, or after the glasses' stream ended.
-@Composable
-private fun GlassesMicrophoneSetting(
-    checked: Boolean,
-    hearsGlasses: Boolean,
-    enabled: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    ListItem(
-        modifier =
-            Modifier.testTag("gomode-glasses-microphone-for-voice").toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = onCheckedChange,
-            ),
-        leadingContent = { Icon(painterResource(R.drawable.ic_mic), contentDescription = null) },
-        supportingContent =
-            if (checked) {
-                {
-                    Text(
-                        if (hearsGlasses) "Hearing the glasses." else "Hearing the phone.",
-                        modifier = Modifier.testTag("gomode-glasses-microphone-status"),
-                    )
-                }
-            } else {
-                null
-            },
-        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
-    ) {
-        Text("Use glasses microphone for voice")
-    }
 }
 
 /** A switch row whose label starts at the field-label inset; the whole row toggles. */

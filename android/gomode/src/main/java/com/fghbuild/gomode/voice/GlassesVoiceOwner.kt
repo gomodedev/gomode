@@ -20,13 +20,14 @@
 // from background can not have location/camera/microphone access". So a microphone service started that way is
 // presumably refused too; nobody has tried it on a phone.
 //
-// So a background session runs only with gateway recognition and while voice hears the glasses' microphone; it
-// ends when voice stops hearing them, so it never captures the phone microphone, which Android would unsilence
-// once an Activity starts. It registers no Telecom call, which would unsilence it too, so the reply plays on
-// the communication device that VoiceSession selects through AudioManager. Every other case keeps a notice on
-// the glasses. It shows nothing on the phone: as in car calls, hosted pages load in their retained WebViews
-// without pixels and stay behind the lock screen. The glasses show the transcript and take nods, shakes,
-// mute, and the gesture that ends the call. A session that the shell starts on screen replaces it.
+// So a background session runs only with gateway recognition and while voice hears the glasses' microphone,
+// which it does unless a Bluetooth headset is connected (GlassesVoiceMicrophone.kt); it ends when voice stops
+// hearing them, so it never captures the phone microphone, which Android would unsilence once an Activity
+// starts. It registers no Telecom call, which would unsilence it too. Like any session that starts hearing the
+// glasses, it plays nothing (VoiceAudioSource.kt). Every other case keeps a notice on the glasses. It shows
+// nothing on the phone: as in car calls, hosted pages load in their retained WebViews without pixels and stay
+// behind the lock screen. The glasses show the transcript and take nods, shakes, mute, and the gesture that
+// ends the call. A session that the shell starts on screen replaces it.
 package com.fghbuild.gomode.voice
 
 import android.Manifest
@@ -70,25 +71,21 @@ private const val STARTUP_TIMEOUT_MS = 60_000L
 
 /**
  * The notice for a voice gesture that [GlassesVoiceOwner] cannot start voice for, or null when it can: add a
- * service when none is active; turn on the glasses' microphone for voice when it is off on glasses that have
- * one; otherwise, for device recognition, glasses without a microphone that voice hears, or no microphone
- * permission, the notice that points at the link notification's Talk or at Go Mode, which can start voice.
- * [microphone] is whether the connected glasses offer one, and [heard] whether voice hears it.
+ * service when none is active; otherwise, for device recognition, a voice that does not hear the glasses
+ * ([heard] false), or no microphone permission, the notice that points at the link notification's Talk or at
+ * Go Mode, which can start voice.
  */
 @StringRes
 internal fun glassesVoiceRefusal(
     context: Context,
     settings: SettingsState,
-    microphone: Boolean,
     heard: Boolean,
 ): Int? {
     val canStart =
         settings.voiceSetup.effectiveRecognition == SpeechStageLocation.GATEWAY &&
-            microphone &&
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     return when {
         settings.activeServiceURL.isBlank() -> R.string.glasses_notice_add_service
-        canStart && !settings.glassesMicrophoneForVoice -> R.string.glasses_notice_turn_on_glasses_microphone
         canStart && heard -> null
         else -> GlassesService.backgroundVoiceNotice(context, true)
     }
@@ -141,12 +138,7 @@ internal class GlassesVoiceOwner(
         if (action == GlassesAction.TOGGLE_MUTE || activityStarted.value || glasses.voiceActive) return false
         val settings = settingsRepository.settings.value
         val refusal =
-            glassesVoiceRefusal(
-                context,
-                settings,
-                glasses.microphone.value != null,
-                audioInput.source.value is VoiceAudioSource.Stream,
-            )
+            glassesVoiceRefusal(context, settings, audioInput.source.value is VoiceAudioSource.Stream)
         if (refusal == null) start(settings) else glasses.notify(context.getString(refusal))
         return true
     }

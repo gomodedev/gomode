@@ -88,23 +88,17 @@ class GlassesVoiceOwnerTest {
             repository.updateSavedVoiceSetup(null) {
                 it.copy(preference = it.preference.copy(mode = VoiceSetupMode.FOLLOW_GATEWAY))
             }
-            val gateway = repository.settings.first { it.activeServiceURL.isNotBlank() }
-            val on = gateway.copy(glassesMicrophoneForVoice = true)
+            val on = repository.settings.first { it.activeServiceURL.isNotBlank() }
             val device =
                 on.copy(voiceSetup = on.voiceSetup.withStage(SpeechStage.RECOGNITION, SpeechStageLocation.DEVICE))
             // No link notification shows here, so the fallback points at Go Mode.
             val open = R.string.glasses_notice_open_app
-            assertNull(refusal(on, microphone = true, heard = true))
-            assertEquals(R.string.glasses_notice_add_service, refusal(SettingsState(), microphone = true, heard = true))
-            assertEquals(
-                R.string.glasses_notice_turn_on_glasses_microphone,
-                refusal(gateway, microphone = true, heard = false),
-            )
-            assertEquals(open, refusal(on, microphone = true, heard = false))
-            assertEquals(open, refusal(on, microphone = false, heard = false))
-            assertEquals(open, refusal(device, microphone = true, heard = true))
+            assertNull(refusal(on, heard = true))
+            assertEquals(R.string.glasses_notice_add_service, refusal(SettingsState(), heard = true))
+            assertEquals(open, refusal(on, heard = false))
+            assertEquals(open, refusal(device, heard = true))
             shadowOf(context).denyPermissions(Manifest.permission.RECORD_AUDIO)
-            assertEquals(open, refusal(on, microphone = true, heard = true))
+            assertEquals(open, refusal(on, heard = true))
         }
 
     @Test
@@ -123,14 +117,16 @@ class GlassesVoiceOwnerTest {
             assertEquals(listOf(GlassesAction.START_VOICE), shell)
         }
 
+    // A Bluetooth headset makes voice hear the phone, which Android silences in the background.
     @Test
-    fun withTheGlassesMicrophoneOffTheGestureAsksToTurnItOn() =
+    fun whileVoiceHearsThePhoneTheGesturePointsAtGoMode() =
         withGlasses(activityStarted = false) { firmware, owner, shell ->
+            (context as GoModeApplication).voiceAudioInput.offer(null)
             firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
             runCurrent()
             assertEquals(emptyList<GlassesAction>(), shell)
             assertFalse(owner.busy)
-            assertEquals(listOf(context.getString(R.string.glasses_notice_turn_on_glasses_microphone)), notices())
+            assertEquals(listOf(context.getString(R.string.glasses_notice_open_app)), notices())
         }
 
     // Without a session, a mute is the shell's: it says voice is off.
@@ -147,8 +143,6 @@ class GlassesVoiceOwnerTest {
     @Test
     fun aSessionThatCannotStartSaysSoOnTheGlasses() =
         withGlasses(activityStarted = false) { firmware, owner, shell ->
-            repository.updateGlassesMicrophoneForVoice(true)
-            repository.settings.first { it.glassesMicrophoneForVoice }
             firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
             runCurrent()
             assertFalse(owner.busy)
@@ -160,8 +154,6 @@ class GlassesVoiceOwnerTest {
     @Test
     fun theWakeWordStartsASession() =
         withGlasses(activityStarted = false) { firmware, owner, shell ->
-            repository.updateGlassesMicrophoneForVoice(true)
-            repository.settings.first { it.glassesMicrophoneForVoice }
             firmware.sayWakeWord()
             runCurrent()
             assertFalse(owner.busy)
@@ -172,8 +164,6 @@ class GlassesVoiceOwnerTest {
     @Test
     fun whileAnotherSessionRunsTheShellTakesTheGesture() =
         withGlasses(activityStarted = false) { firmware, owner, shell ->
-            repository.updateGlassesMicrophoneForVoice(true)
-            repository.settings.first { it.glassesMicrophoneForVoice }
             val other = backgroundScope.launch { glasses.trackVoice(MutableStateFlow(VoicePhase.READY)) }
             runCurrent()
             firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
@@ -187,8 +177,6 @@ class GlassesVoiceOwnerTest {
     @Test
     fun whileACallStartsTheShellTakesTheGesture() =
         withGlasses(activityStarted = false) { firmware, owner, shell ->
-            repository.updateGlassesMicrophoneForVoice(true)
-            repository.settings.first { it.glassesMicrophoneForVoice }
             val call = Any()
             glasses.claimVoice(call, true)
             firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
@@ -208,12 +196,11 @@ class GlassesVoiceOwnerTest {
 
     private fun refusal(
         settings: SettingsState,
-        microphone: Boolean,
         heard: Boolean,
-    ) = glassesVoiceRefusal(context, settings, microphone, heard)
+    ) = glassesVoiceRefusal(context, settings, heard)
 
     // Connects fake Even G2 glasses with a saved gateway service and the glasses stream selected, as
-    // followGlassesMicrophone would once its setting is on, and runs [body] with a GlassesVoiceOwner and
+    // followGlassesMicrophone would without a Bluetooth headset, and runs [body] with a GlassesVoiceOwner and
     // the actions that reach the shell.
     private fun withGlasses(
         activityStarted: Boolean,
@@ -256,7 +243,7 @@ class GlassesVoiceOwnerTest {
                 }
                 glasses.connect(GlassesDevice.EvenG2(G2_PAIR))
                 glasses.state.first { it.link is GlassesLink.Connected }
-                input.select(
+                input.offer(
                     GlassesMicrophoneStream(
                         checkNotNull(glasses.microphone.first { it != null }).microphone,
                         backgroundScope,
@@ -265,7 +252,7 @@ class GlassesVoiceOwnerTest {
                 body(firmware, owner, shell)
             } finally {
                 owner.close()
-                input.select(VoiceAudioSource.PhoneMicrophone)
+                input.offer(null)
             }
         }
     }

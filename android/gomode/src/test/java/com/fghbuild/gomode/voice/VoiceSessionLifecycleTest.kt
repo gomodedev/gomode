@@ -7,6 +7,7 @@ import android.net.LinkAddress
 import android.net.LinkProperties
 import android.net.RouteInfo
 import android.net.Uri
+import android.os.Looper
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import com.fghbuild.gomode.GoModeApplication
@@ -1319,6 +1320,59 @@ class VoiceSessionLifecycleTest {
                 session.setMicrophoneMode(MicrophoneMode.LISTENING)
                 assertTrue(track.microphoneEnabled)
             } finally {
+                trackField.set(session, null)
+                session.close()
+            }
+        }
+
+    // A reply that plays while voice starts hearing a stream goes silent: it no longer shows as speaking, nor plays,
+    // and plays again once voice hears the phone.
+    @Test
+    fun hearingAStreamSilencesTheGatewayReplyLive() =
+        runTest {
+            val input = (RuntimeEnvironment.getApplication() as GoModeApplication).voiceAudioInput
+            val stream =
+                object : VoiceAudioSource.Stream {
+                    override fun open(
+                        sink: PcmSink,
+                        onEnd: () -> Unit,
+                    ) = AutoCloseable {}
+                }
+            val settings = settingsRepository()
+            val id = settings.addService("Home", "https://home.example")
+            settings.settings.first { it.activeServiceId == id }
+            val session = createCloudSession(settings)
+            val channel = RecordingDataChannel()
+            attachAuthorizedChannel(session, channel)
+            val track = RecordingAudioTrack()
+            val trackField = VoiceSession::class.java.getDeclaredField("remoteAudioTrack").apply { isAccessible = true }
+            trackField.set(session, track)
+            val heard = mutableListOf<Pair<Boolean, Boolean>>()
+
+            suspend fun hear(step: suspend () -> Unit) {
+                step()
+                shadowOf(Looper.getMainLooper()).idle()
+                heard += session.state.value.speaking to track.microphoneEnabled
+            }
+            try {
+                hear { invokeHandleServerMessage(session, """{"kind":"speech.started"}""", channel) }
+                hear { input.offer(stream) }
+                hear { input.offer(null) }
+                hear { input.offer(stream) }
+                hear { invokeHandleServerMessage(session, """{"kind":"speech.ended"}""", channel) }
+                hear { input.offer(null) }
+                assertEquals(
+                    listOf(true to true, false to false, true to true, false to false, false to false, false to true),
+                    heard,
+                )
+                // A call that ends mid-reply leaves nothing to resume.
+                invokeHandleServerMessage(session, """{"kind":"speech.started"}""", channel)
+                session.disconnect("test")
+                hear { input.offer(stream) }
+                hear { input.offer(null) }
+                assertEquals(false, heard.last().first)
+            } finally {
+                input.offer(null)
                 trackField.set(session, null)
                 session.close()
             }

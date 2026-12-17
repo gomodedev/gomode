@@ -60,6 +60,16 @@
   asleep, brings Go Mode's page back and starts or ends voice, as a double tap on the page does. The stock
   dashboard no longer opens on that double tap; lifting the head still opens it. Nobody has tried it on a pair
   yet.
+- Android voice picks its microphone by itself, and **Settings** drops **Use glasses microphone for voice**. A
+  connected Bluetooth headset or speaker always wins: voice hears and speaks through it. Without one, voice
+  hears worn glasses that have a microphone, and the phone otherwise. The voice panel's audio picker shows a
+  glasses icon beside the phone, speaker, and Bluetooth routes during a call while worn glasses offer a
+  microphone; picking it or a route overrides that choice until the call ends. While voice hears the glasses,
+  replies and thinking music go silent, since their microphone has no echo cancellation; the rest of a reply
+  speaks again once voice hears the phone. With gateway speech, the gateway still synthesizes and streams
+  the muted replies, at the same cost as when they play. The transcript and the glasses still show the replies,
+  and the connection chimes still play. A double tap with Go Mode in the background no longer asks to turn the
+  setting on.
 
 ## Upgrading
 
@@ -124,3 +134,7 @@
   never ends it, that stock firmware briefly shows its Even AI screen, and that the wake word may need turning
   on in the Even app, and that on Faceclaw firmware a double tap with the display asleep brings Go Mode back and
   toggles voice. Confirm on a pair before publishing.
+- In `docs.gomode.dev/guide/android.md`, remove **Use glasses microphone for voice** and say that voice uses a
+  connected Bluetooth headset first, then worn glasses with a microphone, then the phone; that the glasses
+  icon in the voice panel's audio picker picks them during a call, for that call; and that replies show without
+  speaking while voice hears the glasses.

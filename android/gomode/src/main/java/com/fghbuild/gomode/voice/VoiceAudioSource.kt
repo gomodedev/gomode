@@ -1,16 +1,21 @@
 // The PCM source voice hears: the phone microphone by default, or a stream such as glasses' microphones.
 //
-// The process holds one selected source in VoiceAudioInput. Device recognition (MicrophoneAudioSource)
-// and the WebRTC microphone track (RtcStreamCapture) both follow it, so a selection made during a
-// conversation replaces the source under a running recognizer or peer connection.
+// VoiceAudioInput owns the process's one selected source. It selects the offered stream (the glasses'
+// microphone, which followGlassesMicrophone offers while they are worn) unless a Bluetooth voice device is
+// connected, and the phone microphone otherwise; VoiceSession routes the phone path to Bluetooth. The voice
+// panel can pick the stream or the phone for the current call (VoiceAudioChoice); a call's end returns the
+// choice to automatic (ConversationVoiceSession). Device recognition (MicrophoneAudioSource) and the WebRTC
+// microphone track (RtcStreamCapture) both follow the selection, so a change during a conversation replaces
+// the source under a running recognizer or peer connection.
 //
 // Each reader captures the phone microphone with the platform's echo cancellation: device recognition
 // opens its own AudioRecord, and WebRTC keeps its audio device module with hardware AEC and NS. A Stream
 // supplies 16 kHz mono signed 16-bit little-endian PCM. A reader opens it while it needs audio and closes
 // it when it stops, mutes, or switches away, before it opens the stream again. A closing session's handle
 // can outlive the next session's open, so a stream serves each open on its own. A stream that ends on its
-// own reports it once, and the input then selects the phone microphone again. Echo cancellation does not
-// apply to a stream; ducking during assistant speech does.
+// own reports it once, and the input then withdraws it until another is offered. Echo cancellation does
+// not apply to a stream, so nothing plays while voice hears one: VoiceSession and DeviceVoiceSession
+// silence their output when the selection becomes a stream and resume it when it leaves.
 package com.fghbuild.gomode.voice
 
 import android.util.Log
@@ -53,20 +58,73 @@ internal sealed interface VoiceAudioSource {
     }
 }
 
-/** VoiceAudioInput owns the process's selected voice source. */
+/** How the voice panel chose the source for the current call. */
+internal enum class VoiceAudioChoice {
+    /** The offered stream unless a Bluetooth voice device is connected, the phone otherwise. */
+    AUTOMATIC,
+
+    /** The offered stream while there is one. */
+    STREAM,
+
+    /** The phone microphone, routed to the selected communication device. */
+    PHONE,
+}
+
+/** VoiceAudioInput owns the process's selected voice source; see the file header. Any thread. */
 internal class VoiceAudioInput {
+    private val lock = Any()
+    private val offeredStream = MutableStateFlow<VoiceAudioSource.Stream?>(null)
+    private var choice = VoiceAudioChoice.AUTOMATIC
+    private var bluetooth = false
     private val selected = MutableStateFlow<VoiceAudioSource>(VoiceAudioSource.PhoneMicrophone)
 
     /** Readers collect this with collectLatest, so a new selection cancels the reader of the previous one. */
     val source: StateFlow<VoiceAudioSource> = selected.asStateFlow()
 
-    fun select(source: VoiceAudioSource) {
+    /** The stream voice can hear now, such as worn glasses' microphone, or null. */
+    val offered: StateFlow<VoiceAudioSource.Stream?> = offeredStream.asStateFlow()
+
+    /** Offers [stream] in place of the previous one, or withdraws it when null. */
+    fun offer(stream: VoiceAudioSource.Stream?) =
+        synchronized(lock) {
+            offeredStream.value = stream
+            select()
+        }
+
+    /** Whether a Bluetooth voice device is connected, which the automatic choice prefers to a stream. */
+    fun bluetoothConnected(connected: Boolean) =
+        synchronized(lock) {
+            bluetooth = connected
+            select()
+        }
+
+    /** Applies [choice] until the next one; ending a call chooses [VoiceAudioChoice.AUTOMATIC]. */
+    fun choose(choice: VoiceAudioChoice) =
+        synchronized(lock) {
+            this.choice = choice
+            select()
+        }
+
+    private fun select() {
+        val stream = offeredStream.value
+        val source =
+            when (choice) {
+                VoiceAudioChoice.AUTOMATIC -> stream.takeUnless { bluetooth }
+                VoiceAudioChoice.STREAM -> stream
+                VoiceAudioChoice.PHONE -> null
+            } ?: VoiceAudioSource.PhoneMicrophone
+        if (selected.value == source) return
+        Log.i(
+            TAG,
+            "Voice hears ${if (source is VoiceAudioSource.Stream) "a stream" else "the phone microphone"}: " +
+                "choice $choice, Bluetooth $bluetooth, stream offered ${stream != null}",
+        )
         selected.value = source
     }
 
     /**
-     * read delivers [stream] to [sink] until cancelled, then closes it. When the stream ends while selected,
-     * the phone microphone replaces it, which cancels this reader.
+     * read delivers [stream] to [sink] until cancelled, then closes it. When the stream ends while offered, it is
+     * withdrawn, and the phone microphone replaces it, which cancels this reader.
      */
     suspend fun read(
         stream: VoiceAudioSource.Stream,
@@ -76,8 +134,12 @@ internal class VoiceAudioInput {
         val handle = stream.open(sink) { ended.complete(Unit) }
         try {
             ended.await()
-            if (selected.compareAndSet(stream, VoiceAudioSource.PhoneMicrophone)) {
-                Log.i(TAG, "Voice audio stream ended; the phone microphone replaces it")
+            synchronized(lock) {
+                if (offeredStream.value === stream) {
+                    Log.i(TAG, "Voice audio stream ended; it is withdrawn")
+                    offeredStream.value = null
+                    select()
+                }
             }
             awaitCancellation()
         } finally {

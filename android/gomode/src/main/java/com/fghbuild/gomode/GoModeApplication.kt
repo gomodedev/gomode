@@ -4,6 +4,7 @@ package com.fghbuild.gomode
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.media.AudioManager
 import android.os.Bundle
 import android.util.AtomicFile
 import androidx.annotation.VisibleForTesting
@@ -18,6 +19,7 @@ import com.fghbuild.gomode.data.LocalLlmModel
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.glasses.GlassesOwner
+import com.fghbuild.gomode.glasses.bluetoothVoiceConnected
 import com.fghbuild.gomode.glasses.followGlassesMicrophone
 import com.fghbuild.gomode.glasses.holdProcessWhileLinked
 import com.fghbuild.gomode.glasses.showPhoneNotifications
@@ -205,10 +207,14 @@ class GoModeApplication :
      * and returns the owner of the voice its gesture starts while no Activity is started.
      */
     internal fun attachGlasses(owner: GlassesOwner): GlassesVoiceOwner {
-        val enabled = settingsRepository.settings.map { it.glassesMicrophoneForVoice }
         // Sinks meter, duck, and buffer each block off the main thread.
         val streams = CoroutineScope(scope.coroutineContext + Dispatchers.Default)
-        scope.launch { followGlassesMicrophone(voiceAudioInput, enabled, owner.microphone, streams) }
+        scope.launch { followGlassesMicrophone(voiceAudioInput, owner.microphone, streams) }
+        scope.launch {
+            bluetoothVoiceConnected(
+                getSystemService(AudioManager::class.java),
+            ).collect(voiceAudioInput::bluetoothConnected)
+        }
         scope.launch { holdProcessWhileLinked(this@GoModeApplication, owner) }
         scope.launch { relayPhoneNotifications(owner) }
         return GlassesVoiceOwner(

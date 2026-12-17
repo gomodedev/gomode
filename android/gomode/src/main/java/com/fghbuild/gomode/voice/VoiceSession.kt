@@ -17,8 +17,17 @@
 // a later settings change waits for the next session. It owns speech as device speech does, so the
 // gateway sends text alone and the remote track stays muted, but it creates no DeviceSpeechOutput,
 // plays no thinking music, only the connection chimes, and a client turn is idle as soon as the
-// gateway is idle. The transcript and glasses show the replies. With nothing playing, device recognition listens again
-// once the turn is idle; gateway recognition still cancels a turn the user talks over.
+// gateway is idle. The transcript and glasses show the replies. With nothing playing, device
+// recognition listens again once the turn is idle; gateway recognition still cancels a turn the user
+// talks over.
+//
+// While voice hears a stream (VoiceAudioSource.kt), which has no echo cancellation, nothing plays
+// either, whatever the setup: followHearing silences device speech and thinking music, and turns off
+// gateway speech's remote track, so a gateway reply neither shows as speaking nor ducks the
+// microphone. A switch back to the phone path restores them mid-conversation. The gateway still
+// synthesizes and streams the muted replies, and the phone still receives and decodes them: session.setup
+// fixes speech.output for a gateway session, and changing it would cost a reconnect per switch. That cost
+// is accepted, unmeasured.
 package com.fghbuild.gomode.voice
 
 import android.content.BroadcastReceiver
@@ -88,8 +97,10 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -325,7 +336,10 @@ internal class VoiceSession(
     private val recoveryPolicy = VoiceRecoveryPolicy()
     private val voiceModeChime =
         VoiceModeChime((appContext.applicationContext as GoModeApplication).voiceChimes.player())
-    private val audioInput = (appContext.applicationContext as GoModeApplication).voiceAudioInput
+    override val audioInput = (appContext.applicationContext as GoModeApplication).voiceAudioInput
+
+    private fun hearsStream(): Boolean = audioInput.source.value is VoiceAudioSource.Stream
+
     private var streamCaptureJob: Job? = null
     private var disconnectAudioAttempt: Long? = null
     private var recoveryContext = ""
@@ -365,8 +379,23 @@ internal class VoiceSession(
     private val clientStages: Boolean get() = clientRecognition || clientSpeech
     private val silent: Boolean get() = pinnedVoice?.silent == true
 
+    // Whether the remote RTP track carries the speech that plays: gateway speech while voice hears no stream.
+    private val gatewayPlays: Boolean get() = !clientSpeech && !hearsStream()
+
+    // Whether the gateway reports that its speech plays, heard or not.
+    private var gatewaySpeaking = false
+
     init {
-        scope.launchThinkingAudio(state, thinkingEarcon) { clientSpeech && !silent && it.needsThinkingAudio }
+        scope.launchThinkingAudio(state, audioInput.source, thinkingEarcon) {
+            clientSpeech && !silent && it.needsThinkingAudio
+        }
+        // A stream has no echo cancellation, so nothing plays while voice hears one.
+        scope.launch {
+            audioInput.source
+                .map { it is VoiceAudioSource.Stream }
+                .distinctUntilChanged()
+                .collect { followHearing() }
+        }
         if (callController.isSupported()) {
             scope.launch {
                 launch { issues.followAudioRoute(callController.audioState) }
@@ -907,9 +936,9 @@ internal class VoiceSession(
                 val track = receiver.track()
                 if (track is org.webrtc.AudioTrack) {
                     remoteAudioTrack = track
-                    // Device speech owns output; gateway audio stays silent.
-                    track.setEnabled(!clientSpeech)
-                    Log.i(TAG, "WebRTC remote audio track enabled=${!clientSpeech}")
+                    // Device speech owns output, or nothing plays; gateway audio then stays silent.
+                    track.setEnabled(gatewayPlays)
+                    Log.i(TAG, "WebRTC remote audio track enabled=$gatewayPlays")
                 }
             }
         }
@@ -1268,6 +1297,7 @@ internal class VoiceSession(
 
     private fun releaseTransport() {
         remoteAudioTrack = null
+        gatewaySpeaking = false
         stopMicLevelMonitoring()
         unregisterDeviceCallback()
         unregisterScoReceiver()
@@ -1537,12 +1567,17 @@ internal class VoiceSession(
                 }
 
                 MessageKind.SpeechStarted -> {
-                    speakerActive = true
-                    voiceState.update { it.copy(speaking = true) }
-                    applyMicrophoneMode()
+                    gatewaySpeaking = true
+                    // Unheard, the reply neither shows as speaking nor ducks the microphone; see followHearing.
+                    if (!hearsStream()) {
+                        speakerActive = true
+                        voiceState.update { it.copy(speaking = true) }
+                        applyMicrophoneMode()
+                    }
                 }
 
                 MessageKind.SpeechEnded -> {
+                    gatewaySpeaking = false
                     if (!gatewayToolPending(attempt)) awaitingGatewayTurn = false
                     speakerActive = false
                     flushPendingNotifications()
@@ -1557,6 +1592,7 @@ internal class VoiceSession(
                 }
 
                 MessageKind.Interrupted -> {
+                    gatewaySpeaking = false
                     if (!gatewayToolPending(attempt)) awaitingGatewayTurn = false
                     if (clientSpeech) {
                         speechOutput?.stop()
@@ -1680,7 +1716,7 @@ internal class VoiceSession(
                         drainClientTurn()
                     },
                     onError = ::setError,
-                )
+                ).apply { silence(hearsStream()) }
         }
         if (!clientRecognition) return true
         deviceMicrophoneJob =
@@ -1789,6 +1825,7 @@ internal class VoiceSession(
         clientCancellation = ClientCancellation.PENDING
         clientTurnIdle = true
         speakerActive = false
+        gatewaySpeaking = false
         speechOutput?.stop()
         if (!clientSpeech) remoteAudioTrack?.setEnabled(false)
         voiceState.update {
@@ -1851,7 +1888,7 @@ internal class VoiceSession(
         }
         clientTurnIdle = false
         speakerActive = true
-        if (!clientSpeech) remoteAudioTrack?.setEnabled(true)
+        if (gatewayPlays) remoteAudioTrack?.setEnabled(true)
         if (!voiceState.value.speaking) stopClientListening()
     }
 
@@ -1861,6 +1898,22 @@ internal class VoiceSession(
         clientTurnIdle = true
         speechOutput?.finish()
         drainClientTurn()
+    }
+
+    /**
+     * Silences the output while voice hears a stream and restores it when voice stops: device speech drops what it
+     * would say, and gateway speech's track turns off, unless a cancelled turn keeps it off until the next one. A
+     * gateway reply that plays shows as speaking and ducks the microphone; an unheard one does neither.
+     */
+    private fun followHearing() {
+        speechOutput?.silence(hearsStream())
+        if (clientSpeech) return
+        if (clientCancellation == ClientCancellation.NONE) remoteAudioTrack?.setEnabled(gatewayPlays)
+        val speaking = gatewaySpeaking && gatewayPlays
+        if (speaking == voiceState.value.speaking) return
+        if (speaking) speakerActive = true
+        voiceState.update { it.copy(speaking = speaking) }
+        applyMicrophoneMode()
     }
 
     private fun drainClientTurn() {
@@ -2123,7 +2176,16 @@ data class AudioDevice(
     val id: Int,
     val type: Int,
     val name: String,
-)
+) {
+    /** Whether voice reaches the wearer through Bluetooth on this device. */
+    val bluetooth: Boolean get() = isBluetoothVoiceDevice(type)
+}
+
+/** Whether an [AudioDeviceInfo] of [type] is a Bluetooth headset or speaker that voice can route to. */
+internal fun isBluetoothVoiceDevice(type: Int): Boolean =
+    type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+        type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+        type == AudioDeviceInfo.TYPE_BLE_SPEAKER
 
 enum class MicrophoneMode {
     LISTENING,

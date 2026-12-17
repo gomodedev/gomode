@@ -1,4 +1,4 @@
-// Tests that voice readers follow the selected source, and that a stream that ends returns them to the phone.
+// Tests that voice hears the offered stream unless Bluetooth or the call's pick overrides it; readers follow.
 package com.fghbuild.gomode.voice
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,10 +24,10 @@ class VoiceAudioSourceTest {
             val second = FakeStream()
             val heard = mutableListOf<Byte>()
             val phone = mutableListOf<VoiceAudioSource>()
-            input.select(first)
+            input.offer(first)
             follow(input, phone) { heard.add(it) }
             first.write(1)
-            input.select(second)
+            input.offer(second)
             runCurrent()
             assertEquals(listOf(true, false), listOf(first.closed, second.closed))
             second.write(2)
@@ -45,16 +45,38 @@ class VoiceAudioSourceTest {
             val input = VoiceAudioInput()
             val ended = FakeStream()
             val selected = FakeStream()
-            input.select(ended)
+            input.offer(ended)
             follow(input, mutableListOf()) {}
             // The reader of the ended stream has not been cancelled yet when it observes the end.
-            input.select(selected)
+            input.offer(selected)
             ended.end()
             runCurrent()
             assertEquals(selected, input.source.value)
             assertTrue(ended.closed)
             assertEquals(1, selected.opens)
         }
+
+    @Test
+    fun `Bluetooth hides the offered stream unless the call picks it`() {
+        val input = VoiceAudioInput()
+        val stream = FakeStream()
+        val phone = VoiceAudioSource.PhoneMicrophone
+        val heard = mutableListOf<VoiceAudioSource>()
+
+        fun hear(step: () -> Unit) {
+            step()
+            heard.add(input.source.value)
+        }
+        hear { input.offer(stream) }
+        hear { input.bluetoothConnected(true) }
+        hear { input.choose(VoiceAudioChoice.STREAM) }
+        hear { input.choose(VoiceAudioChoice.AUTOMATIC) }
+        hear { input.bluetoothConnected(false) }
+        hear { input.choose(VoiceAudioChoice.PHONE) }
+        hear { input.choose(VoiceAudioChoice.STREAM) }
+        hear { input.offer(null) }
+        assertEquals(listOf(stream, phone, stream, phone, stream, phone, stream, phone), heard)
+    }
 
     // Collects the input as both voice readers do until the test ends; the phone microphone needs no stream.
     private fun TestScope.follow(

@@ -34,7 +34,6 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -73,7 +72,7 @@ class VoiceAudioSourceSessionTest {
             .voiceAudioInput
 
     @After
-    fun selectPhoneMicrophone() = input.select(VoiceAudioSource.PhoneMicrophone)
+    fun selectPhoneMicrophone() = input.offer(null)
 
     // TODO: Diagnose recognizer startup. In 3 of 5 emulator runs the app never opened a
     // session with the test recognizer, so the test could not exercise source switching.
@@ -105,9 +104,9 @@ class VoiceAudioSourceSessionTest {
             val low = SyntheticToneStream(600).apply { sounding = true }
             val high = SyntheticToneStream(900).apply { sounding = true }
             val before = fixtureStats()
-            input.select(low)
+            input.offer(low)
             awaitFixture { tones(it, 600) >= tones(before, 600) + 25 }
-            input.select(high)
+            input.offer(high)
             awaitFixture { tones(it, 900) >= tones(before, 900) + 25 }
             assertEquals("Switching must close the replaced stream", 1, low.closes.get())
 
@@ -148,7 +147,7 @@ class VoiceAudioSourceSessionTest {
                     VoiceIssues(),
                 )
             val streams = CoroutineScope(glassesScope.coroutineContext + Dispatchers.Default)
-            glassesScope.launch { followGlassesMicrophone(input, flowOf(true), owner.microphone, streams) }
+            glassesScope.launch { followGlassesMicrophone(input, owner.microphone, streams) }
             // The glasses speak every 50 ms, as a pair does, so the capture post-processor transmits them.
             val speaking =
                 glassesScope.launch(Dispatchers.Default) {
@@ -189,7 +188,7 @@ class VoiceAudioSourceSessionTest {
         expected: String,
     ): Int {
         awaitIdleRecognition(session)
-        input.select(stream)
+        input.offer(stream)
         stream.sounding = true
         return try {
             // The partial confirms the recognizer heard the tone. Silence lets it finalize the utterance.

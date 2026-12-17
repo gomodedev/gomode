@@ -4,7 +4,8 @@
 // removes Markdown, SentenceSegmenter cuts sentence-sized fragments, and the fragment count tells
 // the session when playback drained. Generation ends a turn's text; playback ends the turn's audio,
 // so a gap between fragments does not finish a reply. Sessions own turn state and decide when to
-// finish or stop output. All methods and callbacks run on the main thread.
+// finish or stop output, and silence it while voice hears a stream (VoiceAudioSource.kt). All methods
+// and callbacks run on the main thread.
 package com.fghbuild.gomode.voice
 
 import com.fghbuild.voicegateway.sdk.v2.TurnState
@@ -14,8 +15,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 // Keep quick turns and short pauses between speech fragments silent.
@@ -34,6 +35,7 @@ internal class DeviceSpeechOutput(
     private val filter = SpeechTextFilter()
     private var pending = 0
     private var generation = 0L
+    private var silenced = false
 
     /** True while a queued fragment has not finished playing. */
     val active: Boolean get() = pending > 0
@@ -55,6 +57,20 @@ internal class DeviceSpeechOutput(
         filter.clear()
     }
 
+    /**
+     * While [silenced], drops each fragment instead of speaking it. Silencing stops what plays and reports the
+     * drain, so the turn ends as if playback had finished.
+     */
+    fun silence(silenced: Boolean) {
+        if (this.silenced == silenced) return
+        this.silenced = silenced
+        if (!silenced || pending == 0) return
+        generation++
+        pending = 0
+        speech.stopSpeaking()
+        onDrained()
+    }
+
     /** Drops unspoken text and playback; callbacks of stopped fragments never run. */
     fun stop() {
         generation++
@@ -64,7 +80,7 @@ internal class DeviceSpeechOutput(
     }
 
     private fun speak(fragment: String) {
-        if (fragment.isBlank()) return
+        if (fragment.isBlank() || silenced) return
         val playback = generation
         pending++
         onSpeaking()
@@ -84,24 +100,29 @@ internal class DeviceSpeechOutput(
 internal val VoiceState.needsThinkingAudio: Boolean
     get() = connected && turnState == TurnState.Thinking && !speaking && !muted
 
-/** Plays thinking music while [needed] holds for the session state, after a short silence. */
+/**
+ * Plays thinking music while [needed] holds for the session state and voice hears no stream in [source], after a
+ * short silence.
+ */
 internal fun CoroutineScope.launchThinkingAudio(
     state: StateFlow<VoiceState>,
+    source: StateFlow<VoiceAudioSource>,
     earcon: ThinkingEarcon,
     needed: (VoiceState) -> Boolean,
-): Job =
-    launch(start = CoroutineStart.UNDISPATCHED) {
-        state
-            .map(needed)
+): Job {
+    fun now(state: VoiceState) = source.value !is VoiceAudioSource.Stream && needed(state)
+    return launch(start = CoroutineStart.UNDISPATCHED) {
+        combine(state, source) { current, _ -> now(current) }
             .distinctUntilChanged()
             .collectLatest { thinking ->
                 earcon.setThinking(false)
                 if (thinking) {
                     delay(THINKING_AUDIO_DELAY_MS)
-                    earcon.setThinking(needed(state.value))
+                    earcon.setThinking(now(state.value))
                 }
             }
     }
+}
 
 /** Removes the live recognition hypothesis, which is always the last user entry. */
 internal fun List<TranscriptEntry>.withoutUserDraft(): List<TranscriptEntry> =

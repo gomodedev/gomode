@@ -1230,6 +1230,138 @@ class DeviceVoiceSessionTest {
             assertEquals(listOf("connected", "disconnected"), chimes.events)
         }
 
+    // A stream such as the glasses' microphone has no echo cancellation, so the conversation plays no speech.
+    @Test
+    fun `a conversation that starts hearing a stream shows gateway replies without speaking`() =
+        runTest {
+            val input = (RuntimeEnvironment.getApplication() as GoModeApplication).voiceAudioInput
+            input.offer(
+                object : VoiceAudioSource.Stream {
+                    override fun open(
+                        sink: PcmSink,
+                        onEnd: () -> Unit,
+                    ) = AutoCloseable {}
+                },
+            )
+            try {
+                val repository = settingsRepository()
+                val gateway = gateway(repository)
+                val speech = FakeSpeech()
+                val socket = FakeWebSocket()
+                var listener: WebSocketListener? = null
+                val session =
+                    createSession(
+                        speech,
+                        settingsRepo = repository,
+                        conversation = gateway.conversation,
+                    ) { _, captured ->
+                        listener = captured
+                        socket
+                    }
+                connectGateway(session)
+                val connected = requireNotNull(listener)
+                connected.onOpen(socket, upgradeResponse())
+                connected.onMessage(socket, """{"kind":"session.ready"}""")
+                connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Silent reply."}""")
+                connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                assertEquals(
+                    "Silent reply.",
+                    session.state.value.transcript
+                        .single()
+                        .text,
+                )
+                assertTrue(speech.spoken.isEmpty())
+                session.close()
+            } finally {
+                input.offer(null)
+            }
+        }
+
+    // Picking the glasses mid-call silences the reply that plays; picking the phone again lets the next one speak.
+    @Test
+    fun `hearing a stream mid-call stops the speech, and the phone path speaks again`() =
+        runTest {
+            val input = (RuntimeEnvironment.getApplication() as GoModeApplication).voiceAudioInput
+            val stream =
+                object : VoiceAudioSource.Stream {
+                    override fun open(
+                        sink: PcmSink,
+                        onEnd: () -> Unit,
+                    ) = AutoCloseable {}
+                }
+            try {
+                val speech = FakeSpeech(completeSpeechImmediately = false)
+                val socket = FakeWebSocket()
+                var listener: WebSocketListener? = null
+                val session =
+                    createSession(speech) { _, captured ->
+                        listener = captured
+                        socket
+                    }
+                connectGateway(session)
+                val connected = requireNotNull(listener)
+                connected.onOpen(socket, upgradeResponse())
+                connected.onMessage(socket, """{"kind":"session.ready"}""")
+                connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"First line. "}""")
+                connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Second line. "}""")
+                val spoken = speech.spoken.size
+                assertTrue(spoken > 0)
+                assertTrue(session.state.value.speaking)
+                val stops = speech.stops
+
+                input.offer(stream)
+                input.choose(VoiceAudioChoice.STREAM)
+                assertFalse(session.state.value.speaking)
+                assertEquals(stops + 1, speech.stops)
+                connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Third line. Fourth. "}""")
+                connected.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
+                assertEquals(spoken, speech.spoken.size)
+                assertFalse(session.state.value.speaking)
+
+                input.choose(VoiceAudioChoice.PHONE)
+                connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Heard again. Yes. "}""")
+                assertTrue(speech.spoken.size > spoken)
+                session.close()
+            } finally {
+                input.choose(VoiceAudioChoice.AUTOMATIC)
+                input.offer(null)
+            }
+        }
+
+    // A call that hangs up or fails leaves its pick of the phone microphone behind; the next call hears the stream.
+    @Test
+    fun `ending or failing the call returns voice to the offered stream`() =
+        runTest {
+            val input = (RuntimeEnvironment.getApplication() as GoModeApplication).voiceAudioInput
+            val stream =
+                object : VoiceAudioSource.Stream {
+                    override fun open(
+                        sink: PcmSink,
+                        onEnd: () -> Unit,
+                    ) = AutoCloseable {}
+                }
+            try {
+                input.offer(stream)
+                val hangsUp = createSession(FakeSpeech())
+                input.choose(VoiceAudioChoice.PHONE)
+                assertEquals(VoiceAudioSource.PhoneMicrophone, input.source.value)
+                hangsUp.disconnect("test")
+                assertEquals(stream, input.source.value)
+                hangsUp.close()
+                // Without on-device recognition, connecting fails.
+                val fails = createSession(FakeSpeech(available = false))
+                input.choose(VoiceAudioChoice.PHONE)
+                fails.connect()
+                runCurrent()
+                assertNotNull(fails.state.value.failure)
+                assertEquals(stream, input.source.value)
+                fails.close()
+            } finally {
+                input.choose(VoiceAudioChoice.AUTOMATIC)
+                input.offer(null)
+            }
+        }
+
     // Telecom switches the audio route as the call becomes active, which swallowed a chime played before.
     @Test
     fun `the connection chime waits until Telecom has the call active`() =
@@ -3588,6 +3720,7 @@ class DeviceVoiceSessionTest {
 
     internal class FakeSpeech(
         private val completeSpeechImmediately: Boolean = true,
+        private val available: Boolean = true,
     ) : DeviceSpeech {
         override val microphoneRms = kotlinx.coroutines.flow.MutableStateFlow(0f)
         override val languageState =
@@ -3612,7 +3745,7 @@ class DeviceVoiceSessionTest {
         var partialCallback: ((String) -> Unit)? = null
         var errorCallback: ((String) -> Unit)? = null
 
-        override fun isAvailable(): Boolean = true
+        override fun isAvailable(): Boolean = available
 
         override fun startListening(
             onResult: (String) -> Unit,

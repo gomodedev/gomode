@@ -101,7 +101,7 @@ class MicrophoneAudioSourceTest {
                     }
                 }
             ShadowAudioRecord.setSourceProvider { microphone }
-            input.select(stream)
+            input.offer(stream)
             // Robolectric's pipes carry no bytes, so the meter, which sees the delivered PCM, observes each source.
             try {
                 source.open { error("Unexpected capture failure: $it") }

@@ -40,6 +40,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.LockedCarCall
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import com.fghbuild.voicegateway.sdk.v2.TurnState
@@ -1282,6 +1284,83 @@ class VoicePanelTest {
             .assertIsDisplayed()
             .performClick()
         assertEquals(2, selected)
+    }
+
+    // Offered glasses show beside the phone routes; picking them moves the selection off the route, and picking a
+    // route moves it back to the phone microphone.
+    @Test
+    fun audioPickerOffersTheGlassesMicrophone() {
+        val input =
+            (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as GoModeApplication)
+                .voiceAudioInput
+        val stream =
+            object : VoiceAudioSource.Stream {
+                override fun open(
+                    sink: PcmSink,
+                    onEnd: () -> Unit,
+                ) = AutoCloseable {}
+            }
+        var selected: Int? = null
+        val state =
+            mutableStateOf(
+                VoiceState(
+                    connected = true,
+                    availableDevices =
+                        listOf(
+                            AudioDevice(1, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, "Earpiece"),
+                            AudioDevice(2, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "Speaker"),
+                        ),
+                    selectedDeviceId = 1,
+                ),
+            )
+        composeRule.setContent {
+            MaterialTheme {
+                VoicePanel(
+                    voiceState = state.value,
+                    voiceEnabled = true,
+                    onConnect = {},
+                    onDisconnect = {},
+                    onSelectMicrophoneMode = {},
+                    onSelectDevice = { selected = it },
+                    onOpenSettings = {},
+                    serviceReconnect = null,
+                    onCycleApp = {},
+                    canCycleApps = false,
+                    issues = emptyList(),
+                    onDismissIssues = {},
+                )
+            }
+        }
+        try {
+            composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertDoesNotExist()
+            composeRule.runOnIdle { input.choose(VoiceAudioChoice.PHONE) }
+            composeRule.runOnIdle { input.offer(stream) }
+            val glasses = composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertIsDisplayed().assertIsOff()
+            composeRule.onNodeWithTag("gomode-voice-audio-icon-glasses", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("gomode-voice-audio-1").assertIsOn()
+            glasses.performClick().assertIsOn()
+            capture("glasses")
+            assertEquals(stream, input.source.value)
+            composeRule.onNodeWithTag("gomode-voice-audio-1").assertIsOff()
+            composeRule.onNodeWithTag("gomode-voice-audio-2").performClick()
+            assertEquals(2, selected)
+            assertEquals(VoiceAudioSource.PhoneMicrophone, input.source.value)
+            composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertIsOff()
+            // Idle, a route keeps only its output meaning: picks last one call.
+            composeRule.runOnIdle {
+                input.choose(VoiceAudioChoice.AUTOMATIC)
+                state.value = state.value.copy(connected = false)
+            }
+            composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertDoesNotExist()
+            composeRule.onNodeWithTag("gomode-voice-audio-1").performClick()
+            assertEquals(1, selected)
+            assertEquals(stream, input.source.value)
+        } finally {
+            composeRule.runOnIdle {
+                input.choose(VoiceAudioChoice.AUTOMATIC)
+                input.offer(null)
+            }
+        }
     }
 
     @Test

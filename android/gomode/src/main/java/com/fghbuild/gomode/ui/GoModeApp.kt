@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.media.AudioDeviceInfo
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -69,7 +68,6 @@ import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.glasses.GlassesAction
 import com.fghbuild.gomode.glasses.GlassesLink
-import com.fghbuild.gomode.glasses.GlassesMicrophoneStream
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.followCallOnGlasses
 import com.fghbuild.gomode.glasses.toggleMute
@@ -97,7 +95,6 @@ import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.gomode.ui.web.ServiceShellState
 import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.WebShellScreen
-import com.fghbuild.gomode.voice.AudioDevice
 import com.fghbuild.gomode.voice.CarDialStatus
 import com.fghbuild.gomode.voice.DeviceVoiceSession
 import com.fghbuild.gomode.voice.LocalModelOwner
@@ -107,7 +104,6 @@ import com.fghbuild.gomode.voice.MicrophonePermissionRecovery
 import com.fghbuild.gomode.voice.ServiceReconnectDetail
 import com.fghbuild.gomode.voice.SpeechLanguageRecovery
 import com.fghbuild.gomode.voice.TelecomCallController
-import com.fghbuild.gomode.voice.VoiceAudioInput
 import com.fghbuild.gomode.voice.VoiceConversation
 import com.fghbuild.gomode.voice.VoiceIssueKey
 import com.fghbuild.gomode.voice.VoiceIssuesState
@@ -239,7 +235,6 @@ internal fun GoModeApp(
     shellOwner.start()
     val shellSnapshot by shellOwner.state.collectAsStateWithLifecycle()
     val carVoiceOwner = (context.applicationContext as GoModeApplication).carDialVoiceOwner
-    val voiceAudioInput = (context.applicationContext as GoModeApplication).voiceAudioInput
     val voiceIssues = (context.applicationContext as GoModeApplication).voiceIssues
     val carVoiceState by carVoiceOwner.state.collectAsStateWithLifecycle()
     val carVoiceSession by carVoiceOwner.session.collectAsStateWithLifecycle()
@@ -462,7 +457,7 @@ internal fun GoModeApp(
         if (id != null) voiceSession.selectAudioDevice(id)
         val bluetooth =
             voiceState.availableDevices.firstOrNull {
-                it.isBluetooth() && it.id !in previousIds && (id == null || it.id == id)
+                it.bluetooth && it.id !in previousIds && (id == null || it.id == id)
             }
         if (bluetooth != null &&
             awaitVoiceAudioSelection(voiceSession.state, voiceSession.issues.state, bluetooth.id)
@@ -756,7 +751,6 @@ internal fun GoModeApp(
                     settingsRepository = settingsRepository,
                     settingsEdits = settingsEdits,
                     glassesOwner = glassesOwner,
-                    voiceAudioInput = voiceAudioInput,
                     activeURL = activeURL,
                     serviceSession = serviceSession,
                     onSetNativeScreen = { if (!keyguard.isKeyguardLocked) activeNativeScreen = it },
@@ -951,15 +945,10 @@ internal suspend fun preferredVoiceAudioDevice(
     // A list change can arrive while Telecom rejects route requests. Wait once; do not retry routing errors.
     val state = states.first { !it.audioSwitching }
     val preferred =
-        state.availableDevices.firstOrNull { it.isBluetooth() && it.id !in previousIds }
+        state.availableDevices.firstOrNull { it.bluetooth && it.id !in previousIds }
             ?: state.availableDevices.firstOrNull { it.type == loadedSettings.voiceAudioDeviceType }
     return preferred?.id?.takeIf { it != state.selectedDeviceId }
 }
-
-private fun AudioDevice.isBluetooth(): Boolean =
-    type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-        type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-        type == AudioDeviceInfo.TYPE_BLE_SPEAKER
 
 internal suspend fun fetchBootstrapState(
     activeURL: String,
@@ -991,7 +980,6 @@ private fun GoModeContent(
     settingsRepository: SettingsRepository,
     settingsEdits: SettingsEdits,
     glassesOwner: GlassesOwner,
-    voiceAudioInput: VoiceAudioInput,
     activeURL: String,
     serviceSession: ServiceShellSession,
     activeNativeScreen: NativeScreen?,
@@ -1053,13 +1041,11 @@ private fun GoModeContent(
         }
 
         activeURL.isBlank() || activeNativeScreen == NativeScreen.Settings -> {
-            val voiceSource by voiceAudioInput.source.collectAsStateWithLifecycle()
             SettingsScreen(
                 settings = settings,
                 settingsRepository = settingsRepository,
                 edits = settingsEdits,
                 voiceSessionActive = voiceSessionActive,
-                voiceHearsGlasses = voiceSource is GlassesMicrophoneStream,
                 serviceStatus = serviceStatus,
                 onRetryService = { id ->
                     serviceSessions.firstOrNull { it.key.serviceID == id }?.let { entry ->

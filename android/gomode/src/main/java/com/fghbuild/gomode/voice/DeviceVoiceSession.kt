@@ -8,7 +8,9 @@
 // and language changes are disabled while a session connects or stays active. A session whose setup
 // has speech off (VoiceSetupPreference.speechOff) pins it when it starts: it speaks nothing and plays no
 // thinking music, only the connection chimes, and a reply finishes when its text ends; the transcript
-// and glasses show it.
+// and glasses show it. While voice hears a stream such as the glasses' microphone (VoiceAudioSource.kt),
+// the output and thinking music are silent as well; a switch to the stream stops what plays, and a
+// switch away lets the rest of the reply speak.
 package com.fghbuild.gomode.voice
 
 import android.content.Context
@@ -37,6 +39,7 @@ import com.fghbuild.voicegateway.sdk.v2.TurnStatus
 import com.fghbuild.voicegateway.sdk.v2.UserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -173,11 +176,14 @@ internal class DeviceVoiceSession(
         languageJob = scope.launch { speech.downloadLanguage() }
     }
 
-    // Pinned when a session starts; recovery keeps it.
+    // Speech off, pinned when a session starts; recovery keeps it.
     private var silent = false
 
+    // The source the recognizer hears; output stays silent while it is a stream.
+    override val audioInput = (appContext.applicationContext as GoModeApplication).voiceAudioInput
+
     init {
-        scope.launchThinkingAudio(state, thinkingEarcon) { !silent && it.needsThinkingAudio }
+        scope.launchThinkingAudio(state, audioInput.source, thinkingEarcon) { !silent && it.needsThinkingAudio }
     }
 
     private var connectJob: Job? = null
@@ -213,6 +219,14 @@ internal class DeviceVoiceSession(
             onDrained = ::onSpeechDrained,
             onError = ::setError,
         )
+
+    init {
+        // A stream has no echo cancellation, so the output stays silent while voice hears one.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            audioInput.source.collect { output.silence(it is VoiceAudioSource.Stream) }
+        }
+    }
+
     private val localTurnGeneration = AtomicLong()
     private val localTurnLock = Mutex()
     private var suppressReply = false

@@ -1,59 +1,80 @@
-// Selects the connected glasses' microphone for voice while the setting asks for it, and the phone's otherwise.
+// Offers the worn glasses' microphone to voice, and reports whether a Bluetooth headset or speaker is connected.
 //
-// followGlassesMicrophone is the only production caller of VoiceAudioInput.select. It selects a new
-// GlassesMicrophoneStream for each connection that offers a microphone while the setting is on and
-// the glasses are not known to be off the head, and the phone microphone when the setting turns off,
-// the wearer takes the glasses off, or that connection ends: glasses off the head hear the wearer
-// poorly, and their microphone streams over Bluetooth for as long as it runs. A reconnection offers a
-// new microphone, which it selects again. Voice readers already running switch under a running
-// recognizer or peer connection (VoiceAudioSource.kt), so a disconnect never ends the conversation.
+// followGlassesMicrophone feeds VoiceAudioInput, which selects the source (VoiceAudioSource.kt). It offers
+// a new GlassesMicrophoneStream for each connection that offers a microphone and whose glasses are not
+// known to be off the head, and withdraws it when the wearer takes them off or that connection ends:
+// glasses off the head hear the wearer poorly, and their microphone streams over Bluetooth for as long as
+// it runs. bluetoothVoiceConnected reports whether a Bluetooth voice device (isBluetoothVoiceDevice) is
+// connected, which the automatic choice prefers; GoModeApplication feeds it to VoiceAudioInput. A
+// reconnection offers a new microphone. Voice readers already running switch under a running recognizer or
+// peer connection (VoiceAudioSource.kt), so a disconnect never ends the conversation.
 //
 // Each open of the stream collects GlassesMicrophone.microphone on its own. The SDK keeps the glasses'
 // microphone on while any collector runs, so the input events screen's recorder and voice hear the
 // same audio, and neither stops the other's.
 package com.fghbuild.gomode.glasses
 
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.fghbuild.gomode.voice.PcmSink
 import com.fghbuild.gomode.voice.VoiceAudioInput
 import com.fghbuild.gomode.voice.VoiceAudioSource
+import com.fghbuild.gomode.voice.isBluetoothVoiceDevice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 private const val TAG = "GoModeGlassesVoice"
 
 /**
- * Selects for [input] the microphone of the glasses that [microphone] offers while [enabled] holds and
- * the glasses are not reported off the head, and the phone microphone otherwise, until cancelled. Each
- * selected stream collects in [streamScope], whose dispatcher runs the sinks.
+ * Offers [input] the microphone of the glasses that [microphone] offers while they are not reported off the
+ * head, until cancelled. Each offered stream collects in
+ * [streamScope], whose dispatcher runs the sinks.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal suspend fun followGlassesMicrophone(
     input: VoiceAudioInput,
-    enabled: Flow<Boolean>,
     microphone: Flow<GlassesMicrophone?>,
     streamScope: CoroutineScope,
-) {
-    combine(enabled, microphone.flatMapLatest(::whileWorn)) { on, glasses -> glasses.takeIf { on } }
-        .distinctUntilChanged()
-        .collect { glasses ->
-            if (glasses == null) {
-                Log.i(TAG, "Voice hears the phone microphone")
-                input.select(VoiceAudioSource.PhoneMicrophone)
-            } else {
-                Log.i(TAG, "Voice hears the glasses' microphone")
-                input.select(GlassesMicrophoneStream(glasses.microphone, streamScope))
-            }
+): Unit =
+    microphone.flatMapLatest(::whileWorn).distinctUntilChanged().collect { glasses ->
+        input.offer(glasses?.let { GlassesMicrophoneStream(it.microphone, streamScope) })
+    }
+
+/**
+ * Whether a Bluetooth voice device is connected to the phone, as [audioManager]'s outputs list it, from now
+ * on, without repeats.
+ */
+internal fun bluetoothVoiceConnected(audioManager: AudioManager): Flow<Boolean> =
+    callbackFlow {
+        fun report() {
+            val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            trySend(devices.any { isBluetoothVoiceDevice(it.type) })
         }
-}
+        val callback =
+            object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = report()
+
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = report()
+            }
+        report()
+        audioManager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
+        awaitClose { audioManager.unregisterAudioDeviceCallback(callback) }
+    }.distinctUntilChanged()
+        .onEach { Log.i(TAG, "Bluetooth voice device connected: $it") }
 
 // [glasses] while they are not reported off the head; glasses without a wear sensor count as worn.
 private fun whileWorn(glasses: GlassesMicrophone?): Flow<GlassesMicrophone?> {

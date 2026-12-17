@@ -128,7 +128,6 @@ class VoiceSettingsTest {
                             settings = settings,
                             settingsRepository = repository,
                             voiceSessionActive = false,
-                            voiceHearsGlasses = false,
                             onDone = {},
                             onOpenGlasses = {},
                             edits = rememberSettingsEdits(repository, settings),
@@ -188,7 +187,6 @@ class VoiceSettingsTest {
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
                     voiceSessionActive = active.value,
-                    voiceHearsGlasses = false,
                     onDone = {},
                     onOpenGlasses = {},
                 )
@@ -223,7 +221,6 @@ class VoiceSettingsTest {
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
                     voiceSessionActive = active.value,
-                    voiceHearsGlasses = false,
                     onDone = {},
                     onOpenGlasses = {},
                 )
@@ -254,7 +251,6 @@ class VoiceSettingsTest {
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
                     voiceSessionActive = active.value,
-                    voiceHearsGlasses = false,
                     onDone = {},
                     onOpenGlasses = {},
                 )
@@ -286,7 +282,6 @@ class VoiceSettingsTest {
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
                     voiceSessionActive = active.value,
-                    voiceHearsGlasses = false,
                     onDone = {},
                     onOpenGlasses = {},
                 )
@@ -317,7 +312,6 @@ class VoiceSettingsTest {
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
                     voiceSessionActive = active.value,
-                    voiceHearsGlasses = false,
                     onDone = {},
                     onOpenGlasses = {},
                 )
@@ -348,7 +342,6 @@ class VoiceSettingsTest {
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
                     voiceSessionActive = active.value,
-                    voiceHearsGlasses = false,
                     onDone = {},
                     onOpenGlasses = {},
                 )
@@ -363,43 +356,6 @@ class VoiceSettingsTest {
         val reopened = SettingsRepository(store, settingsScope)
         composeRule.waitUntil { reopened.settings.value.loadState == SettingsLoadState.Ready }
         assertFalse(reopened.settings.value.showNotificationsOnGlasses)
-    }
-
-    @Test
-    fun glassesMicrophoneToggleStartsOffPersistsSaysWhatVoiceHearsAndStaysAvailableDuringCalls() {
-        val active = mutableStateOf(false)
-        val hearsGlasses = mutableStateOf(false)
-        val store = MemoryPreferences()
-        val repository = SettingsRepository(store, settingsScope)
-        composeRule.setContent {
-            val settings by repository.settings.collectAsState()
-            GoModeTheme {
-                SettingsScreen(
-                    settings = settings,
-                    settingsRepository = repository,
-                    edits = rememberSettingsEdits(repository, settings),
-                    voiceSessionActive = active.value,
-                    voiceHearsGlasses = hearsGlasses.value,
-                    onDone = {},
-                    onOpenGlasses = {},
-                )
-            }
-        }
-        val toggle = composeRule.onNodeWithTag("gomode-glasses-microphone-for-voice")
-        toggle.performScrollTo().assertIsOff()
-        composeRule.onNodeWithTag("gomode-glasses-microphone-status", useUnmergedTree = true).assertDoesNotExist()
-        // Voice switches sources under a running call, so the choice stays available.
-        composeRule.runOnIdle { active.value = true }
-        toggle.performScrollTo().assertIsEnabled().performClick()
-        composeRule.waitUntil { repository.settings.value.glassesMicrophoneForVoice }
-        toggle.performScrollTo().assertIsOn()
-        val status = composeRule.onNodeWithTag("gomode-glasses-microphone-status", useUnmergedTree = true)
-        status.assertTextContains("Hearing the phone.")
-        composeRule.runOnIdle { hearsGlasses.value = true }
-        status.assertTextContains("Hearing the glasses.")
-        val reopened = SettingsRepository(store, settingsScope)
-        composeRule.waitUntil { reopened.settings.value.loadState == SettingsLoadState.Ready }
-        assertTrue(reopened.settings.value.glassesMicrophoneForVoice)
     }
 
     @Test
@@ -631,7 +587,6 @@ class VoiceSettingsTest {
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
                     voiceSessionActive = active.value,
-                    voiceHearsGlasses = false,
                     onDone = {},
                     onOpenGlasses = {},
                 )
@@ -707,7 +662,6 @@ class VoiceSettingsTest {
                 SettingsScreen(
                     settings,
                     repository,
-                    false,
                     false,
                     { closed = true },
                     {},
@@ -810,7 +764,6 @@ class VoiceSettingsTest {
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
                     voiceSessionActive = active(),
-                    voiceHearsGlasses = false,
                     onDone = {},
                     onOpenGlasses = {},
                 )

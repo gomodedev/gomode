@@ -280,12 +280,16 @@ internal abstract class ConversationVoiceSession(
     /** Sends what [pendingNotifications] holds to the model. */
     protected abstract fun deliverPendingContext(allowResponse: Boolean)
 
+    /** The process's voice source, whose choice lasts for one call: either end returns it to automatic. */
+    protected abstract val audioInput: VoiceAudioInput
+
     final override fun setError(message: String) {
         issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY, VoiceIssueKey.SERVER_NOT_READY)
         issues.raise(VoiceIssueKey.CONNECTION, message)
         leaveConversation()
         Log.e(logTag, "setError: $message")
         stopAfterFailure()
+        audioInput.choose(VoiceAudioChoice.AUTOMATIC)
         voiceState.update {
             it.copy(
                 connectStatus = null,
@@ -303,6 +307,7 @@ internal abstract class ConversationVoiceSession(
         Log.i(logTag, "Voice ended: $reason")
         leaveConversation()
         stopAfterDisconnect()
+        audioInput.choose(VoiceAudioChoice.AUTOMATIC)
         // Preserve transcript so the user can review it after disconnecting. The failure stays
         // until the next attempt starts, whatever ends the session; its issue stays listed.
         issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY, VoiceIssueKey.SERVER_NOT_READY)

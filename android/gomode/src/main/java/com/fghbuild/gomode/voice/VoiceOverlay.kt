@@ -55,6 +55,7 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +82,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -96,6 +98,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.R
 import com.fghbuild.voicegateway.sdk.v2.TokenUsage
 import com.fghbuild.voicegateway.sdk.v2.TurnState
@@ -451,6 +454,7 @@ private fun VoiceToolbar(
                     devices = voiceState.availableDevices,
                     selectedDeviceId = voiceState.selectedDeviceId,
                     switching = voiceState.audioSwitching || voiceState.connectStatus != null,
+                    started = voiceState.started,
                     onSelect = onSelectDevice,
                 )
             }
@@ -693,8 +697,18 @@ internal fun AudioDevicePicker(
     devices: List<AudioDevice>,
     selectedDeviceId: Int?,
     switching: Boolean,
+    started: Boolean,
     onSelect: (Int) -> Unit,
 ) {
+    // During a call, glasses that voice can hear join Android's routes; while voice hears them, no route shows as
+    // selected. Picks last one call, so none is made while idle.
+    val input = (LocalContext.current.applicationContext as GoModeApplication).voiceAudioInput
+    val glasses =
+        input.offered
+            .collectAsState()
+            .value
+            .takeIf { started }
+    val hearsGlasses = started && input.source.collectAsState().value is VoiceAudioSource.Stream
     val groupColor = MaterialTheme.colorScheme.surfaceContainerHighest
     Row(
         modifier =
@@ -711,36 +725,69 @@ internal fun AudioDevicePicker(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         devices.forEach { device ->
-            val selected = device.id == selectedDeviceId
-            OutlinedIconToggleButton(
-                modifier = Modifier.testTag("gomode-voice-audio-${device.id}"),
-                checked = selected,
-                enabled = !switching,
-                onCheckedChange = { onSelect(device.id) },
-                border =
-                    if (selected) {
-                        BorderStroke(
-                            1.dp,
-                            if (switching) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
-                        )
-                    } else {
-                        null
-                    },
-                colors =
-                    IconButtonDefaults.outlinedIconToggleButtonColors(
-                        checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        disabledContainerColor =
-                            if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                    ),
+            AudioToggle(
+                selected = !hearsGlasses && device.id == selectedDeviceId,
+                switching = switching,
+                tag = "gomode-voice-audio-${device.id}",
+                icon = audioDeviceIcon(device.type),
+                description = device.name,
+                iconTag = "gomode-voice-audio-icon-${device.id}",
             ) {
-                Icon(
-                    painterResource(audioDeviceIcon(device.type)),
-                    contentDescription = device.name,
-                    modifier = Modifier.size(24.dp).testTag("gomode-voice-audio-icon-${device.id}"),
-                )
+                if (started) input.choose(VoiceAudioChoice.PHONE)
+                onSelect(device.id)
             }
         }
+        if (glasses != null) {
+            AudioToggle(
+                selected = hearsGlasses,
+                switching = switching,
+                tag = "gomode-voice-audio-glasses",
+                icon = R.drawable.ic_eyeglasses,
+                description = "Glasses",
+                iconTag = "gomode-voice-audio-icon-glasses",
+            ) { input.choose(VoiceAudioChoice.STREAM) }
+        }
+    }
+}
+
+// One route of AudioDevicePicker: a toggle that shows whether voice uses it.
+@Composable
+private fun AudioToggle(
+    selected: Boolean,
+    switching: Boolean,
+    tag: String,
+    @DrawableRes icon: Int,
+    description: String,
+    iconTag: String,
+    onClick: () -> Unit,
+) {
+    OutlinedIconToggleButton(
+        modifier = Modifier.testTag(tag),
+        checked = selected,
+        enabled = !switching,
+        onCheckedChange = { onClick() },
+        border =
+            if (selected) {
+                BorderStroke(
+                    1.dp,
+                    if (switching) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
+                )
+            } else {
+                null
+            },
+        colors =
+            IconButtonDefaults.outlinedIconToggleButtonColors(
+                checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                disabledContainerColor =
+                    if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+            ),
+    ) {
+        Icon(
+            painterResource(icon),
+            contentDescription = description,
+            modifier = Modifier.size(24.dp).testTag(iconTag),
+        )
     }
 }
 

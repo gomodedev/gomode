@@ -601,7 +601,6 @@ class VoiceChoicesSettingsTest {
                         settings,
                         repository,
                         active(),
-                        false,
                         {},
                         {},
                         edits = edits,

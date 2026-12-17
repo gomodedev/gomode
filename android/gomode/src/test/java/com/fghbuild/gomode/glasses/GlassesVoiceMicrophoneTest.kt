@@ -1,9 +1,12 @@
-// Tests that voice hears a fake Even G2's microphone while the setting is on, and the phone's after it disconnects.
+// Tests that voice hears fake Even G2 glasses unless a Bluetooth headset is connected, and the phone after they drop.
 package com.fghbuild.gomode.glasses
 
 import android.Manifest
 import android.app.Application
 import android.bluetooth.BluetoothManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Looper
 import com.fghbuild.eveng2.G2Arm
 import com.fghbuild.eveng2.G2Microphone
 import com.fghbuild.eveng2.G2Pair
@@ -22,11 +25,12 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -49,6 +53,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.AudioDeviceInfoBuilder
 
 private val G2 =
     GlassesDevice.EvenG2(
@@ -74,6 +79,9 @@ class GlassesVoiceMicrophoneTest {
     private lateinit var repository: SettingsRepository
     private val firmware = FakeG2Firmware()
     private val input = VoiceAudioInput()
+
+    // Whether a Bluetooth voice device is connected.
+    private val bluetooth = MutableStateFlow(false)
     private var packets = 0
     private lateinit var owner: GlassesOwner
 
@@ -91,23 +99,56 @@ class GlassesVoiceMicrophoneTest {
     }
 
     @Test
-    fun voiceHearsTheGlassesOnlyWhileTheSettingIsOn() =
+    fun voiceHearsTheGlassesUnlessABluetoothHeadsetIsConnected() =
         runVoiceTest {
+            bluetooth.value = true
             connect()
             val voice = Reader(this)
             assertEquals(VoiceAudioSource.PhoneMicrophone, input.source.value)
             assertFalse(firmware.microphone)
 
-            useGlassesMicrophone(true)
+            bluetooth.value = false
+            runCurrent()
             assertTrue(input.source.value is GlassesMicrophoneStream)
             assertTrue(firmware.microphone)
             speak()
             assertEquals(listOf(G2Microphone.SAMPLES_PER_PACKET * Short.SIZE_BYTES), voice.heard.map { it.size })
 
-            useGlassesMicrophone(false)
+            bluetooth.value = true
+            runCurrent()
             assertEquals(VoiceAudioSource.PhoneMicrophone, input.source.value)
             assertEquals(2, voice.phone)
             assertFalse(firmware.microphone)
+        }
+
+    @Test
+    fun aBluetoothHeadsetOrSpeakerCountsAndOtherOutputsDoNot() =
+        runTest {
+            val audio = context.getSystemService(AudioManager::class.java)
+            val reports = mutableListOf<Boolean>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                bluetoothVoiceConnected(audio).toList(reports)
+            }
+
+            fun device(type: Int) = AudioDeviceInfoBuilder.newBuilder().setType(type).build()
+            val wired = device(AudioDeviceInfo.TYPE_WIRED_HEADSET)
+            val a2dp = device(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+            val sco = device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+            val le = device(AudioDeviceInfo.TYPE_BLE_HEADSET)
+            shadowOf(audio).addOutputDevice(wired, true)
+            shadowOf(audio).addOutputDevice(a2dp, true)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(false), reports)
+
+            shadowOf(audio).addOutputDevice(sco, true)
+            shadowOf(audio).addOutputDevice(le, true)
+            shadowOf(Looper.getMainLooper()).idle()
+            shadowOf(audio).removeOutputDevice(sco, true)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(false, true), reports)
+            shadowOf(audio).removeOutputDevice(le, true)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(false, true, false), reports)
         }
 
     @Test
@@ -157,7 +198,6 @@ class GlassesVoiceMicrophoneTest {
     @Test
     fun aDisconnectReturnsVoiceToThePhoneAndTheReconnectionToTheGlasses() =
         runVoiceTest {
-            useGlassesMicrophone(true)
             connect()
             val voice = Reader(this)
             val first = input.source.value
@@ -187,7 +227,6 @@ class GlassesVoiceMicrophoneTest {
     @Test
     fun voiceHearsThePhoneWhileTheGlassesAreOffTheHead() =
         runVoiceTest {
-            useGlassesMicrophone(true)
             connect()
             val voice = Reader(this)
             assertTrue(input.source.value is GlassesMicrophoneStream)
@@ -210,7 +249,6 @@ class GlassesVoiceMicrophoneTest {
     @Test
     fun theRecorderAndVoiceHearTheGlassesTogetherAndNeitherStopsTheOther() =
         runVoiceTest {
-            useGlassesMicrophone(true)
             connect()
             val voice = Reader(this)
             val microphone = checkNotNull(owner.microphone.value)
@@ -245,17 +283,10 @@ class GlassesVoiceMicrophoneTest {
                     VoiceIssues(),
                     ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
-            val enabled = repository.settings.map { it.glassesMicrophoneForVoice }
-            backgroundScope.launch { followGlassesMicrophone(input, enabled, owner.microphone, backgroundScope) }
+            backgroundScope.launch { followGlassesMicrophone(input, owner.microphone, backgroundScope) }
+            backgroundScope.launch { bluetooth.collect(input::bluetoothConnected) }
             body()
         }
-
-    // The repository publishes the saved setting in a coroutine of its own.
-    private suspend fun TestScope.useGlassesMicrophone(enabled: Boolean) {
-        repository.updateGlassesMicrophoneForVoice(enabled)
-        repository.settings.first { it.glassesMicrophoneForVoice == enabled }
-        runCurrent()
-    }
 
     private suspend fun TestScope.connect() {
         owner.start()

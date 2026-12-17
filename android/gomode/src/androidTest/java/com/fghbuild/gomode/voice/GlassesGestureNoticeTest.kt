@@ -77,33 +77,15 @@ class GlassesGestureNoticeTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val repository = SettingsRepository(MemoryPreferences())
 
-    @Test
-    fun aDoubleTapWhileGoModeIsInTheBackgroundWithTheGlassesMicrophoneOffAsksToTurnItOn() {
-        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
-            context.packageName,
-            Manifest.permission.RECORD_AUDIO,
-        )
-        withGoMode { firmware, fixture ->
-            moveToBackground()
-            firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
-            awaitShown(firmware, context.getString(R.string.glasses_notice_turn_on_glasses_microphone))
-            assertEquals(0, fixture.sessions.size)
-        }
-    }
-
     // These glasses hold no link notification, so there is no Talk to point at.
     @Test
     fun aDoubleTapWhileGoModeIsInTheBackgroundWithDeviceRecognitionAsksToOpenIt() =
         withGoMode { firmware, fixture ->
             runBlocking {
-                repository.updateGlassesMicrophoneForVoice(true)
                 repository.updateSavedVoiceSetup(null) {
                     it.copy(preference = it.preference.withStage(SpeechStage.RECOGNITION, SpeechStageLocation.DEVICE))
                 }
-                repository.settings.first {
-                    it.glassesMicrophoneForVoice &&
-                        it.voiceSetup.effectiveRecognition == SpeechStageLocation.DEVICE
-                }
+                repository.settings.first { it.voiceSetup.effectiveRecognition == SpeechStageLocation.DEVICE }
             }
             moveToBackground()
             firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)

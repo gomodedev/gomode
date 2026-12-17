@@ -13,7 +13,6 @@ import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.eveng2.testing.fakeG2Scanner
 import com.fghbuild.gomode.GoModeApplication
-import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SpeechStage
 import com.fghbuild.gomode.data.SpeechStageLocation
@@ -84,8 +83,7 @@ private class LockedVoiceScenario(
         repository.updateSavedVoiceSetup(null) {
             it.copy(preference = it.preference.copy(mode = VoiceSetupMode.FOLLOW_GATEWAY))
         }
-        repository.updateGlassesMicrophoneForVoice(false)
-        repository.settings.first { it.activeServiceURL.isNotBlank() && !it.glassesMicrophoneForVoice }
+        repository.settings.first { it.activeServiceURL.isNotBlank() }
         val scope = MainScope()
         val glasses =
             GlassesOwner(
@@ -113,8 +111,7 @@ private class LockedVoiceScenario(
         handshake("ready")
         check(!app.activityStarted.value) { "an Activity started while the phone was locked" }
 
-        gesture(app.getString(R.string.glasses_notice_turn_on_glasses_microphone))
-        repository.updateGlassesMicrophoneForVoice(true)
+        // The emulator has no Bluetooth headset, so voice hears the glasses.
         withTimeout(TIMEOUT_MS) { app.voiceAudioInput.source.first { it is VoiceAudioSource.Stream } }
 
         repository.updateSavedVoiceSetup(null) {
