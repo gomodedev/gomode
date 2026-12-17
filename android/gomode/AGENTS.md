@@ -70,6 +70,9 @@ resets prompt state outside the app process before each case, runs each case in
 its own process, and restores the prior microphone grant.
 Use `@ModelFreeSpeech` with `ModelFreeSpeechRule` when a case needs the controlled
 platform recognizer. No downloaded speech or language models are required.
+`ShellNotifications` posts through `cmd notification post`, which cannot set
+ongoing, a category, or promotion; cover those with Robolectric and real
+`Notification` objects.
 
 CI runs `make android-e2e-ci`, which reuses the APKs built by `make android-test`
 and skips `@LocalEmulatorOnly` cases; each instrumentation APK declares its own
