@@ -95,6 +95,7 @@ internal sealed interface GlassesLink {
             when (this) {
                 Disconnected -> "Not connected"
                 Connecting -> "Connecting"
+                NotWorn -> "Not worn"
                 is Connected -> "Connected"
                 is Reconnecting -> "Reconnecting"
             }
@@ -111,6 +112,10 @@ internal sealed interface GlassesLink {
                     "Waiting for pairing or connection"
                 }
 
+                NotWorn -> {
+                    "Put them on to finish connecting."
+                }
+
                 is Reconnecting -> {
                     when (problem) {
                         GlassesProblem.UNREACHABLE -> "Not reachable. Turn them on and keep them close. Retrying."
@@ -122,6 +127,9 @@ internal sealed interface GlassesLink {
     data object Disconnected : GlassesLink
 
     data object Connecting : GlassesLink
+
+    /** An attempt reached the glasses, which report that nobody wears them, and waits until somebody does. */
+    data object NotWorn : GlassesLink
 
     /**
      * The glasses are up and show [display], one screen of which shows what [screenFit] fits.
@@ -858,7 +866,8 @@ internal class GlassesOwner(
             }
             val ending =
                 try {
-                    val glasses = if (background) connectInBackground(connect) else connect(false)
+                    val glasses =
+                        reportingWear { if (background) connectInBackground(connect) else connect(false) }
                     retryDelayMs = RECONNECT_INITIAL_DELAY_MS
                     showUntilClosed(glasses)
                 } catch (e: GlassesException) {
@@ -878,6 +887,30 @@ internal class GlassesOwner(
             background = true
         }
     }
+
+    // Runs [attempt], showing GlassesLink.NotWorn while the Even G2 it connects reports nobody wears it:
+    // that firmware has opened no page while unworn, so the attempt waits for the wearer. G2Glasses
+    // reports no wear outside its session, so a Halo attempt never shows it.
+    private suspend fun reportingWear(attempt: suspend () -> GlassesDisplay): GlassesDisplay =
+        coroutineScope {
+            val watch =
+                launch {
+                    g2.wearing.collect { worn ->
+                        mutableState.update {
+                            when {
+                                worn == false -> it.copy(link = GlassesLink.NotWorn)
+                                it.link == GlassesLink.NotWorn -> it.copy(link = GlassesLink.Connecting)
+                                else -> it
+                            }
+                        }
+                    }
+                }
+            try {
+                attempt()
+            } finally {
+                watch.cancel()
+            }
+        }
 
     // A background attempt, armed while Bluetooth is on and abandoned when it turns off.
     // TODO(hardware): Hypothesis, unverified on a phone: turning Bluetooth off drops a pending

@@ -30,8 +30,10 @@
 // both arms at once, ends any pause before the next page or presents the open page's frame again,
 // and then sends READY, so the page returns instead of the stock dashboard. A head-up wake is not claimed: the
 // firmware launches the stock dashboard 400 ms later, as without the lease.
-// A dropped link or a missing or refused reply ends the session with a G2CloseCause. From the
-// moment the create request is written, the page may be open: unless the right link is gone or
+// A dropped link or a missing or refused reply ends the session with a G2CloseCause, except an
+// unanswered create request: the session counts it as a page that closed before it settled, keeps
+// the link, and creates the next page after that pause, or as soon as the right arm reports the
+// glasses worn. From the moment the create request is written, the page may be open: unless the right link is gone or
 // the glasses closed the page, every exit shuts it down before both links close, so a quick
 // reconnect over a link Android keeps alive does not meet an open page.
 //
@@ -226,6 +228,9 @@ internal class G2Session(
 
     // Wakes the battery poll when the glasses enter the case.
     private val docked = Channel<Unit>(Channel.CONFLATED)
+
+    // Ends the pause before the next page when an arm reports the glasses worn.
+    private val donned = Channel<Unit>(Channel.CONFLATED)
 
     // Both arms' microphone packets, in arrival order, for one decoder.
     private val audio = Channel<G2AudioPacket>(AUDIO_CAPACITY, BufferOverflow.DROP_OLDEST)
@@ -508,6 +513,7 @@ internal class G2Session(
         G2SensorCodec.wearing(message)?.let { worn ->
             log("Even G2 $side reports the glasses ${if (worn) "worn" else "not worn"}: ${message.payload.hex()}")
             updateSensors { it.copy(wearing = worn) }
+            if (worn) donned.trySend(Unit)
         }
         G2SensorCodec.light(message)?.let { light ->
             if (lightReports++ == 0L) log("Even G2 first light report from $side, $light: ${message.payload.hex()}")
@@ -917,10 +923,14 @@ internal class G2Session(
         val session = ids.session()
         // Set before the request is written: the page may open even when its ACK never arrives.
         pageSession = session
-        // TODO(hardware): Compare logs from the first create after connecting, which can go
-        // unanswered, and the next attempt, which has been observed to acknowledge immediately.
         log("Even G2 page $session requested")
-        command(G2HubCommand.CREATE_PAGE) { magic, sync -> G2EvenHub.createPage(page, text, session, magic, sync) }
+        try {
+            command(G2HubCommand.CREATE_PAGE) { magic, sync -> G2EvenHub.createPage(page, text, session, magic, sync) }
+        } catch (e: G2Closed) {
+            if (e.reason != G2CloseCause.CommandTimedOut(G2HubCommand.CREATE_PAGE)) throw e
+            log("Even G2 page $session unanswered, wearing=${sensors.wearing}")
+            throw G2PageClosed()
+        }
         log("Even G2 page $session acknowledged")
         val shown =
             if (firmware is G2Firmware.Faceclaw) {
@@ -952,15 +962,18 @@ internal class G2Session(
         }
     }
 
-    // TODO(hardware): Why the glasses close the page is not established. On a pair on 2.3.0.24 with
-    // Faceclaw/45, putting the glasses back on brought an exit (7) with no reason 0.5 s after the
-    // right arm reported them worn, and the next create was acknowledged within a second, so the
-    // page came back without a tap on the phone; hypotheses are the stock wear handler, the stock
-    // heartbeat timeout, and the stock quit dialog. The host log now shows each exit's type, source, and reason
-    // (field 4), and each create's request and acknowledgement: on a pair, take them off and on and
-    // record whether the create is acknowledged while they are off. If the firmware refuses or
-    // closes pages until they are worn again, create the next page on the wear event instead of
-    // after these pauses; if it never answers that create, the session ends with CommandTimedOut.
+    // TODO(hardware): Why the glasses close the page, or leave its create unanswered, is not
+    // established. On a pair on 2.3.0.24 with Faceclaw/45, putting the glasses back on brought an exit
+    // (7) with no reason 0.5 s after the right arm reported them worn, and the next create was
+    // acknowledged within a second, so the page came back without a tap on the phone; hypotheses are
+    // the stock wear handler, the stock heartbeat timeout, and the stock quit dialog. On the same pair,
+    // two sessions in a row, each the first create after connecting, went unanswered while the right
+    // arm reported the glasses not worn; before this pause existed, each ended its session. Hypothesis:
+    // the firmware answers no create while nobody wears the glasses. The log shows each exit's type,
+    // source, and reason (field 4), and each create's request, acknowledgement, or "unanswered" with
+    // the wear state: on a pair, leave the glasses off while connecting, then put them on, and record
+    // whether the create after the wear event is acknowledged. If an unanswered create while worn
+    // follows an acknowledged one, the first-create hypothesis holds instead.
 
     /** Keep a page open, forever: create one with the latest content and, each time it closes, the next. */
     private suspend fun servePages(
@@ -992,12 +1005,22 @@ internal class G2Session(
             }
             if (pause > 0) {
                 log("Even G2 page reopens in $pause ms")
-                // A claimed wake ends the pause: the wearer asked for the page.
+                // Only a wear report from the pause ends it.
+                donned.tryReceive()
+                // A claimed wake or the glasses going on ends the pause: the wearer wants the page.
                 withTimeoutOrNull(pause) {
-                    while (claimedWake == null) {
+                    var worn = false
+                    while (!worn && claimedWake == null) {
                         select<Unit> {
-                            inbox.onReceive { accept(it) }
+                            inbox.onReceive {
+                                try {
+                                    accept(it)
+                                } catch (_: G2PageClosed) {
+                                    // The page of an unanswered create opened and closed: the next one follows.
+                                }
+                            }
                             claims.onReceive { claimedWake = it }
+                            donned.onReceive { worn = true }
                         }
                     }
                 }

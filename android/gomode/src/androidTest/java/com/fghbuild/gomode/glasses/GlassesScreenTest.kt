@@ -1,4 +1,4 @@
-// Exercises the glasses screen from native settings: scanning, auto-connect, and Halo and Even G2 links that outlive their Activity.
+// Glasses screen from native settings: scan, auto-connect, retry, and Halo and Even G2 links outliving their Activity.
 package com.fghbuild.gomode.glasses
 
 import android.Manifest
@@ -18,6 +18,7 @@ import androidx.test.rule.GrantPermissionRule
 import com.fghbuild.eveng2.G2Arm
 import com.fghbuild.eveng2.G2ArmConnector
 import com.fghbuild.eveng2.G2ArmLink
+import com.fghbuild.eveng2.G2Exception
 import com.fghbuild.eveng2.G2Pair
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.gomode.GOMODE_DEFAULT_TIMEOUT_MS
@@ -27,10 +28,12 @@ import com.fghbuild.gomode.data.GlassesDevice
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicInteger
 
 // Documentation-range addresses that no glasses answer to.
 private const val UNREACHABLE_ADDRESS = "00:00:5E:00:53:01"
@@ -104,6 +107,23 @@ class GlassesScreenTest : GoModeE2eTestBase() {
         savedGlassesStayLinkedAcrossActivityReplacement(GlassesDevice.EvenG2(UNREACHABLE_G2), UNREACHABLE_SERIAL)
     }
 
+    @Test
+    fun retryNowConnectsSavedGlassesThatWaitToReconnectAtOnce() {
+        val arms = RefusingG2Arms()
+        app.g2ArmConnector = arms
+        runBlocking { app.settingsRepository.updateGlasses(GlassesDevice.EvenG2(UNREACHABLE_G2)) }
+        openGlassesScreen()
+        waitForTag("gomode-glasses-connect")
+        composeRule.onNodeWithTag("gomode-glasses-connect").performClick()
+        // The direct attempt fails, and the next one waits for the glasses to advertise.
+        waitForTag("gomode-glasses-retry")
+        val direct = arms.direct.get()
+
+        composeRule.onNodeWithTag("gomode-glasses-retry").performClick()
+        composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { arms.direct.get() > direct }
+        assertEquals(GlassesDevice.EvenG2(UNREACHABLE_G2), app.settingsRepository.settings.value.glasses)
+    }
+
     // Halo connects through the platform's Bluetooth stack, which retries the unreachable glasses; Even G2
     // arms wait in PendingG2Arms. Either way the link stays connecting until Disconnect.
     private fun savedGlassesStayLinkedAcrossActivityReplacement(
@@ -161,4 +181,21 @@ private object PendingG2Arms : G2ArmConnector {
         arm: G2Arm,
         background: Boolean,
     ): G2ArmLink = awaitCancellation()
+}
+
+// Arms that refuse a direct connection at once and leave a background one pending; [direct] counts
+// the direct attempts.
+private class RefusingG2Arms : G2ArmConnector {
+    val direct = AtomicInteger()
+
+    override suspend fun bond(arm: G2Arm) = Unit
+
+    override suspend fun connect(
+        arm: G2Arm,
+        background: Boolean,
+    ): G2ArmLink {
+        if (background) awaitCancellation()
+        direct.incrementAndGet()
+        throw G2Exception("unreachable")
+    }
 }

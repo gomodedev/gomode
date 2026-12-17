@@ -518,16 +518,54 @@ class G2GlassesTest {
         }
 
     @Test
-    fun unansweredCreateShutsThePageDown() =
+    fun anUnansweredCreateKeepsTheLinkAndCreatesThePageAgain() =
         runTest {
             val firmware = FakeG2Firmware()
             firmware.answersCreate = false
             val glasses = G2Glasses(firmware.connector, backgroundScope)
             val connection = glasses.connect(pair)
-            assertEquals(G2CloseCause.CommandTimedOut(G2HubCommand.CREATE_PAGE), connection.closeCause())
-            // The create request may have opened the page although its ACK never came.
-            assertEquals(listOf("RIGHT create ", "RIGHT shutdown"), firmware.requests.drop(4).map { it.toString() })
-            assertTrue(firmware.links.all { it.closed })
+            val states = record(connection)
+            val creates = { firmware.requests.count { it.kind == "create" } }
+            runCurrent()
+            assertEquals(1, creates())
+
+            // The next create follows the reply deadline and the first pause.
+            advanceTimeBy(G2Protocol.COMMAND_TIMEOUT_MS + G2Protocol.PAGE_RETURN_DELAY_MS - 1)
+            runCurrent()
+            assertEquals(1, creates())
+            firmware.answersCreate = true
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(2, creates())
+            connection.await { it is G2State.Ready }
+            assertTrue(states.none { it is G2State.Closed })
+            assertEquals(2, firmware.links.size)
+            assertTrue(firmware.links.none { it.closed })
+        }
+
+    @Test
+    fun theGlassesGoingOnEndThePauseAfterAnUnansweredCreate() =
+        runTest {
+            val firmware = FakeG2Firmware()
+            firmware.answersCreate = false
+            val glasses = G2Glasses(firmware.connector, backgroundScope)
+            val connection = glasses.connect(pair)
+            val creates = { firmware.requests.count { it.kind == "create" } }
+            runCurrent()
+
+            // A wear report before the pause does not end it.
+            firmware.wear(true)
+            advanceTimeBy(G2Protocol.COMMAND_TIMEOUT_MS)
+            runCurrent()
+            assertEquals(1, creates())
+
+            firmware.wear(false)
+            firmware.answersCreate = true
+            firmware.wear(true)
+            runCurrent()
+            assertEquals(2, creates())
+            connection.await { it is G2State.Ready }
+            assertEquals(G2Protocol.COMMAND_TIMEOUT_MS, currentTime)
         }
 
     @Test

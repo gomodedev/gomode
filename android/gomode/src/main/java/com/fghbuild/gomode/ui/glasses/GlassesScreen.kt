@@ -229,10 +229,13 @@ internal fun GlassesScreen(
                 )
             }
             state.devices.forEach { scanned ->
+                val ours = scanned.device == saved
                 GlassesRow(
                     scanned = scanned,
-                    // The saved glasses already have the connection, or are getting it.
-                    linked = scanned.device == saved && state.link != GlassesLink.Disconnected,
+                    // The saved glasses already have the connection, or are getting it; while they wait to
+                    // reconnect, their row retries at once.
+                    action = if (ours && state.link is GlassesLink.Reconnecting) "Retry" else "Connect",
+                    enabled = !ours || state.link == GlassesLink.Disconnected || state.link is GlassesLink.Reconnecting,
                     onConnect = { withBluetooth { connect(scanned.device) } },
                 )
             }
@@ -289,6 +292,10 @@ private fun SavedGlassesRow(
                         "gomode-glasses-open-inputs",
                         onOpenInputs,
                     )
+                    if (state.link is GlassesLink.Reconnecting) {
+                        // Connecting again at once ends the wait between attempts.
+                        LabeledIconButton(R.drawable.ic_refresh, "Retry now", "gomode-glasses-retry", onConnect)
+                    }
                     if (state.link == GlassesLink.Disconnected) {
                         LabeledIconButton(R.drawable.ic_link, "Connect", "gomode-glasses-connect", onConnect)
                     } else {
@@ -455,7 +462,8 @@ private fun LabeledIconButton(
 @Composable
 private fun GlassesRow(
     scanned: ScannedGlasses,
-    linked: Boolean,
+    action: String,
+    enabled: Boolean,
     onConnect: () -> Unit,
 ) {
     // An Even G2's name already holds its serial, which tells pairs apart; a Halo needs its address.
@@ -468,8 +476,8 @@ private fun GlassesRow(
         modifier = Modifier.testTag("gomode-glasses-found"),
         supportingContent = detail?.let { { Text(it) } },
         trailingContent = {
-            Button(onClick = onConnect, enabled = !linked) {
-                Text("Connect")
+            Button(onClick = onConnect, enabled = enabled) {
+                Text(action)
             }
         },
     ) {

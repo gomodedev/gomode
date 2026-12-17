@@ -144,6 +144,12 @@
 
 ## Fixes
 
+- Even G2 glasses that connect while nobody wears them keep their link. The glasses left Go Mode's page
+  unanswered, and the session dropped the link and reconnected up to a minute later, over and over. The
+  session now asks again after a pause and at once when the glasses go on; the Android **Glasses** screen
+  says **Put them on to finish connecting.** meanwhile.
+- The Android **Glasses** screen offers **Retry now** beside glasses that wait to reconnect, and a scan's row
+  for them reads **Retry**. Before, the row's **Connect** stayed disabled and the wait lasted up to a minute.
 - Even G2 glasses connected right after a disconnection keep their connection. The previous connection's
   teardown ended the new session, so the glasses stopped showing anything while Go Mode still reported them
   connected.
