@@ -99,9 +99,6 @@ func (b *realtimeBridgeBackend) newProvider(ctx context.Context) (genai.Provider
 	if b.apiKey != "" {
 		opts = append(opts, genai.ProviderOptionAPIKey(b.apiKey))
 	}
-	if b.provider == "gemini" {
-		opts = append(opts, genai.ProviderOptionModalities{genai.ModalityAudio})
-	}
 	cfg := voicegateway.ModelConfig{Provider: b.provider, Server: b.server, Model: b.model}
 	return cfg.NewProvider(ctx, opts...)
 }
