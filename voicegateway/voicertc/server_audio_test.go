@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/coder/websocket"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 func TestGeminiAudioGate(t *testing.T) {
@@ -97,7 +97,7 @@ func TestGeminiAudioGate(t *testing.T) {
 				t.Errorf("stream %d: got %d bytes want %d", i, len(streams[i]), len(want[i]))
 			}
 		}
-		sink.waitForKind(t, voicev2.MessageKindError, 1)
+		sink.waitForKind(t, voicev3.MessageKindError, 1)
 		if err := s.acceptMicPCM(t.Context(), speech); err == nil {
 			t.Fatal("closed provider accepted audio")
 		}

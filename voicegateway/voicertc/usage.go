@@ -8,7 +8,7 @@ import (
 	"encoding/hex"
 	"sync"
 
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	"github.com/maruel/genai"
 )
 
@@ -18,11 +18,11 @@ import (
 // from publishing snapshots out of order.
 type usageTracker struct {
 	mu            sync.Mutex
-	totals        voicev2.TokenUsage
+	totals        voicev3.TokenUsage
 	contextTokens *int64
 	contextWindow *int64
-	lastResponse  *voicev2.TokenUsage
-	responses     map[string]voicev2.TokenUsage
+	lastResponse  *voicev3.TokenUsage
+	responses     map[string]voicev3.TokenUsage
 	responseOrder []string
 }
 
@@ -39,14 +39,14 @@ type usageObservation struct {
 	counts   genai.Usage
 }
 
-func (t *usageTracker) observe(id, provider, model, responseID string, u *genai.Usage) voicev2.SessionUsage {
-	msg := voicev2.SessionUsage{Kind: voicev2.MessageKindSessionUsage, SessionID: id, Provider: provider, Model: model}
+func (t *usageTracker) observe(id, provider, model, responseID string, u *genai.Usage) voicev3.SessionUsage {
+	msg := voicev3.SessionUsage{Kind: voicev3.MessageKindSessionUsage, SessionID: id, Provider: provider, Model: model}
 	if reportedTokens(u) {
 		// genai uses an all-zero Usage when counts are unavailable. Core counts
 		// accompanying a core-token report can legitimately be zero. A breakdown
 		// alone does not establish that input/output were reported. Optional
 		// breakdowns cannot distinguish an unreported value from zero.
-		last := voicev2.TokenUsage{}
+		last := voicev3.TokenUsage{}
 		if u.InputTokens > 0 || u.OutputTokens > 0 || u.TotalTokens > 0 {
 			last.InputTokens = new(u.InputTokens)
 			last.OutputTokens = new(u.OutputTokens)
@@ -57,10 +57,10 @@ func (t *usageTracker) observe(id, provider, model, responseID string, u *genai.
 		if u.ReasoningTokens > 0 {
 			last.ReasoningTokens = new(u.ReasoningTokens)
 		}
-		var previous voicev2.TokenUsage
+		var previous voicev3.TokenUsage
 		if responseID != "" {
 			if t.responses == nil {
-				t.responses = make(map[string]voicev2.TokenUsage)
+				t.responses = make(map[string]voicev3.TokenUsage)
 			}
 			var exists bool
 			previous, exists = t.responses[responseID]
@@ -126,7 +126,7 @@ func gatewayResponseID(sessionID, responseID string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func adjustUsage(dst *voicev2.TokenUsage, previous, next voicev2.TokenUsage) {
+func adjustUsage(dst *voicev3.TokenUsage, previous, next voicev3.TokenUsage) {
 	adjust := func(total **int64, before, after *int64) {
 		if after == nil {
 			return

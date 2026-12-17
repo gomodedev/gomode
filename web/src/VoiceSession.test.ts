@@ -46,7 +46,7 @@ import {
   type SessionSetup,
   type VoiceRTCAnswerResp,
   type VoiceRTCDiagnosticsResp,
-} from "../../sdk/voicegateway/ts/v2/types.gen";
+} from "../../sdk/voicegateway/ts/v3/types.gen";
 
 class FakePeerConnection extends EventTarget {
   readonly sender = { track: { kind: "audio" }, replaceTrack: vi.fn(async (_track: MediaStreamTrack) => {}) };
@@ -633,7 +633,7 @@ describe("VoiceSession", () => {
       expect(FakeRecognition.instances).toHaveLength(0);
       const cancel = vi.spyOn(fakeSynthesis, "cancel");
       // The gateway's new VAD onset must stop playback even after generation is idle.
-      message({ kind: "interrupted", source: "user" });
+      message({ kind: "interrupted" });
       expect(cancel).toHaveBeenCalled();
       expect(session.state.speaking).toBe(false);
       message({ kind: "transcript.delta", speaker: "user", text: "Next question" });
@@ -708,7 +708,7 @@ describe("VoiceSession", () => {
         false,
       );
       session.setMicrophoneMode("listening");
-      message({ kind: "interrupted", source: "user" });
+      message({ kind: "interrupted" });
       expect(session.state.speaking).toBe(false);
       fakeSynthesis.voices = [{ voiceURI: "chosen", name: "Chosen", lang: "en-US" } as SpeechSynthesisVoice];
       fakeSynthesis.dispatchEvent(new Event("voiceschanged"));
@@ -777,7 +777,7 @@ describe("VoiceSession", () => {
       await vi.waitFor(() =>
         expect(channel.send.mock.calls.some(([text]) => JSON.parse(text as string).kind === "tool.result")).toBe(true),
       );
-      message({ kind: "interrupted", source: "user" });
+      message({ kind: "interrupted" });
       recognition.result([["Interrupt", true]]);
       recognition.end();
       expect(channel.send.mock.calls.slice(-2).map(([text]) => JSON.parse(text as string))).toEqual([
@@ -2174,7 +2174,7 @@ describe("VoiceSession", () => {
 
     await vi.waitFor(() =>
       expect(closeRequests).toEqual([
-        { url: `${window.location.origin}/api/voicegateway/v2/voice/rtc/late-session`, authorization: null },
+        { url: `${window.location.origin}/api/voicegateway/v3/voice/rtc/late-session`, authorization: null },
       ]),
     );
     expect(FakePeerConnection.dataChannels[0]?.send).not.toHaveBeenCalled();
@@ -2214,7 +2214,7 @@ describe("VoiceSession", () => {
     await vi.waitFor(() =>
       expect(closeRequests).toEqual([
         {
-          url: "https://voice.example.com/api/voicegateway/v2/voice/rtc/late-external-session",
+          url: "https://voice.example.com/api/voicegateway/v3/voice/rtc/late-external-session",
           authorization: `Bearer ${serviceToken("user-1", 2)}`,
         },
       ]),
@@ -2267,10 +2267,7 @@ describe("VoiceSession", () => {
       channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: "speech.ended" }) }));
       expect(session.state.microphoneMode).toBe("listening");
       expect(outgoingMicrophoneTrack()?.enabled).toBe(true);
-      for (const end of [
-        { kind: "interrupted", source: "user" },
-        { kind: "turn.status", state: "idle" },
-      ]) {
+      for (const end of [{ kind: "interrupted" }, { kind: "turn.status", state: "idle" }]) {
         dispatchToolCall(channel, "mute-again", "mute");
         expect(outgoingMicrophoneTrack()?.enabled).toBe(false);
         channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify(end) }));
@@ -2363,6 +2360,70 @@ describe("VoiceSession", () => {
       expect(session.state.transcript).not.toEqual(
         expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining("[save]") })]),
       );
+    } finally {
+      session.disconnect();
+    }
+  });
+
+  it("declares only read-only MCP tools readOnly and async", () => {
+    const tools = voiceToolDeclarations(
+      [
+        { name: "lookup", description: "Look up", inputSchema: {}, annotations: { readOnlyHint: true } },
+        {
+          name: "write",
+          description: "Write",
+          inputSchema: {},
+          annotations: { readOnlyHint: false, idempotentHint: true },
+        },
+        { name: "plain", description: "Plain", inputSchema: {} },
+      ],
+      [{ name: "select_item", description: "Select", parameters: {} }],
+    );
+    expect(Object.fromEntries(tools.map((tool) => [tool.name, [tool.readOnly, tool.async]]))).toEqual({
+      select_item: [undefined, undefined],
+      hang_up: [undefined, undefined],
+      mute: [undefined, undefined],
+      lookup: [true, true],
+      write: [undefined, undefined],
+      plain: [undefined, undefined],
+    });
+  });
+
+  it("aborts the call tool.cancel names and sends no result for it", async () => {
+    const signals = new Map<string, AbortSignal>();
+    const answers = new Map<string, () => void>();
+    mcpMocks.mcpCallTool.mockImplementation((name, _args, _opts, signal) => {
+      if (signal === undefined) throw new Error("tool call without a cancellation signal");
+      signals.set(name, signal);
+      return new Promise((resolve, reject) => {
+        // fetch rejects once its signal aborts, as MCP cancellation closes the response stream.
+        signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        answers.set(name, () => resolve({ structuredContent: { tool: name } }));
+      });
+    });
+    const session = createVoiceSession({ chime: silentChime() });
+    try {
+      await session.connect();
+      const channel = FakePeerConnection.dataChannels[0];
+      channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
+      dispatchToolCall(channel, "call-1", "lookup");
+      dispatchToolCall(channel, "call-2", "status");
+      await vi.waitFor(() => expect(signals.size).toBe(2));
+      channel?.onmessage?.(
+        new MessageEvent("message", { data: JSON.stringify({ kind: "tool.cancel", id: "call-1" }) }),
+      );
+      expect(signals.get("lookup")?.aborted).toBe(true);
+      expect(signals.get("status")?.aborted).toBe(false);
+      answers.get("status")?.();
+      await vi.waitFor(() =>
+        expect(channel?.send).toHaveBeenCalledWith(
+          JSON.stringify({ kind: "tool.result", id: "call-2", name: "status", result: { tool: "status" } }),
+        ),
+      );
+      const sent = (channel?.send.mock.calls ?? []).map(([data]) => String(data));
+      expect(sent.filter((data) => data.includes('"call-1"'))).toEqual([]);
+      expect(session.state.transcript).toEqual([]);
+      expect(session.state.activeTool).toBeNull();
     } finally {
       session.disconnect();
     }
@@ -3217,7 +3278,7 @@ describe("VoiceSession", () => {
     await vi.waitFor(() =>
       expect(closeRequests).toEqual([
         {
-          url: "https://voice.example.com/api/voicegateway/v2/voice/rtc/session-1",
+          url: "https://voice.example.com/api/voicegateway/v3/voice/rtc/session-1",
           authorization: `Bearer ${serviceToken("user-1", 2)}`,
         },
       ]),
@@ -3244,7 +3305,7 @@ describe("VoiceSession", () => {
     await vi.waitFor(() =>
       expect(closeRequests).toEqual([
         {
-          url: "https://voice.example.com/api/voicegateway/v2/voice/rtc/session-1",
+          url: "https://voice.example.com/api/voicegateway/v3/voice/rtc/session-1",
           authorization: `Bearer ${oauthToken("user-1", 2)}`,
         },
       ]),
@@ -3271,7 +3332,7 @@ describe("VoiceSession", () => {
     await vi.waitFor(() =>
       expect(closeRequests).toEqual([
         {
-          url: "https://voice.example.com/api/voicegateway/v2/voice/rtc/session-1",
+          url: "https://voice.example.com/api/voicegateway/v3/voice/rtc/session-1",
           authorization: `Bearer ${serviceToken("user-1", 1)}`,
         },
       ]),
@@ -3301,7 +3362,7 @@ describe("VoiceSession", () => {
     await vi.waitFor(() =>
       expect(closeRequests).toEqual([
         {
-          url: "https://old-voice.example.com/api/voicegateway/v2/voice/rtc/session-1",
+          url: "https://old-voice.example.com/api/voicegateway/v3/voice/rtc/session-1",
           authorization: `Bearer ${serviceToken("user-1", 1)}`,
         },
       ]),
@@ -3334,7 +3395,7 @@ describe("VoiceSession", () => {
 
     expect(offerRequests).toEqual([
       {
-        url: "https://old-voice.example.com/api/voicegateway/v2/voice/rtc/offer",
+        url: "https://old-voice.example.com/api/voicegateway/v3/voice/rtc/offer",
         authorization: null,
         body: {
           choiceID: "gemini",
@@ -3373,7 +3434,7 @@ describe("VoiceSession", () => {
     await vi.waitFor(() =>
       expect(closeRequests).toEqual([
         {
-          url: "https://old-voice.example.com/api/voicegateway/v2/voice/rtc/late-session",
+          url: "https://old-voice.example.com/api/voicegateway/v3/voice/rtc/late-session",
           authorization: `Bearer ${serviceToken("user-1", 1)}`,
         },
       ]),
@@ -3391,7 +3452,7 @@ describe("VoiceSession", () => {
     await vi.waitFor(() =>
       expect(closeRequests).toEqual([
         {
-          url: `${window.location.origin}/api/voicegateway/v2/voice/rtc/session-1`,
+          url: `${window.location.origin}/api/voicegateway/v3/voice/rtc/session-1`,
           authorization: null,
         },
       ]),
@@ -3414,7 +3475,7 @@ describe("VoiceSession", () => {
     await vi.waitFor(() =>
       expect(closeRequests).toEqual([
         {
-          url: `${window.location.origin}/api/voicegateway/v2/voice/rtc/session-1`,
+          url: `${window.location.origin}/api/voicegateway/v3/voice/rtc/session-1`,
           authorization: "Bearer refreshed-token",
         },
       ]),
@@ -3457,7 +3518,7 @@ describe("VoiceSession", () => {
     await vi.waitFor(() =>
       expect(closeRequests).toEqual([
         {
-          url: `${window.location.origin}/api/voicegateway/v2/voice/rtc/session-1`,
+          url: `${window.location.origin}/api/voicegateway/v3/voice/rtc/session-1`,
           authorization: null,
         },
       ]),
@@ -3496,7 +3557,7 @@ describe("VoiceSession", () => {
       expect(diagnosticRequests).toHaveLength(1);
       expect(diagnosticRequests[0]?.authorization).toBe(`Bearer ${serviceToken("user-1", 2)}`);
       expect(diagnosticRequests[0]?.url).toBe(
-        "https://voice.example.com/api/voicegateway/v2/voice/rtc/session-1/diagnostics",
+        "https://voice.example.com/api/voicegateway/v3/voice/rtc/session-1/diagnostics",
       );
     } finally {
       session.disconnect();
@@ -4094,7 +4155,7 @@ describe("voice network recovery", () => {
       await vi.advanceTimersByTimeAsync(0);
       await vi.waitFor(() => expect(FakePeerConnection.dataChannels).toHaveLength(2));
       expect(closeRequests).toContainEqual({
-        url: `${window.location.origin}/api/voicegateway/v2/voice/rtc/session-1`,
+        url: `${window.location.origin}/api/voicegateway/v3/voice/rtc/session-1`,
         authorization: null,
       });
       FakePeerConnection.dataChannels[1]?.onopen?.();
@@ -4402,11 +4463,11 @@ it("pins the gateway base path for RTC signaling and cleanup", async () => {
   await session.connect();
   expect(prepareSession).toHaveBeenCalledOnce();
   expect(prepareSession.mock.calls[0]?.[0]).toBe(session.conversationID);
-  expect(offerRequests[0]?.url).toBe(window.location.origin + "/test/api/voicegateway/v2/voice/rtc/offer");
+  expect(offerRequests[0]?.url).toBe(window.location.origin + "/test/api/voicegateway/v3/voice/rtc/offer");
   configureVoiceGateway("/replacement/", null);
   session.disconnect();
   expect(retireSession).toHaveBeenCalledExactlyOnceWith(session.conversationID);
   await vi.waitFor(() =>
-    expect(closeRequests[0]?.url).toBe(window.location.origin + "/test/api/voicegateway/v2/voice/rtc/session-1"),
+    expect(closeRequests[0]?.url).toBe(window.location.origin + "/test/api/voicegateway/v3/voice/rtc/session-1"),
   );
 });

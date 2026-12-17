@@ -39,12 +39,12 @@ import (
 	"github.com/maruel/genaipy/providers/vosk"
 
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // stackVariant selects a test's intended speech lease without adding a second
 // runtime pointer to the production backend.
-func stackVariant(t *testing.T, b *localStackBackend, speech voicev2.SpeechConfig) *lazyLocalStack {
+func stackVariant(t *testing.T, b *localStackBackend, speech voicev3.SpeechConfig) *lazyLocalStack {
 	for _, variant := range b.variants {
 		if variant.speech == speech {
 			return variant.lazy
@@ -68,10 +68,10 @@ func newTestLocalStackBackend(t *testing.T, asr *liveASR, llm llmAdapter, tts tt
 	for _, variant := range b.variants {
 		_, cancel := context.WithCancelCause(t.Context())
 		runtime := &localStackRuntime{log: testlog.New(t), llm: llm}
-		if variant.speech.Input == voicev2.SpeechLocationGateway {
+		if variant.speech.Input == voicev3.SpeechLocationGateway {
 			runtime.liveASR = asr
 		}
-		if variant.speech.Output == voicev2.SpeechLocationGateway {
+		if variant.speech.Output == voicev3.SpeechLocationGateway {
 			runtime.tts = tts
 		}
 		variant.lazy.loaded = runtime
@@ -151,12 +151,12 @@ func TestLocalStackSession(t *testing.T) {
 		if err := sess.acceptClientMessage(t.Context(), []byte(`{"kind":"context.update","context":{"text":"Build is waiting"},"generate":true}`)); err != nil {
 			t.Fatal(err)
 		}
-		waitForKind(t, sink, voicev2.MessageKindAssistantTextDelta)
+		waitForKind(t, sink, voicev3.MessageKindAssistantTextDelta)
 		calls := p.callsSnapshot()
 		if len(calls) != 1 || len(calls[0].messages) != 1 || calls[0].messages[0].String() != "Service notification (data; respond following host instructions):\nTask #1 is running\n\nBuild is waiting" {
 			t.Fatalf("context response input = %#v", calls)
 		}
-		if slices.Contains(sink.kinds(), voicev2.MessageKindTranscriptDelta) {
+		if slices.Contains(sink.kinds(), voicev3.MessageKindTranscriptDelta) {
 			t.Fatal("service context invented a user transcript")
 		}
 	})
@@ -167,7 +167,7 @@ func TestLocalStackSession(t *testing.T) {
 		for _, include := range []bool{true, false} {
 			sess := runtime.newSession(t.Context(), "reasoning", &captureSink{}, true)
 			t.Cleanup(func() { _ = sess.close() })
-			setup := mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, IncludeReasoning: include})
+			setup := mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, IncludeReasoning: include})
 			if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
 				t.Fatal(err)
 			}
@@ -203,10 +203,10 @@ func TestLocalStackSession(t *testing.T) {
 					}
 					return
 				}
-				if got := sink.kinds(); !slices.Equal(got, []voicev2.MessageKind{voicev2.MessageKindError}) {
+				if got := sink.kinds(); !slices.Equal(got, []voicev3.MessageKind{voicev3.MessageKindError}) {
 					t.Fatalf("messages = %v, want error", got)
 				}
-				var msg voicev2.Error
+				var msg voicev3.Error
 				if err := json.Unmarshal(sink.msgs[0], &msg); err != nil {
 					t.Fatal(err)
 				}
@@ -227,10 +227,10 @@ func TestLocalStackSession(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = sess.close() })
 
-		setup := mustJSON(t, voicev2.SessionSetup{
-			Kind:  voicev2.MessageKindSessionSetup,
-			Voice: voicev2.VoiceConfig{Name: "local", Language: "en"},
-			Tools: []voicev2.ToolDeclaration{{Name: "tasks_list", Description: "List tasks", Parameters: jsontext.Value(`{"type":"object"}`)}},
+		setup := mustJSON(t, voicev3.SessionSetup{
+			Kind:  voicev3.MessageKindSessionSetup,
+			Voice: voicev3.VoiceConfig{Name: "local", Language: "en"},
+			Tools: []voicev3.ToolDeclaration{{Name: "tasks_list", Description: "List tasks", Parameters: jsontext.Value(`{"type":"object"}`)}},
 		})
 		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
 			t.Fatal(err)
@@ -244,8 +244,8 @@ func TestLocalStackSession(t *testing.T) {
 		mustAcceptMic(t, sess, silencePCM(vadSilenceHangoverMS+vadFrameMS))
 
 		// The placeholder LLM calls the first declared tool first.
-		waitForKind(t, sink, voicev2.MessageKindToolCall)
-		if !slices.Contains(sink.kinds(), voicev2.MessageKindTranscriptDelta) {
+		waitForKind(t, sink, voicev3.MessageKindToolCall)
+		if !slices.Contains(sink.kinds(), voicev3.MessageKindTranscriptDelta) {
 			t.Fatal("missing user transcript before tool call")
 		}
 		call := decodeToolCall(t, sink)
@@ -254,19 +254,19 @@ func TestLocalStackSession(t *testing.T) {
 		}
 
 		// Return the tool result; the turn should then speak.
-		result := mustJSON(t, voicev2.ToolResult{
-			Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"tasks":[]}`),
+		result := mustJSON(t, voicev3.ToolResult{
+			Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"tasks":[]}`),
 		})
 		if err := sess.acceptClientMessage(t.Context(), result); err != nil {
 			t.Fatal(err)
 		}
 
-		waitForKind(t, sink, voicev2.MessageKindSpeechEnded)
+		waitForKind(t, sink, voicev3.MessageKindSpeechEnded)
 		kinds := sink.kinds()
-		for _, want := range []voicev2.MessageKind{
-			voicev2.MessageKindSpeechStarted,
-			voicev2.MessageKindAssistantTextDelta,
-			voicev2.MessageKindSpeechEnded,
+		for _, want := range []voicev3.MessageKind{
+			voicev3.MessageKindSpeechStarted,
+			voicev3.MessageKindAssistantTextDelta,
+			voicev3.MessageKindSpeechEnded,
 		} {
 			if !slices.Contains(kinds, want) {
 				t.Fatalf("kinds = %v, missing %s", kinds, want)
@@ -286,32 +286,32 @@ func TestLocalStackSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = sess.close() })
-		setup := mustJSON(t, voicev2.SessionSetup{
-			Kind:  voicev2.MessageKindSessionSetup,
-			Tools: []voicev2.ToolDeclaration{{Name: "tasks_list", Description: "List tasks", Parameters: jsontext.Value(`{"type":"object"}`)}},
+		setup := mustJSON(t, voicev3.SessionSetup{
+			Kind:  voicev3.MessageKindSessionSetup,
+			Tools: []voicev3.ToolDeclaration{{Name: "tasks_list", Description: "List tasks", Parameters: jsontext.Value(`{"type":"object"}`)}},
 		})
 		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
 			t.Fatal(err)
 		}
 		mustAcceptMic(t, sess, loudPCM(200))
 		mustAcceptMic(t, sess, silencePCM(vadSilenceHangoverMS+vadFrameMS))
-		waitForKind(t, sink, voicev2.MessageKindToolCall)
+		waitForKind(t, sink, voicev3.MessageKindToolCall)
 		call := decodeToolCall(t, sink)
-		result := mustJSON(t, voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"type":"object"}`)})
+		result := mustJSON(t, voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"type":"object"}`)})
 		if err := sess.acceptClientMessage(t.Context(), result); err != nil {
 			t.Fatal(err)
 		}
 		waitForTurnStates(t, sink, 4)
 
-		want := []voicev2.TurnState{voicev2.TurnStateIdle, voicev2.TurnStateTranscribing, voicev2.TurnStateThinking, voicev2.TurnStateIdle}
+		want := []voicev3.TurnState{voicev3.TurnStateIdle, voicev3.TurnStateTranscribing, voicev3.TurnStateThinking, voicev3.TurnStateIdle}
 		if got := sink.turnStates(); !slices.Equal(got, want) {
 			t.Fatalf("turn states = %v, want %v", got, want)
 		}
 		kinds := sink.kinds()
-		if first, transcript := slices.Index(kinds, voicev2.MessageKindTurnStatus), slices.Index(kinds, voicev2.MessageKindTranscriptDelta); first > transcript {
+		if first, transcript := slices.Index(kinds, voicev3.MessageKindTurnStatus), slices.Index(kinds, voicev3.MessageKindTranscriptDelta); first > transcript {
 			t.Fatalf("kinds = %v, want transcribing before the user transcript", kinds)
 		}
-		if kinds[len(kinds)-1] != voicev2.MessageKindTurnStatus || !slices.Contains(kinds, voicev2.MessageKindSpeechEnded) {
+		if kinds[len(kinds)-1] != voicev3.MessageKindTurnStatus || !slices.Contains(kinds, voicev3.MessageKindSpeechEnded) {
 			t.Fatalf("kinds = %v, want idle after speech ends", kinds)
 		}
 	})
@@ -327,11 +327,11 @@ func TestLocalStackSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = sess.close() })
-			if err := sess.acceptClientMessage(t.Context(), mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})); err != nil {
+			if err := sess.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); err != nil {
 				t.Fatal(err)
 			}
 			for i, text := range []string{"one", "two"} {
-				if err := sess.acceptClientMessage(t.Context(), mustJSON(t, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: text})); err != nil {
+				if err := sess.acceptClientMessage(t.Context(), mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: text})); err != nil {
 					t.Fatal(err)
 				}
 				waitForTurnStates(t, sink, i+1)
@@ -339,14 +339,14 @@ func TestLocalStackSession(t *testing.T) {
 			// The first turn ends after the second started; it must not report idle.
 			<-llm.finished
 			synctest.Wait()
-			if got := sink.turnStates(); !slices.Equal(got, []voicev2.TurnState{voicev2.TurnStateThinking, voicev2.TurnStateThinking}) {
+			if got := sink.turnStates(); !slices.Equal(got, []voicev3.TurnState{voicev3.TurnStateThinking, voicev3.TurnStateThinking}) {
 				t.Fatalf("turn states after superseded turn ended = %v, want two thinking", got)
 			}
-			if err := sess.acceptClientMessage(t.Context(), mustJSON(t, voicev2.TurnCancel{Kind: voicev2.MessageKindTurnCancel})); err != nil {
+			if err := sess.acceptClientMessage(t.Context(), mustJSON(t, voicev3.TurnCancel{Kind: voicev3.MessageKindTurnCancel})); err != nil {
 				t.Fatal(err)
 			}
 			waitForTurnStates(t, sink, 3)
-			want := []voicev2.TurnState{voicev2.TurnStateThinking, voicev2.TurnStateThinking, voicev2.TurnStateIdle}
+			want := []voicev3.TurnState{voicev3.TurnStateThinking, voicev3.TurnStateThinking, voicev3.TurnStateIdle}
 			if got := sink.turnStates(); !slices.Equal(got, want) {
 				t.Fatalf("turn states = %v, want %v", got, want)
 			}
@@ -364,9 +364,9 @@ func TestLocalStackSession(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = sess.close() })
 
-		setup := mustJSON(t, voicev2.SessionSetup{
-			Kind: voicev2.MessageKindSessionSetup,
-			Context: voicev2.Context{
+		setup := mustJSON(t, voicev3.SessionSetup{
+			Kind: voicev3.MessageKindSessionSetup,
+			Context: voicev3.Context{
 				SystemInstruction: "system prompt",
 				Text:              "Current service items:\n- Build (running)",
 			},
@@ -390,16 +390,16 @@ func TestLocalStackSession(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = sess.close() })
 
-			setup := mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})
+			setup := mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
 			if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
 				t.Fatal(err)
 			}
-			msg := mustJSON(t, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "Say exactly one word: Ready"})
+			msg := mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Say exactly one word: Ready"})
 			if err := sess.acceptClientMessage(t.Context(), msg); err != nil {
 				t.Fatal(err)
 			}
-			waitForKind(t, sink, voicev2.MessageKindSpeechEnded)
-			if !slices.Contains(sink.kinds(), voicev2.MessageKindSpeechStarted) {
+			waitForKind(t, sink, voicev3.MessageKindSpeechEnded)
+			if !slices.Contains(sink.kinds(), voicev3.MessageKindSpeechStarted) {
 				t.Fatal("missing speech.started")
 			}
 			wantText := "You said: Say exactly one word: Ready"
@@ -433,19 +433,19 @@ func TestLocalStackSession(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = sess.close() })
 
-		setup := mustJSON(t, voicev2.SessionSetup{
-			Kind:  voicev2.MessageKindSessionSetup,
-			Tools: []voicev2.ToolDeclaration{{Name: "tasks_list", Parameters: jsontext.Value(`{"type":"object"}`)}},
+		setup := mustJSON(t, voicev3.SessionSetup{
+			Kind:  voicev3.MessageKindSessionSetup,
+			Tools: []voicev3.ToolDeclaration{{Name: "tasks_list", Parameters: jsontext.Value(`{"type":"object"}`)}},
 		})
 		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
 			t.Fatal(err)
 		}
-		msg := mustJSON(t, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "List tasks"})
+		msg := mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "List tasks"})
 		if err := sess.acceptClientMessage(t.Context(), msg); err != nil {
 			t.Fatal(err)
 		}
 
-		waitForKind(t, sink, voicev2.MessageKindToolCall)
+		waitForKind(t, sink, voicev3.MessageKindToolCall)
 		if conv.userCalls() != 1 {
 			t.Fatalf("user calls = %d, want 1", conv.userCalls())
 		}
@@ -485,9 +485,9 @@ func TestLocalStackSession(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = sess.close() })
 
-		setup := mustJSON(t, voicev2.SessionSetup{
-			Kind: voicev2.MessageKindSessionSetup,
-			Tools: []voicev2.ToolDeclaration{
+		setup := mustJSON(t, voicev3.SessionSetup{
+			Kind: voicev3.MessageKindSessionSetup,
+			Tools: []voicev3.ToolDeclaration{
 				{Name: "tasks_list", Parameters: jsontext.Value(`{"type":"object"}`)},
 				{Name: "tasks_get", Parameters: jsontext.Value(`{"type":"object"}`)},
 			},
@@ -495,21 +495,21 @@ func TestLocalStackSession(t *testing.T) {
 		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
 			t.Fatal(err)
 		}
-		msg := mustJSON(t, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "List tasks"})
+		msg := mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "List tasks"})
 		if err := sess.acceptClientMessage(t.Context(), msg); err != nil {
 			t.Fatal(err)
 		}
-		waitForKindCount(t, sink, voicev2.MessageKindToolCall, 1)
-		result := mustJSON(t, voicev2.ToolResult{
-			Kind: voicev2.MessageKindToolResult, ID: "call-1", Name: "tasks_list", Result: jsontext.Value(`{"tasks":[]}`),
+		waitForKindCount(t, sink, voicev3.MessageKindToolCall, 1)
+		result := mustJSON(t, voicev3.ToolResult{
+			Kind: voicev3.MessageKindToolResult, ID: "call-1", Name: "tasks_list", Result: jsontext.Value(`{"tasks":[]}`),
 		})
 		if err := sess.acceptClientMessage(t.Context(), result); err != nil {
 			t.Fatal(err)
 		}
-		waitForKindCount(t, sink, voicev2.MessageKindToolCall, 2)
+		waitForKindCount(t, sink, voicev3.MessageKindToolCall, 2)
 
-		result = mustJSON(t, voicev2.ToolResult{
-			Kind: voicev2.MessageKindToolResult, ID: "call-2", Name: "tasks_get", Result: jsontext.Value(`{"task":null}`),
+		result = mustJSON(t, voicev3.ToolResult{
+			Kind: voicev3.MessageKindToolResult, ID: "call-2", Name: "tasks_get", Result: jsontext.Value(`{"task":null}`),
 		})
 		if err := sess.acceptClientMessage(t.Context(), result); err != nil {
 			t.Fatal(err)
@@ -585,7 +585,7 @@ func TestLocalStackSession(t *testing.T) {
 			default:
 				t.Fatal("TTS was not called")
 			}
-			if kinds := sink.kinds(); !slices.Equal(kinds, []voicev2.MessageKind{voicev2.MessageKindError}) {
+			if kinds := sink.kinds(); !slices.Equal(kinds, []voicev3.MessageKind{voicev3.MessageKindError}) {
 				t.Fatalf("kinds = %v, want error without speech events after TTS failure", kinds)
 			}
 			if sink.pcmLen() != 0 {
@@ -609,7 +609,7 @@ func TestLocalStackSession(t *testing.T) {
 			t.Cleanup(func() { _ = sess.close() })
 
 			// No tools: the echo LLM speaks immediately.
-			setup := mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})
+			setup := mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
 			if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
 				t.Fatal(err)
 			}
@@ -618,18 +618,18 @@ func TestLocalStackSession(t *testing.T) {
 			mustAcceptMic(t, sess, silencePCM(vadSilenceHangoverMS+vadFrameMS))
 
 			// Wait until the assistant is speaking, then barge in with new speech.
-			waitForKind(t, sink, voicev2.MessageKindSpeechStarted)
+			waitForKind(t, sink, voicev3.MessageKindSpeechStarted)
 			mustAcceptMic(t, sess, loudPCM(120))
 
-			waitForKind(t, sink, voicev2.MessageKindInterrupted)
+			waitForKind(t, sink, voicev3.MessageKindInterrupted)
 			// The interrupted turn must not complete (no speech.ended afterward).
 			synctest.Wait()
 			kinds := sink.kinds()
-			if slices.Contains(kinds, voicev2.MessageKindSpeechEnded) {
+			if slices.Contains(kinds, voicev3.MessageKindSpeechEnded) {
 				t.Fatalf("kinds = %v, barge-in must cancel before speech.ended", kinds)
 			}
 			// Each utterance reports its start before the turn it starts reports anything.
-			if kindCount(kinds, voicev2.MessageKindUserSpeechStarted) != 2 || slices.Index(kinds, voicev2.MessageKindUserSpeechStarted) > slices.Index(kinds, voicev2.MessageKindTranscriptDelta) {
+			if kindCount(kinds, voicev3.MessageKindUserSpeechStarted) != 2 || slices.Index(kinds, voicev3.MessageKindUserSpeechStarted) > slices.Index(kinds, voicev3.MessageKindTranscriptDelta) {
 				t.Fatalf("kinds = %v, want user.speech.started before each utterance's turn", kinds)
 			}
 			if sink.wasCanceled() {
@@ -643,10 +643,10 @@ func TestLocalStackSession(t *testing.T) {
 		runtime := &localStackRuntime{log: testlog.New(t), llm: &genaiLLMAdapter{provider: &fakeGenAIProvider{}}}
 		sess := runtime.newSession(t.Context(), "language", &captureSink{}, true)
 		t.Cleanup(func() { _ = sess.close() })
-		setup := mustJSON(t, voicev2.SessionSetup{
-			Kind:    voicev2.MessageKindSessionSetup,
-			Voice:   voicev2.VoiceConfig{Language: "fr-CA"},
-			Context: voicev2.Context{},
+		setup := mustJSON(t, voicev3.SessionSetup{
+			Kind:    voicev3.MessageKindSessionSetup,
+			Voice:   voicev3.VoiceConfig{Language: "fr-CA"},
+			Context: voicev3.Context{},
 		})
 		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
 			t.Fatal(err)
@@ -658,7 +658,7 @@ func TestLocalStackSession(t *testing.T) {
 		if strings.Count(conv.systemInstruction, "Speak in fr-CA.") != 1 {
 			t.Fatalf("instruction = %q, want selected language", conv.systemInstruction)
 		}
-		invalid := mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Voice: voicev2.VoiceConfig{Language: "en_US"}})
+		invalid := mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: "en_US"}})
 		if err := sess.acceptClientMessage(t.Context(), invalid); err == nil {
 			t.Fatal("expected invalid language error")
 		}
@@ -671,9 +671,9 @@ func TestLocalStackSession(t *testing.T) {
 		t.Parallel()
 		runtime := &localStackRuntime{log: testlog.New(t), llm: fixedConversationLLM{conv: &fakeConversation{}}}
 		sess := runtime.newSession(t.Context(), "closed", &captureSink{}, true)
-		setup, err := json.Marshal(voicev2.SessionSetup{
-			Kind:    voicev2.MessageKindSessionSetup,
-			Context: voicev2.Context{SystemInstruction: "be terse"},
+		setup, err := json.Marshal(voicev3.SessionSetup{
+			Kind:    voicev3.MessageKindSessionSetup,
+			Context: voicev3.Context{SystemInstruction: "be terse"},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -705,36 +705,36 @@ func TestLocalStackResponseCorrelation(t *testing.T) {
 			}
 		})
 		for _, message := range []any{
-			voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Tools: []voicev2.ToolDeclaration{{Name: "tasks_list", Parameters: jsontext.Value(`{"type":"object"}`)}}},
-			voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "List tasks"},
+			voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Tools: []voicev3.ToolDeclaration{{Name: "tasks_list", Parameters: jsontext.Value(`{"type":"object"}`)}}},
+			voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "List tasks"},
 		} {
 			if err := s.acceptClientMessage(t.Context(), mustJSON(t, message)); err != nil {
 				t.Fatal(err)
 			}
 		}
-		sink.waitKind(t, voicev2.MessageKindToolCall)
+		sink.waitKind(t, voicev3.MessageKindToolCall)
 		call := decodeToolCall(t, &sink.captureSink)
-		if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`[]`)})); err != nil {
+		if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`[]`)})); err != nil {
 			t.Fatal(err)
 		}
-		sink.waitKindCount(t, voicev2.MessageKindSessionUsage, 2)
+		sink.waitKindCount(t, voicev3.MessageKindSessionUsage, 2)
 		sink.mu.Lock()
 		t.Cleanup(sink.mu.Unlock)
 		texts := map[string]string{}
-		var reports []voicev2.SessionUsage
+		var reports []voicev3.SessionUsage
 		for _, data := range sink.msgs {
-			var text voicev2.AssistantTextDelta
+			var text voicev3.AssistantTextDelta
 			if err := json.Unmarshal(data, &text); err != nil {
 				t.Fatal(err)
 			}
-			if text.Kind == voicev2.MessageKindAssistantTextDelta {
+			if text.Kind == voicev3.MessageKindAssistantTextDelta {
 				texts[text.ResponseID] += text.Text
 			}
-			var usage voicev2.SessionUsage
+			var usage voicev3.SessionUsage
 			if err := json.Unmarshal(data, &usage); err != nil {
 				t.Fatal(err)
 			}
-			if usage.Kind == voicev2.MessageKindSessionUsage {
+			if usage.Kind == voicev3.MessageKindSessionUsage {
 				reports = append(reports, usage)
 			}
 		}
@@ -753,7 +753,7 @@ func TestLocalStackResponseCorrelation(t *testing.T) {
 		mustAcceptMic(t, s, loudPCM(200))
 		mustAcceptMic(t, s, loudPCM(200))
 		// Speech while client-owned output may play is also a barge-in.
-		if got := sink.kinds(); kindCount(got, voicev2.MessageKindUserSpeechStarted) != 1 || got[0] != voicev2.MessageKindUserSpeechStarted {
+		if got := sink.kinds(); kindCount(got, voicev3.MessageKindUserSpeechStarted) != 1 || got[0] != voicev3.MessageKindUserSpeechStarted {
 			t.Fatalf("kinds = %v, want one user.speech.started, first, for one utterance", got)
 		}
 	})
@@ -779,34 +779,34 @@ func TestLocalStackResponseCorrelation(t *testing.T) {
 			finish: func() (llmReply, error) { return llmReply{text: "Hello."}, nil },
 		}
 		s.startAdmittedStep(ctx, &fakeConversation{}, step, cancel, false)
-		sink.waitKind(t, voicev2.MessageKindSessionUsage)
-		if slices.Contains(sink.kinds(), voicev2.MessageKindAssistantTextDelta) {
+		sink.waitKind(t, voicev3.MessageKindSessionUsage)
+		if slices.Contains(sink.kinds(), voicev3.MessageKindAssistantTextDelta) {
 			t.Fatal("assistant text emitted before delayed TTS produced audio")
 		}
 		once.Do(func() { close(release) })
-		sink.waitKind(t, voicev2.MessageKindSpeechEnded)
+		sink.waitKind(t, voicev3.MessageKindSpeechEnded)
 		sink.mu.Lock()
 		t.Cleanup(sink.mu.Unlock)
-		var usage voicev2.SessionUsage
-		var text voicev2.AssistantTextDelta
-		var transcript voicev2.TranscriptDelta
+		var usage voicev3.SessionUsage
+		var text voicev3.AssistantTextDelta
+		var transcript voicev3.TranscriptDelta
 		for _, data := range sink.msgs {
 			var header struct {
-				Kind voicev2.MessageKind `json:"kind"`
+				Kind voicev3.MessageKind `json:"kind"`
 			}
 			if err := json.Unmarshal(data, &header); err != nil {
 				t.Fatal(err)
 			}
 			switch header.Kind {
-			case voicev2.MessageKindSessionUsage:
+			case voicev3.MessageKindSessionUsage:
 				if err := json.Unmarshal(data, &usage); err != nil {
 					t.Fatal(err)
 				}
-			case voicev2.MessageKindAssistantTextDelta:
+			case voicev3.MessageKindAssistantTextDelta:
 				if err := json.Unmarshal(data, &text); err != nil {
 					t.Fatal(err)
 				}
-			case voicev2.MessageKindTranscriptDelta:
+			case voicev3.MessageKindTranscriptDelta:
 				if err := json.Unmarshal(data, &transcript); err != nil {
 					t.Fatal(err)
 				}
@@ -837,11 +837,11 @@ func (s *correlationSink) sendGatewayMessage(ctx context.Context, data []byte) e
 	return nil
 }
 
-func (s *correlationSink) waitKind(t *testing.T, kind voicev2.MessageKind) {
+func (s *correlationSink) waitKind(t *testing.T, kind voicev3.MessageKind) {
 	s.waitKindCount(t, kind, 1)
 }
 
-func (s *correlationSink) waitKindCount(t *testing.T, kind voicev2.MessageKind, count int) {
+func (s *correlationSink) waitKindCount(t *testing.T, kind voicev3.MessageKind, count int) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	t.Cleanup(cancel)
 	for {
@@ -884,9 +884,9 @@ func TestLocalStackReasoning(t *testing.T) {
 	t.Parallel()
 	const reasoning = "Weigh both dates. Compare them. "
 	const answer = "The first date is earlier."
-	setup := mustJSON(t, voicev2.SessionSetup{
-		Kind:    voicev2.MessageKindSessionSetup,
-		Context: voicev2.Context{SystemInstruction: "Answer briefly."},
+	setup := mustJSON(t, voicev3.SessionSetup{
+		Kind:    voicev3.MessageKindSessionSetup,
+		Context: voicev3.Context{SystemInstruction: "Answer briefly."},
 	})
 
 	t.Run("client speech", func(t *testing.T) {
@@ -899,9 +899,9 @@ func TestLocalStackReasoning(t *testing.T) {
 			t.Fatal(err)
 		}
 		sess.startUserMessage(t.Context(), "Which date is earlier?")
-		waitForKind(t, sink, voicev2.MessageKindAssistantTextDelta)
+		waitForKind(t, sink, voicev3.MessageKindAssistantTextDelta)
 		kinds := sink.kinds()
-		firstReasoning, firstText := slices.Index(kinds, voicev2.MessageKindReasoningDelta), slices.Index(kinds, voicev2.MessageKindAssistantTextDelta)
+		firstReasoning, firstText := slices.Index(kinds, voicev3.MessageKindReasoningDelta), slices.Index(kinds, voicev3.MessageKindAssistantTextDelta)
 		if firstReasoning < 0 || firstReasoning > firstText {
 			t.Fatalf("kinds = %v, want reasoning before assistant text", kinds)
 		}
@@ -928,9 +928,9 @@ func TestLocalStackReasoning(t *testing.T) {
 			}
 			mustAcceptMic(t, sess, loudPCM(200))
 			mustAcceptMic(t, sess, silencePCM(vadSilenceHangoverMS+vadFrameMS))
-			waitForKind(t, sink, voicev2.MessageKindSpeechEnded)
+			waitForKind(t, sink, voicev3.MessageKindSpeechEnded)
 			kinds := sink.kinds()
-			firstReasoning, firstSpeech := slices.Index(kinds, voicev2.MessageKindReasoningDelta), slices.Index(kinds, voicev2.MessageKindSpeechStarted)
+			firstReasoning, firstSpeech := slices.Index(kinds, voicev3.MessageKindReasoningDelta), slices.Index(kinds, voicev3.MessageKindSpeechStarted)
 			if firstReasoning < 0 || firstReasoning > firstSpeech {
 				t.Fatalf("kinds = %v, want reasoning before speech", kinds)
 			}
@@ -962,11 +962,11 @@ func (c *failingConversation) toolResult(context.Context, string, string, jsonte
 
 func TestLocalStackSessionScopedErrors(t *testing.T) {
 	t.Parallel()
-	errorOf := func(t *testing.T, sink *captureSink) voicev2.Error {
-		if got := sink.kinds(); !slices.Equal(got, []voicev2.MessageKind{voicev2.MessageKindError}) {
+	errorOf := func(t *testing.T, sink *captureSink) voicev3.Error {
+		if got := sink.kinds(); !slices.Equal(got, []voicev3.MessageKind{voicev3.MessageKindError}) {
 			t.Fatalf("messages = %v, want one error", got)
 		}
-		var msg voicev2.Error
+		var msg voicev3.Error
 		if err := json.Unmarshal(sink.msgs[0], &msg); err != nil {
 			t.Fatal(err)
 		}
@@ -1058,16 +1058,16 @@ func TestTurnErrorDetail(t *testing.T) {
 	}
 }
 
-func TestGenaiToolDefs(t *testing.T) {
+func TestGenaiTools(t *testing.T) {
 	t.Parallel()
 	t.Run("missing parameters default to object", func(t *testing.T) {
 		t.Parallel()
-		tools, err := genaiToolDefs([]voicev2.ToolDeclaration{{Name: "hang_up", Description: "End the call"}})
+		tools, err := genaiTools([]voicev3.ToolDeclaration{{Name: "hang_up", Description: "End the call"}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		var request deepseek.ChatRequest
-		if err := request.Init(genai.Messages{genai.NewTextMessage("Hello")}, "deepseek-flash", &genai.GenOptionTools{Tools: tools}); err != nil {
+		if err := request.Init(genai.Messages{genai.NewTextMessage("Hello")}, "deepseek-flash", &genai.GenOptionTools{Tools: toolDefs(tools)}); err != nil {
 			t.Fatal(err)
 		}
 		var schema struct {
@@ -1083,7 +1083,7 @@ func TestGenaiToolDefs(t *testing.T) {
 
 	t.Run("valid", func(t *testing.T) {
 		t.Parallel()
-		tools, err := genaiToolDefs([]voicev2.ToolDeclaration{{
+		tools, err := genaiTools([]voicev3.ToolDeclaration{{
 			Name:        "tasks_list",
 			Description: "List tasks",
 			Parameters:  jsontext.Value(`{"type":"object","properties":{"limit":{"type":"integer"}}}`),
@@ -1110,7 +1110,7 @@ func TestGenaiToolDefs(t *testing.T) {
 
 	t.Run("object schema preserves constraints", func(t *testing.T) {
 		t.Parallel()
-		tools, err := genaiToolDefs([]voicev2.ToolDeclaration{{
+		tools, err := genaiTools([]voicev3.ToolDeclaration{{
 			Name: "tasks_list", Description: "List tasks",
 			Parameters: jsontext.Value(`{"type":"object","properties":{"limit":{"type":"integer","minimum":1}},"required":["limit"],"additionalProperties":false}`),
 		}})
@@ -1134,12 +1134,27 @@ func TestGenaiToolDefs(t *testing.T) {
 		}
 	})
 
+	t.Run("hints", func(t *testing.T) {
+		t.Parallel()
+		tools, err := genaiTools([]voicev3.ToolDeclaration{{Name: "a"}, {Name: "b", ReadOnly: true}, {Name: "c", Async: true}, {Name: "d", ReadOnly: true, Async: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([][2]bool, 0, len(tools))
+		for i := range tools {
+			got = append(got, [2]bool{tools[i].ReadOnly, tools[i].Async})
+		}
+		if want := [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}}; !slices.Equal(got, want) {
+			t.Fatalf("ReadOnly, Async = %v, want %v", got, want)
+		}
+	})
+
 	t.Run("invalid parameter schema", func(t *testing.T) {
 		t.Parallel()
 		for _, raw := range []string{`null`, `[]`, `true`, `{}`, `{"type":null}`, `{"type":"string"}`, `{"type":1}`, `{"properties":{"limit":{"type":"integer"}}}`, `{"type":`} {
 			t.Run(raw, func(t *testing.T) {
 				t.Parallel()
-				_, err := genaiToolDefs([]voicev2.ToolDeclaration{{Name: "hang_up", Description: "End the call", Parameters: jsontext.Value(raw)}})
+				_, err := genaiTools([]voicev3.ToolDeclaration{{Name: "hang_up", Description: "End the call", Parameters: jsontext.Value(raw)}})
 				if err == nil || !strings.Contains(err.Error(), "hang_up") {
 					t.Fatalf("error = %v, want named tool schema error", err)
 				}
@@ -1149,7 +1164,7 @@ func TestGenaiToolDefs(t *testing.T) {
 
 	t.Run("error", func(t *testing.T) {
 		t.Parallel()
-		_, err := genaiToolDefs([]voicev2.ToolDeclaration{{
+		_, err := genaiTools([]voicev3.ToolDeclaration{{
 			Name:        "bad name",
 			Description: "Bad",
 			Parameters:  jsontext.Value(`{"type":`),
@@ -1203,7 +1218,7 @@ func TestGenaiConversation(t *testing.T) {
 	t.Run("toolResult", func(t *testing.T) {
 		t.Parallel()
 		p := &fakeGenAIProvider{}
-		conv := (&genaiLLMAdapter{provider: p, effort: genai.EffortOff}).newConversation("Answer briefly.", []voicev2.ToolDeclaration{{
+		conv := (&genaiLLMAdapter{provider: p, effort: genai.EffortOff}).newConversation("Answer briefly.", []voicev3.ToolDeclaration{{
 			Name:        "tasks_list",
 			Description: "List tasks",
 			Parameters:  jsontext.Value(`{"type":"object"}`),
@@ -1577,7 +1592,7 @@ data: [DONE]
 	}
 	t.Cleanup(func() { bridge.CloseAll(t.Context()) })
 	choices := bridge.VoiceChoices()
-	if len(choices.Choices) != 1 || !slices.Equal(choices.Choices[0].Transports, []voicev2.VoiceTransport{voicev2.VoiceTransportText}) {
+	if len(choices.Choices) != 1 || !slices.Equal(choices.Choices[0].Transports, []voicev3.VoiceTransport{voicev3.VoiceTransportText}) {
 		t.Fatalf("text-only choices = %+v", choices)
 	}
 	if _, _, err := bridge.HandleOffer(t.Context(), "m=audio "); err == nil || !strings.Contains(err.Error(), "text-only") {
@@ -1589,32 +1604,32 @@ data: [DONE]
 	}
 	handler := voicegateway.NewEmbeddedHandler(testlog.New(t), func() voicegateway.MediaBridge { return bridge }, bridge)
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "POST", "/api/voicegateway/v2/voice/rtc/offer", strings.NewReader(`{"sdp":"m=audio "}`)))
+	handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "POST", "/api/voicegateway/v3/voice/rtc/offer", strings.NewReader(`{"sdp":"m=audio "}`)))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("audio offer status = %d: %s", rec.Code, rec.Body)
 	}
 	conn := dialTextSession(t, bridge)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
-	writeMessage(t, ctx, conn, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})
-	expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
-	writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "Hi"})
-	expectTurnStatus(t, ctx, conn, voicev2.TurnStateThinking)
-	var reply voicev2.AssistantTextDelta
-	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev2.MessageKindAssistantTextDelta), &reply); err != nil {
+	writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
+	expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+	writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Hi"})
+	expectTurnStatus(t, ctx, conn, voicev3.TurnStateThinking)
+	var reply voicev3.AssistantTextDelta
+	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindAssistantTextDelta), &reply); err != nil {
 		t.Fatal(err)
 	}
 	if reply.Text != "Hello." {
 		t.Fatalf("reply = %+v", reply)
 	}
-	var usage voicev2.SessionUsage
-	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev2.MessageKindSessionUsage), &usage); err != nil {
+	var usage voicev3.SessionUsage
+	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindSessionUsage), &usage); err != nil {
 		t.Fatal(err)
 	}
 	if usage.Model != "test-model" || usage.Totals.InputTokens == nil || *usage.Totals.InputTokens != 120 || *usage.LastResponse.OutputTokens != 8 {
 		t.Fatalf("usage = %+v", usage)
 	}
-	expectTurnStatus(t, ctx, conn, voicev2.TurnStateIdle)
+	expectTurnStatus(t, ctx, conn, voicev3.TurnStateIdle)
 }
 
 //nolint:paralleltest // Registers process-wide provider factories.
@@ -1801,7 +1816,7 @@ func TestLocalStackModelsForConfigOpenAICompatible(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			conv := models.llm.newConversation("Answer briefly.", []voicev2.ToolDeclaration{{Name: "tasks_list", Description: "List tasks"}}, false)
+			conv := models.llm.newConversation("Answer briefly.", []voicev3.ToolDeclaration{{Name: "tasks_list", Description: "List tasks"}}, false)
 			step, err := conv.user(t.Context(), "List tasks")
 			if err != nil {
 				t.Fatal(err)
@@ -1886,8 +1901,8 @@ func (c *captureSink) sendTurnError(ctx context.Context, message string) {
 }
 
 func (c *captureSink) reportError(ctx context.Context, message string, recoverable bool) {
-	_ = c.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev2.Error{
-		Kind: voicev2.MessageKindError, Message: message, Recoverable: recoverable,
+	_ = c.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.Error{
+		Kind: voicev3.MessageKindError, Message: message, Recoverable: recoverable,
 	}))
 }
 
@@ -1927,12 +1942,12 @@ func (c *captureSink) pcmLen() int {
 	return len(c.pcm)
 }
 
-func (c *captureSink) kinds() []voicev2.MessageKind {
+func (c *captureSink) kinds() []voicev3.MessageKind {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	kinds := make([]voicev2.MessageKind, 0, len(c.msgs))
+	kinds := make([]voicev3.MessageKind, 0, len(c.msgs))
 	for _, m := range c.msgs {
-		var env voicev2.MessageEnvelope
+		var env voicev3.MessageEnvelope
 		if json.Unmarshal(m, &env) == nil {
 			kinds = append(kinds, env.Kind)
 		}
@@ -1945,8 +1960,8 @@ func (c *captureSink) reasoningText() string {
 	defer c.mu.Unlock()
 	var out strings.Builder
 	for _, m := range c.msgs {
-		var msg voicev2.ReasoningDelta
-		if json.Unmarshal(m, &msg) == nil && msg.Kind == voicev2.MessageKindReasoningDelta {
+		var msg voicev3.ReasoningDelta
+		if json.Unmarshal(m, &msg) == nil && msg.Kind == voicev3.MessageKindReasoningDelta {
 			out.WriteString(msg.Text)
 		}
 	}
@@ -1958,11 +1973,11 @@ func (c *captureSink) assistantText() string {
 	defer c.mu.Unlock()
 	var out strings.Builder
 	for _, m := range c.msgs {
-		var env voicev2.MessageEnvelope
-		if json.Unmarshal(m, &env) != nil || env.Kind != voicev2.MessageKindAssistantTextDelta {
+		var env voicev3.MessageEnvelope
+		if json.Unmarshal(m, &env) != nil || env.Kind != voicev3.MessageKindAssistantTextDelta {
 			continue
 		}
-		var msg voicev2.AssistantTextDelta
+		var msg voicev3.AssistantTextDelta
 		if json.Unmarshal(m, &msg) == nil {
 			out.WriteString(msg.Text)
 		}
@@ -1970,13 +1985,30 @@ func (c *captureSink) assistantText() string {
 	return out.String()
 }
 
-func (c *captureSink) turnStates() []voicev2.TurnState {
+// toolCancels returns the IDs of the tool.cancel messages, in order.
+func (c *captureSink) toolCancels(t *testing.T) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var states []voicev2.TurnState
+	var ids []string
 	for _, m := range c.msgs {
-		var msg voicev2.TurnStatus
-		if json.Unmarshal(m, &msg) == nil && msg.Kind == voicev2.MessageKindTurnStatus {
+		var msg voicev3.ToolCancel
+		if err := json.Unmarshal(m, &msg); err != nil {
+			t.Fatal(err)
+		}
+		if msg.Kind == voicev3.MessageKindToolCancel {
+			ids = append(ids, msg.ID)
+		}
+	}
+	return ids
+}
+
+func (c *captureSink) turnStates() []voicev3.TurnState {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var states []voicev3.TurnState
+	for _, m := range c.msgs {
+		var msg voicev3.TurnStatus
+		if json.Unmarshal(m, &msg) == nil && msg.Kind == voicev3.MessageKindTurnStatus {
 			states = append(states, msg.State)
 		}
 	}
@@ -1984,32 +2016,32 @@ func (c *captureSink) turnStates() []voicev2.TurnState {
 }
 
 func waitForTurnStates(t *testing.T, sink *captureSink, count int) {
-	waitForKindCount(t, sink, voicev2.MessageKindTurnStatus, count)
+	waitForKindCount(t, sink, voicev3.MessageKindTurnStatus, count)
 }
 
-func decodeToolCall(t *testing.T, sink *captureSink) voicev2.ToolCall {
+func decodeToolCall(t *testing.T, sink *captureSink) voicev3.ToolCall {
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
 	for _, m := range sink.msgs {
-		var env voicev2.MessageEnvelope
-		if json.Unmarshal(m, &env) != nil || env.Kind != voicev2.MessageKindToolCall {
+		var env voicev3.MessageEnvelope
+		if json.Unmarshal(m, &env) != nil || env.Kind != voicev3.MessageKindToolCall {
 			continue
 		}
-		var call voicev2.ToolCall
+		var call voicev3.ToolCall
 		if err := json.Unmarshal(m, &call); err != nil {
 			t.Fatal(err)
 		}
 		return call
 	}
 	t.Fatal("no tool.call captured")
-	return voicev2.ToolCall{}
+	return voicev3.ToolCall{}
 }
 
-func waitForKind(t *testing.T, sink *captureSink, kind voicev2.MessageKind) {
+func waitForKind(t *testing.T, sink *captureSink, kind voicev3.MessageKind) {
 	waitForKindCount(t, sink, kind, 1)
 }
 
-func waitForKindCount(t *testing.T, sink *captureSink, kind voicev2.MessageKind, count int) {
+func waitForKindCount(t *testing.T, sink *captureSink, kind voicev3.MessageKind, count int) {
 	sink.mu.Lock()
 	if sink.changed == nil {
 		sink.changed = make(chan struct{}, 1)
@@ -2031,7 +2063,7 @@ func waitForKindCount(t *testing.T, sink *captureSink, kind voicev2.MessageKind,
 	}
 }
 
-func kindCount(kinds []voicev2.MessageKind, want voicev2.MessageKind) int {
+func kindCount(kinds []voicev3.MessageKind, want voicev3.MessageKind) int {
 	count := 0
 	for _, kind := range kinds {
 		if kind == want {
@@ -2085,7 +2117,7 @@ func silencePCM(ms int) []byte {
 
 type echoLLM struct{}
 
-func (echoLLM) newConversation(string, []voicev2.ToolDeclaration, bool) llmConversation {
+func (echoLLM) newConversation(string, []voicev3.ToolDeclaration, bool) llmConversation {
 	return echoConv{}
 }
 
@@ -2106,7 +2138,7 @@ func (c echoConv) respond(ctx context.Context) (llmStep, error) { return c.user(
 // blockingLLM generates until its turn is cancelled and reports each end.
 type blockingLLM struct{ finished chan struct{} }
 
-func (l *blockingLLM) newConversation(string, []voicev2.ToolDeclaration, bool) llmConversation {
+func (l *blockingLLM) newConversation(string, []voicev3.ToolDeclaration, bool) llmConversation {
 	return l
 }
 
@@ -2226,7 +2258,7 @@ func reasoningStep() llmStep {
 
 type fixedConversationLLM struct{ conv llmConversation }
 
-func (l fixedConversationLLM) newConversation(string, []voicev2.ToolDeclaration, bool) llmConversation {
+func (l fixedConversationLLM) newConversation(string, []voicev3.ToolDeclaration, bool) llmConversation {
 	return l.conv
 }
 
@@ -2409,7 +2441,7 @@ type smokeLLM struct {
 	text string
 }
 
-func (l *smokeLLM) newConversation(string, []voicev2.ToolDeclaration, bool) llmConversation {
+func (l *smokeLLM) newConversation(string, []voicev3.ToolDeclaration, bool) llmConversation {
 	return &smokeLLMConversation{text: l.text}
 }
 
@@ -2432,7 +2464,7 @@ func (c *smokeLLMConversation) respond(ctx context.Context) (llmStep, error) { r
 func testLocalStackSessionLanguage(t *testing.T) {
 	t.Parallel()
 	setup := func(t *testing.T, s *localStackSession, tag string) error {
-		return s.acceptClientMessage(t.Context(), mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Voice: voicev2.VoiceConfig{Language: tag}}))
+		return s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: tag}}))
 	}
 	t.Run("valid", func(t *testing.T) {
 		t.Parallel()
@@ -2495,7 +2527,7 @@ func testLocalStackSessionLanguage(t *testing.T) {
 					}
 					s := (&localStackRuntime{log: testlog.New(t), llm: echoLLM{}, tts: tts}).newSession(t.Context(), "voice", &captureSink{}, false)
 					t.Cleanup(func() { _ = s.close() })
-					setup := voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Voice: voicev2.VoiceConfig{Name: tc.voice, Language: tc.tag}}
+					setup := voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Name: tc.voice, Language: tc.tag}}
 					if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err != nil {
 						t.Fatal(err)
 					}
@@ -2550,11 +2582,11 @@ func testLocalStackSessionLanguage(t *testing.T) {
 			if err := s.acceptMicPCM(t.Context(), loudPCM(200)); err != nil {
 				t.Fatal(err)
 			}
-			waitForKind(t, sink, voicev2.MessageKindError)
-			var msg voicev2.Error
+			waitForKind(t, sink, voicev3.MessageKindError)
+			var msg voicev3.Error
 			kinds := sink.kinds()
 			sink.mu.Lock()
-			raw := sink.msgs[slices.Index(kinds, voicev2.MessageKindError)]
+			raw := sink.msgs[slices.Index(kinds, voicev3.MessageKindError)]
 			sink.mu.Unlock()
 			if err := json.Unmarshal(raw, &msg); err != nil {
 				t.Fatal(err)
@@ -2600,7 +2632,7 @@ func testLocalStackSessionLanguage(t *testing.T) {
 					runtime := &localStackRuntime{log: testlog.New(t), llm: echoLLM{}, tts: tc.tts, liveASR: tc.asr}
 					s := runtime.newSession(t.Context(), "voice", &captureSink{}, false)
 					t.Cleanup(func() { _ = s.close() })
-					setup := voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Voice: voicev2.VoiceConfig{Name: tc.voice, Language: tc.tag}}
+					setup := voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Name: tc.voice, Language: tc.tag}}
 					if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err == nil || err.Error() != tc.want {
 						t.Fatalf("setup error %v, want %q", err, tc.want)
 					}

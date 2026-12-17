@@ -40,13 +40,13 @@ import com.fghbuild.gomode.service.credentialedHTTPClient
 import com.fghbuild.gomode.service.isTransientHTTPStatus
 import com.fghbuild.gomode.service.resolveServiceURL
 import com.fghbuild.gomode.service.serviceOrigin
-import com.fghbuild.voicegateway.sdk.v2.ApiClient
-import com.fghbuild.voicegateway.sdk.v2.SpeechConfig
-import com.fghbuild.voicegateway.sdk.v2.SpeechLocation
-import com.fghbuild.voicegateway.sdk.v2.Voice
-import com.fghbuild.voicegateway.sdk.v2.VoiceChoice
-import com.fghbuild.voicegateway.sdk.v2.VoiceChoicesResp
-import com.fghbuild.voicegateway.sdk.v2.VoiceTransport
+import com.fghbuild.voicegateway.sdk.v3.ApiClient
+import com.fghbuild.voicegateway.sdk.v3.SpeechConfig
+import com.fghbuild.voicegateway.sdk.v3.SpeechLocation
+import com.fghbuild.voicegateway.sdk.v3.Voice
+import com.fghbuild.voicegateway.sdk.v3.VoiceChoice
+import com.fghbuild.voicegateway.sdk.v3.VoiceChoicesResp
+import com.fghbuild.voicegateway.sdk.v3.VoiceTransport
 import okhttp3.OkHttpClient
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -67,7 +67,7 @@ internal fun gatewayHTTPError(
         }
 
         404 -> {
-            if (path.startsWith("/api/voicegateway/v2/voice/rtc/") && !path.endsWith("/rtc/offer")) {
+            if (path.startsWith("/api/voicegateway/v3/voice/rtc/") && !path.endsWith("/rtc/offer")) {
                 "Voice session not found (HTTP 404)."
             } else {
                 "Voice gateway not found (HTTP 404)."

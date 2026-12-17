@@ -1,7 +1,7 @@
 // Package voiceeval plays voice eval scenarios through a gateway text session as the Android client does.
 //
 // [Client] holds one conversation on the gateway text route of
-// voicegateway/api/v2, as Android's DeviceVoiceSession does with the gateway
+// voicegateway/api/v3, as Android's DeviceVoiceSession does with the gateway
 // language model over a shared VoiceConversation. The recordings of
 // internal/voicetest pin its frames to the Android client's: the replay test
 // beside this file plays each one, as Android's VoiceRecordingReplayTest does.
@@ -18,7 +18,8 @@
 // only the handoff the model passed to switch_server for that server.
 //
 // The client is sequential. It reads gateway frames only while a session
-// starts or a turn runs, and answers each tool call before reading on. A turn
+// starts or a turn runs, and answers each tool call before reading on, so a
+// tool.cancel always names an answered call and needs no action. A turn
 // ends at turn.status idle after the turn's thinking, or at interrupted; then
 // the client sends pending context, restarts the session when Declare all
 // requires it, and asks for the next user utterance. hang_up ends the
@@ -50,7 +51,7 @@ import (
 	"github.com/gomodedev/gomode/internal/voicetest"
 	"github.com/gomodedev/gomode/mcp"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // Server is one saved Go Mode server.
@@ -88,7 +89,7 @@ type TextDialer struct {
 // Dial opens a text session at d.URL.
 func (d *TextDialer) Dial(ctx context.Context) (Conn, error) {
 	conn, resp, err := websocket.Dial(ctx, d.URL, &websocket.DialOptions{
-		Subprotocols: []string{voiceapi.ProtocolV2.TextSubprotocol()},
+		Subprotocols: []string{voiceapi.ProtocolV3.TextSubprotocol()},
 	})
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
@@ -157,7 +158,7 @@ func (c *Client) Run(ctx context.Context, turns iter.Seq[string]) error {
 			return nil
 		}
 		c.Log.InfoContext(ctx, "voiceeval: user", "text", text)
-		if err := v.send(ctx, &voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: text}); err != nil {
+		if err := v.send(ctx, &voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: text}); err != nil {
 			return err
 		}
 		if hungUp, err := v.turn(ctx); hungUp || err != nil {
@@ -167,16 +168,16 @@ func (c *Client) Run(ctx context.Context, turns iter.Seq[string]) error {
 }
 
 // passive logs a gateway message that needs no answer, and fails on a fatal error.
-func (c *Client) passive(ctx context.Context, kind voicev2.MessageKind, data []byte) error {
+func (c *Client) passive(ctx context.Context, kind voicev3.MessageKind, data []byte) error {
 	switch kind {
-	case voicev2.MessageKindAssistantTextDelta:
-		var delta voicev2.AssistantTextDelta
+	case voicev3.MessageKindAssistantTextDelta:
+		var delta voicev3.AssistantTextDelta
 		if err := json.Unmarshal(data, &delta); err != nil {
 			return err
 		}
 		c.Log.InfoContext(ctx, "voiceeval: assistant", "text", delta.Text)
-	case voicev2.MessageKindError:
-		var msg voicev2.Error
+	case voicev3.MessageKindError:
+		var msg voicev3.Error
 		if err := json.Unmarshal(data, &msg); err != nil {
 			return err
 		}
@@ -286,11 +287,11 @@ func (v *conversation) start(ctx context.Context, handoff string) error {
 		return fmt.Errorf("dial gateway: %w", err)
 	}
 	v.conn = conn
-	setup := voicev2.SessionSetup{
-		Kind:           voicev2.MessageKindSessionSetup,
-		Voice:          voicev2.VoiceConfig{Language: v.c.Language},
+	setup := voicev3.SessionSetup{
+		Kind:           voicev3.MessageKindSessionSetup,
+		Voice:          voicev3.VoiceConfig{Language: v.c.Language},
 		Tools:          v.declarations(),
-		Context:        voicev2.Context{Text: v.serverContext()},
+		Context:        voicev3.Context{Text: v.serverContext()},
 		ConversationID: v.id,
 	}
 	if v.c.ServerTools == voicetest.ServerToolsDeclare {
@@ -310,7 +311,7 @@ func (v *conversation) start(ctx context.Context, handoff string) error {
 		if err != nil {
 			return err
 		}
-		if kind == voicev2.MessageKindSessionReady {
+		if kind == voicev3.MessageKindSessionReady {
 			break
 		}
 		if err := v.c.passive(ctx, kind, data); err != nil {
@@ -320,7 +321,7 @@ func (v *conversation) start(ctx context.Context, handoff string) error {
 	if handoff == "" {
 		return nil
 	}
-	return v.send(ctx, &voicev2.ContextUpdate{Kind: voicev2.MessageKindContextUpdate, Context: voicev2.Context{Text: handoff}})
+	return v.send(ctx, &voicev3.ContextUpdate{Kind: voicev3.MessageKindContextUpdate, Context: voicev3.Context{Text: handoff}})
 }
 
 // flush runs once the conversation waits for the user. In Declare all it starts
@@ -339,7 +340,7 @@ func (v *conversation) flush(ctx context.Context) error {
 	}
 	if line := v.serverContext(); line != v.sent {
 		v.sent = line
-		return v.send(ctx, &voicev2.ContextUpdate{Kind: voicev2.MessageKindContextUpdate, Context: voicev2.Context{Text: line}})
+		return v.send(ctx, &voicev3.ContextUpdate{Kind: voicev3.MessageKindContextUpdate, Context: voicev3.Context{Text: line}})
 	}
 	return nil
 }
@@ -354,19 +355,19 @@ func (v *conversation) turn(ctx context.Context) (hungUp bool, err error) {
 			return false, err
 		}
 		switch kind {
-		case voicev2.MessageKindTurnStatus:
-			var status voicev2.TurnStatus
+		case voicev3.MessageKindTurnStatus:
+			var status voicev3.TurnStatus
 			if err := json.Unmarshal(data, &status); err != nil {
 				return false, err
 			}
-			thinking = thinking || status.State == voicev2.TurnStateThinking
-			if thinking && status.State == voicev2.TurnStateIdle {
+			thinking = thinking || status.State == voicev3.TurnStateThinking
+			if thinking && status.State == voicev3.TurnStateIdle {
 				return false, nil
 			}
-		case voicev2.MessageKindInterrupted:
+		case voicev3.MessageKindInterrupted:
 			return false, nil
-		case voicev2.MessageKindToolCall:
-			var call voicev2.ToolCall
+		case voicev3.MessageKindToolCall:
+			var call voicev3.ToolCall
 			if err := json.Unmarshal(data, &call); err != nil {
 				return false, err
 			}
@@ -375,7 +376,7 @@ func (v *conversation) turn(ctx context.Context) (hungUp bool, err error) {
 			if hungUp {
 				return true, nil
 			}
-			if err := v.send(ctx, &voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: result}); err != nil {
+			if err := v.send(ctx, &voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: result}); err != nil {
 				return false, err
 			}
 		default:
@@ -386,12 +387,12 @@ func (v *conversation) turn(ctx context.Context) (hungUp bool, err error) {
 	}
 }
 
-func (v *conversation) read(ctx context.Context) (voicev2.MessageKind, []byte, error) {
+func (v *conversation) read(ctx context.Context) (voicev3.MessageKind, []byte, error) {
 	data, err := v.conn.Read(ctx)
 	if err != nil {
 		return "", nil, fmt.Errorf("read gateway: %w", err)
 	}
-	var env voicev2.MessageEnvelope
+	var env voicev3.MessageEnvelope
 	if err := json.Unmarshal(data, &env); err != nil {
 		return "", nil, fmt.Errorf("gateway message: %w", err)
 	}
@@ -532,9 +533,10 @@ func (v *conversation) call(ctx context.Context, svc *service, method mcp.Method
 
 // declarations returns the tools a new gateway session declares: the catalog tools then the native tools in
 // Discover on demand, the native tools then the active server's MCP tools in Declare all. switch_server
-// needs another server.
-func (v *conversation) declarations() []voicev2.ToolDeclaration {
-	var out []voicev2.ToolDeclaration
+// needs another server. As on Android, an MCP tool with readOnlyHint is declared readOnly and async; every other
+// tool stays sync and may have side effects.
+func (v *conversation) declarations() []voicev3.ToolDeclaration {
+	var out []voicev3.ToolDeclaration
 	if v.c.ServerTools == voicetest.ServerToolsDiscover {
 		out = slices.Clone(catalogTools)
 	}
@@ -545,7 +547,12 @@ func (v *conversation) declarations() []voicev2.ToolDeclaration {
 	}
 	if v.c.ServerTools == voicetest.ServerToolsDeclare {
 		for _, tool := range v.active().tools {
-			out = append(out, voicev2.ToolDeclaration{Name: tool.Name, Description: tool.Description, Parameters: objectSchema(tool.InputSchema)})
+			d := voicev3.ToolDeclaration{Name: tool.Name, Description: tool.Description, Parameters: objectSchema(tool.InputSchema)}
+			if tool.Annotations != nil && tool.Annotations.ReadOnlyHint {
+				d.ReadOnly = true
+				d.Async = true
+			}
+			out = append(out, d)
 		}
 	}
 	return out
@@ -553,7 +560,7 @@ func (v *conversation) declarations() []voicev2.ToolDeclaration {
 
 // execute answers one tool call as DeviceVoiceSession does, or returns hangUp when the model ended the
 // conversation, which Android does before it answers.
-func (v *conversation) execute(ctx context.Context, call *voicev2.ToolCall) (result jsontext.Value, hangUp bool) {
+func (v *conversation) execute(ctx context.Context, call *voicev3.ToolCall) (result jsontext.Value, hangUp bool) {
 	// Android answers the native tools by name, declared or not.
 	if slices.Contains([]string{hangUpTool, muteTool, switchServerTool}, call.Name) {
 		if call.Name == hangUpTool {
@@ -630,7 +637,7 @@ func (v *conversation) direct(ctx context.Context, name string, args jsontext.Va
 
 // catalog calls a catalog tool in Discover on demand and wraps what the active server returned.
 func (v *conversation) catalog(ctx context.Context, name string, args jsontext.Value) jsontext.Value {
-	if !slices.ContainsFunc(catalogTools, func(t voicev2.ToolDeclaration) bool { return t.Name == name }) {
+	if !slices.ContainsFunc(catalogTools, func(t voicev3.ToolDeclaration) bool { return t.Name == name }) {
 		return errorResult("Unknown catalog tool")
 	}
 	if msg := v.catalogValidator.validate(name, args); msg != "" {
@@ -670,19 +677,19 @@ func (v *conversation) catalog(ctx context.Context, name string, args jsontext.V
 // switchServer is switch_server over the saved servers. Its server_id enum lists every saved server, the
 // active one included, as Android's does. In Declare all, the new server's session does not see this one,
 // so the model passes what it needs in handoff.
-func (v *conversation) switchServer() voicev2.ToolDeclaration {
+func (v *conversation) switchServer() voicev3.ToolDeclaration {
 	ids := make([]string, 0, len(v.services))
 	for _, s := range v.services {
 		ids = append(ids, s.ID)
 	}
 	if v.c.ServerTools == voicetest.ServerToolsDiscover {
-		return voicev2.ToolDeclaration{
+		return voicev3.ToolDeclaration{
 			Name:        switchServerTool,
 			Description: switchHint + "The conversation continues with only the new server's context and tools.",
 			Parameters:  jsontext.Value(fmt.Sprintf(`{"type":"object","properties":{"server_id":{"type":"string","enum":%s}},"required":["server_id"],"additionalProperties":false}`, mustMarshal(ids))),
 		}
 	}
-	return voicev2.ToolDeclaration{
+	return voicev3.ToolDeclaration{
 		Name: switchServerTool,
 		Description: switchHint + "The switch starts a new session with only the new server's context and tools; it does not " +
 			"see this conversation. Put what it needs in handoff: the user's request, names, IDs, and decisions.",

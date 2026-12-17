@@ -38,7 +38,7 @@ import (
 
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // fakeTranscriber is a genai provider whose transcription sessions are handed
@@ -335,13 +335,13 @@ func uploadServer(t *testing.T, path string) (srv *httptest.Server, received <-c
 }
 
 // liveTexts returns the nonempty texts of the captured messages of kind.
-func liveTexts(t *testing.T, sink *captureSink, kind voicev2.MessageKind) []string {
+func liveTexts(t *testing.T, sink *captureSink, kind voicev3.MessageKind) []string {
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
 	var out []string
 	for _, raw := range sink.msgs {
 		var msg struct {
-			Kind voicev2.MessageKind `json:"kind"`
+			Kind voicev3.MessageKind `json:"kind"`
 			Text string              `json:"text"`
 		}
 		if err := json.Unmarshal(raw, &msg); err != nil {
@@ -469,15 +469,15 @@ func TestLiveASR(t *testing.T) {
 					endSpeech(t, s)
 					<-session.committed
 					tc.finish(session)
-					waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, tc.want, 1)
+					waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, tc.want, 1)
 					if err := s.turns.Wait(); err != nil {
 						t.Fatal(err)
 					}
 					<-session.closed
-					if got := liveTexts(t, sink, voicev2.MessageKindTranscriptDraft); !slices.Equal(got, tc.drafts) {
+					if got := liveTexts(t, sink, voicev3.MessageKindTranscriptDraft); !slices.Equal(got, tc.drafts) {
 						t.Errorf("drafts %q, want %q", got, tc.drafts)
 					}
-					if got := liveTexts(t, sink, voicev2.MessageKindTranscriptDelta); !slices.Equal(got, []string{tc.want}) {
+					if got := liveTexts(t, sink, voicev3.MessageKindTranscriptDelta); !slices.Equal(got, []string{tc.want}) {
 						t.Errorf("transcripts %q, want %q", got, tc.want)
 					}
 					if conv.userCalls() != 1 {
@@ -506,12 +506,12 @@ func TestLiveASR(t *testing.T) {
 					startSpeech(t, s)
 					<-session.connected
 					fail(session)
-					waitLiveMessage(t, sink, voicev2.MessageKindError, "", 1)
+					waitLiveMessage(t, sink, voicev3.MessageKindError, "", 1)
 					<-session.closed
 					if err := s.turns.Wait(); err != nil {
 						t.Fatal(err)
 					}
-					if conv.userCalls() != 0 || len(liveTexts(t, sink, voicev2.MessageKindTranscriptDelta)) != 0 {
+					if conv.userCalls() != 0 || len(liveTexts(t, sink, voicev3.MessageKindTranscriptDelta)) != 0 {
 						t.Fatal("failed input reached the conversation")
 					}
 				})
@@ -526,7 +526,7 @@ func TestLiveASR(t *testing.T) {
 			s, sink, conv := newLiveTestSession(t, newBatchASR(b, "batch-model", nil), "fr")
 			startSpeech(t, s)
 			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Bonjour.", 1)
+			waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour.", 1)
 			if err := s.turns.Wait(); err != nil {
 				t.Fatal(err)
 			}
@@ -540,7 +540,7 @@ func TestLiveASR(t *testing.T) {
 				binary.LittleEndian.Uint32(c.wav[24:28]) != defaultInputSampleRate || int(binary.LittleEndian.Uint32(c.wav[40:44])) != len(c.wav)-44 {
 				t.Errorf("Transcribe(%q, %d bytes, %q), want one %d Hz WAV utterance in French", c.filename, len(c.wav), c.language, defaultInputSampleRate)
 			}
-			if drafts := liveTexts(t, sink, voicev2.MessageKindTranscriptDraft); len(drafts) != 0 {
+			if drafts := liveTexts(t, sink, voicev3.MessageKindTranscriptDraft); len(drafts) != 0 {
 				t.Errorf("batch session published drafts %q", drafts)
 			}
 			if conv.userCalls() != 1 {
@@ -590,18 +590,18 @@ func TestLiveASR(t *testing.T) {
 					s, sink, conv := newLiveTestSession(t, newBatchASR(b, "batch-model", nil), "fr")
 					startSpeech(t, s)
 					endSpeech(t, s)
-					waitLiveMessage(t, sink, voicev2.MessageKindError, "", 1)
+					waitLiveMessage(t, sink, voicev3.MessageKindError, "", 1)
 					if err := s.turns.Wait(); err != nil {
 						t.Fatal(err)
 					}
 					sink.mu.Lock()
 					var got []string
 					for _, raw := range sink.msgs {
-						var msg voicev2.Error
+						var msg voicev3.Error
 						if err := json.Unmarshal(raw, &msg); err != nil {
 							t.Fatal(err)
 						}
-						if msg.Kind == voicev2.MessageKindError {
+						if msg.Kind == voicev3.MessageKindError {
 							got = append(got, msg.Message)
 						}
 					}
@@ -672,7 +672,7 @@ func TestLiveASR(t *testing.T) {
 			startSpeech(t, s)
 			waitLiveDraft(t, sink, "Revised draft")
 			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Final words.", 1)
+			waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Final words.", 1)
 			if err := s.turns.Wait(); err != nil {
 				t.Fatal(err)
 			}
@@ -686,7 +686,7 @@ func TestLiveASR(t *testing.T) {
 			}
 			for _, model := range []string{"cohere-transcribe-2.0", "cohere-transcribe-2.0-nano"} {
 				p, err := cohere.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel(model), genai.ProviderOptionTransportWrapper(func(next http.RoundTripper) http.RoundTripper {
-					return &geminiTestTransport{base: next, endpoint: target}
+					return &realtimeTestTransport{base: next, endpoint: target}
 				}))
 				if err != nil {
 					t.Fatal(err)
@@ -699,14 +699,14 @@ func TestLiveASR(t *testing.T) {
 				s, sink, _ := newLiveTestSession(t, newBatchASR(p, p.ModelID(), nil), "fr")
 				startSpeech(t, s)
 				endSpeech(t, s)
-				waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Bonjour.", 1)
+				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour.", 1)
 				if err := s.turns.Wait(); err != nil {
 					t.Fatal(err)
 				}
 				if got, want := <-uploads, map[string]string{"language": "fr", "model": model, "rate": "16000"}; !reflect.DeepEqual(got, want) {
 					t.Errorf("%s upload %v, want %v", model, got, want)
 				}
-				if drafts := liveTexts(t, sink, voicev2.MessageKindTranscriptDraft); len(drafts) != 0 {
+				if drafts := liveTexts(t, sink, voicev3.MessageKindTranscriptDraft); len(drafts) != 0 {
 					t.Errorf("%s published drafts %q", model, drafts)
 				}
 			}
@@ -734,7 +734,7 @@ func TestLiveASR(t *testing.T) {
 			s, sink, _ := newLiveTestSession(t, a, "fr")
 			startSpeech(t, s)
 			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Bonjour.", 1)
+			waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour.", 1)
 			if err := s.turns.Wait(); err != nil {
 				t.Fatal(err)
 			}
@@ -752,14 +752,14 @@ func TestLiveASR(t *testing.T) {
 				s, sink, _ := newLiveTestSession(t, a, "fr")
 				startSpeech(t, s)
 				endSpeech(t, s)
-				waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Bonjour.", 1)
+				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour.", 1)
 				if err := s.turns.Wait(); err != nil {
 					t.Fatal(err)
 				}
 				if got, want := <-uploads, map[string]string{"language": "fr", "rate": strconv.Itoa(defaultInputSampleRate), "response_format": "json"}; !reflect.DeepEqual(got, want) {
 					t.Errorf("upload %v, want %v", got, want)
 				}
-				if drafts := liveTexts(t, sink, voicev2.MessageKindTranscriptDraft); len(drafts) != 0 {
+				if drafts := liveTexts(t, sink, voicev3.MessageKindTranscriptDraft); len(drafts) != 0 {
 					t.Errorf("final-only session published drafts %q", drafts)
 				}
 			})
@@ -811,7 +811,7 @@ func TestLiveASR(t *testing.T) {
 				startSpeech(t, s)
 				waitLiveDraft(t, sink, "Bonjour")
 				endSpeech(t, s)
-				waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Bonjour tout le monde.", 1)
+				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour tout le monde.", 1)
 				if err := s.turns.Wait(); err != nil {
 					t.Fatal(err)
 				}
@@ -826,7 +826,7 @@ func TestLiveASR(t *testing.T) {
 				s, sink, _ := newLiveTestSession(t, a, "fr")
 				startSpeech(t, s)
 				endSpeech(t, s)
-				waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Bonjour.", 1)
+				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour.", 1)
 				if err := s.turns.Wait(); err != nil {
 					t.Fatal(err)
 				}
@@ -834,7 +834,7 @@ func TestLiveASR(t *testing.T) {
 				if got, want := <-uploads, map[string]string{"rate": strconv.Itoa(defaultInputSampleRate), "response_format": "json"}; !reflect.DeepEqual(got, want) {
 					t.Errorf("upload %v, want %v", got, want)
 				}
-				if drafts := liveTexts(t, sink, voicev2.MessageKindTranscriptDraft); len(drafts) != 0 {
+				if drafts := liveTexts(t, sink, voicev3.MessageKindTranscriptDraft); len(drafts) != 0 {
 					t.Errorf("final-only session published drafts %q", drafts)
 				}
 			})
@@ -872,7 +872,7 @@ func TestLiveASR(t *testing.T) {
 			startSpeech(t, s)
 			waitLiveDraft(t, sink, "turn on")
 			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "turn on the light", 1)
+			waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "turn on the light", 1)
 			if err := s.turns.Wait(); err != nil {
 				t.Fatal(err)
 			}
@@ -893,7 +893,7 @@ func TestLiveASR(t *testing.T) {
 			s, sink, _ := newLiveTestSession(t, newLiveASR(p, p.ModelID()), "fil")
 			startSpeech(t, s)
 			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev2.MessageKindError, "", 1)
+			waitLiveMessage(t, sink, voicev3.MessageKindError, "", 1)
 			if err := s.turns.Wait(); err != nil {
 				t.Fatal(err)
 			}
@@ -901,11 +901,11 @@ func TestLiveASR(t *testing.T) {
 			defer sink.mu.Unlock()
 			var got []string
 			for _, raw := range sink.msgs {
-				var msg voicev2.Error
+				var msg voicev3.Error
 				if err := json.Unmarshal(raw, &msg); err != nil {
 					t.Fatal(err)
 				}
-				if msg.Kind == voicev2.MessageKindError {
+				if msg.Kind == voicev3.MessageKindError {
 					got = append(got, msg.Message)
 				}
 			}
@@ -936,7 +936,7 @@ func TestLiveASR(t *testing.T) {
 				t.Fatal(err)
 			}
 			p, err := mistral.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("voxtral-mini-transcribe-realtime-3"), genai.ProviderOptionTransportWrapper(func(next http.RoundTripper) http.RoundTripper {
-				return &geminiTestTransport{base: next, endpoint: target}
+				return &realtimeTestTransport{base: next, endpoint: target}
 			}))
 			if err != nil {
 				t.Fatal(err)
@@ -950,7 +950,7 @@ func TestLiveASR(t *testing.T) {
 			startSpeech(t, s)
 			waitLiveDraft(t, sink, "Initial draft")
 			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Final words.", 1)
+			waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Final words.", 1)
 			if err := s.turns.Wait(); err != nil {
 				t.Fatal(err)
 			}
@@ -996,7 +996,7 @@ func TestLiveASR(t *testing.T) {
 				t.Fatal(err)
 			}
 			p, err := openairesponses.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("gpt-live-transcribe"), genai.ProviderOptionTransportWrapper(func(next http.RoundTripper) http.RoundTripper {
-				return &geminiTestTransport{base: next, endpoint: target}
+				return &realtimeTestTransport{base: next, endpoint: target}
 			}))
 			if err != nil {
 				t.Fatal(err)
@@ -1013,7 +1013,7 @@ func TestLiveASR(t *testing.T) {
 			startSpeech(t, s)
 			waitLiveDraft(t, sink, "Initial draft")
 			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Final words.", 1)
+			waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Final words.", 1)
 			if err := s.turns.Wait(); err != nil {
 				t.Fatal(err)
 			}
@@ -1051,7 +1051,7 @@ func TestLiveASR(t *testing.T) {
 				t.Fatal(err)
 			}
 			p, err := gemini.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("gemini-3.5-transcribe-live"), genai.ProviderOptionTransportWrapper(func(next http.RoundTripper) http.RoundTripper {
-				return &geminiTestTransport{base: next, endpoint: target}
+				return &realtimeTestTransport{base: next, endpoint: target}
 			}))
 			if err != nil {
 				t.Fatal(err)
@@ -1065,7 +1065,7 @@ func TestLiveASR(t *testing.T) {
 			startSpeech(t, s)
 			waitLiveDraft(t, sink, "Initial draft")
 			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "Final words.", 1)
+			waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Final words.", 1)
 			if err := s.turns.Wait(); err != nil {
 				t.Fatal(err)
 			}

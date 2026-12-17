@@ -2,6 +2,9 @@
 
 ## Features
 
+- Voice gateways offer **MOSS-Live**, MOSI's full-duplex voice model `moss-live-1.1`, as the `moss-live`
+  realtime choice. Set `MOSS_API_KEY`; without it, standalone gateways hide the choice. A copied
+  `voice-choices.toml` adds the `[[realtime]]` entry with `provider = "moss"` to offer it.
 - The `com.fghbuild.gomode/display` extension adds the optional `textSize`: the em size in pixels of the
   client's own glasses text. Android declares 24 on Halo, 20 on stock Even G2, and 30 on Faceclaw Even G2. A
   server that draws text into glasses images sizes it from `textSize` so it reads like the client's text.
@@ -70,15 +73,50 @@
   the muted replies, at the same cost as when they play. The transcript and the glasses still show the replies,
   and the connection chimes still play. A double tap with Go Mode in the background no longer asks to turn the
   setting on.
+- Voice gateway v3 lets a client run tools without holding the reply. A `ToolDeclaration` takes two hints, both
+  false by default. `readOnly` states that the tool does not change state, like MCP `readOnlyHint`. `async` asks
+  that the call not hold the reply: the model may keep speaking and end its turn first, and the late
+  `tool.result` starts a new reply. Gemini Live declares `async` tools `NON_BLOCKING`, and its other calls hold
+  the reply. Gemini Live Thinking declares every tool `NON_BLOCKING`, so none of its calls holds the reply.
+  MOSS-Live declares a tool with both hints `async_query` with `read_only` and runs an `async` tool with side
+  effects as sync; `readOnly` marks any other tool `read_only`. Other choices hold the reply for every call. When
+  the model cancels a pending call, the gateway sends `tool.cancel` with the call's `id`; it drops a
+  `tool.result` that still arrives for it. `interrupted` drops `source`: it means user speech, `turn.cancel`, or
+  a model connection the gateway replaced, after a `tool.cancel` for each discarded call the client has not
+  answered. v3 is served at `/api/voicegateway/v3/voice/` with the `gomode.text.v3` text subprotocol. The SDKs
+  add `@gomodedev/gomode/sdk/voicegateway/v3/*`, Kotlin `com.fghbuild.voicegateway.sdk.v3`, and Swift
+  `VoiceGatewaySDKV3`.
+- Web and Android voice speak gateway v3. They declare an MCP tool `readOnly` and `async` when its annotations
+  set `readOnlyHint: true`; every other tool, including native and frontend tools, stays sync. On Android this
+  applies to **Declare all**: **Discover on demand** reaches server tools through `dispatch_service_tool`, which
+  stays sync. On `tool.cancel`, the client stops the named call and sends no result: an MCP call closes its HTTP
+  response stream, which MCP's Streamable HTTP transport defines as cancellation, and a frontend tool sees its
+  abort signal or `cancelGoModeVoiceTool`. `McpClient`'s `mcpClient.callTool` takes an optional `AbortSignal` as
+  its fourth argument.
 
 ## Upgrading
-
 - The Even G2 SDK's `G2GestureType` adds `WAKE_WORD`, which `G2Glasses.gestures` reports with a null source when
   the right arm reports the wake word, page or not. A host's exhaustive `when` over `G2GestureType` adds the
   branch. On Faceclaw firmware a session also holds g2flash's wake lease, which defers a double tap or head-up
   that wakes the glasses with no page open by 400 ms. The session claims a deferred double tap, reports it as a
   `DOUBLE_CLICK` with a null source, and brings its page back; a deferred head-up opens the stock dashboard
   400 ms late.
+- Voice gateway v2 stays served beside v3 until two release tags contain v3, and not before 2026-12-22. A v2
+  client keeps its behavior: its tools run as `sync`, and a cancelled call still arrives as `interrupted` with
+  `source` `tool`, now once per cancelled call the client has not answered. When the gateway replaces its model
+  connection mid-turn, a further `interrupted` with `source` `user` follows. To move a client to v3, switch the
+  route prefix, the text subprotocol, and the SDK import to v3; set `readOnly` on tools without side effects and
+  `async` only on tools that tolerate cancellation and repeated calls; stop a call on `tool.cancel`; and stop
+  reading `interrupted.source`.
+- Web and Android voice need a gateway that serves v3. Upgrade a separate voice gateway to this release
+  before, or with, the hosts and apps that use it: a gateway from v0.7.1 or earlier serves only v2, and voice
+  fails to connect to it.
+- Go hosts that implement `voicegateway.DiagnosticMediaBridge` or `voicegateway.VoiceChoiceProvider` import
+  `voicegateway/api/v3` instead of `voicegateway/api/v2`. The handler binds each route's version to the
+  session's context; a host bridge reads it with `api.ProtocolVersionFromContext`. Hosts that list gateway
+  routes in their own middleware add the `/api/voicegateway/v3/voice/` routes beside the v2 ones.
+- Voice gateway activity logs record each message as sent on the wire, with the session's version in
+  `protocol`: `v3` sessions log `v3` records beside the `v2` records of v2 sessions.
 
 - `mcp.Registry.Tools` takes the request metadata: `Tools(ctx context.Context, meta *mcp.RequestMeta)`.
   tools/list passes the request's `_meta`, so a host can list a tool only for the client capabilities the
@@ -138,3 +176,21 @@
   connected Bluetooth headset first, then worn glasses with a microphone, then the phone; that the glasses
   icon in the voice panel's audio picker picks them during a call, for that call; and that replies show without
   speaking while voice hears the glasses.
+- In `docs.gomode.dev/guide/voice.md`, **Discovery**: change the route to `GET /api/voicegateway/v3/voice/choices`.
+- In `docs.gomode.dev/guide/voice.md`, **External gateway authentication**: change the ticket route to
+  `POST /api/voicegateway/v3/voice/text/ticket`, and state that the text WebSocket takes the `gomode.text.v3`
+  subprotocol.
+- In `docs.gomode.dev/guide/voice.md`, add **Tool calls** after **Audio and text modes**: a `ToolDeclaration`
+  takes two hints, both false by default. `readOnly` states that the tool does not change state. `async` asks
+  that the call not hold the reply: the model may keep speaking and end its turn, and the late `tool.result`
+  starts a new reply. Set `async` only on a tool that tolerates cancellation and repeated calls. Gemini Live
+  honors `async`; Gemini Live Thinking never holds the reply, whatever `async` is; MOSS-Live honors `async` only
+  with `readOnly`; other choices hold the reply for every call. On `tool.cancel`, the client stops the named
+  call; the gateway drops a result that still arrives. `interrupted` reports user speech, `turn.cancel`, or a
+  model connection the gateway replaced; pending calls continue unless `tool.cancel` names them.
+- In `docs.gomode.dev/guide/voice.md`, add **Upgrade to** the first release tag that contains v3, beside
+  **Upgrade to v0.7.0**: v2 stays served until two release tags contain v3, and not before 2026-12-22. To move
+  a client, switch the route prefix to `/api/voicegateway/v3/voice/`, the text subprotocol to
+  `gomode.text.v3`, and the SDK import to v3; handle `tool.cancel`; and stop reading `interrupted.source`,
+  which v3 removes.
+- In `docs.gomode.dev/guide/voice.md`, change the closing line to the generated v3 API reference.

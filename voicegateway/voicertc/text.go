@@ -17,7 +17,7 @@ import (
 	"github.com/coder/websocket"
 
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 const (
@@ -34,12 +34,13 @@ const (
 // channel. websocket.Accept writes its own HTTP error response when the upgrade
 // fails, so a returned error is for logging only.
 func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWriter, r *http.Request, sessionID, activityLogDir string, backend *localStackBackend) error {
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{voiceapi.ProtocolV2.TextSubprotocol()}})
+	protocol := voiceapi.ProtocolVersionFromContext(ctx)
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol.TextSubprotocol()}})
 	if err != nil {
 		return fmt.Errorf("accept text session: %w", err)
 	}
 	defer func() { _ = conn.CloseNow() }()
-	activity, err := openActivityLog(activityLogDir, sessionID)
+	activity, err := openActivityLog(activityLogDir, sessionID, protocol)
 	if err != nil {
 		_ = conn.Close(websocket.StatusInternalError, "open voice activity log")
 		return fmt.Errorf("open voice activity log: %w", err)
@@ -78,8 +79,8 @@ func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWrit
 			select {
 			case <-sink.ready:
 			default:
-				var env voicev2.MessageEnvelope
-				if json.Unmarshal(data, &env) == nil && env.Kind == voicev2.MessageKindSessionClose {
+				var env voicev3.MessageEnvelope
+				if json.Unmarshal(data, &env) == nil && env.Kind == voicev3.MessageKindSessionClose {
 					return
 				}
 				select {
@@ -119,7 +120,9 @@ func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWrit
 				sink.sendGatewayError(sessionCtx, "activity log: "+logErr.Error())
 				return nil
 			}
-			err = sess.acceptClientMessage(sessionCtx, data)
+			if data, err = clientProtocolMessage(protocol, data); err == nil {
+				err = sess.acceptClientMessage(sessionCtx, data)
+			}
 		}
 		if err != nil {
 			if errors.Is(err, errSessionClosed) {
@@ -154,7 +157,13 @@ func (s *textSink) backendReady(ctx context.Context) {
 	_ = s.sendGatewayMessage(ctx, gatewaySessionReady())
 }
 
+// sendGatewayMessage records and delivers data, a v3 message, in the session's
+// wire version.
 func (s *textSink) sendGatewayMessage(ctx context.Context, data []byte) error {
+	data, err := serverProtocolMessage(s.activityLog.protocol, data)
+	if err != nil {
+		return err
+	}
 	if err := s.activityLog.record(activitydata.SourceGateway, data); err != nil {
 		s.reportUnrecordedError(ctx, fmt.Sprintf("activity log: %v", err))
 		return err
@@ -164,8 +173,8 @@ func (s *textSink) sendGatewayMessage(ctx context.Context, data []byte) error {
 
 // reportUnrecordedError delivers a fatal error and ends the session.
 func (s *textSink) reportUnrecordedError(ctx context.Context, message string) {
-	if err := s.deliverGatewayMessage(context.WithoutCancel(ctx), mustGatewayServerMessage(&voicev2.Error{
-		Kind:    voicev2.MessageKindError,
+	if err := s.deliverGatewayMessage(context.WithoutCancel(ctx), mustGatewayServerMessage(&voicev3.Error{
+		Kind:    voicev3.MessageKindError,
 		Message: message,
 	})); err != nil {
 		s.log.WarnContext(ctx, "voicertc: deliver text gateway error failed", "err", err)
@@ -201,8 +210,8 @@ func (s *textSink) sendTurnError(ctx context.Context, message string) {
 // call.
 func (s *textSink) reportError(ctx context.Context, message string, recoverable bool) {
 	sendCtx := context.WithoutCancel(ctx)
-	if err := s.sendGatewayMessage(sendCtx, mustGatewayServerMessage(&voicev2.Error{
-		Kind:        voicev2.MessageKindError,
+	if err := s.sendGatewayMessage(sendCtx, mustGatewayServerMessage(&voicev3.Error{
+		Kind:        voicev3.MessageKindError,
 		Message:     message,
 		Recoverable: recoverable,
 	})); err != nil {

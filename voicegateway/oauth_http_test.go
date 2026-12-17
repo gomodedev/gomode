@@ -20,7 +20,7 @@ import (
 	"github.com/gomodedev/gomode/oauth"
 	"github.com/gomodedev/gomode/oauth/oauthverify"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 type oauthTestKey struct {
@@ -121,7 +121,7 @@ func sha256Sum(data []byte) []byte {
 
 func (ti *oauthTestIssuer) authorization(t *testing.T, key oauthTestKey, scope string, expiry time.Time) string {
 	token := ti.token(t, key, "voice-gateway", scope, expiry)
-	body, err := json.Marshal(voicev2.ServiceAuthorization{
+	body, err := json.Marshal(voicev3.ServiceAuthorization{
 		Kind: "example", InstanceID: "home", BaseURL: ti.issuer, Token: token,
 	})
 	if err != nil {
@@ -155,7 +155,7 @@ func assertUnauthorized(t *testing.T, w *httptest.ResponseRecorder) {
 
 func offerWithService(t *testing.T, handler http.Handler, service string) *httptest.ResponseRecorder {
 	body := `{"sdp":"offer","service":` + service + `}`
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/offer", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/rtc/offer", strings.NewReader(body))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	return w
@@ -207,7 +207,7 @@ func testOAuthOfferRejectsUnknownIssuerBeforeFetch(t *testing.T) {
 	// The envelope names the trusted issuer, but the token claims another one.
 	rogue := &oauthTestIssuer{issuer: "https://rogue.example.com", key: key}
 	token := rogue.token(t, key, "voice-gateway", "voice.session", time.Now().Add(time.Minute))
-	service, err := json.Marshal(voicev2.ServiceAuthorization{Kind: "example", InstanceID: "home", BaseURL: ti.issuer, Token: token})
+	service, err := json.Marshal(voicev3.ServiceAuthorization{Kind: "example", InstanceID: "home", BaseURL: ti.issuer, Token: token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func testOAuthOfferRejections(t *testing.T) {
 	t.Run("wrong audience", func(t *testing.T) {
 		t.Parallel()
 		token := ti.token(t, key, "other-service", "voice.session", time.Now().Add(time.Minute))
-		service, err := json.Marshal(voicev2.ServiceAuthorization{Kind: "example", InstanceID: "home", BaseURL: ti.issuer, Token: token})
+		service, err := json.Marshal(voicev3.ServiceAuthorization{Kind: "example", InstanceID: "home", BaseURL: ti.issuer, Token: token})
 		if err != nil {
 			t.Fatal(err)
 		}

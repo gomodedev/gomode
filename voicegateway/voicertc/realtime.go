@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/providers/llamacpp"
 	"github.com/maruel/genai/providers/llamacpp/llamacppsrv"
@@ -191,7 +191,7 @@ func (s *llamaRealtimeSession) close() error {
 	return s.closeErr
 }
 
-func (s *llamaRealtimeSession) setup(msg *voicev2.SessionSetup) error {
+func (s *llamaRealtimeSession) setup(msg *voicev3.SessionSetup) error {
 	if msg.Voice.Name != "" {
 		return errors.New("llamacpp-realtime does not support voice selection")
 	}
@@ -205,7 +205,7 @@ func (s *llamaRealtimeSession) setup(msg *voicev2.SessionSetup) error {
 	if lang := baseLanguage(msg.Voice.Language); lang != "en" {
 		return newUnsupportedLanguageError(cmp.Or(s.backend.cfg.Model, s.backend.cfg.ID), lang)
 	}
-	tools, err := genaiToolDefs(msg.Tools)
+	tools, err := genaiTools(msg.Tools)
 	if err != nil {
 		return err
 	}
@@ -287,15 +287,15 @@ func (s *llamaRealtimeSession) acceptClientMessage(ctx context.Context, data []b
 			err = errSessionClosed
 		}
 	}()
-	var env voicev2.MessageEnvelope
+	var env voicev3.MessageEnvelope
 	if err := json.Unmarshal(data, &env); err != nil {
 		return err
 	}
-	if env.Kind == voicev2.MessageKindSessionClose {
+	if env.Kind == voicev3.MessageKindSessionClose {
 		return errSessionClosed
 	}
-	if env.Kind == voicev2.MessageKindSessionSetup {
-		var msg voicev2.SessionSetup
+	if env.Kind == voicev3.MessageKindSessionSetup {
+		var msg voicev3.SessionSetup
 		if err := decodeGatewayMessage(data, env.Kind, &msg); err != nil {
 			return err
 		}
@@ -310,16 +310,16 @@ func (s *llamaRealtimeSession) acceptClientMessage(ctx context.Context, data []b
 		return errors.New("session.setup is required before client messages")
 	}
 	switch env.Kind {
-	case voicev2.MessageKindTurnCancel:
+	case voicev3.MessageKindTurnCancel:
 		return s.interruptLocked(ctx)
-	case voicev2.MessageKindToolResult:
-		var msg voicev2.ToolResult
+	case voicev3.MessageKindToolResult:
+		var msg voicev3.ToolResult
 		if err := decodeGatewayMessage(data, env.Kind, &msg); err != nil {
 			return err
 		}
 		return s.resultLocked(ctx, &msg)
-	case voicev2.MessageKindUserMessage:
-		var msg voicev2.UserMessage
+	case voicev3.MessageKindUserMessage:
+		var msg voicev3.UserMessage
 		if err := decodeGatewayMessage(data, env.Kind, &msg); err != nil {
 			return err
 		}
@@ -334,8 +334,8 @@ func (s *llamaRealtimeSession) acceptClientMessage(ctx context.Context, data []b
 		if err := s.enqueueLocked(&genai.RealtimeInputContent{Text: msg.Text, Generate: true}, nil); err != nil {
 			return err
 		}
-	case voicev2.MessageKindContextUpdate:
-		var msg voicev2.ContextUpdate
+	case voicev3.MessageKindContextUpdate:
+		var msg voicev3.ContextUpdate
 		if err := decodeGatewayMessage(data, env.Kind, &msg); err != nil {
 			return err
 		}
@@ -382,7 +382,7 @@ func (s *llamaRealtimeSession) acceptMicPCM(ctx context.Context, pcm []byte) (er
 			if err := s.interruptLocked(ctx); err != nil {
 				return err
 			}
-			if err := s.sendLocked(&voicev2.UserSpeechStarted{Kind: voicev2.MessageKindUserSpeechStarted}); err != nil {
+			if err := s.sendLocked(&voicev3.UserSpeechStarted{Kind: voicev3.MessageKindUserSpeechStarted}); err != nil {
 				return err
 			}
 		}
@@ -537,7 +537,7 @@ func (s *llamaRealtimeSession) flushLocked(ctx context.Context) error {
 		if next.input.Generate {
 			s.generating = true
 			s.cancelling = false
-			return s.sendLocked(&voicev2.TurnStatus{Kind: voicev2.MessageKindTurnStatus, State: voicev2.TurnStateThinking})
+			return s.sendLocked(&voicev3.TurnStatus{Kind: voicev3.MessageKindTurnStatus, State: voicev3.TurnStateThinking})
 		}
 	}
 	return nil
@@ -553,12 +553,12 @@ func (s *llamaRealtimeSession) interruptLocked(ctx context.Context) error {
 	}
 	if s.generating || s.playback.assistantAudioPending() {
 		s.sink.clearAssistantAudio()
-		return s.sendLocked(&voicev2.Interrupted{Kind: voicev2.MessageKindInterrupted, Source: voicev2.InterruptSourceUser})
+		return s.sendLocked(&voicev3.Interrupted{Kind: voicev3.MessageKindInterrupted})
 	}
 	return nil
 }
 
-func (s *llamaRealtimeSession) resultLocked(ctx context.Context, msg *voicev2.ToolResult) error {
+func (s *llamaRealtimeSession) resultLocked(ctx context.Context, msg *voicev3.ToolResult) error {
 	var call *genai.ToolCall
 	for i := range s.tools {
 		if s.tools[i].ID == msg.ID {
@@ -607,7 +607,7 @@ func (s *llamaRealtimeSession) finishToolsLocked(ctx context.Context) error {
 	// queued input until it finishes, and let new speech cancel it normally.
 	s.generating = true
 	s.cancelling = false
-	return s.sendLocked(&voicev2.TurnStatus{Kind: voicev2.MessageKindTurnStatus, State: voicev2.TurnStateThinking})
+	return s.sendLocked(&voicev3.TurnStatus{Kind: voicev3.MessageKindTurnStatus, State: voicev3.TurnStateThinking})
 }
 
 func (s *llamaRealtimeSession) sendLocked(msg any) error {
@@ -651,27 +651,27 @@ func (s *llamaRealtimeSession) eventLocked(event *genai.RealtimeEvent) error {
 		if text == "" {
 			return nil
 		}
-		if err := s.sendLocked(&voicev2.TranscriptDelta{Kind: voicev2.MessageKindTranscriptDelta, Speaker: voicev2.SpeakerAssistant, Text: text, ResponseID: gatewayResponseID(s.id, event.ResponseID)}); err != nil {
+		if err := s.sendLocked(&voicev3.TranscriptDelta{Kind: voicev3.MessageKindTranscriptDelta, Speaker: voicev3.SpeakerAssistant, Text: text, ResponseID: gatewayResponseID(s.id, event.ResponseID)}); err != nil {
 			return err
 		}
-		return s.sendLocked(&voicev2.AssistantTextDelta{Kind: voicev2.MessageKindAssistantTextDelta, Text: text, ResponseID: gatewayResponseID(s.id, event.ResponseID)})
+		return s.sendLocked(&voicev3.AssistantTextDelta{Kind: voicev3.MessageKindAssistantTextDelta, Text: text, ResponseID: gatewayResponseID(s.id, event.ResponseID)})
 	case genai.RealtimeEventInterrupted:
 		if !s.cancelling {
 			s.sink.clearAssistantAudio()
-			return s.sendLocked(&voicev2.Interrupted{Kind: voicev2.MessageKindInterrupted, Source: voicev2.InterruptSourceUser})
+			return s.sendLocked(&voicev3.Interrupted{Kind: voicev3.MessageKindInterrupted})
 		}
 	case genai.RealtimeEventContentToolCalls:
 		if len(s.tools) != 0 {
 			return errors.New("overlapping realtime tool batches")
 		}
-		calls := make([]voicev2.ToolCall, 0, len(event.Content.ToolCalls))
+		calls := make([]voicev3.ToolCall, 0, len(event.Content.ToolCalls))
 		for i := range event.Content.ToolCalls {
 			call := &event.Content.ToolCalls[i]
 			args, err := toolArguments(call.Name, call.Arguments)
 			if err != nil {
 				return err
 			}
-			calls = append(calls, voicev2.ToolCall{Kind: voicev2.MessageKindToolCall, ID: call.ID, Name: call.Name, Args: args})
+			calls = append(calls, voicev3.ToolCall{Kind: voicev3.MessageKindToolCall, ID: call.ID, Name: call.Name, Args: args})
 		}
 		s.tools = event.Content.ToolCalls
 		for i := range calls {
@@ -694,7 +694,7 @@ func (s *llamaRealtimeSession) eventLocked(event *genai.RealtimeEvent) error {
 		return fmt.Errorf("provider error: %w", event.Error)
 	case genai.RealtimeEventTurnDone:
 		if !s.generating {
-			return s.sendLocked(&voicev2.TurnStatus{Kind: voicev2.MessageKindTurnStatus, State: voicev2.TurnStateIdle})
+			return s.sendLocked(&voicev3.TurnStatus{Kind: voicev3.MessageKindTurnStatus, State: voicev3.TurnStateIdle})
 		}
 	default:
 	}

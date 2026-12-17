@@ -172,7 +172,7 @@ func (e *eval) play(ctx context.Context, sc *scenario, llm *voicegateway.LLMConf
 		Servers:     sc.servers,
 		Language:    e.language,
 		HTTP:        &http.Client{Timeout: time.Minute},
-		Gateway:     &voiceeval.TextDialer{URL: "ws://" + ln.Addr().String() + "/api/voicegateway/v2/voice/text?choiceID=" + url.QueryEscape(llm.ID)},
+		Gateway:     &voiceeval.TextDialer{URL: "ws://" + ln.Addr().String() + "/api/voicegateway/v3/voice/text?choiceID=" + url.QueryEscape(llm.ID)},
 		Log:         e.log,
 	}
 	runCtx, cancel := context.WithTimeout(ctx, e.timeout)

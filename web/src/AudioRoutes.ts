@@ -2,7 +2,7 @@
 
 import type { MicrophoneInput } from "./MicrophoneInput";
 import type { VoiceIssues } from "./VoiceIssues";
-import type { SpeechLocation } from "../../sdk/voicegateway/ts/v2/types.gen";
+import type { SpeechLocation } from "../../sdk/voicegateway/ts/v3/types.gen";
 
 /** One browser audio input or output device. */
 export interface AudioDevice {

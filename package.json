@@ -23,6 +23,7 @@
     "./sdk/mcp/v1/*": "./sdk/mcp/ts/v1/*",
     "./sdk/oauth/v1/*": "./sdk/oauth/ts/v1/*",
     "./sdk/voicegateway/v2/*": "./sdk/voicegateway/ts/v2/*",
+    "./sdk/voicegateway/v3/*": "./sdk/voicegateway/ts/v3/*",
     "./web/BrowserVoiceManifest": "./web/src/BrowserVoiceManifest.ts",
     "./web/BrowserVoiceShell": "./web/src/BrowserVoiceShell.tsx",
     "./web/DeviceLogin": "./web/src/DeviceLogin.tsx",

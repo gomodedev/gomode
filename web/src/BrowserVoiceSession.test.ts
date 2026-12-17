@@ -464,7 +464,7 @@ describe("browser voice sessions", () => {
     recognition.result([["Please", false]]);
     const before = socket.sent.length;
     session.announce("Task needs attention");
-    socket.message({ kind: "interrupted", source: "user" });
+    socket.message({ kind: "interrupted" });
     socket.message({ kind: "turn.status", state: "idle" });
     expect(socket.sent).toHaveLength(before);
     recognition.result([["Please continue", true]]);
@@ -513,7 +513,7 @@ describe("browser voice sessions", () => {
     recognition.result([["Actually, stop", true]]);
     recognition.end();
     expect(JSON.parse(socket.sent.at(-1) ?? "{}")).toEqual({ kind: "user.message", text: "Actually, stop" });
-    socket.message({ kind: "interrupted", source: "user" });
+    socket.message({ kind: "interrupted" });
     socket.message({ kind: "turn.status", state: "idle" });
     expect(session.state.listening).toBe(false);
     socket.message({ kind: "turn.status", state: "thinking" });
@@ -534,7 +534,7 @@ describe("browser voice sessions", () => {
     const recognition = FakeRecognition.instances.at(-1);
     ok(recognition);
     recognition.result([["Change", false]]);
-    socket.message({ kind: "interrupted", source: "user" });
+    socket.message({ kind: "interrupted" });
     socket.message({ kind: "turn.status", state: "idle" });
     expect(session.state.transcript.at(-1)).toMatchObject({ speaker: "user", text: "Change", final: false });
     recognition.result([["Change direction", true]]);
@@ -559,7 +559,7 @@ describe("browser voice sessions", () => {
       expect(callTool).toHaveBeenCalledOnce();
       await Promise.resolve();
       expect(socket.sent).toContain(JSON.stringify({ kind: "tool.result", id: "dispatched", name: "save", result }));
-      socket.message({ kind: "interrupted", source: "user" });
+      socket.message({ kind: "interrupted" });
       socket.message({ kind: "turn.status", state: "idle" });
       expect(session.state.transcript.filter((entry) => entry.speaker === "user")).toEqual([
         { kind: "transcript", speaker: "user", text: "Wait", final: false },
@@ -623,7 +623,7 @@ describe("browser voice sessions", () => {
     FakeRecognition.instances.at(-1)?.result([["Stop", false]]);
     session.disconnect();
     const replacement = await readySocket();
-    socket.message({ kind: "interrupted", source: "user" });
+    socket.message({ kind: "interrupted" });
     finishTurn(replacement, "Fresh reply.");
     expect(session.state.connected).toBe(true);
     expect(session.state.speaking).toBe(true);
@@ -759,7 +759,7 @@ describe("browser voice sessions", () => {
     socket.message({ kind: "assistant.text.delta", text: "Old. Queued. **unfinished" });
     const old = fakeSynthesis.spoken[0];
     ok(old);
-    socket.message({ kind: "interrupted", source: "user" });
+    socket.message({ kind: "interrupted" });
     expect(fakeSynthesis.cancel).toHaveBeenCalledOnce();
     expect(session.state.speaking).toBe(false);
     socket.message({ kind: "assistant.text.delta", text: "Fresh. Next. " });
@@ -868,7 +868,7 @@ describe("browser voice sessions", () => {
     expect(socket.sent.at(-1)).toBe(JSON.stringify({ kind: "turn.cancel" }));
     recognition.result([["Stop", true]]);
     recognition.end();
-    socket.message({ kind: "interrupted", source: "user" });
+    socket.message({ kind: "interrupted" });
     socket.message({ kind: "turn.status", state: "thinking" });
     finishTurn(socket, "Fresh reply.");
     old.onend?.call(old, new Event("end") as SpeechSynthesisEvent);
@@ -951,7 +951,7 @@ describe("browser voice sessions", () => {
     expect(fakeSynthesis.spoken.at(-1)?.text).toBe("1");
     fakeSynthesis.complete();
     socket.message({ kind: "assistant.text.delta", text: "[unfinished](https://" });
-    socket.message({ kind: "interrupted", source: "user" });
+    socket.message({ kind: "interrupted" });
     finishTurn(socket, "**Fresh**");
     expect(fakeSynthesis.spoken.at(-1)?.text).toBe("Fresh");
     fakeSynthesis.complete();
@@ -1055,7 +1055,7 @@ describe("browser voice sessions", () => {
     expect(earcon.setThinking).toHaveBeenLastCalledWith(false);
     socket.message({ kind: "turn.status", state: "thinking" });
     expect(earcon.setThinking).toHaveBeenLastCalledWith(true);
-    socket.message({ kind: "interrupted", source: "user" });
+    socket.message({ kind: "interrupted" });
     expect(earcon.setThinking).toHaveBeenLastCalledWith(false);
     socket.message({ kind: "turn.status", state: "thinking" });
     expect(earcon.setThinking).toHaveBeenLastCalledWith(true);
@@ -1179,8 +1179,8 @@ describe("browser voice sessions", () => {
       choiceID: "remote",
       service: { kind: "web", instanceID: "one", baseURL: "https://host.example", token: "scoped-token" },
     });
-    expect(socket.url.toString()).toBe("wss://gateway.example/api/voicegateway/v2/voice/text/browser");
-    expect(socket.protocols).toEqual(["gomode.text.v2", "gomode.ticket.one-time-ticket"]);
+    expect(socket.url.toString()).toBe("wss://gateway.example/api/voicegateway/v3/voice/text/browser");
+    expect(socket.protocols).toEqual(["gomode.text.v3", "gomode.ticket.one-time-ticket"]);
     expect(JSON.parse(socket.sent[0] ?? "{}").voice.language).toBe("fr-CA");
     expect(JSON.parse(socket.sent[0] ?? "{}").speech).toEqual({ input: "client", output: "client" });
     expect(JSON.parse(socket.sent[0] ?? "{}")).not.toHaveProperty("recognitionModelID");
@@ -1264,7 +1264,7 @@ describe("browser voice sessions", () => {
     finishTurn(socket, "Second reply");
     FakeRecognition.instances.at(-1)?.end();
     expect(session.state.listening).toBe(false);
-    socket.message({ kind: "interrupted", source: "user" });
+    socket.message({ kind: "interrupted" });
     expect(session.state.listening).toBe(true);
     expect(session.state.microphoneMode).toBe("listening");
     fakeSynthesis.complete();
@@ -1475,9 +1475,9 @@ it("routes discovered standalone text tickets and WebSockets through the gateway
   session.selectSpeechInput("client");
   session.selectSpeechOutput("client");
   const socket = await readySocket();
-  expect(requests[0]?.url).toBe(origin + "/test/api/voicegateway/v2/voice/text/ticket");
-  const expected = new URL("/test/api/voicegateway/v2/voice/text/browser", origin);
+  expect(requests[0]?.url).toBe(origin + "/test/api/voicegateway/v3/voice/text/ticket");
+  const expected = new URL("/test/api/voicegateway/v3/voice/text/browser", origin);
   expected.protocol = expected.protocol === "https:" ? "wss:" : "ws:";
   expect(socket.url.href).toBe(expected.href);
-  expect(socket.protocols).toEqual(["gomode.text.v2", "gomode.ticket.one-time-ticket"]);
+  expect(socket.protocols).toEqual(["gomode.text.v3", "gomode.ticket.one-time-ticket"]);
 });

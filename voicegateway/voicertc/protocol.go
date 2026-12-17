@@ -14,7 +14,7 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	"github.com/gomodedev/gomode/voicegateway/policy"
 )
 
@@ -49,11 +49,11 @@ func toolArguments(name, args string) (jsontext.Value, error) {
 	return jsontext.Value(args), nil
 }
 
-func decodeGatewayMessage(data []byte, want voicev2.MessageKind, msg any) error {
+func decodeGatewayMessage(data []byte, want voicev3.MessageKind, msg any) error {
 	if err := json.Unmarshal(data, msg); err != nil {
 		return fmt.Errorf("decode %s message: %w", want, err)
 	}
-	var env voicev2.MessageEnvelope
+	var env voicev3.MessageEnvelope
 	if err := json.Unmarshal(data, &env); err != nil {
 		return fmt.Errorf("decode %s envelope: %w", want, err)
 	}
@@ -63,15 +63,15 @@ func decodeGatewayMessage(data []byte, want voicev2.MessageKind, msg any) error 
 	return nil
 }
 
-func clientSpeechConfig() voicev2.SpeechConfig {
-	return voicev2.SpeechConfig{Input: voicev2.SpeechLocationClient, Output: voicev2.SpeechLocationClient}
+func clientSpeechConfig() voicev3.SpeechConfig {
+	return voicev3.SpeechConfig{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationClient}
 }
 
-func gatewaySpeechConfig() voicev2.SpeechConfig {
-	return voicev2.SpeechConfig{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationGateway}
+func gatewaySpeechConfig() voicev3.SpeechConfig {
+	return voicev3.SpeechConfig{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationGateway}
 }
 
-func resolveSpeech(requested *voicev2.SpeechConfig, defaults voicev2.SpeechConfig) (voicev2.SpeechConfig, error) {
+func resolveSpeech(requested *voicev3.SpeechConfig, defaults voicev3.SpeechConfig) (voicev3.SpeechConfig, error) {
 	out := defaults
 	if requested != nil {
 		if requested.Input != "" {
@@ -81,15 +81,15 @@ func resolveSpeech(requested *voicev2.SpeechConfig, defaults voicev2.SpeechConfi
 			out.Output = requested.Output
 		}
 	}
-	for _, location := range []voicev2.SpeechLocation{out.Input, out.Output} {
-		if location != voicev2.SpeechLocationClient && location != voicev2.SpeechLocationGateway {
-			return voicev2.SpeechConfig{}, fmt.Errorf("unsupported speech location %q", location)
+	for _, location := range []voicev3.SpeechLocation{out.Input, out.Output} {
+		if location != voicev3.SpeechLocationClient && location != voicev3.SpeechLocationGateway {
+			return voicev3.SpeechConfig{}, fmt.Errorf("unsupported speech location %q", location)
 		}
 	}
 	return out, nil
 }
 
-func validateNativeSpeech(msg *voicev2.SessionSetup) error {
+func validateNativeSpeech(msg *voicev3.SessionSetup) error {
 	if msg.RecognitionModelID != "" || msg.SynthesisModelID != "" {
 		return errors.New("native audio does not support independent speech models")
 	}
@@ -103,7 +103,7 @@ func validateNativeSpeech(msg *voicev2.SessionSetup) error {
 	return nil
 }
 
-func applySessionPolicy(msg *voicev2.SessionSetup) error {
+func applySessionPolicy(msg *voicev3.SessionSetup) error {
 	tag := msg.Voice.Language
 	if tag == "" {
 		tag = "en-US"
@@ -140,8 +140,8 @@ func baseLanguage(tag string) string {
 // gatewaySessionReady builds the session.ready message the gateway core emits
 // once a backend is ready.
 func gatewaySessionReady() []byte {
-	return mustGatewayServerMessage(&voicev2.SessionReady{
-		Kind: voicev2.MessageKindSessionReady,
+	return mustGatewayServerMessage(&voicev3.SessionReady{
+		Kind: voicev3.MessageKindSessionReady,
 	})
 }
 
@@ -153,13 +153,18 @@ func mustGatewayServerMessage(msg any) []byte {
 	return data
 }
 
-func genaiToolDefs(tools []voicev2.ToolDeclaration) ([]genai.ToolDef, error) {
+// genaiTools converts and validates the session's tool declarations. ReadOnly
+// and Async pass through as hints; a backend without non-blocking calls runs an
+// Async call as sync, as [voicev3.ToolDeclaration.Async] allows.
+func genaiTools(tools []voicev3.ToolDeclaration) ([]genai.RealtimeTool, error) {
 	if len(tools) == 0 {
 		return nil, nil
 	}
-	out := make([]genai.ToolDef, len(tools))
+	out := make([]genai.RealtimeTool, len(tools))
 	var errs []error
 	for i := range tools {
+		out[i].ReadOnly = tools[i].ReadOnly
+		out[i].Async = tools[i].Async
 		schema := genai.JSONSchema(`{"type":"object"}`)
 		if len(tools[i].Parameters) != 0 {
 			var schemaObject map[string]jsontext.Value
@@ -190,12 +195,12 @@ func genaiToolDefs(tools []voicev2.ToolDeclaration) ([]genai.ToolDef, error) {
 		if description == "" {
 			description = tools[i].Name
 		}
-		out[i] = genai.ToolDef{
+		out[i].ToolDef = genai.ToolDef{
 			Name:                tools[i].Name,
 			Description:         description,
 			InputSchemaOverride: schema,
 		}
-		if err := out[i].Validate(); err != nil {
+		if err := out[i].ToolDef.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("tool %q: %w", tools[i].Name, err))
 		}
 	}

@@ -4,9 +4,10 @@ package com.fghbuild.gomode.voice
 import android.util.Log
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.notifications.PhoneNotifications
-import com.fghbuild.voicegateway.sdk.v2.ToolCall
-import com.fghbuild.voicegateway.sdk.v2.TurnState
+import com.fghbuild.voicegateway.sdk.v3.ToolCall
+import com.fghbuild.voicegateway.sdk.v3.TurnState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -34,7 +35,7 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * Attempts: each connect starts an attempt; a callback acts only while its attempt owns the session,
  * and starting another cancels the tool work of earlier ones. Gateway tool calls of the current attempt
- * hold back context updates until they end.
+ * hold back context updates until they end or tool.cancel stops them.
  */
 internal abstract class ConversationVoiceSession(
     protected val settingsRepository: SettingsRepository,
@@ -63,6 +64,9 @@ internal abstract class ConversationVoiceSession(
     private val attemptGeneration = AtomicLong()
     private var toolWork = SupervisorJob()
     private val pendingGatewayTools = mutableMapOf<Long, Int>()
+
+    // The gateway tool calls in flight, by call ID, that tool.cancel can stop.
+    private val gatewayToolCalls = mutableMapOf<String, Job>()
 
     // The notification tools of this session's conversation, with the IDs its reads returned.
     private val notifications = ConversationNotifications(phoneNotifications)
@@ -124,23 +128,42 @@ internal abstract class ConversationVoiceSession(
             }
         }
 
-    /** Runs a gateway tool call of [attempt] as tool work, then [afterEach] if the attempt still owns the session. */
+    /**
+     * Runs gateway tool call [id] of [attempt] as tool work, then [afterEach] if the attempt still owns the
+     * session. [afterEach] learns whether [cancelGatewayTool] stopped the call, which then sent no result.
+     */
     protected suspend fun runGatewayTool(
         attempt: Long,
-        afterEach: () -> Unit,
+        id: String,
+        afterEach: (cancelled: Boolean) -> Unit,
         dispatch: suspend () -> Unit,
     ) {
         if (!ownsAttempt(attempt)) return
         asToolWork {
+            val call = currentCoroutineContext().job
+            gatewayToolCalls[id] = call
             pendingGatewayTools[attempt] = (pendingGatewayTools[attempt] ?: 0) + 1
             try {
                 dispatch()
             } finally {
+                // cancelGatewayTool removes the call it stops.
+                val cancelled = gatewayToolCalls[id] !== call
+                if (!cancelled) gatewayToolCalls.remove(id)
                 val pending = (pendingGatewayTools[attempt] ?: 1) - 1
                 if (pending == 0) pendingGatewayTools.remove(attempt) else pendingGatewayTools[attempt] = pending
-                if (ownsAttempt(attempt)) afterEach()
+                if (ownsAttempt(attempt)) afterEach(cancelled)
             }
         }
+    }
+
+    /**
+     * Stops gateway tool call [id] for tool.cancel: its coroutine is cancelled, which cancels its MCP HTTP
+     * request or frontend invocation, and it sends no result. The gateway drops one that still arrives.
+     */
+    protected fun cancelGatewayTool(id: String) {
+        val call = gatewayToolCalls.remove(id) ?: return
+        voiceState.update { it.copy(activeTool = null) }
+        call.cancel()
     }
 
     protected fun gatewayToolPending(attempt: Long = currentAttempt) = pendingGatewayTools.containsKey(attempt)

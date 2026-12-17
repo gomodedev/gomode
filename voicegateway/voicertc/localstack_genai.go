@@ -38,7 +38,7 @@ import (
 	"github.com/maruel/genai/providers/openrouter"
 
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // TODO: localStackModels holds the same liveASR, llm, tts and runtime fields as
@@ -590,21 +590,34 @@ type genaiLLMAdapter struct {
 	maxOutputTokens int64
 }
 
-func (a *genaiLLMAdapter) newConversation(systemInstruction string, tools []voicev2.ToolDeclaration, includeReasoning bool) llmConversation {
-	defs, err := genaiToolDefs(tools)
+func (a *genaiLLMAdapter) newConversation(systemInstruction string, tools []voicev3.ToolDeclaration, includeReasoning bool) llmConversation {
+	rt, err := genaiTools(tools)
 	return &genaiConversation{
 		provider:          a.provider,
 		effort:            a.effort,
 		openRouterSort:    a.openRouterSort,
 		includeReasoning:  includeReasoning,
 		systemInstruction: systemInstruction,
-		tools:             defs,
+		tools:             toolDefs(rt),
 		initErr:           err,
 		pendingCalls:      make(map[string]string),
 		seenCalls:         make(map[string]struct{}),
 		audioInput:        a.audioInput,
 		maxOutputTokens:   a.maxOutputTokens,
 	}
+}
+
+// toolDefs returns the definitions of tools. A conversation waits for each
+// tool result before it continues, so it ignores [genai.RealtimeTool.Async].
+func toolDefs(tools []genai.RealtimeTool) []genai.ToolDef {
+	if len(tools) == 0 {
+		return nil
+	}
+	out := make([]genai.ToolDef, len(tools))
+	for i := range tools {
+		out[i] = tools[i].ToolDef
+	}
+	return out
 }
 
 type genaiConversation struct {

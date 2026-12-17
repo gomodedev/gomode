@@ -18,7 +18,7 @@ import (
 
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 )
 
@@ -32,12 +32,12 @@ func TestIntegrationVoiceRTCLocalStackPlaceholders(t *testing.T) {
 		t.Cleanup(cancel)
 		s := newVoiceRTCTestSession(ctx, t, newTestLocalStackBackend(t, newFixedLiveASR("smoke transcript"), &smokeLLM{text: "ack"}, placeholderTTS{}))
 		s.writeMicAudio(ctx, t, 24)
-		data := s.waitMessage(ctx, t, voicev2.MessageKindTranscriptDelta)
-		var msg voicev2.TranscriptDelta
+		data := s.waitMessage(ctx, t, voicev3.MessageKindTranscriptDelta)
+		var msg voicev3.TranscriptDelta
 		if err := json.Unmarshal(data, &msg); err != nil {
 			t.Fatal(err)
 		}
-		if msg.Speaker != voicev2.SpeakerUser || msg.Text != "smoke transcript" {
+		if msg.Speaker != voicev3.SpeakerUser || msg.Text != "smoke transcript" {
 			t.Fatalf("transcript = %+v, want user smoke transcript", msg)
 		}
 	})
@@ -48,8 +48,8 @@ func TestIntegrationVoiceRTCLocalStackPlaceholders(t *testing.T) {
 		t.Cleanup(cancel)
 		s := newVoiceRTCTestSession(ctx, t, newTestLocalStackBackend(t, newFixedLiveASR("hello"), &smokeLLM{text: "smoke llm response"}, placeholderTTS{}))
 		s.writeMicAudio(ctx, t, 24)
-		data := s.waitMessage(ctx, t, voicev2.MessageKindAssistantTextDelta)
-		var msg voicev2.AssistantTextDelta
+		data := s.waitMessage(ctx, t, voicev3.MessageKindAssistantTextDelta)
+		var msg voicev3.AssistantTextDelta
 		if err := json.Unmarshal(data, &msg); err != nil {
 			t.Fatal(err)
 		}
@@ -64,7 +64,7 @@ func TestIntegrationVoiceRTCLocalStackPlaceholders(t *testing.T) {
 		t.Cleanup(cancel)
 		s := newVoiceRTCTestSession(ctx, t, newTestLocalStackBackend(t, newFixedLiveASR("hello"), &smokeLLM{text: "smoke tts response"}, placeholderTTS{}))
 		s.writeMicAudio(ctx, t, 24)
-		s.waitMessage(ctx, t, voicev2.MessageKindSpeechStarted)
+		s.waitMessage(ctx, t, voicev3.MessageKindSpeechStarted)
 		select {
 		case energy := <-s.remoteAudioEnergy:
 			if energy < 1_000 {
@@ -85,13 +85,13 @@ func TestIntegrationVoiceRTCLocalStackPlaceholders(t *testing.T) {
 		s := newVoiceRTCTestSession(ctx, t, newTestLocalStackBackend(t, newFixedLiveASR("DTX turn"), &smokeLLM{text: "ack"}, placeholderTTS{}))
 		s.writeMicAudio(ctx, t, 10)
 		started := time.Now()
-		s.waitMessage(ctx, t, voicev2.MessageKindTranscriptDelta)
+		s.waitMessage(ctx, t, voicev3.MessageKindTranscriptDelta)
 		if elapsed := time.Since(started); elapsed > time.Second {
 			t.Fatalf("turn ending took %s after the microphone stopped sending", elapsed)
 		}
 		// Speech can resume on the same track after idle synthesis.
 		s.writeMicAudio(ctx, t, 10)
-		s.waitMessage(ctx, t, voicev2.MessageKindTranscriptDelta)
+		s.waitMessage(ctx, t, voicev3.MessageKindTranscriptDelta)
 	})
 	t.Run("mute tool skips one microphone turn", func(t *testing.T) {
 		t.Parallel()
@@ -106,19 +106,19 @@ func TestIntegrationVoiceRTCLocalStackPlaceholders(t *testing.T) {
 		b := newTestLocalStackBackend(t, newFixedLiveASR("speech"), fixedConversationLLM{conv: conv}, placeholderTTS{})
 		s := newVoiceRTCTestSession(ctx, t, b)
 		s.writeMicAudio(ctx, t, 24)
-		s.waitMessage(ctx, t, voicev2.MessageKindToolCall)
-		s.send(ctx, t, &voicev2.ToolResult{
-			Kind: voicev2.MessageKindToolResult, ID: "mute-call", Name: "mute", Result: jsontext.Value(`{}`),
+		s.waitMessage(ctx, t, voicev3.MessageKindToolCall)
+		s.send(ctx, t, &voicev3.ToolResult{
+			Kind: voicev3.MessageKindToolResult, ID: "mute-call", Name: "mute", Result: jsontext.Value(`{}`),
 			IgnoreNextMicrophoneTurn: true,
 		})
-		s.waitMessage(ctx, t, voicev2.MessageKindSpeechEnded)
+		s.waitMessage(ctx, t, voicev3.MessageKindSpeechEnded)
 
 		s.writeMicAudio(ctx, t, 40)
 		if got := conv.userCalls(); got != 1 {
 			t.Fatalf("model received %d user turns after the skipped audio, want only the initial turn", got)
 		}
 		s.writeMicAudio(ctx, t, 24)
-		s.waitMessage(ctx, t, voicev2.MessageKindToolCall)
+		s.waitMessage(ctx, t, voicev3.MessageKindToolCall)
 		if got := conv.userCalls(); got != 2 {
 			t.Fatalf("model received %d user turns, want the initial and following turns", got)
 		}
@@ -162,22 +162,22 @@ func TestIntegrationVoiceRTCGeminiMute(t *testing.T) {
 		<-ctx.Done()
 	})
 	br := newTestBridge(ctx, t, b)
-	s := connectVoiceRTCClient(ctx, t, br.HandleOffer, &voicev2.SessionSetup{
-		Kind:  voicev2.MessageKindSessionSetup,
-		Voice: voicev2.VoiceConfig{Language: "en"},
-		Tools: []voicev2.ToolDeclaration{{Name: "mute", Parameters: jsontext.Value(`{"type":"object"}`)}},
+	s := connectVoiceRTCClient(ctx, t, br.HandleOffer, &voicev3.SessionSetup{
+		Kind:  voicev3.MessageKindSessionSetup,
+		Voice: voicev3.VoiceConfig{Language: "en"},
+		Tools: []voicev3.ToolDeclaration{{Name: "mute", Parameters: jsontext.Value(`{"type":"object"}`)}},
 	})
-	s.waitMessage(ctx, t, voicev2.MessageKindToolCall)
-	s.send(ctx, t, &voicev2.ToolResult{
-		Kind: voicev2.MessageKindToolResult, ID: "mute-call", Name: "mute", Result: jsontext.Value(`{}`),
+	s.waitMessage(ctx, t, voicev3.MessageKindToolCall)
+	s.send(ctx, t, &voicev3.ToolResult{
+		Kind: voicev3.MessageKindToolResult, ID: "mute-call", Name: "mute", Result: jsontext.Value(`{}`),
 		IgnoreNextMicrophoneTurn: true,
 	})
-	s.waitMessage(ctx, t, voicev2.MessageKindSpeechEnded)
+	s.waitMessage(ctx, t, voicev3.MessageKindSpeechEnded)
 	// The first burst is followed by a mid-utterance pause. The second ends
 	// with enough silence to close the server-mode microphone gate.
 	s.writeMicAudio(ctx, t, 28)
 	s.writeMicAudio(ctx, t, 65)
-	s.send(ctx, t, &voicev2.ContextUpdate{Kind: voicev2.MessageKindContextUpdate, Context: voicev2.Context{Text: "barrier"}})
+	s.send(ctx, t, &voicev3.ContextUpdate{Kind: voicev3.MessageKindContextUpdate, Context: voicev3.Context{Text: "barrier"}})
 	select {
 	case n := <-before:
 		if n != 0 {
@@ -199,7 +199,7 @@ func TestIntegrationVoiceRTCClientClose(t *testing.T) {
 	b := &sessionContextConnector{ctx: make(chan context.Context, 1)}
 	bridge := newTestBridge(t.Context(), t, b)
 	client := dialVoiceRTCClient(t.Context(), t, bridge.HandleOffer)
-	client.send(t.Context(), t, &voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Voice: voicev2.VoiceConfig{Name: "local", Language: "en"}})
+	client.send(t.Context(), t, &voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Name: "local", Language: "en"}})
 	ctx := <-b.ctx
 	if err := client.pc.Close(); err != nil {
 		t.Fatal(err)
@@ -231,17 +231,17 @@ func TestIntegrationStagedLanguageReachesClient(t *testing.T) {
 	}
 	t.Cleanup(func() { br.CloseAll(ctx) })
 	s := dialVoiceRTCClient(ctx, t, br.HandleOffer)
-	s.send(ctx, t, &voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Voice: voicev2.VoiceConfig{Language: "fr-FR"}})
+	s.send(ctx, t, &voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: "fr-FR"}})
 	for {
 		select {
 		case m := <-s.messages:
-			if m.kind == voicev2.MessageKindSessionReady {
+			if m.kind == voicev3.MessageKindSessionReady {
 				t.Fatal("staged session accepted French")
 			}
-			if m.kind != voicev2.MessageKindError {
+			if m.kind != voicev3.MessageKindError {
 				continue
 			}
-			var msg voicev2.Error
+			var msg voicev3.Error
 			if err := json.Unmarshal(m.data, &msg); err != nil {
 				t.Fatal(err)
 			}
@@ -290,17 +290,17 @@ func testBridgeChoiceRuntime(t *testing.T) {
 		}
 	})
 	b.backends["second"] = second
-	b.choices.Choices = append(b.choices.Choices, voicev2.VoiceChoice{ID: "second", Label: "Second", Transports: []voicev2.VoiceTransport{voicev2.VoiceTransportWebRTC}})
+	b.choices.Choices = append(b.choices.Choices, voicev3.VoiceChoice{ID: "second", Label: "Second", Transports: []voicev3.VoiceTransport{voicev3.VoiceTransportWebRTC}})
 	if _, _, err := b.HandleChoiceOffer(ctx, "", "missing"); err == nil {
 		t.Fatal("unknown choice accepted")
 	}
-	one := connectVoiceRTCClient(ctx, t, b.HandleOffer, &voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})
+	one := connectVoiceRTCClient(ctx, t, b.HandleOffer, &voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
 	two := connectVoiceRTCClient(ctx, t, func(ctx context.Context, sdp string) (string, string, error) {
 		return b.HandleChoiceOffer(ctx, sdp, "second")
-	}, &voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})
+	}, &voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
 	firstID, secondID = one.sessionID, two.sessionID
 	b.Close(one.sessionID)
-	diagnostics := b.DiagnoseVoiceRTC(ctx, two.sessionID, &voicev2.VoiceRTCClientDiagnostics{})
+	diagnostics := b.DiagnoseVoiceRTC(ctx, two.sessionID, &voicev3.VoiceRTCClientDiagnostics{})
 	if !diagnostics.Server.SessionFound {
 		t.Fatal("closing first choice closed second session")
 	}
@@ -310,13 +310,13 @@ func TestIntegrationVoiceRTCRenegotiation(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	t.Cleanup(cancel)
-	backend := &kindRecordingConnector{kinds: make(chan voicev2.MessageKind, 8)}
+	backend := &kindRecordingConnector{kinds: make(chan voicev3.MessageKind, 8)}
 	b := newTestBridge(ctx, t, backend)
-	client := connectVoiceRTCClient(ctx, t, b.HandleOffer, &voicev2.SessionSetup{
-		Kind: voicev2.MessageKindSessionSetup, Voice: voicev2.VoiceConfig{Name: "local", Language: "en"}, Renegotiation: true,
+	client := connectVoiceRTCClient(ctx, t, b.HandleOffer, &voicev3.SessionSetup{
+		Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Name: "local", Language: "en"}, Renegotiation: true,
 	})
-	var offer voicev2.RTCOffer
-	if err := json.Unmarshal(client.waitMessage(ctx, t, voicev2.MessageKindRTCOffer), &offer); err != nil {
+	var offer voicev3.RTCOffer
+	if err := json.Unmarshal(client.waitMessage(ctx, t, voicev3.MessageKindRTCOffer), &offer); err != nil {
 		t.Fatal(err)
 	}
 	// The fake backend takes 16 kHz microphone audio.
@@ -333,11 +333,11 @@ func TestIntegrationVoiceRTCRenegotiation(t *testing.T) {
 	if err := client.pc.SetLocalDescription(answer); err != nil {
 		t.Fatal(err)
 	}
-	client.send(ctx, t, &voicev2.RTCAnswer{Kind: voicev2.MessageKindRTCAnswer, SDP: client.pc.LocalDescription().SDP})
+	client.send(ctx, t, &voicev3.RTCAnswer{Kind: voicev3.MessageKindRTCAnswer, SDP: client.pc.LocalDescription().SDP})
 	// The data channel delivers in order, so the gateway has applied the
 	// answer once the backend sees the next message.
-	client.send(ctx, t, &voicev2.ContextUpdate{Kind: voicev2.MessageKindContextUpdate})
-	for _, want := range []voicev2.MessageKind{voicev2.MessageKindSessionSetup, voicev2.MessageKindContextUpdate} {
+	client.send(ctx, t, &voicev3.ContextUpdate{Kind: voicev3.MessageKindContextUpdate})
+	for _, want := range []voicev3.MessageKind{voicev3.MessageKindSessionSetup, voicev3.MessageKindContextUpdate} {
 		select {
 		case got := <-backend.kinds:
 			if got != want {
@@ -352,7 +352,7 @@ func TestIntegrationVoiceRTCRenegotiation(t *testing.T) {
 	t.Cleanup(ticker.Stop)
 	for {
 		got := b.DiagnoseVoiceRTC(ctx, client.sessionID, nil).Server.SignalingState
-		if got == voicev2.VoiceRTCSignalingState(webrtc.SignalingStateStable.String()) {
+		if got == voicev3.VoiceRTCSignalingState(webrtc.SignalingStateStable.String()) {
 			break
 		}
 		select {
@@ -377,7 +377,7 @@ func TestIntegrationVoiceRTCRenegotiation(t *testing.T) {
 type kindRecordingConnector struct {
 	fakeBackendConnector
 
-	kinds chan voicev2.MessageKind
+	kinds chan voicev3.MessageKind
 }
 
 func (b *kindRecordingConnector) connect(ctx context.Context, id string, sink backendSink) (backendSession, error) {
@@ -395,11 +395,11 @@ func (b *kindRecordingConnector) connect(ctx context.Context, id string, sink ba
 type kindRecordingSession struct {
 	*fakeBackendSession
 
-	kinds chan voicev2.MessageKind
+	kinds chan voicev3.MessageKind
 }
 
 func (s *kindRecordingSession) acceptClientMessage(ctx context.Context, data []byte) error {
-	var env voicev2.MessageEnvelope
+	var env voicev3.MessageEnvelope
 	if err := json.Unmarshal(data, &env); err != nil {
 		return err
 	}

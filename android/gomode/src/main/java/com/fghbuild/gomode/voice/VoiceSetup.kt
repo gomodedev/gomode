@@ -24,7 +24,7 @@ import com.fghbuild.gomode.service.VoiceTokenClient
 import com.fghbuild.gomode.service.resolveServiceURL
 import com.fghbuild.gomode.service.serviceOrigin
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
-import com.fghbuild.voicegateway.sdk.v2.ServiceAuthorization
+import com.fghbuild.voicegateway.sdk.v3.ServiceAuthorization
 import okhttp3.OkHttpClient
 
 /** VoiceSetupException reports a configuration or sign-in problem the user can act on. */

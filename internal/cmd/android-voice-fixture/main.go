@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/invopop/jsonschema"
 	"github.com/maruel/apisdkgen/apidto"
 	"github.com/pion/webrtc/v4"
 
@@ -32,7 +33,7 @@ import (
 	"github.com/gomodedev/gomode/internal/voicetest"
 	"github.com/gomodedev/gomode/mcp"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // fixture serves the root settings document, a minimal MCP endpoint, and the
@@ -120,14 +121,15 @@ binding.then(document => {
 	})
 	mux.HandleFunc("GET /.well-known/gomode.json", f.handleSettings)
 	mux.HandleFunc("POST /api/mcp", f.handleMCP)
-	mux.HandleFunc("GET /api/voicegateway/v2/voice/choices", f.handleChoices)
-	mux.HandleFunc("GET /api/voicegateway/v2/voice/health", f.handleHealth)
-	mux.HandleFunc("GET /api/voicegateway/v2/voice/text", f.handleTextSession)
-	mux.HandleFunc("POST /api/voicegateway/v2/voice/rtc/offer", f.handleOffer)
-	mux.HandleFunc("POST /api/voicegateway/v2/voice/rtc/{sessionID}", f.handleClose)
+	mux.HandleFunc("GET /api/voicegateway/v3/voice/choices", f.handleChoices)
+	mux.HandleFunc("GET /api/voicegateway/v3/voice/health", f.handleHealth)
+	mux.HandleFunc("GET /api/voicegateway/v3/voice/text", f.handleTextSession)
+	mux.HandleFunc("POST /api/voicegateway/v3/voice/rtc/offer", f.handleOffer)
+	mux.HandleFunc("POST /api/voicegateway/v3/voice/rtc/{sessionID}", f.handleClose)
 	mux.HandleFunc("GET /fixture/stats", f.handleStats)
 	mux.HandleFunc("POST /fixture/config", f.handleConfig)
 	mux.HandleFunc("POST /fixture/tool", f.handleTool)
+	mux.HandleFunc("POST /fixture/cancel", f.handleCancel)
 	mux.HandleFunc("POST /fixture/interrupt", f.handleInterrupt)
 	mux.HandleFunc("POST /fixture/drop", f.handleDrop)
 	mux.HandleFunc("GET /fixture/frontend", f.handleFrontend)
@@ -184,6 +186,37 @@ type mcpRequest struct {
 	JSONRPC string         `json:"jsonrpc"`
 	ID      jsontext.Value `json:"id"`
 	Method  string         `json:"method"`
+	Params  mcpParams      `json:"params"`
+}
+
+// mcpParams is the subset of request params the fixture reads: the tools/call tool name.
+type mcpParams struct {
+	Name string `json:"name"`
+}
+
+// The fixture's MCP tools. fixtureLookupTool is read-only, so clients declare
+// it readOnly and async. It answers only once its caller abandons the request, which
+// MCP's Streamable HTTP transport defines as cancellation, or after
+// lookupTimeout. fixtureNoteTool, without annotations, answers at once.
+const (
+	fixtureLookupTool = "fixture_lookup"
+	fixtureNoteTool   = "fixture_note"
+	lookupTimeout     = time.Minute
+)
+
+// fixtureTools are the tools/list tools.
+var fixtureTools = []mcp.ToolDescriptor{
+	{
+		Name:        fixtureLookupTool,
+		Description: "Look up the fixture service's status.",
+		InputSchema: &jsonschema.Schema{Type: "object"},
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	},
+	{
+		Name:        fixtureNoteTool,
+		Description: "Record a note on the fixture service.",
+		InputSchema: &jsonschema.Schema{Type: "object"},
+	},
 }
 
 // handleMCP answers the MCP calls that voice setup makes. Resource calls return
@@ -212,9 +245,14 @@ func (f *fixture) handleMCP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		result = mcp.ToolsListResult{
 			ResultType: mcp.ResultTypeComplete,
-			Tools:      []mcp.ToolDescriptor{},
+			Tools:      fixtureTools,
 			TTLMS:      mcp.DefaultTTLMS,
 			CacheScope: mcp.CacheScopePrivate,
+		}
+	case "tools/call":
+		var ok bool
+		if result, ok = f.callTool(r.Context(), req.Params.Name); !ok {
+			return
 		}
 	case "resources/list":
 		result = mcp.ResourcesListResult{
@@ -234,19 +272,50 @@ func (f *fixture) handleMCP(w http.ResponseWriter, r *http.Request) {
 	f.writeJSON(w, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 }
 
+// callTool runs one fixture tool. It reports false when the caller abandoned a
+// fixtureLookupTool call, which then has no response.
+func (f *fixture) callTool(ctx context.Context, name string) (any, bool) {
+	f.mu.Lock()
+	f.stats.MCPToolCalls = append(f.stats.MCPToolCalls, name)
+	f.mu.Unlock()
+	switch name {
+	case fixtureLookupTool:
+		select {
+		case <-ctx.Done():
+			f.mu.Lock()
+			f.stats.MCPToolCallsCancelled = append(f.stats.MCPToolCallsCancelled, name)
+			f.mu.Unlock()
+			return nil, false
+		case <-time.After(lookupTimeout):
+		}
+	case fixtureNoteTool:
+	default:
+		return mcp.ToolCallResult{
+			ResultType: mcp.ResultTypeComplete,
+			Content:    []mcp.ContentBlock{{Type: mcp.ContentTypeText, Text: "unknown tool " + name}},
+			IsError:    true,
+		}, true
+	}
+	return mcp.ToolCallResult{
+		ResultType:        mcp.ResultTypeComplete,
+		Content:           []mcp.ContentBlock{},
+		StructuredContent: map[string]string{"tool": name},
+	}, true
+}
+
 func (f *fixture) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	f.writeJSON(w, map[string]any{"status": "ok"})
 }
 
 // handleChoices advertises one composable choice with every stage ownership.
 func (f *fixture) handleChoices(w http.ResponseWriter, _ *http.Request) {
-	client, gateway := voicev2.SpeechLocationClient, voicev2.SpeechLocationGateway
-	f.writeJSON(w, voicev2.VoiceChoicesResp{
-		Choices: []voicev2.VoiceChoice{{
+	client, gateway := voicev3.SpeechLocationClient, voicev3.SpeechLocationGateway
+	f.writeJSON(w, voicev3.VoiceChoicesResp{
+		Choices: []voicev3.VoiceChoice{{
 			ID:         "fixture",
 			Label:      "Fixture text",
-			Transports: []voicev2.VoiceTransport{voicev2.VoiceTransportText, voicev2.VoiceTransportWebRTC},
-			SpeechModes: []voicev2.SpeechConfig{
+			Transports: []voicev3.VoiceTransport{voicev3.VoiceTransportText, voicev3.VoiceTransportWebRTC},
+			SpeechModes: []voicev3.SpeechConfig{
 				{Input: client, Output: client},
 				{Input: client, Output: gateway},
 				{Input: gateway, Output: client},
@@ -254,11 +323,11 @@ func (f *fixture) handleChoices(w http.ResponseWriter, _ *http.Request) {
 			},
 			Composable: true,
 		}},
-		RecognitionModels: []voicev2.RecognitionModel{{ID: "fixture-asr", Label: "Fixture recognition"}},
-		SynthesisModels:   []voicev2.SynthesisModel{{ID: "fixture-tts", Label: "Fixture speech"}},
-		Defaults: []voicev2.VoiceChoiceDefault{
-			{Transport: voicev2.VoiceTransportText, ID: "fixture"},
-			{Transport: voicev2.VoiceTransportWebRTC, ID: "fixture"},
+		RecognitionModels: []voicev3.RecognitionModel{{ID: "fixture-asr", Label: "Fixture recognition"}},
+		SynthesisModels:   []voicev3.SynthesisModel{{ID: "fixture-tts", Label: "Fixture speech"}},
+		Defaults: []voicev3.VoiceChoiceDefault{
+			{Transport: voicev3.VoiceTransportText, ID: "fixture"},
+			{Transport: voicev3.VoiceTransportWebRTC, ID: "fixture"},
 		},
 	})
 }
@@ -292,14 +361,14 @@ func (f *fixture) handleTextSession(w http.ResponseWriter, r *http.Request) {
 			f.log.InfoContext(ctx, "text session closed", "err", err)
 			return
 		}
-		var env voicev2.MessageEnvelope
+		var env voicev3.MessageEnvelope
 		if err := json.Unmarshal(data, &env); err != nil {
 			f.log.WarnContext(ctx, "decode client message", "err", err)
 			continue
 		}
 		f.log.InfoContext(ctx, "client message", "kind", env.Kind)
 		switch env.Kind {
-		case voicev2.MessageKindSessionSetup:
+		case voicev3.MessageKindSessionSetup:
 			f.mu.Lock()
 			f.stats.TextSetups++
 			f.mu.Unlock()
@@ -308,7 +377,7 @@ func (f *fixture) handleTextSession(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-		case voicev2.MessageKindUserMessage:
+		case voicev3.MessageKindUserMessage:
 			for _, reply := range voicetest.GatewayReplies(env.Kind) {
 				if !writeMessage(ctx, f.log, conn, reply) {
 					return
@@ -317,12 +386,12 @@ func (f *fixture) handleTextSession(w http.ResponseWriter, r *http.Request) {
 			f.mu.Lock()
 			f.stats.TextTurns++
 			f.mu.Unlock()
-		case voicev2.MessageKindSessionClose:
+		case voicev3.MessageKindSessionClose:
 			_ = conn.Close(websocket.StatusNormalClosure, "closed")
 			return
-		case voicev2.MessageKindToolResult:
+		case voicev3.MessageKindToolResult:
 			f.recordToolResult(data)
-		case voicev2.MessageKindContextUpdate, voicev2.MessageKindTurnCancel:
+		case voicev3.MessageKindContextUpdate, voicev3.MessageKindTurnCancel:
 			// Valid client messages the fixture does not act on: it never calls
 			// tools or runs a cancellable turn. The "client message" log above
 			// records each one.
@@ -397,6 +466,8 @@ func (f *fixture) handleStats(w http.ResponseWriter, _ *http.Request) {
 	stats.MicTones = maps.Clone(f.stats.MicTones)
 	stats.RTCUserMessages = append([]string{}, f.stats.RTCUserMessages...)
 	stats.ProductionCleanups = append([]string{}, f.stats.ProductionCleanups...)
+	stats.MCPToolCalls = append([]string{}, f.stats.MCPToolCalls...)
+	stats.MCPToolCallsCancelled = append([]string{}, f.stats.MCPToolCallsCancelled...)
 	f.mu.Unlock()
 	f.writeJSON(w, stats)
 }
@@ -430,7 +501,7 @@ func (f *fixture) handleFrontend(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *fixture) handleOffer(w http.ResponseWriter, r *http.Request) {
-	var req voicev2.VoiceRTCOfferReq
+	var req voicev3.VoiceRTCOfferReq
 	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 1<<20), &req); err != nil {
 		http.Error(w, "invalid offer", http.StatusBadRequest)
 		return
@@ -440,7 +511,7 @@ func (f *fixture) handleOffer(w http.ResponseWriter, r *http.Request) {
 		voiceapi.WriteError(f.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeVoiceOfferFailed, Message: "invalid fixture offer", Cause: err})
 		return
 	}
-	f.writeJSON(w, voicev2.VoiceRTCAnswerResp{SDP: answer, SessionID: id})
+	f.writeJSON(w, voicev3.VoiceRTCAnswerResp{SDP: answer, SessionID: id})
 }
 
 func (f *fixture) handleClose(w http.ResponseWriter, r *http.Request) {
@@ -562,14 +633,33 @@ func (f *fixture) recordToolResult(data []byte) {
 	f.stats.ToolResults = append(f.stats.ToolResults, append(jsontext.Value(nil), data...))
 }
 
+// handleTool sends the tool.call in the request body to the connected client.
 func (f *fixture) handleTool(w http.ResponseWriter, r *http.Request) {
-	var call voicev2.ToolCall
+	var call voicev3.ToolCall
 	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 8192), &call); err != nil {
 		http.Error(w, "invalid tool call", http.StatusBadRequest)
 		return
 	}
-	call.Kind = voicev2.MessageKindToolCall
-	data, err := json.Marshal(call)
+	call.Kind = voicev3.MessageKindToolCall
+	f.sendToClient(w, r, call)
+}
+
+// handleCancel sends tool.cancel for the call ID in the request body, as the
+// gateway does when the model cancels a pending call.
+func (f *fixture) handleCancel(w http.ResponseWriter, r *http.Request) {
+	var cancel voicev3.ToolCancel
+	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 1024), &cancel); err != nil || cancel.ID == "" {
+		http.Error(w, "invalid tool cancel", http.StatusBadRequest)
+		return
+	}
+	cancel.Kind = voicev3.MessageKindToolCancel
+	f.sendToClient(w, r, cancel)
+}
+
+// sendToClient sends msg on the connected WebRTC data channel, or else on the
+// text session, and answers the fixture request.
+func (f *fixture) sendToClient(w http.ResponseWriter, r *http.Request, msg any) {
+	data, err := json.Marshal(msg)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -614,7 +704,7 @@ func (f *fixture) handleInterrupt(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "no connected WebRTC session", http.StatusConflict)
 		return
 	}
-	data, err := json.Marshal(voicev2.Interrupted{Kind: voicev2.MessageKindInterrupted, Source: voicev2.InterruptSourceUser})
+	data, err := json.Marshal(voicev3.Interrupted{Kind: voicev3.MessageKindInterrupted})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

@@ -18,5 +18,5 @@
     "types": ["node", "@testing-library/jest-dom"],
     "noEmit": true
   },
-  "include": ["src", "tests", "../e2e/voice-preview/entry.tsx", "../sdk/mcp/ts/v1", "../sdk/oauth/ts/v1", "../sdk/voicegateway/ts/v2"]
+  "include": ["src", "tests", "../e2e/voice-preview/entry.tsx", "../sdk/mcp/ts/v1", "../sdk/oauth/ts/v1", "../sdk/voicegateway/ts/v3"]
 }

@@ -19,8 +19,8 @@ import com.fghbuild.gomode.testing.upgradeResponse
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.gomode.ui.web.prepareSignedInPage
-import com.fghbuild.voicegateway.sdk.v2.AssistantTextDelta
-import com.fghbuild.voicegateway.sdk.v2.MessageKind
+import com.fghbuild.voicegateway.sdk.v3.AssistantTextDelta
+import com.fghbuild.voicegateway.sdk.v3.MessageKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -162,7 +162,7 @@ class SpeechTextFilterSessionTest {
                     yield()
                     assertEquals("123", speech.spoken.last())
                     delta(backend, "[unfinished](https://")
-                    backend.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+                    backend.onMessage(socket, """{"kind":"interrupted"}""")
                     yield()
                     delta(backend, "**Fresh**")
                     backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
@@ -208,7 +208,7 @@ class SpeechTextFilterSessionTest {
                                 )
                             }
 
-                            "/api/voicegateway/v2/voice/choices" -> {
+                            "/api/voicegateway/v3/voice/choices" -> {
                                 MockResponse().setBody(
                                     """{"choices":[{"id":"text","label":"Text","transports":["text"]}],
                                     "defaults":[{"transport":"text","id":"text"}]}""",

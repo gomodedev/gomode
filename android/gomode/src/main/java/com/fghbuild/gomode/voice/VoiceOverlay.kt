@@ -100,8 +100,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.R
-import com.fghbuild.voicegateway.sdk.v2.TokenUsage
-import com.fghbuild.voicegateway.sdk.v2.TurnState
+import com.fghbuild.voicegateway.sdk.v3.TokenUsage
+import com.fghbuild.voicegateway.sdk.v3.TurnState
 import kotlinx.coroutines.launch
 
 private const val PULSE_MIN_ALPHA = 0.5f
@@ -832,7 +832,7 @@ internal fun TranscriptLog(
     entries: List<TranscriptEntry>,
     modifier: Modifier = Modifier,
     showUsageStats: Boolean = false,
-    draft: com.fghbuild.voicegateway.sdk.v2.TranscriptDraft? = null,
+    draft: com.fghbuild.voicegateway.sdk.v3.TranscriptDraft? = null,
 ) {
     val listState = rememberLazyListState()
     val endIndex = entries.size + (if (draft != null) 1 else 0)

@@ -13,13 +13,14 @@ import android.os.Looper
 import android.webkit.WebView
 import androidx.core.net.toUri
 import com.fghbuild.gomode.voice.nativeVoiceToolNames
-import com.fghbuild.voicegateway.sdk.v2.ToolDeclaration
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -29,6 +30,17 @@ import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.UUID
 import kotlin.coroutines.resume
+
+/**
+ * A frontend tool's declaration from the bridge-3 readiness message. It has no readOnly or async hint:
+ * the gateway may cancel an async call and the model may repeat it, so frontend tools always run sync.
+ */
+@Serializable
+internal data class FrontendToolDeclaration(
+    val name: String,
+    val description: String,
+    val parameters: JsonElement?,
+)
 
 internal class FrontendVoiceTools(
     private val canDispatch: () -> Boolean = { true },
@@ -53,7 +65,7 @@ internal class FrontendVoiceTools(
     val isReady: Boolean get() = canDispatch()
 
     @Volatile
-    var declarations: List<ToolDeclaration> = emptyList()
+    var declarations: List<FrontendToolDeclaration> = emptyList()
         private set
 
     fun register(
@@ -61,7 +73,7 @@ internal class FrontendVoiceTools(
         payload: String,
         preparation: JSONObject,
     ) {
-        val tools = Json.decodeFromString<List<ToolDeclaration>>(payload)
+        val tools = Json.decodeFromString<List<FrontendToolDeclaration>>(payload)
         require(tools.map { it.name }.distinct().size == tools.size)
         require(tools.none { it.name in nativeVoiceToolNames })
         val next =

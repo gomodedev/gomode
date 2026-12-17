@@ -53,7 +53,7 @@ import { defaultVoiceMessages, type VoiceMessages } from "./VoiceMessages";
 import { VOICE_SHELL_ISSUE_KEYS, voiceIssues, voiceShellIssue } from "./VoiceIssues";
 import VoiceIssueList from "./VoiceIssueList";
 import styles from "./BrowserVoiceShell.module.css";
-import type { ServiceAuthorization } from "../../sdk/voicegateway/ts/v2/types.gen";
+import type { ServiceAuthorization } from "../../sdk/voicegateway/ts/v3/types.gen";
 import type { BrowserVoiceRuntime } from "./BrowserVoiceRuntime";
 import type { McpResourceNotification } from "./McpClient";
 

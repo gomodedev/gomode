@@ -23,10 +23,14 @@ import (
 	"github.com/gomodedev/gomode/httpserver/ratelimit"
 	"github.com/gomodedev/gomode/oauth/oauthverify"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // MediaBridge is the WebRTC media transport used by the voice gateway API.
+//
+// The handler binds each route's wire version to the context that opens a
+// session, here and in [TextSessionServer]; [voiceapi.ProtocolVersionFromContext]
+// returns it.
 type MediaBridge interface {
 	HandleOffer(ctx context.Context, sdp string) (sdpAnswer, sessionID string, err error)
 	Close(sessionID string)
@@ -47,12 +51,12 @@ type TextSessionServer interface {
 
 // DiagnosticMediaBridge returns structured WebRTC connectivity diagnostics.
 type DiagnosticMediaBridge interface {
-	DiagnoseVoiceRTC(ctx context.Context, sessionID string, client *voicev2.VoiceRTCClientDiagnostics) voicev2.VoiceRTCDiagnosticsResp
+	DiagnoseVoiceRTC(ctx context.Context, sessionID string, client *voicev3.VoiceRTCClientDiagnostics) voicev3.VoiceRTCDiagnosticsResp
 }
 
 // VoiceChoiceProvider advertises the choices available through a transport.
 type VoiceChoiceProvider interface {
-	VoiceChoices() voicev2.VoiceChoicesResp
+	VoiceChoices() voicev3.VoiceChoicesResp
 }
 
 // ChoiceMediaBridge advertises and selects named voice backends.
@@ -119,17 +123,23 @@ func newHandler(log *slog.Logger, issuers []TrustedIssuerConfig, bridge MediaBri
 	mux := http.NewServeMux()
 	for _, version := range voiceapi.ProtocolVersions() {
 		prefix := "/api/voicegateway/" + version.String() + "/voice"
-		if includeHealth {
-			mux.HandleFunc("GET "+prefix+"/health", h.handleHealth)
+		// Each route binds its version to the sessions it opens.
+		register := func(pattern string, handle http.HandlerFunc) {
+			mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+				handle(w, r.WithContext(voiceapi.WithProtocolVersion(r.Context(), version)))
+			})
 		}
-		mux.HandleFunc("GET "+prefix+"/info", h.handleInfo)
-		mux.HandleFunc("GET "+prefix+"/choices", h.handleChoices)
-		mux.HandleFunc("POST "+prefix+"/rtc/offer", h.handleOffer)
-		mux.HandleFunc("POST "+prefix+"/rtc/{sessionID}/diagnostics", h.handleDiagnostics)
-		mux.HandleFunc("POST "+prefix+"/rtc/{sessionID}", h.handleClose)
-		mux.HandleFunc("GET "+prefix+"/text", h.handleTextSession)
-		mux.HandleFunc("GET "+prefix+"/text/browser", h.handleBrowserTextSession)
-		mux.HandleFunc("POST "+prefix+"/text/ticket", h.handleTextTicket)
+		if includeHealth {
+			register("GET "+prefix+"/health", h.handleHealth)
+		}
+		register("GET "+prefix+"/info", h.handleInfo)
+		register("GET "+prefix+"/choices", h.handleChoices)
+		register("POST "+prefix+"/rtc/offer", h.handleOffer)
+		register("POST "+prefix+"/rtc/{sessionID}/diagnostics", h.handleDiagnostics)
+		register("POST "+prefix+"/rtc/{sessionID}", h.handleClose)
+		register("GET "+prefix+"/text", h.handleTextSession)
+		register("GET "+prefix+"/text/browser", h.handleBrowserTextSession)
+		register("POST "+prefix+"/text/ticket", h.handleTextTicket)
 	}
 
 	// The routes own their error bodies' request IDs, so they normalize the ID
@@ -185,32 +195,32 @@ func (h *handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 
 // voiceChoices advertises only transports supplied to this handler. A text
 // server without choice routing serves the default choice alone.
-func (h *handler) voiceChoices() voicev2.VoiceChoicesResp {
+func (h *handler) voiceChoices() voicev3.VoiceChoicesResp {
 	bridge := h.mediaBridge()
-	media := voicev2.VoiceChoicesResp{Choices: []voicev2.VoiceChoice{}}
+	media := voicev3.VoiceChoicesResp{Choices: []voicev3.VoiceChoice{}}
 	if provider, ok := bridge.(ChoiceMediaBridge); ok {
 		media = provider.VoiceChoices()
 	} else if bridge != nil {
-		media.Choices = []voicev2.VoiceChoice{{ID: "default", Label: "Default", Transports: []voicev2.VoiceTransport{voicev2.VoiceTransportWebRTC}}}
-		media.Defaults = []voicev2.VoiceChoiceDefault{{Transport: voicev2.VoiceTransportWebRTC, ID: "default"}}
+		media.Choices = []voicev3.VoiceChoice{{ID: "default", Label: "Default", Transports: []voicev3.VoiceTransport{voicev3.VoiceTransportWebRTC}}}
+		media.Defaults = []voicev3.VoiceChoiceDefault{{Transport: voicev3.VoiceTransportWebRTC, ID: "default"}}
 	}
-	text := voicev2.VoiceChoicesResp{Choices: []voicev2.VoiceChoice{}}
+	text := voicev3.VoiceChoicesResp{Choices: []voicev3.VoiceChoice{}}
 	if provider, ok := h.textSessions.(ChoiceTextSessionServer); ok {
 		text = provider.VoiceChoices()
 	} else if h.textSessions != nil {
-		id := media.DefaultChoiceID(voicev2.VoiceTransportWebRTC)
+		id := media.DefaultChoiceID(voicev3.VoiceTransportWebRTC)
 		if id == "" {
 			id = "default"
 		}
-		text.Choices = []voicev2.VoiceChoice{{ID: id, Label: "Default", Transports: []voicev2.VoiceTransport{voicev2.VoiceTransportText}}}
-		text.Defaults = []voicev2.VoiceChoiceDefault{{Transport: voicev2.VoiceTransportText, ID: id}}
+		text.Choices = []voicev3.VoiceChoice{{ID: id, Label: "Default", Transports: []voicev3.VoiceTransport{voicev3.VoiceTransportText}}}
+		text.Defaults = []voicev3.VoiceChoiceDefault{{Transport: voicev3.VoiceTransportText, ID: id}}
 	}
-	choices := voicev2.VoiceChoicesResp{Choices: []voicev2.VoiceChoice{}, RecognitionModels: slices.Clone(media.RecognitionModels), SynthesisModels: slices.Clone(media.SynthesisModels), STUNServers: slices.Clone(media.STUNServers)}
+	choices := voicev3.VoiceChoicesResp{Choices: []voicev3.VoiceChoice{}, RecognitionModels: slices.Clone(media.RecognitionModels), SynthesisModels: slices.Clone(media.SynthesisModels), STUNServers: slices.Clone(media.STUNServers)}
 	for _, ch := range media.Choices {
-		if slices.Contains(ch.Transports, voicev2.VoiceTransportWebRTC) {
-			ch.Transports = []voicev2.VoiceTransport{voicev2.VoiceTransportWebRTC}
+		if slices.Contains(ch.Transports, voicev3.VoiceTransportWebRTC) {
+			ch.Transports = []voicev3.VoiceTransport{voicev3.VoiceTransportWebRTC}
 			ch.Voices = slices.Clone(ch.Voices)
-			ch.SpeechModes = speechModesForTransport(ch.SpeechModes, voicev2.VoiceTransportWebRTC)
+			ch.SpeechModes = speechModesForTransport(ch.SpeechModes, voicev3.VoiceTransportWebRTC)
 		} else {
 			// Retain the catalog position for text-only choices until the text
 			// server supplies its capabilities below.
@@ -221,15 +231,15 @@ func (h *handler) voiceChoices() voicev2.VoiceChoicesResp {
 		choices.Choices = append(choices.Choices, ch)
 	}
 	for _, ch := range text.Choices {
-		if !slices.Contains(ch.Transports, voicev2.VoiceTransportText) {
+		if !slices.Contains(ch.Transports, voicev3.VoiceTransportText) {
 			continue
 		}
-		modes := speechModesForTransport(ch.SpeechModes, voicev2.VoiceTransportText)
-		i := slices.IndexFunc(choices.Choices, func(c voicev2.VoiceChoice) bool { return c.ID == ch.ID })
+		modes := speechModesForTransport(ch.SpeechModes, voicev3.VoiceTransportText)
+		i := slices.IndexFunc(choices.Choices, func(c voicev3.VoiceChoice) bool { return c.ID == ch.ID })
 		if i < 0 {
-			choices.Choices = append(choices.Choices, voicev2.VoiceChoice{ID: ch.ID, Label: ch.Label, Transports: []voicev2.VoiceTransport{voicev2.VoiceTransportText}, SpeechModes: modes, Composable: ch.Composable})
+			choices.Choices = append(choices.Choices, voicev3.VoiceChoice{ID: ch.ID, Label: ch.Label, Transports: []voicev3.VoiceTransport{voicev3.VoiceTransportText}, SpeechModes: modes, Composable: ch.Composable})
 		} else {
-			choices.Choices[i].Transports = append([]voicev2.VoiceTransport{voicev2.VoiceTransportText}, choices.Choices[i].Transports...)
+			choices.Choices[i].Transports = append([]voicev3.VoiceTransport{voicev3.VoiceTransportText}, choices.Choices[i].Transports...)
 			for _, mode := range modes {
 				if !slices.Contains(choices.Choices[i].SpeechModes, mode) {
 					choices.Choices[i].SpeechModes = append(choices.Choices[i].SpeechModes, mode)
@@ -237,8 +247,8 @@ func (h *handler) voiceChoices() voicev2.VoiceChoicesResp {
 			}
 		}
 	}
-	choices.Choices = slices.DeleteFunc(choices.Choices, func(ch voicev2.VoiceChoice) bool { return len(ch.Transports) == 0 })
-	choices.Defaults = voicev2.DefaultChoices(choices.Choices, slices.Concat(media.Defaults, text.Defaults))
+	choices.Choices = slices.DeleteFunc(choices.Choices, func(ch voicev3.VoiceChoice) bool { return len(ch.Transports) == 0 })
+	choices.Defaults = voicev3.DefaultChoices(choices.Choices, slices.Concat(media.Defaults, text.Defaults))
 	return choices
 }
 
@@ -246,10 +256,10 @@ func (h *handler) voiceChoices() voicev2.VoiceChoicesResp {
 // Text sessions require client speech; WebRTC sessions require at least one
 // gateway speech stage. Clone before filtering so discovery never mutates a
 // provider's shared catalog.
-func speechModesForTransport(modes []voicev2.SpeechConfig, transport voicev2.VoiceTransport) []voicev2.SpeechConfig {
-	return slices.DeleteFunc(slices.Clone(modes), func(mode voicev2.SpeechConfig) bool {
-		clientSpeech := mode.Input == voicev2.SpeechLocationClient && mode.Output == voicev2.SpeechLocationClient
-		return (transport == voicev2.VoiceTransportText) != clientSpeech
+func speechModesForTransport(modes []voicev3.SpeechConfig, transport voicev3.VoiceTransport) []voicev3.SpeechConfig {
+	return slices.DeleteFunc(slices.Clone(modes), func(mode voicev3.SpeechConfig) bool {
+		clientSpeech := mode.Input == voicev3.SpeechLocationClient && mode.Output == voicev3.SpeechLocationClient
+		return (transport == voicev3.VoiceTransportText) != clientSpeech
 	})
 }
 
@@ -260,7 +270,7 @@ func (h *handler) handleChoices(w http.ResponseWriter, _ *http.Request) {
 
 func (h *handler) handleInfo(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	voiceapi.WriteJSON(h.log, w, http.StatusOK, voicev2.VoiceGatewayInfoResp{Version: buildVersion()})
+	voiceapi.WriteJSON(h.log, w, http.StatusOK, voicev3.VoiceGatewayInfoResp{Version: buildVersion()})
 }
 
 // buildVersion is the version of the Go Mode module in this binary: the main
@@ -289,7 +299,7 @@ func moduleVersion(info *debug.BuildInfo) string {
 	return ""
 }
 
-func (h *handler) selectChoice(w http.ResponseWriter, r *http.Request, id string, transport voicev2.VoiceTransport) (string, bool) {
+func (h *handler) selectChoice(w http.ResponseWriter, r *http.Request, id string, transport voicev3.VoiceTransport) (string, bool) {
 	choices := h.voiceChoices()
 	if len(choices.Choices) == 0 {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "voice sessions unavailable"})
@@ -317,7 +327,7 @@ func (h *handler) selectChoice(w http.ResponseWriter, r *http.Request, id string
 }
 
 func (h *handler) handleOffer(w http.ResponseWriter, r *http.Request) {
-	var req voicev2.VoiceRTCOfferReq
+	var req voicev3.VoiceRTCOfferReq
 	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "invalid request body"})
 		return
@@ -335,7 +345,7 @@ func (h *handler) handleOffer(w http.ResponseWriter, r *http.Request) {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "voice bridge unavailable"})
 		return
 	}
-	choiceID, ok := h.selectChoice(w, r, req.ChoiceID, voicev2.VoiceTransportWebRTC)
+	choiceID, ok := h.selectChoice(w, r, req.ChoiceID, voicev3.VoiceTransportWebRTC)
 	if !ok {
 		return
 	}
@@ -368,7 +378,7 @@ func (h *handler) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	if !h.authorizeSession(w, r, sessionID) {
 		return
 	}
-	var req voicev2.VoiceRTCDiagnosticsReq
+	var req voicev3.VoiceRTCDiagnosticsReq
 	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "invalid request body"})
 		return
@@ -404,7 +414,7 @@ func (h *handler) handleClose(w http.ResponseWriter, r *http.Request) {
 // handleTextTicket keeps browser WebSocket credentials out of URLs. The JSON
 // request uses the same standalone service authorization as a WebRTC offer.
 func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
-	var req voicev2.VoiceTextTicketReq
+	var req voicev3.VoiceTextTicketReq
 	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 64<<10), &req); err != nil {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "invalid request body"})
 		return
@@ -424,7 +434,7 @@ func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "text voice sessions unavailable"})
 		return
 	}
-	choiceID, ok := h.selectChoice(w, r, req.ChoiceID, voicev2.VoiceTransportText)
+	choiceID, ok := h.selectChoice(w, r, req.ChoiceID, voicev3.VoiceTransportText)
 	if !ok {
 		return
 	}
@@ -449,7 +459,7 @@ func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 	h.textTickets[ticket] = textTicket{origin: origin, choiceID: choiceID, expires: now.Add(30 * time.Second)}
 	h.textTicketMu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
-	voiceapi.WriteJSON(h.log, w, http.StatusOK, voicev2.VoiceTextTicketResp{Ticket: ticket})
+	voiceapi.WriteJSON(h.log, w, http.StatusOK, voicev3.VoiceTextTicketResp{Ticket: ticket})
 }
 
 // handleBrowserTextSession always requires a ticket, including on embedded
@@ -457,7 +467,7 @@ func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 // text route from their existing authentication middleware.
 func (h *handler) handleBrowserTextSession(w http.ResponseWriter, r *http.Request) {
 	var ticket string
-	subprotocol := voiceapi.ProtocolV2.TextSubprotocol()
+	subprotocol := voiceapi.ProtocolVersionFromContext(r.Context()).TextSubprotocol()
 	textProtocol := false
 	for _, header := range r.Header.Values("Sec-WebSocket-Protocol") {
 		for protocol := range strings.SplitSeq(header, ",") {
@@ -492,7 +502,7 @@ func (h *handler) handleBrowserTextSession(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *handler) handleTextSession(w http.ResponseWriter, r *http.Request) {
-	if !voiceapi.ProtocolV2.AcceptsTextSubprotocol(r.Header.Values("Sec-WebSocket-Protocol")) {
+	if !voiceapi.ProtocolVersionFromContext(r.Context()).AcceptsTextSubprotocol(r.Header.Values("Sec-WebSocket-Protocol")) {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "text subprotocol does not match route version"})
 		return
 	}
@@ -506,7 +516,7 @@ func (h *handler) handleTextSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	choiceID, ok := h.selectChoice(w, r, r.URL.Query().Get("choiceID"), voicev2.VoiceTransportText)
+	choiceID, ok := h.selectChoice(w, r, r.URL.Query().Get("choiceID"), voicev3.VoiceTransportText)
 	if !ok {
 		return
 	}
@@ -546,12 +556,12 @@ func bearerToken(r *http.Request) (string, bool) {
 
 // serviceAuthorizationFromHeaders reads the service authorization a native
 // client presents on the WebSocket handshake.
-func serviceAuthorizationFromHeaders(r *http.Request) (voicev2.ServiceAuthorization, error) {
+func serviceAuthorizationFromHeaders(r *http.Request) (voicev3.ServiceAuthorization, error) {
 	token, ok := bearerToken(r)
 	if !ok {
-		return voicev2.ServiceAuthorization{}, errors.New("bearer token required")
+		return voicev3.ServiceAuthorization{}, errors.New("bearer token required")
 	}
-	return voicev2.ServiceAuthorization{
+	return voicev3.ServiceAuthorization{
 		Kind:       r.Header.Get("X-Service-Kind"),
 		InstanceID: r.Header.Get("X-Service-Instance"),
 		BaseURL:    r.Header.Get("X-Service-Origin"),
@@ -559,7 +569,7 @@ func serviceAuthorizationFromHeaders(r *http.Request) (voicev2.ServiceAuthorizat
 	}, nil
 }
 
-func (h *handler) authorizeService(w http.ResponseWriter, r *http.Request, service *voicev2.ServiceAuthorization) (serviceSessionIdentity, bool) {
+func (h *handler) authorizeService(w http.ResponseWriter, r *http.Request, service *voicev3.ServiceAuthorization) (serviceSessionIdentity, bool) {
 	if !h.requireServiceAuth {
 		return serviceSessionIdentity{}, true
 	}
@@ -599,7 +609,7 @@ func (h *handler) authorizeSession(w http.ResponseWriter, r *http.Request, sessi
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: "bearer token required"})
 		return false
 	}
-	verified, err := h.verifyServiceToken(r.Context(), voicev2.ServiceAuthorization{
+	verified, err := h.verifyServiceToken(r.Context(), voicev3.ServiceAuthorization{
 		Kind:       identity.kind,
 		InstanceID: identity.instanceID,
 		BaseURL:    identity.origin,
@@ -615,13 +625,13 @@ func (h *handler) authorizeSession(w http.ResponseWriter, r *http.Request, sessi
 	return true
 }
 
-func unavailableVoiceRTCDiagnostics(sessionID string, client *voicev2.VoiceRTCClientDiagnostics) voicev2.VoiceRTCDiagnosticsResp {
-	return voicev2.VoiceRTCDiagnosticsResp{
+func unavailableVoiceRTCDiagnostics(sessionID string, client *voicev3.VoiceRTCClientDiagnostics) voicev3.VoiceRTCDiagnosticsResp {
+	return voicev3.VoiceRTCDiagnosticsResp{
 		SessionID: sessionID,
-		Issue:     voicev2.VoiceRTCConnectivityIssueVoiceBridgeUnavailable,
-		Side:      voicev2.VoiceRTCConnectivitySideServer,
+		Issue:     voicev3.VoiceRTCConnectivityIssueVoiceBridgeUnavailable,
+		Side:      voicev3.VoiceRTCConnectivitySideServer,
 		Message:   "voice bridge is unavailable on this server",
-		Server: voicev2.VoiceRTCServerDiagnostics{
+		Server: voicev3.VoiceRTCServerDiagnostics{
 			SessionFound: false,
 		},
 		Client: *client,
@@ -639,7 +649,7 @@ func (h *handler) mediaBridge() MediaBridge {
 	return bridge
 }
 
-// HealthResp is returned by GET /api/voicegateway/v2/voice/health.
+// HealthResp is returned by GET /api/voicegateway/v3/voice/health.
 type HealthResp struct {
 	Status string `json:"status"`
 }
@@ -672,7 +682,7 @@ func isNilMediaBridge(bridge MediaBridge) bool {
 // it authorizes. It selects the token form from the matching trusted issuer:
 // OAuth access token verification through discovery and JWKS, or the
 // transitional scoped Ed25519 token.
-func (h *handler) verifyServiceToken(ctx context.Context, s voicev2.ServiceAuthorization) (serviceSessionIdentity, error) {
+func (h *handler) verifyServiceToken(ctx context.Context, s voicev3.ServiceAuthorization) (serviceSessionIdentity, error) {
 	for _, issuer := range h.issuers {
 		if issuer.Service != s.Kind || strings.TrimRight(issuer.Issuer, "/") != strings.TrimRight(s.BaseURL, "/") {
 			continue
@@ -710,7 +720,7 @@ func (h *handler) verifyServiceToken(ctx context.Context, s voicev2.ServiceAutho
 // issuer. The subject comes from the verified token; the service kind,
 // instance, and origin come from the host's authorization envelope because
 // standard access tokens do not carry host-instance claims.
-func (h *handler) verifyOAuthToken(ctx context.Context, issuer *TrustedIssuerConfig, s voicev2.ServiceAuthorization) (serviceSessionIdentity, error) {
+func (h *handler) verifyOAuthToken(ctx context.Context, issuer *TrustedIssuerConfig, s voicev3.ServiceAuthorization) (serviceSessionIdentity, error) {
 	if h.verifier == nil {
 		return serviceSessionIdentity{}, errors.New("oauth token verifier is not configured")
 	}
@@ -739,7 +749,7 @@ func hasVoiceSessionCapability(claims *gomode.ScopedTokenClaims) bool {
 	return slices.Contains(claims.Capabilities, "voice.session")
 }
 
-func validateServiceAuthorization(s voicev2.ServiceAuthorization) error {
+func validateServiceAuthorization(s voicev3.ServiceAuthorization) error {
 	if s.Kind == "" {
 		return errors.New("service.kind is required")
 	}

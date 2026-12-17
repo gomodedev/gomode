@@ -6,14 +6,15 @@ import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.SpeechStageLocation.DEVICE
 import com.fghbuild.gomode.data.SpeechStageLocation.GATEWAY
 import com.fghbuild.gomode.service.credentialedHTTPClient
+import com.fghbuild.mcp.sdk.v1.ToolAnnotations
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
-import com.fghbuild.voicegateway.sdk.v2.ApiClient
-import com.fghbuild.voicegateway.sdk.v2.SessionSetup
-import com.fghbuild.voicegateway.sdk.v2.VoiceRTCConnectivityIssue
-import com.fghbuild.voicegateway.sdk.v2.VoiceRTCConnectivitySide
-import com.fghbuild.voicegateway.sdk.v2.VoiceRTCDiagnosticsResp
-import com.fghbuild.voicegateway.sdk.v2.VoiceRTCOfferReq
-import com.fghbuild.voicegateway.sdk.v2.VoiceRTCServerDiagnostics
+import com.fghbuild.voicegateway.sdk.v3.ApiClient
+import com.fghbuild.voicegateway.sdk.v3.SessionSetup
+import com.fghbuild.voicegateway.sdk.v3.VoiceRTCConnectivityIssue
+import com.fghbuild.voicegateway.sdk.v3.VoiceRTCConnectivitySide
+import com.fghbuild.voicegateway.sdk.v3.VoiceRTCDiagnosticsResp
+import com.fghbuild.voicegateway.sdk.v3.VoiceRTCOfferReq
+import com.fghbuild.voicegateway.sdk.v3.VoiceRTCServerDiagnostics
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -91,6 +92,33 @@ class VoiceSessionTest {
                     ?.content == "object"
             },
         )
+    }
+
+    @Test
+    fun voiceToolDeclarationsMarkOnlyReadOnlyMcpToolsReadOnlyAndAsync() {
+        val tools =
+            voiceToolDeclarations(
+                nativeVoiceTools(SettingsState(), emptyList(), readNotifications = true) +
+                    listOf(
+                        ToolDescriptor(
+                            name = "lookup",
+                            inputSchema = null,
+                            annotations = ToolAnnotations(readOnlyHint = true),
+                        ),
+                        ToolDescriptor(
+                            name = "write",
+                            inputSchema = null,
+                            annotations = ToolAnnotations(readOnlyHint = false, idempotentHint = true),
+                        ),
+                        ToolDescriptor(name = "plain", inputSchema = null),
+                    ),
+            )
+
+        assertEquals(
+            listOf("lookup"),
+            tools.filter { it.readOnly == true && it.async == true }.map { it.name },
+        )
+        assertTrue(tools.filter { it.name != "lookup" }.all { it.readOnly == null && it.async == null })
     }
 
     @Test

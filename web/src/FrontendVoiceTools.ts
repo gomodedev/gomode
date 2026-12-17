@@ -9,7 +9,8 @@
 //    frontendToken} on gomodeAuth.onmessage. Revocations receive none and are
 //    queued in order, so a disposed owner cannot post a late login.
 // 4. gomodeFrontendReadiness receives {document, token, scope, ready, tools};
-//    tools is the complete declaration array, including [].
+//    tools is the complete declaration array, including []. Frontend tools run
+//    sync, so a declaration has no readOnly or async hint.
 // 5. Auth capability voiceSessionVersion:1 enables authenticated readiness replies
 //    {document,token,scope,voiceSessionVersion:1,sessionID:string|null}. A scope
 //    publishes voiceSessionPrepared only after its initial host callback settles;
@@ -54,7 +55,13 @@ export type {
   FrontendVoiceContextRelease,
   FrontendVoiceContextPublication,
 } from "./FrontendVoiceContext";
-import type { ToolDeclaration } from "../../sdk/voicegateway/ts/v2/types.gen";
+import type { ToolDeclaration } from "../../sdk/voicegateway/ts/v3/types.gen";
+
+/**
+ * A frontend tool's declaration. It has no readOnly or async hint: the gateway may cancel an async call
+ * and the model may repeat it, so frontend tools always run sync.
+ */
+export type FrontendToolDeclaration = Pick<ToolDeclaration, "name" | "description" | "parameters">;
 
 export interface FrontendVoiceToolContext {
   /** MCP openai/session identity; null for legacy native invocations that omit it. */
@@ -65,7 +72,7 @@ export interface FrontendVoiceToolContext {
 }
 
 export interface FrontendVoiceTool {
-  declaration: ToolDeclaration;
+  declaration: FrontendToolDeclaration;
   execute: (
     args: Record<string, unknown>,
     context: FrontendVoiceToolContext,
@@ -73,7 +80,7 @@ export interface FrontendVoiceTool {
 }
 
 export interface FrontendVoiceToolsSnapshot {
-  declarations: ToolDeclaration[];
+  declarations: FrontendToolDeclaration[];
   execute(
     name: string,
     args: Record<string, unknown>,

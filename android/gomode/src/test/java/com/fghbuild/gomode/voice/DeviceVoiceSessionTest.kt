@@ -30,7 +30,7 @@ import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.completeFrontendPreparation
 import com.fghbuild.gomode.ui.web.prepareSignedInPage
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
-import com.fghbuild.voicegateway.sdk.v2.UserMessage
+import com.fghbuild.voicegateway.sdk.v3.UserMessage
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Message
 import kotlinx.coroutines.CompletableDeferred
@@ -414,7 +414,7 @@ class DeviceVoiceSessionTest {
                             requireNotNull(speech.resultCallback)("Stop")
                         }
                         assertEquals(VOICE_MESSAGE_DELIVERY_ERROR, session.state.value.failure)
-                        assertEquals(com.fghbuild.voicegateway.sdk.v2.TurnState.Idle, session.state.value.turnState)
+                        assertEquals(com.fghbuild.voicegateway.sdk.v3.TurnState.Idle, session.state.value.turnState)
                         assertFalse(session.state.value.connected)
                         assertFalse(session.state.value.listening)
                         assertFalse(
@@ -537,8 +537,8 @@ class DeviceVoiceSessionTest {
                     backend.onMessage(
                         socket,
                         Json.encodeToString(
-                            com.fghbuild.voicegateway.sdk.v2.AssistantTextDelta(
-                                kind = com.fghbuild.voicegateway.sdk.v2.MessageKind.AssistantTextDelta,
+                            com.fghbuild.voicegateway.sdk.v3.AssistantTextDelta(
+                                kind = com.fghbuild.voicegateway.sdk.v3.MessageKind.AssistantTextDelta,
                                 text = text,
                             ),
                         ),
@@ -576,7 +576,7 @@ class DeviceVoiceSessionTest {
                 backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
                 assertEquals("1", speech.spoken.last())
                 delta("[unfinished](https://")
-                backend.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+                backend.onMessage(socket, """{"kind":"interrupted"}""")
                 delta("**Fresh**")
                 backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
                 assertEquals("Fresh", speech.spoken.last())
@@ -632,6 +632,57 @@ class DeviceVoiceSessionTest {
                 assertTrue(entered)
                 session.disconnect("test")
                 assertTrue(canceled)
+                assertEquals(active, settings.settings.value.activeServiceId)
+                assertFalse(socket.sent.any { it.contains("pending") })
+            } finally {
+                store.beforeWrite = {}
+                session.close()
+            }
+        }
+
+    @Test
+    fun `tool cancel stops the named call and sends no result for it`() =
+        runTest {
+            val store = MemoryPreferences()
+            val settings = settingsRepository(store)
+            val first = settings.addService("First", "https://first.example")
+            val second = settings.addService("Second", "https://second.example")
+            settings.settings.first { it.activeServiceId == second }
+            val socket = FakeWebSocket()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(FakeSpeech(), settingsRepo = settings) { _, backend ->
+                    listener = backend
+                    socket
+                }
+            var entered = false
+            var canceled = false
+            try {
+                connectGateway(session)
+                val active = settings.settings.value.activeServiceId
+                val backend = checkNotNull(listener)
+                backend.onOpen(socket, upgradeResponse())
+                backend.onMessage(socket, """{"kind":"session.ready"}""")
+                store.beforeWrite = {
+                    entered = true
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        canceled = true
+                    }
+                }
+                backend.onMessage(
+                    socket,
+                    """{"kind":"tool.call","id":"pending","name":"switch_server","args":{"server_id":"$first"}}""",
+                )
+                assertTrue(entered)
+                assertEquals("switch_server", session.state.value.activeTool)
+                backend.onMessage(socket, """{"kind":"tool.cancel","id":"other"}""")
+                assertFalse(canceled)
+                backend.onMessage(socket, """{"kind":"tool.cancel","id":"pending"}""")
+                assertTrue(canceled)
+                assertNull(session.state.value.activeTool)
+                assertTrue(session.state.value.connected)
                 assertEquals(active, settings.settings.value.activeServiceId)
                 assertFalse(socket.sent.any { it.contains("pending") })
             } finally {
@@ -1005,7 +1056,7 @@ class DeviceVoiceSessionTest {
                     )
                     assertTrue(admitted.last().contains("user.message"))
                     assertTrue(admitted.indexOf(context) < admitted.lastIndex)
-                    backend.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+                    backend.onMessage(socket, """{"kind":"interrupted"}""")
                     backend.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
                     backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
                     for (target in listOf(first, second)) {
@@ -1033,7 +1084,7 @@ class DeviceVoiceSessionTest {
                         requireNotNull(speech.resultCallback)("Use this service")
                         assertEquals(cancellationsBefore + 1, socket.sent.count { it.contains("turn.cancel") })
                         assertEquals(usersBefore, socket.sent.count { it.contains("user.message") })
-                        backend.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+                        backend.onMessage(socket, """{"kind":"interrupted"}""")
                         socket.awaitSent { frames ->
                             frames.drop(toolResultIndex + 1).any { it.contains("user.message") }
                         }
@@ -1060,9 +1111,9 @@ class DeviceVoiceSessionTest {
                     switchBlocked.receive()
                     val usersBefore = socket.sent.count { it.contains("user.message") }
                     requireNotNull(speech.resultCallback)("Continue after the switch")
-                    assertEquals(com.fghbuild.voicegateway.sdk.v2.TurnState.Thinking, session.state.value.turnState)
-                    backend.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
-                    assertEquals(com.fghbuild.voicegateway.sdk.v2.TurnState.Thinking, session.state.value.turnState)
+                    assertEquals(com.fghbuild.voicegateway.sdk.v3.TurnState.Thinking, session.state.value.turnState)
+                    backend.onMessage(socket, """{"kind":"interrupted"}""")
+                    assertEquals(com.fghbuild.voicegateway.sdk.v3.TurnState.Thinking, session.state.value.turnState)
                     assertEquals(usersBefore, socket.sent.count { it.contains("user.message") })
                     finishSwitch.complete(Unit)
                     socket.awaitSent { frames ->
@@ -1071,7 +1122,7 @@ class DeviceVoiceSessionTest {
                     assertTrue(socket.sent[socket.sent.lastIndex - 2].contains("tool.result"))
                     assertTrue(socket.sent[socket.sent.lastIndex - 1].contains("context.update"))
                     assertTrue(socket.sent.last().contains("user.message"))
-                    assertEquals(com.fghbuild.voicegateway.sdk.v2.TurnState.Thinking, session.state.value.turnState)
+                    assertEquals(com.fghbuild.voicegateway.sdk.v3.TurnState.Thinking, session.state.value.turnState)
                     assertEquals(1, transports)
                     assertEquals(1, call.started)
                     assertEquals(1, call.activated)
@@ -1471,7 +1522,7 @@ class DeviceVoiceSessionTest {
             connected.onOpen(socket, upgradeResponse())
             connected.onMessage(socket, """{"kind":"session.ready"}""")
             connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Interrupted fragment"}""")
-            connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+            connected.onMessage(socket, """{"kind":"interrupted"}""")
             assertTrue(
                 session.state.value.transcript
                     .single()
@@ -1544,7 +1595,7 @@ class DeviceVoiceSessionTest {
                     connectGateway(session, preserveTranscript = preserve, conversationID = inheritedID)
                     listeners.last().onOpen(sockets.last(), upgradeResponse())
                     val setup =
-                        Json.decodeFromString<com.fghbuild.voicegateway.sdk.v2.SessionSetup>(
+                        Json.decodeFromString<com.fghbuild.voicegateway.sdk.v3.SessionSetup>(
                             sockets.last().sent.single(),
                         )
                     ids += checkNotNull(setup.conversationID)
@@ -1829,7 +1880,7 @@ class DeviceVoiceSessionTest {
             // A status already in flight from the cancelled reply cannot reopen playback.
             connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
             connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Also discard this."}""")
-            connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+            connected.onMessage(socket, """{"kind":"interrupted"}""")
             connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
             connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Replacement."}""")
             assertEquals(listOf("First.", "Second.", "Replacement."), speech.spoken)
@@ -1869,7 +1920,7 @@ class DeviceVoiceSessionTest {
             connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
             connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Discard A."}""")
             assertTrue(speech.spoken.isEmpty())
-            connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+            connected.onMessage(socket, """{"kind":"interrupted"}""")
             connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
             requireNotNull(speech.partialCallback)("C")
             assertEquals(
@@ -1880,7 +1931,7 @@ class DeviceVoiceSessionTest {
             connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Discard B."}""")
             assertTrue(speech.spoken.isEmpty())
             requireNotNull(speech.resultCallback)("C")
-            connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+            connected.onMessage(socket, """{"kind":"interrupted"}""")
             connected.onMessage(socket, """{"kind":"turn.status","state":"thinking"}""")
             connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Final reply."}""")
             assertEquals(listOf("Final reply."), speech.spoken)
@@ -2038,7 +2089,7 @@ class DeviceVoiceSessionTest {
             connectGateway(session)
             requireNotNull(listener).onOpen(socket, upgradeResponse())
             val setup =
-                kotlinx.serialization.json.Json.decodeFromString<com.fghbuild.voicegateway.sdk.v2.SessionSetup>(
+                kotlinx.serialization.json.Json.decodeFromString<com.fghbuild.voicegateway.sdk.v3.SessionSetup>(
                     socket.sent.single(),
                 )
             assertEquals("fr-CA", setup.voice.language)
@@ -2058,7 +2109,7 @@ class DeviceVoiceSessionTest {
             connectGateway(session, conversationID = "conversation-1")
             requireNotNull(listener).onOpen(socket, upgradeResponse())
             val setup =
-                kotlinx.serialization.json.Json.decodeFromString<com.fghbuild.voicegateway.sdk.v2.SessionSetup>(
+                kotlinx.serialization.json.Json.decodeFromString<com.fghbuild.voicegateway.sdk.v3.SessionSetup>(
                     socket.sent.single(),
                 )
             assertEquals("conversation-1", setup.conversationID)
@@ -2132,7 +2183,7 @@ class DeviceVoiceSessionTest {
                 assertTrue(session.state.value.micLevel > 0.3f)
                 session.setMicrophoneMode(MicrophoneMode.MUTE_ONCE)
                 connected.onMessage(socket, """{"kind":"assistant.text.delta","text":"Interrupted."}""")
-                connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+                connected.onMessage(socket, """{"kind":"interrupted"}""")
                 assertTrue(speech.listening)
                 assertEquals(MicrophoneMode.LISTENING, session.state.value.microphoneMode)
                 session.setMicrophoneMode(MicrophoneMode.MUTED)
@@ -2365,11 +2416,11 @@ class DeviceVoiceSessionTest {
     @Test
     fun `textSessionWebSocketURL maps gateway schemes and path`() {
         assertEquals(
-            "wss://gateway.example.com/api/voicegateway/v2/voice/text",
+            "wss://gateway.example.com/api/voicegateway/v3/voice/text",
             textSessionWebSocketURL("https://gateway.example.com", choiceID = null),
         )
         assertEquals(
-            "ws://127.0.0.1:3479/api/voicegateway/v2/voice/text",
+            "ws://127.0.0.1:3479/api/voicegateway/v3/voice/text",
             textSessionWebSocketURL("http://127.0.0.1:3479/", choiceID = null),
         )
     }
@@ -3385,7 +3436,7 @@ class DeviceVoiceSessionTest {
                 val service = request.url.host == SERVICE_HOST
                 when (request.url.encodedPath) {
                     "/.well-known/gomode.json" -> if (service) 200 to manifest else 404 to ""
-                    "/api/voicegateway/v2/voice/choices" -> 200 to TEXT_CHOICES
+                    "/api/voicegateway/v3/voice/choices" -> 200 to TEXT_CHOICES
                     "/token" -> if (service && token != null) token(tokenRequests++) else 404 to ""
                     else -> 404 to ""
                 }
@@ -3558,7 +3609,7 @@ class DeviceVoiceSessionTest {
             advanceTimeBy(1_000)
             runCurrent()
             assertTrue("thinking music plays while the microphone listens", earcon.playing)
-            connected.onMessage(socket, """{"kind":"interrupted","source":"user"}""")
+            connected.onMessage(socket, """{"kind":"interrupted"}""")
             assertFalse(earcon.playing)
             requireNotNull(speech.resultCallback)("Again")
             thinking()

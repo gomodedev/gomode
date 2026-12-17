@@ -17,7 +17,7 @@ import {
 
 import { Portal } from "solid-js/web";
 
-import { TurnStateThinking, TurnStateTranscribing } from "../../sdk/voicegateway/ts/v2/types.gen";
+import { TurnStateThinking, TurnStateTranscribing } from "../../sdk/voicegateway/ts/v3/types.gen";
 import { bluetoothAudioDeviceLabel } from "./AudioRoutes";
 import { microphoneMuted, voiceSession } from "./VoiceSession";
 import VoiceIssueList from "./VoiceIssueList";
@@ -27,7 +27,7 @@ import VoiceSettings, { languageDraftOwner } from "./VoiceSettings";
 import { defaultVoiceMessages, type VoiceMessages } from "./VoiceMessages";
 import VoiceIcon from "./VoiceIcon";
 import type { VoiceUsage } from "./VoiceUsage";
-import type { TokenUsage } from "../../sdk/voicegateway/ts/v2/types.gen";
+import type { TokenUsage } from "../../sdk/voicegateway/ts/v3/types.gen";
 import controls from "./VoiceControls.module.css";
 import styles from "./VoiceOverlay.module.css";
 

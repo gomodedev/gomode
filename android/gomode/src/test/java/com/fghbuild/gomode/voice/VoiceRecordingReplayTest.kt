@@ -11,7 +11,8 @@
 // once Android's service IDs, service URLs, and conversation ID are replaced by the recorded ones;
 // the first difference fails the test. Each WebSocket the client opens takes the next session file.
 //
-// Rewrite the client frames from the Kotlin client, keeping the gateway frames, with:
+// Rewrite the client frames from the Kotlin client, keeping the gateway frames' messages, with the
+// command below. It labels every frame with the protocol the client speaks, GATEWAY_PROTOCOL.
 //
 // 	cd android && VOICE_REPLAY_UPDATE=1 ./gradlew :gomode:testDebugUnitTest \
 // 	    --tests '*VoiceRecordingReplayTest' --rerun
@@ -80,6 +81,9 @@ private val SOURCE_SCENARIOS = File("../../internal/voicetest/testdata/scenarios
 
 // The MCP protocol version internal/voicetest's services advertise.
 private const val MCP_PROTOCOL_VERSION = "2026-07-28"
+
+// The voice gateway protocol DeviceVoiceSession speaks, which an updated recording's frames name.
+private const val GATEWAY_PROTOCOL = "v3"
 private const val SETTLE_POLLS = 5
 private const val SETTLE_POLL_MS = 20L
 private const val SETTLE_TIMEOUT_MS = 10_000L
@@ -289,7 +293,7 @@ class VoiceRecordingReplayTest(
                     if (!update && consumed < socket.sent.size) {
                         mismatch(index, i, record, null, clientRecord(socket.sent[consumed]).msg)
                     }
-                    written += record
+                    written += record.copy(protocol = GATEWAY_PROTOCOL)
                     listener.onMessage(socket, toAndroid(record.msg).toString())
                     settle()
                     if (update) drain()
@@ -330,7 +334,13 @@ class VoiceRecordingReplayTest(
                     .parseToJsonElement(
                         recorded.entries.fold(frame) { text, (android, value) -> text.replace(android, value) },
                     ).jsonObject
-            return RecordedFrame(0.0, RECORDED_FROM_CLIENT, "v2", msg.getValue("kind").jsonPrimitive.content, msg)
+            return RecordedFrame(
+                0.0,
+                RECORDED_FROM_CLIENT,
+                GATEWAY_PROTOCOL,
+                msg.getValue("kind").jsonPrimitive.content,
+                msg,
+            )
         }
 
         // Gateway frames name scenario services by ID only in whole string values, such as server_id.

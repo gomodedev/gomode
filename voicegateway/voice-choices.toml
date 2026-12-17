@@ -85,6 +85,15 @@ provider = "openai"
 model = "gpt-realtime-2.1"
 effort = "low"
 
+[[realtime]]
+id = "moss-live"
+# https://platform.moss.cn/en/docs/models/moss-live/
+# Free until 2026-12-20, then CNY 0.25/min of active voice and CNY 0.05/min in standby.
+# Each account keeps at most 3 sessions, and each ends after 60 minutes.
+label = "MOSS-Live"
+provider = "moss"
+model = "moss-live-1.1"
+
 # Native audio-to-audio LFM3, independent of the ASR/LLM/TTS stack. The
 # managed server downloads llama.cpp and the model. Set server to a URL such
 # as "http://127.0.0.1:8080" to use a running llama-server instead, without

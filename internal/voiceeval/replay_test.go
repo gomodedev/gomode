@@ -19,7 +19,7 @@ import (
 
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/internal/voicetest"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 )
 
@@ -96,7 +96,7 @@ func replay(t *testing.T, s *voicetest.Scenario, rec voicetest.Recording) {
 				// The client sends what follows a user.message among the client records from here only
 				// once the user spoke.
 				k := j
-				for k < len(records) && records[k].Source == activitydata.SourceClient && records[k].Kind != string(voicev2.MessageKindUserMessage) {
+				for k < len(records) && records[k].Source == activitydata.SourceClient && records[k].Kind != string(voicev3.MessageKindUserMessage) {
 					k++
 				}
 				if k == len(records) || records[k].Source != activitydata.SourceClient {
@@ -112,8 +112,8 @@ func replay(t *testing.T, s *voicetest.Scenario, rec voicetest.Recording) {
 			if ev.kind != eventWrite {
 				t.Fatalf("%s (client %s): the client %s, want it to send\n%s", where(i, j), r.Kind, ev, r.Message)
 			}
-			if r.Kind == string(voicev2.MessageKindSessionSetup) && i == 0 {
-				var got, want voicev2.SessionSetup
+			if r.Kind == string(voicev3.MessageKindSessionSetup) && i == 0 {
+				var got, want voicev3.SessionSetup
 				if err := json.Unmarshal(ev.frame, &got); err != nil {
 					t.Fatal(err)
 				}

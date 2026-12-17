@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 
 	"github.com/klauspost/compress/zstd"
@@ -24,7 +25,7 @@ func TestActivityLog(t *testing.T) {
 	t.Run("valid", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		log, err := openActivityLog(dir, "session-1")
+		log, err := openActivityLog(dir, "session-1", voiceapi.ProtocolV3)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,7 +90,7 @@ func TestActivityLog(t *testing.T) {
 			if err := json.Unmarshal(line, &fields); err != nil {
 				t.Fatal(err)
 			}
-			if len(fields) != 5 || fields["ts"] == nil || fields["src"] == nil || string(fields["protocol"]) != `"v2"` || fields["kind"] == nil || fields["msg"] == nil {
+			if len(fields) != 5 || fields["ts"] == nil || fields["src"] == nil || string(fields["protocol"]) != `"v3"` || fields["kind"] == nil || fields["msg"] == nil {
 				t.Fatalf("activity record shape = %s", line)
 			}
 			var record activitydata.Record
@@ -128,7 +129,7 @@ func TestActivityLog(t *testing.T) {
 	t.Run("error", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		log, err := openActivityLog(dir, "test")
+		log, err := openActivityLog(dir, "test", voiceapi.ProtocolV3)
 		if err != nil {
 			t.Fatal(err)
 		}

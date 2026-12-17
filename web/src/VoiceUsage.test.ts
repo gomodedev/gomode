@@ -1,7 +1,7 @@
 // Tests idempotent usage snapshots, reconnect accounting and unknown metrics.
 import { it } from "node:test";
 import { expect } from "../tests/expect";
-import { MessageKindSessionUsage, type SessionUsage } from "../../sdk/voicegateway/ts/v2/types.gen";
+import { MessageKindSessionUsage, type SessionUsage } from "../../sdk/voicegateway/ts/v3/types.gen";
 import { mergeVoiceUsage } from "./VoiceUsage";
 
 it("replaces connection snapshots and carries reported totals across reconnects", () => {

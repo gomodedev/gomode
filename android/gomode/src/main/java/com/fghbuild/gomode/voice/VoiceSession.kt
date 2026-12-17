@@ -52,39 +52,40 @@ import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.service.DefaultNetworkMonitor
 import com.fghbuild.gomode.service.VoiceTokenClient
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
-import com.fghbuild.voicegateway.sdk.v2.ApiClient
-import com.fghbuild.voicegateway.sdk.v2.AssistantTextDelta
-import com.fghbuild.voicegateway.sdk.v2.ContextUpdate
-import com.fghbuild.voicegateway.sdk.v2.Error
-import com.fghbuild.voicegateway.sdk.v2.MessageEnvelope
-import com.fghbuild.voicegateway.sdk.v2.MessageKind
-import com.fghbuild.voicegateway.sdk.v2.RTCAnswer
-import com.fghbuild.voicegateway.sdk.v2.RTCOffer
-import com.fghbuild.voicegateway.sdk.v2.ReasoningDelta
-import com.fghbuild.voicegateway.sdk.v2.SessionSetup
-import com.fghbuild.voicegateway.sdk.v2.SessionStatus
-import com.fghbuild.voicegateway.sdk.v2.SessionUsage
-import com.fghbuild.voicegateway.sdk.v2.Speaker
-import com.fghbuild.voicegateway.sdk.v2.SpeechConfig
-import com.fghbuild.voicegateway.sdk.v2.TokenUsage
-import com.fghbuild.voicegateway.sdk.v2.ToolCall
-import com.fghbuild.voicegateway.sdk.v2.ToolDeclaration
-import com.fghbuild.voicegateway.sdk.v2.ToolResult
-import com.fghbuild.voicegateway.sdk.v2.TranscriptDelta
-import com.fghbuild.voicegateway.sdk.v2.TranscriptDraft
-import com.fghbuild.voicegateway.sdk.v2.TurnCancel
-import com.fghbuild.voicegateway.sdk.v2.TurnState
-import com.fghbuild.voicegateway.sdk.v2.TurnStatus
-import com.fghbuild.voicegateway.sdk.v2.UserMessage
-import com.fghbuild.voicegateway.sdk.v2.VoiceConfig
-import com.fghbuild.voicegateway.sdk.v2.VoiceRTCClientDiagnostics
-import com.fghbuild.voicegateway.sdk.v2.VoiceRTCDataChannelState
-import com.fghbuild.voicegateway.sdk.v2.VoiceRTCDiagnosticsReq
-import com.fghbuild.voicegateway.sdk.v2.VoiceRTCDiagnosticsResp
-import com.fghbuild.voicegateway.sdk.v2.VoiceRTCICEConnectionState
-import com.fghbuild.voicegateway.sdk.v2.VoiceRTCICEGatheringState
-import com.fghbuild.voicegateway.sdk.v2.VoiceRTCOfferReq
-import com.fghbuild.voicegateway.sdk.v2.VoiceRTCSignalingState
+import com.fghbuild.voicegateway.sdk.v3.ApiClient
+import com.fghbuild.voicegateway.sdk.v3.AssistantTextDelta
+import com.fghbuild.voicegateway.sdk.v3.ContextUpdate
+import com.fghbuild.voicegateway.sdk.v3.Error
+import com.fghbuild.voicegateway.sdk.v3.MessageEnvelope
+import com.fghbuild.voicegateway.sdk.v3.MessageKind
+import com.fghbuild.voicegateway.sdk.v3.RTCAnswer
+import com.fghbuild.voicegateway.sdk.v3.RTCOffer
+import com.fghbuild.voicegateway.sdk.v3.ReasoningDelta
+import com.fghbuild.voicegateway.sdk.v3.SessionSetup
+import com.fghbuild.voicegateway.sdk.v3.SessionStatus
+import com.fghbuild.voicegateway.sdk.v3.SessionUsage
+import com.fghbuild.voicegateway.sdk.v3.Speaker
+import com.fghbuild.voicegateway.sdk.v3.SpeechConfig
+import com.fghbuild.voicegateway.sdk.v3.TokenUsage
+import com.fghbuild.voicegateway.sdk.v3.ToolCall
+import com.fghbuild.voicegateway.sdk.v3.ToolCancel
+import com.fghbuild.voicegateway.sdk.v3.ToolDeclaration
+import com.fghbuild.voicegateway.sdk.v3.ToolResult
+import com.fghbuild.voicegateway.sdk.v3.TranscriptDelta
+import com.fghbuild.voicegateway.sdk.v3.TranscriptDraft
+import com.fghbuild.voicegateway.sdk.v3.TurnCancel
+import com.fghbuild.voicegateway.sdk.v3.TurnState
+import com.fghbuild.voicegateway.sdk.v3.TurnStatus
+import com.fghbuild.voicegateway.sdk.v3.UserMessage
+import com.fghbuild.voicegateway.sdk.v3.VoiceConfig
+import com.fghbuild.voicegateway.sdk.v3.VoiceRTCClientDiagnostics
+import com.fghbuild.voicegateway.sdk.v3.VoiceRTCDataChannelState
+import com.fghbuild.voicegateway.sdk.v3.VoiceRTCDiagnosticsReq
+import com.fghbuild.voicegateway.sdk.v3.VoiceRTCDiagnosticsResp
+import com.fghbuild.voicegateway.sdk.v3.VoiceRTCICEConnectionState
+import com.fghbuild.voicegateway.sdk.v3.VoiceRTCICEGatheringState
+import com.fghbuild.voicegateway.sdk.v3.VoiceRTCOfferReq
+import com.fghbuild.voicegateway.sdk.v3.VoiceRTCSignalingState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -172,13 +173,19 @@ private enum class ClientCancellation {
 private fun normalizedToolSchema(schema: JsonElement?): JsonObject =
     (schema as? JsonObject)?.takeUnless { it.isEmpty() } ?: emptyObjectSchema
 
-/** Declares prepared catalog and native tools with normalized schemas. */
+/**
+ * Declares prepared catalog and native tools with normalized schemas. Only an MCP tool that declares
+ * readOnlyHint is declared readOnly and async: the gateway may cancel it, and the model may call it
+ * again. Native, catalog, and frontend tools carry no annotations, so they stay sync.
+ */
 internal fun voiceToolDeclarations(tools: List<ToolDescriptor>): List<ToolDeclaration> =
     tools.map { tool ->
         ToolDeclaration(
             name = tool.name,
             description = tool.description.orEmpty(),
             parameters = normalizedToolSchema(tool.inputSchema),
+            readOnly = true.takeIf { tool.annotations?.readOnlyHint == true },
+            async = true.takeIf { tool.annotations?.readOnlyHint == true },
         )
     }
 
@@ -1644,6 +1651,10 @@ internal class VoiceSession(
                     handleToolCall(json.decodeFromString(ToolCall.serializer(), text), attempt, originChannel)
                 }
 
+                MessageKind.ToolCancel -> {
+                    cancelGatewayTool(json.decodeFromString(ToolCancel.serializer(), text).id)
+                }
+
                 MessageKind.Error -> {
                     val msg = json.decodeFromString(Error.serializer(), text)
                     if (msg.recoverable) {
@@ -1934,7 +1945,13 @@ internal class VoiceSession(
         msg: ToolCall,
         attempt: Long,
         originChannel: DataChannel,
-    ) = runGatewayTool(attempt, { flushPendingNotifications() }) {
+    ) = runGatewayTool(attempt, msg.id, { cancelled ->
+        // A cancelled call starts no reply, so a turn that already ended no longer awaits one.
+        if (cancelled && voiceState.value.turnState == TurnState.Idle && !gatewayToolPending(attempt)) {
+            awaitingGatewayTurn = false
+        }
+        flushPendingNotifications()
+    }) {
         awaitingGatewayTurn = true
         dispatchToolCall(msg, attempt, originChannel)
     }
@@ -2371,7 +2388,7 @@ internal fun gatewaySessionSetup(
         ),
     tools = tools,
     context =
-        com.fghbuild.voicegateway.sdk.v2.Context(
+        com.fghbuild.voicegateway.sdk.v3.Context(
             systemInstruction = systemInstruction.takeIf { it.isNotEmpty() },
             text = serviceContextText.takeIf { it.isNotEmpty() },
         ),
@@ -2388,7 +2405,7 @@ internal fun gatewayContextUpdate(
     generate = true.takeIf { generate },
     kind = MessageKind.ContextUpdate,
     context =
-        com.fghbuild.voicegateway.sdk.v2
+        com.fghbuild.voicegateway.sdk.v3
             .Context(text = text),
 )
 

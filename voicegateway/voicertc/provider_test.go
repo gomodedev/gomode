@@ -7,12 +7,13 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gomodedev/gomode/internal/testlog"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/providers/gemini"
 	"github.com/maruel/genai/providers/openaibase"
@@ -51,7 +52,7 @@ func TestGatewayRealtimeTools(t *testing.T) {
 		if err := tools.register(calls); err != nil {
 			t.Fatal(err)
 		}
-		if err := tools.cancel(ids); err != nil {
+		if _, err := tools.cancel(ids); err != nil {
 			t.Fatal(err)
 		}
 		if err := tools.register(calls[:1]); err == nil {
@@ -60,7 +61,7 @@ func TestGatewayRealtimeTools(t *testing.T) {
 		if err := tools.register([]genai.ToolCall{{ID: "extra", Name: "lookup"}}); err != nil {
 			t.Fatal(err)
 		}
-		if err := tools.cancel([]string{"extra"}); err == nil {
+		if _, err := tools.cancel([]string{"extra"}); err == nil {
 			t.Fatal("evicted cancellation history to accept overflow")
 		}
 		if len(tools.cancelled) != 1024 || len(tools.active) != 1 {
@@ -144,8 +145,13 @@ func TestGatewayRealtimeTools(t *testing.T) {
 		if err := tools.sendResult(t.Context(), send, genai.ToolCallResult{ID: "a", Name: "lookup", Result: "{}"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := tools.cancel([]string{"a"}); err != nil {
+		// a was answered, so only b still runs on the client.
+		running, err := tools.cancel([]string{"a"})
+		if err != nil {
 			t.Fatal(err)
+		}
+		if !slices.Equal(running, []string{"b"}) {
+			t.Fatalf("running = %v, want [b]", running)
 		}
 		if err := tools.sendResult(t.Context(), send, genai.ToolCallResult{ID: "b", Name: "lookup", Result: "{}"}); err != nil {
 			t.Fatal(err)
@@ -177,7 +183,7 @@ func TestGatewayRealtimeTools(t *testing.T) {
 		if err := tools.register([]genai.ToolCall{{ID: id, Name: "lookup"}}); err != nil {
 			t.Fatal(err)
 		}
-		if err := tools.cancel([]string{id}); err == nil {
+		if _, err := tools.cancel([]string{id}); err == nil {
 			t.Fatal("unbounded cancellation metadata")
 		}
 		if len(tools.cancelled) != 0 || len(tools.active) != 1 {
@@ -228,7 +234,7 @@ func (s *realtimeEventSink) cancelSession() {
 func (s *realtimeEventSink) addAssistantSpeechPCM(pcm []byte) {
 	s.mu.Lock()
 	if !s.speechOpen {
-		s.msgs = append(s.msgs, mustGatewayServerMessage(&voicev2.SpeechStarted{Kind: voicev2.MessageKindSpeechStarted, Speaker: voicev2.SpeakerAssistant}))
+		s.msgs = append(s.msgs, mustGatewayServerMessage(&voicev3.SpeechStarted{Kind: voicev3.MessageKindSpeechStarted, Speaker: voicev3.SpeakerAssistant}))
 		s.speechOpen = true
 	}
 	s.pcm = append(s.pcm, pcm...)
@@ -238,7 +244,7 @@ func (s *realtimeEventSink) addAssistantSpeechPCM(pcm []byte) {
 func (s *realtimeEventSink) finishAssistantSpeech() {
 	s.mu.Lock()
 	if s.speechOpen {
-		s.msgs = append(s.msgs, mustGatewayServerMessage(&voicev2.SpeechEnded{Kind: voicev2.MessageKindSpeechEnded, Speaker: voicev2.SpeakerAssistant}))
+		s.msgs = append(s.msgs, mustGatewayServerMessage(&voicev3.SpeechEnded{Kind: voicev3.MessageKindSpeechEnded, Speaker: voicev3.SpeakerAssistant}))
 		s.speechOpen = false
 	}
 	s.mu.Unlock()
@@ -264,7 +270,7 @@ func (s *realtimeEventSink) signal() {
 	}
 }
 
-func (s *realtimeEventSink) waitForKind(t *testing.T, kind voicev2.MessageKind, count int) {
+func (s *realtimeEventSink) waitForKind(t *testing.T, kind voicev3.MessageKind, count int) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	t.Cleanup(cancel)
 	for {
@@ -299,7 +305,7 @@ func TestRealtimeBridgeSessionReportsProviderErrorsAsRecoverable(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var msg voicev2.Error
+	var msg voicev3.Error
 	if err := json.Unmarshal(sink.msgs[0], &msg); err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +373,10 @@ func TestGatewayRealtimeToolsCancelsDuringSend(t *testing.T) {
 	}()
 	<-started
 	cancelDone := make(chan error, 1)
-	go func() { cancelDone <- tools.cancel([]string{"call"}) }()
+	go func() {
+		_, err := tools.cancel([]string{"call"})
+		cancelDone <- err
+	}()
 	select {
 	case err := <-cancelDone:
 		if err != nil {
@@ -394,7 +403,7 @@ func TestRealtimeBridgeBackend(t *testing.T) {
 	t.Parallel()
 	t.Run("setupOptions", func(t *testing.T) {
 		t.Parallel()
-		setup := &voicev2.SessionSetup{Voice: voicev2.VoiceConfig{Language: "fr-CA"}}
+		setup := &voicev3.SessionSetup{Voice: voicev3.VoiceConfig{Language: "fr-CA"}}
 		geminiOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "gemini"}).setupOptions(setup, "handle")
 		if o := as[*gemini.RealtimeOption](t, geminiOpts[0]); len(geminiOpts) != 1 || !o.SessionResumption || o.ResumeHandle != "handle" || o.Compression == nil {
 			t.Fatalf("Gemini options = %+v", geminiOpts)

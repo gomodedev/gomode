@@ -23,7 +23,7 @@ import (
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/internal/voicetest"
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 	"github.com/gomodedev/gomode/voicegateway/voicertc"
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
@@ -102,7 +102,7 @@ func playProductionGateway(t *testing.T, s *voicetest.Scenario, rec voicetest.Re
 		servers = append(servers, Server{ID: svc.ID, Label: svc.Label, URL: srv.URL})
 		recorded[srv.URL] = "https://" + svc.ID + ".invalid"
 	}
-	d := &setupDialer{URL: "ws" + strings.TrimPrefix(gateway.URL, "http") + "/api/voicegateway/v2/voice/text?choiceID=eval"}
+	d := &setupDialer{URL: "ws" + strings.TrimPrefix(gateway.URL, "http") + "/api/voicegateway/v3/voice/text?choiceID=eval"}
 	c := &Client{ServerTools: rec.ServerTools, Servers: servers, Language: "en-US", HTTP: &http.Client{}, Gateway: d, Log: log}
 	if err := c.Run(t.Context(), slices.Values(s.Turns)); err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func playProductionGateway(t *testing.T, s *voicetest.Scenario, rec voicetest.Re
 	setups := d.setups
 	// Closing waits for the text sessions, which close their logs.
 	bridge.CloseAll(t.Context())
-	var got, want voicev2.SessionSetup
+	var got, want voicev3.SessionSetup
 	if err := json.Unmarshal(setups[0].setup, &got); err != nil {
 		t.Fatal(err)
 	}
@@ -197,8 +197,8 @@ func readActivityLogs(t *testing.T, dir string, rec voicetest.Recording, setups 
 				t.Fatal(err)
 			}
 			r.Timestamp = apidto.UnixMilli(int64(i + 1))
-			if r.Kind == string(voicev2.MessageKindAssistantTextDelta) {
-				var delta voicev2.AssistantTextDelta
+			if r.Kind == string(voicev3.MessageKindAssistantTextDelta) {
+				var delta voicev3.AssistantTextDelta
 				if err := json.Unmarshal(r.Message, &delta); err != nil {
 					t.Fatal(err)
 				}
@@ -241,14 +241,14 @@ func newScriptedModel(t *testing.T, rec voicetest.Recording) *scriptedModel {
 	for _, session := range rec.Sessions {
 		for _, r := range session {
 			switch r.Kind {
-			case string(voicev2.MessageKindToolCall):
-				var call voicev2.ToolCall
+			case string(voicev3.MessageKindToolCall):
+				var call voicev3.ToolCall
 				if err := json.Unmarshal(r.Message, &call); err != nil {
 					t.Fatal(err)
 				}
 				m.steps = append(m.steps, modelStep{call: &call})
-			case string(voicev2.MessageKindAssistantTextDelta):
-				var delta voicev2.AssistantTextDelta
+			case string(voicev3.MessageKindAssistantTextDelta):
+				var delta voicev3.AssistantTextDelta
 				if err := json.Unmarshal(r.Message, &delta); err != nil {
 					t.Fatal(err)
 				}
@@ -297,6 +297,6 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // modelStep is a tool call, or else a reply.
 type modelStep struct {
-	call  *voicev2.ToolCall
+	call  *voicev3.ToolCall
 	reply string
 }

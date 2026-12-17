@@ -1,5 +1,7 @@
 // Exported request and response types for the voice gateway API.
 
+// TODO(2026-12-22): delete this package with voiceapi.ProtocolV2; see its removal condition.
+
 package v2
 
 import (

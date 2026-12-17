@@ -47,7 +47,7 @@ import (
 
 	"github.com/gomodedev/gomode"
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // TestSmokeVoiceRTCLocalAudio verifies the managed local-stack ASR, LLM, and
@@ -192,9 +192,9 @@ func TestSmokeVoiceRTCLocalAudio(t *testing.T) {
 		s := newVoiceRTCTestSession(t.Context(), t, newTestLocalStackBackend(t, newFixedLiveASR("hello"), llm, placeholderTTS{}))
 		turn := time.Now()
 		s.writeMicAudio(t.Context(), t, 24)
-		data := s.waitMessage(t.Context(), t, voicev2.MessageKindAssistantTextDelta)
+		data := s.waitMessage(t.Context(), t, voicev3.MessageKindAssistantTextDelta)
 		t.Logf("WebRTC local turn to assistant text latency: %s", smokeElapsed(turn))
-		var msg voicev2.AssistantTextDelta
+		var msg voicev3.AssistantTextDelta
 		if err := json.Unmarshal(data, &msg); err != nil {
 			t.Fatal(err)
 		}
@@ -221,18 +221,18 @@ func TestSmokeVoiceRTCLocalAudio(t *testing.T) {
 		s := newVoiceRTCTestSession(ctx, t, newTestLocalStackBackend(t, asr, llm, tts))
 		turn := time.Now()
 		writePCM24MicAudio(ctx, t, s.micTrack, spokenPCM24)
-		data := s.waitMessage(ctx, t, voicev2.MessageKindTranscriptDelta)
-		var transcript voicev2.TranscriptDelta
+		data := s.waitMessage(ctx, t, voicev3.MessageKindTranscriptDelta)
+		var transcript voicev3.TranscriptDelta
 		if err := json.Unmarshal(data, &transcript); err != nil {
 			t.Fatal(err)
 		}
-		if transcript.Speaker != voicev2.SpeakerUser || smokeWords(transcript.Text) != "i love bananas" {
+		if transcript.Speaker != voicev3.SpeakerUser || smokeWords(transcript.Text) != "i love bananas" {
 			t.Fatalf("user transcript = %+v, want user saying I love bananas", transcript)
 		}
 		t.Logf("full WebRTC user transcript: %s", transcript.Text)
 
-		data = s.waitMessage(ctx, t, voicev2.MessageKindAssistantTextDelta)
-		var assistant voicev2.AssistantTextDelta
+		data = s.waitMessage(ctx, t, voicev3.MessageKindAssistantTextDelta)
+		var assistant voicev3.AssistantTextDelta
 		if err := json.Unmarshal(data, &assistant); err != nil {
 			t.Fatal(err)
 		}
@@ -299,7 +299,7 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := voicev2.ServiceAuthorization{Kind: "smoke", InstanceID: "local", BaseURL: "https://smoke.example.com"}
+	service := voicev3.ServiceAuthorization{Kind: "smoke", InstanceID: "local", BaseURL: "https://smoke.example.com"}
 	service.Token, err = gomode.IssueServiceScopedToken(&gomode.ScopedTokenClaims{
 		ServiceKind:       service.Kind,
 		ServiceInstanceID: service.InstanceID,
@@ -339,7 +339,7 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 	}
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	api := srv.URL + "/api/voicegateway/v2/voice"
+	api := srv.URL + "/api/voicegateway/v3/voice"
 
 	var health voicegateway.HealthResp
 	if err := smokeGatewayCall(ctx, http.MethodGet, api+"/health", "", nil, &health); err != nil {
@@ -350,37 +350,37 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 	}
 
 	offer := func(ctx context.Context, sdp string) (string, string, error) {
-		var resp voicev2.VoiceRTCAnswerResp
-		err := smokeGatewayCall(ctx, http.MethodPost, api+"/rtc/offer", "", voicev2.VoiceRTCOfferReq{SDP: sdp, Service: &service}, &resp)
+		var resp voicev3.VoiceRTCAnswerResp
+		err := smokeGatewayCall(ctx, http.MethodPost, api+"/rtc/offer", "", voicev3.VoiceRTCOfferReq{SDP: sdp, Service: &service}, &resp)
 		return resp.SDP, resp.SessionID, err
 	}
-	s := connectVoiceRTCClient(ctx, t, offer, &voicev2.SessionSetup{
-		Kind:  voicev2.MessageKindSessionSetup,
-		Voice: voicev2.VoiceConfig{Name: "local", Language: "en"},
-		Tools: []voicev2.ToolDeclaration{{
+	s := connectVoiceRTCClient(ctx, t, offer, &voicev3.SessionSetup{
+		Kind:  voicev3.MessageKindSessionSetup,
+		Voice: voicev3.VoiceConfig{Name: "local", Language: "en"},
+		Tools: []voicev3.ToolDeclaration{{
 			Name:        "set_timer",
 			Description: "Start a countdown timer.",
 			Parameters:  jsontext.Value(`{"type":"object","properties":{"minutes":{"type":"integer","minimum":1,"description":"Timer duration in minutes."}},"required":["minutes"],"additionalProperties":false}`),
 		}},
-		Context: voicev2.Context{SystemInstruction: "You are a terse voice assistant. Call set_timer whenever the user asks for a timer. After the tool result, confirm in one short sentence."},
+		Context: voicev3.Context{SystemInstruction: "You are a terse voice assistant. Call set_timer whenever the user asks for a timer. After the tool result, confirm in one short sentence."},
 	})
 
 	turn := time.Now()
 	writePCM24MicAudio(ctx, t, s.micTrack, speech)
-	waitForSmokeTurnState(ctx, t, s, voicev2.TurnStateTranscribing)
-	data := s.waitMessage(ctx, t, voicev2.MessageKindTranscriptDelta)
-	var transcript voicev2.TranscriptDelta
+	waitForSmokeTurnState(ctx, t, s, voicev3.TurnStateTranscribing)
+	data := s.waitMessage(ctx, t, voicev3.MessageKindTranscriptDelta)
+	var transcript voicev3.TranscriptDelta
 	if err := json.Unmarshal(data, &transcript); err != nil {
 		t.Fatal(err)
 	}
-	if transcript.Speaker != voicev2.SpeakerUser || smokeWords(transcript.Text) != "set a timer for five minutes" {
+	if transcript.Speaker != voicev3.SpeakerUser || smokeWords(transcript.Text) != "set a timer for five minutes" {
 		t.Fatalf("user transcript = %+v, want user saying set a timer for five minutes", transcript)
 	}
 	t.Logf("user transcript after %s: %s", smokeElapsed(turn), transcript.Text)
-	waitForSmokeTurnState(ctx, t, s, voicev2.TurnStateThinking)
+	waitForSmokeTurnState(ctx, t, s, voicev3.TurnStateThinking)
 
-	data = s.waitMessage(ctx, t, voicev2.MessageKindToolCall)
-	var call voicev2.ToolCall
+	data = s.waitMessage(ctx, t, voicev3.MessageKindToolCall)
+	var call voicev3.ToolCall
 	if err := json.Unmarshal(data, &call); err != nil {
 		t.Fatal(err)
 	}
@@ -398,14 +398,14 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 		t.Fatalf("set_timer minutes = %d, want 5", args.Minutes)
 	}
 
-	s.send(ctx, t, &voicev2.ToolResult{
-		Kind:   voicev2.MessageKindToolResult,
+	s.send(ctx, t, &voicev3.ToolResult{
+		Kind:   voicev3.MessageKindToolResult,
 		ID:     call.ID,
 		Name:   call.Name,
 		Result: jsontext.Value(`{"status":"started","minutes":5}`),
 	})
-	data = s.waitMessage(ctx, t, voicev2.MessageKindAssistantTextDelta)
-	var assistant voicev2.AssistantTextDelta
+	data = s.waitMessage(ctx, t, voicev3.MessageKindAssistantTextDelta)
+	var assistant voicev3.AssistantTextDelta
 	if err := json.Unmarshal(data, &assistant); err != nil {
 		t.Fatal(err)
 	}
@@ -424,9 +424,9 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
-	waitForSmokeTurnState(ctx, t, s, voicev2.TurnStateIdle)
+	waitForSmokeTurnState(ctx, t, s, voicev3.TurnStateIdle)
 
-	var closed voicev2.StatusResp
+	var closed voicev3.StatusResp
 	if err := smokeGatewayCall(ctx, http.MethodPost, api+"/rtc/"+s.sessionID, service.Token, nil, &closed); err != nil {
 		t.Fatal(err)
 	}
@@ -436,9 +436,9 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 }
 
 // waitForSmokeTurnState requires the next turn.status message to report want.
-func waitForSmokeTurnState(ctx context.Context, t *testing.T, s *voiceRTCTestSession, want voicev2.TurnState) {
-	data := s.waitMessage(ctx, t, voicev2.MessageKindTurnStatus)
-	var status voicev2.TurnStatus
+func waitForSmokeTurnState(ctx context.Context, t *testing.T, s *voiceRTCTestSession, want voicev3.TurnState) {
+	data := s.waitMessage(ctx, t, voicev3.MessageKindTurnStatus)
+	var status voicev3.TurnStatus
 	if err := json.Unmarshal(data, &status); err != nil {
 		t.Fatal(err)
 	}
@@ -546,7 +546,7 @@ func genStreamResult(t *testing.T, provider genai.Provider, messages genai.Messa
 
 func verifyManagedLLMToolCall(t *testing.T, provider genai.Provider) {
 	t.Run("ToolCall", func(t *testing.T) {
-		tools, err := genaiToolDefs([]voicev2.ToolDeclaration{{
+		tools, err := genaiTools([]voicev3.ToolDeclaration{{
 			Name:        "tasks_list",
 			Description: "List current tasks.",
 			Parameters:  jsontext.Value(`{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":5}},"required":["limit"],"additionalProperties":false}`),
@@ -554,7 +554,7 @@ func verifyManagedLLMToolCall(t *testing.T, provider genai.Provider) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		toolOptions := &genai.GenOptionTools{Tools: tools, Force: genai.ToolCallRequired}
+		toolOptions := &genai.GenOptionTools{Tools: toolDefs(tools), Force: genai.ToolCallRequired}
 		options := []genai.GenOption{
 			&genai.GenOptionText{SystemPrompt: "Use tools when required, then answer briefly after tool results."},
 			genai.EffortOff,

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./v2/*": "./v2/*.ts"
+    "./v2/*": "./v2/*.ts",
+    "./v3/*": "./v3/*.ts"
   }
 }

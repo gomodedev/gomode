@@ -13,7 +13,7 @@ import (
 	"github.com/maruel/genai"
 
 	"github.com/gomodedev/gomode/internal/testlog"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 func testLocalStackSessionLiveTranscription(t *testing.T) {
@@ -61,7 +61,7 @@ func testLocalStackSessionLiveTranscription(t *testing.T) {
 		b.interim("Second hypothesis")
 		waitLiveDraft(t, sink, "Second hypothesis")
 		a.final("First committed.", true)
-		waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "", 1)
+		waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "", 1)
 		s.mu.Lock()
 		draftID := s.liveDraftID
 		s.mu.Unlock()
@@ -77,15 +77,15 @@ func testLocalStackSessionLiveTranscription(t *testing.T) {
 			t.Fatal("missing second finish")
 		}
 		b.final("Second committed.", true)
-		waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDelta, "", 2)
+		waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "", 2)
 		sink.mu.Lock()
 		var texts []string
 		for _, raw := range sink.msgs {
-			var msg voicev2.TranscriptDelta
+			var msg voicev3.TranscriptDelta
 			if err := json.Unmarshal(raw, &msg); err != nil {
 				t.Error(err)
 			}
-			if msg.Kind == voicev2.MessageKindTranscriptDelta {
+			if msg.Kind == voicev3.MessageKindTranscriptDelta {
 				texts = append(texts, msg.Text)
 			}
 		}
@@ -121,11 +121,11 @@ func testLocalStackSessionLiveTranscription(t *testing.T) {
 		}
 		sink.mu.Lock()
 		for _, raw := range sink.msgs {
-			var msg voicev2.TranscriptDelta
+			var msg voicev3.TranscriptDelta
 			if err := json.Unmarshal(raw, &msg); err != nil {
 				t.Error(err)
 			}
-			if msg.Kind == voicev2.MessageKindTranscriptDelta || msg.Kind == voicev2.MessageKindError {
+			if msg.Kind == voicev3.MessageKindTranscriptDelta || msg.Kind == voicev3.MessageKindError {
 				t.Errorf("canceled input published %s", raw)
 			}
 		}
@@ -173,11 +173,11 @@ func testLocalStackSessionLiveTranscription(t *testing.T) {
 					}
 					sink.mu.Lock()
 					for _, raw := range sink.msgs {
-						var msg voicev2.TranscriptDelta
+						var msg voicev3.TranscriptDelta
 						if err := json.Unmarshal(raw, &msg); err != nil {
 							t.Error(err)
 						}
-						if msg.Kind == voicev2.MessageKindTranscriptDelta {
+						if msg.Kind == voicev3.MessageKindTranscriptDelta {
 							t.Error("successor committed ahead of first utterance")
 						}
 					}
@@ -187,11 +187,11 @@ func testLocalStackSessionLiveTranscription(t *testing.T) {
 					sink.mu.Lock()
 					var texts []string
 					for _, raw := range sink.msgs {
-						var msg voicev2.TranscriptDelta
+						var msg voicev3.TranscriptDelta
 						if err := json.Unmarshal(raw, &msg); err != nil {
 							t.Error(err)
 						}
-						if msg.Kind == voicev2.MessageKindTranscriptDelta {
+						if msg.Kind == voicev3.MessageKindTranscriptDelta {
 							texts = append(texts, msg.Text)
 						}
 					}
@@ -225,15 +225,15 @@ func testLocalStackSessionLiveTranscription(t *testing.T) {
 			waitLiveDraft(t, sink, "Unfinished hypothesis")
 			time.Sleep(time.Minute)
 			synctest.Wait()
-			waitLiveMessage(t, sink, voicev2.MessageKindError, "", 1)
+			waitLiveMessage(t, sink, voicev3.MessageKindError, "", 1)
 			sink.mu.Lock()
-			var report voicev2.Error
+			var report voicev3.Error
 			for _, raw := range sink.msgs {
-				var msg voicev2.Error
+				var msg voicev3.Error
 				if err := json.Unmarshal(raw, &msg); err != nil {
 					t.Error(err)
 				}
-				if msg.Kind == voicev2.MessageKindError {
+				if msg.Kind == voicev3.MessageKindError {
 					report = msg
 				}
 			}
@@ -355,11 +355,11 @@ func liveErrors(t *testing.T, sink *captureSink) []string {
 	defer sink.mu.Unlock()
 	var out []string
 	for _, raw := range sink.msgs {
-		var msg voicev2.Error
+		var msg voicev3.Error
 		if err := json.Unmarshal(raw, &msg); err != nil {
 			t.Fatal(err)
 		}
-		if msg.Kind == voicev2.MessageKindError {
+		if msg.Kind == voicev3.MessageKindError {
 			out = append(out, msg.Message)
 		}
 	}
@@ -367,10 +367,10 @@ func liveErrors(t *testing.T, sink *captureSink) []string {
 }
 
 func waitLiveDraft(t *testing.T, sink *captureSink, text string) {
-	waitLiveMessage(t, sink, voicev2.MessageKindTranscriptDraft, text, 1)
+	waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDraft, text, 1)
 }
 
-func waitLiveMessage(t *testing.T, sink *captureSink, kind voicev2.MessageKind, text string, count int) {
+func waitLiveMessage(t *testing.T, sink *captureSink, kind voicev3.MessageKind, text string, count int) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	t.Cleanup(cancel)
 	for {
@@ -378,7 +378,7 @@ func waitLiveMessage(t *testing.T, sink *captureSink, kind voicev2.MessageKind, 
 		found := 0
 		for _, raw := range sink.msgs {
 			var msg struct {
-				Kind voicev2.MessageKind `json:"kind"`
+				Kind voicev3.MessageKind `json:"kind"`
 				Text string              `json:"text"`
 			}
 			if err := json.Unmarshal(raw, &msg); err != nil {

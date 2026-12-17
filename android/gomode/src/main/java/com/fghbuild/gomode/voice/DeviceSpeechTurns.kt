@@ -8,7 +8,7 @@
 // and callbacks run on the main thread.
 package com.fghbuild.gomode.voice
 
-import com.fghbuild.voicegateway.sdk.v2.TurnState
+import com.fghbuild.voicegateway.sdk.v3.TurnState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job

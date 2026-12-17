@@ -2,9 +2,10 @@
 //
 // It writes TypeScript, Kotlin, and Swift clients and an API.<version>.md reference under
 // sdk/<family> for discovery and SKILL.md frontmatter (gomode v1), MCP (v1), OAuth (v1), and the
-// voice gateway (v2). Imports name their version: TypeScript exports
-// @gomodedev/gomode/sdk/<family>/<version>/*, Kotlin packages end in .sdk.v1 or .sdk.v2, and Swift
-// library products are GoModeSDKV1, MCPSDKV1, OAuthSDKV1, and VoiceGatewaySDKV2.
+// voice gateway (v2 and v3). Imports name their version: TypeScript exports
+// @gomodedev/gomode/sdk/<family>/<version>/*, Kotlin packages end in .sdk.v1, .sdk.v2 or .sdk.v3,
+// and Swift library products are GoModeSDKV1, MCPSDKV1, OAuthSDKV1, VoiceGatewaySDKV2, and
+// VoiceGatewaySDKV3.
 //
 // It also writes schema.json in each persisted data/vN package from the
 // package's Storage specification.
@@ -22,6 +23,7 @@ import (
 	"github.com/gomodedev/gomode/oauth"
 	oauthv6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	configv2 "github.com/gomodedev/gomode/voicegateway/data/v2"
 	"github.com/gomodedev/gomode/voicegateway/policy"
 	activityv2 "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
@@ -46,7 +48,9 @@ func run() error {
 		apisdkgen.NewAPI("sdk/oauth", "OAuthSDK",
 			apisdkgen.NewVersion("v1", "oauth", oauth.SDKAPI)),
 		apisdkgen.NewAPI("sdk/voicegateway", "VoiceGatewaySDK",
-			apisdkgen.NewVersion("v2", "voicegateway/api/v2", voicev2.SDKAPI)),
+			// TODO(2026-12-22): drop v2 with voiceapi.ProtocolV2; see its removal condition.
+			apisdkgen.NewVersion("v2", "voicegateway/api/v2", voicev2.SDKAPI),
+			apisdkgen.NewVersion("v3", "voicegateway/api/v3", voicev3.SDKAPI)),
 	}
 	schemas := []apisdkgen.StorageSchema{
 		apisdkgen.NewStorageSchema("httpserver/geoip/data/v2/schema.json", geoipv2.Storage),

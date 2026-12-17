@@ -1097,7 +1097,7 @@ class ServerVoiceSwitchTest {
                     )
                 }
 
-                "/api/voicegateway/v2/voice/choices" -> {
+                "/api/voicegateway/v3/voice/choices" -> {
                     jsonResponse(
                         """{"choices":[{"id":"text","label":"Text","transports":["text","webrtc"]}],""" +
                             """"defaults":[{"transport":"text","id":"text"},{"transport":"webrtc","id":"text"}]}""",
@@ -1218,7 +1218,7 @@ class ServerVoiceSwitchTest {
                         .apply { if (bearer) setHeadersDelay(250, TimeUnit.MILLISECONDS) }
                 }
 
-                "/api/voicegateway/v2/voice/text" -> {
+                "/api/voicegateway/v3/voice/text" -> {
                     MockResponse().withWebSocketUpgrade(
                         object : WebSocketListener() {
                             override fun onOpen(
@@ -1262,7 +1262,7 @@ class ServerVoiceSwitchTest {
                     )
                 }
 
-                "/api/voicegateway/v2/voice/rtc/offer" -> {
+                "/api/voicegateway/v3/voice/rtc/offer" -> {
                     val gateway =
                         rtcGateway ?: ControlledRtcGateway(replaceableRtc) { text, send -> receive(text, send) }
                             .also { rtcGateway = it }

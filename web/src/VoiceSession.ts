@@ -12,7 +12,7 @@ import { batch, createSignal, untrack } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 
 // TODO: Cleanup imports.
-import * as voicegatewaySDK from "../../sdk/voicegateway/ts/v2/api.gen";
+import * as voicegatewaySDK from "../../sdk/voicegateway/ts/v3/api.gen";
 import { createApiClient as createGoModeClient } from "../../sdk/gomode/ts/v1/api.gen";
 import {
   type ContextUpdate,
@@ -24,6 +24,7 @@ import {
   type SessionSetup,
   type ToolResult,
   type ToolCall,
+  type ToolCancel,
   type TranscriptDelta,
   type TranscriptDraft,
   type AssistantTextDelta,
@@ -50,6 +51,7 @@ import {
   MessageKindSpeechEnded,
   MessageKindSpeechStarted,
   MessageKindToolCall,
+  MessageKindToolCancel,
   MessageKindToolResult,
   MessageKindTranscriptDelta,
   MessageKindTranscriptDraft,
@@ -66,11 +68,12 @@ import {
   type RecognitionModel,
   type SynthesisModel,
   type Voice,
-} from "../../sdk/voicegateway/ts/v2/types.gen";
+} from "../../sdk/voicegateway/ts/v3/types.gen";
 
 import { mcpClient, type McpToolDescriptor } from "./McpClient";
 import {
   captureFrontendVoiceTools,
+  type FrontendToolDeclaration,
   type FrontendVoiceToolsSnapshot,
   type FrontendSessionPreparation,
 } from "./FrontendVoiceTools";
@@ -184,7 +187,7 @@ function gatewayHTTPError(status: number, path: string): string | null {
     case 403:
       return "Voice access denied (HTTP 403).";
     case 404:
-      return path.startsWith("/api/voicegateway/v2/voice/rtc/") && !path.endsWith("/rtc/offer")
+      return path.startsWith("/api/voicegateway/v3/voice/rtc/") && !path.endsWith("/rtc/offer")
         ? "Voice session not found (HTTP 404)."
         : "Voice gateway not found (HTTP 404).";
     case 408:
@@ -337,11 +340,11 @@ function normalizeToolParameters(parameters: unknown): Record<string, unknown> {
 
 export function voiceToolDeclarations(
   mcpTools: McpToolDescriptor[],
-  frontendTools: SessionSetup["tools"],
+  frontendTools: readonly FrontendToolDeclaration[],
 ): NonNullable<SessionSetup["tools"]> {
   for (const [source, tools] of [
     ["MCP", mcpTools],
-    ["Frontend", frontendTools ?? []],
+    ["Frontend", frontendTools],
   ] as const) {
     for (const tool of tools) {
       if (tool.name === HANG_UP_TOOL_NAME || tool.name === MUTE_TOOL_NAME) {
@@ -349,13 +352,19 @@ export function voiceToolDeclarations(
       }
     }
   }
-  for (const tool of frontendTools ?? []) {
+  for (const tool of frontendTools) {
     if (mcpTools.some((mcp) => mcp.name === tool.name)) {
       throw new Error(`MCP tool "${tool.name}" conflicts with a frontend voice tool.`);
     }
   }
+  // Only an MCP tool that declares itself read-only is declared readOnly and async: the
+  // gateway may cancel it, and the model may call it again. Every other tool is sync.
   return [
-    ...(frontendTools ?? []).map((tool) => ({ ...tool, parameters: normalizeToolParameters(tool.parameters) })),
+    ...frontendTools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      parameters: normalizeToolParameters(tool.parameters),
+    })),
     {
       name: HANG_UP_TOOL_NAME,
       description:
@@ -372,6 +381,7 @@ export function voiceToolDeclarations(
       name: tool.name,
       description: tool.description,
       parameters: normalizeToolParameters(tool.inputSchema),
+      ...(tool.annotations?.readOnlyHint === true ? { readOnly: true, async: true } : {}),
     })),
   ];
 }
@@ -890,6 +900,8 @@ function newConversationID(): string {
 class VoiceConnection {
   ignoreNextRecognizedUtterance = false;
   readonly lifetime = new AbortController();
+  /** Aborts each gateway tool call in flight, by call ID, when tool.cancel names it. */
+  readonly toolCalls = new Map<string, AbortController>();
   pc: RTCPeerConnection | null = null;
   channel: VoiceChannel | null = null;
   speech: BrowserSpeech | null = null;
@@ -2189,9 +2201,9 @@ export class VoiceSession {
       this._monitorMicrophone(stream);
       const response = await snapshot.api.voiceTextTicket(service === null ? { choiceID } : { choiceID, service });
       if (!this._ownsConnection(attempt)) return;
-      const url = new URL("api/voicegateway/v2/voice/text/browser", snapshot.url);
+      const url = new URL("api/voicegateway/v3/voice/text/browser", snapshot.url);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-      const socket = new WebSocket(url, ["gomode.text.v2", `gomode.ticket.${response.ticket}`]);
+      const socket = new WebSocket(url, ["gomode.text.v3", `gomode.ticket.${response.ticket}`]);
       attempt.channel = socket;
       this._createBrowserSpeech(attempt, socket);
       socket.onopen = () => {
@@ -2893,6 +2905,12 @@ export class VoiceSession {
       return;
     }
 
+    if (env.kind === MessageKindToolCancel) {
+      // The gateway drops any result for the call, so the aborted call sends none.
+      attempt.toolCalls.get((JSON.parse(text) as ToolCancel).id)?.abort();
+      return;
+    }
+
     if (this.state.speechInput === "client" && this._browserCancellation !== "none") {
       if (env.kind === MessageKindInterrupted) {
         this._browserCancellation = "acknowledged";
@@ -3132,6 +3150,10 @@ export class VoiceSession {
       return;
     }
 
+    // tool.cancel aborts the call: frontend tools see the signal, and an MCP call closes its HTTP
+    // response stream, which MCP's Streamable HTTP transport defines as cancellation.
+    const cancellation = new AbortController();
+    attempt.toolCalls.set(msg.id, cancellation);
     try {
       this._update((s) => {
         s.activeTool = msg.name;
@@ -3162,19 +3184,26 @@ export class VoiceSession {
       }
       const result = frontend
         ? {
-            structuredContent: await frontend.execute(msg.name, toolArgs, sessionID, attempt.lifetime.signal),
+            structuredContent: await frontend.execute(
+              msg.name,
+              toolArgs,
+              sessionID,
+              AbortSignal.any([attempt.lifetime.signal, cancellation.signal]),
+            ),
             isError: false,
           }
-        : await mcpClient.callTool(msg.name, toolArgs, {
-            locale: this.state.languageTag,
-            sessionID,
-          });
+        : await mcpClient.callTool(
+            msg.name,
+            toolArgs,
+            { locale: this.state.languageTag, sessionID },
+            cancellation.signal,
+          );
       if (!this._ownsChannel(attempt, channel)) return;
       if (frontend && result.structuredContent["error"] !== undefined) result.isError = true;
       this._update((s) => {
         s.activeTool = null;
       });
-      if (!this._ownsChannel(attempt, channel)) return;
+      if (!this._ownsChannel(attempt, channel) || cancellation.signal.aborted) return;
 
       // Surface tool errors in the transcript.
       if (result.isError) {
@@ -3200,7 +3229,7 @@ export class VoiceSession {
       this._update((s) => {
         s.activeTool = null;
       });
-      if (!this._ownsChannel(attempt, channel)) return;
+      if (!this._ownsChannel(attempt, channel) || cancellation.signal.aborted) return;
       const errMsg = e instanceof Error ? e.message : "Unknown error";
       this._update((s) => {
         s.transcript = [
@@ -3215,6 +3244,8 @@ export class VoiceSession {
       });
       if (!this._ownsChannel(attempt, channel)) return;
       this._sendToolResult(channel, gatewayToolResult(msg.id, msg.name, { error: errMsg }));
+    } finally {
+      if (attempt.toolCalls.get(msg.id) === cancellation) attempt.toolCalls.delete(msg.id);
     }
   }
 

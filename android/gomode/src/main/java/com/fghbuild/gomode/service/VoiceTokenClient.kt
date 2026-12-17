@@ -1,7 +1,7 @@
 // Fetches a host-issued scoped authorization block for standalone voice gateways.
 package com.fghbuild.gomode.service
 
-import com.fghbuild.voicegateway.sdk.v2.ServiceAuthorization
+import com.fghbuild.voicegateway.sdk.v3.ServiceAuthorization
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

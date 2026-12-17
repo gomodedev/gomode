@@ -16,7 +16,7 @@ import (
 	"github.com/gomodedev/gomode"
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/mcp"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 )
 
@@ -114,8 +114,8 @@ func TestRecordings(t *testing.T) {
 			conversation := ""
 			var spoken []string
 			for i, records := range r.Sessions {
-				var setup voicev2.SessionSetup
-				decodeMessage(t, &records[0], voicev2.MessageKindSessionSetup, &setup)
+				var setup voicev3.SessionSetup
+				decodeMessage(t, &records[0], voicev3.MessageKindSessionSetup, &setup)
 				if i == 0 {
 					conversation = setup.ConversationID
 				}
@@ -124,22 +124,22 @@ func TestRecordings(t *testing.T) {
 				}
 				for j := range records {
 					rec := &records[j]
-					if rec.Source == activitydata.SourceClient && rec.Kind == string(voicev2.MessageKindUserMessage) {
-						var msg voicev2.UserMessage
-						decodeMessage(t, rec, voicev2.MessageKindUserMessage, &msg)
+					if rec.Source == activitydata.SourceClient && rec.Kind == string(voicev3.MessageKindUserMessage) {
+						var msg voicev3.UserMessage
+						decodeMessage(t, rec, voicev3.MessageKindUserMessage, &msg)
 						spoken = append(spoken, msg.Text)
 					}
-					if rec.Source != activitydata.SourceGateway || rec.Kind != string(voicev2.MessageKindToolCall) {
+					if rec.Source != activitydata.SourceGateway || rec.Kind != string(voicev3.MessageKindToolCall) {
 						continue
 					}
-					var call voicev2.ToolCall
-					decodeMessage(t, rec, voicev2.MessageKindToolCall, &call)
-					if !slices.ContainsFunc(setup.Tools, func(d voicev2.ToolDeclaration) bool { return d.Name == call.Name }) {
+					var call voicev3.ToolCall
+					decodeMessage(t, rec, voicev3.MessageKindToolCall, &call)
+					if !slices.ContainsFunc(setup.Tools, func(d voicev3.ToolDeclaration) bool { return d.Name == call.Name }) {
 						t.Errorf("session %d line %d: %s is not declared", i+1, j+1, call.Name)
 					}
 					answered := slices.ContainsFunc(records[j+1:], func(rec activitydata.Record) bool {
-						var res voicev2.ToolResult
-						return rec.Source == activitydata.SourceClient && rec.Kind == string(voicev2.MessageKindToolResult) &&
+						var res voicev3.ToolResult
+						return rec.Source == activitydata.SourceClient && rec.Kind == string(voicev3.MessageKindToolResult) &&
 							json.Unmarshal(rec.Message, &res) == nil && res.ID == call.ID
 					})
 					if !answered {
@@ -243,7 +243,7 @@ func TestService(t *testing.T) {
 }
 
 // decodeMessage decodes rec's message of kind into msg.
-func decodeMessage(t *testing.T, rec *activitydata.Record, kind voicev2.MessageKind, msg any) {
+func decodeMessage(t *testing.T, rec *activitydata.Record, kind voicev3.MessageKind, msg any) {
 	if rec.Kind != string(kind) {
 		t.Fatalf("got %s, want %s", rec.Kind, kind)
 	}

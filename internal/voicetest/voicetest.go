@@ -32,7 +32,8 @@
 //
 // The Android client wrote the client frames. Its VoiceRecordingReplayTest
 // replays each recording through DeviceVoiceSession and rewrites the client
-// frames, keeping the gateway frames, with:
+// frames, keeping the gateway frames' messages and labelling every frame with
+// the protocol the client speaks, with:
 //
 //	cd android && VOICE_REPLAY_UPDATE=1 ./gradlew :gomode:testDebugUnitTest \
 //	    --tests '*VoiceRecordingReplayTest' --rerun
@@ -44,7 +45,7 @@ import (
 
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // TextSession returns the recorded text session in wire order.
@@ -55,7 +56,7 @@ func TextSession() []activitydata.Record {
 // GatewayReplies returns the gateway messages recorded after the first client
 // message of kind, up to the next client message. It returns nil when no
 // client message has that kind.
-func GatewayReplies(kind voicev2.MessageKind) []jsontext.Value {
+func GatewayReplies(kind voicev3.MessageKind) []jsontext.Value {
 	records := TextSession()
 	for i, r := range records {
 		if r.Source != activitydata.SourceClient || r.Kind != string(kind) {

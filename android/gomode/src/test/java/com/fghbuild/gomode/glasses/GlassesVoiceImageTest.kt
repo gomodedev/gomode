@@ -17,7 +17,7 @@ import com.fghbuild.gomode.voice.TranscriptEntry
 import com.fghbuild.gomode.voice.TranscriptSpeaker
 import com.fghbuild.gomode.voice.VoiceState
 import com.fghbuild.halo.msg.TextPageData
-import com.fghbuild.voicegateway.sdk.v2.TurnState
+import com.fghbuild.voicegateway.sdk.v3.TurnState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue

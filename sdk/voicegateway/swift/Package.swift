@@ -7,8 +7,10 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16)],
     products: [
         .library(name: "VoiceGatewaySDKV2", targets: ["VoiceGatewaySDKV2"]),
+        .library(name: "VoiceGatewaySDKV3", targets: ["VoiceGatewaySDKV3"]),
     ],
     targets: [
         .target(name: "VoiceGatewaySDKV2"),
+        .target(name: "VoiceGatewaySDKV3"),
     ]
 )

@@ -172,7 +172,7 @@ describe("voice choices", () => {
     expect(await screen.findByText("https://voice.example · v0.7.1")).toBeInTheDocument();
     expect(screen.getByText("Voice gateway")).toBeInTheDocument();
     await waitFor(() => expect(voiceSession.state.choicesStatus).toBe("error"));
-    expect(requested).toContain("https://voice.example/api/voicegateway/v2/voice/info");
+    expect(requested).toContain("https://voice.example/api/voicegateway/v3/voice/info");
   });
 
   it("shows the gateway's URL alone when it has no info route", async () => {
@@ -189,7 +189,7 @@ describe("voice choices", () => {
     let release!: (response: Response) => void;
     globalThis.fetch = async (input) => {
       const url = String(input);
-      if (url === "https://voice.example/api/voicegateway/v2/voice/info")
+      if (url === "https://voice.example/api/voicegateway/v3/voice/info")
         return new Promise<Response>((resolve) => (release = resolve));
       if (url.endsWith("/voice/info")) return new Response(JSON.stringify({ version: "v0.8.0" }));
       return new Response(JSON.stringify(metadata));

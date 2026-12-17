@@ -50,10 +50,12 @@ Setup-shape rules for `gemini-4-live`:
 - `thinkingLevel` `minimal`, the default, is the fast mode. `low`, `medium`
   and `high` reason in the background; `thinkingBudget` and `xhigh` are
   rejected. genai maps effort `off` to `minimal` on this model.
-- Fast-mode declarations set `behavior: BLOCKING`, because the gateway's tool
-  round trip is synchronous and its protocol carries no `willContinue` or
-  scheduling state. The thinking levels reject blocking calls, so genai
-  declares `NON_BLOCKING` there; the model may speak filler before the call.
+- Fast-mode declarations set `behavior: BLOCKING` for tools without `async`
+  and `NON_BLOCKING` for `async` tools, whatever `readOnly` is; results carry
+  no scheduling, so
+  Gemini applies its `WHEN_IDLE` default. The thinking levels reject blocking
+  calls, so genai declares `NON_BLOCKING` there for every tool; the model may
+  speak filler before the call.
 - In thinking mode, `turnComplete` does not mean the session is idle; genai
   ends a turn only once `interactionStatus` is `IDLE`.
 - Do not send `enableAffectiveDialog` or `proactivity`. Affective dialogue was
@@ -66,12 +68,9 @@ Setup-shape rules for `gemini-4-live`:
 
 New capabilities that this adapter does not use yet, recorded for future work:
 
-- `NON_BLOCKING` with `SILENT`, `WHEN_IDLE`, or `INTERRUPT` scheduling in fast
-  mode. Adopting it per tool requires measuring voice tool-call duration
-  first: a tool whose measured call exceeds one second should switch to
-  NON_BLOCKING. It also requires carrying behavior and scheduling through the
-  provider-neutral `ToolDeclaration` in the voice gateway API plus a
-  `willContinue` tool flow.
+- `SILENT` or `INTERRUPT` scheduling for background results, and a
+  `willContinue` tool flow. Both need fields in the provider-neutral
+  `ToolDeclaration` or `tool.result`.
 - Proactive video (`proactive_video: true`), which needs video input.
 - The 2,000+ voice library from `GET /v1beta/voices?type=prebuilt`.
 - `interimInputTranscription`, low-latency text while the user is speaking.
@@ -92,6 +91,22 @@ Sends share the same ordered gateway queue as Gemini. Tool results are batched
 per provider response; the provider starts the continuation. Verify setup
 options against `providers/openaibase` when changing transcription or turn
 detection.
+
+## MOSS-Live Protocol
+
+The `moss` backend uses `providers/moss` through the shared `RealtimeSession`
+contract. MOSS-Live is full duplex: the server always detects turns and sends
+both transcripts, so the gateway requests no input transcription. Input is
+16 kHz PCM16; genai's 24 kHz output default matches the RTP encoder.
+genai owns setup acknowledgements, binary audio framing, tool-result
+continuation and server playback acknowledgements. Voice IDs come from MOSS's
+voice list; an empty voice keeps the server default. Connections end after 60
+minutes without resumption, which ends the gateway session. genai declares a
+tool with both `async` and `readOnly` `async_query`; an `async` tool with side
+effects stays sync, and `readOnly` marks any other tool `read_only`.
+`MOSS_API_KEY=... go test -tags smoke -run TestSmokeMOSSBridgeSession
+./voicegateway/voicertc/` runs live sync and async tool round trips
+through the bridge.
 
 ## Native llama.cpp realtime
 

@@ -451,7 +451,7 @@ class VoiceConversationTest {
                                         )
                                     }
 
-                                    "/api/voicegateway/v2/voice/choices" -> {
+                                    "/api/voicegateway/v3/voice/choices" -> {
                                         MockResponse().setBody(
                                             """{"choices":[{"id":"live","label":"Live","transports":["webrtc"],
                             "voices":${wireVoices(voices.get())}}],"defaults":[{"transport":"webrtc","id":"live"}]}""",
@@ -517,7 +517,7 @@ class VoiceConversationTest {
                                     )
                                 }
 
-                                "/api/voicegateway/v2/voice/choices" -> {
+                                "/api/voicegateway/v3/voice/choices" -> {
                                     MockResponse().setBody(
                                         """{"choices":[{"id":"live","label":"Live","transports":["webrtc"]}],
                         "defaults":[{"transport":"webrtc","id":"live"}],"stunServers":["stun:stun.example:3478"]}""",
@@ -574,7 +574,7 @@ class VoiceConversationTest {
                                     )
                                 }
 
-                                "/api/voicegateway/v2/voice/choices" -> {
+                                "/api/voicegateway/v3/voice/choices" -> {
                                     choicesStarted.countDown()
                                     check(releaseChoices.await(10, TimeUnit.SECONDS))
                                     MockResponse().setBody(

@@ -18,7 +18,7 @@ import (
 
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // TestSmokeLiveASR logs, per model, whether the session language is sent, the
@@ -172,7 +172,7 @@ func smokeLiveUtterance(t *testing.T, a *liveASR, lang string, pcm []byte) (draf
 		sink.mu.Lock()
 		for _, raw := range sink.msgs {
 			var msg struct {
-				Kind    voicev2.MessageKind `json:"kind"`
+				Kind    voicev3.MessageKind `json:"kind"`
 				Text    string              `json:"text"`
 				Message string              `json:"message"`
 			}
@@ -180,13 +180,13 @@ func smokeLiveUtterance(t *testing.T, a *liveASR, lang string, pcm []byte) (draf
 				t.Fatal(err)
 			}
 			switch msg.Kind {
-			case voicev2.MessageKindTranscriptDraft:
+			case voicev3.MessageKindTranscriptDraft:
 				if msg.Text != "" {
 					drafts = append(drafts, msg.Text)
 				}
-			case voicev2.MessageKindTranscriptDelta:
+			case voicev3.MessageKindTranscriptDelta:
 				final, done = msg.Text, true
-			case voicev2.MessageKindError:
+			case voicev3.MessageKindError:
 				failed = msg.Message
 			default:
 			}

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/internal/voicetest"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 )
 
@@ -113,8 +113,8 @@ type measurement struct {
 
 // session measures the records of one gateway session in wire order.
 func (m *measurement) session(records []activitydata.Record) error {
-	var usage voicev2.SessionUsage
-	pending := map[string]*voicev2.ToolCall{}
+	var usage voicev3.SessionUsage
+	pending := map[string]*voicev3.ToolCall{}
 	asked := int64(-1)
 	for _, rec := range records {
 		ms := rec.Timestamp.UnixMilli()
@@ -122,14 +122,14 @@ func (m *measurement) session(records []activitydata.Record) error {
 		m.last = max(m.last, ms)
 		var err error
 		switch rec.Kind {
-		case string(voicev2.MessageKindSessionSetup):
+		case string(voicev3.MessageKindSessionSetup):
 			var setup setupTools
 			err = json.Unmarshal(rec.Message, &setup)
 			m.run.SchemaBytes += len(setup.Tools)
-		case string(voicev2.MessageKindUserMessage):
+		case string(voicev3.MessageKindUserMessage):
 			asked = rec.Timestamp.UnixMilli()
-		case string(voicev2.MessageKindAssistantTextDelta):
-			var delta voicev2.AssistantTextDelta
+		case string(voicev3.MessageKindAssistantTextDelta):
+			var delta voicev3.AssistantTextDelta
 			err = json.Unmarshal(rec.Message, &delta)
 			// Deltas split words; a phrase spans only one response.
 			if delta.ResponseID != m.response {
@@ -142,14 +142,14 @@ func (m *measurement) session(records []activitydata.Record) error {
 				m.run.Answered++
 				asked = -1
 			}
-		case string(voicev2.MessageKindToolCall):
-			var call voicev2.ToolCall
+		case string(voicev3.MessageKindToolCall):
+			var call voicev3.ToolCall
 			if err = json.Unmarshal(rec.Message, &call); err == nil {
 				m.call(&call)
 				pending[call.ID] = &call
 			}
-		case string(voicev2.MessageKindToolResult):
-			var res voicev2.ToolResult
+		case string(voicev3.MessageKindToolResult):
+			var res voicev3.ToolResult
 			if err = json.Unmarshal(rec.Message, &res); err == nil {
 				call := pending[res.ID]
 				if call == nil {
@@ -158,7 +158,7 @@ func (m *measurement) session(records []activitydata.Record) error {
 				delete(pending, res.ID)
 				err = m.result(call, res.Result)
 			}
-		case string(voicev2.MessageKindSessionUsage):
+		case string(voicev3.MessageKindSessionUsage):
 			err = json.Unmarshal(rec.Message, &usage)
 		default:
 		}
@@ -176,7 +176,7 @@ func (m *measurement) session(records []activitydata.Record) error {
 }
 
 // call counts a tool call and whether it retries an invalid one.
-func (m *measurement) call(call *voicev2.ToolCall) {
+func (m *measurement) call(call *voicev3.ToolCall) {
 	m.run.ToolCalls++
 	if i := slices.Index(m.invalid, retryKey(call)); i >= 0 {
 		m.invalid = slices.Delete(m.invalid, i, i+1)
@@ -185,7 +185,7 @@ func (m *measurement) call(call *voicev2.ToolCall) {
 }
 
 // result records what the client answered to call.
-func (m *measurement) result(call *voicev2.ToolCall, result jsontext.Value) error {
+func (m *measurement) result(call *voicev3.ToolCall, result jsontext.Value) error {
 	var out answer
 	if err := json.Unmarshal(result, &out); err != nil {
 		return err
@@ -237,7 +237,7 @@ func (m *measurement) result(call *voicev2.ToolCall, result jsontext.Value) erro
 }
 
 // retryKey identifies the tool a call targets: its name, or dispatch_service_tool's target tool.
-func retryKey(call *voicev2.ToolCall) string {
+func retryKey(call *voicev3.ToolCall) string {
 	if call.Name == dispatchTool {
 		var args targetTool
 		if json.Unmarshal(call.Args, &args) == nil && args.Tool != "" {

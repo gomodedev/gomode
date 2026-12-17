@@ -36,14 +36,14 @@ internal class DocumentationVoiceFixture(
                 )
             }
 
-            "/api/voicegateway/v2/voice/choices" -> {
+            "/api/voicegateway/v3/voice/choices" -> {
                 jsonResponse(
                     """{"choices":[{"id":"demo-live","label":"Demo Live","transports":["webrtc"]}],""" +
                         """"defaults":[{"transport":"webrtc","id":"demo-live"}]}""",
                 )
             }
 
-            "/api/voicegateway/v2/voice/rtc/offer" -> {
+            "/api/voicegateway/v3/voice/rtc/offer" -> {
                 val answerer = gateway ?: ControlledRtcGateway(onMessage = ::receive).also { gateway = it }
                 jsonResponse(answerer.answer(JSONObject(request.body.readUtf8()).getString("sdp")))
             }

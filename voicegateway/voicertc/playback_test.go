@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 func TestAssistantSpeechPlayback(t *testing.T) {
@@ -23,7 +23,7 @@ func TestAssistantSpeechPlayback(t *testing.T) {
 			if events := p.tick(false); len(events) != 0 {
 				t.Fatalf("started without RTP: %v", events)
 			}
-			if events := p.tick(true); !slices.Equal(events, []voicev2.MessageKind{voicev2.MessageKindSpeechStarted}) {
+			if events := p.tick(true); !slices.Equal(events, []voicev3.MessageKind{voicev3.MessageKindSpeechStarted}) {
 				t.Fatalf("start: %v", events)
 			}
 			for range 2 {
@@ -34,7 +34,7 @@ func TestAssistantSpeechPlayback(t *testing.T) {
 			if !p.pending() {
 				t.Fatal("last frame still playing must remain pending")
 			}
-			if events := p.tick(false); !slices.Equal(events, []voicev2.MessageKind{voicev2.MessageKindSpeechEnded}) {
+			if events := p.tick(false); !slices.Equal(events, []voicev3.MessageKind{voicev3.MessageKindSpeechEnded}) {
 				t.Fatalf("completion: %v", events)
 			}
 			if p.pending() {
@@ -54,10 +54,10 @@ func TestAssistantSpeechPlayback(t *testing.T) {
 				}
 			}
 			p.tick(true)
-			if events := p.tick(true); !slices.Equal(events, []voicev2.MessageKind{voicev2.MessageKindSpeechEnded, voicev2.MessageKindSpeechStarted}) {
+			if events := p.tick(true); !slices.Equal(events, []voicev3.MessageKind{voicev3.MessageKindSpeechEnded, voicev3.MessageKindSpeechStarted}) {
 				t.Fatalf("boundary order: %v", events)
 			}
-			if events := p.tick(false); !slices.Equal(events, []voicev2.MessageKind{voicev2.MessageKindSpeechEnded}) {
+			if events := p.tick(false); !slices.Equal(events, []voicev3.MessageKind{voicev3.MessageKindSpeechEnded}) {
 				t.Fatalf("second completion: %v", events)
 			}
 		})
@@ -74,7 +74,7 @@ func TestAssistantSpeechPlayback(t *testing.T) {
 			if events := p.tick(true); len(events) != 0 {
 				t.Fatalf("gap duplicated start: %v", events)
 			}
-			if events := p.tick(false); len(events) != 1 || events[0] != voicev2.MessageKindSpeechEnded {
+			if events := p.tick(false); len(events) != 1 || events[0] != voicev3.MessageKindSpeechEnded {
 				t.Fatalf("final end: %v", events)
 			}
 		})

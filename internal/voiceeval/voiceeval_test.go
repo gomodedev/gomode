@@ -1,15 +1,40 @@
-// Tests the server context that names the active server and lists the others, as Android's does.
+// Tests the server context and the tool declarations of a conversation, as Android's are.
 
 package voiceeval
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
+
+	"github.com/gomodedev/gomode/internal/voicetest"
+	"github.com/gomodedev/gomode/mcp"
 )
 
 func TestConversation(t *testing.T) {
 	t.Parallel()
+	t.Run("declarations", func(t *testing.T) {
+		t.Parallel()
+		// Mirrors VoiceSessionTest.voiceToolDeclarationsMarkOnlyReadOnlyMcpToolsReadOnlyAndAsync.
+		v := &conversation{
+			c: &Client{ServerTools: voicetest.ServerToolsDeclare},
+			services: []*service{{ID: "a", Label: "A", tools: []mcp.ToolDescriptor{
+				{Name: "lookup", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
+				{Name: "write", Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
+				{Name: "plain"},
+			}}},
+			activeID: "a",
+		}
+		got := map[string][2]bool{}
+		for _, d := range v.declarations() {
+			got[d.Name] = [2]bool{d.ReadOnly, d.Async}
+		}
+		want := map[string][2]bool{"hang_up": {}, "mute": {}, "lookup": {true, true}, "write": {}, "plain": {}}
+		if !maps.Equal(got, want) {
+			t.Fatalf("ReadOnly, Async = %v, want %v", got, want)
+		}
+	})
 	t.Run("serverContext", func(t *testing.T) {
 		t.Parallel()
 		t.Run("one server", func(t *testing.T) {

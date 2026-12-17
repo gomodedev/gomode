@@ -28,7 +28,8 @@ import (
 
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 	"github.com/maruel/apisdkgen/apidto"
 	"github.com/maruel/genai"
@@ -68,8 +69,8 @@ func TestServeTextSessionCloseLogging(t *testing.T) { //nolint:paralleltest // T
 			t.Cleanup(func() { _ = conn.CloseNow() })
 			// Wait until the server owns the socket: an immediate disconnect
 			// can cancel the HTTP request context before Hijack completes.
-			writeMessage(t, ctx, conn, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})
-			expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
+			writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
+			expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
 			if tc.abrupt {
 				err = conn.CloseNow()
 			} else {
@@ -96,7 +97,8 @@ func TestServeTextSessionCloseLogging(t *testing.T) { //nolint:paralleltest // T
 var update = flag.Bool("update", false, "rewrite internal/voicetest/testdata/text_session.jsonl")
 
 // TestServeTextSessionTrace records a production text session, through its activity log, for the
-// client tests and fixtures that replay internal/voicetest/testdata/text_session.jsonl.
+// client tests and fixtures that replay internal/voicetest/testdata/text_session.jsonl. Those
+// clients speak v3, so the session does.
 func TestServeTextSessionTrace(t *testing.T) {
 	t.Parallel()
 	conv := &fakeConversation{userStep: fakeLLMStep{deltas: []string{"Ready."}, reply: llmReply{text: "Ready."}}}
@@ -105,9 +107,9 @@ func TestServeTextSessionTrace(t *testing.T) {
 	ctx := t.Context()
 	var wire []activitydata.Record
 	for _, msg := range []any{
-		voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup},
-		voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "Hello"},
-		voicev2.ContextUpdate{Kind: voicev2.MessageKindContextUpdate, Context: voicev2.Context{Text: "Build is waiting"}, Generate: true},
+		voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup},
+		voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Hello"},
+		voicev3.ContextUpdate{Kind: voicev3.MessageKindContextUpdate, Context: voicev3.Context{Text: "Build is waiting"}, Generate: true},
 	} {
 		writeMessage(t, ctx, conn, msg)
 		data, err := json.Marshal(msg)
@@ -119,14 +121,14 @@ func TestServeTextSessionTrace(t *testing.T) {
 		for done := false; !done; {
 			kind, data := readMessage(t, ctx, conn)
 			switch kind {
-			case voicev2.MessageKindSessionReady:
+			case voicev3.MessageKindSessionReady:
 				done = true
-			case voicev2.MessageKindTurnStatus:
-				var status voicev2.TurnStatus
+			case voicev3.MessageKindTurnStatus:
+				var status voicev3.TurnStatus
 				if err := json.Unmarshal(data, &status); err != nil {
 					t.Fatal(err)
 				}
-				done = status.State == voicev2.TurnStateIdle
+				done = status.State == voicev3.TurnStateIdle
 			default:
 			}
 			wire = append(wire, activitydata.Record{Source: activitydata.SourceGateway, Message: data})
@@ -153,8 +155,8 @@ func TestServeTextSessionTrace(t *testing.T) {
 		}
 		// Timestamps and response IDs vary between runs; keep only their order and identity.
 		record.Timestamp = apidto.UnixMilli(int64(i + 1))
-		if record.Kind == string(voicev2.MessageKindAssistantTextDelta) {
-			var delta voicev2.AssistantTextDelta
+		if record.Kind == string(voicev3.MessageKindAssistantTextDelta) {
+			var delta voicev3.AssistantTextDelta
 			if err := json.Unmarshal(record.Message, &delta); err != nil {
 				t.Fatal(err)
 			}
@@ -328,7 +330,7 @@ func (textlessBackend) connect(context.Context, string, backendSink) (backendSes
 
 type protocolLLMSpy struct{ reasoning chan bool }
 
-func (s protocolLLMSpy) newConversation(_ string, _ []voicev2.ToolDeclaration, includeReasoning bool) llmConversation {
+func (s protocolLLMSpy) newConversation(_ string, _ []voicev3.ToolDeclaration, includeReasoning bool) llmConversation {
 	s.reasoning <- includeReasoning
 	return protocolConversation{}
 }
@@ -354,7 +356,7 @@ func TestServeTextSessionReasoningAndUsage(t *testing.T) {
 			h := voicegateway.NewEmbeddedHandler(testlog.New(t), func() voicegateway.MediaBridge { return bridge }, bridge)
 			server := httptest.NewServer(h)
 			t.Cleanup(server.Close)
-			prefix := server.URL + "/api/voicegateway/v2/voice/text"
+			prefix := server.URL + "/api/voicegateway/v3/voice/text"
 			address := "ws" + strings.TrimPrefix(prefix, "http")
 			var options *websocket.DialOptions
 			if transport == "browser" {
@@ -366,14 +368,14 @@ func TestServeTextSessionReasoningAndUsage(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				var ticket voicev2.VoiceTextTicketResp
+				var ticket voicev3.VoiceTextTicketResp
 				err = json.UnmarshalRead(response.Body, &ticket)
 				_ = response.Body.Close()
 				if err != nil {
 					t.Fatal(err)
 				}
 				address += "/browser"
-				options = &websocket.DialOptions{Subprotocols: []string{"gomode.text.future", "gomode.text.v2", "gomode.ticket." + ticket.Ticket}}
+				options = &websocket.DialOptions{Subprotocols: []string{"gomode.text.future", "gomode.text.v3", "gomode.ticket." + ticket.Ticket}}
 			}
 			conn, response, err := websocket.Dial(ctx, address, options)
 			if response != nil && response.Body != nil {
@@ -383,19 +385,19 @@ func TestServeTextSessionReasoningAndUsage(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = conn.CloseNow() })
-			if transport == "browser" && conn.Subprotocol() != "gomode.text.v2" {
+			if transport == "browser" && conn.Subprotocol() != "gomode.text.v3" {
 				t.Fatalf("negotiated %q", conn.Subprotocol())
 			}
 			writeMessage(t, ctx, conn, map[string]any{"kind": "session.setup", "voice": map[string]any{"name": "", "language": "en-US"}, "includeReasoning": true, "conversationID": "conversation-1"})
-			expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
+			expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
 			// The setup is recorded before the backend starts, so it is on disk once ready arrives.
 			setup := recordedSetup(t, bridge.activityLogDir)
-			var message voicev2.SessionSetup
+			var message voicev3.SessionSetup
 			if err := json.Unmarshal(setup.Message, &message); err != nil {
 				t.Fatal(err)
 			}
-			if setup.Protocol != "v2" || !message.IncludeReasoning || message.ConversationID != "conversation-1" {
-				t.Fatalf("recorded setup = %s %s, want v2 with reasoning enabled and its conversation", setup.Protocol, setup.Message)
+			if setup.Protocol != "v3" || !message.IncludeReasoning || message.ConversationID != "conversation-1" {
+				t.Fatalf("recorded setup = %s %s, want v3 with reasoning enabled and its conversation", setup.Protocol, setup.Message)
 			}
 			select {
 			case got := <-llm.reasoning:
@@ -405,32 +407,32 @@ func TestServeTextSessionReasoningAndUsage(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "Hello"})
-			var kinds []voicev2.MessageKind
+			writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Hello"})
+			var kinds []voicev3.MessageKind
 			for {
 				_, data, err := conn.Read(ctx)
 				if err != nil {
 					t.Fatal(err)
 				}
-				var env voicev2.MessageEnvelope
+				var env voicev3.MessageEnvelope
 				if err := json.Unmarshal(data, &env); err != nil {
 					t.Fatal(err)
 				}
 				kinds = append(kinds, env.Kind)
-				if env.Kind == voicev2.MessageKindTurnStatus {
-					var status voicev2.TurnStatus
+				if env.Kind == voicev3.MessageKindTurnStatus {
+					var status voicev3.TurnStatus
 					if err := json.Unmarshal(data, &status); err != nil {
 						t.Fatal(err)
 					}
-					if status.State == voicev2.TurnStateIdle {
+					if status.State == voicev3.TurnStateIdle {
 						break
 					}
 				}
 			}
-			if !slices.Contains(kinds, voicev2.MessageKindAssistantTextDelta) {
+			if !slices.Contains(kinds, voicev3.MessageKindAssistantTextDelta) {
 				t.Fatalf("no answer in %v", kinds)
 			}
-			for _, kind := range []voicev2.MessageKind{voicev2.MessageKindReasoningDelta, voicev2.MessageKindSessionUsage} {
+			for _, kind := range []voicev3.MessageKind{voicev3.MessageKindReasoningDelta, voicev3.MessageKindSessionUsage} {
 				if !slices.Contains(kinds, kind) {
 					t.Fatalf("missing %s in %v", kind, kinds)
 				}
@@ -453,10 +455,10 @@ func TestServeTextSession(t *testing.T) {
 				gate := &readyGateConn{Conn: server, release: make(chan struct{}), closed: make(chan struct{})}
 				conn := dialTextSessionInMemory(t, bridge, client, gate)
 				ctx := t.Context()
-				writeMessage(t, ctx, conn, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})
-				expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
-				writeMessage(t, ctx, conn, voicev2.ContextUpdate{Kind: voicev2.MessageKindContextUpdate, Context: voicev2.Context{Text: "Server switched"}})
-				writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "hi"})
+				writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
+				expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+				writeMessage(t, ctx, conn, voicev3.ContextUpdate{Kind: voicev3.MessageKindContextUpdate, Context: voicev3.Context{Text: "Server switched"}})
+				writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "hi"})
 				// The reader has consumed both answers while the setup message
 				// still holds the session loop in its session.ready write.
 				synctest.Wait()
@@ -485,11 +487,11 @@ func TestServeTextSession(t *testing.T) {
 					t.Fatal(err)
 				}
 				kind, data := readMessage(t, ctx, conn)
-				var e voicev2.Error
+				var e voicev3.Error
 				if err := json.Unmarshal(data, &e); err != nil {
 					t.Fatal(err)
 				}
-				if kind != voicev2.MessageKindError || !strings.HasPrefix(e.Message, "session: decode client message: ") {
+				if kind != voicev3.MessageKindError || !strings.HasPrefix(e.Message, "session: decode client message: ") {
 					t.Fatalf("reply = %s, want a session error", data)
 				}
 				b.CloseAll(ctx)
@@ -542,7 +544,7 @@ func recordedSetup(t *testing.T, dir string) activitydata.Record {
 	}
 	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
 		var record activitydata.Record
-		if len(line) != 0 && json.Unmarshal(line, &record) == nil && record.Kind == string(voicev2.MessageKindSessionSetup) {
+		if len(line) != 0 && json.Unmarshal(line, &record) == nil && record.Kind == string(voicev3.MessageKindSessionSetup) {
 			return record
 		}
 	}
@@ -552,7 +554,7 @@ func recordedSetup(t *testing.T, dir string) activitydata.Record {
 
 func TestTextSinkEscalatesLogFailure(t *testing.T) {
 	t.Parallel()
-	log, err := openActivityLog(t.TempDir(), "closed")
+	log, err := openActivityLog(t.TempDir(), "closed", voiceapi.ProtocolV3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -603,7 +605,7 @@ func TestTextSinkEscalatesLogFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var msg voicev2.Error
+	var msg voicev3.Error
 	if err := json.Unmarshal(data, &msg); err != nil {
 		t.Fatal(err)
 	}
@@ -615,14 +617,16 @@ func TestTextSinkEscalatesLogFailure(t *testing.T) {
 	}
 }
 
+// dialTextSession opens a v3 text session, as the gateway handler's v3 route does.
 func dialTextSession(t *testing.T, bridge *Bridge) *websocket.Conn {
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := bridge.ServeTextSession(r.Context(), w, r); err != nil {
+		ctx := voiceapi.WithProtocolVersion(r.Context(), voiceapi.ProtocolV3)
+		if err := bridge.ServeTextSession(ctx, w, r.WithContext(ctx)); err != nil {
 			t.Errorf("ServeTextSession() error = %v", err)
 		}
 	}))
 	t.Cleanup(httpServer.Close)
-	return dialTextTestWebSocket(t, "ws"+strings.TrimPrefix(httpServer.URL, "http"), nil)
+	return dialTextTestWebSocket(t, "ws"+strings.TrimPrefix(httpServer.URL, "http"), &websocket.DialOptions{Subprotocols: []string{voiceapi.ProtocolV3.TextSubprotocol()}})
 }
 
 // dialTextSessionInMemory serves one text session on server and dials it over
@@ -705,22 +709,22 @@ func writeMessage(t *testing.T, ctx context.Context, conn *websocket.Conn, msg a
 	}
 }
 
-func readMessage(t *testing.T, ctx context.Context, conn *websocket.Conn) (kind voicev2.MessageKind, data []byte) {
+func readMessage(t *testing.T, ctx context.Context, conn *websocket.Conn) (kind voicev3.MessageKind, data []byte) {
 	_, data, err := conn.Read(ctx)
 	if err != nil {
 		t.Fatalf("read message: %v", err)
 	}
-	var env voicev2.MessageEnvelope
+	var env voicev3.MessageEnvelope
 	if err := json.Unmarshal(data, &env); err != nil {
 		t.Fatalf("decode message envelope: %v", err)
 	}
 	return env.Kind, data
 }
 
-func expectKind(t *testing.T, ctx context.Context, conn *websocket.Conn, want voicev2.MessageKind) []byte {
+func expectKind(t *testing.T, ctx context.Context, conn *websocket.Conn, want voicev3.MessageKind) []byte {
 	kind, data := readMessage(t, ctx, conn)
-	for kind == voicev2.MessageKindSessionStatus && want == voicev2.MessageKindSessionReady {
-		var status voicev2.SessionStatus
+	for kind == voicev3.MessageKindSessionStatus && want == voicev3.MessageKindSessionReady {
+		var status voicev3.SessionStatus
 		if err := json.Unmarshal(data, &status); err != nil || status.Message == "" {
 			t.Fatalf("invalid startup status: %s (%v)", data, err)
 		}
@@ -732,9 +736,9 @@ func expectKind(t *testing.T, ctx context.Context, conn *websocket.Conn, want vo
 	return data
 }
 
-func expectTurnStatus(t *testing.T, ctx context.Context, conn *websocket.Conn, want voicev2.TurnState) {
-	data := expectKind(t, ctx, conn, voicev2.MessageKindTurnStatus)
-	var msg voicev2.TurnStatus
+func expectTurnStatus(t *testing.T, ctx context.Context, conn *websocket.Conn, want voicev3.TurnState) {
+	data := expectKind(t, ctx, conn, voicev3.MessageKindTurnStatus)
+	var msg voicev3.TurnStatus
 	if err := json.Unmarshal(data, &msg); err != nil {
 		t.Fatal(err)
 	}
@@ -744,8 +748,8 @@ func expectTurnStatus(t *testing.T, ctx context.Context, conn *websocket.Conn, w
 }
 
 func expectAssistantText(t *testing.T, ctx context.Context, conn *websocket.Conn, want string) {
-	data := expectKind(t, ctx, conn, voicev2.MessageKindAssistantTextDelta)
-	var msg voicev2.AssistantTextDelta
+	data := expectKind(t, ctx, conn, voicev3.MessageKindAssistantTextDelta)
+	var msg voicev3.AssistantTextDelta
 	if err := json.Unmarshal(data, &msg); err != nil {
 		t.Fatal(err)
 	}
@@ -760,13 +764,13 @@ func expectAssistantTextSkippingStatus(t *testing.T, ctx context.Context, conn *
 	for {
 		kind, data := readMessage(t, ctx, conn)
 		switch kind {
-		case voicev2.MessageKindAssistantTextDelta:
-			var msg voicev2.AssistantTextDelta
+		case voicev3.MessageKindAssistantTextDelta:
+			var msg voicev3.AssistantTextDelta
 			if err := json.Unmarshal(data, &msg); err != nil {
 				t.Fatal(err)
 			}
 			return msg.Text
-		case voicev2.MessageKindTurnStatus, voicev2.MessageKindInterrupted:
+		case voicev3.MessageKindTurnStatus, voicev3.MessageKindInterrupted:
 			continue
 		default:
 			t.Fatalf("unexpected message kind %q (%s)", kind, data)
@@ -774,9 +778,9 @@ func expectAssistantTextSkippingStatus(t *testing.T, ctx context.Context, conn *
 	}
 }
 
-func expectToolCall(t *testing.T, ctx context.Context, conn *websocket.Conn) voicev2.ToolCall {
-	data := expectKind(t, ctx, conn, voicev2.MessageKindToolCall)
-	var msg voicev2.ToolCall
+func expectToolCall(t *testing.T, ctx context.Context, conn *websocket.Conn) voicev3.ToolCall {
+	data := expectKind(t, ctx, conn, voicev3.MessageKindToolCall)
+	var msg voicev3.ToolCall
 	if err := json.Unmarshal(data, &msg); err != nil {
 		t.Fatal(err)
 	}

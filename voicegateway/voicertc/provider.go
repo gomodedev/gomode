@@ -14,7 +14,7 @@ import (
 	"sync"
 
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/providers/gemini"
 	"github.com/maruel/genai/providers/openaibase"
@@ -51,6 +51,8 @@ func (b *realtimeBridgeBackend) providerName() string {
 		return "Gemini Live"
 	case "openai", "openairesponses":
 		return "OpenAI Realtime"
+	case "moss":
+		return "MOSS-Live"
 	default:
 		return b.provider
 	}
@@ -68,7 +70,7 @@ func (b *realtimeBridgeBackend) providerName() string {
 // OpenAI Realtime documents "alloy" as the default of audio.output.voice
 // (https://developers.openai.com/api/reference/resources/realtime/subresources/client_secrets/methods/create);
 // Gemini Live documents no default, so its list marks none.
-func (b *realtimeBridgeBackend) voices(ctx context.Context) ([]voicev2.Voice, error) {
+func (b *realtimeBridgeBackend) voices(ctx context.Context) ([]voicev3.Voice, error) {
 	p, err := b.newProvider(ctx)
 	if err != nil {
 		return nil, err
@@ -82,9 +84,9 @@ func (b *realtimeBridgeBackend) voices(ctx context.Context) ([]voicev2.Voice, er
 		if r.Realtime != nil && slices.Contains(r.Models, b.model) {
 			// TODO: Use the default voice from genai's scoreboard when it exposes one.
 			openai := b.provider == "openai" || b.provider == "openairesponses"
-			voices := make([]voicev2.Voice, len(r.Realtime.Voices))
+			voices := make([]voicev3.Voice, len(r.Realtime.Voices))
 			for i, name := range r.Realtime.Voices {
-				voices[i] = voicev2.Voice{Name: name, Default: openai && name == "alloy"}
+				voices[i] = voicev3.Voice{Name: name, Default: openai && name == "alloy"}
 			}
 			return voices, nil
 		}
@@ -106,7 +108,7 @@ func (b *realtimeBridgeBackend) newProvider(ctx context.Context) (genai.Provider
 
 // setupOptions returns provider-specific options. A nonempty Gemini handle
 // resumes that session on a new connection.
-func (b *realtimeBridgeBackend) setupOptions(msg *voicev2.SessionSetup, handle string) []genai.RealtimeOption {
+func (b *realtimeBridgeBackend) setupOptions(msg *voicev3.SessionSetup, handle string) []genai.RealtimeOption {
 	var opts []genai.RealtimeOption
 	if msg.IncludeReasoning {
 		opts = append(opts, genai.IncludeReasoning)
@@ -170,7 +172,7 @@ type realtimeBridgeSession struct {
 	cancel   context.CancelFunc
 	// setupOpts and setupMsg are immutable once setup publishes realtime.
 	setupOpts   []genai.RealtimeOption
-	setupMsg    *voicev2.SessionSetup
+	setupMsg    *voicev3.SessionSetup
 	workers     sync.WaitGroup
 	closeOnce   sync.Once
 	closeErr    error
@@ -256,18 +258,18 @@ func (s *realtimeBridgeSession) sendLocked(ctx context.Context, input genai.Real
 }
 
 func (s *realtimeBridgeSession) acceptClientMessage(ctx context.Context, data []byte) error {
-	var env voicev2.MessageEnvelope
+	var env voicev3.MessageEnvelope
 	if err := json.Unmarshal(data, &env); err != nil {
 		return fmt.Errorf("decode gateway message: %w", err)
 	}
-	if env.Kind == voicev2.MessageKindTurnCancel {
+	if env.Kind == voicev3.MessageKindTurnCancel {
 		return nil
 	}
-	if env.Kind == voicev2.MessageKindSessionClose {
+	if env.Kind == voicev3.MessageKindSessionClose {
 		return errSessionClosed
 	}
-	if env.Kind == voicev2.MessageKindSessionSetup {
-		var setup voicev2.SessionSetup
+	if env.Kind == voicev3.MessageKindSessionSetup {
+		var setup voicev3.SessionSetup
 		if err := decodeGatewayMessage(data, env.Kind, &setup); err != nil {
 			return err
 		}
@@ -285,20 +287,20 @@ func (s *realtimeBridgeSession) acceptClientMessage(ctx context.Context, data []
 	}
 	var input genai.RealtimeInputContent
 	switch env.Kind {
-	case voicev2.MessageKindContextUpdate:
-		var msg voicev2.ContextUpdate
+	case voicev3.MessageKindContextUpdate:
+		var msg voicev3.ContextUpdate
 		if err := decodeGatewayMessage(data, env.Kind, &msg); err != nil {
 			return err
 		}
 		input = genai.RealtimeInputContent{Text: msg.Context.Text, Generate: msg.Generate}
-	case voicev2.MessageKindUserMessage:
-		var msg voicev2.UserMessage
+	case voicev3.MessageKindUserMessage:
+		var msg voicev3.UserMessage
 		if err := decodeGatewayMessage(data, env.Kind, &msg); err != nil {
 			return err
 		}
 		input = genai.RealtimeInputContent{Text: msg.Text, Generate: true}
-	case voicev2.MessageKindToolResult:
-		var msg voicev2.ToolResult
+	case voicev3.MessageKindToolResult:
+		var msg voicev3.ToolResult
 		if err := decodeGatewayMessage(data, env.Kind, &msg); err != nil {
 			return err
 		}
@@ -321,14 +323,14 @@ func (s *realtimeBridgeSession) acceptClientMessage(ctx context.Context, data []
 // that replays the setup and client messages produced by web/src/VoiceSession.ts and
 // Android VoiceSession.kt against the gateway from the last published tag, or reject
 // unknown or newly required semantics with an explicit version error.
-func (s *realtimeBridgeSession) setup(msg *voicev2.SessionSetup) error {
+func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 	if err := validateNativeSpeech(msg); err != nil {
 		return err
 	}
 	if err := applySessionPolicy(msg); err != nil {
 		return err
 	}
-	tools, err := genaiToolDefs(msg.Tools)
+	tools, err := genaiTools(msg.Tools)
 	if err != nil {
 		return err
 	}
@@ -534,20 +536,28 @@ func (s *realtimeBridgeSession) publish(rt genai.RealtimeSession) bool {
 }
 
 // abandonTurn ends assistant speech and cancels every tool call the previous
-// connection issued. It is a no-op at a resumable point.
+// connection issued. It sends speech.ended, a tool.cancel for each call the
+// client still runs, then interrupted when it discarded speech or a call.
+//
+// A resume cancels async calls too, even a lossless one: the genai
+// Gemini session matches a tool result only to a call its own connection
+// received and rejects any other ID, so the replacement connection cannot
+// accept the result of a call the previous one issued.
 func (s *realtimeBridgeSession) abandonTurn() error {
 	var out [][]byte
-	if s.assistantSpeaking {
+	spoke := s.assistantSpeaking
+	if spoke {
 		s.sink.clearAssistantAudio()
 		s.assistantSpeaking = false
-		out = append(out, mustGatewayServerMessage(&voicev2.SpeechEnded{Kind: voicev2.MessageKindSpeechEnded, Speaker: voicev2.SpeakerAssistant}))
+		out = append(out, mustGatewayServerMessage(&voicev3.SpeechEnded{Kind: voicev3.MessageKindSpeechEnded, Speaker: voicev3.SpeakerAssistant}))
 	}
-	cancelled, err := s.tools.cancelAll()
+	running, discarded, err := s.tools.cancelAll()
 	if err != nil {
 		return err
 	}
-	if cancelled {
-		out = append(out, mustGatewayServerMessage(&voicev2.Interrupted{Kind: voicev2.MessageKindInterrupted, Source: voicev2.InterruptSourceTool, Message: "tool call cancelled"}))
+	out = appendToolCancels(out, running)
+	if spoke || discarded {
+		out = append(out, mustGatewayServerMessage(&voicev3.Interrupted{Kind: voicev3.MessageKindInterrupted, Message: "model connection replaced"}))
 	}
 	for _, msg := range out {
 		if err := s.sink.sendGatewayMessage(s.ctx, msg); err != nil {
@@ -571,18 +581,18 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 		s.sink.addAssistantPCM(event.Content.Audio)
 		if !s.assistantSpeaking {
 			s.assistantSpeaking = true
-			out = append(out, mustGatewayServerMessage(&voicev2.SpeechStarted{Kind: voicev2.MessageKindSpeechStarted, Speaker: voicev2.SpeakerAssistant}))
+			out = append(out, mustGatewayServerMessage(&voicev3.SpeechStarted{Kind: voicev3.MessageKindSpeechStarted, Speaker: voicev3.SpeakerAssistant}))
 		}
 	case genai.RealtimeEventContentReasoning:
 		if event.Content.Reasoning != "" {
-			out = append(out, mustGatewayServerMessage(&voicev2.ReasoningDelta{Kind: voicev2.MessageKindReasoningDelta, Text: event.Content.Reasoning, ResponseID: gatewayResponseID(s.id, event.ResponseID)}))
+			out = append(out, mustGatewayServerMessage(&voicev3.ReasoningDelta{Kind: voicev3.MessageKindReasoningDelta, Text: event.Content.Reasoning, ResponseID: gatewayResponseID(s.id, event.ResponseID)}))
 		}
 	case genai.RealtimeEventTranscriptInput, genai.RealtimeEventTranscriptOutput:
-		speaker := voicev2.SpeakerUser
+		speaker := voicev3.SpeakerUser
 		responseID := ""
 		transcript := &s.inputTranscript
 		if event.Kind == genai.RealtimeEventTranscriptOutput {
-			speaker = voicev2.SpeakerAssistant
+			speaker = voicev3.SpeakerAssistant
 			responseID = gatewayResponseID(s.id, event.ResponseID)
 			transcript = &s.outputTranscript
 		}
@@ -593,33 +603,33 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 		// client-owned speech, retire the other in the next protocol version.
 		text := transcript.consume(event)
 		if text != "" {
-			out = append(out, mustGatewayServerMessage(&voicev2.TranscriptDelta{Kind: voicev2.MessageKindTranscriptDelta, Speaker: speaker, Text: text, ResponseID: responseID}))
-			if speaker == voicev2.SpeakerAssistant {
-				out = append(out, mustGatewayServerMessage(&voicev2.AssistantTextDelta{Kind: voicev2.MessageKindAssistantTextDelta, Text: text, ResponseID: gatewayResponseID(s.id, event.ResponseID)}))
+			out = append(out, mustGatewayServerMessage(&voicev3.TranscriptDelta{Kind: voicev3.MessageKindTranscriptDelta, Speaker: speaker, Text: text, ResponseID: responseID}))
+			if speaker == voicev3.SpeakerAssistant {
+				out = append(out, mustGatewayServerMessage(&voicev3.AssistantTextDelta{Kind: voicev3.MessageKindAssistantTextDelta, Text: text, ResponseID: gatewayResponseID(s.id, event.ResponseID)}))
 			}
 		}
 	case genai.RealtimeEventInputSpeechStart:
 		// The provider's voice activity detection orders this before its reply,
-		// unlike the input transcript; see voicev2.UserSpeechStarted. OpenAI sends
+		// unlike the input transcript; see voicev3.UserSpeechStarted. OpenAI sends
 		// input_audio_buffer.speech_started under server VAD. Gemini Live sends
 		// voiceActivity under its default automatic activity detection: genai
 		// v0.11.5's recording providers/gemini/testdata/TestClient/Scoreboard/
 		// gemini-3.8-live/Realtime-5.ndjson, whose setup leaves detection at its
 		// default, receives ACTIVITY_START, inputTranscription, ACTIVITY_END,
 		// then toolCall.
-		out = append(out, mustGatewayServerMessage(&voicev2.UserSpeechStarted{Kind: voicev2.MessageKindUserSpeechStarted}))
+		out = append(out, mustGatewayServerMessage(&voicev3.UserSpeechStarted{Kind: voicev3.MessageKindUserSpeechStarted}))
 	case genai.RealtimeEventInterrupted:
 		s.sink.clearAssistantAudio()
 		s.assistantSpeaking = false
-		out = append(out, mustGatewayServerMessage(&voicev2.Interrupted{Kind: voicev2.MessageKindInterrupted, Source: voicev2.InterruptSourceUser}))
+		out = append(out, mustGatewayServerMessage(&voicev3.Interrupted{Kind: voicev3.MessageKindInterrupted}))
+	case genai.RealtimeEventToolCallsCancelled:
+		running, err := s.tools.cancel(event.Content.ToolCallIDs)
+		if err != nil {
+			return err
+		}
+		out = appendToolCancels(out, running)
 	case genai.RealtimeEventProvider:
 		switch e := event.ProviderEvent.(type) {
-		case *gemini.ToolCallCancellation:
-			s.resumable = false
-			if err := s.tools.cancel(e.IDs); err != nil {
-				return err
-			}
-			out = append(out, mustGatewayServerMessage(&voicev2.Interrupted{Kind: voicev2.MessageKindInterrupted, Source: voicev2.InterruptSourceTool, Message: "tool call cancelled"}))
 		case *gemini.GoAway:
 			s.backend.log.InfoContext(s.ctx, "voicertc: provider connection ending", "session", s.id, "provider", s.backend.errorScope(), "time_left", e.TimeLeft)
 			s.goAway = true
@@ -639,7 +649,7 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 			if err != nil {
 				return err
 			}
-			calls = append(calls, mustGatewayServerMessage(&voicev2.ToolCall{Kind: voicev2.MessageKindToolCall, ID: call.ID, Name: call.Name, Args: args}))
+			calls = append(calls, mustGatewayServerMessage(&voicev3.ToolCall{Kind: voicev3.MessageKindToolCall, ID: call.ID, Name: call.Name, Args: args}))
 		}
 		if err := s.tools.register(event.Content.ToolCalls); err != nil {
 			return err
@@ -650,7 +660,7 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 		// RTP. TurnComplete only marks provider completion. Cover queued audio,
 		// interruption races, and audible playback with mute-once.
 		s.assistantSpeaking = false
-		out = append(out, mustGatewayServerMessage(&voicev2.SpeechEnded{Kind: voicev2.MessageKindSpeechEnded, Speaker: voicev2.SpeakerAssistant}))
+		out = append(out, mustGatewayServerMessage(&voicev3.SpeechEnded{Kind: voicev3.MessageKindSpeechEnded, Speaker: voicev3.SpeakerAssistant}))
 	case genai.RealtimeEventError:
 		// genai reserves Error events for recoverable provider errors; terminal
 		// failures arrive through Receive.
@@ -670,6 +680,14 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 		}
 	}
 	return nil
+}
+
+// appendToolCancels appends a tool.cancel for each call in ids.
+func appendToolCancels(out [][]byte, ids []string) [][]byte {
+	for _, id := range ids {
+		out = append(out, mustGatewayServerMessage(&voicev3.ToolCancel{Kind: voicev3.MessageKindToolCancel, ID: id}))
+	}
+	return out
 }
 
 // gatewayRealtimeTools keeps host tool completions correlated after provider
@@ -733,48 +751,66 @@ func (t *gatewayRealtimeTools) register(calls []genai.ToolCall) error {
 	return nil
 }
 
-func (t *gatewayRealtimeTools) cancel(ids []string) error {
+// cancel tombstones ids and returns the calls whose results the client still
+// owes, in batch order.
+func (t *gatewayRealtimeTools) cancel(ids []string) ([]string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.cancelLocked(ids)
 }
 
-// cancelAll cancels every outstanding call and reports whether any existed.
-func (t *gatewayRealtimeTools) cancelAll() (bool, error) {
+// cancelAll cancels every outstanding call. It returns the calls whose results
+// the client still owes, and reports whether any call was outstanding.
+func (t *gatewayRealtimeTools) cancelAll() (running []string, discarded bool, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	ids := slices.Concat(slices.Collect(maps.Keys(t.active)), slices.Collect(maps.Keys(t.sending)), slices.Collect(maps.Keys(t.pending)))
+	ids := slices.Sorted(maps.Keys(t.active))
+	ids = append(ids, slices.Sorted(maps.Keys(t.sending))...)
+	ids = append(ids, slices.Sorted(maps.Keys(t.pending))...)
 	if len(ids) == 0 {
-		return false, nil
+		return nil, false, nil
 	}
-	return true, t.cancelLocked(ids)
+	running, err = t.cancelLocked(ids)
+	return running, true, err
 }
 
-func (t *gatewayRealtimeTools) cancelLocked(ids []string) error {
+// cancelLocked tombstones ids and their batch siblings, and returns the active
+// ones: calls whose results the client has not sent.
+func (t *gatewayRealtimeTools) cancelLocked(ids []string) ([]string, error) {
 	// A cancelled call invalidates its whole provider response batch. Late
 	// results must not be sent for any sibling call.
-	cancelIDs := make(map[string]struct{}, len(ids))
+	cancelIDs := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	add := func(id string) {
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			cancelIDs = append(cancelIDs, id)
+		}
+	}
 	var affected []string
 	for _, id := range ids {
-		cancelIDs[id] = struct{}{}
 		batchID, ok := t.batchByCall[id]
 		if !ok {
+			add(id)
 			continue
 		}
 		batch, ok := t.batches[batchID]
 		if !ok {
+			add(id)
 			continue
 		}
 		affected = append(affected, batchID)
 		for _, callID := range batch.order {
-			cancelIDs[callID] = struct{}{}
+			add(callID)
 		}
 	}
 	names := make(map[string]string, len(cancelIDs))
+	var running []string
 	size := t.cancelledBytes
-	for id := range cancelIDs {
+	for _, id := range cancelIDs {
 		if name, ok := t.active[id]; ok {
 			names[id] = name
+			running = append(running, id)
 			size += len(id) + len(name)
 			continue
 		}
@@ -789,7 +825,7 @@ func (t *gatewayRealtimeTools) cancelLocked(ids []string) error {
 		}
 	}
 	if len(t.cancelled)+len(names) > 1024 || size > 64*1024 {
-		return errors.New("realtime cancelled tool history is full; start a new voice session")
+		return nil, errors.New("realtime cancelled tool history is full; start a new voice session")
 	}
 	if t.cancelled == nil {
 		t.cancelled = make(map[string]string)
@@ -805,7 +841,7 @@ func (t *gatewayRealtimeTools) cancelLocked(ids []string) error {
 		delete(t.batchByCall, id)
 	}
 	t.cancelledBytes = size
-	return nil
+	return running, nil
 }
 
 func (t *gatewayRealtimeTools) sendResult(ctx context.Context, send func(context.Context, genai.RealtimeInput) error, result genai.ToolCallResult) error {
@@ -869,8 +905,9 @@ func (t *gatewayRealtimeTools) finishSend(ids []string, names map[string]string,
 	if cancelled, ok := errors.AsType[*genai.RealtimeToolCallCancelledError](err); ok {
 		// A rejected batch is not retried. Tombstone every call it contained,
 		// including calls the provider did not list explicitly.
+		// The client sent all of them, so none needs a tool.cancel.
 		cancelledIDs := append(append([]string(nil), cancelled.ToolCallIDs...), ids...)
-		err = t.cancelLocked(cancelledIDs)
+		_, err = t.cancelLocked(cancelledIDs)
 		for _, id := range ids {
 			delete(t.sending, id)
 		}

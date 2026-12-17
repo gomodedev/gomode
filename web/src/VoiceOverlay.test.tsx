@@ -9,7 +9,7 @@ import { allDisabled, checkedValue, chip, chips } from "../tests/chips";
 import { deferred } from "../tests/deferred";
 import { installBrowserSpeech } from "../tests/browser-speech";
 
-import { TurnStateIdle, TurnStateThinking, TurnStateTranscribing } from "../../sdk/voicegateway/ts/v2/types.gen";
+import { TurnStateIdle, TurnStateThinking, TurnStateTranscribing } from "../../sdk/voicegateway/ts/v3/types.gen";
 import VoiceOverlay from "./VoiceOverlay";
 import VoiceSettings from "./VoiceSettings";
 import { defaultVoiceMessages, type VoiceMessages } from "./VoiceMessages";

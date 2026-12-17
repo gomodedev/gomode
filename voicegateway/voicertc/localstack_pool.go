@@ -13,7 +13,7 @@ import (
 	"github.com/maruel/genai"
 
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 type localStackPool struct {
@@ -37,30 +37,30 @@ func newLocalStackPool(log *slog.Logger, limits voicegateway.RuntimeConfig) *loc
 func (p *localStackPool) backend(cfg *voicegateway.PipelineConfig) *localStackBackend {
 	b := &localStackBackend{defaults: clientSpeechConfig()}
 	if !cfg.TextOnly && cfg.ASR != (voicegateway.ASRConfig{}) {
-		b.defaults.Input = voicev2.SpeechLocationGateway
+		b.defaults.Input = voicev3.SpeechLocationGateway
 	}
 	if !cfg.TextOnly && cfg.TTS != (voicegateway.TTSConfig{}) {
-		b.defaults.Output = voicev2.SpeechLocationGateway
+		b.defaults.Output = voicev3.SpeechLocationGateway
 	}
-	for _, input := range []voicev2.SpeechLocation{voicev2.SpeechLocationGateway, voicev2.SpeechLocationClient} {
-		for _, output := range []voicev2.SpeechLocation{voicev2.SpeechLocationGateway, voicev2.SpeechLocationClient} {
-			if input == voicev2.SpeechLocationGateway && (cfg.TextOnly || cfg.UnavailableASR || cfg.ASR == (voicegateway.ASRConfig{})) {
+	for _, input := range []voicev3.SpeechLocation{voicev3.SpeechLocationGateway, voicev3.SpeechLocationClient} {
+		for _, output := range []voicev3.SpeechLocation{voicev3.SpeechLocationGateway, voicev3.SpeechLocationClient} {
+			if input == voicev3.SpeechLocationGateway && (cfg.TextOnly || cfg.UnavailableASR || cfg.ASR == (voicegateway.ASRConfig{})) {
 				continue
 			}
-			if output == voicev2.SpeechLocationGateway && (cfg.TextOnly || cfg.UnavailableTTS || cfg.TTS == (voicegateway.TTSConfig{})) {
+			if output == voicev3.SpeechLocationGateway && (cfg.TextOnly || cfg.UnavailableTTS || cfg.TTS == (voicegateway.TTSConfig{})) {
 				continue
 			}
 			variant := *cfg
-			if input == voicev2.SpeechLocationClient {
+			if input == voicev3.SpeechLocationClient {
 				variant.ASR = voicegateway.ASRConfig{}
 			}
-			if output == voicev2.SpeechLocationClient {
+			if output == voicev3.SpeechLocationClient {
 				variant.TTS = voicegateway.TTSConfig{}
 			}
-			variant.TextOnly = input == voicev2.SpeechLocationClient && output == voicev2.SpeechLocationClient
+			variant.TextOnly = input == voicev3.SpeechLocationClient && output == voicev3.SpeechLocationClient
 			l := &lazyLocalStack{pool: p, cfg: &variant, log: p.log.With("provider", cfg.LLM.Provider, "model", cfg.LLM.Model)}
 			p.entries = append(p.entries, l)
-			b.variants = append(b.variants, speechStackVariant{speech: voicev2.SpeechConfig{Input: input, Output: output}, lazy: l})
+			b.variants = append(b.variants, speechStackVariant{speech: voicev3.SpeechConfig{Input: input, Output: output}, lazy: l})
 		}
 	}
 	return b
@@ -71,10 +71,10 @@ func (p *localStackPool) llmBackend(cfg *voicegateway.LLMConfig) *localStackBack
 	b := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: *cfg})
 	b.composition = &speechComposition{pool: p, llm: *cfg}
 	if len(p.recognition) > 0 {
-		b.defaults.Input = voicev2.SpeechLocationGateway
+		b.defaults.Input = voicev3.SpeechLocationGateway
 	}
 	if len(p.synthesis) > 0 {
-		b.defaults.Output = voicev2.SpeechLocationGateway
+		b.defaults.Output = voicev3.SpeechLocationGateway
 	}
 	return b
 }
@@ -526,8 +526,8 @@ func (l *lazyLocalStack) reportStartupProgress(ctx context.Context, sink backend
 		// A cached observation is not a lease. Keep watching until acquire
 		// finishes: an idle timer or competing choice can evict it meanwhile.
 		if !cached && (heartbeat || message != sent) {
-			if err := sink.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev2.SessionStatus{
-				Kind: voicev2.MessageKindSessionStatus, Message: message,
+			if err := sink.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.SessionStatus{
+				Kind: voicev3.MessageKindSessionStatus, Message: message,
 			})); err != nil {
 				if ctx.Err() == nil {
 					return err
@@ -597,7 +597,7 @@ type speechComposition struct {
 }
 
 type speechStackVariant struct {
-	speech voicev2.SpeechConfig
+	speech voicev3.SpeechConfig
 	lazy   *lazyLocalStack
 }
 
@@ -633,8 +633,8 @@ func (s *negotiatedStackSession) acceptClientMessage(_ context.Context, data []b
 	if s.session != nil {
 		return s.session.acceptClientMessage(s.ctx, data) //nolint:contextcheck // The session context owns work that outlives this call.
 	}
-	var setup voicev2.SessionSetup
-	if err := decodeGatewayMessage(data, voicev2.MessageKindSessionSetup, &setup); err != nil {
+	var setup voicev3.SessionSetup
+	if err := decodeGatewayMessage(data, voicev3.MessageKindSessionSetup, &setup); err != nil {
 		return err
 	}
 	defaults := gatewaySpeechConfig()

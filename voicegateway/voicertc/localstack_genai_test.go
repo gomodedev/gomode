@@ -26,7 +26,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/base"
 	"github.com/maruel/genai/httprecord"
@@ -167,8 +167,8 @@ func (s *barrierSink) sendTurnError(ctx context.Context, message string) {
 }
 
 func (s *barrierSink) reportError(ctx context.Context, message string, recoverable bool) {
-	_ = s.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev2.Error{
-		Kind: voicev2.MessageKindError, Message: message, Recoverable: recoverable,
+	_ = s.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.Error{
+		Kind: voicev3.MessageKindError, Message: message, Recoverable: recoverable,
 	}))
 }
 
@@ -232,7 +232,7 @@ func TestStartSpeechServer(t *testing.T) {
 					}
 				})
 				text := b.newTextSession(t.Context(), "text", &captureSink{})
-				if err := text.acceptClientMessage(t.Context(), mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})); err != nil {
+				if err := text.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); err != nil {
 					t.Fatalf("client speech session: %v", err)
 				}
 				if err := text.close(); err != nil {
@@ -243,7 +243,7 @@ func TestStartSpeechServer(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = s.close() })
-				setup := voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, RecognitionModelID: asr.ID, Speech: &voicev2.SpeechConfig{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationClient}}
+				setup := voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, RecognitionModelID: asr.ID, Speech: &voicev3.SpeechConfig{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient}}
 				if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err == nil || !strings.Contains(err.Error(), "get user cache dir") {
 					t.Fatalf("selecting session = %v, want the managed start to fail on the cache directory", err)
 				}
@@ -340,7 +340,7 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			readKind := func(want voicev2.MessageKind) []byte {
+			readKind := func(want voicev3.MessageKind) []byte {
 				for {
 					var data []byte
 					if conn != nil {
@@ -352,14 +352,14 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 							t.Fatal("missing gateway event", want)
 						}
 					}
-					var env voicev2.MessageEnvelope
+					var env voicev3.MessageEnvelope
 					if err := json.Unmarshal(data, &env); err != nil {
 						t.Fatal(err)
 					}
 					if env.Kind == want {
 						return data
 					}
-					if env.Kind == voicev2.MessageKindError {
+					if env.Kind == voicev3.MessageKindError {
 						t.Fatalf("unexpected gateway error: %s", data)
 					}
 				}
@@ -382,7 +382,7 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 			}
 			utterance := func(text string) {
 				if conn != nil {
-					send(voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: text})
+					send(voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: text})
 					return
 				}
 				recognition := newFakeTranscription()
@@ -400,8 +400,8 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 				}
 				recognition.final(text, true)
 			}
-			send(voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Context: voicev2.Context{SystemInstruction: "Follow latest intent; do not replay tools."}, Tools: []voicev2.ToolDeclaration{{Name: "task_status", Description: "Read a task state", Parameters: jsontext.Value(`{"type":"object","properties":{"task_id":{"type":"integer"}}}`)}}})
-			readKind(voicev2.MessageKindSessionReady)
+			send(voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Context: voicev3.Context{SystemInstruction: "Follow latest intent; do not replay tools."}, Tools: []voicev3.ToolDeclaration{{Name: "task_status", Description: "Read a task state", Parameters: jsontext.Value(`{"type":"object","properties":{"task_id":{"type":"integer"}}}`)}}})
+			readKind(voicev3.MessageKindSessionReady)
 			utterance("Check task 3.")
 			superseded := nextRequest()
 			utterance("Actually, check task 7 instead.")
@@ -416,8 +416,8 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 			// An active request's snapshot is unchanged by later event admission.
 			assertChronologicalUsers(t, superseded.messages, wantUsers[:1])
 			release(latest, `{"tool_calls":[{"index":0,"id":"A","type":"function","function":{"name":"task_status","arguments":"{\"task_id\":7}"}},{"index":1,"id":"C","type":"function","function":{"name":"task_status","arguments":"{\"task_id\":9}"}}]}`)
-			readKind(voicev2.MessageKindToolCall)
-			readKind(voicev2.MessageKindToolCall)
+			readKind(voicev3.MessageKindToolCall)
+			readKind(voicev3.MessageKindToolCall)
 			// Input during host tools waits for the whole batch: providers reject
 			// a user turn between a tool call and its result.
 			utterance(wantUsers[2])
@@ -425,21 +425,21 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 				// A live transcript is admitted asynchronously, under the event lock
 				// that tool results take after its final transcript is emitted.
 				for {
-					var d voicev2.TranscriptDelta
-					if err := json.Unmarshal(readKind(voicev2.MessageKindTranscriptDelta), &d); err != nil {
+					var d voicev3.TranscriptDelta
+					if err := json.Unmarshal(readKind(voicev3.MessageKindTranscriptDelta), &d); err != nil {
 						t.Fatal(err)
 					}
-					if d.Speaker == voicev2.SpeakerUser && d.Text == wantUsers[2] {
+					if d.Speaker == voicev3.SpeakerUser && d.Text == wantUsers[2] {
 						break
 					}
 				}
 			}
 			result := func(id, name, state string) {
-				send(voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: id, Name: name, Result: jsontext.Value(fmt.Sprintf(`{"state":%q}`, state))})
+				send(voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: id, Name: name, Result: jsontext.Value(fmt.Sprintf(`{"state":%q}`, state))})
 			}
 			for _, invalid := range []struct{ id, name string }{{"unknown", "task_status"}, {"A", "wrong"}} {
 				result(invalid.id, invalid.name, "invalid")
-				readKind(voicev2.MessageKindError)
+				readKind(voicev3.MessageKindError)
 			}
 			result("C", "task_status", "paused-cobalt")
 			result("A", "task_status", "running-amber")
@@ -454,8 +454,8 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 				t.Fatalf("event chronology = %v", roles)
 			}
 			release(batch, `{"tool_calls":[{"index":0,"id":"B","type":"function","function":{"name":"task_status","arguments":"{\"task_id\":3}"}}]}`)
-			data := readKind(voicev2.MessageKindToolCall)
-			var b voicev2.ToolCall
+			data := readKind(voicev3.MessageKindToolCall)
+			var b voicev3.ToolCall
 			if err := json.Unmarshal(data, &b); err != nil {
 				t.Fatal(err)
 			}
@@ -463,8 +463,8 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 				t.Fatalf("latest call = %+v", b)
 			}
 			// Interruption neither cancels the host tool nor drops its late result.
-			send(voicev2.TurnCancel{Kind: voicev2.MessageKindTurnCancel})
-			readKind(voicev2.MessageKindInterrupted)
+			send(voicev3.TurnCancel{Kind: voicev3.MessageKindTurnCancel})
+			readKind(voicev3.MessageKindInterrupted)
 			result("B", "task_status", "waiting-violet")
 			late := nextRequest()
 			assertWireResults(t, late.messages, []string{"C", "A", "B"})
@@ -475,19 +475,19 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 				case <-ctx.Done():
 					t.Fatal("speech did not start")
 				}
-				send(voicev2.TurnCancel{Kind: voicev2.MessageKindTurnCancel})
+				send(voicev3.TurnCancel{Kind: voicev3.MessageKindTurnCancel})
 				select {
 				case <-speech.stopped:
 				case <-ctx.Done():
 					t.Fatal("speech waiter leaked")
 				}
 			} else {
-				readKind(voicev2.MessageKindAssistantTextDelta)
-				send(voicev2.TurnCancel{Kind: voicev2.MessageKindTurnCancel})
+				readKind(voicev3.MessageKindAssistantTextDelta)
+				send(voicev3.TurnCancel{Kind: voicev3.MessageKindTurnCancel})
 			}
-			readKind(voicev2.MessageKindInterrupted)
+			readKind(voicev3.MessageKindInterrupted)
 			result("B", "task_status", "duplicate")
-			readKind(voicev2.MessageKindError)
+			readKind(voicev3.MessageKindError)
 			utterance(wantUsers[3])
 			final := nextRequest()
 			assertChronologicalUsers(t, final.messages, wantUsers)
@@ -511,7 +511,7 @@ func TestLocalStackChronologicalTransport(t *testing.T) {
 				}
 				sess = nil
 			} else {
-				send(voicev2.SessionClose{Kind: voicev2.MessageKindSessionClose})
+				send(voicev3.SessionClose{Kind: voicev3.MessageKindSessionClose})
 			}
 			select {
 			case <-final.cancelled:
@@ -718,7 +718,7 @@ func TestGenaiConversationAnthropic(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	tools := []voicev2.ToolDeclaration{{
+	tools := []voicev3.ToolDeclaration{{
 		Name:        "task_create",
 		Description: "Create a coding task that an agent works on in the background.",
 		Parameters:  jsontext.Value(`{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"],"additionalProperties":false}`),
@@ -776,7 +776,7 @@ func TestLocalStackASRShutdown(t *testing.T) {
 	backend := newTestLocalStackBackend(t, newFakeLiveASR(recognitions), echoLLM{}, &recordingTTS{})
 	sink := &barrierSink{messages: make(chan []byte, 20)}
 	sess := as[*localStackRuntime](t, stackVariant(t, backend, gatewaySpeechConfig()).loaded).newSession(ctx, "asr-shutdown", sink, false)
-	if err := sess.acceptClientMessage(ctx, mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})); err != nil {
+	if err := sess.acceptClientMessage(ctx, mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); err != nil {
 		t.Fatal(err)
 	}
 	for _, recognition := range []*fakeTranscription{first, second} {
@@ -800,7 +800,7 @@ func TestLocalStackASRShutdown(t *testing.T) {
 			t.Fatal("recognition session leaked")
 		}
 	}
-	if sink.assistantText() != "" || kindCount(sink.kinds(), voicev2.MessageKindTranscriptDelta) != 0 {
+	if sink.assistantText() != "" || kindCount(sink.kinds(), voicev3.MessageKindTranscriptDelta) != 0 {
 		t.Fatal("shutdown utterance reached the conversation")
 	}
 }

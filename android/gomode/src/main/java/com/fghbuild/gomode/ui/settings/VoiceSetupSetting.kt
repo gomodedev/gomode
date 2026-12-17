@@ -83,8 +83,8 @@ import com.fghbuild.gomode.voice.VoiceSetupKind
 import com.fghbuild.gomode.voice.discoverVoiceChoices
 import com.fghbuild.gomode.voice.fetchVoiceGatewayVersion
 import com.fghbuild.gomode.voice.voiceGatewayURL
-import com.fghbuild.voicegateway.sdk.v2.VoiceChoice
-import com.fghbuild.voicegateway.sdk.v2.VoiceTransport
+import com.fghbuild.voicegateway.sdk.v3.VoiceChoice
+import com.fghbuild.voicegateway.sdk.v3.VoiceTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch

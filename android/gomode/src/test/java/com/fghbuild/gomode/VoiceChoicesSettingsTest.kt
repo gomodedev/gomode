@@ -567,7 +567,7 @@ class VoiceChoicesSettingsTest {
         val discoveryRequests = AtomicInteger()
 
         override fun dispatch(request: RecordedRequest): MockResponse {
-            if (request.path == "/api/voicegateway/v2/voice/info") {
+            if (request.path == "/api/voicegateway/v3/voice/info") {
                 return MockResponse().setBody("""{"version":"v0.7.1"}""")
             }
             discoveryRequests.incrementAndGet()

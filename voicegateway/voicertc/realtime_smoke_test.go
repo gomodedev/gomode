@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	"github.com/maruel/genai/providers/llamacpp/llamacppsrv"
 )
 
@@ -74,7 +74,7 @@ func TestSmokeLlamaRealtimeGateway(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	setup := &voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Context: voicev2.Context{SystemInstruction: "List of tools:"}, Tools: []voicev2.ToolDeclaration{{Name: "set_volume", Description: "Set the device speaker volume.", Parameters: jsontext.Value(`{"type":"object","properties":{"volume":{"type":"integer","description":"Volume from 0 to 100."}},"required":["volume"]}`)}}}
+	setup := &voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Context: voicev3.Context{SystemInstruction: "List of tools:"}, Tools: []voicev3.ToolDeclaration{{Name: "set_volume", Description: "Set the device speaker volume.", Parameters: jsontext.Value(`{"type":"object","properties":{"volume":{"type":"integer","description":"Volume from 0 to 100."}},"required":["volume"]}`)}}}
 	if err := s.acceptClientMessage(ctx, mustGatewayServerMessage(setup)); err != nil {
 		t.Fatal(err)
 	}
@@ -106,15 +106,15 @@ func TestSmokeLlamaRealtimeGateway(t *testing.T) {
 		msgs := append([][]byte(nil), sink.msgs...)
 		sink.mu.Unlock()
 		for _, raw := range msgs {
-			var env voicev2.MessageEnvelope
+			var env voicev3.MessageEnvelope
 			if err := json.Unmarshal(raw, &env); err != nil {
 				t.Fatal(err)
 			}
-			if env.Kind == voicev2.MessageKindError {
+			if env.Kind == voicev3.MessageKindError {
 				t.Fatalf("gateway error: %s", raw)
 			}
-			if env.Kind == voicev2.MessageKindToolCall && !resultSent {
-				var call voicev2.ToolCall
+			if env.Kind == voicev3.MessageKindToolCall && !resultSent {
+				var call voicev3.ToolCall
 				if err := json.Unmarshal(raw, &call); err != nil {
 					t.Fatal(err)
 				}
@@ -126,7 +126,7 @@ func TestSmokeLlamaRealtimeGateway(t *testing.T) {
 				}
 				firstTool = time.Since(start)
 				beforeResult = sink.pcmLen()
-				if err := s.acceptClientMessage(ctx, mustGatewayServerMessage(&voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"volume":30}`)})); err != nil {
+				if err := s.acceptClientMessage(ctx, mustGatewayServerMessage(&voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"volume":30}`)})); err != nil {
 					t.Fatal(err)
 				}
 				resultSent = true
@@ -135,8 +135,8 @@ func TestSmokeLlamaRealtimeGateway(t *testing.T) {
 		// Turn idle is emitted after terminal response, so PCM observed here after a
 		// real correlated result belongs to the resumed conversation.
 		for _, raw := range msgs {
-			var status voicev2.TurnStatus
-			if json.Unmarshal(raw, &status) == nil && status.Kind == voicev2.MessageKindTurnStatus && status.State == voicev2.TurnStateIdle {
+			var status voicev3.TurnStatus
+			if json.Unmarshal(raw, &status) == nil && status.Kind == voicev3.MessageKindTurnStatus && status.State == voicev3.TurnStateIdle {
 				if !resultSent {
 					t.Fatalf("completed response omitted expected spoken tool; gateway messages: %s", realtimeSmokeMessages(msgs))
 				}

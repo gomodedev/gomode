@@ -62,7 +62,7 @@ private val PAIR =
         G2Arm(G2Side.RIGHT, "00:00:5E:00:53:09", "Even G2_7_R_005309"),
     )
 private const val TIMEOUT_MS = 30_000L
-private const val RTC_OFFER = "/api/voicegateway/v2/voice/rtc/offer"
+private const val RTC_OFFER = "/api/voicegateway/v3/voice/rtc/offer"
 
 // The microphone stays as the suite left it: granted by the cases that need it, revoked for the
 // microphone prompt by the denied-microphone suite.

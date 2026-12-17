@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/gomodedev/gomode/internal/testlog"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	"github.com/maruel/genai"
 )
 
@@ -32,7 +32,7 @@ func TestUsageTracker(t *testing.T) {
 		}
 		first := tracker.observe("s", "p", "m", "", &genai.Usage{InputTokens: 100, OutputTokens: 10, InputCachedTokens: 20, ContextTokens: 110, ContextWindow: 1024})
 		next := tracker.observe("s", "p", "m", "", &genai.Usage{InputTokens: 120, OutputTokens: 0, ReasoningTokens: 5, ContextTokens: 120, ContextWindow: 1024})
-		want := voicev2.TokenUsage{InputTokens: new(int64(220)), OutputTokens: new(int64(10)), CachedTokens: new(int64(20)), ReasoningTokens: new(int64(5))}
+		want := voicev3.TokenUsage{InputTokens: new(int64(220)), OutputTokens: new(int64(10)), CachedTokens: new(int64(20)), ReasoningTokens: new(int64(5))}
 		if !reflect.DeepEqual(next.Totals, want) || *next.LastResponse.OutputTokens != 0 || *next.ContextTokens != 120 || *first.Totals.InputTokens != 100 {
 			t.Fatalf("bad snapshot: %+v", next)
 		}
@@ -72,7 +72,7 @@ func TestUsageTracker(t *testing.T) {
 		if err := tracker.report(t.Context(), sink, "s", "p", "m", strconv.Itoa(documentedUsageRetention), &genai.Usage{InputTokens: 1}); err != nil {
 			t.Fatal(err)
 		}
-		var report voicev2.SessionUsage
+		var report voicev3.SessionUsage
 		if err := json.Unmarshal(sink.msgs[0], &report); err != nil {
 			t.Fatal(err)
 		}
@@ -107,14 +107,14 @@ func TestUsageTracker(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var msg voicev2.SessionUsage
+			var msg voicev3.SessionUsage
 			if len(sink.msgs) != 1 {
 				t.Fatal(sink.msgs)
 			}
 			if err := json.Unmarshal(sink.msgs[0], &msg); err != nil {
 				t.Fatal(err)
 			}
-			if msg.Kind != voicev2.MessageKindSessionUsage || msg.SessionID != "session" || msg.Provider != "fake" || *msg.Totals.InputTokens != 42 || *msg.LastResponse.OutputTokens != 7 {
+			if msg.Kind != voicev3.MessageKindSessionUsage || msg.SessionID != "session" || msg.Provider != "fake" || *msg.Totals.InputTokens != 42 || *msg.LastResponse.OutputTokens != 7 {
 				t.Fatalf("usage = %+v", msg)
 			}
 			if msg.ResponseID != "" || msg.ResponseUsage != nil {
@@ -176,13 +176,13 @@ func TestGatewayResponseCorrelation(t *testing.T) {
 				var responseID string
 				var transcriptID string
 				for _, data := range sink.msgs {
-					var env voicev2.MessageEnvelope
+					var env voicev3.MessageEnvelope
 					if err := json.Unmarshal(data, &env); err != nil {
 						t.Fatal(err)
 					}
 					switch env.Kind {
-					case voicev2.MessageKindSessionUsage:
-						var msg voicev2.SessionUsage
+					case voicev3.MessageKindSessionUsage:
+						var msg voicev3.SessionUsage
 						if err := json.Unmarshal(data, &msg); err != nil {
 							t.Fatal(err)
 						}
@@ -190,8 +190,8 @@ func TestGatewayResponseCorrelation(t *testing.T) {
 						if msg.ResponseUsage == nil || *msg.ResponseUsage.InputTokens != 11 {
 							t.Fatalf("missing response counts: %+v", msg)
 						}
-					case voicev2.MessageKindTranscriptDelta:
-						var msg voicev2.TranscriptDelta
+					case voicev3.MessageKindTranscriptDelta:
+						var msg voicev3.TranscriptDelta
 						if err := json.Unmarshal(data, &msg); err != nil {
 							t.Fatal(err)
 						}

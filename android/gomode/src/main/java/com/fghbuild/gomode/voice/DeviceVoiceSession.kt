@@ -3,7 +3,7 @@
 // SpeechRecognizer transcribes and TextToSpeech speaks. With the Remote LLM engine the session
 // opens a WebSocket to the gateway text route, sends session.setup and user.message, synthesizes
 // assistant.text.delta, and executes tool.call through the service catalog; the gateway sends no
-// audio. The wire contract is voicegateway/api/v2/protocol.go. MicrophoneAudioSource owns capture
+// audio. The wire contract is voicegateway/api/v3/protocol.go. MicrophoneAudioSource owns capture
 // and keeps recognizing during assistant playback, so recognized speech interrupts the reply. Mode
 // and language changes are disabled while a session connects or stays active. A session whose setup
 // has speech off (VoiceSetupPreference.speechOff) pins it when it starts: it speaks nothing and plays no
@@ -22,21 +22,22 @@ import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.service.DefaultNetworkMonitor
 import com.fghbuild.gomode.service.isTransientHTTPStatus
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
-import com.fghbuild.voicegateway.sdk.v2.AssistantTextDelta
-import com.fghbuild.voicegateway.sdk.v2.ContextUpdate
-import com.fghbuild.voicegateway.sdk.v2.Error
-import com.fghbuild.voicegateway.sdk.v2.MessageEnvelope
-import com.fghbuild.voicegateway.sdk.v2.MessageKind
-import com.fghbuild.voicegateway.sdk.v2.SessionSetup
-import com.fghbuild.voicegateway.sdk.v2.SessionStatus
-import com.fghbuild.voicegateway.sdk.v2.SessionUsage
-import com.fghbuild.voicegateway.sdk.v2.TokenUsage
-import com.fghbuild.voicegateway.sdk.v2.ToolCall
-import com.fghbuild.voicegateway.sdk.v2.ToolResult
-import com.fghbuild.voicegateway.sdk.v2.TurnCancel
-import com.fghbuild.voicegateway.sdk.v2.TurnState
-import com.fghbuild.voicegateway.sdk.v2.TurnStatus
-import com.fghbuild.voicegateway.sdk.v2.UserMessage
+import com.fghbuild.voicegateway.sdk.v3.AssistantTextDelta
+import com.fghbuild.voicegateway.sdk.v3.ContextUpdate
+import com.fghbuild.voicegateway.sdk.v3.Error
+import com.fghbuild.voicegateway.sdk.v3.MessageEnvelope
+import com.fghbuild.voicegateway.sdk.v3.MessageKind
+import com.fghbuild.voicegateway.sdk.v3.SessionSetup
+import com.fghbuild.voicegateway.sdk.v3.SessionStatus
+import com.fghbuild.voicegateway.sdk.v3.SessionUsage
+import com.fghbuild.voicegateway.sdk.v3.TokenUsage
+import com.fghbuild.voicegateway.sdk.v3.ToolCall
+import com.fghbuild.voicegateway.sdk.v3.ToolCancel
+import com.fghbuild.voicegateway.sdk.v3.ToolResult
+import com.fghbuild.voicegateway.sdk.v3.TurnCancel
+import com.fghbuild.voicegateway.sdk.v3.TurnState
+import com.fghbuild.voicegateway.sdk.v3.TurnStatus
+import com.fghbuild.voicegateway.sdk.v3.UserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -67,7 +68,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "GoModeDeviceVoice"
-private const val TEXT_SESSION_PATH = "/api/voicegateway/v2/voice/text"
+private const val TEXT_SESSION_PATH = "/api/voicegateway/v3/voice/text"
 private const val RECOVERY_READINESS_TIMEOUT_MS = 15_000L
 
 private val deviceWebSocketClient: OkHttpClient by lazy {
@@ -711,6 +712,10 @@ internal class DeviceVoiceSession(
                     }
                 }
 
+                MessageKind.ToolCancel -> {
+                    cancelGatewayTool(json.decodeFromString(ToolCancel.serializer(), text).id)
+                }
+
                 MessageKind.Interrupted -> {
                     if (pendingCancellations > 0) {
                         pendingCancellations--
@@ -1056,7 +1061,11 @@ internal class DeviceVoiceSession(
         msg: ToolCall,
         attempt: Long,
         origin: WebSocket,
-    ) = runGatewayTool(attempt, ::flushAfterRemoteInterruption) {
+    ) = runGatewayTool(attempt, msg.id, { cancelled ->
+        // A cancelled call starts no reply, so a turn that already ended no longer awaits one.
+        if (cancelled && turnIdle && !gatewayToolPending()) awaitingModelTurn = false
+        flushAfterRemoteInterruption()
+    }) {
         awaitingModelTurn = true
         when (val outcome = runTool(msg) { ownsAttempt(attempt) && webSocket === origin }) {
             is ToolOutcome.Result -> sendToolResult(msg.id, msg.name, outcome.result)

@@ -41,7 +41,7 @@ func nativeTTSClient(t *testing.T, provider string, handler http.HandlerFunc) tt
 		t.Fatal(err)
 	}
 	p, err := gemini.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("gemini-3.8-flash-lite-tts"), genai.ProviderOptionTransportWrapper(func(next http.RoundTripper) http.RoundTripper {
-		return &geminiTestTransport{base: next, endpoint: target}
+		return &realtimeTestTransport{base: next, endpoint: target}
 	}))
 	if err != nil {
 		t.Fatal(err)

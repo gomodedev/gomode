@@ -15,17 +15,17 @@ import com.fghbuild.gomode.data.VoiceSetupPreference
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.VoiceGatewaySettings
 import com.fghbuild.gomode.sdk.v1.WebShellSettings
-import com.fghbuild.voicegateway.sdk.v2.ApiClient
-import com.fghbuild.voicegateway.sdk.v2.RecognitionModel
-import com.fghbuild.voicegateway.sdk.v2.SpeechConfig
-import com.fghbuild.voicegateway.sdk.v2.SpeechLocation
-import com.fghbuild.voicegateway.sdk.v2.SynthesisModel
-import com.fghbuild.voicegateway.sdk.v2.Voice
-import com.fghbuild.voicegateway.sdk.v2.VoiceChoice
-import com.fghbuild.voicegateway.sdk.v2.VoiceChoiceDefault
-import com.fghbuild.voicegateway.sdk.v2.VoiceChoicesResp
-import com.fghbuild.voicegateway.sdk.v2.VoiceRTCDiagnosticsReq
-import com.fghbuild.voicegateway.sdk.v2.VoiceTransport
+import com.fghbuild.voicegateway.sdk.v3.ApiClient
+import com.fghbuild.voicegateway.sdk.v3.RecognitionModel
+import com.fghbuild.voicegateway.sdk.v3.SpeechConfig
+import com.fghbuild.voicegateway.sdk.v3.SpeechLocation
+import com.fghbuild.voicegateway.sdk.v3.SynthesisModel
+import com.fghbuild.voicegateway.sdk.v3.Voice
+import com.fghbuild.voicegateway.sdk.v3.VoiceChoice
+import com.fghbuild.voicegateway.sdk.v3.VoiceChoiceDefault
+import com.fghbuild.voicegateway.sdk.v3.VoiceChoicesResp
+import com.fghbuild.voicegateway.sdk.v3.VoiceRTCDiagnosticsReq
+import com.fghbuild.voicegateway.sdk.v3.VoiceTransport
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -98,7 +98,7 @@ class VoiceChoicesTest {
                 assertEquals(gatewayURL, voiceGatewayURL(serviceURL, serviceSettings))
                 val discovered = discoverVoiceChoices(serviceURL, serviceSettings) { null }
                 assertEquals(gatewayURL, discovered.gatewayURL)
-                assertEquals("/gateway/api/voicegateway/v2/voice/choices", server.takeRequest().path)
+                assertEquals("/gateway/api/voicegateway/v3/voice/choices", server.takeRequest().path)
             }
         }
 
@@ -114,7 +114,7 @@ class VoiceChoicesTest {
                 val fetch = suspend { fetchVoiceGatewayVersion("https://service.example", gatewayURL) { "secret" } }
                 assertEquals("v0.7.1", fetch())
                 val request = server.takeRequest()
-                assertEquals("/gateway/api/voicegateway/v2/voice/info", request.path)
+                assertEquals("/gateway/api/voicegateway/v3/voice/info", request.path)
                 assertNull(request.getHeader("Authorization"))
                 assertNull(fetch())
                 // A gateway without the route fails; settings then show the URL alone.
@@ -727,7 +727,7 @@ class VoiceChoicesTest {
                 repeat(2) { server.enqueue(MockResponse().setBody(CATALOG)) }
                 discoverVoiceChoices(base, service) { "embedded-bearer" }
                 val embedded = requireNotNull(server.takeRequest())
-                assertEquals("/api/voicegateway/v2/voice/choices", embedded.path)
+                assertEquals("/api/voicegateway/v3/voice/choices", embedded.path)
                 assertEquals("Bearer embedded-bearer", embedded.getHeader("Authorization"))
                 assertEquals("session=embedded", embedded.getHeader("Cookie"))
                 discoverVoiceChoices("https://service.example", service) { "must-not-leak" }
@@ -740,7 +740,7 @@ class VoiceChoicesTest {
     @Test
     fun `text choice query is escaped and cannot inject another parameter`() {
         assertEquals(
-            "wss://gateway.example/api/voicegateway/v2/voice/text?choiceID=local%26other%3Dvalue",
+            "wss://gateway.example/api/voicegateway/v3/voice/text?choiceID=local%26other%3Dvalue",
             textSessionWebSocketURL(gateway, "local&other=value"),
         )
     }

@@ -1,18 +1,45 @@
-// Voice gateway version and text subprotocol shared by HTTP and media transports.
+// Voice gateway versions and text subprotocols shared by HTTP and media transports.
 
 package api
 
-import "strings"
+import (
+	"context"
+	"strings"
+)
 
 // ProtocolVersion identifies a published voice gateway wire contract.
 type ProtocolVersion uint8
 
+const (
+	// ProtocolV3 is the current gateway contract and the default for direct
+	// bridge calls.
+	ProtocolV3 ProtocolVersion = iota
+
+	// TODO(2026-12-22): delete v2 once this date has passed and two release tags contain v3.
+	// Count them with `git tag --contains` on the commit that added api/v3. Delete ProtocolV2,
+	// api/v2, voicertc/compat.go and voicertc/compat_test.go, the v2 SDK in sdk/voicegateway
+	// with its package.json export, and the v2 tests. Every client in this repository speaks v3.
+
+	// ProtocolV2 is the gateway contract published with Go Mode v0.4.0.
+	ProtocolV2
+)
+
+// ProtocolVersions returns the published gateway contracts, oldest first. Hosts
+// mount one route prefix per entry, so retiring a version needs no host edit.
+func ProtocolVersions() []ProtocolVersion {
+	return []ProtocolVersion{ProtocolV2, ProtocolV3}
+}
+
 // String returns the route version name.
 func (v ProtocolVersion) String() string {
-	if v == ProtocolV2 {
+	switch v {
+	case ProtocolV2:
 		return "v2"
+	case ProtocolV3:
+		return "v3"
+	default:
+		return "unsupported"
 	}
-	return "unsupported"
 }
 
 // TextSubprotocol returns the WebSocket subprotocol for this wire version.
@@ -37,11 +64,17 @@ func (v ProtocolVersion) AcceptsTextSubprotocol(headers []string) bool {
 	return !offered
 }
 
-// ProtocolV2 is the current gateway contract.
-const ProtocolV2 ProtocolVersion = 0
+type protocolVersionKey struct{}
 
-// ProtocolVersions returns the published gateway contracts, oldest first. Hosts
-// mount one route prefix per entry, so retiring a version needs no host edit.
-func ProtocolVersions() []ProtocolVersion {
-	return []ProtocolVersion{ProtocolV2}
+// WithProtocolVersion binds the route-selected wire contract to the session
+// that the request opens.
+func WithProtocolVersion(ctx context.Context, v ProtocolVersion) context.Context {
+	return context.WithValue(ctx, protocolVersionKey{}, v)
+}
+
+// ProtocolVersionFromContext returns the wire contract bound by
+// [WithProtocolVersion], or [ProtocolV3] when none is bound.
+func ProtocolVersionFromContext(ctx context.Context) ProtocolVersion {
+	v, _ := ctx.Value(protocolVersionKey{}).(ProtocolVersion)
+	return v
 }

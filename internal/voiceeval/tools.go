@@ -7,7 +7,7 @@ import (
 	"encoding/json/v2"
 
 	"github.com/gomodedev/gomode/mcp"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // Tool names and descriptions are NativeVoiceTools.kt's and ServiceCatalogTools.kt's.
@@ -26,12 +26,12 @@ const (
 )
 
 var (
-	hangUp = voicev2.ToolDeclaration{
+	hangUp = voicev3.ToolDeclaration{
 		Name:        hangUpTool,
 		Description: "End the current voice conversation immediately when the user asks to hang up, end the call, or stop voice mode.",
 		Parameters:  jsontext.Value(`{"type":"object"}`),
 	}
-	mute = voicev2.ToolDeclaration{
+	mute = voicev3.ToolDeclaration{
 		Name: muteTool,
 		Description: "Mute the microphone during your reply and ignore the user's next spoken turn. " +
 			"Call it when asked to mute, then answer the rest of the request in your current reply.",
@@ -40,7 +40,7 @@ var (
 )
 
 // catalogTools reach the active server in Discover on demand.
-var catalogTools = []voicev2.ToolDeclaration{
+var catalogTools = []voicev3.ToolDeclaration{
 	{
 		Name: discoverTool,
 		Description: "Discover the active server's instructions, original MCP and frontend tool schemas, resources " +

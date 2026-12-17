@@ -383,11 +383,18 @@ export interface McpToolCallOptions {
   sessionID?: string;
 }
 
-async function mcpCallTool(name: string, args: JsonObject, opts?: McpToolCallOptions): Promise<McpToolResult> {
+// Aborting signal closes the call's HTTP response stream, which MCP's Streamable HTTP transport
+// defines as cancellation: the server stops the call, and no notifications/cancelled is sent.
+async function mcpCallTool(
+  name: string,
+  args: JsonObject,
+  opts?: McpToolCallOptions,
+  signal?: AbortSignal,
+): Promise<McpToolResult> {
   const result = (await mcpRequest(
     "tools/call",
     { name, arguments: args },
-    { ...opts, name, paramHeaders: mcpParamHeaders(_toolCache.get(name), args) },
+    { ...opts, name, paramHeaders: mcpParamHeaders(_toolCache.get(name), args), signal },
   )) as {
     _meta?: MetaObject;
     structuredContent?: JsonObject;

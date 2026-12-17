@@ -16,7 +16,7 @@ import (
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	"github.com/klauspost/compress/zstd"
 	"github.com/maruel/apisdkgen/apidto"
 )
@@ -53,13 +53,16 @@ func pruneActivityLogs(dir string) error {
 }
 
 // activityLog writes one voice session's protocol messages, so the log replays the session: client
-// messages as the gateway received them and gateway messages before their delivery.
+// messages as the gateway received them and gateway messages before their delivery, both in the
+// session's wire version.
 type activityLog struct {
+	protocol voiceapi.ProtocolVersion
+
 	mu sync.Mutex
 	f  *os.File
 }
 
-func openActivityLog(dir, sessionID string) (*activityLog, error) {
+func openActivityLog(dir, sessionID string, protocol voiceapi.ProtocolVersion) (*activityLog, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create voice activity log directory: %w", err)
 	}
@@ -68,19 +71,19 @@ func openActivityLog(dir, sessionID string) (*activityLog, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open voice activity log: %w", err)
 	}
-	return &activityLog{f: f}, nil
+	return &activityLog{protocol: protocol, f: f}, nil
 }
 
 func (l *activityLog) record(source activitydata.Source, data []byte) error {
-	var envelope voicev2.MessageEnvelope
+	var envelope voicev3.MessageEnvelope
 	if err := json.Unmarshal(data, &envelope); err != nil {
 		return fmt.Errorf("decode voice activity message: %w", err)
 	}
 	switch envelope.Kind {
-	case voicev2.MessageKindTranscriptDraft:
+	case voicev3.MessageKindTranscriptDraft:
 		// Drafts never enter conversation history.
 		return nil
-	case voicev2.MessageKindRTCOffer, voicev2.MessageKindRTCAnswer:
+	case voicev3.MessageKindRTCOffer, voicev3.MessageKindRTCAnswer:
 		// Transport negotiation, which carries network addresses but no conversation.
 		return nil
 	default:
@@ -88,7 +91,7 @@ func (l *activityLog) record(source activitydata.Source, data []byte) error {
 	record, err := json.Marshal(activitydata.Record{
 		Timestamp: apidto.Now(),
 		Source:    source,
-		Protocol:  voiceapi.ProtocolV2.String(),
+		Protocol:  l.protocol.String(),
 		Kind:      string(envelope.Kind),
 		Message:   data,
 	})

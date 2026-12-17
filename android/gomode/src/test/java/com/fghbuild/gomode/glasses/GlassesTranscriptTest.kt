@@ -25,9 +25,9 @@ import com.fghbuild.gomode.voice.VoiceState
 import com.fghbuild.gomode.voice.withDeviceUserText
 import com.fghbuild.gomode.voice.withUserContent
 import com.fghbuild.gomode.voice.withUserTurnStart
-import com.fghbuild.voicegateway.sdk.v2.MessageKind
-import com.fghbuild.voicegateway.sdk.v2.TranscriptDraft
-import com.fghbuild.voicegateway.sdk.v2.TurnState
+import com.fghbuild.voicegateway.sdk.v3.MessageKind
+import com.fghbuild.voicegateway.sdk.v3.TranscriptDraft
+import com.fghbuild.voicegateway.sdk.v3.TurnState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel

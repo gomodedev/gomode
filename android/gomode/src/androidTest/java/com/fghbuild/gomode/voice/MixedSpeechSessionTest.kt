@@ -1,4 +1,4 @@
-// Exercises WebRTC sessions whose recognition and speech run on different sides, on the controlled and production gateways.
+// Exercises WebRTC sessions whose recognition and speech run on different sides, and async tool cancellation.
 package com.fghbuild.gomode.voice
 
 import android.Manifest
@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import com.fghbuild.gomode.MainActivity
+import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
@@ -16,7 +17,7 @@ import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
-import com.fghbuild.voicegateway.sdk.v2.TurnState
+import com.fghbuild.voicegateway.sdk.v3.TurnState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -224,17 +226,48 @@ class MixedSpeechSessionTest {
             assertEquals("Gateway stages must not create device speech", 0, speech.creations)
         }
 
+    // Declare all names the fixture's MCP tools: its read-only lookup is declared readOnly and async and
+    // only answers once its caller abandons the request, which tool.cancel makes the client do.
+    @Test
+    fun toolCancelAbortsTheAsyncMcpCallAndSendsNoResult() =
+        withSession(
+            SpeechStageLocation.GATEWAY,
+            SpeechStageLocation.GATEWAY,
+            serverTools = ServerTools.DECLARE,
+        ) { session, _ ->
+            awaitFixture { "fixture_lookup" in declaredHints(it) }
+            val hints = declaredHints(fixtureStats())
+            assertEquals("readOnly async", hints["fixture_lookup"])
+            assertEquals("Only read-only MCP tools are readOnly and async", "", hints["fixture_note"])
+            assertEquals("", hints["fixture_echo"])
+
+            val calls = fixtureStats().getJSONArray("mcpToolCalls").length()
+            fixtureRequest("/fixture/tool", "POST", """{"id":"lookup-1","name":"fixture_lookup","args":{}}""")
+            awaitFixture { it.getJSONArray("mcpToolCalls").length() > calls }
+            awaitState(session) { it.activeTool == "fixture_lookup" }
+            fixtureRequest("/fixture/cancel", "POST", """{"id":"lookup-1"}""")
+            awaitFixture { "fixture_lookup" in strings(it.getJSONArray("mcpToolCallsCancelled")) }
+            awaitState(session) { it.activeTool == null }
+
+            // The data channel is ordered: a result for the cancelled call would precede this one.
+            fixtureRequest("/fixture/tool", "POST", """{"id":"note-1","name":"fixture_note","args":{}}""")
+            awaitFixture { "note-1" in toolResultIDs(it) }
+            assertEquals(listOf("note-1"), toolResultIDs(fixtureStats()).filter { it == "note-1" || it == "lookup-1" })
+        }
+
     private fun withSession(
         recognition: SpeechStageLocation,
         speech: SpeechStageLocation,
         holdPlayback: Boolean = false,
         service: String = baseUrl,
+        serverTools: ServerTools = ServerTools.DISCOVER,
         block: suspend (VoiceSession, ScriptedSpeech) -> Unit,
     ): Unit =
         runBlocking {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             val repository = SettingsRepository(MemoryPreferences())
             repository.addService("fixture", service)
+            repository.updateServerTools(serverTools)
             repository.updateSavedVoiceSetup(null) {
                 it.copy(
                     preference =
@@ -248,6 +281,7 @@ class MixedSpeechSessionTest {
             }
             repository.settings.first {
                 it.activeServiceURL == service &&
+                    it.serverTools == serverTools &&
                     it.voiceSetup.effectiveRecognition == recognition &&
                     it.voiceSetup.effectiveSpeech == speech
             }
@@ -320,11 +354,29 @@ class MixedSpeechSessionTest {
 
     private suspend fun setupFrame(): JSONObject = fixtureStats().getJSONObject("rtcSetup")
 
+    // The hints each tool of the latest WebRTC session.setup sets, among "readOnly async", empty when none.
+    private fun declaredHints(stats: JSONObject): Map<String, String> {
+        val tools = stats.optJSONObject("rtcSetup")?.optJSONArray("tools") ?: return emptyMap()
+        return (0 until tools.length()).associate {
+            val tool = tools.getJSONObject(it)
+            val hints = listOf("readOnly", "async").filter { hint -> tool.optBoolean(hint) }
+            tool.getString("name") to hints.joinToString(" ")
+        }
+    }
+
+    private fun toolResultIDs(stats: JSONObject): List<String> {
+        val results = stats.getJSONArray("toolResults")
+        return (0 until results.length()).map { results.getJSONObject(it).getString("id") }
+    }
+
+    private fun strings(array: JSONArray): List<String> = (0 until array.length()).map { array.getString(it) }
+
     private suspend fun fixtureStats(): JSONObject = JSONObject(fixtureRequest("/fixture/stats", "GET"))
 
     private suspend fun fixtureRequest(
         path: String,
         method: String,
+        body: String? = null,
     ): String =
         withContext(Dispatchers.IO) {
             val connection = URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection
@@ -333,6 +385,11 @@ class MixedSpeechSessionTest {
                 connection.connectTimeout = TIMEOUT_MS.toInt()
                 connection.readTimeout = TIMEOUT_MS.toInt()
                 connection.requestMethod = method
+                if (body != null) {
+                    connection.doOutput = true
+                    connection.setRequestProperty("Content-Type", "application/json")
+                    connection.outputStream.use { it.write(body.toByteArray()) }
+                }
                 check(connection.responseCode == HttpURLConnection.HTTP_OK) { "$path: HTTP ${connection.responseCode}" }
                 connection.inputStream.bufferedReader().use { it.readText() }
             } finally {

@@ -20,7 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	"github.com/maruel/genai/providers/openairesponses"
 )
 
@@ -57,7 +57,7 @@ func TestSmokeCodexSubscriptionTextSession(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	conn, response, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), &websocket.DialOptions{Subprotocols: []string{"gomode.text.v2"}})
+	conn, response, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), &websocket.DialOptions{Subprotocols: []string{"gomode.text.v3"}})
 	if response != nil && response.Body != nil {
 		_ = response.Body.Close()
 	}
@@ -65,30 +65,30 @@ func TestSmokeCodexSubscriptionTextSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.CloseNow() })
-	writeMessage(t, ctx, conn, voicev2.SessionSetup{
-		Kind:    voicev2.MessageKindSessionSetup,
-		Voice:   voicev2.VoiceConfig{Language: "en-US"},
-		Context: voicev2.Context{SystemInstruction: "When asked to look up the code, call lookup_code. After its result, answer with exactly the returned code. Preserve the code for later questions. Do not call the tool again when asked to recall the earlier code."},
-		Tools:   []voicev2.ToolDeclaration{{Name: "lookup_code", Description: "Look up the secret code.", Parameters: jsontext.Value(`{"type":"object","properties":{},"additionalProperties":false}`)}},
+	writeMessage(t, ctx, conn, voicev3.SessionSetup{
+		Kind:    voicev3.MessageKindSessionSetup,
+		Voice:   voicev3.VoiceConfig{Language: "en-US"},
+		Context: voicev3.Context{SystemInstruction: "When asked to look up the code, call lookup_code. After its result, answer with exactly the returned code. Preserve the code for later questions. Do not call the tool again when asked to recall the earlier code."},
+		Tools:   []voicev3.ToolDeclaration{{Name: "lookup_code", Description: "Look up the secret code.", Parameters: jsontext.Value(`{"type":"object","properties":{},"additionalProperties":false}`)}},
 	})
-	expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
-	writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "Look up the code using lookup_code."})
-	var call voicev2.ToolCall
+	expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+	writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Look up the code using lookup_code."})
+	var call voicev3.ToolCall
 	for call.ID == "" {
 		kind, data := readMessage(t, ctx, conn)
 		switch kind {
-		case voicev2.MessageKindToolCall:
+		case voicev3.MessageKindToolCall:
 			if err := json.Unmarshal(data, &call); err != nil {
 				t.Fatal(err)
 			}
-		case voicev2.MessageKindError:
+		case voicev3.MessageKindError:
 			t.Fatalf("gateway rejected the tool request: %s", data)
-		case voicev2.MessageKindTurnStatus:
-			var status voicev2.TurnStatus
+		case voicev3.MessageKindTurnStatus:
+			var status voicev3.TurnStatus
 			if err := json.Unmarshal(data, &status); err != nil {
 				t.Fatal(err)
 			}
-			if status.State == voicev2.TurnStateIdle {
+			if status.State == voicev3.TurnStateIdle {
 				t.Fatal("Luna completed without the requested tool call")
 			}
 		default:
@@ -99,43 +99,43 @@ func TestSmokeCodexSubscriptionTextSession(t *testing.T) {
 	}
 	readAnswer := func() string {
 		var text strings.Builder
-		var usage voicev2.SessionUsage
+		var usage voicev3.SessionUsage
 		for {
 			kind, data := readMessage(t, ctx, conn)
 			switch kind {
-			case voicev2.MessageKindAssistantTextDelta:
-				var delta voicev2.AssistantTextDelta
+			case voicev3.MessageKindAssistantTextDelta:
+				var delta voicev3.AssistantTextDelta
 				if err := json.Unmarshal(data, &delta); err != nil {
 					t.Fatal(err)
 				}
 				text.WriteString(delta.Text)
-			case voicev2.MessageKindSessionUsage:
+			case voicev3.MessageKindSessionUsage:
 				if err := json.Unmarshal(data, &usage); err != nil {
 					t.Fatal(err)
 				}
-			case voicev2.MessageKindTurnStatus:
-				var status voicev2.TurnStatus
+			case voicev3.MessageKindTurnStatus:
+				var status voicev3.TurnStatus
 				if err := json.Unmarshal(data, &status); err != nil {
 					t.Fatal(err)
 				}
-				if status.State == voicev2.TurnStateIdle {
+				if status.State == voicev3.TurnStateIdle {
 					if usage.ResponseUsage == nil || usage.ResponseUsage.InputTokens == nil || *usage.ResponseUsage.InputTokens <= 0 || usage.ResponseUsage.OutputTokens == nil || *usage.ResponseUsage.OutputTokens <= 0 {
 						t.Fatalf("text gateway did not surface response token usage: %+v", usage)
 					}
 					return strings.TrimSpace(text.String())
 				}
-			case voicev2.MessageKindToolCall, voicev2.MessageKindError:
+			case voicev3.MessageKindToolCall, voicev3.MessageKindError:
 				t.Fatalf("unexpected gateway response: %s", data)
 			default:
 			}
 		}
 	}
 	const code = "luna-gomode-42"
-	writeMessage(t, ctx, conn, voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"code":"luna-gomode-42"}`)})
+	writeMessage(t, ctx, conn, voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"code":"luna-gomode-42"}`)})
 	if answer := readAnswer(); answer != code {
 		t.Fatalf("tool result answer = %q, want %q", answer, code)
 	}
-	writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "What code did the earlier tool return? Reply exactly that code without calling a tool."})
+	writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "What code did the earlier tool return? Reply exactly that code without calling a tool."})
 	if answer := readAnswer(); answer != code {
 		t.Fatalf("next-turn recall = %q, want %q", answer, code)
 	}
@@ -166,37 +166,37 @@ func TestSmokeChatTokenUsage(t *testing.T) {
 			}
 			t.Cleanup(func() { bridge.CloseAll(t.Context()) })
 			conn := dialTextSession(t, bridge)
-			writeMessage(t, ctx, conn, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Voice: voicev2.VoiceConfig{Language: "en-US"}})
-			expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
-			writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "Reply with OK."})
-			var usage voicev2.SessionUsage
+			writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: "en-US"}})
+			expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+			writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Reply with OK."})
+			var usage voicev3.SessionUsage
 			var responseID string
 			for {
 				kind, data := readMessage(t, ctx, conn)
 				switch kind {
-				case voicev2.MessageKindAssistantTextDelta:
-					var delta voicev2.AssistantTextDelta
+				case voicev3.MessageKindAssistantTextDelta:
+					var delta voicev3.AssistantTextDelta
 					if err := json.Unmarshal(data, &delta); err != nil {
 						t.Fatal(err)
 					}
 					responseID = delta.ResponseID
-				case voicev2.MessageKindSessionUsage:
+				case voicev3.MessageKindSessionUsage:
 					if err := json.Unmarshal(data, &usage); err != nil {
 						t.Fatal(err)
 					}
-				case voicev2.MessageKindTurnStatus:
-					var status voicev2.TurnStatus
+				case voicev3.MessageKindTurnStatus:
+					var status voicev3.TurnStatus
 					if err := json.Unmarshal(data, &status); err != nil {
 						t.Fatal(err)
 					}
-					if status.State != voicev2.TurnStateIdle {
+					if status.State != voicev3.TurnStateIdle {
 						continue
 					}
 					if responseID == "" || usage.ResponseID != responseID || usage.ResponseUsage == nil || usage.ResponseUsage.InputTokens == nil || *usage.ResponseUsage.InputTokens <= 0 || usage.ResponseUsage.OutputTokens == nil || *usage.ResponseUsage.OutputTokens <= 0 {
 						t.Fatalf("missing correlated text gateway token usage: %+v", usage)
 					}
 					return
-				case voicev2.MessageKindError:
+				case voicev3.MessageKindError:
 					t.Fatalf("gateway error: %s", data)
 				default:
 				}

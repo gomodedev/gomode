@@ -7,8 +7,8 @@ import android.util.Log
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.LocalLlmModel
 import com.fghbuild.gomode.service.boundModelContext
-import com.fghbuild.voicegateway.sdk.v2.MessageKind
-import com.fghbuild.voicegateway.sdk.v2.ToolCall
+import com.fghbuild.voicegateway.sdk.v3.MessageKind
+import com.fghbuild.voicegateway.sdk.v3.ToolCall
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents

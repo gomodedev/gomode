@@ -109,10 +109,10 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             settings["webShell"]["voiceGateway"] = {**SETTINGS["webShell"]["voiceGateway"], "url": self.gateway_url}
             body = json.dumps(settings).encode("utf-8")
             content_type = "application/json"
-        elif gateway_path == "/api/voicegateway/v2/voice/choices":
+        elif gateway_path == "/api/voicegateway/v3/voice/choices":
             body = VOICE_CHOICES
             content_type = "application/json"
-        elif gateway_path == "/api/voicegateway/v2/voice/info":
+        elif gateway_path == "/api/voicegateway/v3/voice/info":
             # Settings show the gateway's URL with this version.
             body = b'{"version":"v0.7.1"}'
             content_type = "application/json"

@@ -1,5 +1,5 @@
 // Carries gateway usage snapshots across automatic reconnects in one conversation.
-import type { SessionUsage, TokenUsage } from "../../sdk/voicegateway/ts/v2/types.gen";
+import type { SessionUsage, TokenUsage } from "../../sdk/voicegateway/ts/v3/types.gen";
 
 export interface VoiceUsage {
   totals: TokenUsage;

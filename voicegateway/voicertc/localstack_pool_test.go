@@ -24,7 +24,7 @@ import (
 
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // testRuntime holds the limits Resolve selects when they are omitted.
@@ -170,7 +170,7 @@ func TestLocalStackPool(t *testing.T) {
 				t.Fatal(err)
 			}
 			time.Sleep(5 * time.Second)
-			var msg voicev2.SessionStatus
+			var msg voicev3.SessionStatus
 			if err := json.Unmarshal(<-sink.messages, &msg); err != nil {
 				t.Fatal(err)
 			}
@@ -207,7 +207,7 @@ func TestLocalStackPool(t *testing.T) {
 			l.cancel = func(error) {}
 			l.watchLocked(crashed, managedServers(crashed.runtime))
 			p.mu.Unlock()
-			setup := mustGatewayServerMessage(&voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})
+			setup := mustGatewayServerMessage(&voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
 			s := b.newTextSession(t.Context(), "first", first)
 			if err := s.acceptClientMessage(t.Context(), setup); err != nil {
 				t.Fatal(err)
@@ -236,14 +236,14 @@ func TestLocalStackPool(t *testing.T) {
 			if record.Message != "voicertc: local stack worker exited" || record.Err != "signal: killed" || dec.PeekKind() != 0 {
 				t.Fatalf("crash log = %+v, more=%v", record, dec.PeekKind() != 0)
 			}
-			var report voicev2.Error
+			var report voicev3.Error
 			first.mu.Lock()
 			err := json.Unmarshal(first.msgs[len(first.msgs)-1], &report)
 			first.mu.Unlock()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if report.Kind != voicev2.MessageKindError || report.Message != "local stack: model worker exited unexpectedly" || report.Recoverable || !first.wasCanceled() {
+			if report.Kind != voicev3.MessageKindError || report.Message != "local stack: model worker exited unexpectedly" || report.Recoverable || !first.wasCanceled() {
 				t.Fatalf("attached session got %+v, canceled=%v", report, first.wasCanceled())
 			}
 			next := b.newTextSession(t.Context(), "next", &captureSink{})
@@ -286,7 +286,7 @@ func TestLocalStackPool(t *testing.T) {
 			finished := make(chan error, 1)
 			go func() { finished <- l.reportStartupProgress(t.Context(), sink, acquired) }()
 			next := func() string {
-				var msg voicev2.SessionStatus
+				var msg voicev3.SessionStatus
 				if err := json.Unmarshal(<-sink.messages, &msg); err != nil {
 					t.Fatal(err)
 				}
@@ -339,19 +339,19 @@ func TestLocalStackPool(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = conn.CloseNow() })
-				writeMessage(t, ctx, conn, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})
-				expectKind(t, ctx, conn, voicev2.MessageKindSessionStatus)
+				writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
+				expectKind(t, ctx, conn, voicev3.MessageKindSessionStatus)
 				select {
 				case <-started:
 				case <-ctx.Done():
 					t.Fatal("provider did not start")
 				}
 				if action != "disconnect" {
-					writeMessage(t, ctx, conn, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})
+					writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
 					if action == "session.close" {
-						writeMessage(t, ctx, conn, voicev2.SessionClose{Kind: voicev2.MessageKindSessionClose})
+						writeMessage(t, ctx, conn, voicev3.SessionClose{Kind: voicev3.MessageKindSessionClose})
 					} else {
-						writeMessage(t, ctx, conn, voicev2.ContextUpdate{Kind: voicev2.MessageKindContextUpdate})
+						writeMessage(t, ctx, conn, voicev3.ContextUpdate{Kind: voicev3.MessageKindContextUpdate})
 					}
 				}
 				if action == "disconnect" || action == "overflow-disconnect" {
@@ -511,15 +511,15 @@ func TestLocalStackPool(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				s := b.newTextSession(t.Context(), "waiting", sink)
-				err := s.acceptClientMessage(t.Context(), mustGatewayServerMessage(&voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup}))
+				err := s.acceptClientMessage(t.Context(), mustGatewayServerMessage(&voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup}))
 				done <- errors.Join(err, s.close())
 			}()
 			for range 3 {
-				var msg voicev2.SessionStatus
+				var msg voicev3.SessionStatus
 				if err := json.Unmarshal(<-sink.messages, &msg); err != nil {
 					t.Fatal(err)
 				}
-				if msg.Kind != voicev2.MessageKindSessionStatus || msg.Message != "Server is waiting for a free voice model slot…" {
+				if msg.Kind != voicev3.MessageKindSessionStatus || msg.Message != "Server is waiting for a free voice model slot…" {
 					t.Fatalf("status = %+v", msg)
 				}
 				if sink.isReady() {
@@ -723,11 +723,11 @@ func TestLocalStackBackend(t *testing.T) {
 	t.Parallel()
 	t.Run("independent speech stages", func(t *testing.T) {
 		t.Parallel()
-		for _, mode := range []voicev2.SpeechConfig{
-			{Input: voicev2.SpeechLocationClient, Output: voicev2.SpeechLocationClient},
-			{Input: voicev2.SpeechLocationClient, Output: voicev2.SpeechLocationGateway},
-			{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationClient},
-			{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationGateway},
+		for _, mode := range []voicev3.SpeechConfig{
+			{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationClient},
+			{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway},
+			{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient},
+			{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationGateway},
 		} {
 			t.Run(string(mode.Input)+"/"+string(mode.Output), func(t *testing.T) {
 				t.Parallel()
@@ -746,17 +746,17 @@ func TestLocalStackBackend(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = session.close() })
-				if err := session.acceptClientMessage(ctx, mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Speech: &mode})); err != nil {
+				if err := session.acceptClientMessage(ctx, mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Speech: &mode})); err != nil {
 					t.Fatal(err)
 				}
 				if !sink.isReady() {
 					t.Fatal("configured session did not become ready")
 				}
-				if mode.Input == voicev2.SpeechLocationClient {
+				if mode.Input == voicev3.SpeechLocationClient {
 					if err := session.acceptMicPCM(ctx, loudPCM(200)); err == nil {
 						t.Fatal("client recognition accepted microphone audio")
 					}
-					if err := session.acceptClientMessage(ctx, mustJSON(t, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "Hello"})); err != nil {
+					if err := session.acceptClientMessage(ctx, mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Hello"})); err != nil {
 						t.Fatal(err)
 					}
 				} else {
@@ -768,7 +768,7 @@ func TestLocalStackBackend(t *testing.T) {
 					}
 				}
 				// A recognized utterance reports idle before its turn starts thinking.
-				for states := sink.turnStates(); !slices.Contains(states, voicev2.TurnStateThinking) || states[len(states)-1] != voicev2.TurnStateIdle; states = sink.turnStates() {
+				for states := sink.turnStates(); !slices.Contains(states, voicev3.TurnStateThinking) || states[len(states)-1] != voicev3.TurnStateIdle; states = sink.turnStates() {
 					select {
 					case <-sink.changed:
 					case <-ctx.Done():
@@ -778,20 +778,20 @@ func TestLocalStackBackend(t *testing.T) {
 				if sink.assistantText() != "echo: Hello" {
 					t.Fatalf("assistant text = %q", sink.assistantText())
 				}
-				if mode.Output == voicev2.SpeechLocationClient {
-					if sink.pcmLen() != 0 || slices.Contains(sink.kinds(), voicev2.MessageKindSpeechStarted) || slices.Contains(sink.kinds(), voicev2.MessageKindSpeechEnded) {
+				if mode.Output == voicev3.SpeechLocationClient {
+					if sink.pcmLen() != 0 || slices.Contains(sink.kinds(), voicev3.MessageKindSpeechStarted) || slices.Contains(sink.kinds(), voicev3.MessageKindSpeechEnded) {
 						t.Fatal("client synthesis received gateway audio or speech events")
 					}
-					if mode.Input == voicev2.SpeechLocationGateway {
-						before := kindCount(sink.kinds(), voicev2.MessageKindInterrupted)
+					if mode.Input == voicev3.SpeechLocationGateway {
+						before := kindCount(sink.kinds(), voicev3.MessageKindInterrupted)
 						if err := session.acceptMicPCM(ctx, loudPCM(200)); err != nil {
 							t.Fatal(err)
 						}
-						if kindCount(sink.kinds(), voicev2.MessageKindInterrupted) != before+1 {
+						if kindCount(sink.kinds(), voicev3.MessageKindInterrupted) != before+1 {
 							t.Fatal("new microphone onset did not interrupt client playback after generation idle")
 						}
 					}
-				} else if sink.pcmLen() == 0 || !slices.Contains(sink.kinds(), voicev2.MessageKindSpeechStarted) {
+				} else if sink.pcmLen() == 0 || !slices.Contains(sink.kinds(), voicev3.MessageKindSpeechStarted) {
 					t.Fatal("gateway synthesis produced no audio")
 				}
 			})
@@ -815,13 +815,13 @@ func TestLocalStackBackend(t *testing.T) {
 		}))
 		t.Cleanup(tts.Close)
 		for _, tc := range []struct {
-			mode   voicev2.SpeechConfig
+			mode   voicev3.SpeechConfig
 			models []string
 		}{
-			{voicev2.SpeechConfig{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationGateway}, []string{"llm", "asr", "tts"}},
-			{voicev2.SpeechConfig{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationClient}, []string{"llm", "asr"}},
-			{voicev2.SpeechConfig{Input: voicev2.SpeechLocationClient, Output: voicev2.SpeechLocationGateway}, []string{"llm", "tts"}},
-			{voicev2.SpeechConfig{Input: voicev2.SpeechLocationClient, Output: voicev2.SpeechLocationClient}, []string{"llm"}},
+			{voicev3.SpeechConfig{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationGateway}, []string{"llm", "asr", "tts"}},
+			{voicev3.SpeechConfig{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient}, []string{"llm", "asr"}},
+			{voicev3.SpeechConfig{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway}, []string{"llm", "tts"}},
+			{voicev3.SpeechConfig{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationClient}, []string{"llm"}},
 		} {
 			var variant *voicegateway.PipelineConfig
 			for _, v := range b.variants {
@@ -865,8 +865,8 @@ func TestLocalStackBackend(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, mode := range []voicev2.SpeechConfig{{Input: "invalid"}, {Input: voicev2.SpeechLocationClient, Output: voicev2.SpeechLocationGateway}} {
-				if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Speech: &mode})); err == nil {
+			for _, mode := range []voicev3.SpeechConfig{{Input: "invalid"}, {Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway}} {
+				if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Speech: &mode})); err == nil {
 					t.Fatalf("accepted unsupported mode %+v", mode)
 				}
 			}
@@ -903,7 +903,7 @@ func TestLocalStackBackend(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := a.acceptClientMessage(t.Context(), mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Speech: &voicev2.SpeechConfig{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationClient}})); err != nil {
+		if err := a.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Speech: &voicev3.SpeechConfig{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient}})); err != nil {
 			t.Fatal(err)
 		}
 		sink := &barrierSink{messages: make(chan []byte, 16)}
@@ -913,9 +913,9 @@ func TestLocalStackBackend(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			done <- c.acceptClientMessage(t.Context(), mustGatewayServerMessage(&voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Speech: &voicev2.SpeechConfig{Input: voicev2.SpeechLocationClient, Output: voicev2.SpeechLocationGateway}}))
+			done <- c.acceptClientMessage(t.Context(), mustGatewayServerMessage(&voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Speech: &voicev3.SpeechConfig{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway}}))
 		}()
-		var status voicev2.SessionStatus
+		var status voicev3.SessionStatus
 		if err := json.Unmarshal(<-sink.messages, &status); err != nil {
 			t.Fatal(err)
 		}
@@ -953,9 +953,9 @@ func TestMixedSpeechCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []voicev2.SpeechConfig{
-		{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationClient},
-		{Input: voicev2.SpeechLocationClient, Output: voicev2.SpeechLocationClient},
+	want := []voicev3.SpeechConfig{
+		{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient},
+		{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationClient},
 	}
 	if !slices.Equal(choice.SpeechModes, want) {
 		t.Fatalf("available combinations = %+v", choice.SpeechModes)
@@ -964,7 +964,7 @@ func TestMixedSpeechCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})); err == nil {
+	if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); err == nil {
 		t.Fatal("unavailable configured default silently changed speech ownership")
 	}
 	if err := s.close(); err != nil {
@@ -979,12 +979,12 @@ func TestMixedSpeechCapabilities(t *testing.T) {
 
 func TestNativeSpeechNegotiation(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []voicev2.SpeechConfig{
-		{Input: voicev2.SpeechLocationClient, Output: voicev2.SpeechLocationGateway},
-		{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationClient},
+	for _, mode := range []voicev3.SpeechConfig{
+		{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway},
+		{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient},
 		{Input: "invalid"},
 	} {
-		msg := voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Speech: &mode, Context: voicev2.Context{SystemInstruction: "Test"}}
+		msg := voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Speech: &mode, Context: voicev3.Context{SystemInstruction: "Test"}}
 		var provider realtimeBridgeSession
 		if err := provider.setup(&msg); err == nil {
 			t.Fatal("native provider accepted client speech without a provider connection")
@@ -1018,12 +1018,12 @@ func TestNegotiatedStackSession(t *testing.T) {
 		conv := &blockedAdmission{entered: make(chan struct{})}
 		b := newTestLocalStackBackend(t, nil, fixedConversationLLM{conv: conv}, nil)
 		s := b.newTextSession(ctx, "closing", &captureSink{})
-		if err := s.acceptClientMessage(ctx, mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})); err != nil {
+		if err := s.acceptClientMessage(ctx, mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); err != nil {
 			t.Fatal(err)
 		}
 		admitted := make(chan error, 1)
 		go func() {
-			admitted <- s.acceptClientMessage(ctx, mustGatewayServerMessage(&voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "Hello"}))
+			admitted <- s.acceptClientMessage(ctx, mustGatewayServerMessage(&voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Hello"}))
 		}()
 		select {
 		case <-conv.entered:
@@ -1115,7 +1115,7 @@ func TestIndependentSpeechStages(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				setup := voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, RecognitionModelID: a.ID, Speech: &voicev2.SpeechConfig{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationClient}}
+				setup := voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, RecognitionModelID: a.ID, Speech: &voicev3.SpeechConfig{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient}}
 				if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err != nil {
 					t.Fatal(err)
 				}
@@ -1125,7 +1125,7 @@ func TestIndependentSpeechStages(t *testing.T) {
 				if err := s.acceptMicPCM(t.Context(), silencePCM(400)); err != nil {
 					t.Fatal(err)
 				}
-				sink.waitForKind(t, voicev2.MessageKindAssistantTextDelta, 1)
+				sink.waitForKind(t, voicev3.MessageKindAssistantTextDelta, 1)
 				if got := <-requests; got != "asr:"+a.Model {
 					t.Fatalf("recognition request = %s", got)
 				}
@@ -1162,7 +1162,7 @@ func TestIndependentSpeechStages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, RecognitionModelID: "asr"})); err == nil {
+			if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, RecognitionModelID: "asr"})); err == nil {
 				t.Fatal("accepted stage override on indivisible choice")
 			}
 			if err := s.close(); err != nil {
@@ -1187,7 +1187,7 @@ func TestIndependentSpeechStages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.acceptClientMessage(ctx, mustJSON(t, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})); !errors.Is(err, context.Canceled) {
+		if err := s.acceptClientMessage(ctx, mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); !errors.Is(err, context.Canceled) {
 			t.Fatalf("canceled setup = %v", err)
 		}
 		if err := s.close(); err != nil {
@@ -1204,17 +1204,17 @@ func TestIndependentSpeechStages(t *testing.T) {
 		p.synthesis = []voicegateway.TTSConfig{{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "must-not-start", ContextSize: 32768}}
 		b := p.llmBackend(&voicegateway.LLMConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "must-not-start", ContextSize: 65536})
 		t.Cleanup(func() { _ = b.Close() })
-		for _, setup := range []voicev2.SessionSetup{
+		for _, setup := range []voicev3.SessionSetup{
 			{RecognitionModelID: "unknown"},
 			{SynthesisModelID: "unknown"},
-			{RecognitionModelID: "ignored", Speech: &voicev2.SpeechConfig{Input: voicev2.SpeechLocationClient}},
-			{SynthesisModelID: "ignored", Speech: &voicev2.SpeechConfig{Output: voicev2.SpeechLocationClient}},
+			{RecognitionModelID: "ignored", Speech: &voicev3.SpeechConfig{Input: voicev3.SpeechLocationClient}},
+			{SynthesisModelID: "ignored", Speech: &voicev3.SpeechConfig{Output: voicev3.SpeechLocationClient}},
 		} {
 			s, err := b.connect(t.Context(), "invalid", &captureSink{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			setup.Kind = voicev2.MessageKindSessionSetup
+			setup.Kind = voicev3.MessageKindSessionSetup
 			if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err == nil {
 				t.Fatal("accepted invalid stage selection")
 			}
@@ -1235,9 +1235,9 @@ func TestIndependentSpeechStages(t *testing.T) {
 		}
 		b := p.llmBackend(&voicegateway.LLMConfig{Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "llm"})
 		t.Cleanup(func() { _ = b.Close() })
-		speech := voicev2.SpeechConfig{Input: voicev2.SpeechLocationClient, Output: voicev2.SpeechLocationGateway}
+		speech := voicev3.SpeechConfig{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway}
 		for _, a := range p.synthesis {
-			l, err := b.selectStages(speech, &voicev2.SessionSetup{SynthesisModelID: a.ID})
+			l, err := b.selectStages(speech, &voicev3.SessionSetup{SynthesisModelID: a.ID})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1245,7 +1245,7 @@ func TestIndependentSpeechStages(t *testing.T) {
 			if cfg.TTS.Model != a.Model || cfg.ASR != (voicegateway.ASRConfig{}) || cfg.LLM.Model != "llm" {
 				t.Fatalf("composed stages = %+v", cfg)
 			}
-			same, err := b.selectStages(speech, &voicev2.SessionSetup{SynthesisModelID: a.ID})
+			same, err := b.selectStages(speech, &voicev3.SessionSetup{SynthesisModelID: a.ID})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1341,7 +1341,7 @@ func TestLocalStackPoolSharedServers(t *testing.T) {
 			}
 			b := p.backend(&cfg)
 			t.Cleanup(func() { _ = b.Close() })
-			return stackVariant(t, b, voicev2.SpeechConfig{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationGateway})
+			return stackVariant(t, b, voicev3.SpeechConfig{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationGateway})
 		}
 		a, b := choice("llm-a"), choice("llm-b")
 		if _, err := a.acquire(t.Context()); err != nil {

@@ -25,10 +25,10 @@ import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellRegistry
 import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.completeFrontendPreparation
-import com.fghbuild.voicegateway.sdk.v2.ApiClient
-import com.fghbuild.voicegateway.sdk.v2.MessageKind
-import com.fghbuild.voicegateway.sdk.v2.ToolCall
-import com.fghbuild.voicegateway.sdk.v2.UserMessage
+import com.fghbuild.voicegateway.sdk.v3.ApiClient
+import com.fghbuild.voicegateway.sdk.v3.MessageKind
+import com.fghbuild.voicegateway.sdk.v3.ToolCall
+import com.fghbuild.voicegateway.sdk.v3.UserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -316,7 +316,7 @@ class VoiceSessionLifecycleTest {
                             ?.inputTokens,
                     )
                     assertNull(session.state.value.activeTool)
-                    assertEquals(com.fghbuild.voicegateway.sdk.v2.TurnState.Idle, session.state.value.turnState)
+                    assertEquals(com.fghbuild.voicegateway.sdk.v3.TurnState.Idle, session.state.value.turnState)
                     assertEquals(if (failure == "closed") 0 else 1, channel.sendAttempts)
                     assertTrue(channel.sent.isEmpty())
                     assertFalse(ShadowLog.getLogsForTag("GoModeVoiceSession").any { it.msg.contains("private result") })
@@ -613,7 +613,7 @@ class VoiceSessionLifecycleTest {
                                     )
                                 }
 
-                                "/api/voicegateway/v2/voice/choices" -> {
+                                "/api/voicegateway/v3/voice/choices" -> {
                                     discoveryStarted.countDown()
                                     releaseDiscovery.await(5, TimeUnit.SECONDS)
                                     MockResponse().setBody(
@@ -685,7 +685,7 @@ class VoiceSessionLifecycleTest {
                     releaseDiscovery.countDown()
                     assertTrue(attempt.await().exceptionOrNull() is VoiceSetupException)
                     assertEquals("/.well-known/gomode.json", server.takeRequest(5, TimeUnit.SECONDS)?.path)
-                    assertEquals("/api/voicegateway/v2/voice/choices", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+                    assertEquals("/api/voicegateway/v3/voice/choices", server.takeRequest(5, TimeUnit.SECONDS)?.path)
                     // The attempt has returned, so any request it made has reached the server.
                     assertEquals(2, server.requestCount)
                 } finally {
@@ -1297,12 +1297,12 @@ class VoiceSessionLifecycleTest {
                 assertTrue(track.microphoneEnabled)
                 session.setMicrophoneMode(MicrophoneMode.MUTE_ONCE)
                 assertFalse(track.microphoneEnabled)
-                invokeHandleServerMessage(session, """{"kind":"interrupted","source":"user"}""", channel)
+                invokeHandleServerMessage(session, """{"kind":"interrupted"}""", channel)
                 assertTrue(track.microphoneEnabled)
                 assertEquals(MicrophoneMode.LISTENING, session.state.value.microphoneMode)
                 for (end in listOf(
                     """{"kind":"speech.ended"}""",
-                    """{"kind":"interrupted","source":"user"}""",
+                    """{"kind":"interrupted"}""",
                     """{"kind":"turn.status","state":"idle"}""",
                 )) {
                     session.setMicrophoneMode(MicrophoneMode.MUTE_ONCE)
@@ -1315,7 +1315,7 @@ class VoiceSessionLifecycleTest {
                 assertFalse(track.microphoneEnabled)
                 invokeHandleServerMessage(session, """{"kind":"speech.started"}""", channel)
                 invokeHandleServerMessage(session, """{"kind":"speech.ended"}""", channel)
-                invokeHandleServerMessage(session, """{"kind":"interrupted","source":"user"}""", channel)
+                invokeHandleServerMessage(session, """{"kind":"interrupted"}""", channel)
                 assertFalse(track.microphoneEnabled)
                 session.setMicrophoneMode(MicrophoneMode.LISTENING)
                 assertTrue(track.microphoneEnabled)

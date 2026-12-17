@@ -22,20 +22,19 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/maruel/genai"
-	"github.com/maruel/genai/providers/gemini"
 
 	"github.com/gomodedev/gomode/internal/testlog"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
-// geminiTestTransport routes the configured HTTP transport to a local peer.
+// realtimeTestTransport routes the configured HTTP transport to a local peer.
 // The real provider authentication wrapper and realtime client remain active.
-type geminiTestTransport struct {
+type realtimeTestTransport struct {
 	base     http.RoundTripper
 	endpoint *url.URL
 }
 
-func (t *geminiTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *realtimeTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := req.Clone(req.Context())
 	u := *req.URL
 	u.Scheme = t.endpoint.Scheme
@@ -44,13 +43,13 @@ func (t *geminiTestTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	return t.base.RoundTrip(clone)
 }
 
-type geminiFixtureBackend struct {
+type realtimeFixtureBackend struct {
 	realtimeBridgeBackend
 
 	endpoint *url.URL
 }
 
-func newGeminiFixtureBackend(t *testing.T, script func(context.Context, *websocket.Conn)) *geminiFixtureBackend {
+func newGeminiFixtureBackend(t *testing.T, script func(context.Context, *websocket.Conn)) *realtimeFixtureBackend {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Goog-Api-Key") != "test-key" || r.URL.RawQuery != "" {
 			t.Error("provider authentication did not use the HTTP header")
@@ -70,13 +69,13 @@ func newGeminiFixtureBackend(t *testing.T, script func(context.Context, *websock
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &geminiFixtureBackend{
+	return &realtimeFixtureBackend{
 		log: testlog.New(t), provider: "gemini", apiKey: "test-key", model: "gemini-3.8-live",
 		endpoint: endpoint,
 	}
 }
 
-func (b *geminiFixtureBackend) connect(ctx context.Context, id string, sink backendSink) (backendSession, error) {
+func (b *realtimeFixtureBackend) connect(ctx context.Context, id string, sink backendSink) (backendSession, error) {
 	s, err := b.realtimeBridgeBackend.connect(ctx, id, sink)
 	if err != nil {
 		return nil, err
@@ -86,7 +85,7 @@ func (b *geminiFixtureBackend) connect(ctx context.Context, id string, sink back
 		return nil, errors.Join(fmt.Errorf("session is %T", s), s.close())
 	}
 	hc := rs.provider.HTTPClient()
-	hc.Transport = &geminiTestTransport{base: hc.Transport, endpoint: b.endpoint}
+	hc.Transport = &realtimeTestTransport{base: hc.Transport, endpoint: b.endpoint}
 	return s, nil
 }
 
@@ -233,25 +232,25 @@ func TestGeminiBridgeSession(t *testing.T) {
 		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","context":{"systemInstruction":"test"}}`)); err != nil {
 			t.Fatal(err)
 		}
-		sink.waitForKind(t, voicev2.MessageKindSessionUsage, 3)
+		sink.waitForKind(t, voicev3.MessageKindSessionUsage, 3)
 		sink.mu.Lock()
 		defer sink.mu.Unlock()
-		var transcripts []voicev2.TranscriptDelta
-		var usages []voicev2.SessionUsage
+		var transcripts []voicev3.TranscriptDelta
+		var usages []voicev3.SessionUsage
 		for _, data := range sink.msgs {
-			var envelope voicev2.MessageEnvelope
+			var envelope voicev3.MessageEnvelope
 			if err := json.Unmarshal(data, &envelope); err != nil {
 				t.Fatal(err)
 			}
 			switch envelope.Kind {
-			case voicev2.MessageKindTranscriptDelta:
-				var transcript voicev2.TranscriptDelta
+			case voicev3.MessageKindTranscriptDelta:
+				var transcript voicev3.TranscriptDelta
 				if err := json.Unmarshal(data, &transcript); err != nil {
 					t.Fatal(err)
 				}
 				transcripts = append(transcripts, transcript)
-			case voicev2.MessageKindSessionUsage:
-				var usage voicev2.SessionUsage
+			case voicev3.MessageKindSessionUsage:
+				var usage voicev3.SessionUsage
 				if err := json.Unmarshal(data, &usage); err != nil {
 					t.Fatal(err)
 				}
@@ -305,7 +304,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 				if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","context":{"systemInstruction":"test"},"tools":[{"name":"lookup"}]}`)); err != nil {
 					t.Fatal(err)
 				}
-				sink.waitForKind(t, voicev2.MessageKindToolCall, 1)
+				sink.waitForKind(t, voicev3.MessageKindToolCall, 1)
 				if sink.pcmLen() != 4 {
 					t.Fatal("initial audio was not delivered")
 				}
@@ -317,14 +316,13 @@ func TestGeminiBridgeSession(t *testing.T) {
 						t.Fatal("transcript barrier not reached")
 					}
 				} else {
-					sink.waitForKind(t, voicev2.MessageKindInterrupted, 2)
+					sink.waitForKind(t, voicev3.MessageKindToolCancel, 1)
 				}
 				if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"tool.result","id":"cancelled-1","name":"lookup","result":{"value":"late"}}`)); err != nil {
 					t.Fatalf("late cancelled result ended voice: %v", err)
 				}
 				if race {
 					close(release)
-					sink.waitForKind(t, voicev2.MessageKindInterrupted, 2)
 				}
 				if sink.pcmLen() != 0 {
 					t.Fatal("cancelled playback was retained")
@@ -340,11 +338,78 @@ func TestGeminiBridgeSession(t *testing.T) {
 				if _, ok := (<-sent)["clientContent"]; !ok {
 					t.Fatal("cancelled result was forwarded to provider")
 				}
-				sink.waitForKind(t, voicev2.MessageKindSpeechEnded, 1)
-				if sink.wasCanceled() || slices.Contains(sink.kinds(), voicev2.MessageKindError) || sink.pcmLen() != 2 || !strings.HasSuffix(sink.assistantText(), "next") {
+				sink.waitForKind(t, voicev3.MessageKindSpeechEnded, 1)
+				if sink.wasCanceled() || slices.Contains(sink.kinds(), voicev3.MessageKindError) || sink.pcmLen() != 2 || !strings.HasSuffix(sink.assistantText(), "next") {
 					t.Fatalf("next turn failed: cancelled=%t audio=%d kinds=%v", sink.wasCanceled(), sink.pcmLen(), sink.kinds())
 				}
+				// A result that won the race answered the call, so the client has nothing to stop.
+				want := []string{"cancelled-1"}
+				if race {
+					want = nil
+				}
+				if got := sink.toolCancels(t); !slices.Equal(got, want) {
+					t.Fatalf("tool.cancel IDs = %v, want %v", got, want)
+				}
 			})
+		}
+	})
+
+	t.Run("async tools answer after their turn and stop when cancelled", func(t *testing.T) {
+		t.Parallel()
+		behaviors := make(chan map[any]any, 1)
+		sent := make(chan map[string]any, 1)
+		s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
+			setup := as[map[string]any](t, readGeminiFixture(t, ctx, ws)["setup"])
+			got := map[any]any{}
+			for _, d := range as[[]any](t, as[map[string]any](t, as[[]any](t, setup["tools"])[0])["functionDeclarations"]) {
+				decl := as[map[string]any](t, d)
+				got[decl["name"]] = decl["behavior"]
+			}
+			behaviors <- got
+			writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
+			// The turn ends while the async call is pending.
+			writeGeminiFixture(t, ctx, ws, `{"toolCall":{"functionCalls":[{"id":"bg-1","name":"find","args":{}}]}}`)
+			writeGeminiFixture(t, ctx, ws, `{"serverContent":{"outputTranscription":{"text":"Checking.","finished":true},"turnComplete":true}}`)
+			sent <- readGeminiFixture(t, ctx, ws)
+			writeGeminiFixture(t, ctx, ws, `{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQA="}}]},"outputTranscription":{"text":"Found it.","finished":true},"turnComplete":true}}`)
+			writeGeminiFixture(t, ctx, ws, `{"toolCall":{"functionCalls":[{"id":"bg-2","name":"find","args":{}}]}}`)
+			writeGeminiFixture(t, ctx, ws, `{"toolCallCancellation":{"ids":["bg-2"]}}`)
+			sent <- readGeminiFixture(t, ctx, ws)
+			_, _, _ = ws.Read(ctx)
+		})
+		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","context":{"systemInstruction":"test"},"tools":[{"name":"lookup"},{"name":"find","readOnly":true,"async":true}]}`)); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-behaviors; !reflect.DeepEqual(got, map[any]any{"lookup": "BLOCKING", "find": "NON_BLOCKING"}) {
+			t.Fatalf("declared behaviors = %v", got)
+		}
+		sink.waitForKind(t, voicev3.MessageKindSpeechEnded, 1)
+		if !slices.Contains(sink.kinds(), voicev3.MessageKindToolCall) {
+			t.Fatalf("turn ended before its call: %v", sink.kinds())
+		}
+		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"tool.result","id":"bg-1","name":"find","result":{"value":"shelf"}}`)); err != nil {
+			t.Fatal(err)
+		}
+		response := as[map[string]any](t, as[[]any](t, as[map[string]any](t, (<-sent)["toolResponse"])["functionResponses"])[0])
+		if response["name"] != "find" {
+			t.Fatalf("late result = %v", response)
+		}
+		sink.waitForKind(t, voicev3.MessageKindToolCancel, 1)
+		if got := sink.toolCancels(t); !slices.Equal(got, []string{"bg-2"}) {
+			t.Fatalf("tool.cancel IDs = %v, want [bg-2]", got)
+		}
+		// The client may still answer the cancelled call; the gateway drops it.
+		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"tool.result","id":"bg-2","name":"find","result":{"value":"late"}}`)); err != nil {
+			t.Fatalf("late cancelled result ended voice: %v", err)
+		}
+		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"next turn"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := (<-sent)["clientContent"]; !ok {
+			t.Fatal("cancelled result was forwarded to provider")
+		}
+		if sink.wasCanceled() || slices.Contains(sink.kinds(), voicev3.MessageKindError) || sink.assistantText() != "Checking.Found it." {
+			t.Fatalf("session failed: cancelled=%t text=%q kinds=%v", sink.wasCanceled(), sink.assistantText(), sink.kinds())
 		}
 	})
 
@@ -391,12 +456,59 @@ func TestGeminiBridgeSession(t *testing.T) {
 			if err := <-replaced; err == nil || errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("gateway did not close the replaced connection: %v", err)
 			}
-			sink.waitForKind(t, voicev2.MessageKindSpeechEnded, 2)
+			sink.waitForKind(t, voicev3.MessageKindSpeechEnded, 2)
 			if got := sink.assistantText(); got != "beforeresumed" {
 				t.Fatalf("assistant text = %q", got)
 			}
-			if slices.Contains(sink.kinds(), voicev2.MessageKindError) || slices.Contains(sink.kinds(), voicev2.MessageKindInterrupted) || sink.wasCanceled() {
+			if slices.Contains(sink.kinds(), voicev3.MessageKindError) || slices.Contains(sink.kinds(), voicev3.MessageKindInterrupted) || sink.wasCanceled() {
 				t.Fatalf("lossless move disturbed the client: %v", sink.kinds())
+			}
+		})
+		t.Run("lossless resume cancels pending async calls", func(t *testing.T) {
+			t.Parallel()
+			setups := make(chan map[string]any, 2)
+			sent := make(chan map[string]any, 1)
+			var conns atomic.Int32
+			s, sink := newGeminiGateway(t, func(ctx context.Context, ws *websocket.Conn) {
+				setups <- as[map[string]any](t, readGeminiFixture(t, ctx, ws)["setup"])
+				writeGeminiFixture(t, ctx, ws, `{"setupComplete":{}}`)
+				if conns.Add(1) == 2 {
+					sent <- readGeminiFixture(t, ctx, ws)
+					_, _, _ = ws.Read(ctx)
+					return
+				}
+				for _, frame := range []string{
+					`{"toolCall":{"functionCalls":[{"id":"bg-1","name":"find","args":{}}]}}`,
+					`{"serverContent":{"outputTranscription":{"text":"Checking.","finished":true},"turnComplete":true},"sessionResumptionUpdate":{"newHandle":"idle","resumable":true}}`,
+					`{"goAway":{"timeLeft":"50s"}}`,
+				} {
+					writeGeminiFixture(t, ctx, ws, frame)
+				}
+				_, _, _ = ws.Read(ctx)
+			})
+			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","context":{"systemInstruction":"test"},"tools":[{"name":"find","readOnly":true,"async":true}]}`)); err != nil {
+				t.Fatal(err)
+			}
+			<-setups
+			if second := <-setups; !reflect.DeepEqual(second["sessionResumption"], map[string]any{"handle": "idle"}) {
+				t.Fatalf("resumed setup: %v", second["sessionResumption"])
+			}
+			sink.waitForKind(t, voicev3.MessageKindInterrupted, 1)
+			if got := sink.toolCancels(t); !slices.Equal(got, []string{"bg-1"}) {
+				t.Fatalf("tool.cancel IDs = %v, want [bg-1]", got)
+			}
+			// The resumed connection cannot correlate the result, so the gateway drops it.
+			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"tool.result","id":"bg-1","name":"find","result":{"value":"shelf"}}`)); err != nil {
+				t.Fatalf("late result ended voice: %v", err)
+			}
+			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"again"}`)); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := (<-sent)["clientContent"]; !ok {
+				t.Fatal("abandoned async result reached the resumed connection")
+			}
+			if slices.Contains(sink.kinds(), voicev3.MessageKindError) || sink.wasCanceled() {
+				t.Fatalf("resume ended voice: %v", sink.kinds())
 			}
 		})
 		t.Run("lost connection cancels unresumable work", func(t *testing.T) {
@@ -452,9 +564,10 @@ func TestGeminiBridgeSession(t *testing.T) {
 			if err := <-result; err != nil {
 				t.Fatalf("abandoned tool result ended voice: %v", err)
 			}
-			sink.waitForKind(t, voicev2.MessageKindInterrupted, 1)
-			if sink.pcmLen() != 0 || !slices.Contains(sink.kinds(), voicev2.MessageKindSpeechEnded) {
-				t.Fatalf("abandoned speech continued: audio=%d kinds=%v", sink.pcmLen(), sink.kinds())
+			sink.waitForKind(t, voicev3.MessageKindInterrupted, 1)
+			// The client already answered the abandoned call, so it has nothing to stop.
+			if sink.pcmLen() != 0 || !slices.Contains(sink.kinds(), voicev3.MessageKindSpeechEnded) || slices.Contains(sink.kinds(), voicev3.MessageKindToolCancel) {
+				t.Fatalf("abandoned work: audio=%d kinds=%v", sink.pcmLen(), sink.kinds())
 			}
 			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"user.message","text":"again"}`)); err != nil {
 				t.Fatal(err)
@@ -462,7 +575,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 			if _, ok := (<-sent)["clientContent"]; !ok {
 				t.Fatal("abandoned tool result reached the resumed connection")
 			}
-			if slices.Contains(sink.kinds(), voicev2.MessageKindError) || sink.wasCanceled() {
+			if slices.Contains(sink.kinds(), voicev3.MessageKindError) || sink.wasCanceled() {
 				t.Fatalf("resumed session failed: %v", sink.kinds())
 			}
 		})
@@ -485,7 +598,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			close(connected)
-			sink.waitForKind(t, voicev2.MessageKindError, 1)
+			sink.waitForKind(t, voicev3.MessageKindError, 1)
 			if n := conns.Load(); n != 1 {
 				t.Fatalf("connections = %d", n)
 			}
@@ -512,12 +625,12 @@ func TestGeminiBridgeSession(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		sink.waitForKind(t, voicev2.MessageKindToolCall, 1)
+		sink.waitForKind(t, voicev3.MessageKindToolCall, 1)
 		call := decodeToolCall(t, &sink.captureSink)
 		if call.ID == "" || call.Name != "lookup" || string(call.Args) != `{"key":7}` {
 			t.Fatalf("tool call: %+v", call)
 		}
-		result, err := json.Marshal(&voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"value":"done"}`)})
+		result, err := json.Marshal(&voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"value":"done"}`)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -532,7 +645,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 		if _, ok := response["id"]; ok {
 			t.Fatal("local synthetic tool ID leaked onto provider wire")
 		}
-		sink.waitForKind(t, voicev2.MessageKindSpeechEnded, 1)
+		sink.waitForKind(t, voicev3.MessageKindSpeechEnded, 1)
 		if sink.pcmLen() != 4 || sink.assistantText() != "done" {
 			t.Fatalf("tool continuation: audio=%d text=%q", sink.pcmLen(), sink.assistantText())
 		}
@@ -547,7 +660,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if sink.reasoningText() != "weigh the request" || sink.assistantText() != "hello worldagain" || slices.Contains(sink.kinds(), voicev2.MessageKindSpeechEnded) {
+		if sink.reasoningText() != "weigh the request" || sink.assistantText() != "hello worldagain" || slices.Contains(sink.kinds(), voicev3.MessageKindSpeechEnded) {
 			t.Fatalf("transcript/completion: %q %v", sink.assistantText(), sink.kinds())
 		}
 		if err := s.handleEvent(&genai.RealtimeEvent{Kind: genai.RealtimeEventInterrupted}); err != nil {
@@ -556,12 +669,13 @@ func TestGeminiBridgeSession(t *testing.T) {
 		if sink.pcmLen() != 0 || s.assistantSpeaking {
 			t.Fatal("interruption did not discard pending playback")
 		}
-		for _, event := range []genai.RealtimeEvent{{Kind: genai.RealtimeEventProvider, ProviderEvent: &gemini.ToolCallCancellation{}}, {Kind: genai.RealtimeEventTurnDone}} {
+		// A cancellation that names no pending call has nothing for the client to stop.
+		for _, event := range []genai.RealtimeEvent{{Kind: genai.RealtimeEventToolCallsCancelled, Content: genai.RealtimeContent{ToolCallIDs: []string{"answered"}}}, {Kind: genai.RealtimeEventTurnDone}} {
 			if err := s.handleEvent(&event); err != nil {
 				t.Fatal(err)
 			}
 		}
-		want := []voicev2.MessageKind{voicev2.MessageKindSpeechStarted, voicev2.MessageKindReasoningDelta, voicev2.MessageKindTranscriptDelta, voicev2.MessageKindAssistantTextDelta, voicev2.MessageKindTranscriptDelta, voicev2.MessageKindAssistantTextDelta, voicev2.MessageKindTranscriptDelta, voicev2.MessageKindTranscriptDelta, voicev2.MessageKindAssistantTextDelta, voicev2.MessageKindInterrupted, voicev2.MessageKindInterrupted, voicev2.MessageKindSpeechEnded}
+		want := []voicev3.MessageKind{voicev3.MessageKindSpeechStarted, voicev3.MessageKindReasoningDelta, voicev3.MessageKindTranscriptDelta, voicev3.MessageKindAssistantTextDelta, voicev3.MessageKindTranscriptDelta, voicev3.MessageKindAssistantTextDelta, voicev3.MessageKindTranscriptDelta, voicev3.MessageKindTranscriptDelta, voicev3.MessageKindAssistantTextDelta, voicev3.MessageKindInterrupted, voicev3.MessageKindSpeechEnded}
 		if !slices.Equal(sink.kinds(), want) {
 			t.Fatalf("gateway ordering: %v", sink.kinds())
 		}
@@ -580,7 +694,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		want := []voicev2.MessageKind{voicev2.MessageKindUserSpeechStarted, voicev2.MessageKindTranscriptDelta, voicev2.MessageKindAssistantTextDelta, voicev2.MessageKindTranscriptDelta}
+		want := []voicev3.MessageKind{voicev3.MessageKindUserSpeechStarted, voicev3.MessageKindTranscriptDelta, voicev3.MessageKindAssistantTextDelta, voicev3.MessageKindTranscriptDelta}
 		if !slices.Equal(sink.kinds(), want) {
 			t.Fatalf("gateway ordering: %v, want %v", sink.kinds(), want)
 		}
@@ -639,7 +753,7 @@ func TestGeminiBridgeSession(t *testing.T) {
 		if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","context":{"systemInstruction":"test"}}`)); err != nil {
 			t.Fatal(err)
 		}
-		sink.waitForKind(t, voicev2.MessageKindError, 1)
+		sink.waitForKind(t, voicev3.MessageKindError, 1)
 		if sink.wasCanceled() || sink.pcmLen() != 0 {
 			t.Fatal("failure canceled before error delivery or accepted invalid audio")
 		}
@@ -677,11 +791,11 @@ type geminiTranscriptBarrier struct {
 }
 
 func (s *geminiTranscriptBarrier) sendGatewayMessage(ctx context.Context, data []byte) error {
-	var msg voicev2.TranscriptDelta
+	var msg voicev3.TranscriptDelta
 	if err := json.Unmarshal(data, &msg); err != nil {
 		return err
 	}
-	if msg.Kind == voicev2.MessageKindTranscriptDelta && msg.Text == "stopping" {
+	if msg.Kind == voicev3.MessageKindTranscriptDelta && msg.Text == "stopping" {
 		select {
 		case s.reached <- struct{}{}:
 		case <-ctx.Done():

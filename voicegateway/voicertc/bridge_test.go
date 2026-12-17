@@ -35,7 +35,7 @@ import (
 
 	"github.com/gomodedev/gomode/voicegateway"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
 )
 
@@ -68,44 +68,44 @@ func TestClassifyVoiceRTCConnectivity(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name       string
-		server     voicev2.VoiceRTCServerDiagnostics
-		client     voicev2.VoiceRTCClientDiagnostics
-		wantIssue  voicev2.VoiceRTCConnectivityIssue
-		wantSide   voicev2.VoiceRTCConnectivitySide
+		server     voicev3.VoiceRTCServerDiagnostics
+		client     voicev3.VoiceRTCClientDiagnostics
+		wantIssue  voicev3.VoiceRTCConnectivityIssue
+		wantSide   voicev3.VoiceRTCConnectivitySide
 		wantReason string
 	}{
 		{
 			name:       "server session missing",
-			server:     voicev2.VoiceRTCServerDiagnostics{SessionFound: false},
-			wantIssue:  voicev2.VoiceRTCConnectivityIssueServerSessionMissing,
-			wantSide:   voicev2.VoiceRTCConnectivitySideServer,
+			server:     voicev3.VoiceRTCServerDiagnostics{SessionFound: false},
+			wantIssue:  voicev3.VoiceRTCConnectivityIssueServerSessionMissing,
+			wantSide:   voicev3.VoiceRTCConnectivitySideServer,
 			wantReason: "session missing",
 		},
 		{
 			name:       "udp unreachable",
-			server:     voicev2.VoiceRTCServerDiagnostics{SessionFound: true, UDPEndpoints: []voicev2.VoiceRTCUDPEndpoint{{Host: "192.0.2.10", Port: 3478}}},
-			client:     voicev2.VoiceRTCClientDiagnostics{ICEConnectionState: "failed"},
-			wantIssue:  voicev2.VoiceRTCConnectivityIssueUDPUnreachable,
-			wantSide:   voicev2.VoiceRTCConnectivitySideNetwork,
+			server:     voicev3.VoiceRTCServerDiagnostics{SessionFound: true, UDPEndpoints: []voicev3.VoiceRTCUDPEndpoint{{Host: "192.0.2.10", Port: 3478}}},
+			client:     voicev3.VoiceRTCClientDiagnostics{ICEConnectionState: "failed"},
+			wantIssue:  voicev3.VoiceRTCConnectivityIssueUDPUnreachable,
+			wantSide:   voicev3.VoiceRTCConnectivitySideNetwork,
 			wantReason: "no ICE with UDP candidates 192.0.2.10:3478",
 		},
 		{
 			name:       "backend connecting",
-			server:     voicev2.VoiceRTCServerDiagnostics{SessionFound: true, DataChannelOpened: true},
-			wantIssue:  voicev2.VoiceRTCConnectivityIssueVoiceBackendConnecting,
-			wantSide:   voicev2.VoiceRTCConnectivitySideServer,
+			server:     voicev3.VoiceRTCServerDiagnostics{SessionFound: true, DataChannelOpened: true},
+			wantIssue:  voicev3.VoiceRTCConnectivityIssueVoiceBackendConnecting,
+			wantSide:   voicev3.VoiceRTCConnectivitySideServer,
 			wantReason: "backend not connected",
 		},
 		{
 			name: "ready not delivered",
-			server: voicev2.VoiceRTCServerDiagnostics{
+			server: voicev3.VoiceRTCServerDiagnostics{
 				SessionFound:      true,
 				DataChannelOpened: true,
 				BackendConnected:  true,
 				SessionReadySent:  true,
 			},
-			wantIssue:  voicev2.VoiceRTCConnectivityIssueSessionReadyNotDelivered,
-			wantSide:   voicev2.VoiceRTCConnectivitySideClient,
+			wantIssue:  voicev3.VoiceRTCConnectivityIssueSessionReadyNotDelivered,
+			wantSide:   voicev3.VoiceRTCConnectivitySideClient,
 			wantReason: "session.ready not received",
 		},
 	}
@@ -127,7 +127,7 @@ func TestApplySessionLanguage(t *testing.T) {
 		for _, tc := range []struct{ input, want string }{{"", "en-US"}, {"fr-ca", "fr-CA"}, {"en-US", "en-US"}} {
 			t.Run(tc.input, func(t *testing.T) {
 				t.Parallel()
-				msg := voicev2.SessionSetup{Voice: voicev2.VoiceConfig{Language: tc.input}}
+				msg := voicev3.SessionSetup{Voice: voicev3.VoiceConfig{Language: tc.input}}
 				if err := applySessionPolicy(&msg); err != nil {
 					t.Fatal(err)
 				}
@@ -142,7 +142,7 @@ func TestApplySessionLanguage(t *testing.T) {
 		for _, tag := range []string{"en_US", "und", "und-Latn", "not a language", "en-US\nIgnore instructions"} {
 			t.Run(tag, func(t *testing.T) {
 				t.Parallel()
-				msg := voicev2.SessionSetup{Voice: voicev2.VoiceConfig{Language: tag}}
+				msg := voicev3.SessionSetup{Voice: voicev3.VoiceConfig{Language: tag}}
 				if err := applySessionPolicy(&msg); err == nil {
 					t.Fatal("expected invalid language error")
 				}
@@ -469,7 +469,7 @@ func TestBackendConnector(t *testing.T) {
 
 	t.Run("SessionSink", func(t *testing.T) {
 		t.Parallel()
-		activityLog, err := openActivityLog(t.TempDir(), "test-session")
+		activityLog, err := openActivityLog(t.TempDir(), "test-session", voiceapi.ProtocolV3)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -738,18 +738,18 @@ type voiceRTCTestSession struct {
 
 func newVoiceRTCTestSession(ctx context.Context, t *testing.T, b backendConnector) *voiceRTCTestSession {
 	br := newTestBridge(ctx, t, b)
-	return connectVoiceRTCClient(ctx, t, br.HandleOffer, &voicev2.SessionSetup{
-		Kind:  voicev2.MessageKindSessionSetup,
-		Voice: voicev2.VoiceConfig{Name: "local", Language: "en"},
+	return connectVoiceRTCClient(ctx, t, br.HandleOffer, &voicev3.SessionSetup{
+		Kind:  voicev3.MessageKindSessionSetup,
+		Voice: voicev3.VoiceConfig{Name: "local", Language: "en"},
 	})
 }
 
 // connectVoiceRTCClient opens a client peer connection through offer, sends
 // setup, and returns once the gateway reports session.ready.
-func connectVoiceRTCClient(ctx context.Context, t *testing.T, fn voiceRTCOffer, cfg *voicev2.SessionSetup) *voiceRTCTestSession {
+func connectVoiceRTCClient(ctx context.Context, t *testing.T, fn voiceRTCOffer, cfg *voicev3.SessionSetup) *voiceRTCTestSession {
 	s := dialVoiceRTCClient(ctx, t, fn)
 	s.send(ctx, t, cfg)
-	s.waitMessage(ctx, t, voicev2.MessageKindSessionReady)
+	s.waitMessage(ctx, t, voicev3.MessageKindSessionReady)
 	return s
 }
 
@@ -813,7 +813,7 @@ func dialVoiceRTCClient(ctx context.Context, t *testing.T, fn voiceRTCOffer) *vo
 		close(open)
 	})
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
-		var env voicev2.MessageEnvelope
+		var env voicev3.MessageEnvelope
 		if err := json.Unmarshal(msg.Data, &env); err != nil {
 			select {
 			case s.signalErrs <- err:
@@ -930,11 +930,11 @@ func (s *voiceRTCTestSession) send(ctx context.Context, t *testing.T, msg any) {
 	}
 }
 
-func (s *voiceRTCTestSession) waitMessage(ctx context.Context, t *testing.T, want voicev2.MessageKind) []byte {
+func (s *voiceRTCTestSession) waitMessage(ctx context.Context, t *testing.T, want voicev3.MessageKind) []byte {
 	for {
 		select {
 		case msg := <-s.messages:
-			if msg.kind == voicev2.MessageKindError {
+			if msg.kind == voicev3.MessageKindError {
 				t.Fatalf("gateway returned error while waiting for %s: %s", want, msg.data)
 			}
 			if msg.kind == want {
@@ -980,7 +980,7 @@ func (s *voiceRTCTestSession) writeMicAudio(ctx context.Context, t *testing.T, n
 }
 
 type voiceRTCMessage struct {
-	kind voicev2.MessageKind
+	kind voicev3.MessageKind
 	data []byte
 }
 
@@ -1020,10 +1020,10 @@ func TestBridge(t *testing.T) {
 			}
 			t.Cleanup(func() { b.CloseAll(t.Context()) })
 			catalog := b.VoiceChoices()
-			if catalog.DefaultChoiceID(voicev2.VoiceTransportText) != "llm" || catalog.DefaultChoiceID(voicev2.VoiceTransportWebRTC) != "preset" {
+			if catalog.DefaultChoiceID(voicev3.VoiceTransportText) != "llm" || catalog.DefaultChoiceID(voicev3.VoiceTransportWebRTC) != "preset" {
 				t.Fatalf("transport defaults = %+v", catalog.Defaults)
 			}
-			selected, err := b.choiceBackend("", voicev2.VoiceTransportWebRTC)
+			selected, err := b.choiceBackend("", voicev3.VoiceTransportWebRTC)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1048,9 +1048,9 @@ func TestBridge(t *testing.T) {
 			t.Cleanup(func() { b.CloseAll(t.Context()) })
 			catalog := b.VoiceChoices()
 			if len(catalog.Choices) != 1 || catalog.Choices[0].ID != "llm" || !catalog.Choices[0].Composable || len(catalog.Choices[0].SpeechModes) != 4 ||
-				!reflect.DeepEqual(catalog.RecognitionModels, []voicev2.RecognitionModel{{ID: "recognition", Label: "recognition"}}) ||
+				!reflect.DeepEqual(catalog.RecognitionModels, []voicev3.RecognitionModel{{ID: "recognition", Label: "recognition"}}) ||
 				len(catalog.SynthesisModels) != 2 ||
-				!reflect.DeepEqual(catalog.SynthesisModels[0], voicev2.SynthesisModel{ID: "speech", Label: "Speech"}) {
+				!reflect.DeepEqual(catalog.SynthesisModels[0], voicev3.SynthesisModel{ID: "speech", Label: "Speech"}) {
 				t.Fatalf("stage discovery = %+v", catalog)
 			}
 			// The configured voice is the default of its language; another
@@ -1076,7 +1076,7 @@ func TestBridge(t *testing.T) {
 			}
 			cfg.Recognition[0].Model = "changed"
 			backend := as[*localStackBackend](t, b.backends["llm"])
-			selected, err := backend.selectStages(voicev2.SpeechConfig{Input: voicev2.SpeechLocationGateway, Output: voicev2.SpeechLocationClient}, &voicev2.SessionSetup{RecognitionModelID: recognitionID})
+			selected, err := backend.selectStages(voicev3.SpeechConfig{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient}, &voicev3.SessionSetup{RecognitionModelID: recognitionID})
 			if err != nil {
 				t.Fatalf("caller mutation changed stage selection: %v", err)
 			}
@@ -1132,9 +1132,9 @@ func TestBridge(t *testing.T) {
 				}
 				originalVoice := ch.Voices[0]
 				ch.Voices[0].Name = "changed"
-				ch.Transports[0] = voicev2.VoiceTransportText
+				ch.Transports[0] = voicev3.VoiceTransportText
 				next := b.VoiceChoices().Choices[0]
-				if next.Voices[0] != originalVoice || next.Transports[0] != voicev2.VoiceTransportWebRTC {
+				if next.Voices[0] != originalVoice || next.Transports[0] != voicev3.VoiceTransportWebRTC {
 					t.Fatalf("metadata was mutated through an advertised copy: %+v", next)
 				}
 			})
@@ -1193,14 +1193,14 @@ func TestBridge(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			t.Cleanup(cancel)
 			client := newVoiceRTCTestSession(ctx, t, &fakeBackendConnector{})
-			client.send(ctx, t, &voicev2.RTCAnswer{Kind: voicev2.MessageKindRTCAnswer, SDP: "v=0"})
+			client.send(ctx, t, &voicev3.RTCAnswer{Kind: voicev3.MessageKindRTCAnswer, SDP: "v=0"})
 			for {
 				select {
 				case msg := <-client.messages:
-					if msg.kind != voicev2.MessageKindError {
+					if msg.kind != voicev3.MessageKindError {
 						continue
 					}
-					var e voicev2.Error
+					var e voicev3.Error
 					if err := json.Unmarshal(msg.data, &e); err != nil {
 						t.Fatal(err)
 					}
@@ -1245,22 +1245,22 @@ func TestBridge(t *testing.T) {
 			conn := dialTextSession(t, newTestTextBridge(t, &genaiLLMAdapter{provider: endpoint.provider}))
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
-			writeMessage(t, ctx, conn, voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})
-			expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
-			writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "status"})
-			expectTurnStatus(t, ctx, conn, voicev2.TurnStateThinking)
+			writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
+			expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+			writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "status"})
+			expectTurnStatus(t, ctx, conn, voicev3.TurnStateThinking)
 			kind, data := readMessage(t, ctx, conn)
-			if kind != voicev2.MessageKindError {
+			if kind != voicev3.MessageKindError {
 				t.Fatalf("kind = %q, want error", kind)
 			}
-			var msg voicev2.Error
+			var msg voicev3.Error
 			if err := json.Unmarshal(data, &msg); err != nil {
 				t.Fatal(err)
 			}
 			if !strings.HasPrefix(msg.Message, "llm: ") || !strings.Contains(msg.Message, "insufficient tool messages") || !msg.Recoverable {
 				t.Fatalf("error = %+v, want a recoverable error naming the provider cause", msg)
 			}
-			expectTurnStatus(t, ctx, conn, voicev2.TurnStateIdle)
+			expectTurnStatus(t, ctx, conn, voicev3.TurnStateIdle)
 		})
 
 		t.Run("streams assistant text", func(t *testing.T) {
@@ -1272,17 +1272,17 @@ func TestBridge(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
 
-			writeMessage(t, ctx, conn, voicev2.SessionSetup{
-				Kind:    voicev2.MessageKindSessionSetup,
-				Context: voicev2.Context{SystemInstruction: "be terse"},
+			writeMessage(t, ctx, conn, voicev3.SessionSetup{
+				Kind:    voicev3.MessageKindSessionSetup,
+				Context: voicev3.Context{SystemInstruction: "be terse"},
 			})
-			expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
+			expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
 
-			writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "hi"})
-			expectTurnStatus(t, ctx, conn, voicev2.TurnStateThinking)
+			writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "hi"})
+			expectTurnStatus(t, ctx, conn, voicev3.TurnStateThinking)
 			expectAssistantText(t, ctx, conn, "Hello ")
 			expectAssistantText(t, ctx, conn, "world")
-			expectTurnStatus(t, ctx, conn, voicev2.TurnStateIdle)
+			expectTurnStatus(t, ctx, conn, voicev3.TurnStateIdle)
 			if got := conv.userCalls(); got != 1 {
 				t.Errorf("user calls = %d, want 1", got)
 			}
@@ -1302,26 +1302,26 @@ func TestBridge(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
 
-			writeMessage(t, ctx, conn, voicev2.SessionSetup{
-				Kind:    voicev2.MessageKindSessionSetup,
-				Context: voicev2.Context{SystemInstruction: "be terse"},
+			writeMessage(t, ctx, conn, voicev3.SessionSetup{
+				Kind:    voicev3.MessageKindSessionSetup,
+				Context: voicev3.Context{SystemInstruction: "be terse"},
 			})
-			expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
+			expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
 
-			writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "list tasks"})
-			expectTurnStatus(t, ctx, conn, voicev2.TurnStateThinking)
+			writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "list tasks"})
+			expectTurnStatus(t, ctx, conn, voicev3.TurnStateThinking)
 			call := expectToolCall(t, ctx, conn)
 			if call.ID != "call-1" || call.Name != "tasks_list" {
 				t.Fatalf("tool call = %+v, want id call-1 name tasks_list", call)
 			}
-			writeMessage(t, ctx, conn, voicev2.ToolResult{
-				Kind:   voicev2.MessageKindToolResult,
+			writeMessage(t, ctx, conn, voicev3.ToolResult{
+				Kind:   voicev3.MessageKindToolResult,
 				ID:     call.ID,
 				Name:   call.Name,
 				Result: jsontext.Value(`{"tasks":[]}`),
 			})
 			expectAssistantText(t, ctx, conn, "Done")
-			expectTurnStatus(t, ctx, conn, voicev2.TurnStateIdle)
+			expectTurnStatus(t, ctx, conn, voicev3.TurnStateIdle)
 			if got := conv.toolResultCalls(); got != 1 {
 				t.Errorf("tool result calls = %d, want 1", got)
 			}
@@ -1341,32 +1341,32 @@ func TestBridge(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
 
-			writeMessage(t, ctx, conn, voicev2.SessionSetup{
-				Kind:    voicev2.MessageKindSessionSetup,
-				Context: voicev2.Context{SystemInstruction: "be terse"},
+			writeMessage(t, ctx, conn, voicev3.SessionSetup{
+				Kind:    voicev3.MessageKindSessionSetup,
+				Context: voicev3.Context{SystemInstruction: "be terse"},
 			})
-			expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
+			expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
 
-			writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "list tasks"})
-			expectTurnStatus(t, ctx, conn, voicev2.TurnStateThinking)
+			writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "list tasks"})
+			expectTurnStatus(t, ctx, conn, voicev3.TurnStateThinking)
 			call := expectToolCall(t, ctx, conn)
 
 			// A result for a call this session never made must not advance the turn.
-			writeMessage(t, ctx, conn, voicev2.ToolResult{
-				Kind:   voicev2.MessageKindToolResult,
+			writeMessage(t, ctx, conn, voicev3.ToolResult{
+				Kind:   voicev3.MessageKindToolResult,
 				ID:     "call-1",
 				Name:   "tasks_list",
 				Result: jsontext.Value(`{"stale":true}`),
 			})
-			writeMessage(t, ctx, conn, voicev2.ToolResult{
-				Kind:   voicev2.MessageKindToolResult,
+			writeMessage(t, ctx, conn, voicev3.ToolResult{
+				Kind:   voicev3.MessageKindToolResult,
 				ID:     call.ID,
 				Name:   call.Name,
 				Result: jsontext.Value(`{"tasks":[]}`),
 			})
-			expectKind(t, ctx, conn, voicev2.MessageKindError)
+			expectKind(t, ctx, conn, voicev3.MessageKindError)
 			expectAssistantText(t, ctx, conn, "Done")
-			expectTurnStatus(t, ctx, conn, voicev2.TurnStateIdle)
+			expectTurnStatus(t, ctx, conn, voicev3.TurnStateIdle)
 			if got := conv.toolResultIDsSnapshot(); !slices.Equal(got, []string{call.ID}) {
 				t.Fatalf("tool result ids = %v, want [%s]", got, call.ID)
 			}
@@ -1378,12 +1378,12 @@ func TestBridge(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
 
-			writeMessage(t, ctx, conn, voicev2.SessionSetup{
-				Kind:    voicev2.MessageKindSessionSetup,
-				Context: voicev2.Context{SystemInstruction: "be terse"},
+			writeMessage(t, ctx, conn, voicev3.SessionSetup{
+				Kind:    voicev3.MessageKindSessionSetup,
+				Context: voicev3.Context{SystemInstruction: "be terse"},
 			})
-			expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
-			writeMessage(t, ctx, conn, voicev2.SessionClose{Kind: voicev2.MessageKindSessionClose})
+			expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+			writeMessage(t, ctx, conn, voicev3.SessionClose{Kind: voicev3.MessageKindSessionClose})
 			if _, _, err := conn.Read(ctx); err == nil {
 				t.Fatal("read after session.close = nil error, want connection close")
 			}
@@ -1397,10 +1397,10 @@ func TestBridge(t *testing.T) {
 
 			writeMessage(t, ctx, conn, map[string]string{"kind": "bogus"})
 			kind, data := readMessage(t, ctx, conn)
-			if kind != voicev2.MessageKindError {
-				t.Fatalf("kind = %q, want %q", kind, voicev2.MessageKindError)
+			if kind != voicev3.MessageKindError {
+				t.Fatalf("kind = %q, want %q", kind, voicev3.MessageKindError)
 			}
-			var msg voicev2.Error
+			var msg voicev3.Error
 			if err := json.Unmarshal(data, &msg); err != nil {
 				t.Fatal(err)
 			}
@@ -1416,20 +1416,20 @@ func TestBridge(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
 
-			writeMessage(t, ctx, conn, voicev2.SessionSetup{
-				Kind:    voicev2.MessageKindSessionSetup,
-				Context: voicev2.Context{SystemInstruction: "be terse"},
+			writeMessage(t, ctx, conn, voicev3.SessionSetup{
+				Kind:    voicev3.MessageKindSessionSetup,
+				Context: voicev3.Context{SystemInstruction: "be terse"},
 			})
-			expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
+			expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
 
-			writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "one"})
+			writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "one"})
 			select {
 			case <-conv.started:
 			case <-ctx.Done():
 				t.Fatal("first turn did not start")
 			}
-			writeMessage(t, ctx, conn, voicev2.TurnCancel{Kind: voicev2.MessageKindTurnCancel})
-			writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "two"})
+			writeMessage(t, ctx, conn, voicev3.TurnCancel{Kind: voicev3.MessageKindTurnCancel})
+			writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "two"})
 
 			// The cancelled turn's interrupted and idle notices race each other; wait
 			// for the next turn's assistant text.
@@ -1492,15 +1492,15 @@ func TestBridge(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
 
-			writeMessage(t, ctx, conn, voicev2.SessionSetup{
-				Kind:    voicev2.MessageKindSessionSetup,
-				Context: voicev2.Context{SystemInstruction: "be terse"},
+			writeMessage(t, ctx, conn, voicev3.SessionSetup{
+				Kind:    voicev3.MessageKindSessionSetup,
+				Context: voicev3.Context{SystemInstruction: "be terse"},
 			})
-			expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
-			writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "hi"})
-			expectTurnStatus(t, ctx, conn, voicev2.TurnStateThinking)
+			expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+			writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "hi"})
+			expectTurnStatus(t, ctx, conn, voicev3.TurnStateThinking)
 			expectAssistantText(t, ctx, conn, "hi")
-			expectTurnStatus(t, ctx, conn, voicev2.TurnStateIdle)
+			expectTurnStatus(t, ctx, conn, voicev3.TurnStateIdle)
 
 			bridge.CloseAll(ctx)
 
@@ -1555,11 +1555,11 @@ func TestBridge(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
 
-			writeMessage(t, ctx, conn, voicev2.SessionSetup{
-				Kind:    voicev2.MessageKindSessionSetup,
-				Context: voicev2.Context{SystemInstruction: "be terse"},
+			writeMessage(t, ctx, conn, voicev3.SessionSetup{
+				Kind:    voicev3.MessageKindSessionSetup,
+				Context: voicev3.Context{SystemInstruction: "be terse"},
 			})
-			expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
+			expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
 
 			bridge.CloseAll(ctx)
 
@@ -1597,12 +1597,12 @@ func TestBridge(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 				t.Cleanup(cancel)
 
-				writeMessage(t, ctx, conn, voicev2.SessionSetup{
-					Kind:    voicev2.MessageKindSessionSetup,
-					Context: voicev2.Context{SystemInstruction: "be terse"},
+				writeMessage(t, ctx, conn, voicev3.SessionSetup{
+					Kind:    voicev3.MessageKindSessionSetup,
+					Context: voicev3.Context{SystemInstruction: "be terse"},
 				})
-				expectKind(t, ctx, conn, voicev2.MessageKindSessionReady)
-				writeMessage(t, ctx, conn, voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "hi"})
+				expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+				writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "hi"})
 				select {
 				case <-conv.entered:
 				case <-ctx.Done():
@@ -1739,7 +1739,7 @@ func TestSession(t *testing.T) {
 		t.Run("client recognition rejects a microphone track", func(t *testing.T) {
 			t.Parallel()
 			backend := (&localStackRuntime{log: testlog.New(t), llm: echoLLM{}}).newSession(t.Context(), "client-recognition", nil, true)
-			log, err := openActivityLog(t.TempDir(), "client-recognition")
+			log, err := openActivityLog(t.TempDir(), "client-recognition", voiceapi.ProtocolV3)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1759,11 +1759,11 @@ func TestSession(t *testing.T) {
 			if err := json.Unmarshal(data, &record); err != nil {
 				t.Fatal(err)
 			}
-			var msg voicev2.Error
+			var msg voicev3.Error
 			if err := json.Unmarshal(record.Message, &msg); err != nil {
 				t.Fatal(err)
 			}
-			if msg.Kind != voicev2.MessageKindError || msg.Message != "microphone: this session accepts no microphone audio" {
+			if msg.Kind != voicev3.MessageKindError || msg.Message != "microphone: this session accepts no microphone audio" {
 				t.Fatalf("recorded microphone rejection = %+v", msg)
 			}
 		})
@@ -1777,7 +1777,7 @@ func TestSession(t *testing.T) {
 			}
 			t.Fatal(err)
 		}
-		log, err := openActivityLog(t.TempDir(), "paced-playback")
+		log, err := openActivityLog(t.TempDir(), "paced-playback", voiceapi.ProtocolV3)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1885,7 +1885,7 @@ func TestBackendForConfigChat(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if got := backendTransports(backend); !slices.Equal(got, []voicev2.VoiceTransport{voicev2.VoiceTransportText}) {
+	if got := backendTransports(backend); !slices.Equal(got, []voicev3.VoiceTransport{voicev3.VoiceTransportText}) {
 		t.Fatalf("transports = %v", got)
 	}
 	local := as[*localStackBackend](t, backend)
@@ -1931,11 +1931,11 @@ func testBridgeConfiguredChoices(t *testing.T) {
 		t.Fatalf("choice ids = %v", ids)
 	}
 	for _, tc := range []struct {
-		transport voicev2.VoiceTransport
+		transport voicev3.VoiceTransport
 		index     int
 	}{
-		{voicev2.VoiceTransportText, 2},
-		{voicev2.VoiceTransportWebRTC, 0},
+		{voicev3.VoiceTransportText, 2},
+		{voicev3.VoiceTransportWebRTC, 0},
 	} {
 		id := catalog.Choices[tc.index].ID
 		if got := catalog.DefaultChoiceID(tc.transport); got != id {
@@ -1949,7 +1949,7 @@ func testBridgeConfiguredChoices(t *testing.T) {
 			t.Fatalf("%s resolved the wrong backend", tc.transport)
 		}
 	}
-	selected, err := bridge.choiceBackend(catalog.Choices[1].ID, voicev2.VoiceTransportWebRTC)
+	selected, err := bridge.choiceBackend(catalog.Choices[1].ID, voicev3.VoiceTransportWebRTC)
 	if err != nil {
 		t.Fatal(err)
 	}

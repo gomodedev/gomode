@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,7 +25,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/gomodedev/gomode"
 	"github.com/gomodedev/gomode/internal/testlog"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	"github.com/gomodedev/gomode/mcp"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 func TestFixtureFrontendPreparation(t *testing.T) {
@@ -175,7 +177,7 @@ func TestFixtureServesSettings(t *testing.T) {
 func TestFixtureVoiceChoices(t *testing.T) {
 	t.Parallel()
 	srv := newFixture(t)
-	resp, err := httpGet(t, srv.URL+"/api/voicegateway/v2/voice/choices")
+	resp, err := httpGet(t, srv.URL+"/api/voicegateway/v3/voice/choices")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,16 +185,16 @@ func TestFixtureVoiceChoices(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
-	var catalog voicev2.VoiceChoicesResp
+	var catalog voicev3.VoiceChoicesResp
 	if err := json.UnmarshalRead(resp.Body, &catalog); err != nil {
 		t.Fatal(err)
 	}
-	if len(catalog.Choices) != 1 || catalog.Choices[0].ID != catalog.DefaultChoiceID(voicev2.VoiceTransportText) ||
-		catalog.Choices[0].ID != catalog.DefaultChoiceID(voicev2.VoiceTransportWebRTC) {
+	if len(catalog.Choices) != 1 || catalog.Choices[0].ID != catalog.DefaultChoiceID(voicev3.VoiceTransportText) ||
+		catalog.Choices[0].ID != catalog.DefaultChoiceID(voicev3.VoiceTransportWebRTC) {
 		t.Fatalf("catalog must select its single fixture choice: %+v", catalog)
 	}
 	choice := catalog.Choices[0]
-	if got := choice.Transports; len(got) != 2 || got[0] != voicev2.VoiceTransportText || got[1] != voicev2.VoiceTransportWebRTC {
+	if got := choice.Transports; len(got) != 2 || got[0] != voicev3.VoiceTransportText || got[1] != voicev3.VoiceTransportWebRTC {
 		t.Fatalf("fixture transports = %v, want text and WebRTC", got)
 	}
 	// Android resolves mixed stage owners only for a composable choice listing them and their models.
@@ -248,7 +250,7 @@ func TestFixtureMCPResultsAreComplete(t *testing.T) {
 func TestFixtureMCPUnknownMethod(t *testing.T) {
 	t.Parallel()
 	srv := newFixture(t)
-	body := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{}}`
+	body := `{"jsonrpc":"2.0","id":3,"method":"prompts/list","params":{}}`
 	resp, err := httpPost(t, srv.URL+"/api/mcp", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -263,12 +265,41 @@ func TestFixtureMCPUnknownMethod(t *testing.T) {
 	}
 }
 
+// TestFixtureToolCall checks the read-only tool clients declare async:
+// it answers no caller that abandons it, and records the cancellation.
+func TestFixtureToolCall(t *testing.T) {
+	t.Parallel()
+	t.Run("cancelled", func(t *testing.T) {
+		t.Parallel()
+		f := &fixture{log: testlog.New(t)}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if result, ok := f.callTool(ctx, fixtureLookupTool); ok {
+			t.Fatalf("abandoned lookup answered %+v", result)
+		}
+		if got := f.stats.MCPToolCallsCancelled; !slices.Equal(got, []string{fixtureLookupTool}) {
+			t.Fatalf("cancelled = %q", got)
+		}
+	})
+	t.Run("note", func(t *testing.T) {
+		t.Parallel()
+		f := &fixture{log: testlog.New(t)}
+		result, ok := f.callTool(t.Context(), fixtureNoteTool)
+		if r, isResult := result.(mcp.ToolCallResult); !ok || !isResult || r.IsError {
+			t.Fatalf("note = %+v, %v", result, ok)
+		}
+		if got := f.stats.MCPToolCalls; !slices.Equal(got, []string{fixtureNoteTool}) {
+			t.Fatalf("calls = %q", got)
+		}
+	})
+}
+
 // TestFixtureTextSession drives the message sequence the app performs on connect.
 func TestFixtureTextSession(t *testing.T) {
 	t.Parallel()
 	srv := newFixture(t)
 	ctx := t.Context()
-	conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/voicegateway/v2/voice/text", nil)
+	conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/voicegateway/v3/voice/text", nil)
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
@@ -286,40 +317,60 @@ func TestFixtureTextSession(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	read := func() voicev2.MessageEnvelope {
+	read := func() voicev3.MessageEnvelope {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var env voicev2.MessageEnvelope
+		var env voicev3.MessageEnvelope
 		if err := json.Unmarshal(data, &env); err != nil {
 			t.Fatal(err)
 		}
 		return env
 	}
 
-	write(voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup})
-	if got := read().Kind; got != voicev2.MessageKindSessionReady {
-		t.Fatalf("after setup: kind = %q, want %q", got, voicev2.MessageKindSessionReady)
+	write(voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
+	if got := read().Kind; got != voicev3.MessageKindSessionReady {
+		t.Fatalf("after setup: kind = %q, want %q", got, voicev3.MessageKindSessionReady)
 	}
 
-	write(voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "hi"})
-	want := []voicev2.MessageKind{
-		voicev2.MessageKindTurnStatus,
-		voicev2.MessageKindAssistantTextDelta,
-		voicev2.MessageKindTurnStatus,
+	write(voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "hi"})
+	want := []voicev3.MessageKind{
+		voicev3.MessageKindTurnStatus,
+		voicev3.MessageKindAssistantTextDelta,
+		voicev3.MessageKindTurnStatus,
 	}
 	for i, kind := range want {
 		if got := read().Kind; got != kind {
 			t.Fatalf("turn message %d: kind = %q, want %q", i, got, kind)
 		}
 	}
+
+	resp, err = httpPost(t, srv.URL+"/fixture/cancel", strings.NewReader(`{"id":"call-1"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("cancel: HTTP %d", resp.StatusCode)
+	}
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cancel voicev3.ToolCancel
+	if err := json.Unmarshal(data, &cancel); err != nil {
+		t.Fatal(err)
+	}
+	if cancel.Kind != voicev3.MessageKindToolCancel || cancel.ID != "call-1" {
+		t.Fatalf("cancel = %s", data)
+	}
 }
 
 func TestFixtureRejectsInvalidOffer(t *testing.T) {
 	t.Parallel()
 	srv := newFixture(t)
-	resp, err := httpPost(t, srv.URL+"/api/voicegateway/v2/voice/rtc/offer", bytes.NewReader([]byte(`{"sdp":"v=0"}`)))
+	resp, err := httpPost(t, srv.URL+"/api/voicegateway/v3/voice/rtc/offer", bytes.NewReader([]byte(`{"sdp":"v=0"}`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,17 +495,17 @@ func TestProductionGateway(t *testing.T) {
 
 	t.Run("advertises the production choice with gateway stages", func(t *testing.T) {
 		t.Parallel()
-		resp, err := httpGet(t, srv.URL+"/api/voicegateway/v2/voice/choices")
+		resp, err := httpGet(t, srv.URL+"/api/voicegateway/v3/voice/choices")
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = resp.Body.Close() })
-		var catalog voicev2.VoiceChoicesResp
+		var catalog voicev3.VoiceChoicesResp
 		if err := json.UnmarshalRead(resp.Body, &catalog); err != nil {
 			t.Fatal(err)
 		}
 		if len(catalog.Choices) != 1 || catalog.Choices[0].ID != "production" ||
-			catalog.DefaultChoiceID(voicev2.VoiceTransportWebRTC) != "production" {
+			catalog.DefaultChoiceID(voicev3.VoiceTransportWebRTC) != "production" {
 			t.Fatalf("production catalog = %+v", catalog)
 		}
 		if len(catalog.RecognitionModels) != 1 || catalog.RecognitionModels[0].ID != "production-asr" {

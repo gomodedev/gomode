@@ -26,7 +26,7 @@ import (
 	"golang.org/x/text/language/display"
 
 	"github.com/gomodedev/gomode/voicegateway"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // Local stack tuning. These bound the placeholder VAD/segmentation and TTS
@@ -147,7 +147,7 @@ type llmConversation interface {
 
 // llmAdapter builds conversations bound to a session's system instruction and tools.
 type llmAdapter interface {
-	newConversation(systemInstruction string, tools []voicev2.ToolDeclaration, includeReasoning bool) llmConversation
+	newConversation(systemInstruction string, tools []voicev3.ToolDeclaration, includeReasoning bool) llmConversation
 }
 
 // ttsAdapter streams S16LE mono PCM at backendOutputSampleRate from text
@@ -171,7 +171,7 @@ func (noVoiceSelection) sessionVoice(string, string) (string, error) { return ""
 // localStackBackend acquires a session-pinned lazy runtime for every connection.
 type localStackBackend struct {
 	variants    []speechStackVariant
-	defaults    voicev2.SpeechConfig
+	defaults    voicev3.SpeechConfig
 	composition *speechComposition
 	// closed is protected by composition.pool.mu.
 	closed bool
@@ -206,24 +206,24 @@ func (b *localStackBackend) connect(ctx context.Context, sessionID string, sink 
 	return newNegotiatedStackSession(ctx, b, nil, sessionID, sink, false), nil
 }
 
-func (b *localStackBackend) speechModes() []voicev2.SpeechConfig {
+func (b *localStackBackend) speechModes() []voicev3.SpeechConfig {
 	if b.composition == nil {
-		out := make([]voicev2.SpeechConfig, 0, len(b.variants))
+		out := make([]voicev3.SpeechConfig, 0, len(b.variants))
 		for _, v := range b.variants {
 			out = append(out, v.speech)
 		}
 		return out
 	}
-	var out []voicev2.SpeechConfig
-	for _, input := range []voicev2.SpeechLocation{voicev2.SpeechLocationGateway, voicev2.SpeechLocationClient} {
-		for _, output := range []voicev2.SpeechLocation{voicev2.SpeechLocationGateway, voicev2.SpeechLocationClient} {
-			if input == voicev2.SpeechLocationGateway && len(b.composition.pool.recognition) == 0 {
+	var out []voicev3.SpeechConfig
+	for _, input := range []voicev3.SpeechLocation{voicev3.SpeechLocationGateway, voicev3.SpeechLocationClient} {
+		for _, output := range []voicev3.SpeechLocation{voicev3.SpeechLocationGateway, voicev3.SpeechLocationClient} {
+			if input == voicev3.SpeechLocationGateway && len(b.composition.pool.recognition) == 0 {
 				continue
 			}
-			if output == voicev2.SpeechLocationGateway && len(b.composition.pool.synthesis) == 0 {
+			if output == voicev3.SpeechLocationGateway && len(b.composition.pool.synthesis) == 0 {
 				continue
 			}
-			out = append(out, voicev2.SpeechConfig{Input: input, Output: output})
+			out = append(out, voicev3.SpeechConfig{Input: input, Output: output})
 		}
 	}
 	return out
@@ -234,16 +234,16 @@ func (b *localStackBackend) newTextSession(ctx context.Context, sessionID string
 	return newNegotiatedStackSession(ctx, b, nil, sessionID, sink, true)
 }
 
-func (b *localStackBackend) selectStages(speech voicev2.SpeechConfig, setup *voicev2.SessionSetup) (*lazyLocalStack, error) {
+func (b *localStackBackend) selectStages(speech voicev3.SpeechConfig, setup *voicev3.SessionSetup) (*lazyLocalStack, error) {
 	c := b.composition
 	cfg := voicegateway.PipelineConfig{LLM: c.llm, TextOnly: speech == clientSpeechConfig()}
-	if setup.RecognitionModelID != "" && speech.Input != voicev2.SpeechLocationGateway {
+	if setup.RecognitionModelID != "" && speech.Input != voicev3.SpeechLocationGateway {
 		return nil, errors.New("recognitionModelID requires gateway recognition")
 	}
-	if setup.SynthesisModelID != "" && speech.Output != voicev2.SpeechLocationGateway {
+	if setup.SynthesisModelID != "" && speech.Output != voicev3.SpeechLocationGateway {
 		return nil, errors.New("synthesisModelID requires gateway synthesis")
 	}
-	if speech.Input == voicev2.SpeechLocationGateway {
+	if speech.Input == voicev3.SpeechLocationGateway {
 		found := false
 		for _, a := range c.pool.recognition {
 			if setup.RecognitionModelID == "" || setup.RecognitionModelID == a.ID {
@@ -256,7 +256,7 @@ func (b *localStackBackend) selectStages(speech voicev2.SpeechConfig, setup *voi
 			return nil, fmt.Errorf("recognition model %q is unavailable", setup.RecognitionModelID)
 		}
 	}
-	if speech.Output == voicev2.SpeechLocationGateway {
+	if speech.Output == voicev3.SpeechLocationGateway {
 		found := false
 		for i := range c.pool.synthesis {
 			if a := &c.pool.synthesis[i]; setup.SynthesisModelID == "" || setup.SynthesisModelID == a.ID {
@@ -427,13 +427,13 @@ type localStackSession struct {
 }
 
 func (s *localStackSession) acceptClientMessage(ctx context.Context, data []byte) error {
-	var env voicev2.MessageEnvelope
+	var env voicev3.MessageEnvelope
 	if err := json.Unmarshal(data, &env); err != nil {
 		return fmt.Errorf("decode gateway message: %w", err)
 	}
 	switch env.Kind {
-	case voicev2.MessageKindSessionSetup:
-		var msg voicev2.SessionSetup
+	case voicev3.MessageKindSessionSetup:
+		var msg voicev3.SessionSetup
 		if err := json.Unmarshal(data, &msg); err != nil {
 			return fmt.Errorf("decode session.setup: %w", err)
 		}
@@ -471,8 +471,8 @@ func (s *localStackSession) acceptClientMessage(ctx context.Context, data []byte
 		s.events.Unlock()
 		s.sink.backendReady(ctx)
 		return nil
-	case voicev2.MessageKindContextUpdate:
-		var msg voicev2.ContextUpdate
+	case voicev3.MessageKindContextUpdate:
+		var msg voicev3.ContextUpdate
 		if err := json.Unmarshal(data, &msg); err != nil {
 			return fmt.Errorf("decode context.update: %w", err)
 		}
@@ -495,25 +495,25 @@ func (s *localStackSession) acceptClientMessage(ctx context.Context, data []byte
 		}
 		s.events.Unlock()
 		return nil
-	case voicev2.MessageKindUserMessage:
-		var msg voicev2.UserMessage
+	case voicev3.MessageKindUserMessage:
+		var msg voicev3.UserMessage
 		if err := json.Unmarshal(data, &msg); err != nil {
 			return fmt.Errorf("decode user.message: %w", err)
 		}
 		s.startUserMessage(ctx, msg.Text)
 		return nil
-	case voicev2.MessageKindToolResult:
-		var msg voicev2.ToolResult
+	case voicev3.MessageKindToolResult:
+		var msg voicev3.ToolResult
 		if err := json.Unmarshal(data, &msg); err != nil {
 			return fmt.Errorf("decode tool.result: %w", err)
 		}
 		s.deliverToolResult(ctx, toolResultMsg{id: msg.ID, name: msg.Name, result: msg.Result})
 		return nil
-	case voicev2.MessageKindTurnCancel:
+	case voicev3.MessageKindTurnCancel:
 		s.cancelLiveTranscriptions()
-		s.bargeIn(voicev2.InterruptSourceUser, "turn cancelled")
+		s.bargeIn("turn cancelled")
 		return nil
-	case voicev2.MessageKindSessionClose:
+	case voicev3.MessageKindSessionClose:
 		return errSessionClosed
 	default:
 		return fmt.Errorf("unsupported gateway message kind %q", env.Kind)
@@ -577,7 +577,7 @@ func (s *localStackSession) acceptMicPCM(ctx context.Context, pcm []byte) error 
 	}
 	if (s.clientOutput && onset) || (speechActive && s.isSpeaking()) {
 		// New user speech while the assistant is talking is a barge-in.
-		s.bargeIn(voicev2.InterruptSourceUser, "")
+		s.bargeIn("")
 	}
 	if utterance != nil {
 		s.startTurn(ctx, utterance)
@@ -608,17 +608,17 @@ func (s *localStackSession) reportUserSpeech() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.closed {
-		s.emit(&voicev2.UserSpeechStarted{Kind: voicev2.MessageKindUserSpeechStarted})
+		s.emit(&voicev3.UserSpeechStarted{Kind: voicev3.MessageKindUserSpeechStarted})
 	}
 }
 
 // reportTurnState sends state unless a newer turn superseded generation. It
 // sends under the lock so a superseded turn cannot overwrite a newer state.
-func (s *localStackSession) reportTurnState(generation int, state voicev2.TurnState) {
+func (s *localStackSession) reportTurnState(generation int, state voicev3.TurnState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.closed && s.turnGeneration == generation {
-		s.emit(&voicev2.TurnStatus{Kind: voicev2.MessageKindTurnStatus, State: state})
+		s.emit(&voicev3.TurnStatus{Kind: voicev3.MessageKindTurnStatus, State: state})
 	}
 }
 
@@ -634,7 +634,7 @@ func (s *localStackSession) finishTurn(generation int) {
 		if len(s.outstanding) != 0 {
 			return
 		}
-		s.emit(&voicev2.TurnStatus{Kind: voicev2.MessageKindTurnStatus, State: voicev2.TurnStateIdle})
+		s.emit(&voicev3.TurnStatus{Kind: voicev3.MessageKindTurnStatus, State: voicev3.TurnStateIdle})
 	}
 }
 
@@ -708,7 +708,7 @@ func (s *localStackSession) startAdmittedStep(ctx context.Context, conv llmConve
 	})
 	s.mu.Unlock()
 	if reportThinking {
-		s.reportTurnState(generation, voicev2.TurnStateThinking)
+		s.reportTurnState(generation, voicev3.TurnStateThinking)
 	}
 	close(ready)
 }
@@ -726,11 +726,11 @@ func (s *localStackSession) handleTextStep(ctx context.Context, conv llmConversa
 			continue
 		}
 		if fragment.reasoning != "" {
-			s.emit(&voicev2.ReasoningDelta{Kind: voicev2.MessageKindReasoningDelta, Text: fragment.reasoning, ResponseID: responseID})
+			s.emit(&voicev3.ReasoningDelta{Kind: voicev3.MessageKindReasoningDelta, Text: fragment.reasoning, ResponseID: responseID})
 		}
 		if fragment.text != "" {
 			streamed = true
-			s.emit(&voicev2.AssistantTextDelta{Kind: voicev2.MessageKindAssistantTextDelta, Text: fragment.text, ResponseID: responseID})
+			s.emit(&voicev3.AssistantTextDelta{Kind: voicev3.MessageKindAssistantTextDelta, Text: fragment.text, ResponseID: responseID})
 		}
 	}
 	reply, err := s.finishStep(ctx, conv, step)
@@ -739,7 +739,7 @@ func (s *localStackSession) handleTextStep(ctx context.Context, conv llmConversa
 		return
 	}
 	if ctx.Err() == nil && !streamed && reply.text != "" {
-		s.emit(&voicev2.AssistantTextDelta{Kind: voicev2.MessageKindAssistantTextDelta, Text: reply.text, ResponseID: responseID})
+		s.emit(&voicev3.AssistantTextDelta{Kind: voicev3.MessageKindAssistantTextDelta, Text: reply.text, ResponseID: responseID})
 	}
 }
 
@@ -752,7 +752,7 @@ func (s *localStackSession) handleLLMStep(ctx context.Context, conv llmConversat
 				s.reportUsage(output.usage, responseID)
 			}
 			if ctx.Err() == nil && output.reasoning != "" {
-				s.emit(&voicev2.ReasoningDelta{Kind: voicev2.MessageKindReasoningDelta, Text: output.reasoning, ResponseID: responseID})
+				s.emit(&voicev3.ReasoningDelta{Kind: voicev3.MessageKindReasoningDelta, Text: output.reasoning, ResponseID: responseID})
 			}
 		}
 		reply, err := s.finishStep(ctx, conv, step)
@@ -788,7 +788,7 @@ func (s *localStackSession) finishStep(ctx context.Context, conv llmConversation
 		s.mu.Lock()
 		s.outstanding[call.id] = sessionToolCall{name: call.name, conv: conv}
 		s.mu.Unlock()
-		s.emit(&voicev2.ToolCall{Kind: voicev2.MessageKindToolCall, ID: call.id, Name: call.name, Args: call.args})
+		s.emit(&voicev3.ToolCall{Kind: voicev3.MessageKindToolCall, ID: call.id, Name: call.name, Args: call.args})
 	}
 	return reply, nil
 }
@@ -812,7 +812,7 @@ func (s *localStackSession) forwardLLMText(ctx context.Context, conv llmConversa
 			s.reportUsage(output.usage, responseID)
 		}
 		if output.reasoning != "" && ctx.Err() == nil {
-			s.emit(&voicev2.ReasoningDelta{Kind: voicev2.MessageKindReasoningDelta, Text: output.reasoning, ResponseID: responseID})
+			s.emit(&voicev3.ReasoningDelta{Kind: voicev3.MessageKindReasoningDelta, Text: output.reasoning, ResponseID: responseID})
 		}
 		for _, fragment := range fragmenter.push(output.text) {
 			sendFragment(fragment)
@@ -887,7 +887,7 @@ func (s *localStackSession) speakFragments(ctx, turnCtx context.Context, fragmen
 				if ctx.Err() == nil {
 					s.warnTurn(ctx, "tts", err)
 					if started {
-						s.emit(&voicev2.SpeechEnded{Kind: voicev2.MessageKindSpeechEnded, Speaker: voicev2.SpeakerAssistant})
+						s.emit(&voicev3.SpeechEnded{Kind: voicev3.MessageKindSpeechEnded, Speaker: voicev3.SpeakerAssistant})
 					}
 				}
 				return
@@ -904,10 +904,10 @@ func (s *localStackSession) speakFragments(ctx, turnCtx context.Context, fragmen
 					started = true
 					audioStartedAt = time.Now()
 					s.setSpeaking(turnCtx, true)
-					s.emit(&voicev2.SpeechStarted{Kind: voicev2.MessageKindSpeechStarted, Speaker: voicev2.SpeakerAssistant})
+					s.emit(&voicev3.SpeechStarted{Kind: voicev3.MessageKindSpeechStarted, Speaker: voicev3.SpeakerAssistant})
 				}
-				s.emit(&voicev2.TranscriptDelta{Kind: voicev2.MessageKindTranscriptDelta, Speaker: voicev2.SpeakerAssistant, Text: text, ResponseID: responseID})
-				s.emit(&voicev2.AssistantTextDelta{Kind: voicev2.MessageKindAssistantTextDelta, Text: text, ResponseID: responseID})
+				s.emit(&voicev3.TranscriptDelta{Kind: voicev3.MessageKindTranscriptDelta, Speaker: voicev3.SpeakerAssistant, Text: text, ResponseID: responseID})
+				s.emit(&voicev3.AssistantTextDelta{Kind: voicev3.MessageKindAssistantTextDelta, Text: text, ResponseID: responseID})
 				textEmitted = true
 			}
 			for off := 0; off < len(pcm); off += ttsChunkBytes {
@@ -932,7 +932,7 @@ func (s *localStackSession) speakFragments(ctx, turnCtx context.Context, fragmen
 	if !sleepCtx(ctx, remaining) {
 		return
 	}
-	s.emit(&voicev2.SpeechEnded{Kind: voicev2.MessageKindSpeechEnded, Speaker: voicev2.SpeakerAssistant})
+	s.emit(&voicev3.SpeechEnded{Kind: voicev3.MessageKindSpeechEnded, Speaker: voicev3.SpeakerAssistant})
 }
 
 func queuedTextFragments(ch <-chan assistantSpeechQueueItem) iter.Seq[string] {
@@ -948,7 +948,7 @@ func queuedTextFragments(ch <-chan assistantSpeechQueueItem) iter.Seq[string] {
 	}
 }
 
-func (s *localStackSession) bargeIn(source voicev2.InterruptSource, message string) {
+func (s *localStackSession) bargeIn(message string) {
 	s.events.Lock()
 	defer s.events.Unlock()
 	s.mu.Lock()
@@ -960,7 +960,7 @@ func (s *localStackSession) bargeIn(source voicev2.InterruptSource, message stri
 	}
 	s.mu.Unlock()
 	s.sink.clearAssistantAudio()
-	s.emit(&voicev2.Interrupted{Kind: voicev2.MessageKindInterrupted, Source: source, Message: message})
+	s.emit(&voicev3.Interrupted{Kind: voicev3.MessageKindInterrupted, Message: message})
 }
 
 // deliverToolResult validates session identity before admitting a result. Late
@@ -1052,7 +1052,7 @@ func (s *localStackSession) acceptLiveMicPCM(pcm []byte) error {
 	for chunk := range s.liveGate.push(pcm) {
 		if chunk.start {
 			if s.clientOutput || s.isSpeaking() {
-				s.bargeIn(voicev2.InterruptSourceUser, "")
+				s.bargeIn("")
 			}
 			s.liveCapture = s.startLiveUtterance()
 		}
@@ -1109,12 +1109,12 @@ func (s *localStackSession) startLiveUtterance() *liveUtterance {
 	s.livePending[u.id] = u
 	s.liveRecognizing++
 	if s.liveDraftID != "" {
-		s.emit(&voicev2.TranscriptDraft{Kind: voicev2.MessageKindTranscriptDraft, ID: s.liveDraftID})
+		s.emit(&voicev3.TranscriptDraft{Kind: voicev3.MessageKindTranscriptDraft, ID: s.liveDraftID})
 	}
 	s.liveDraftID = u.id
-	s.emit(&voicev2.UserSpeechStarted{Kind: voicev2.MessageKindUserSpeechStarted})
-	s.emit(&voicev2.TranscriptDraft{Kind: voicev2.MessageKindTranscriptDraft, ID: u.id})
-	s.emit(&voicev2.TurnStatus{Kind: voicev2.MessageKindTurnStatus, State: voicev2.TurnStateIdle})
+	s.emit(&voicev3.UserSpeechStarted{Kind: voicev3.MessageKindUserSpeechStarted})
+	s.emit(&voicev3.TranscriptDraft{Kind: voicev3.MessageKindTranscriptDraft, ID: u.id})
+	s.emit(&voicev3.TurnStatus{Kind: voicev3.MessageKindTurnStatus, State: voicev3.TurnStateIdle})
 	lang := s.language
 	s.turns.Go(func() error {
 		defer s.finishTurn(generation)
@@ -1163,7 +1163,7 @@ func (s *localStackSession) publishLiveDraft(u *liveUtterance, text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.closed && u.ctx.Err() == nil && s.liveDraftID == u.id {
-		s.emit(&voicev2.TranscriptDraft{Kind: voicev2.MessageKindTranscriptDraft, ID: u.id, Text: text})
+		s.emit(&voicev3.TranscriptDraft{Kind: voicev3.MessageKindTranscriptDraft, ID: u.id, Text: text})
 	}
 }
 
@@ -1180,7 +1180,7 @@ func (s *localStackSession) sendLiveAudio(ctx context.Context, u *liveUtterance,
 			if chunk.end {
 				s.mu.Lock()
 				if s.liveDraftID == u.id && u.ctx.Err() == nil {
-					s.emit(&voicev2.TurnStatus{Kind: voicev2.MessageKindTurnStatus, State: voicev2.TurnStateTranscribing})
+					s.emit(&voicev3.TurnStatus{Kind: voicev3.MessageKindTurnStatus, State: voicev3.TurnStateTranscribing})
 				}
 				s.mu.Unlock()
 				return finish(ctx)
@@ -1196,7 +1196,7 @@ func (s *localStackSession) clearLiveDraft(id string) {
 	defer s.mu.Unlock()
 	if !s.closed && s.liveDraftID == id {
 		s.liveDraftID = ""
-		s.emit(&voicev2.TranscriptDraft{Kind: voicev2.MessageKindTranscriptDraft, ID: id})
+		s.emit(&voicev3.TranscriptDraft{Kind: voicev3.MessageKindTranscriptDraft, ID: id})
 	}
 }
 
@@ -1211,7 +1211,7 @@ func (s *localStackSession) cancelLiveTranscriptions() {
 	if s.liveDraftID != "" {
 		id := s.liveDraftID
 		s.liveDraftID = ""
-		s.emit(&voicev2.TranscriptDraft{Kind: voicev2.MessageKindTranscriptDraft, ID: id})
+		s.emit(&voicev3.TranscriptDraft{Kind: voicev3.MessageKindTranscriptDraft, ID: id})
 	}
 }
 
@@ -1228,7 +1228,7 @@ func (s *localStackSession) commitLiveUtterance(u *liveUtterance, text string) {
 	}
 	newer := s.liveDraftID != ""
 	conv := s.conv
-	s.emit(&voicev2.TranscriptDelta{Kind: voicev2.MessageKindTranscriptDelta, Speaker: voicev2.SpeakerUser, Text: text, DraftID: u.id})
+	s.emit(&voicev3.TranscriptDelta{Kind: voicev3.MessageKindTranscriptDelta, Speaker: voicev3.SpeakerUser, Text: text, DraftID: u.id})
 	s.mu.Unlock()
 	if text == "" {
 		return
@@ -1360,12 +1360,12 @@ func frameRMS(frame []byte) float64 {
 // placeholderLLM calls the first declared tool once, then answers with text.
 type placeholderLLM struct{}
 
-func (placeholderLLM) newConversation(_ string, tools []voicev2.ToolDeclaration, _ bool) llmConversation {
+func (placeholderLLM) newConversation(_ string, tools []voicev3.ToolDeclaration, _ bool) llmConversation {
 	return &placeholderConversation{tools: tools}
 }
 
 type placeholderConversation struct {
-	tools      []voicev2.ToolDeclaration
+	tools      []voicev3.ToolDeclaration
 	calledTool bool
 }
 

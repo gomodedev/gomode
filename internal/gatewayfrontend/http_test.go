@@ -214,7 +214,7 @@ func TestNewHandler(t *testing.T) {
 			}
 		}
 		w := httptest.NewRecorder()
-		api.ServeHTTP(w, request("POST", "/api/voicegateway/v2/voice/rtc/offer", `{"sdp":"test","service":{"kind":"test","instanceID":"local","baseURL":"http://localhost:3480","token":"invalid"}}`))
+		api.ServeHTTP(w, request("POST", "/api/voicegateway/v3/voice/rtc/offer", `{"sdp":"test","service":{"kind":"test","instanceID":"local","baseURL":"http://localhost:3480","token":"invalid"}}`))
 		if w.Code != 401 {
 			t.Fatalf("unauthenticated API status=%d", w.Code)
 		}
@@ -236,7 +236,7 @@ func TestRemoteFrontend(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, target := range []string{"/", "/.well-known/gomode.json", "/test/api/voicegateway/v2/voice/choices"} {
+			for _, target := range []string{"/", "/.well-known/gomode.json", "/test/api/voicegateway/v3/voice/choices"} {
 				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, origin+target, http.NoBody)
 				r.RemoteAddr = "192.0.2.2:12345"
 				r.Header.Set("Origin", origin)
@@ -462,8 +462,8 @@ func TestProxyFrontend(t *testing.T) {
 	}{
 		{"/", "https://voice.example", 200},
 		{"/.well-known/gomode.json", "https://voice.example", 200},
-		{"/test/api/voicegateway/v2/voice/choices", "https://voice.example", 200},
-		{"/test/api/voicegateway/v2/voice/choices", "http://voice.example", 403},
+		{"/test/api/voicegateway/v3/voice/choices", "https://voice.example", 200},
+		{"/test/api/voicegateway/v3/voice/choices", "http://voice.example", 403},
 	} {
 		r := httptest.NewRequestWithContext(t.Context(), "GET", "https://voice.example"+tc.path, http.NoBody)
 		r.RemoteAddr = "127.0.0.1:123"
@@ -474,7 +474,7 @@ func TestProxyFrontend(t *testing.T) {
 			t.Errorf("%s origin %s: status = %d, body = %s", tc.path, tc.origin, w.Code, w.Body.String())
 		}
 	}
-	r := httptest.NewRequestWithContext(t.Context(), "POST", "https://voice.example/api/voicegateway/v2/voice/rtc/offer", strings.NewReader(`{"sdp":"test","service":{"kind":"test","instanceID":"local","baseURL":"https://voice.example","token":"invalid"}}`))
+	r := httptest.NewRequestWithContext(t.Context(), "POST", "https://voice.example/api/voicegateway/v3/voice/rtc/offer", strings.NewReader(`{"sdp":"test","service":{"kind":"test","instanceID":"local","baseURL":"https://voice.example","token":"invalid"}}`))
 	r.RemoteAddr = "127.0.0.1:123"
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)

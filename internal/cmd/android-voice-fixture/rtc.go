@@ -21,26 +21,31 @@ import (
 	"github.com/pion/webrtc/v4/pkg/media"
 	"github.com/tphakala/go-opus/opus"
 
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 type fixtureStats struct {
-	FrontendPreparations int              `json:"frontendPreparations"`
-	FrontendPublished    int              `json:"frontendPublished"`
-	MCPToolLists         int              `json:"mcpToolLists"`
-	SettingsRequests     int              `json:"settingsRequests"`
-	SettingsServed       int              `json:"settingsServed"`
-	SettingsAbandoned    int              `json:"settingsAbandoned"`
-	TextActive           int              `json:"textActive"`
-	TextSetups           int              `json:"textSetups"`
-	TextTurns            int              `json:"textTurns"`
-	RTCActive            int              `json:"rtcActive"`
-	RTCOffers            int              `json:"rtcOffers"`
-	RTCSetups            int              `json:"rtcSetups"`
-	MicFrames            int              `json:"micFrames"`
-	AssistantPackets     int              `json:"assistantPackets"`
-	ReceiverReports      int              `json:"receiverReports"`
-	ToolResults          []jsontext.Value `json:"toolResults"`
+	FrontendPreparations int `json:"frontendPreparations"`
+	FrontendPublished    int `json:"frontendPublished"`
+	MCPToolLists         int `json:"mcpToolLists"`
+	// MCPToolCalls lists the tool of each tools/call, in arrival order.
+	MCPToolCalls []string `json:"mcpToolCalls"`
+	// MCPToolCallsCancelled lists the tool of each tools/call its caller
+	// abandoned before the response, in order.
+	MCPToolCallsCancelled []string         `json:"mcpToolCallsCancelled"`
+	SettingsRequests      int              `json:"settingsRequests"`
+	SettingsServed        int              `json:"settingsServed"`
+	SettingsAbandoned     int              `json:"settingsAbandoned"`
+	TextActive            int              `json:"textActive"`
+	TextSetups            int              `json:"textSetups"`
+	TextTurns             int              `json:"textTurns"`
+	RTCActive             int              `json:"rtcActive"`
+	RTCOffers             int              `json:"rtcOffers"`
+	RTCSetups             int              `json:"rtcSetups"`
+	MicFrames             int              `json:"micFrames"`
+	AssistantPackets      int              `json:"assistantPackets"`
+	ReceiverReports       int              `json:"receiverReports"`
+	ToolResults           []jsontext.Value `json:"toolResults"`
 	// RTCSetup is the most recent WebRTC session.setup frame.
 	RTCSetup jsontext.Value `json:"rtcSetup"`
 	// RTCUserMessages lists user.message texts received over WebRTC.
@@ -80,7 +85,7 @@ type mediaPeer struct {
 	lifecycle   sync.WaitGroup
 	done        chan struct{}
 	// speech holds the stage owners session.setup selected; nil before setup.
-	speech *voicev2.SpeechConfig
+	speech *voicev3.SpeechConfig
 	// held is true while a "hold" reply waits for turn.cancel.
 	held bool
 	// clientOutput silences gateway audio while the client owns speech.
@@ -114,18 +119,18 @@ func (p *mediaPeer) handleMessages(dc *webrtc.DataChannel) {
 	p.fixture.mu.Unlock()
 	dc.OnClose(p.requestClose)
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
-		var env voicev2.MessageEnvelope
+		var env voicev3.MessageEnvelope
 		if err := json.Unmarshal(msg.Data, &env); err != nil {
 			p.fixture.log.Warn("decode RTC message", "err", err)
 			return
 		}
 		switch env.Kind {
-		case voicev2.MessageKindToolResult:
+		case voicev3.MessageKindToolResult:
 			p.fixture.recordToolResult(msg.Data)
-		case voicev2.MessageKindSessionSetup:
+		case voicev3.MessageKindSessionSetup:
 			p.handleSetup(dc, msg.Data)
-		case voicev2.MessageKindUserMessage:
-			var user voicev2.UserMessage
+		case voicev3.MessageKindUserMessage:
+			var user voicev3.UserMessage
 			if err := json.Unmarshal(msg.Data, &user); err != nil {
 				p.fixture.log.Warn("decode user message", "err", err)
 				return
@@ -143,14 +148,14 @@ func (p *mediaPeer) handleMessages(dc *webrtc.DataChannel) {
 				return
 			}
 			p.send(dc, p.reply(speech, "Your service is ready.")...)
-		case voicev2.MessageKindTurnCancel:
+		case voicev3.MessageKindTurnCancel:
 			p.fixture.mu.Lock()
 			p.fixture.stats.RTCTurnCancels++
 			held := p.held
 			p.held = false
 			p.fixture.mu.Unlock()
 			if held {
-				p.send(dc, voicev2.Interrupted{Kind: voicev2.MessageKindInterrupted, Source: voicev2.InterruptSourceUser})
+				p.send(dc, voicev3.Interrupted{Kind: voicev3.MessageKindInterrupted})
 			}
 		default:
 		}
@@ -158,64 +163,64 @@ func (p *mediaPeer) handleMessages(dc *webrtc.DataChannel) {
 }
 
 func (p *mediaPeer) handleSetup(dc *webrtc.DataChannel, data []byte) {
-	var setup voicev2.SessionSetup
+	var setup voicev3.SessionSetup
 	if err := json.Unmarshal(data, &setup); err != nil {
 		p.fixture.log.Warn("decode session setup", "err", err)
 		return
 	}
 	speech := setup.Speech
-	if speech != nil && speech.Input == voicev2.SpeechLocationGateway && speech.Output == voicev2.SpeechLocationGateway {
+	if speech != nil && speech.Input == voicev3.SpeechLocationGateway && speech.Output == voicev3.SpeechLocationGateway {
 		speech = nil
 	}
-	p.clientOutput.Store(speech != nil && speech.Output == voicev2.SpeechLocationClient)
+	p.clientOutput.Store(speech != nil && speech.Output == voicev3.SpeechLocationClient)
 	p.fixture.mu.Lock()
 	p.fixture.stats.RTCSetups++
 	p.fixture.stats.RTCSetup = append(jsontext.Value(nil), data...)
 	p.speech = speech
 	p.held = false
 	p.fixture.mu.Unlock()
-	userTranscript := voicev2.TranscriptDelta{
-		Kind: voicev2.MessageKindTranscriptDelta, Speaker: voicev2.SpeakerUser,
+	userTranscript := voicev3.TranscriptDelta{
+		Kind: voicev3.MessageKindTranscriptDelta, Speaker: voicev3.SpeakerUser,
 		Text: "How is the service doing?",
 	}
 	switch {
 	case speech == nil:
 		p.send(dc,
-			voicev2.SessionReady{Kind: voicev2.MessageKindSessionReady},
+			voicev3.SessionReady{Kind: voicev3.MessageKindSessionReady},
 			userTranscript,
-			voicev2.TranscriptDelta{
-				Kind: voicev2.MessageKindTranscriptDelta, Speaker: voicev2.SpeakerAssistant,
+			voicev3.TranscriptDelta{
+				Kind: voicev3.MessageKindTranscriptDelta, Speaker: voicev3.SpeakerAssistant,
 				Text: "Your service is ready.",
 			},
 		)
-	case speech.Input == voicev2.SpeechLocationGateway:
-		p.send(dc, append([]any{voicev2.SessionReady{Kind: voicev2.MessageKindSessionReady}, userTranscript},
+	case speech.Input == voicev3.SpeechLocationGateway:
+		p.send(dc, append([]any{voicev3.SessionReady{Kind: voicev3.MessageKindSessionReady}, userTranscript},
 			p.reply(speech, "Your service is ready.")...)...)
 	default:
-		p.send(dc, voicev2.SessionReady{Kind: voicev2.MessageKindSessionReady})
+		p.send(dc, voicev3.SessionReady{Kind: voicev3.MessageKindSessionReady})
 	}
 }
 
 // replyStart starts an assistant turn that has not finished speaking.
-func (p *mediaPeer) replyStart(speech *voicev2.SpeechConfig, text string) []any {
-	thinking := voicev2.TurnStatus{Kind: voicev2.MessageKindTurnStatus, State: voicev2.TurnStateThinking}
-	if speech.Output == voicev2.SpeechLocationClient {
-		return []any{thinking, voicev2.AssistantTextDelta{Kind: voicev2.MessageKindAssistantTextDelta, Text: text}}
+func (p *mediaPeer) replyStart(speech *voicev3.SpeechConfig, text string) []any {
+	thinking := voicev3.TurnStatus{Kind: voicev3.MessageKindTurnStatus, State: voicev3.TurnStateThinking}
+	if speech.Output == voicev3.SpeechLocationClient {
+		return []any{thinking, voicev3.AssistantTextDelta{Kind: voicev3.MessageKindAssistantTextDelta, Text: text}}
 	}
 	return []any{
 		thinking,
-		voicev2.SpeechStarted{Kind: voicev2.MessageKindSpeechStarted, Speaker: voicev2.SpeakerAssistant},
-		voicev2.TranscriptDelta{Kind: voicev2.MessageKindTranscriptDelta, Speaker: voicev2.SpeakerAssistant, Text: text},
+		voicev3.SpeechStarted{Kind: voicev3.MessageKindSpeechStarted, Speaker: voicev3.SpeakerAssistant},
+		voicev3.TranscriptDelta{Kind: voicev3.MessageKindTranscriptDelta, Speaker: voicev3.SpeakerAssistant, Text: text},
 	}
 }
 
 // reply is a complete assistant turn.
-func (p *mediaPeer) reply(speech *voicev2.SpeechConfig, text string) []any {
+func (p *mediaPeer) reply(speech *voicev3.SpeechConfig, text string) []any {
 	messages := p.replyStart(speech, text)
-	if speech.Output == voicev2.SpeechLocationGateway {
-		messages = append(messages, voicev2.SpeechEnded{Kind: voicev2.MessageKindSpeechEnded, Speaker: voicev2.SpeakerAssistant})
+	if speech.Output == voicev3.SpeechLocationGateway {
+		messages = append(messages, voicev3.SpeechEnded{Kind: voicev3.MessageKindSpeechEnded, Speaker: voicev3.SpeakerAssistant})
 	}
-	return append(messages, voicev2.TurnStatus{Kind: voicev2.MessageKindTurnStatus, State: voicev2.TurnStateIdle})
+	return append(messages, voicev3.TurnStatus{Kind: voicev3.MessageKindTurnStatus, State: voicev3.TurnStateIdle})
 }
 
 func (p *mediaPeer) send(dc *webrtc.DataChannel, messages ...any) {

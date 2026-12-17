@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/gomodedev/gomode/internal/testlog"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	"github.com/maruel/genai"
 )
 
@@ -51,8 +51,8 @@ func TestSmokeGatewayServerFocusRecall(t *testing.T) {
 			sink.mu.Lock()
 			var providerError string
 			for _, data := range sink.msgs {
-				var message voicev2.Error
-				if json.Unmarshal(data, &message) == nil && message.Kind == voicev2.MessageKindError {
+				var message voicev3.Error
+				if json.Unmarshal(data, &message) == nil && message.Kind == voicev3.MessageKindError {
 					providerError = message.Message
 					break
 				}
@@ -70,7 +70,7 @@ func TestSmokeGatewayServerFocusRecall(t *testing.T) {
 			if !ready {
 				count := 0
 				for _, kind := range sink.kinds() {
-					if kind == voicev2.MessageKindSpeechEnded {
+					if kind == voicev3.MessageKindSpeechEnded {
 						count++
 					}
 				}
@@ -85,18 +85,18 @@ func TestSmokeGatewayServerFocusRecall(t *testing.T) {
 			}
 		}
 	}
-	send(voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup,
-		Voice:   voicev2.VoiceConfig{Language: "en-US"},
-		Context: voicev2.Context{SystemInstruction: "Answer synthetic test questions briefly. Preserve facts across server focus changes.", Text: "Selected server: A. Servers A and B are connected."}})
+	send(voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup,
+		Voice:   voicev3.VoiceConfig{Language: "en-US"},
+		Context: voicev3.Context{SystemInstruction: "Answer synthetic test questions briefly. Preserve facts across server focus changes.", Text: "Selected server: A. Servers A and B are connected."}})
 	wait(true, 0)
-	send(voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "On server A my code word is cedar. Repeat only that word."})
+	send(voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "On server A my code word is cedar. Repeat only that word."})
 	wait(false, 1)
 	first := sink.assistantText()
 	if !strings.Contains(strings.ToLower(first), "cedar") {
 		t.Fatalf("First synthetic turn did not establish the fact: %q", first)
 	}
-	send(voicev2.ContextUpdate{Kind: voicev2.MessageKindContextUpdate, Context: voicev2.Context{Text: "Selected server (focus only): B. The same conversation continues; all servers remain connected."}})
-	send(voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "What code word did I give you while focused on server A? Reply with only that word."})
+	send(voicev3.ContextUpdate{Kind: voicev3.MessageKindContextUpdate, Context: voicev3.Context{Text: "Selected server (focus only): B. The same conversation continues; all servers remain connected."}})
+	send(voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "What code word did I give you while focused on server A? Reply with only that word."})
 	wait(false, 2)
 	recall := strings.TrimPrefix(sink.assistantText(), first)
 	if !strings.Contains(strings.ToLower(recall), "cedar") {
@@ -143,7 +143,7 @@ func TestSmokeGeminiBridgeSession(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			for _, msg := range []any{&voicev2.SessionSetup{Kind: voicev2.MessageKindSessionSetup, Context: voicev2.Context{SystemInstruction: "When asked for the code, call lookup_code then speak the returned code briefly. Never guess."}, Tools: []voicev2.ToolDeclaration{{Name: "lookup_code", Parameters: jsontext.Value(`{"type":"object","properties":{}}`)}}}, &voicev2.UserMessage{Kind: voicev2.MessageKindUserMessage, Text: "What is the code? Use lookup_code before answering."}} {
+			for _, msg := range []any{&voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Context: voicev3.Context{SystemInstruction: "When asked for the code, call lookup_code then speak the returned code briefly. Never guess."}, Tools: []voicev3.ToolDeclaration{{Name: "lookup_code", Parameters: jsontext.Value(`{"type":"object","properties":{}}`)}}}, &voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "What is the code? Use lookup_code before answering."}} {
 				data, err := json.Marshal(msg)
 				if err != nil {
 					t.Fatal(err)
@@ -161,22 +161,22 @@ func TestSmokeGeminiBridgeSession(t *testing.T) {
 				for next < len(messages) {
 					data := messages[next]
 					next++
-					var env voicev2.MessageEnvelope
+					var env voicev3.MessageEnvelope
 					if err := json.Unmarshal(data, &env); err != nil {
 						t.Fatal(err)
 					}
 					switch env.Kind {
-					case voicev2.MessageKindError:
+					case voicev3.MessageKindError:
 						t.Fatal("Gemini gateway reported a provider error")
-					case voicev2.MessageKindToolCall:
-						var call voicev2.ToolCall
+					case voicev3.MessageKindToolCall:
+						var call voicev3.ToolCall
 						if err := json.Unmarshal(data, &call); err != nil {
 							t.Fatal(err)
 						}
 						if call.Name != "lookup_code" || call.ID == "" {
 							t.Fatal("unexpected tool call")
 						}
-						result, err := json.Marshal(&voicev2.ToolResult{Kind: voicev2.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"code":"violet seven"}`)})
+						result, err := json.Marshal(&voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"code":"violet seven"}`)})
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -184,7 +184,7 @@ func TestSmokeGeminiBridgeSession(t *testing.T) {
 							t.Fatal(err)
 						}
 						called = true
-					case voicev2.MessageKindSpeechEnded:
+					case voicev3.MessageKindSpeechEnded:
 						if called && sink.pcmLen() > 0 && sink.assistantText() != "" {
 							return
 						}
