@@ -517,13 +517,12 @@ func TestGeminiBridgeSession(t *testing.T) {
 						}
 					}
 					// A kept call's result reaches send during the swap and waits for it; a cancelled
-					// call's result is dropped before send.
-					entered := make(chan bool, 1)
+					// call's result is dropped before send. sendLocked first asks for ctx.Done() when
+					// it waits for the swap, so the swap is released only once the send waits.
+					waiting := &doneSignal{signal: make(chan struct{})}
 					hook := func(ctx context.Context, input genai.RealtimeInput) error {
-						s.mu.Lock()
-						entered <- s.swapping
-						s.mu.Unlock()
-						return s.send(ctx, input)
+						waiting.Context = ctx
+						return s.send(waiting, input) //nolint:contextcheck // waiting embeds ctx to observe the wait.
 					}
 					result := make(chan error, 1)
 					go func() {
@@ -531,14 +530,11 @@ func TestGeminiBridgeSession(t *testing.T) {
 					}()
 					if async {
 						select {
-						case swapping := <-entered:
-							if !swapping {
-								t.Fatal("the kept result was sent after the swap")
-							}
+						case <-waiting.signal:
 						case err := <-result:
-							t.Fatalf("the kept result never reached send: %v", err)
+							t.Fatalf("the kept result did not wait for the swap: %v", err)
 						case <-time.After(10 * time.Second):
-							t.Fatal("the kept result never reached send")
+							t.Fatal("the kept result never waited for the swap")
 						}
 					}
 					close(release)
@@ -872,4 +868,17 @@ func (s *geminiTranscriptBarrier) sendGatewayMessage(ctx context.Context, data [
 		}
 	}
 	return s.realtimeEventSink.sendGatewayMessage(ctx, data)
+}
+
+// doneSignal closes signal the first time a caller asks for Done.
+type doneSignal struct {
+	context.Context
+
+	once   sync.Once
+	signal chan struct{}
+}
+
+func (d *doneSignal) Done() <-chan struct{} {
+	d.once.Do(func() { close(d.signal) })
+	return d.Context.Done()
 }
