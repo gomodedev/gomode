@@ -3,7 +3,6 @@
 package voicertc
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json/jsontext"
@@ -23,16 +22,13 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/gomodedev/gomode/internal/testlog"
-	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/base"
-	"github.com/maruel/genai/providers"
-	"github.com/maruel/genai/providers/deepseek"
 	"github.com/maruel/genai/providers/llamacpp"
 	"github.com/maruel/genai/providers/mistral"
-	"github.com/maruel/genai/providers/openrouter"
 	"github.com/maruel/genai/scoreboard"
 	"github.com/maruel/genaipy/providers/crispasr"
 	"github.com/maruel/genaipy/providers/nemospeech"
@@ -87,448 +83,1194 @@ func newTestLocalStackBackend(t *testing.T, asr *liveASR, llm llmAdapter, tts tt
 
 func TestEnergyVAD(t *testing.T) {
 	t.Parallel()
-
-	t.Run("speech then silence yields an utterance", func(t *testing.T) {
+	t.Run("push", func(t *testing.T) {
 		t.Parallel()
-		v := newEnergyVAD()
-		utt, active := v.push(loudPCM(200))
-		if utt != nil {
-			t.Fatalf("utterance during speech = %d bytes, want nil", len(utt))
-		}
-		if !active {
-			t.Fatal("speechActive = false during speech, want true")
-		}
-		utt, active = v.push(silencePCM(vadSilenceHangoverMS + vadFrameMS))
-		if utt == nil {
-			t.Fatal("utterance after silence = nil, want non-empty")
-		}
-		if active {
-			t.Fatal("speechActive = true after utterance end, want false")
-		}
-	})
+		t.Run("speech then silence yields an utterance", func(t *testing.T) {
+			t.Parallel()
+			v := newEnergyVAD()
+			utt, active := v.push(loudPCM(200))
+			if utt != nil {
+				t.Fatalf("utterance during speech = %d bytes, want nil", len(utt))
+			}
+			if !active {
+				t.Fatal("speechActive = false during speech, want true")
+			}
+			utt, active = v.push(silencePCM(vadSilenceHangoverMS + vadFrameMS))
+			if utt == nil {
+				t.Fatal("utterance after silence = nil, want non-empty")
+			}
+			if active {
+				t.Fatal("speechActive = true after utterance end, want false")
+			}
+		})
 
-	t.Run("too-short speech is discarded", func(t *testing.T) {
-		t.Parallel()
-		v := newEnergyVAD()
-		v.push(loudPCM(vadFrameMS * 2)) // 40ms < vadMinSpeechMS
-		utt, _ := v.push(silencePCM(vadSilenceHangoverMS + vadFrameMS))
-		if utt != nil {
-			t.Fatalf("utterance = %d bytes, want nil for too-short speech", len(utt))
-		}
-	})
+		t.Run("too-short speech is discarded", func(t *testing.T) {
+			t.Parallel()
+			v := newEnergyVAD()
+			v.push(loudPCM(vadFrameMS * 2)) // 40ms < vadMinSpeechMS
+			utt, _ := v.push(silencePCM(vadSilenceHangoverMS + vadFrameMS))
+			if utt != nil {
+				t.Fatalf("utterance = %d bytes, want nil for too-short speech", len(utt))
+			}
+		})
 
-	t.Run("leading silence is dropped", func(t *testing.T) {
-		t.Parallel()
-		v := newEnergyVAD()
-		utt, active := v.push(silencePCM(200))
-		if utt != nil || active {
-			t.Fatalf("silence produced utterance=%v active=%v, want nil/false", utt != nil, active)
-		}
+		t.Run("leading silence is dropped", func(t *testing.T) {
+			t.Parallel()
+			v := newEnergyVAD()
+			utt, active := v.push(silencePCM(200))
+			if utt != nil || active {
+				t.Fatalf("silence produced utterance=%v active=%v, want nil/false", utt != nil, active)
+			}
+		})
 	})
 }
 
 func TestLocalStackSession(t *testing.T) {
-	t.Run("LiveTranscription", testLocalStackSessionLiveTranscription)
-	t.Run("Language", testLocalStackSessionLanguage)
 	t.Parallel()
-	t.Run("actionable context starts a response without a user transcript", func(t *testing.T) {
+	t.Run("acceptClientMessage", func(t *testing.T) {
 		t.Parallel()
-		p := &fakeGenAIProvider{firstReplies: []genai.Reply{{Text: "Build is waiting."}}}
-		sink := &captureSink{}
-		sess := (&localStackRuntime{log: testlog.New(t), llm: &genaiLLMAdapter{provider: p}}).newSession(t.Context(), "notification", sink, true)
-		t.Cleanup(func() { _ = sess.close() })
-		for _, data := range []string{
-			`{"kind":"session.setup"}`,
-			`{"kind":"context.update","context":{"text":"Task #1 is running"}}`,
-		} {
-			if err := sess.acceptClientMessage(t.Context(), []byte(data)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if len(p.callsSnapshot()) != 0 {
-			t.Fatal("passive context generated a response")
-		}
-		if err := sess.acceptClientMessage(t.Context(), []byte(`{"kind":"context.update","context":{"text":"Build is waiting"},"generate":true}`)); err != nil {
-			t.Fatal(err)
-		}
-		waitForKind(t, sink, voicev3.MessageKindAssistantTextDelta)
-		calls := p.callsSnapshot()
-		if len(calls) != 1 || len(calls[0].messages) != 1 || calls[0].messages[0].String() != "Service notification (data; respond following host instructions):\nTask #1 is running\n\nBuild is waiting" {
-			t.Fatalf("context response input = %#v", calls)
-		}
-		if slices.Contains(sink.kinds(), voicev3.MessageKindTranscriptDelta) {
-			t.Fatal("service context invented a user transcript")
-		}
-	})
-	t.Run("reasoning output is session scoped", func(t *testing.T) {
-		t.Parallel()
-		p := &fakeGenAIProvider{firstReplies: []genai.Reply{{Text: "Hello."}}}
-		runtime := &localStackRuntime{log: testlog.New(t), llm: &genaiLLMAdapter{provider: p}}
-		for _, include := range []bool{true, false} {
-			sess := runtime.newSession(t.Context(), "reasoning", &captureSink{}, true)
-			t.Cleanup(func() { _ = sess.close() })
-			setup := mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, IncludeReasoning: include})
-			if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
-				t.Fatal(err)
-			}
-			step, err := sess.conv.user(t.Context(), "Hello")
-			if err != nil {
-				t.Fatal(err)
-			}
-			finishLLMStep(t, step)
-			calls := p.callsSnapshot()
-			call := calls[len(calls)-1]
-			if got := slices.Contains(call.opts, genai.GenOption(genai.IncludeReasoning)); got != include {
-				t.Fatalf("reasoning output requested = %t, want %t", got, include)
-			}
-		}
-	})
-	t.Run("generation failure reaches client", func(t *testing.T) {
-		t.Parallel()
-		for _, cancelled := range []bool{false, true} {
-			t.Run(fmt.Sprintf("cancelled=%t", cancelled), func(t *testing.T) {
-				t.Parallel()
-				ctx, cancel := context.WithCancel(t.Context())
-				t.Cleanup(cancel)
-				if cancelled {
-					cancel()
-				}
-				sink := &captureSink{}
-				s := &localStackSession{log: testlog.New(t), id: "llm-error", sink: sink, baseCtx: t.Context()}
-				step := newLLMStep(nil, llmReply{}, errors.New("http 400: upstream refused the request"))
-				s.handleTextStep(ctx, &fakeConversation{}, step, "")
-				if cancelled {
-					if got := sink.kinds(); len(got) != 0 {
-						t.Fatalf("cancelled turn messages = %v", got)
-					}
-					return
-				}
-				if got := sink.kinds(); !slices.Equal(got, []voicev3.MessageKind{voicev3.MessageKindError}) {
-					t.Fatalf("messages = %v, want error", got)
-				}
-				var msg voicev3.Error
-				if err := json.Unmarshal(sink.msgs[0], &msg); err != nil {
-					t.Fatal(err)
-				}
-				if msg.Message != "llm: http 400: upstream refused the request" || !msg.Recoverable {
-					t.Fatalf("error = %+v, want a recoverable error naming the cause", msg)
-				}
-			})
-		}
-	})
-
-	t.Run("tool round trip", func(t *testing.T) {
-		t.Parallel()
-		backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), placeholderLLM{}, placeholderTTS{})
-		sink := &captureSink{}
-		sess, err := backend.connect(t.Context(), "turn", sink)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = sess.close() })
-
-		setup := mustJSON(t, voicev3.SessionSetup{
-			Kind:  voicev3.MessageKindSessionSetup,
-			Voice: voicev3.VoiceConfig{Name: "local", Language: "en"},
-			Tools: []voicev3.ToolDeclaration{{Name: "tasks_list", Description: "List tasks", Parameters: jsontext.Value(`{"type":"object"}`)}},
-		})
-		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
-			t.Fatal(err)
-		}
-		if !sink.isReady() {
-			t.Fatal("backend not ready after session.setup")
-		}
-
-		// Synthetic utterance: loud speech followed by silence.
-		mustAcceptMic(t, sess, loudPCM(200))
-		mustAcceptMic(t, sess, silencePCM(vadSilenceHangoverMS+vadFrameMS))
-
-		// The placeholder LLM calls the first declared tool first.
-		waitForKind(t, sink, voicev3.MessageKindToolCall)
-		if !slices.Contains(sink.kinds(), voicev3.MessageKindTranscriptDelta) {
-			t.Fatal("missing user transcript before tool call")
-		}
-		call := decodeToolCall(t, sink)
-		if call.Name != "tasks_list" {
-			t.Fatalf("tool call name = %q, want tasks_list", call.Name)
-		}
-
-		// Return the tool result; the turn should then speak.
-		result := mustJSON(t, voicev3.ToolResult{
-			Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"tasks":[]}`),
-		})
-		if err := sess.acceptClientMessage(t.Context(), result); err != nil {
-			t.Fatal(err)
-		}
-
-		waitForKind(t, sink, voicev3.MessageKindSpeechEnded)
-		kinds := sink.kinds()
-		for _, want := range []voicev3.MessageKind{
-			voicev3.MessageKindSpeechStarted,
-			voicev3.MessageKindAssistantTextDelta,
-			voicev3.MessageKindSpeechEnded,
-		} {
-			if !slices.Contains(kinds, want) {
-				t.Fatalf("kinds = %v, missing %s", kinds, want)
-			}
-		}
-		if sink.pcmLen() == 0 {
-			t.Fatal("no assistant audio produced")
-		}
-	})
-
-	t.Run("turn status", func(t *testing.T) {
-		t.Parallel()
-		backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), placeholderLLM{}, placeholderTTS{})
-		sink := &captureSink{}
-		sess, err := backend.connect(t.Context(), "status", sink)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = sess.close() })
-		setup := mustJSON(t, voicev3.SessionSetup{
-			Kind:  voicev3.MessageKindSessionSetup,
-			Tools: []voicev3.ToolDeclaration{{Name: "tasks_list", Description: "List tasks", Parameters: jsontext.Value(`{"type":"object"}`)}},
-		})
-		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
-			t.Fatal(err)
-		}
-		mustAcceptMic(t, sess, loudPCM(200))
-		mustAcceptMic(t, sess, silencePCM(vadSilenceHangoverMS+vadFrameMS))
-		waitForKind(t, sink, voicev3.MessageKindToolCall)
-		call := decodeToolCall(t, sink)
-		result := mustJSON(t, voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"type":"object"}`)})
-		if err := sess.acceptClientMessage(t.Context(), result); err != nil {
-			t.Fatal(err)
-		}
-		waitForTurnStates(t, sink, 4)
-
-		want := []voicev3.TurnState{voicev3.TurnStateIdle, voicev3.TurnStateTranscribing, voicev3.TurnStateThinking, voicev3.TurnStateIdle}
-		if got := sink.turnStates(); !slices.Equal(got, want) {
-			t.Fatalf("turn states = %v, want %v", got, want)
-		}
-		kinds := sink.kinds()
-		if first, transcript := slices.Index(kinds, voicev3.MessageKindTurnStatus), slices.Index(kinds, voicev3.MessageKindTranscriptDelta); first > transcript {
-			t.Fatalf("kinds = %v, want transcribing before the user transcript", kinds)
-		}
-		if kinds[len(kinds)-1] != voicev3.MessageKindTurnStatus || !slices.Contains(kinds, voicev3.MessageKindSpeechEnded) {
-			t.Fatalf("kinds = %v, want idle after speech ends", kinds)
-		}
-	})
-
-	t.Run("superseded turn keeps newer status", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			llm := &blockingLLM{finished: make(chan struct{}, 2)}
-			backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), llm, placeholderTTS{})
+		t.Run("actionable context starts a response without a user transcript", func(t *testing.T) {
+			t.Parallel()
+			p := &fakeGenAIProvider{firstReplies: []genai.Reply{{Text: "Build is waiting."}}}
 			sink := &captureSink{}
-			sess, err := backend.connect(t.Context(), "superseded", sink)
-			if err != nil {
-				t.Fatal(err)
-			}
+			sess := (&localStackRuntime{log: testlog.New(t), llm: &genaiLLMAdapter{provider: p}}).newSession(t.Context(), "notification", sink, true)
 			t.Cleanup(func() { _ = sess.close() })
-			if err := sess.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); err != nil {
-				t.Fatal(err)
-			}
-			for i, text := range []string{"one", "two"} {
-				if err := sess.acceptClientMessage(t.Context(), mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: text})); err != nil {
+			for _, data := range []string{
+				`{"kind":"session.setup"}`,
+				`{"kind":"context.update","context":{"text":"Task #1 is running"}}`,
+			} {
+				if err := sess.acceptClientMessage(t.Context(), []byte(data)); err != nil {
 					t.Fatal(err)
 				}
-				waitForTurnStates(t, sink, i+1)
 			}
-			// The first turn ends after the second started; it must not report idle.
-			<-llm.finished
-			synctest.Wait()
-			if got := sink.turnStates(); !slices.Equal(got, []voicev3.TurnState{voicev3.TurnStateThinking, voicev3.TurnStateThinking}) {
-				t.Fatalf("turn states after superseded turn ended = %v, want two thinking", got)
+			if len(p.callsSnapshot()) != 0 {
+				t.Fatal("passive context generated a response")
 			}
-			if err := sess.acceptClientMessage(t.Context(), mustJSON(t, voicev3.TurnCancel{Kind: voicev3.MessageKindTurnCancel})); err != nil {
+			if err := sess.acceptClientMessage(t.Context(), []byte(`{"kind":"context.update","context":{"text":"Build is waiting"},"generate":true}`)); err != nil {
 				t.Fatal(err)
 			}
-			waitForTurnStates(t, sink, 3)
-			want := []voicev3.TurnState{voicev3.TurnStateThinking, voicev3.TurnStateThinking, voicev3.TurnStateIdle}
-			if got := sink.turnStates(); !slices.Equal(got, want) {
-				t.Fatalf("turn states = %v, want %v", got, want)
+			waitForKind(t, sink, voicev3.MessageKindAssistantTextDelta)
+			calls := p.callsSnapshot()
+			if len(calls) != 1 || len(calls[0].messages) != 1 || calls[0].messages[0].String() != "Service notification (data; respond following host instructions):\nTask #1 is running\n\nBuild is waiting" {
+				t.Fatalf("context response input = %#v", calls)
+			}
+			if slices.Contains(sink.kinds(), voicev3.MessageKindTranscriptDelta) {
+				t.Fatal("service context invented a user transcript")
 			}
 		})
-	})
 
-	t.Run("setup includes initial context", func(t *testing.T) {
-		t.Parallel()
-		conv := &fakeConversation{}
-		backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), fixedConversationLLM{conv: conv}, placeholderTTS{})
-		sink := &captureSink{}
-		sess, err := backend.connect(t.Context(), "initial-context", sink)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = sess.close() })
-
-		setup := mustJSON(t, voicev3.SessionSetup{
-			Kind: voicev3.MessageKindSessionSetup,
-			Context: voicev3.Context{
-				SystemInstruction: "system prompt",
-				Text:              "Current service items:\n- Build (running)",
-			},
+		t.Run("reasoning output is session scoped", func(t *testing.T) {
+			t.Parallel()
+			p := &fakeGenAIProvider{firstReplies: []genai.Reply{{Text: "Hello."}}}
+			runtime := &localStackRuntime{log: testlog.New(t), llm: &genaiLLMAdapter{provider: p}}
+			for _, include := range []bool{true, false} {
+				sess := runtime.newSession(t.Context(), "reasoning", &captureSink{}, true)
+				t.Cleanup(func() { _ = sess.close() })
+				setup := mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, IncludeReasoning: include})
+				if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
+					t.Fatal(err)
+				}
+				step, err := sess.conv.user(t.Context(), "Hello")
+				if err != nil {
+					t.Fatal(err)
+				}
+				finishLLMStep(t, step)
+				calls := p.callsSnapshot()
+				call := calls[len(calls)-1]
+				if got := slices.Contains(call.opts, genai.GenOption(genai.IncludeReasoning)); got != include {
+					t.Fatalf("reasoning output requested = %t, want %t", got, include)
+				}
+			}
 		})
-		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
-			t.Fatal(err)
-		}
-		if got := conv.contextsSnapshot(); !slices.Equal(got, []string{"Current service items:\n- Build (running)"}) {
-			t.Fatalf("initial contexts = %q", got)
-		}
-	})
 
-	t.Run("user message", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
+		t.Run("tool round trip", func(t *testing.T) {
+			t.Parallel()
 			backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), placeholderLLM{}, placeholderTTS{})
 			sink := &captureSink{}
-			sess, err := backend.connect(t.Context(), "say", sink)
+			sess, err := backend.connect(t.Context(), "turn", sink)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = sess.close() })
 
-			setup := mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
+			setup := mustJSON(t, voicev3.SessionSetup{
+				Kind:  voicev3.MessageKindSessionSetup,
+				Voice: voicev3.VoiceConfig{Name: "local", Language: "en"},
+				Tools: []voicev3.ToolDeclaration{{Name: "tasks_list", Description: "List tasks", Parameters: jsontext.Value(`{"type":"object"}`)}},
+			})
 			if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
 				t.Fatal(err)
 			}
-			msg := mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Say exactly one word: Ready"})
-			if err := sess.acceptClientMessage(t.Context(), msg); err != nil {
+			if !sink.isReady() {
+				t.Fatal("backend not ready after session.setup")
+			}
+
+			// Synthetic utterance: loud speech followed by silence.
+			mustAcceptMic(t, sess, loudPCM(200))
+			mustAcceptMic(t, sess, silencePCM(vadSilenceHangoverMS+vadFrameMS))
+
+			// The placeholder LLM calls the first declared tool first.
+			waitForKind(t, sink, voicev3.MessageKindToolCall)
+			if !slices.Contains(sink.kinds(), voicev3.MessageKindTranscriptDelta) {
+				t.Fatal("missing user transcript before tool call")
+			}
+			call := decodeToolCall(t, sink)
+			if call.Name != "tasks_list" {
+				t.Fatalf("tool call name = %q, want tasks_list", call.Name)
+			}
+
+			// Return the tool result; the turn should then speak.
+			result := mustJSON(t, voicev3.ToolResult{
+				Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"tasks":[]}`),
+			})
+			if err := sess.acceptClientMessage(t.Context(), result); err != nil {
 				t.Fatal(err)
 			}
+
 			waitForKind(t, sink, voicev3.MessageKindSpeechEnded)
-			if !slices.Contains(sink.kinds(), voicev3.MessageKindSpeechStarted) {
-				t.Fatal("missing speech.started")
-			}
-			wantText := "You said: Say exactly one word: Ready"
-			if text := sink.assistantText(); text != wantText {
-				t.Fatalf("assistant text = %q, want %q", text, wantText)
+			kinds := sink.kinds()
+			for _, want := range []voicev3.MessageKind{
+				voicev3.MessageKindSpeechStarted,
+				voicev3.MessageKindAssistantTextDelta,
+				voicev3.MessageKindSpeechEnded,
+			} {
+				if !slices.Contains(kinds, want) {
+					t.Fatalf("kinds = %v, missing %s", kinds, want)
+				}
 			}
 			if sink.pcmLen() == 0 {
 				t.Fatal("no assistant audio produced")
 			}
 		})
-	})
 
-	t.Run("tool turn speaks streamed text before call", func(t *testing.T) {
-		t.Parallel()
-		conv := &fakeConversation{
-			userStep: fakeLLMStep{
-				deltas: []string{"Let me check. "},
-				reply: llmReply{toolCalls: []llmToolCall{{
-					id:   "call-1",
-					name: "tasks_list",
-					args: jsontext.Value(`{"type":"object"}`),
-				}}},
-			},
-		}
-		tts := &recordingTTS{}
-		backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), fixedConversationLLM{conv: conv}, tts)
-		sink := &captureSink{}
-		sess, err := backend.connect(t.Context(), "tool-stream", sink)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = sess.close() })
+		t.Run("turn status", func(t *testing.T) {
+			t.Parallel()
+			backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), placeholderLLM{}, placeholderTTS{})
+			sink := &captureSink{}
+			sess, err := backend.connect(t.Context(), "status", sink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = sess.close() })
+			setup := mustJSON(t, voicev3.SessionSetup{
+				Kind:  voicev3.MessageKindSessionSetup,
+				Tools: []voicev3.ToolDeclaration{{Name: "tasks_list", Description: "List tasks", Parameters: jsontext.Value(`{"type":"object"}`)}},
+			})
+			if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
+				t.Fatal(err)
+			}
+			mustAcceptMic(t, sess, loudPCM(200))
+			mustAcceptMic(t, sess, silencePCM(vadSilenceHangoverMS+vadFrameMS))
+			waitForKind(t, sink, voicev3.MessageKindToolCall)
+			call := decodeToolCall(t, sink)
+			result := mustJSON(t, voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"type":"object"}`)})
+			if err := sess.acceptClientMessage(t.Context(), result); err != nil {
+				t.Fatal(err)
+			}
+			waitForTurnStates(t, sink, 4)
 
-		setup := mustJSON(t, voicev3.SessionSetup{
-			Kind:  voicev3.MessageKindSessionSetup,
-			Tools: []voicev3.ToolDeclaration{{Name: "tasks_list", Parameters: jsontext.Value(`{"type":"object"}`)}},
+			want := []voicev3.TurnState{voicev3.TurnStateIdle, voicev3.TurnStateTranscribing, voicev3.TurnStateThinking, voicev3.TurnStateIdle}
+			if got := sink.turnStates(); !slices.Equal(got, want) {
+				t.Fatalf("turn states = %v, want %v", got, want)
+			}
+			kinds := sink.kinds()
+			if first, transcript := slices.Index(kinds, voicev3.MessageKindTurnStatus), slices.Index(kinds, voicev3.MessageKindTranscriptDelta); first > transcript {
+				t.Fatalf("kinds = %v, want transcribing before the user transcript", kinds)
+			}
+			if kinds[len(kinds)-1] != voicev3.MessageKindTurnStatus || !slices.Contains(kinds, voicev3.MessageKindSpeechEnded) {
+				t.Fatalf("kinds = %v, want idle after speech ends", kinds)
+			}
 		})
-		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
-			t.Fatal(err)
-		}
-		msg := mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "List tasks"})
-		if err := sess.acceptClientMessage(t.Context(), msg); err != nil {
-			t.Fatal(err)
-		}
 
-		waitForKind(t, sink, voicev3.MessageKindToolCall)
-		if conv.userCalls() != 1 {
-			t.Fatalf("user calls = %d, want 1", conv.userCalls())
-		}
-		if got, want := tts.textsSnapshot(), []string{"Let me check. "}; !slices.Equal(got, want) {
-			t.Fatalf("tts texts before tool result = %#v, want %#v", got, want)
-		}
-		if got := sink.assistantText(); got != "Let me check. " {
-			t.Fatalf("assistant text before tool result = %q, want streamed pre-tool text", got)
-		}
-	})
+		t.Run("superseded turn keeps newer status", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				llm := &blockingLLM{finished: make(chan struct{}, 2)}
+				backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), llm, placeholderTTS{})
+				sink := &captureSink{}
+				sess, err := backend.connect(t.Context(), "superseded", sink)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = sess.close() })
+				if err := sess.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); err != nil {
+					t.Fatal(err)
+				}
+				for i, text := range []string{"one", "two"} {
+					if err := sess.acceptClientMessage(t.Context(), mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: text})); err != nil {
+						t.Fatal(err)
+					}
+					waitForTurnStates(t, sink, i+1)
+				}
+				// The first turn ends after the second started; it must not report idle.
+				<-llm.finished
+				synctest.Wait()
+				if got := sink.turnStates(); !slices.Equal(got, []voicev3.TurnState{voicev3.TurnStateThinking, voicev3.TurnStateThinking}) {
+					t.Fatalf("turn states after superseded turn ended = %v, want two thinking", got)
+				}
+				if err := sess.acceptClientMessage(t.Context(), mustJSON(t, voicev3.TurnCancel{Kind: voicev3.MessageKindTurnCancel})); err != nil {
+					t.Fatal(err)
+				}
+				waitForTurnStates(t, sink, 3)
+				want := []voicev3.TurnState{voicev3.TurnStateThinking, voicev3.TurnStateThinking, voicev3.TurnStateIdle}
+				if got := sink.turnStates(); !slices.Equal(got, want) {
+					t.Fatalf("turn states = %v, want %v", got, want)
+				}
+			})
+		})
 
-	t.Run("chains tool calls with streamed text", func(t *testing.T) {
-		t.Parallel()
-		conv := &fakeConversation{
-			userStep: fakeLLMStep{
-				deltas: []string{"Looking. "},
-				reply: llmReply{toolCalls: []llmToolCall{{
-					id:   "call-1",
-					name: "tasks_list",
-					args: jsontext.Value(`{"type":"object"}`),
-				}}},
-			},
-			toolResultSteps: []fakeLLMStep{
-				{
-					deltas: []string{"Checking details. "},
-					reply:  llmReply{toolCalls: []llmToolCall{{id: "call-2", name: "tasks_get", args: jsontext.Value(`{"type":"object"}`)}}},
+		t.Run("setup includes initial context", func(t *testing.T) {
+			t.Parallel()
+			conv := &fakeConversation{}
+			backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), fixedConversationLLM{conv: conv}, placeholderTTS{})
+			sink := &captureSink{}
+			sess, err := backend.connect(t.Context(), "initial-context", sink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = sess.close() })
+
+			setup := mustJSON(t, voicev3.SessionSetup{
+				Kind: voicev3.MessageKindSessionSetup,
+				Context: voicev3.Context{
+					SystemInstruction: "system prompt",
+					Text:              "Current service items:\n- Build (running)",
 				},
-				{deltas: []string{"Done. Next"}, reply: llmReply{text: "Done. Next"}},
-			},
-		}
-		tts := &recordingTTS{}
-		backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), fixedConversationLLM{conv: conv}, tts)
-		sink := &captureSink{}
-		sess, err := backend.connect(t.Context(), "tool-chain", sink)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = sess.close() })
+			})
+			if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
+				t.Fatal(err)
+			}
+			if got := conv.contextsSnapshot(); !slices.Equal(got, []string{"Current service items:\n- Build (running)"}) {
+				t.Fatalf("initial contexts = %q", got)
+			}
+		})
 
-		setup := mustJSON(t, voicev3.SessionSetup{
-			Kind: voicev3.MessageKindSessionSetup,
-			Tools: []voicev3.ToolDeclaration{
-				{Name: "tasks_list", Parameters: jsontext.Value(`{"type":"object"}`)},
-				{Name: "tasks_get", Parameters: jsontext.Value(`{"type":"object"}`)},
-			},
-		})
-		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
-			t.Fatal(err)
-		}
-		msg := mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "List tasks"})
-		if err := sess.acceptClientMessage(t.Context(), msg); err != nil {
-			t.Fatal(err)
-		}
-		waitForKindCount(t, sink, voicev3.MessageKindToolCall, 1)
-		result := mustJSON(t, voicev3.ToolResult{
-			Kind: voicev3.MessageKindToolResult, ID: "call-1", Name: "tasks_list", Result: jsontext.Value(`{"tasks":[]}`),
-		})
-		if err := sess.acceptClientMessage(t.Context(), result); err != nil {
-			t.Fatal(err)
-		}
-		waitForKindCount(t, sink, voicev3.MessageKindToolCall, 2)
+		t.Run("user message", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), placeholderLLM{}, placeholderTTS{})
+				sink := &captureSink{}
+				sess, err := backend.connect(t.Context(), "say", sink)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = sess.close() })
 
-		result = mustJSON(t, voicev3.ToolResult{
-			Kind: voicev3.MessageKindToolResult, ID: "call-2", Name: "tasks_get", Result: jsontext.Value(`{"task":null}`),
+				setup := mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
+				if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
+					t.Fatal(err)
+				}
+				msg := mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Say exactly one word: Ready"})
+				if err := sess.acceptClientMessage(t.Context(), msg); err != nil {
+					t.Fatal(err)
+				}
+				waitForKind(t, sink, voicev3.MessageKindSpeechEnded)
+				if !slices.Contains(sink.kinds(), voicev3.MessageKindSpeechStarted) {
+					t.Fatal("missing speech.started")
+				}
+				wantText := "You said: Say exactly one word: Ready"
+				if text := sink.assistantText(); text != wantText {
+					t.Fatalf("assistant text = %q, want %q", text, wantText)
+				}
+				if sink.pcmLen() == 0 {
+					t.Fatal("no assistant audio produced")
+				}
+			})
 		})
-		if err := sess.acceptClientMessage(t.Context(), result); err != nil {
-			t.Fatal(err)
-		}
-		waitForTurnStates(t, sink, 2)
-		if conv.toolResultCalls() != 2 {
-			t.Fatalf("tool result calls = %d, want 2", conv.toolResultCalls())
-		}
-		if got, want := tts.textsSnapshot(), []string{"Looking. ", "Checking details. ", "Done. ", "Next"}; !slices.Equal(got, want) {
-			t.Fatalf("tts texts = %#v, want %#v", got, want)
-		}
-		if got := sink.assistantText(); got != "Looking. Checking details. Done. Next" {
-			t.Fatalf("assistant text = %q, want streamed chained text", got)
-		}
+
+		t.Run("tool turn speaks streamed text before call", func(t *testing.T) {
+			t.Parallel()
+			conv := &fakeConversation{
+				userStep: fakeLLMStep{
+					deltas: []string{"Let me check. "},
+					reply: llmReply{toolCalls: []llmToolCall{{
+						id:   "call-1",
+						name: "tasks_list",
+						args: jsontext.Value(`{"type":"object"}`),
+					}}},
+				},
+			}
+			tts := &recordingTTS{}
+			backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), fixedConversationLLM{conv: conv}, tts)
+			sink := &captureSink{}
+			sess, err := backend.connect(t.Context(), "tool-stream", sink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = sess.close() })
+
+			setup := mustJSON(t, voicev3.SessionSetup{
+				Kind:  voicev3.MessageKindSessionSetup,
+				Tools: []voicev3.ToolDeclaration{{Name: "tasks_list", Parameters: jsontext.Value(`{"type":"object"}`)}},
+			})
+			if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
+				t.Fatal(err)
+			}
+			msg := mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "List tasks"})
+			if err := sess.acceptClientMessage(t.Context(), msg); err != nil {
+				t.Fatal(err)
+			}
+
+			waitForKind(t, sink, voicev3.MessageKindToolCall)
+			if conv.userCalls() != 1 {
+				t.Fatalf("user calls = %d, want 1", conv.userCalls())
+			}
+			if got, want := tts.textsSnapshot(), []string{"Let me check. "}; !slices.Equal(got, want) {
+				t.Fatalf("tts texts before tool result = %#v, want %#v", got, want)
+			}
+			if got := sink.assistantText(); got != "Let me check. " {
+				t.Fatalf("assistant text before tool result = %q, want streamed pre-tool text", got)
+			}
+		})
+
+		t.Run("chains tool calls with streamed text", func(t *testing.T) {
+			t.Parallel()
+			conv := &fakeConversation{
+				userStep: fakeLLMStep{
+					deltas: []string{"Looking. "},
+					reply: llmReply{toolCalls: []llmToolCall{{
+						id:   "call-1",
+						name: "tasks_list",
+						args: jsontext.Value(`{"type":"object"}`),
+					}}},
+				},
+				toolResultSteps: []fakeLLMStep{
+					{
+						deltas: []string{"Checking details. "},
+						reply:  llmReply{toolCalls: []llmToolCall{{id: "call-2", name: "tasks_get", args: jsontext.Value(`{"type":"object"}`)}}},
+					},
+					{deltas: []string{"Done. Next"}, reply: llmReply{text: "Done. Next"}},
+				},
+			}
+			tts := &recordingTTS{}
+			backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), fixedConversationLLM{conv: conv}, tts)
+			sink := &captureSink{}
+			sess, err := backend.connect(t.Context(), "tool-chain", sink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = sess.close() })
+
+			setup := mustJSON(t, voicev3.SessionSetup{
+				Kind: voicev3.MessageKindSessionSetup,
+				Tools: []voicev3.ToolDeclaration{
+					{Name: "tasks_list", Parameters: jsontext.Value(`{"type":"object"}`)},
+					{Name: "tasks_get", Parameters: jsontext.Value(`{"type":"object"}`)},
+				},
+			})
+			if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
+				t.Fatal(err)
+			}
+			msg := mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "List tasks"})
+			if err := sess.acceptClientMessage(t.Context(), msg); err != nil {
+				t.Fatal(err)
+			}
+			waitForKindCount(t, sink, voicev3.MessageKindToolCall, 1)
+			result := mustJSON(t, voicev3.ToolResult{
+				Kind: voicev3.MessageKindToolResult, ID: "call-1", Name: "tasks_list", Result: jsontext.Value(`{"tasks":[]}`),
+			})
+			if err := sess.acceptClientMessage(t.Context(), result); err != nil {
+				t.Fatal(err)
+			}
+			waitForKindCount(t, sink, voicev3.MessageKindToolCall, 2)
+
+			result = mustJSON(t, voicev3.ToolResult{
+				Kind: voicev3.MessageKindToolResult, ID: "call-2", Name: "tasks_get", Result: jsontext.Value(`{"task":null}`),
+			})
+			if err := sess.acceptClientMessage(t.Context(), result); err != nil {
+				t.Fatal(err)
+			}
+			waitForTurnStates(t, sink, 2)
+			if conv.toolResultCalls() != 2 {
+				t.Fatalf("tool result calls = %d, want 2", conv.toolResultCalls())
+			}
+			if got, want := tts.textsSnapshot(), []string{"Looking. ", "Checking details. ", "Done. ", "Next"}; !slices.Equal(got, want) {
+				t.Fatalf("tts texts = %#v, want %#v", got, want)
+			}
+			if got := sink.assistantText(); got != "Looking. Checking details. Done. Next" {
+				t.Fatalf("assistant text = %q, want streamed chained text", got)
+			}
+		})
+
+		t.Run("barge in", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				backend := newTestLocalStackBackend(t, newFixedLiveASR("interrupt test"), echoLLM{}, longTTS{ms: 800})
+				sink := &captureSink{}
+				sess, err := backend.connect(t.Context(), "barge", sink)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = sess.close() })
+
+				// No tools: the echo LLM speaks immediately.
+				setup := mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
+				if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
+					t.Fatal(err)
+				}
+
+				mustAcceptMic(t, sess, loudPCM(200))
+				mustAcceptMic(t, sess, silencePCM(vadSilenceHangoverMS+vadFrameMS))
+
+				// Wait until the assistant is speaking, then barge in with new speech.
+				waitForKind(t, sink, voicev3.MessageKindSpeechStarted)
+				mustAcceptMic(t, sess, loudPCM(120))
+
+				waitForKind(t, sink, voicev3.MessageKindInterrupted)
+				// The interrupted turn must not complete (no speech.ended afterward).
+				synctest.Wait()
+				kinds := sink.kinds()
+				if slices.Contains(kinds, voicev3.MessageKindSpeechEnded) {
+					t.Fatalf("kinds = %v, barge-in must cancel before speech.ended", kinds)
+				}
+				// Each utterance reports its start before the turn it starts reports anything.
+				if kindCount(kinds, voicev3.MessageKindUserSpeechStarted) != 2 || slices.Index(kinds, voicev3.MessageKindUserSpeechStarted) > slices.Index(kinds, voicev3.MessageKindTranscriptDelta) {
+					t.Fatalf("kinds = %v, want user.speech.started before each utterance's turn", kinds)
+				}
+				if sink.wasCanceled() {
+					t.Fatal("barge-in must not cancel the whole session")
+				}
+			})
+		})
+
+		t.Run("language", func(t *testing.T) {
+			t.Parallel()
+			runtime := &localStackRuntime{log: testlog.New(t), llm: &genaiLLMAdapter{provider: &fakeGenAIProvider{}}}
+			sess := runtime.newSession(t.Context(), "language", &captureSink{}, true)
+			t.Cleanup(func() { _ = sess.close() })
+			setup := mustJSON(t, voicev3.SessionSetup{
+				Kind:    voicev3.MessageKindSessionSetup,
+				Voice:   voicev3.VoiceConfig{Language: "fr-CA"},
+				Context: voicev3.Context{},
+			})
+			if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
+				t.Fatal(err)
+			}
+			conv, ok := sess.conv.(*genaiConversation)
+			if !ok {
+				t.Fatalf("conversation = %T, want *genaiConversation", sess.conv)
+			}
+			if strings.Count(conv.systemInstruction, "Reply in Canadian French.") != 1 {
+				t.Fatalf("instruction = %q, want selected language", conv.systemInstruction)
+			}
+			invalid := mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: "en_US"}})
+			if err := sess.acceptClientMessage(t.Context(), invalid); err == nil {
+				t.Fatal("expected invalid language error")
+			}
+			if sess.conv != conv {
+				t.Fatal("invalid setup replaced the conversation")
+			}
+		})
+
+		t.Run("setup language", func(t *testing.T) {
+			t.Parallel()
+			setup := func(t *testing.T, s *localStackSession, tag string) error {
+				return s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: tag}}))
+			}
+			t.Run("valid", func(t *testing.T) {
+				t.Parallel()
+				next := func(t *testing.T, got <-chan string) string {
+					select {
+					case v := <-got:
+						return v
+					case <-time.After(3 * time.Second):
+						t.Fatal("no stage received the language")
+						return ""
+					}
+				}
+				for _, tc := range []struct{ tag, want string }{{"fr-CA", "fr"}, {"", "en"}} {
+					t.Run("stages/"+tc.want, func(t *testing.T) {
+						t.Parallel()
+						recognition := newFakeTranscription()
+						recognitions := make(chan *fakeTranscription, 1)
+						recognitions <- recognition
+						tts := languageTTS{got: make(chan string, 16)}
+						runtime := &localStackRuntime{log: testlog.New(t), liveASR: newFakeLiveASR(recognitions), llm: echoLLM{}, tts: tts}
+						s := runtime.newSession(t.Context(), "language", &captureSink{}, false)
+						t.Cleanup(func() { _ = s.close() })
+						if err := setup(t, s, tc.tag); err != nil {
+							t.Fatal(err)
+						}
+						mustAcceptMic(t, s, loudPCM(200))
+						mustAcceptMic(t, s, silencePCM(vadSilenceHangoverMS+vadFrameMS))
+						if got := recognition.audioOption(t).InputLanguage; got != tc.want {
+							t.Fatalf("ASR language %q, want %q", got, tc.want)
+						}
+						<-recognition.committed
+						recognition.final("Hello.", true)
+						if got := next(t, tts.got); got != tc.want {
+							t.Fatalf("TTS language %q, want %q", got, tc.want)
+						}
+					})
+				}
+				t.Run("voice", func(t *testing.T) {
+					t.Parallel()
+					for _, tc := range []struct{ model, configured, tag, voice, want string }{
+						{"KittenML/kitten-tts-2", "Luna", "en-US", "", `{"text":"echo: Hello.","voice":"Luna","language":"en"}`},
+						{"KittenML/kitten-tts-2", "Luna", "fr-FR", "", `{"text":"echo: Hello.","voice":"French","language":"fr"}`},
+						{"KittenML/kitten-tts-2", "Luna", "fr-FR", "FrenchWaiter", `{"text":"echo: Hello.","voice":"FrenchWaiter","language":"fr"}`},
+						// Mini's language model is selected by the language, not the voice.
+						{"KittenML/kitten-tts-2-mini", "Eleanor", "en-US", "", `{"text":"echo: Hello.","voice":"Eleanor","language":"en"}`},
+						{"KittenML/kitten-tts-2-mini", "Eleanor", "de-DE", "", `{"text":"echo: Hello.","voice":"Felix","language":"de"}`},
+					} {
+						t.Run(tc.model+"/"+tc.tag+"/"+tc.voice, func(t *testing.T) {
+							t.Parallel()
+							requests := make(chan string, 1)
+							worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+								body, _ := io.ReadAll(r.Body)
+								requests <- string(body)
+								w.Header().Set("Content-Type", "audio/pcm")
+							}))
+							t.Cleanup(worker.Close)
+							tts, err := newKittenTTSAdapter(worker.URL, tc.model, tc.configured)
+							if err != nil {
+								t.Fatal(err)
+							}
+							s := (&localStackRuntime{log: testlog.New(t), llm: echoLLM{}, tts: tts}).newSession(t.Context(), "voice", &captureSink{}, false)
+							t.Cleanup(func() { _ = s.close() })
+							setup := voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Name: tc.voice, Language: tc.tag}}
+							if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err != nil {
+								t.Fatal(err)
+							}
+							s.startUserMessage(t.Context(), "Hello.")
+							select {
+							case got := <-requests:
+								if got != tc.want {
+									t.Fatalf("KittenTTS request %s, want %s", got, tc.want)
+								}
+							case <-time.After(3 * time.Second):
+								t.Fatal("no synthesis request")
+							}
+						})
+					}
+				})
+				t.Run("Qwen3-TTS from another repository", func(t *testing.T) {
+					t.Parallel()
+					runtime := &localStackRuntime{log: testlog.New(t), llm: echoLLM{}, tts: newQwen3TTSFake(t, "someone/Qwen3-TTS-Finetune-GGUF:Q8_0")}
+					s := runtime.newSession(t.Context(), "language", &captureSink{}, false)
+					t.Cleanup(func() { _ = s.close() })
+					if err := setup(t, s, "fr-FR"); err != nil {
+						t.Fatal(err)
+					}
+				})
+				t.Run("client synthesis skips the gateway voice", func(t *testing.T) {
+					t.Parallel()
+					runtime := &localStackRuntime{log: testlog.New(t), llm: echoLLM{}, tts: &llamaTTSAdapter{log: testlog.New(t), model: "LiquidAI/LFM3-Audio-2B-GGUF", lang: "en"}}
+					s := runtime.newSession(t.Context(), "language", &captureSink{}, true)
+					t.Cleanup(func() { _ = s.close() })
+					if err := setup(t, s, "fr-FR"); err != nil {
+						t.Fatal(err)
+					}
+				})
+			})
+			t.Run("error", func(t *testing.T) {
+				t.Parallel()
+				t.Run("rejected at connect", func(t *testing.T) {
+					t.Parallel()
+					// Mistral declares no languages and rejects one without an
+					// ISO 639-1 code before dialing.
+					p, err := mistral.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("voxtral-mini-transcribe-realtime-3"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					sink := &captureSink{}
+					runtime := &localStackRuntime{log: testlog.New(t), liveASR: newLiveASR(p, p.ModelID()), llm: echoLLM{}}
+					s := runtime.newSession(t.Context(), "language", sink, true)
+					t.Cleanup(func() { _ = s.close() })
+					if err := setup(t, s, "fil-PH"); err != nil {
+						t.Fatal(err)
+					}
+					if err := s.acceptMicPCM(t.Context(), loudPCM(200)); err != nil {
+						t.Fatal(err)
+					}
+					waitForKind(t, sink, voicev3.MessageKindError)
+					var msg voicev3.Error
+					kinds := sink.kinds()
+					sink.mu.Lock()
+					raw := sink.msgs[slices.Index(kinds, voicev3.MessageKindError)]
+					sink.mu.Unlock()
+					if err := json.Unmarshal(raw, &msg); err != nil {
+						t.Fatal(err)
+					}
+					const want = "asr: voxtral-mini-transcribe-realtime-3 does not support Filipino"
+					if msg.Message != want || !msg.Recoverable {
+						t.Fatalf("client error %+v, want a recoverable %q", msg, want)
+					}
+				})
+				t.Run("rejected at setup", func(t *testing.T) {
+					t.Parallel()
+					kitten, err := newKittenTTSAdapter("http://127.0.0.1:1", "KittenML/kitten-tts-2", "Luna")
+					if err != nil {
+						t.Fatal(err)
+					}
+					qwen := newQwen3TTSFake(t, filepath.Join(t.TempDir(), "speech.gguf"))
+					crisp, err := crispasr.New(http.DefaultClient, "http://127.0.0.1:1")
+					if err != nil {
+						t.Fatal(err)
+					}
+					nemotronEN, err := nemospeech.New(http.DefaultClient, "http://127.0.0.1:1", nemospeech.NemotronASREnglish)
+					if err != nil {
+						t.Fatal(err)
+					}
+					voskEN, err := vosk.New(http.DefaultClient, "http://127.0.0.1:1", vosk.English)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, tc := range []struct {
+						asr              *liveASR
+						tts              ttsAdapter
+						tag, voice, want string
+					}{
+						{nil, kitten, "fr-FR", "Luna", "KittenML/kitten-tts-2 voice Luna does not speak French"},
+						{nil, kitten, "el-GR", "", "KittenML/kitten-tts-2 does not support Greek"},
+						{nil, qwen, "el-GR", "", "speech.gguf does not support Greek"},
+						{newBatchASR(crisp, string(crispasr.Nano), crispasr.Languages), nil, "th-TH", "", "cohere-transcribe-2-nano-q8_0 does not support Thai"},
+						{newLiveASR(nemotronEN, nemotronEN.ModelID()), nil, "fr-FR", "", "nemotron-en does not support French"},
+						{newLiveASR(voskEN, voskEN.ModelID()), nil, "fr-FR", "", "vosk-model-en-us-0.22 does not support French"},
+					} {
+						t.Run(tc.want, func(t *testing.T) {
+							t.Parallel()
+							runtime := &localStackRuntime{log: testlog.New(t), llm: echoLLM{}, tts: tc.tts, liveASR: tc.asr}
+							s := runtime.newSession(t.Context(), "voice", &captureSink{}, false)
+							t.Cleanup(func() { _ = s.close() })
+							setup := voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Name: tc.voice, Language: tc.tag}}
+							if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err == nil || err.Error() != tc.want {
+								t.Fatalf("setup error %v, want %q", err, tc.want)
+							}
+						})
+					}
+				})
+			})
+		})
+
+		t.Run("correlates tool continuation responses", func(t *testing.T) {
+			t.Parallel()
+			p := &fakeGenAIProvider{
+				firstReplies: []genai.Reply{{Text: "Checking."}, {ToolCall: genai.ToolCall{ID: "call-one", Name: "tasks_list", Arguments: `{}`}}},
+				usage:        genai.Usage{InputTokens: 10, OutputTokens: 2},
+			}
+			sink := &correlationSink{events: make(chan struct{}, 1)}
+			runtime := &localStackRuntime{log: testlog.New(t), llm: &genaiLLMAdapter{provider: p}}
+			s := runtime.newSession(t.Context(), "continuation", sink, true)
+			t.Cleanup(func() {
+				if err := s.close(); err != nil {
+					t.Error(err)
+				}
+			})
+			for _, message := range []any{
+				voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Tools: []voicev3.ToolDeclaration{{Name: "tasks_list", Parameters: jsontext.Value(`{"type":"object"}`)}}},
+				voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "List tasks"},
+			} {
+				if err := s.acceptClientMessage(t.Context(), mustJSON(t, message)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sink.waitKind(t, voicev3.MessageKindToolCall)
+			call := decodeToolCall(t, &sink.captureSink)
+			if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`[]`)})); err != nil {
+				t.Fatal(err)
+			}
+			sink.waitKindCount(t, voicev3.MessageKindSessionUsage, 2)
+			sink.mu.Lock()
+			t.Cleanup(sink.mu.Unlock)
+			texts := map[string]string{}
+			var reports []voicev3.SessionUsage
+			for _, data := range sink.msgs {
+				var text voicev3.AssistantTextDelta
+				if err := json.Unmarshal(data, &text); err != nil {
+					t.Fatal(err)
+				}
+				if text.Kind == voicev3.MessageKindAssistantTextDelta {
+					texts[text.ResponseID] += text.Text
+				}
+				var usage voicev3.SessionUsage
+				if err := json.Unmarshal(data, &usage); err != nil {
+					t.Fatal(err)
+				}
+				if usage.Kind == voicev3.MessageKindSessionUsage {
+					reports = append(reports, usage)
+				}
+			}
+			if len(reports) != 2 || reports[0].ResponseID == "" || reports[0].ResponseID == reports[1].ResponseID || texts[reports[0].ResponseID] != "Checking." || texts[reports[1].ResponseID] != "Done." {
+				t.Fatalf("reports=%+v texts=%v", reports, texts)
+			}
+			if reports[1].Totals.InputTokens == nil || *reports[1].Totals.InputTokens != 20 {
+				t.Fatalf("continuation totals=%+v", reports[1])
+			}
+		})
+	})
+
+	t.Run("acceptMicPCM", func(t *testing.T) {
+		t.Parallel()
+		t.Run("live transcription", func(t *testing.T) {
+			t.Parallel()
+			t.Run("partial precedes end and delayed final retains newer draft", func(t *testing.T) {
+				t.Parallel()
+				a, b := newFakeTranscription(), newFakeTranscription()
+				sessions := make(chan *fakeTranscription, 2)
+				sessions <- a
+				sessions <- b
+				sink := &captureSink{changed: make(chan struct{}, 1)}
+				conv := &fakeConversation{}
+				runtime := &localStackRuntime{log: testlog.New(t), liveASR: newFakeLiveASR(sessions)}
+				s := runtime.newSession(t.Context(), "live", sink, true)
+				s.conv = conv
+				t.Cleanup(func() {
+					if err := s.close(); err != nil {
+						t.Error(err)
+					}
+				})
+				if err := s.acceptMicPCM(t.Context(), loudPCM(200)); err != nil {
+					t.Fatal(err)
+				}
+				a.interim("First hypothesis")
+				waitLiveDraft(t, sink, "First hypothesis")
+				if conv.userCalls() != 0 {
+					t.Fatal("partial reached LLM")
+				}
+				select {
+				case <-a.committed:
+					t.Fatal("input ended before partial")
+				default:
+				}
+				if err := s.acceptMicPCM(t.Context(), silencePCM(300)); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-a.committed:
+				case <-time.After(3 * time.Second):
+					t.Fatal("missing finish")
+				}
+				if err := s.acceptMicPCM(t.Context(), loudPCM(200)); err != nil {
+					t.Fatal(err)
+				}
+				b.interim("Second hypothesis")
+				waitLiveDraft(t, sink, "Second hypothesis")
+				a.final("First committed.", true)
+				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "", 1)
+				s.mu.Lock()
+				draftID := s.liveDraftID
+				s.mu.Unlock()
+				if draftID != "live-asr-2" {
+					t.Fatalf("older final cleared new draft: %q", draftID)
+				}
+				if err := s.acceptMicPCM(t.Context(), silencePCM(300)); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-b.committed:
+				case <-time.After(3 * time.Second):
+					t.Fatal("missing second finish")
+				}
+				b.final("Second committed.", true)
+				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "", 2)
+				sink.mu.Lock()
+				var texts []string
+				for _, raw := range sink.msgs {
+					var msg voicev3.TranscriptDelta
+					if err := json.Unmarshal(raw, &msg); err != nil {
+						t.Error(err)
+					}
+					if msg.Kind == voicev3.MessageKindTranscriptDelta {
+						texts = append(texts, msg.Text)
+					}
+				}
+				sink.mu.Unlock()
+				if len(texts) != 2 || texts[0] != "First committed." || texts[1] != "Second committed." {
+					t.Fatal(texts)
+				}
+			})
+			t.Run("cancel clears draft without committing", func(t *testing.T) {
+				t.Parallel()
+				a := newFakeTranscription()
+				sessions := make(chan *fakeTranscription, 1)
+				sessions <- a
+				sink := &captureSink{changed: make(chan struct{}, 1)}
+				conv := &fakeConversation{}
+				s := (&localStackRuntime{log: testlog.New(t), liveASR: newFakeLiveASR(sessions)}).newSession(t.Context(), "cancel", sink, true)
+				s.conv = conv
+				t.Cleanup(func() {
+					if err := s.close(); err != nil {
+						t.Error(err)
+					}
+				})
+				if err := s.acceptMicPCM(t.Context(), loudPCM(200)); err != nil {
+					t.Fatal(err)
+				}
+				a.interim("Do not commit")
+				waitLiveDraft(t, sink, "Do not commit")
+				s.cancelLiveTranscriptions()
+				a.final("Late final", true)
+				<-a.closed
+				if conv.userCalls() != 0 {
+					t.Fatal("canceled transcript reached LLM")
+				}
+				sink.mu.Lock()
+				for _, raw := range sink.msgs {
+					var msg voicev3.TranscriptDelta
+					if err := json.Unmarshal(raw, &msg); err != nil {
+						t.Error(err)
+					}
+					if msg.Kind == voicev3.MessageKindTranscriptDelta || msg.Kind == voicev3.MessageKindError {
+						t.Errorf("canceled input published %s", raw)
+					}
+				}
+				sink.mu.Unlock()
+			})
+			t.Run("retirement preserves predecessor barrier", func(t *testing.T) {
+				t.Parallel()
+				for name, retire := range map[string]func(*liveUtterance, *fakeTranscription){
+					"provider failure": func(_ *liveUtterance, s *fakeTranscription) { s.failure <- errors.New("recognizer failed") },
+					"canceled input":   func(u *liveUtterance, _ *fakeTranscription) { u.cancel() },
+				} {
+					t.Run(name, func(t *testing.T) {
+						t.Parallel()
+						synctest.Test(t, func(t *testing.T) {
+							a, b, c := newFakeTranscription(), newFakeTranscription(), newFakeTranscription()
+							sessions := make(chan *fakeTranscription, 3)
+							sessions <- a
+							sessions <- b
+							sessions <- c
+							sink := &captureSink{changed: make(chan struct{}, 1)}
+							s := (&localStackRuntime{log: testlog.New(t), liveASR: newFakeLiveASR(sessions)}).newSession(t.Context(), "ordered", sink, true)
+							s.conv = &fakeConversation{}
+							t.Cleanup(func() {
+								if err := s.close(); err != nil {
+									t.Error(err)
+								}
+							})
+							ua := s.startLiveUtterance()
+							ua.audio <- liveASRAudio{pcm: []byte{0, 0}, end: true}
+							<-a.committed
+							ub := s.startLiveUtterance()
+							ub.audio <- liveASRAudio{pcm: []byte{0, 0}, end: true}
+							<-b.committed
+							uc := s.startLiveUtterance()
+							uc.audio <- liveASRAudio{pcm: []byte{0, 0}, end: true}
+							<-c.committed
+							retire(ub, b)
+							<-b.closed
+							c.final("Third.", true)
+							synctest.Wait()
+							select {
+							case <-ub.done:
+								t.Fatal("failed middle turn retired ahead of predecessor")
+							default:
+							}
+							sink.mu.Lock()
+							for _, raw := range sink.msgs {
+								var msg voicev3.TranscriptDelta
+								if err := json.Unmarshal(raw, &msg); err != nil {
+									t.Error(err)
+								}
+								if msg.Kind == voicev3.MessageKindTranscriptDelta {
+									t.Error("successor committed ahead of first utterance")
+								}
+							}
+							sink.mu.Unlock()
+							a.final("First.", true)
+							<-uc.done
+							sink.mu.Lock()
+							var texts []string
+							for _, raw := range sink.msgs {
+								var msg voicev3.TranscriptDelta
+								if err := json.Unmarshal(raw, &msg); err != nil {
+									t.Error(err)
+								}
+								if msg.Kind == voicev3.MessageKindTranscriptDelta {
+									texts = append(texts, msg.Text)
+								}
+							}
+							sink.mu.Unlock()
+							if len(texts) != 2 || texts[0] != "First." || texts[1] != "Third." {
+								t.Fatal(texts)
+							}
+						})
+					})
+				}
+			})
+			t.Run("deadline reports recoverable repeat request", func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					a := newFakeTranscription()
+					sessions := make(chan *fakeTranscription, 1)
+					sessions <- a
+					sink := &captureSink{changed: make(chan struct{}, 1)}
+					conv := &fakeConversation{}
+					s := (&localStackRuntime{log: testlog.New(t), liveASR: newFakeLiveASR(sessions)}).newSession(t.Context(), "timeout", sink, true)
+					s.conv = conv
+					t.Cleanup(func() {
+						if err := s.close(); err != nil {
+							t.Error(err)
+						}
+					})
+					if err := s.acceptMicPCM(t.Context(), loudPCM(200)); err != nil {
+						t.Fatal(err)
+					}
+					a.interim("Unfinished hypothesis")
+					waitLiveDraft(t, sink, "Unfinished hypothesis")
+					time.Sleep(time.Minute)
+					synctest.Wait()
+					waitLiveMessage(t, sink, voicev3.MessageKindError, "", 1)
+					sink.mu.Lock()
+					var report voicev3.Error
+					for _, raw := range sink.msgs {
+						var msg voicev3.Error
+						if err := json.Unmarshal(raw, &msg); err != nil {
+							t.Error(err)
+						}
+						if msg.Kind == voicev3.MessageKindError {
+							report = msg
+						}
+					}
+					sink.mu.Unlock()
+					if !report.Recoverable || report.Message != "asr: speech recognition timed out; please repeat" {
+						t.Fatalf("%+v", report)
+					}
+					s.mu.Lock()
+					draft := s.liveDraftID
+					s.mu.Unlock()
+					if draft != "" || conv.userCalls() != 0 {
+						t.Fatal("deadline retained draft or committed input")
+					}
+				})
+			})
+
+			t.Run("bound counts recognizers, not transcripts awaiting order", func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					sessions := make(chan *fakeTranscription, 2*liveASRMaxRecognizing)
+					sink := &captureSink{changed: make(chan struct{}, 1)}
+					s := (&localStackRuntime{log: testlog.New(t), liveASR: newFakeLiveASR(sessions)}).newSession(t.Context(), "bound", sink, true)
+					s.conv = &fakeConversation{}
+					t.Cleanup(func() {
+						if err := s.close(); err != nil {
+							t.Error(err)
+						}
+					})
+					start := func() *fakeTranscription {
+						f := newFakeTranscription()
+						sessions <- f
+						u := s.startLiveUtterance()
+						if u == nil {
+							t.Fatal(liveErrors(t, sink))
+						}
+						u.audio <- liveASRAudio{pcm: []byte{0, 0}, end: true}
+						<-f.committed
+						return f
+					}
+					// A slow first recognition holds every later transcript.
+					slow := start()
+					for range liveASRMaxRecognizing {
+						start().final("Later.", true)
+						synctest.Wait()
+					}
+					for range liveASRMaxRecognizing - 1 {
+						start()
+					}
+					if s.startLiveUtterance() != nil {
+						t.Fatal("exceeded recognizer bound")
+					}
+					if got := liveErrors(t, sink); len(got) != 1 || got[0] != "asr: speech recognition is busy with earlier utterances; please repeat" {
+						t.Fatal(got)
+					}
+					slow.final("First.", true)
+				})
+			})
+			t.Run("full queue names its cause", func(t *testing.T) {
+				t.Parallel()
+				// Recognizers are built in the bubble, so their channels block durably.
+				for name, tc := range map[string]struct {
+					asr  func() *liveASR
+					want string
+				}{
+					"recognizer unavailable": {func() *liveASR { return newFakeLiveASR(make(chan *fakeTranscription)) }, "asr: no speech recognizer became available; please repeat"},
+					"recognition behind":     {func() *liveASR { return newLiveASR(&stalledTranscriber{}, "fake-model") }, "asr: speech recognition fell behind; please repeat"},
+				} {
+					t.Run(name, func(t *testing.T) {
+						t.Parallel()
+						synctest.Test(t, func(t *testing.T) {
+							sink := &captureSink{changed: make(chan struct{}, 1)}
+							s := (&localStackRuntime{log: testlog.New(t), liveASR: tc.asr()}).newSession(t.Context(), "bounded", sink, true)
+							s.conv = &fakeConversation{}
+							t.Cleanup(func() {
+								if err := s.close(); err != nil {
+									t.Error(err)
+								}
+							})
+							start := time.Now()
+							for range liveASRQueueFrames + 20 {
+								if err := s.acceptMicPCM(t.Context(), loudPCM(20)); err != nil {
+									t.Fatal(err)
+								}
+								synctest.Wait()
+							}
+							if time.Since(start) > time.Second {
+								t.Fatal("RTP capture blocked on network")
+							}
+							if got := liveErrors(t, sink); len(got) != 1 || got[0] != tc.want {
+								t.Fatal(got)
+							}
+						})
+					})
+				}
+			})
+		})
+
+		t.Run("staged audio reports each speech onset once", func(t *testing.T) {
+			t.Parallel()
+			sink := &captureSink{}
+			s := (&localStackRuntime{log: testlog.New(t), stagedAudio: true}).newSession(t.Context(), "onset", sink, true)
+			t.Cleanup(func() { _ = s.close() })
+			mustAcceptMic(t, s, loudPCM(200))
+			mustAcceptMic(t, s, loudPCM(200))
+			// Speech while client-owned output may play is also a barge-in.
+			if got := sink.kinds(); kindCount(got, voicev3.MessageKindUserSpeechStarted) != 1 || got[0] != voicev3.MessageKindUserSpeechStarted {
+				t.Fatalf("kinds = %v, want one user.speech.started, first, for one utterance", got)
+			}
+		})
+
+		t.Run("streams reasoning before speech", func(t *testing.T) {
+			t.Parallel()
+			const reasoning = "Weigh both dates. Compare them. "
+			const answer = "The first date is earlier."
+			setup := mustJSON(t, voicev3.SessionSetup{
+				Kind:    voicev3.MessageKindSessionSetup,
+				Context: voicev3.Context{SystemInstruction: "Answer briefly."},
+			})
+			synctest.Test(t, func(t *testing.T) {
+				backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), fixedConversationLLM{conv: reasoningConversation{}}, placeholderTTS{})
+				sink := &captureSink{}
+				sess, err := backend.connect(t.Context(), "reasoning voice", sink)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = sess.close() })
+				if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
+					t.Fatal(err)
+				}
+				mustAcceptMic(t, sess, loudPCM(200))
+				mustAcceptMic(t, sess, silencePCM(vadSilenceHangoverMS+vadFrameMS))
+				waitForKind(t, sink, voicev3.MessageKindSpeechEnded)
+				kinds := sink.kinds()
+				firstReasoning, firstSpeech := slices.Index(kinds, voicev3.MessageKindReasoningDelta), slices.Index(kinds, voicev3.MessageKindSpeechStarted)
+				if firstReasoning < 0 || firstReasoning > firstSpeech {
+					t.Fatalf("kinds = %v, want reasoning before speech", kinds)
+				}
+				if got := sink.reasoningText(); got != reasoning {
+					t.Fatalf("reasoning = %q, want %q", got, reasoning)
+				}
+				if got := sink.assistantText(); got != answer {
+					t.Fatalf("spoken text = %q, want %q", got, answer)
+				}
+			})
+		})
+	})
+
+	t.Run("handleTextStep", func(t *testing.T) {
+		t.Parallel()
+		t.Run("generation failure reaches client", func(t *testing.T) {
+			t.Parallel()
+			for _, cancelled := range []bool{false, true} {
+				t.Run(fmt.Sprintf("cancelled=%t", cancelled), func(t *testing.T) {
+					t.Parallel()
+					ctx, cancel := context.WithCancel(t.Context())
+					t.Cleanup(cancel)
+					if cancelled {
+						cancel()
+					}
+					sink := &captureSink{}
+					s := &localStackSession{log: testlog.New(t), id: "llm-error", sink: sink, baseCtx: t.Context()}
+					step := newLLMStep(nil, llmReply{}, errors.New("http 400: upstream refused the request"))
+					s.handleTextStep(ctx, &fakeConversation{}, step, "")
+					if cancelled {
+						if got := sink.kinds(); len(got) != 0 {
+							t.Fatalf("cancelled turn messages = %v", got)
+						}
+						return
+					}
+					if got := sink.kinds(); !slices.Equal(got, []voicev3.MessageKind{voicev3.MessageKindError}) {
+						t.Fatalf("messages = %v, want error", got)
+					}
+					var msg voicev3.Error
+					if err := json.Unmarshal(sink.msgs[0], &msg); err != nil {
+						t.Fatal(err)
+					}
+					if msg.Message != "llm: http 400: upstream refused the request" || !msg.Recoverable {
+						t.Fatalf("error = %+v, want a recoverable error naming the cause", msg)
+					}
+				})
+			}
+		})
+	})
+
+	t.Run("startUserMessage", func(t *testing.T) {
+		t.Parallel()
+		t.Run("closed session rejects turns", func(t *testing.T) {
+			t.Parallel()
+			runtime := &localStackRuntime{log: testlog.New(t), llm: fixedConversationLLM{conv: &fakeConversation{}}}
+			sess := runtime.newSession(t.Context(), "closed", &captureSink{}, true)
+			setup, err := json.Marshal(voicev3.SessionSetup{
+				Kind:    voicev3.MessageKindSessionSetup,
+				Context: voicev3.Context{SystemInstruction: "be terse"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
+				t.Fatal(err)
+			}
+			if err := sess.close(); err != nil {
+				t.Fatal(err)
+			}
+			sess.startUserMessage(t.Context(), "after close")
+		})
+
+		t.Run("streams reasoning before text", func(t *testing.T) {
+			t.Parallel()
+			const reasoning = "Weigh both dates. Compare them. "
+			const answer = "The first date is earlier."
+			setup := mustJSON(t, voicev3.SessionSetup{
+				Kind:    voicev3.MessageKindSessionSetup,
+				Context: voicev3.Context{SystemInstruction: "Answer briefly."},
+			})
+			runtime := &localStackRuntime{log: testlog.New(t), llm: fixedConversationLLM{conv: reasoningConversation{}}}
+			sink := &captureSink{}
+			sess := runtime.newSession(t.Context(), "reasoning text", sink, true)
+			t.Cleanup(func() { _ = sess.close() })
+			if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
+				t.Fatal(err)
+			}
+			sess.startUserMessage(t.Context(), "Which date is earlier?")
+			waitForKind(t, sink, voicev3.MessageKindAssistantTextDelta)
+			kinds := sink.kinds()
+			firstReasoning, firstText := slices.Index(kinds, voicev3.MessageKindReasoningDelta), slices.Index(kinds, voicev3.MessageKindAssistantTextDelta)
+			if firstReasoning < 0 || firstReasoning > firstText {
+				t.Fatalf("kinds = %v, want reasoning before assistant text", kinds)
+			}
+			if got := sink.reasoningText(); got != reasoning {
+				t.Fatalf("reasoning = %q, want %q", got, reasoning)
+			}
+			if got := sink.assistantText(); got != answer {
+				t.Fatalf("assistant text = %q, want %q", got, answer)
+			}
+		})
+
+		t.Run("conversation admission failure is session scoped", func(t *testing.T) {
+			t.Parallel()
+			sink := &captureSink{}
+			s := &localStackSession{log: testlog.New(t), id: "admission", sink: sink, baseCtx: t.Context(), conv: &failingConversation{
+				userErr: errors.New("http 400: bad request\nwith detail"),
+			}}
+			s.startUserMessage(t.Context(), "hello")
+			if got := recoverableError(t, sink).Message; got != "llm: http 400: bad request with detail" {
+				t.Fatalf("message = %q", got)
+			}
+		})
 	})
 
 	t.Run("speak", func(t *testing.T) {
 		t.Parallel()
-
 		t.Run("valid", func(t *testing.T) {
 			t.Parallel()
 			firstChunk := make(chan struct{})
@@ -597,225 +1339,140 @@ func TestLocalStackSession(t *testing.T) {
 		})
 	})
 
-	t.Run("barge in", func(t *testing.T) {
+	t.Run("startAdmittedStep", func(t *testing.T) {
 		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			backend := newTestLocalStackBackend(t, newFixedLiveASR("interrupt test"), echoLLM{}, longTTS{ms: 800})
-			sink := &captureSink{}
-			sess, err := backend.connect(t.Context(), "barge", sink)
-			if err != nil {
-				t.Fatal(err)
+		t.Run("staged audio correlates late speech", func(t *testing.T) {
+			t.Parallel()
+			sink := &correlationSink{events: make(chan struct{}, 1)}
+			release := make(chan struct{})
+			runtime := &localStackRuntime{log: testlog.New(t), tts: delayedCorrelationTTS{release: release}, stagedAudio: true}
+			s := runtime.newSession(t.Context(), "late-speech", sink, false)
+			var once sync.Once
+			t.Cleanup(func() {
+				once.Do(func() { close(release) })
+				if err := s.close(); err != nil {
+					t.Error(err)
+				}
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			step := llmStep{
+				stream: slices.Values([]llmFragment{
+					{text: "Hello."},
+					{usage: &usageObservation{provider: "test", model: "test", counts: genai.Usage{InputTokens: 12, OutputTokens: 3}}},
+				}),
+				finish: func() (llmReply, error) { return llmReply{text: "Hello."}, nil },
 			}
-			t.Cleanup(func() { _ = sess.close() })
-
-			// No tools: the echo LLM speaks immediately.
-			setup := mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
-			if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
-				t.Fatal(err)
+			s.startAdmittedStep(ctx, &fakeConversation{}, step, cancel, false)
+			sink.waitKind(t, voicev3.MessageKindSessionUsage)
+			if slices.Contains(sink.kinds(), voicev3.MessageKindAssistantTextDelta) {
+				t.Fatal("assistant text emitted before delayed TTS produced audio")
 			}
-
-			mustAcceptMic(t, sess, loudPCM(200))
-			mustAcceptMic(t, sess, silencePCM(vadSilenceHangoverMS+vadFrameMS))
-
-			// Wait until the assistant is speaking, then barge in with new speech.
-			waitForKind(t, sink, voicev3.MessageKindSpeechStarted)
-			mustAcceptMic(t, sess, loudPCM(120))
-
-			waitForKind(t, sink, voicev3.MessageKindInterrupted)
-			// The interrupted turn must not complete (no speech.ended afterward).
-			synctest.Wait()
-			kinds := sink.kinds()
-			if slices.Contains(kinds, voicev3.MessageKindSpeechEnded) {
-				t.Fatalf("kinds = %v, barge-in must cancel before speech.ended", kinds)
-			}
-			// Each utterance reports its start before the turn it starts reports anything.
-			if kindCount(kinds, voicev3.MessageKindUserSpeechStarted) != 2 || slices.Index(kinds, voicev3.MessageKindUserSpeechStarted) > slices.Index(kinds, voicev3.MessageKindTranscriptDelta) {
-				t.Fatalf("kinds = %v, want user.speech.started before each utterance's turn", kinds)
-			}
-			if sink.wasCanceled() {
-				t.Fatal("barge-in must not cancel the whole session")
-			}
-		})
-	})
-
-	t.Run("language", func(t *testing.T) {
-		t.Parallel()
-		runtime := &localStackRuntime{log: testlog.New(t), llm: &genaiLLMAdapter{provider: &fakeGenAIProvider{}}}
-		sess := runtime.newSession(t.Context(), "language", &captureSink{}, true)
-		t.Cleanup(func() { _ = sess.close() })
-		setup := mustJSON(t, voicev3.SessionSetup{
-			Kind:    voicev3.MessageKindSessionSetup,
-			Voice:   voicev3.VoiceConfig{Language: "fr-CA"},
-			Context: voicev3.Context{},
-		})
-		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
-			t.Fatal(err)
-		}
-		conv, ok := sess.conv.(*genaiConversation)
-		if !ok {
-			t.Fatalf("conversation = %T, want *genaiConversation", sess.conv)
-		}
-		if strings.Count(conv.systemInstruction, "Reply in Canadian French.") != 1 {
-			t.Fatalf("instruction = %q, want selected language", conv.systemInstruction)
-		}
-		invalid := mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: "en_US"}})
-		if err := sess.acceptClientMessage(t.Context(), invalid); err == nil {
-			t.Fatal("expected invalid language error")
-		}
-		if sess.conv != conv {
-			t.Fatal("invalid setup replaced the conversation")
-		}
-	})
-
-	t.Run("closed session rejects turns", func(t *testing.T) {
-		t.Parallel()
-		runtime := &localStackRuntime{log: testlog.New(t), llm: fixedConversationLLM{conv: &fakeConversation{}}}
-		sess := runtime.newSession(t.Context(), "closed", &captureSink{}, true)
-		setup, err := json.Marshal(voicev3.SessionSetup{
-			Kind:    voicev3.MessageKindSessionSetup,
-			Context: voicev3.Context{SystemInstruction: "be terse"},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
-			t.Fatal(err)
-		}
-		if err := sess.close(); err != nil {
-			t.Fatal(err)
-		}
-		sess.startUserMessage(t.Context(), "after close")
-	})
-}
-
-func TestLocalStackResponseCorrelation(t *testing.T) {
-	t.Parallel()
-	t.Run("tool continuation", func(t *testing.T) {
-		t.Parallel()
-		p := &fakeGenAIProvider{
-			firstReplies: []genai.Reply{{Text: "Checking."}, {ToolCall: genai.ToolCall{ID: "call-one", Name: "tasks_list", Arguments: `{}`}}},
-			usage:        genai.Usage{InputTokens: 10, OutputTokens: 2},
-		}
-		sink := &correlationSink{events: make(chan struct{}, 1)}
-		runtime := &localStackRuntime{log: testlog.New(t), llm: &genaiLLMAdapter{provider: p}}
-		s := runtime.newSession(t.Context(), "continuation", sink, true)
-		t.Cleanup(func() {
-			if err := s.close(); err != nil {
-				t.Error(err)
-			}
-		})
-		for _, message := range []any{
-			voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Tools: []voicev3.ToolDeclaration{{Name: "tasks_list", Parameters: jsontext.Value(`{"type":"object"}`)}}},
-			voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "List tasks"},
-		} {
-			if err := s.acceptClientMessage(t.Context(), mustJSON(t, message)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		sink.waitKind(t, voicev3.MessageKindToolCall)
-		call := decodeToolCall(t, &sink.captureSink)
-		if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`[]`)})); err != nil {
-			t.Fatal(err)
-		}
-		sink.waitKindCount(t, voicev3.MessageKindSessionUsage, 2)
-		sink.mu.Lock()
-		t.Cleanup(sink.mu.Unlock)
-		texts := map[string]string{}
-		var reports []voicev3.SessionUsage
-		for _, data := range sink.msgs {
-			var text voicev3.AssistantTextDelta
-			if err := json.Unmarshal(data, &text); err != nil {
-				t.Fatal(err)
-			}
-			if text.Kind == voicev3.MessageKindAssistantTextDelta {
-				texts[text.ResponseID] += text.Text
-			}
-			var usage voicev3.SessionUsage
-			if err := json.Unmarshal(data, &usage); err != nil {
-				t.Fatal(err)
-			}
-			if usage.Kind == voicev3.MessageKindSessionUsage {
-				reports = append(reports, usage)
-			}
-		}
-		if len(reports) != 2 || reports[0].ResponseID == "" || reports[0].ResponseID == reports[1].ResponseID || texts[reports[0].ResponseID] != "Checking." || texts[reports[1].ResponseID] != "Done." {
-			t.Fatalf("reports=%+v texts=%v", reports, texts)
-		}
-		if reports[1].Totals.InputTokens == nil || *reports[1].Totals.InputTokens != 20 {
-			t.Fatalf("continuation totals=%+v", reports[1])
-		}
-	})
-	t.Run("staged audio reports each speech onset once", func(t *testing.T) {
-		t.Parallel()
-		sink := &captureSink{}
-		s := (&localStackRuntime{log: testlog.New(t), stagedAudio: true}).newSession(t.Context(), "onset", sink, true)
-		t.Cleanup(func() { _ = s.close() })
-		mustAcceptMic(t, s, loudPCM(200))
-		mustAcceptMic(t, s, loudPCM(200))
-		// Speech while client-owned output may play is also a barge-in.
-		if got := sink.kinds(); kindCount(got, voicev3.MessageKindUserSpeechStarted) != 1 || got[0] != voicev3.MessageKindUserSpeechStarted {
-			t.Fatalf("kinds = %v, want one user.speech.started, first, for one utterance", got)
-		}
-	})
-	t.Run("staged audio", func(t *testing.T) {
-		t.Parallel()
-		sink := &correlationSink{events: make(chan struct{}, 1)}
-		release := make(chan struct{})
-		runtime := &localStackRuntime{log: testlog.New(t), tts: delayedCorrelationTTS{release: release}, stagedAudio: true}
-		s := runtime.newSession(t.Context(), "late-speech", sink, false)
-		var once sync.Once
-		t.Cleanup(func() {
 			once.Do(func() { close(release) })
-			if err := s.close(); err != nil {
-				t.Error(err)
+			sink.waitKind(t, voicev3.MessageKindSpeechEnded)
+			sink.mu.Lock()
+			t.Cleanup(sink.mu.Unlock)
+			var usage voicev3.SessionUsage
+			var text voicev3.AssistantTextDelta
+			var transcript voicev3.TranscriptDelta
+			for _, data := range sink.msgs {
+				var header struct {
+					Kind voicev3.MessageKind `json:"kind"`
+				}
+				if err := json.Unmarshal(data, &header); err != nil {
+					t.Fatal(err)
+				}
+				switch header.Kind {
+				case voicev3.MessageKindSessionUsage:
+					if err := json.Unmarshal(data, &usage); err != nil {
+						t.Fatal(err)
+					}
+				case voicev3.MessageKindAssistantTextDelta:
+					if err := json.Unmarshal(data, &text); err != nil {
+						t.Fatal(err)
+					}
+				case voicev3.MessageKindTranscriptDelta:
+					if err := json.Unmarshal(data, &transcript); err != nil {
+						t.Fatal(err)
+					}
+				default:
+				}
+			}
+			if usage.ResponseID == "" || usage.ResponseID != text.ResponseID || text.ResponseID != transcript.ResponseID || usage.ResponseUsage == nil || *usage.ResponseUsage.InputTokens != 12 {
+				t.Fatalf("usage=%+v text=%+v transcript=%+v", usage, text, transcript)
 			}
 		})
-		ctx, cancel := context.WithCancel(t.Context())
-		step := llmStep{
-			stream: slices.Values([]llmFragment{
-				{text: "Hello."},
-				{usage: &usageObservation{provider: "test", model: "test", counts: genai.Usage{InputTokens: 12, OutputTokens: 3}}},
-			}),
-			finish: func() (llmReply, error) { return llmReply{text: "Hello."}, nil },
-		}
-		s.startAdmittedStep(ctx, &fakeConversation{}, step, cancel, false)
-		sink.waitKind(t, voicev3.MessageKindSessionUsage)
-		if slices.Contains(sink.kinds(), voicev3.MessageKindAssistantTextDelta) {
-			t.Fatal("assistant text emitted before delayed TTS produced audio")
-		}
-		once.Do(func() { close(release) })
-		sink.waitKind(t, voicev3.MessageKindSpeechEnded)
-		sink.mu.Lock()
-		t.Cleanup(sink.mu.Unlock)
-		var usage voicev3.SessionUsage
-		var text voicev3.AssistantTextDelta
-		var transcript voicev3.TranscriptDelta
-		for _, data := range sink.msgs {
-			var header struct {
-				Kind voicev3.MessageKind `json:"kind"`
+	})
+
+	t.Run("deliverToolResult", func(t *testing.T) {
+		t.Parallel()
+		t.Run("admission failure is session scoped", func(t *testing.T) {
+			t.Parallel()
+			sink := &captureSink{}
+			s := &localStackSession{
+				log:         testlog.New(t),
+				id:          "tool-admission",
+				sink:        sink,
+				baseCtx:     t.Context(),
+				outstanding: map[string]sessionToolCall{"call-1": {name: "lookup", conv: &failingConversation{toolResultErr: errors.New("http 500")}}},
 			}
-			if err := json.Unmarshal(data, &header); err != nil {
+			s.deliverToolResult(t.Context(), toolResultMsg{id: "call-1", name: "lookup"})
+			if got := recoverableError(t, sink).Message; got != "llm: http 500" {
+				t.Fatalf("message = %q", got)
+			}
+		})
+
+		t.Run("mismatch is session scoped", func(t *testing.T) {
+			t.Parallel()
+			sink := &captureSink{}
+			s := &localStackSession{log: testlog.New(t), id: "tool-mismatch", sink: sink, baseCtx: t.Context()}
+			s.deliverToolResult(t.Context(), toolResultMsg{id: "call-1", name: "lookup"})
+			if got := recoverableError(t, sink).Message; got != "tool: unknown, duplicate or mismatched result" {
+				t.Fatalf("message = %q", got)
+			}
+		})
+	})
+
+	t.Run("close", func(t *testing.T) {
+		t.Parallel()
+		t.Run("stops pending recognition", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			t.Cleanup(cancel)
+			first, second := newFakeTranscription(), newFakeTranscription()
+			recognitions := make(chan *fakeTranscription, 2)
+			recognitions <- first
+			recognitions <- second
+			backend := newTestLocalStackBackend(t, newFakeLiveASR(recognitions), echoLLM{}, &recordingTTS{})
+			sink := &barrierSink{messages: make(chan []byte, 20)}
+			sess := as[*localStackRuntime](t, stackVariant(t, backend, gatewaySpeechConfig()).loaded).newSession(ctx, "asr-shutdown", sink, false)
+			if err := sess.acceptClientMessage(ctx, mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); err != nil {
 				t.Fatal(err)
 			}
-			switch header.Kind {
-			case voicev3.MessageKindSessionUsage:
-				if err := json.Unmarshal(data, &usage); err != nil {
-					t.Fatal(err)
+			for _, recognition := range []*fakeTranscription{first, second} {
+				mustAcceptMic(t, sess, loudPCM(200))
+				mustAcceptMic(t, sess, silencePCM(vadSilenceHangoverMS+vadFrameMS))
+				select {
+				case <-recognition.committed:
+				case <-ctx.Done():
+					t.Fatal("utterance was not committed")
 				}
-			case voicev3.MessageKindAssistantTextDelta:
-				if err := json.Unmarshal(data, &text); err != nil {
-					t.Fatal(err)
-				}
-			case voicev3.MessageKindTranscriptDelta:
-				if err := json.Unmarshal(data, &transcript); err != nil {
-					t.Fatal(err)
-				}
-			default:
 			}
-		}
-		if usage.ResponseID == "" || usage.ResponseID != text.ResponseID || text.ResponseID != transcript.ResponseID || usage.ResponseUsage == nil || *usage.ResponseUsage.InputTokens != 12 {
-			t.Fatalf("usage=%+v text=%+v transcript=%+v", usage, text, transcript)
-		}
+			// The second transcript waits behind the first, which never completes.
+			second.final("Second.", true)
+			if err := sess.close(); err != nil {
+				t.Fatal(err)
+			}
+			for _, recognition := range []*fakeTranscription{first, second} {
+				select {
+				case <-recognition.closed:
+				default:
+					t.Fatal("recognition session leaked")
+				}
+			}
+			if sink.assistantText() != "" || kindCount(sink.kinds(), voicev3.MessageKindTranscriptDelta) != 0 {
+				t.Fatal("shutdown utterance reached the conversation")
+			}
+		})
 	})
 }
 
@@ -880,68 +1537,19 @@ func (d delayedCorrelationTTS) synthesize(ctx context.Context, _, _, _ string) i
 	}
 }
 
-func TestLocalStackReasoning(t *testing.T) {
-	t.Parallel()
-	const reasoning = "Weigh both dates. Compare them. "
-	const answer = "The first date is earlier."
-	setup := mustJSON(t, voicev3.SessionSetup{
-		Kind:    voicev3.MessageKindSessionSetup,
-		Context: voicev3.Context{SystemInstruction: "Answer briefly."},
-	})
-
-	t.Run("client speech", func(t *testing.T) {
-		t.Parallel()
-		runtime := &localStackRuntime{log: testlog.New(t), llm: fixedConversationLLM{conv: reasoningConversation{}}}
-		sink := &captureSink{}
-		sess := runtime.newSession(t.Context(), "reasoning text", sink, true)
-		t.Cleanup(func() { _ = sess.close() })
-		if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
-			t.Fatal(err)
-		}
-		sess.startUserMessage(t.Context(), "Which date is earlier?")
-		waitForKind(t, sink, voicev3.MessageKindAssistantTextDelta)
-		kinds := sink.kinds()
-		firstReasoning, firstText := slices.Index(kinds, voicev3.MessageKindReasoningDelta), slices.Index(kinds, voicev3.MessageKindAssistantTextDelta)
-		if firstReasoning < 0 || firstReasoning > firstText {
-			t.Fatalf("kinds = %v, want reasoning before assistant text", kinds)
-		}
-		if got := sink.reasoningText(); got != reasoning {
-			t.Fatalf("reasoning = %q, want %q", got, reasoning)
-		}
-		if got := sink.assistantText(); got != answer {
-			t.Fatalf("assistant text = %q, want %q", got, answer)
-		}
-	})
-
-	t.Run("spoken turn", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			backend := newTestLocalStackBackend(t, newFixedLiveASR("(local speech input)"), fixedConversationLLM{conv: reasoningConversation{}}, placeholderTTS{})
-			sink := &captureSink{}
-			sess, err := backend.connect(t.Context(), "reasoning voice", sink)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = sess.close() })
-			if err := sess.acceptClientMessage(t.Context(), setup); err != nil {
-				t.Fatal(err)
-			}
-			mustAcceptMic(t, sess, loudPCM(200))
-			mustAcceptMic(t, sess, silencePCM(vadSilenceHangoverMS+vadFrameMS))
-			waitForKind(t, sink, voicev3.MessageKindSpeechEnded)
-			kinds := sink.kinds()
-			firstReasoning, firstSpeech := slices.Index(kinds, voicev3.MessageKindReasoningDelta), slices.Index(kinds, voicev3.MessageKindSpeechStarted)
-			if firstReasoning < 0 || firstReasoning > firstSpeech {
-				t.Fatalf("kinds = %v, want reasoning before speech", kinds)
-			}
-			if got := sink.reasoningText(); got != reasoning {
-				t.Fatalf("reasoning = %q, want %q", got, reasoning)
-			}
-			if got := sink.assistantText(); got != answer {
-				t.Fatalf("spoken text = %q, want %q", got, answer)
-			}
-		})
-	})
+// recoverableError returns the only message in sink, which must be a recoverable error.
+func recoverableError(t *testing.T, sink *captureSink) voicev3.Error {
+	if got := sink.kinds(); !slices.Equal(got, []voicev3.MessageKind{voicev3.MessageKindError}) {
+		t.Fatalf("messages = %v, want one error", got)
+	}
+	var msg voicev3.Error
+	if err := json.Unmarshal(sink.msgs[0], &msg); err != nil {
+		t.Fatal(err)
+	}
+	if !msg.Recoverable {
+		t.Fatalf("error = %+v, want recoverable", msg)
+	}
+	return msg
 }
 
 // failingConversation fails admission before any generation step exists.
@@ -958,61 +1566,6 @@ func (c *failingConversation) user(context.Context, string) (llmStep, error) {
 
 func (c *failingConversation) toolResult(context.Context, string, string, jsontext.Value) (llmStep, error) {
 	return llmStep{}, c.toolResultErr
-}
-
-func TestLocalStackSessionScopedErrors(t *testing.T) {
-	t.Parallel()
-	errorOf := func(t *testing.T, sink *captureSink) voicev3.Error {
-		if got := sink.kinds(); !slices.Equal(got, []voicev3.MessageKind{voicev3.MessageKindError}) {
-			t.Fatalf("messages = %v, want one error", got)
-		}
-		var msg voicev3.Error
-		if err := json.Unmarshal(sink.msgs[0], &msg); err != nil {
-			t.Fatal(err)
-		}
-		if !msg.Recoverable {
-			t.Fatalf("error = %+v, want recoverable", msg)
-		}
-		return msg
-	}
-
-	t.Run("conversation admission", func(t *testing.T) {
-		t.Parallel()
-		sink := &captureSink{}
-		s := &localStackSession{log: testlog.New(t), id: "admission", sink: sink, baseCtx: t.Context(), conv: &failingConversation{
-			userErr: errors.New("http 400: bad request\nwith detail"),
-		}}
-		s.startUserMessage(t.Context(), "hello")
-		if got := errorOf(t, sink).Message; got != "llm: http 400: bad request with detail" {
-			t.Fatalf("message = %q", got)
-		}
-	})
-
-	t.Run("tool result admission", func(t *testing.T) {
-		t.Parallel()
-		sink := &captureSink{}
-		s := &localStackSession{
-			log:         testlog.New(t),
-			id:          "tool-admission",
-			sink:        sink,
-			baseCtx:     t.Context(),
-			outstanding: map[string]sessionToolCall{"call-1": {name: "lookup", conv: &failingConversation{toolResultErr: errors.New("http 500")}}},
-		}
-		s.deliverToolResult(t.Context(), toolResultMsg{id: "call-1", name: "lookup"})
-		if got := errorOf(t, sink).Message; got != "llm: http 500" {
-			t.Fatalf("message = %q", got)
-		}
-	})
-
-	t.Run("tool result mismatch", func(t *testing.T) {
-		t.Parallel()
-		sink := &captureSink{}
-		s := &localStackSession{log: testlog.New(t), id: "tool-mismatch", sink: sink, baseCtx: t.Context()}
-		s.deliverToolResult(t.Context(), toolResultMsg{id: "call-1", name: "lookup"})
-		if got := errorOf(t, sink).Message; got != "tool: unknown, duplicate or mismatched result" {
-			t.Fatalf("message = %q", got)
-		}
-	})
 }
 
 func TestTurnErrorDetail(t *testing.T) {
@@ -1058,277 +1611,6 @@ func TestTurnErrorDetail(t *testing.T) {
 	}
 }
 
-func TestGenaiTools(t *testing.T) {
-	t.Parallel()
-	t.Run("missing parameters default to object", func(t *testing.T) {
-		t.Parallel()
-		tools, err := genaiTools([]voicev3.ToolDeclaration{{Name: "hang_up", Description: "End the call"}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var request deepseek.ChatRequest
-		if err := request.Init(genai.Messages{genai.NewTextMessage("Hello")}, "deepseek-flash", &genai.GenOptionTools{Tools: toolDefs(tools)}); err != nil {
-			t.Fatal(err)
-		}
-		var schema struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal(request.Tools[0].Function.Parameters, &schema); err != nil {
-			t.Fatal(err)
-		}
-		if schema.Type != "object" {
-			t.Fatalf("hang_up schema type = %q, want object", schema.Type)
-		}
-	})
-
-	t.Run("valid", func(t *testing.T) {
-		t.Parallel()
-		tools, err := genaiTools([]voicev3.ToolDeclaration{{
-			Name:        "tasks_list",
-			Description: "List tasks",
-			Parameters:  jsontext.Value(`{"type":"object","properties":{"limit":{"type":"integer"}}}`),
-		}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(tools) != 1 {
-			t.Fatalf("tools = %d, want 1", len(tools))
-		}
-		if tools[0].Name != "tasks_list" {
-			t.Errorf("Name = %q, want tasks_list", tools[0].Name)
-		}
-		var schema struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal(tools[0].InputSchemaOverride, &schema); err != nil {
-			t.Fatal(err)
-		}
-		if schema.Type != "object" {
-			t.Errorf("InputSchemaOverride type = %q, want object", schema.Type)
-		}
-	})
-
-	t.Run("object schema preserves constraints", func(t *testing.T) {
-		t.Parallel()
-		tools, err := genaiTools([]voicev3.ToolDeclaration{{
-			Name: "tasks_list", Description: "List tasks",
-			Parameters: jsontext.Value(`{"type":"object","properties":{"limit":{"type":"integer","minimum":1}},"required":["limit"],"additionalProperties":false}`),
-		}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var schema struct {
-			Type       string `json:"type"`
-			Properties map[string]struct {
-				Type    string `json:"type"`
-				Minimum int    `json:"minimum"`
-			} `json:"properties"`
-			Required             []string `json:"required"`
-			AdditionalProperties *bool    `json:"additionalProperties"`
-		}
-		if err := json.Unmarshal(tools[0].InputSchemaOverride, &schema); err != nil {
-			t.Fatal(err)
-		}
-		if schema.Type != "object" || schema.Properties["limit"].Type != "integer" || schema.Properties["limit"].Minimum != 1 || !slices.Equal(schema.Required, []string{"limit"}) || schema.AdditionalProperties == nil || *schema.AdditionalProperties {
-			t.Fatalf("normalized schema lost constraints: %+v", schema)
-		}
-	})
-
-	t.Run("hints", func(t *testing.T) {
-		t.Parallel()
-		tools, err := genaiTools([]voicev3.ToolDeclaration{{Name: "a"}, {Name: "b", ReadOnly: true}, {Name: "c", Async: true}, {Name: "d", ReadOnly: true, Async: true}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := make([][2]bool, 0, len(tools))
-		for i := range tools {
-			got = append(got, [2]bool{tools[i].ReadOnly, tools[i].Async})
-		}
-		if want := [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}}; !slices.Equal(got, want) {
-			t.Fatalf("ReadOnly, Async = %v, want %v", got, want)
-		}
-	})
-
-	t.Run("invalid parameter schema", func(t *testing.T) {
-		t.Parallel()
-		for _, raw := range []string{`null`, `[]`, `true`, `{}`, `{"type":null}`, `{"type":"string"}`, `{"type":1}`, `{"properties":{"limit":{"type":"integer"}}}`, `{"type":`} {
-			t.Run(raw, func(t *testing.T) {
-				t.Parallel()
-				_, err := genaiTools([]voicev3.ToolDeclaration{{Name: "hang_up", Description: "End the call", Parameters: jsontext.Value(raw)}})
-				if err == nil || !strings.Contains(err.Error(), "hang_up") {
-					t.Fatalf("error = %v, want named tool schema error", err)
-				}
-			})
-		}
-	})
-
-	t.Run("error", func(t *testing.T) {
-		t.Parallel()
-		_, err := genaiTools([]voicev3.ToolDeclaration{{
-			Name:        "bad name",
-			Description: "Bad",
-			Parameters:  jsontext.Value(`{"type":`),
-		}})
-		if err == nil {
-			t.Fatal("expected error")
-		}
-	})
-}
-
-func TestGenaiConversation(t *testing.T) {
-	t.Parallel()
-	t.Run("OpenRouter sorting survives turns", func(t *testing.T) {
-		t.Parallel()
-		for _, sort := range []openrouter.ProviderSort{"", "latency", "price", "throughput"} {
-			t.Run(string(sort), func(t *testing.T) {
-				t.Parallel()
-				p := &fakeGenAIProvider{firstReplies: []genai.Reply{{Text: "Hello."}}}
-				conv := (&genaiLLMAdapter{provider: p, openRouterSort: sort}).newConversation("Answer briefly.", nil, false)
-				for range 2 {
-					step, err := conv.user(t.Context(), "Hello")
-					if err != nil {
-						t.Fatal(err)
-					}
-					finishLLMStep(t, step)
-				}
-				for _, call := range p.callsSnapshot() {
-					var req openrouter.ChatRequest
-					if err := req.Init(call.messages, "test/model", call.opts...); err != nil {
-						t.Fatal(err)
-					}
-					data, err := json.Marshal(&req)
-					if err != nil {
-						t.Fatal(err)
-					}
-					var wire map[string]jsontext.Value
-					if err := json.Unmarshal(data, &wire); err != nil {
-						t.Fatal(err)
-					}
-					want := ""
-					if sort != "" {
-						want = fmt.Sprintf(`{"sort":%q}`, sort)
-					}
-					if got := string(wire["provider"]); got != want {
-						t.Fatalf("wire provider = %s, want %s", got, want)
-					}
-				}
-			})
-		}
-	})
-	t.Run("toolResult", func(t *testing.T) {
-		t.Parallel()
-		p := &fakeGenAIProvider{}
-		conv := (&genaiLLMAdapter{provider: p, effort: genai.EffortOff}).newConversation("Answer briefly.", []voicev3.ToolDeclaration{{
-			Name:        "tasks_list",
-			Description: "List tasks",
-			Parameters:  jsontext.Value(`{"type":"object"}`),
-		}}, true)
-		conv.addContext("Project: example")
-
-		step, err := conv.user(t.Context(), "What is next?")
-		if err != nil {
-			t.Fatal(err)
-		}
-		reply, deltas := finishLLMStep(t, step)
-		if len(deltas) != 0 {
-			t.Fatalf("initial text deltas = %#v, want none before tool call", deltas)
-		}
-		if len(reply.toolCalls) == 0 {
-			t.Fatal("toolCall = nil, want tool call")
-		}
-		if reply.toolCalls[0].id == "" {
-			t.Fatal("toolCall.id is empty")
-		}
-		if reply.toolCalls[0].name != "tasks_list" {
-			t.Errorf("toolCall.name = %q, want tasks_list", reply.toolCalls[0].name)
-		}
-		if string(reply.toolCalls[0].args) != `{"limit":1}` {
-			t.Errorf("toolCall.args = %s, want limit argument", reply.toolCalls[0].args)
-		}
-		callID := reply.toolCalls[0].id
-
-		step, err = conv.toolResult(t.Context(), reply.toolCalls[0].id, reply.toolCalls[0].name, jsontext.Value(`{"tasks":[]}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		reply, deltas = finishLLMStep(t, step)
-		if want := []string{"Done."}; !slices.Equal(deltas, want) {
-			t.Fatalf("post-tool text deltas = %#v, want %#v", deltas, want)
-		}
-		if reply.text != "Done." {
-			t.Errorf("reply.text = %q, want Done.", reply.text)
-		}
-
-		calls := p.callsSnapshot()
-		if len(calls) != 2 {
-			t.Fatalf("calls = %d, want 2", len(calls))
-		}
-		for _, call := range calls {
-			if !slices.Contains(call.opts, genai.GenOption(genai.EffortOff)) {
-				t.Fatal("generation omitted configured effort")
-			}
-			if !slices.Contains(call.opts, genai.GenOption(genai.IncludeReasoning)) {
-				t.Fatal("generation omitted requested reasoning output")
-			}
-		}
-		if got := calls[0].messages[0].String(); got != "Current context:\nProject: example\n\nUser said:\nWhat is next?" {
-			t.Errorf("first user message = %q", got)
-		}
-		if len(calls[1].messages) != 3 {
-			t.Fatalf("second call messages = %d, want user, assistant tool call, tool result", len(calls[1].messages))
-		}
-		if got := calls[1].messages[1].Replies[0].ToolCall.ID; got != callID {
-			t.Errorf("assistant history tool call ID = %q, want %q", got, callID)
-		}
-		if len(calls[1].messages[2].ToolCallResults) != 1 {
-			t.Fatalf("second call last message = %#v, want tool result", calls[1].messages[2])
-		}
-		if calls[1].messages[2].ToolCallResults[0].Result != `{"tasks":[]}` {
-			t.Errorf("tool result = %q, want JSON object", calls[1].messages[2].ToolCallResults[0].Result)
-		}
-		if !calls[0].hasSystemPrompt("Answer briefly.") {
-			t.Fatal("missing system prompt option")
-		}
-		if !calls[0].hasTools() {
-			t.Fatal("missing tools option")
-		}
-		if !calls[1].hasTools() {
-			t.Fatal("post-tool generation omitted tools")
-		}
-	})
-
-	t.Run("user after unanswered user", func(t *testing.T) {
-		t.Parallel()
-		// A new utterance cancels the turn in flight, as when speech interrupts
-		// a client greeting or the VAD splits a sentence at a pause.
-		p := &fakeGenAIProvider{}
-		conv := (&genaiLLMAdapter{provider: p}).newConversation("Answer briefly.", nil, false)
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		step, err := conv.user(ctx, "Set a timer")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for range step.stream {
-		}
-		if _, err := step.finish(); !errors.Is(err, context.Canceled) {
-			t.Fatalf("cancelled finish error = %v, want context.Canceled", err)
-		}
-
-		step, err = conv.user(t.Context(), "for five minutes.")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if reply, _ := finishLLMStep(t, step); reply.text != "Done." {
-			t.Errorf("reply.text = %q, want Done.", reply.text)
-		}
-		calls := p.callsSnapshot()
-		if got := calls[len(calls)-1].messages; len(got) != 2 || got[0].String() != "Set a timer" || got[1].String() != "for five minutes." {
-			t.Fatalf("history = %#v, want separate chronological utterances", got)
-		}
-	})
-}
-
 func finishLLMStep(t *testing.T, step llmStep) (reply llmReply, deltas []string) {
 	deltas = collectLLMText(step)
 	reply, err := step.finish()
@@ -1347,173 +1629,6 @@ func collectLLMText(step llmStep) []string {
 		}
 	}
 	return text
-}
-
-func TestLocalStackModelsForConfig(t *testing.T) {
-	t.Parallel()
-
-	t.Run("configured models", func(t *testing.T) {
-		t.Parallel()
-		remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/tokenize" {
-				// A vocabulary without Qwen3-TTS language tokens.
-				if _, err := io.WriteString(w, `{"tokens":[{"id":1,"piece":"<|"}]}`); err != nil {
-					t.Error(err)
-				}
-				return
-			}
-			if r.URL.Path != "/v1/audio/speech" {
-				t.Errorf("unexpected request %s", r.URL.Path)
-			}
-			var req struct {
-				Input  string `json:"input"`
-				Voice  string `json:"voice"`
-				Stream bool   `json:"stream"`
-			}
-			if err := json.UnmarshalRead(r.Body, &req); err != nil {
-				t.Error(err)
-				return
-			}
-			if req.Input != "Hello." || req.Voice != "" || !req.Stream {
-				t.Errorf("TTS request: %+v", req)
-			}
-			w.Header().Set("Content-Type", "audio/pcm;rate=24000;encoding=signed-int;bits=16")
-			if _, err := w.Write([]byte{0, 64}); err != nil {
-				t.Error(err)
-			}
-		}))
-		t.Cleanup(remote.Close)
-		var startedModels []string
-		var contextSizes, slots []int
-		var servers []*fakeManagedLlamaServer
-		models, err := localStackModelsForConfigWithStarter(t.Context(), testlog.New(t), &voicegateway.PipelineConfig{ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/asr", ContextSize: 8192, Slots: 4}, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/chat"}, ContextSize: 65536}, TTS: voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/tts", ContextSize: 32768}}, func(_ context.Context, spec serverSpec) (managedServer, error) {
-			if spec.engine != engineLlamaCPP {
-				return nil, fmt.Errorf("unexpected managed server %+v", spec)
-			}
-			startedModels = append(startedModels, spec.model)
-			contextSizes = append(contextSizes, spec.contextSize)
-			slots = append(slots, spec.slots)
-			srv := &fakeManagedLlamaServer{url: remote.URL}
-			servers = append(servers, srv)
-			return srv, nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if models.liveASR == nil {
-			t.Fatal("asr is not a live recognizer")
-		}
-		if _, ok := models.llm.(*genaiLLMAdapter); !ok {
-			t.Fatalf("llm = %T, want genaiLLMAdapter", models.llm)
-		}
-		wantModels := []string{"owner/chat", "owner/asr", "owner/tts"}
-		if !slices.Equal(startedModels, wantModels) {
-			t.Errorf("started models = %v, want %v", startedModels, wantModels)
-		}
-		// The chat history grows with the conversation; speech requests carry one utterance.
-		if want := []int{65536, 8192, 32768}; !slices.Equal(contextSizes, want) {
-			t.Errorf("context sizes = %v, want %v", contextSizes, want)
-		}
-		// Omitted slots start the default; recognition sets its own.
-		if want := []int{voicegateway.DefaultSlots, 4, voicegateway.DefaultSlots}; !slices.Equal(slots, want) {
-			t.Errorf("slots = %v, want %v", slots, want)
-		}
-		if models.runtime == nil {
-			t.Fatal("runtime = nil, want managed server closer")
-		}
-		var pcm []byte
-		for chunk, err := range models.tts.synthesize(t.Context(), "en", "", "Hello.") {
-			if err != nil {
-				t.Fatal(err)
-			}
-			pcm = append(pcm, chunk...)
-		}
-		if !slices.Equal(pcm, []byte{0, 64}) {
-			t.Fatalf("TTS PCM = %v", pcm)
-		}
-		if err := models.runtime.Close(); err != nil {
-			t.Fatal(err)
-		}
-		for i, srv := range servers {
-			if !srv.closed {
-				t.Errorf("managed server %d (%s) was not closed", i, startedModels[i])
-			}
-		}
-	})
-	t.Run("TTS startup failure closes earlier models", func(t *testing.T) {
-		t.Parallel()
-		sentinel := errors.New("TTS process failed")
-		var servers []*fakeManagedLlamaServer
-		cfg := voicegateway.PipelineConfig{
-			ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/asr", ContextSize: 32768},
-			LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/chat"}, ContextSize: 65536},
-			TTS: voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/tts", ContextSize: 32768},
-		}
-		_, err := localStackModelsForConfigWithStarter(t.Context(), testlog.New(t), &cfg, llamaLauncher(func(_ context.Context, model string, _ int) (managedServer, error) {
-			if model == "owner/tts" {
-				return nil, sentinel
-			}
-			s := &fakeManagedLlamaServer{url: "http://127.0.0.1:12345"}
-			servers = append(servers, s)
-			return s, nil
-		}))
-		if !errors.Is(err, sentinel) {
-			t.Fatalf("initialization error = %v", err)
-		}
-		if len(servers) != 2 || !servers[0].closed || !servers[1].closed {
-			t.Fatal("ASR/LLM processes leaked after TTS failure")
-		}
-	})
-}
-
-func TestLocalStackGeminiSpeech(t *testing.T) { //nolint:paralleltest // Replaces the process-wide Gemini factory for this transport test.
-	entry := providers.All["gemini"]
-	t.Cleanup(func() { providers.All["gemini"] = entry })
-	configured := entry
-	configured.Factory = func(ctx context.Context, opts ...genai.ProviderOption) (genai.Provider, error) {
-		opts = append(opts, genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModalities{genai.ModalityText}, genai.ProviderOptionTransportWrapper(func(http.RoundTripper) http.RoundTripper {
-			return geminiSpeechTestTransport{t: t}
-		}))
-		return entry.Factory(ctx, opts...)
-	}
-	providers.All["gemini"] = configured
-	cfg := voicegateway.PipelineConfig{
-		ID:    "gemini-speech",
-		Label: "Gemini speech with local reasoning",
-		ASR:   voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "gemini", Model: "gemini-3.5-transcribe-live"},
-		LLM:   voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/chat"}, ContextSize: 65536},
-		TTS:   voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "gemini", Model: "gemini-3.8-flash-lite-tts", Voice: "Kore"},
-	}
-	config := voicegateway.ResolvedConfig{Runtime: testRuntime, Pipelines: []voicegateway.PipelineConfig{cfg}}
-	if err := config.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	var models []string
-	runtime, err := localStackModelsForConfigWithStarter(t.Context(), testlog.New(t), &cfg, llamaLauncher(func(_ context.Context, model string, _ int) (managedServer, error) {
-		models = append(models, model)
-		return &fakeManagedLlamaServer{url: "http://localhost:8080"}, nil
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := runtime.runtime.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	if runtime.liveASR == nil || !runtime.liveASR.inputLanguage {
-		t.Fatal("Gemini recognition is not a live recognizer receiving the session language")
-	}
-	var pcm []byte
-	for chunk, err := range runtime.tts.synthesize(t.Context(), "en", "", "Hello.") {
-		if err != nil {
-			t.Fatal(err)
-		}
-		pcm = append(pcm, chunk...)
-	}
-	if !bytes.Equal(pcm, []byte{1, 0, 2, 0}) || !slices.Equal(models, []string{"owner/chat"}) {
-		t.Fatalf("mixed speech PCM %v, managed models %v", pcm, models)
-	}
 }
 
 type geminiSpeechTestTransport struct{ t *testing.T }
@@ -1537,187 +1652,6 @@ func (tr geminiSpeechTestTransport) RoundTrip(r *http.Request) (*http.Response, 
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 }
 
-func TestLocalStackTextOnly(t *testing.T) {
-	t.Parallel()
-	cfg := &voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "owner/chat"}, ContextSize: 65536}}
-	var started []string
-	server := &fakeManagedLlamaServer{url: "http://127.0.0.1:12345"}
-	models, err := localStackModelsForConfigWithStarter(t.Context(), testlog.New(t), cfg, llamaLauncher(func(_ context.Context, model string, _ int) (managedServer, error) {
-		started = append(started, model)
-		return server, nil
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(started) != 1 || started[0] != "owner/chat" {
-		t.Fatalf("started models = %v, want only the LLM", started)
-	}
-	if models.liveASR != nil {
-		t.Fatal("text-only model setup initialized ASR")
-	}
-	if err := models.runtime.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if !server.closed {
-		t.Fatal("LLM server was not closed")
-	}
-
-	llmServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/chat/completions" {
-			t.Errorf("unexpected request %s", r.URL.Path)
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		if _, err := io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"content":"Hello."},"finish_reason":null}]}
-
-data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":120,"completion_tokens":8,"total_tokens":128}}
-
-data: [DONE]
-
-`); err != nil {
-			t.Error(err)
-		}
-	}))
-	t.Cleanup(llmServer.Close)
-	config := voicegateway.ResolvedConfig{Runtime: testRuntime}
-	config.Realtime = nil
-	config.Pipelines = []voicegateway.PipelineConfig{{
-		ID:       "local",
-		Label:    "Local",
-		TextOnly: true,
-		LLM:      voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Server: voicegateway.ModelServer(llmServer.URL + "/v1/chat/completions"), Model: "test-model"}},
-	}}
-	bridge, err := NewBridge(t.Context(), testlog.New(t), &config, configdata.WebRTC{DisableUPnP: true}, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { bridge.CloseAll(t.Context()) })
-	choices := bridge.VoiceChoices()
-	if len(choices.Choices) != 1 || !slices.Equal(choices.Choices[0].Transports, []voicev3.VoiceTransport{voicev3.VoiceTransportText}) {
-		t.Fatalf("text-only choices = %+v", choices)
-	}
-	if _, _, err := bridge.HandleOffer(t.Context(), "m=audio "); err == nil || !strings.Contains(err.Error(), "text-only") {
-		t.Fatalf("text-only offer error = %v", err)
-	}
-	backend := bridge.backends[choices.Choices[0].ID]
-	if _, err := backend.connect(t.Context(), "unsupported", &captureSink{}); err == nil {
-		t.Fatal("text-only backend accepted audio")
-	}
-	handler := voicegateway.NewEmbeddedHandler(testlog.New(t), func() voicegateway.MediaBridge { return bridge }, bridge)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "POST", "/api/voicegateway/v3/voice/rtc/offer", strings.NewReader(`{"sdp":"m=audio "}`)))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("audio offer status = %d: %s", rec.Code, rec.Body)
-	}
-	conn := dialTextSession(t, bridge)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	t.Cleanup(cancel)
-	writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
-	expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
-	writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Hi"})
-	expectTurnStatus(t, ctx, conn, voicev3.TurnStateThinking)
-	var reply voicev3.AssistantTextDelta
-	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindAssistantTextDelta), &reply); err != nil {
-		t.Fatal(err)
-	}
-	if reply.Text != "Hello." {
-		t.Fatalf("reply = %+v", reply)
-	}
-	var usage voicev3.SessionUsage
-	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindSessionUsage), &usage); err != nil {
-		t.Fatal(err)
-	}
-	if usage.Model != "test-model" || usage.Totals.InputTokens == nil || *usage.Totals.InputTokens != 120 || *usage.LastResponse.OutputTokens != 8 {
-		t.Fatalf("usage = %+v", usage)
-	}
-	expectTurnStatus(t, ctx, conn, voicev3.TurnStateIdle)
-}
-
-//nolint:paralleltest // Registers process-wide provider factories.
-func TestLocalStackProviderCleanup(t *testing.T) {
-	const llmName, asrName = "gomode-test-llm-cleanup", "gomode-test-asr-cleanup"
-	t.Cleanup(func() { delete(providers.All, llmName); delete(providers.All, asrName) })
-	closeErr := errors.New("provider close failed")
-	pingErr := errors.New("provider ping failed")
-	initErr := errors.New("provider construction failed")
-	create := func(t *testing.T, failure string) (localStackModels, []*cleanupGenAIProvider, error) {
-		var created []*cleanupGenAIProvider
-		for _, role := range []string{"asr", "llm"} {
-			name := asrName
-			if role == "llm" {
-				name = llmName
-			}
-			providers.All[name] = providers.Config{Factory: func(context.Context, ...genai.ProviderOption) (genai.Provider, error) {
-				p := &cleanupGenAIProvider{closeErr: closeErr}
-				created = append(created, p)
-				if failure == role+" ping" {
-					p.pingErr = pingErr
-				}
-				if failure == role+" constructor" {
-					return p, initErr
-				}
-				return p, nil
-			}}
-		}
-		cfg := &voicegateway.PipelineConfig{
-			ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: asrName},
-			LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: llmName}},
-		}
-		models, err := localStackModelsForConfigWithStarter(t.Context(), testlog.New(t), cfg, nil)
-		return models, created, err
-	}
-	t.Run("shutdown", func(t *testing.T) {
-		models, created, err := create(t, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := models.runtime.Close(); !errors.Is(err, closeErr) {
-			t.Fatalf("runtime close = %v", err)
-		}
-		if len(created) != 2 || !created[0].closed || !created[1].closed {
-			t.Fatal("runtime did not close both model providers")
-		}
-	})
-	t.Run("error", func(t *testing.T) {
-		for _, failure := range []string{"asr constructor", "asr ping", "llm constructor", "llm ping"} {
-			t.Run(failure, func(t *testing.T) {
-				_, created, err := create(t, failure)
-				if !errors.Is(err, closeErr) {
-					t.Fatalf("initialization error = %v, want cleanup error", err)
-				}
-				expected := initErr
-				if strings.HasSuffix(failure, " ping") {
-					expected = pingErr
-				}
-				if !errors.Is(err, expected) {
-					t.Fatalf("initialization error = %v, want %v", err, expected)
-				}
-				want := 1
-				if strings.HasPrefix(failure, "asr ") {
-					want = 2
-				}
-				if len(created) != want {
-					t.Fatalf("created providers = %d, want %d", len(created), want)
-				}
-				for _, p := range created {
-					if !p.closed {
-						t.Error("initialized provider was not closed")
-					}
-				}
-			})
-		}
-		t.Run("unknown LLM prevents ASR startup", func(t *testing.T) {
-			providers.All[asrName] = providers.Config{Factory: func(context.Context, ...genai.ProviderOption) (genai.Provider, error) {
-				t.Fatal("ASR started without an available LLM")
-				return nil, initErr
-			}}
-			cfg := &voicegateway.PipelineConfig{ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: asrName}, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "unknown"}}}
-			if _, err := localStackModelsForConfigWithStarter(t.Context(), testlog.New(t), cfg, nil); err == nil || !strings.Contains(err.Error(), "unsupported provider") {
-				t.Fatalf("unknown LLM = %v", err)
-			}
-		})
-	})
-}
-
 type cleanupGenAIProvider struct {
 	fakeGenAIProvider
 
@@ -1731,135 +1665,6 @@ func (p *cleanupGenAIProvider) Ping(context.Context) error { return p.pingErr }
 func (p *cleanupGenAIProvider) Close() error {
 	p.closed = true
 	return p.closeErr
-}
-
-func TestLocalStackModelsForConfigOpenAICompatible(t *testing.T) {
-	const envName = "GOMODE_TEST_LLM_KEY"
-	// Setenv requires this test and its ancestors to run serially.
-	t.Setenv(envName, "test-llm-key")
-	for _, redirect := range []bool{false, true} { //nolint:paralleltest // The parent test sets an environment variable.
-		t.Run(fmt.Sprintf("redirect=%t", redirect), func(t *testing.T) {
-			destination := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-				t.Error("authenticated request followed redirect to another endpoint")
-			}))
-			t.Cleanup(destination.Close)
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/v1/chat/completions" || r.Method != http.MethodPost {
-					t.Errorf("request = %s %s", r.Method, r.URL.Path)
-				}
-				if r.Header.Get("Authorization") != "Bearer test-llm-key" {
-					t.Error("missing bearer authentication")
-				}
-				var body struct {
-					Model  string `json:"model"`
-					Stream bool   `json:"stream"`
-					Tools  []struct {
-						Type     string `json:"type"`
-						Function struct {
-							Name string `json:"name"`
-						} `json:"function"`
-					} `json:"tools"`
-					Messages []struct {
-						Role       string `json:"role"`
-						Content    string `json:"content"`
-						ToolCallID string `json:"tool_call_id"`
-						ToolCalls  []struct {
-							ID string `json:"id"`
-						} `json:"tool_calls"`
-					} `json:"messages"`
-				}
-				if err := json.UnmarshalRead(r.Body, &body); err != nil {
-					t.Error(err)
-				}
-				if body.Model != "qwen3-8-27b" || !body.Stream {
-					t.Errorf("request body = %+v", body)
-				}
-				if len(body.Tools) != 1 || body.Tools[0].Type != "function" || body.Tools[0].Function.Name != "tasks_list" {
-					t.Errorf("tool declarations = %+v, want tasks_list function", body.Tools)
-				}
-				if redirect {
-					http.Redirect(w, r, destination.URL+"/other", http.StatusTemporaryRedirect)
-					return
-				}
-				w.Header().Set("Content-Type", "text/event-stream")
-				if len(body.Messages) == 2 {
-					_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"name\":\"tasks_list\",\"arguments\":\"{\\\"limit\\\":\"}}]},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"1}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n")
-					return
-				}
-				if len(body.Messages) != 4 {
-					t.Errorf("message count = %d, want system, user, assistant, tool", len(body.Messages))
-				} else {
-					call, result := body.Messages[2], body.Messages[3]
-					if call.Role != "assistant" || len(call.ToolCalls) != 1 || call.ToolCalls[0].ID != "call-1" {
-						t.Errorf("assistant tool call = %+v", call)
-					}
-					if result.Role != "tool" || result.ToolCallID != "call-1" || result.Content != `{"tasks":["Task one"]}` {
-						t.Errorf("tool result = %+v", result)
-					}
-				}
-				_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Task one.\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
-			}))
-			t.Cleanup(srv.Close)
-			cfg := &voicegateway.PipelineConfig{
-				ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "openaicompatible", Server: voicegateway.ModelServer(srv.URL + "/asr"), Model: "asr"},
-				LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Server: voicegateway.ModelServer(srv.URL + "/v1/chat/completions"), Model: "qwen3-8-27b", APIKeyName: envName}},
-			}
-			models, err := localStackModelsForConfigWithStarter(t.Context(), testlog.New(t), cfg, llamaLauncher(func(context.Context, string, int) (managedServer, error) {
-				t.Fatal("remote LLM must not start a managed model")
-				return nil, errors.New("unexpected managed model startup")
-			}))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := models.runtime.Close(); err != nil {
-					t.Error(err)
-				}
-			})
-			conv := models.llm.newConversation("Answer briefly.", []voicev3.ToolDeclaration{{Name: "tasks_list", Description: "List tasks"}}, false)
-			step, err := conv.user(t.Context(), "List tasks")
-			if err != nil {
-				t.Fatal(err)
-			}
-			text := collectLLMText(step)
-			reply, err := step.finish()
-			if redirect {
-				if err == nil || !strings.Contains(err.Error(), "different endpoint") {
-					t.Fatalf("redirect error = %v", err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(text) != 0 || len(reply.toolCalls) == 0 || reply.toolCalls[0].id != "call-1" || reply.toolCalls[0].name != "tasks_list" || string(reply.toolCalls[0].args) != `{"limit":1}` {
-				t.Fatalf("text = %v, tool reply = %+v", text, reply.toolCalls)
-			}
-			step, err = conv.toolResult(t.Context(), reply.toolCalls[0].id, reply.toolCalls[0].name, jsontext.Value(`{"tasks":["Task one"]}`))
-			if err != nil {
-				t.Fatal(err)
-			}
-			text = collectLLMText(step)
-			reply, err = step.finish()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Join(text, "") != "Task one." || reply.text != "Task one." || len(reply.toolCalls) != 0 {
-				t.Fatalf("text = %v, reply = %+v", text, reply)
-			}
-		})
-	}
-	t.Run("missing key fails before starting models", func(t *testing.T) {
-		t.Setenv(envName, "")
-		cfg := &voicegateway.PipelineConfig{LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Server: "https://example.com/v1/chat/completions", APIKeyName: envName}}}
-		_, err := localStackModelsForConfigWithStarter(t.Context(), testlog.New(t), cfg, llamaLauncher(func(context.Context, string, int) (managedServer, error) {
-			t.Fatal("missing key must fail before starting a managed model")
-			return nil, errors.New("unexpected managed model startup")
-		}))
-		if err == nil || !strings.Contains(err.Error(), envName) {
-			t.Fatalf("missing key error = %v", err)
-		}
-	})
 }
 
 // --- test doubles and helpers ---
@@ -2461,187 +2266,6 @@ func (c *smokeLLMConversation) addContext(string) {}
 
 func (c *smokeLLMConversation) respond(ctx context.Context) (llmStep, error) { return c.user(ctx, "") }
 
-func testLocalStackSessionLanguage(t *testing.T) {
-	t.Parallel()
-	setup := func(t *testing.T, s *localStackSession, tag string) error {
-		return s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: tag}}))
-	}
-	t.Run("valid", func(t *testing.T) {
-		t.Parallel()
-		next := func(t *testing.T, got <-chan string) string {
-			select {
-			case v := <-got:
-				return v
-			case <-time.After(3 * time.Second):
-				t.Fatal("no stage received the language")
-				return ""
-			}
-		}
-		for _, tc := range []struct{ tag, want string }{{"fr-CA", "fr"}, {"", "en"}} {
-			t.Run("stages/"+tc.want, func(t *testing.T) {
-				t.Parallel()
-				recognition := newFakeTranscription()
-				recognitions := make(chan *fakeTranscription, 1)
-				recognitions <- recognition
-				tts := languageTTS{got: make(chan string, 16)}
-				runtime := &localStackRuntime{log: testlog.New(t), liveASR: newFakeLiveASR(recognitions), llm: echoLLM{}, tts: tts}
-				s := runtime.newSession(t.Context(), "language", &captureSink{}, false)
-				t.Cleanup(func() { _ = s.close() })
-				if err := setup(t, s, tc.tag); err != nil {
-					t.Fatal(err)
-				}
-				mustAcceptMic(t, s, loudPCM(200))
-				mustAcceptMic(t, s, silencePCM(vadSilenceHangoverMS+vadFrameMS))
-				if got := recognition.audioOption(t).InputLanguage; got != tc.want {
-					t.Fatalf("ASR language %q, want %q", got, tc.want)
-				}
-				<-recognition.committed
-				recognition.final("Hello.", true)
-				if got := next(t, tts.got); got != tc.want {
-					t.Fatalf("TTS language %q, want %q", got, tc.want)
-				}
-			})
-		}
-		t.Run("voice", func(t *testing.T) {
-			t.Parallel()
-			for _, tc := range []struct{ model, configured, tag, voice, want string }{
-				{"KittenML/kitten-tts-2", "Luna", "en-US", "", `{"text":"echo: Hello.","voice":"Luna","language":"en"}`},
-				{"KittenML/kitten-tts-2", "Luna", "fr-FR", "", `{"text":"echo: Hello.","voice":"French","language":"fr"}`},
-				{"KittenML/kitten-tts-2", "Luna", "fr-FR", "FrenchWaiter", `{"text":"echo: Hello.","voice":"FrenchWaiter","language":"fr"}`},
-				// Mini's language model is selected by the language, not the voice.
-				{"KittenML/kitten-tts-2-mini", "Eleanor", "en-US", "", `{"text":"echo: Hello.","voice":"Eleanor","language":"en"}`},
-				{"KittenML/kitten-tts-2-mini", "Eleanor", "de-DE", "", `{"text":"echo: Hello.","voice":"Felix","language":"de"}`},
-			} {
-				t.Run(tc.model+"/"+tc.tag+"/"+tc.voice, func(t *testing.T) {
-					t.Parallel()
-					requests := make(chan string, 1)
-					worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						body, _ := io.ReadAll(r.Body)
-						requests <- string(body)
-						w.Header().Set("Content-Type", "audio/pcm")
-					}))
-					t.Cleanup(worker.Close)
-					tts, err := newKittenTTSAdapter(worker.URL, tc.model, tc.configured)
-					if err != nil {
-						t.Fatal(err)
-					}
-					s := (&localStackRuntime{log: testlog.New(t), llm: echoLLM{}, tts: tts}).newSession(t.Context(), "voice", &captureSink{}, false)
-					t.Cleanup(func() { _ = s.close() })
-					setup := voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Name: tc.voice, Language: tc.tag}}
-					if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err != nil {
-						t.Fatal(err)
-					}
-					s.startUserMessage(t.Context(), "Hello.")
-					select {
-					case got := <-requests:
-						if got != tc.want {
-							t.Fatalf("KittenTTS request %s, want %s", got, tc.want)
-						}
-					case <-time.After(3 * time.Second):
-						t.Fatal("no synthesis request")
-					}
-				})
-			}
-		})
-		t.Run("Qwen3-TTS from another repository", func(t *testing.T) {
-			t.Parallel()
-			runtime := &localStackRuntime{log: testlog.New(t), llm: echoLLM{}, tts: newQwen3TTSFake(t, "someone/Qwen3-TTS-Finetune-GGUF:Q8_0")}
-			s := runtime.newSession(t.Context(), "language", &captureSink{}, false)
-			t.Cleanup(func() { _ = s.close() })
-			if err := setup(t, s, "fr-FR"); err != nil {
-				t.Fatal(err)
-			}
-		})
-		t.Run("client synthesis skips the gateway voice", func(t *testing.T) {
-			t.Parallel()
-			runtime := &localStackRuntime{log: testlog.New(t), llm: echoLLM{}, tts: &llamaTTSAdapter{log: testlog.New(t), model: "LiquidAI/LFM3-Audio-2B-GGUF", lang: "en"}}
-			s := runtime.newSession(t.Context(), "language", &captureSink{}, true)
-			t.Cleanup(func() { _ = s.close() })
-			if err := setup(t, s, "fr-FR"); err != nil {
-				t.Fatal(err)
-			}
-		})
-	})
-	t.Run("error", func(t *testing.T) {
-		t.Parallel()
-		t.Run("rejected at connect", func(t *testing.T) {
-			t.Parallel()
-			// Mistral declares no languages and rejects one without an
-			// ISO 639-1 code before dialing.
-			p, err := mistral.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("voxtral-mini-transcribe-realtime-3"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			sink := &captureSink{}
-			runtime := &localStackRuntime{log: testlog.New(t), liveASR: newLiveASR(p, p.ModelID()), llm: echoLLM{}}
-			s := runtime.newSession(t.Context(), "language", sink, true)
-			t.Cleanup(func() { _ = s.close() })
-			if err := setup(t, s, "fil-PH"); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.acceptMicPCM(t.Context(), loudPCM(200)); err != nil {
-				t.Fatal(err)
-			}
-			waitForKind(t, sink, voicev3.MessageKindError)
-			var msg voicev3.Error
-			kinds := sink.kinds()
-			sink.mu.Lock()
-			raw := sink.msgs[slices.Index(kinds, voicev3.MessageKindError)]
-			sink.mu.Unlock()
-			if err := json.Unmarshal(raw, &msg); err != nil {
-				t.Fatal(err)
-			}
-			const want = "asr: voxtral-mini-transcribe-realtime-3 does not support Filipino"
-			if msg.Message != want || !msg.Recoverable {
-				t.Fatalf("client error %+v, want a recoverable %q", msg, want)
-			}
-		})
-		t.Run("rejected at setup", func(t *testing.T) {
-			t.Parallel()
-			kitten, err := newKittenTTSAdapter("http://127.0.0.1:1", "KittenML/kitten-tts-2", "Luna")
-			if err != nil {
-				t.Fatal(err)
-			}
-			qwen := newQwen3TTSFake(t, filepath.Join(t.TempDir(), "speech.gguf"))
-			crisp, err := crispasr.New(http.DefaultClient, "http://127.0.0.1:1")
-			if err != nil {
-				t.Fatal(err)
-			}
-			nemotronEN, err := nemospeech.New(http.DefaultClient, "http://127.0.0.1:1", nemospeech.NemotronASREnglish)
-			if err != nil {
-				t.Fatal(err)
-			}
-			voskEN, err := vosk.New(http.DefaultClient, "http://127.0.0.1:1", vosk.English)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, tc := range []struct {
-				asr              *liveASR
-				tts              ttsAdapter
-				tag, voice, want string
-			}{
-				{nil, kitten, "fr-FR", "Luna", "KittenML/kitten-tts-2 voice Luna does not speak French"},
-				{nil, kitten, "el-GR", "", "KittenML/kitten-tts-2 does not support Greek"},
-				{nil, qwen, "el-GR", "", "speech.gguf does not support Greek"},
-				{newBatchASR(crisp, string(crispasr.Nano), crispasr.Languages), nil, "th-TH", "", "cohere-transcribe-2-nano-q8_0 does not support Thai"},
-				{newLiveASR(nemotronEN, nemotronEN.ModelID()), nil, "fr-FR", "", "nemotron-en does not support French"},
-				{newLiveASR(voskEN, voskEN.ModelID()), nil, "fr-FR", "", "vosk-model-en-us-0.22 does not support French"},
-			} {
-				t.Run(tc.want, func(t *testing.T) {
-					t.Parallel()
-					runtime := &localStackRuntime{log: testlog.New(t), llm: echoLLM{}, tts: tc.tts, liveASR: tc.asr}
-					s := runtime.newSession(t.Context(), "voice", &captureSink{}, false)
-					t.Cleanup(func() { _ = s.close() })
-					setup := voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Name: tc.voice, Language: tc.tag}}
-					if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err == nil || err.Error() != tc.want {
-						t.Fatalf("setup error %v, want %q", err, tc.want)
-					}
-				})
-			}
-		})
-	})
-}
-
 // newQwen3TTSFake declares the languages of model, served by a llama-server
 // whose vocabulary holds the English and French Qwen3-TTS language tokens.
 func newQwen3TTSFake(t *testing.T, model string) *llamaTTSAdapter {
@@ -2706,4 +2330,508 @@ func llamaLauncher(start func(ctx context.Context, model string, contextSize int
 		}
 		return start(ctx, spec.model, spec.contextSize)
 	}
+}
+
+// stalledTranscriber connects transcription sessions that never accept audio.
+type stalledTranscriber struct {
+	fakeTranscriber
+}
+
+func (p *stalledTranscriber) ConnectRealtime(context.Context, ...genai.RealtimeOption) (genai.RealtimeSession, error) {
+	return stalledTranscription{newFakeTranscription()}, nil
+}
+
+type stalledTranscription struct {
+	*fakeTranscription
+}
+
+func (stalledTranscription) Send(ctx context.Context, _ genai.RealtimeInput) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// liveErrors returns the turn error messages sink received.
+func liveErrors(t *testing.T, sink *captureSink) []string {
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	var out []string
+	for _, raw := range sink.msgs {
+		var msg voicev3.Error
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			t.Fatal(err)
+		}
+		if msg.Kind == voicev3.MessageKindError {
+			out = append(out, msg.Message)
+		}
+	}
+	return out
+}
+
+func waitLiveDraft(t *testing.T, sink *captureSink, text string) {
+	waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDraft, text, 1)
+}
+
+func waitLiveMessage(t *testing.T, sink *captureSink, kind voicev3.MessageKind, text string, count int) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	t.Cleanup(cancel)
+	for {
+		sink.mu.Lock()
+		found := 0
+		for _, raw := range sink.msgs {
+			var msg struct {
+				Kind voicev3.MessageKind `json:"kind"`
+				Text string              `json:"text"`
+			}
+			if err := json.Unmarshal(raw, &msg); err != nil {
+				sink.mu.Unlock()
+				t.Fatal(err)
+			}
+			if msg.Kind == kind && (text == "" || msg.Text == text) {
+				found++
+			}
+		}
+		sink.mu.Unlock()
+		if found >= count {
+			return
+		}
+		select {
+		case <-sink.changed:
+		case <-ctx.Done():
+			t.Fatalf("missing %s %q count%d", kind, text, count)
+		}
+	}
+}
+
+func TestLocalStackBackend(t *testing.T) {
+	t.Parallel()
+	t.Run("connect", func(t *testing.T) {
+		t.Parallel()
+		t.Run("independent speech stages", func(t *testing.T) {
+			t.Parallel()
+			for _, mode := range []voicev3.SpeechConfig{
+				{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationClient},
+				{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway},
+				{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient},
+				{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationGateway},
+			} {
+				t.Run(string(mode.Input)+"/"+string(mode.Output), func(t *testing.T) {
+					t.Parallel()
+					ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+					t.Cleanup(cancel)
+					b := newTestLocalStackBackend(t, newFixedLiveASR("Hello"), echoLLM{}, longTTS{ms: 1})
+					sink := &captureSink{changed: make(chan struct{}, 1)}
+					var session backendSession
+					var err error
+					if mode == clientSpeechConfig() {
+						session = b.newTextSession(ctx, "mixed", sink)
+					} else {
+						session, err = b.connect(ctx, "mixed", sink)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = session.close() })
+					if err := session.acceptClientMessage(ctx, mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Speech: &mode})); err != nil {
+						t.Fatal(err)
+					}
+					if !sink.isReady() {
+						t.Fatal("configured session did not become ready")
+					}
+					if mode.Input == voicev3.SpeechLocationClient {
+						if err := session.acceptMicPCM(ctx, loudPCM(200)); err == nil {
+							t.Fatal("client recognition accepted microphone audio")
+						}
+						if err := session.acceptClientMessage(ctx, mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Hello"})); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						if err := session.acceptMicPCM(ctx, loudPCM(200)); err != nil {
+							t.Fatal(err)
+						}
+						if err := session.acceptMicPCM(ctx, silencePCM(300)); err != nil {
+							t.Fatal(err)
+						}
+					}
+					// A recognized utterance reports idle before its turn starts thinking.
+					for states := sink.turnStates(); !slices.Contains(states, voicev3.TurnStateThinking) || states[len(states)-1] != voicev3.TurnStateIdle; states = sink.turnStates() {
+						select {
+						case <-sink.changed:
+						case <-ctx.Done():
+							t.Fatal(ctx.Err())
+						}
+					}
+					if sink.assistantText() != "echo: Hello" {
+						t.Fatalf("assistant text = %q", sink.assistantText())
+					}
+					if mode.Output == voicev3.SpeechLocationClient {
+						if sink.pcmLen() != 0 || slices.Contains(sink.kinds(), voicev3.MessageKindSpeechStarted) || slices.Contains(sink.kinds(), voicev3.MessageKindSpeechEnded) {
+							t.Fatal("client synthesis received gateway audio or speech events")
+						}
+						if mode.Input == voicev3.SpeechLocationGateway {
+							before := kindCount(sink.kinds(), voicev3.MessageKindInterrupted)
+							if err := session.acceptMicPCM(ctx, loudPCM(200)); err != nil {
+								t.Fatal(err)
+							}
+							if kindCount(sink.kinds(), voicev3.MessageKindInterrupted) != before+1 {
+								t.Fatal("new microphone onset did not interrupt client playback after generation idle")
+							}
+						}
+					} else if sink.pcmLen() == 0 || !slices.Contains(sink.kinds(), voicev3.MessageKindSpeechStarted) {
+						t.Fatal("gateway synthesis produced no audio")
+					}
+				})
+			}
+		})
+
+		t.Run("unsupported setup does not initialize native or composed models", func(t *testing.T) {
+			t.Parallel()
+			p := newLocalStackPool(testlog.New(t), testRuntime)
+			local := p.backend(poolTestConfig("text"))
+			native := p.realtimeBackend(&voicegateway.RealtimeConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "must-not-start"})
+			t.Cleanup(func() { _ = local.Close(); _ = native.Close() })
+			for _, backend := range []backendConnector{local, native} {
+				var s backendSession
+				var err error
+				if backend == local {
+					s = local.newTextSession(t.Context(), "invalid", &captureSink{})
+				} else {
+					s, err = backend.connect(t.Context(), "invalid", &captureSink{})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, mode := range []voicev3.SpeechConfig{{Input: "invalid"}, {Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway}} {
+					if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Speech: &mode})); err == nil {
+						t.Fatalf("accepted unsupported mode %+v", mode)
+					}
+				}
+				if err := s.close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, entry := range p.entries {
+				if entry.loaded != nil || entry.loading != nil || entry.users != 0 {
+					t.Fatal("rejected setup initialized or pinned a runtime")
+				}
+			}
+		})
+
+		t.Run("mixed sessions share bounded residency", func(t *testing.T) {
+			t.Parallel()
+			// The remote llama.cpp synthesis stage is pinged and tokenized when it
+			// loads. The test runs outside a synctest bubble because it dials.
+			health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/tokenize" {
+					_, _ = io.WriteString(w, `{"tokens":[]}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"status":"ok"}`)
+			}))
+			t.Cleanup(health.Close)
+			cfg := poolTestConfig("mixed")
+			cfg.TextOnly = false
+			cfg.ASR = voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "asr"}
+			cfg.TTS = voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServer(health.URL), Model: "tts", Voice: "voice"}
+			p := newLocalStackPool(testlog.New(t), voicegateway.RuntimeConfig{IdleTimeoutSeconds: 3600, MaxInstances: 1})
+			b := p.backend(cfg)
+			t.Cleanup(func() { _ = b.Close() })
+			a, err := b.connect(t.Context(), "input", &captureSink{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := a.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Speech: &voicev3.SpeechConfig{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient}})); err != nil {
+				t.Fatal(err)
+			}
+			sink := &barrierSink{messages: make(chan []byte, 16)}
+			c, err := b.connect(t.Context(), "output", sink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				done <- c.acceptClientMessage(t.Context(), mustGatewayServerMessage(&voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Speech: &voicev3.SpeechConfig{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway}}))
+			}()
+			var status voicev3.SessionStatus
+			if err := json.Unmarshal(<-sink.messages, &status); err != nil {
+				t.Fatal(err)
+			}
+			if status.Message != "Server is waiting for a free voice model slot…" {
+				t.Fatalf("second mode bypassed pinned capacity: %+v", status)
+			}
+			if err := a.close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			active := as[*localStackSession](t, as[*leasedLocalStackSession](t, as[*negotiatedStackSession](t, c).session).backendSession)
+			if !active.clientInput || active.clientOutput || active.liveASR != nil || active.tts == nil {
+				t.Fatal("second session inherited the first session's stages")
+			}
+			if err := c.close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+
+	t.Run("speechModes", func(t *testing.T) {
+		t.Parallel()
+		t.Run("unavailable configured default loads nothing", func(t *testing.T) {
+			t.Parallel()
+			cfg := voicegateway.PipelineConfig{
+				ASR:            voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "asr"},
+				LLM:            voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "llm"}},
+				TTS:            voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: "http://localhost:1", Model: "tts", Voice: "voice"},
+				UnavailableTTS: true,
+			}
+			p := newLocalStackPool(testlog.New(t), testRuntime)
+			b := p.backend(&cfg)
+			t.Cleanup(func() { _ = b.Close() })
+			choice, err := backendChoice(t.Context(), b, "mixed", "Mixed")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []voicev3.SpeechConfig{
+				{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient},
+				{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationClient},
+			}
+			if !slices.Equal(choice.SpeechModes, want) {
+				t.Fatalf("available combinations = %+v", choice.SpeechModes)
+			}
+			s, err := b.connect(t.Context(), "default", &captureSink{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); err == nil {
+				t.Fatal("unavailable configured default silently changed speech ownership")
+			}
+			if err := s.close(); err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range p.entries {
+				if entry.loaded != nil {
+					t.Fatal("unavailable default loaded a fallback runtime")
+				}
+			}
+		})
+	})
+
+	t.Run("selectStages", func(t *testing.T) {
+		t.Parallel()
+		t.Run("compose unbundled recognition and language models", func(t *testing.T) {
+			t.Parallel()
+			requests := make(chan string, 8)
+			// Each recognizer is a remote llama.cpp server; its transcription
+			// sessions carry no model, so the server reports its own model.
+			recognizer := func(model string) string {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/health":
+						_, _ = io.WriteString(w, `{"status":"ok"}`)
+					case "/v1/realtime":
+						ws, err := websocket.Accept(w, r, nil)
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						defer func() { _ = ws.CloseNow() }()
+						ctx := r.Context()
+						writeRealtimeFixture(t, ctx, ws, `{"type":"session.created","session":{"type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":16000}}}}}`)
+						for msg := readRealtimeFixture(t, ctx, ws); msg != nil && msg["type"] != "input_audio_buffer.commit"; msg = readRealtimeFixture(t, ctx, ws) {
+						}
+						requests <- "asr:" + model
+						writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","item_id":"u","transcript":"Hello"}`)
+						_, _, _ = ws.Read(ctx)
+					default:
+						t.Errorf("unexpected request %s", r.URL.Path)
+					}
+				}))
+				t.Cleanup(srv.Close)
+				return srv.URL
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/chat":
+					var body struct {
+						Model string `json:"model"`
+					}
+					if err := json.UnmarshalRead(r.Body, &body); err != nil {
+						t.Error(err)
+						return
+					}
+					requests <- "llm:" + body.Model
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: [DONE]\n\n"))
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+				}
+			}))
+			t.Cleanup(server.Close)
+			p := newLocalStackPool(testlog.New(t), voicegateway.RuntimeConfig{IdleTimeoutSeconds: 3600, MaxInstances: 1})
+			p.recognition = []voicegateway.ASRConfig{
+				{ID: "asr-a", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServer(recognizer("asr-a")), Model: "asr-a"},
+				{ID: "asr-b", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServer(recognizer("asr-b")), Model: "asr-b"},
+			}
+			for _, model := range []string{"llm-a", "llm-b"} {
+				b := p.llmBackend(&voicegateway.LLMConfig{Provider: "openaicompatible", Server: voicegateway.ModelServer(server.URL + "/chat"), Model: model})
+				t.Cleanup(func() {
+					if err := b.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				for _, a := range p.recognition {
+					sink := &realtimeEventSink{events: make(chan struct{}, 1)}
+					s, err := b.connect(t.Context(), "independent", sink)
+					if err != nil {
+						t.Fatal(err)
+					}
+					setup := voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, RecognitionModelID: a.ID, Speech: &voicev3.SpeechConfig{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient}}
+					if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err != nil {
+						t.Fatal(err)
+					}
+					if err := s.acceptMicPCM(t.Context(), loudPCM(200)); err != nil {
+						t.Fatal(err)
+					}
+					if err := s.acceptMicPCM(t.Context(), silencePCM(400)); err != nil {
+						t.Fatal(err)
+					}
+					sink.waitForKind(t, voicev3.MessageKindAssistantTextDelta, 1)
+					if got := <-requests; got != "asr:"+a.Model {
+						t.Fatalf("recognition request = %s", got)
+					}
+					if got := <-requests; got != "llm:"+model {
+						t.Fatalf("language request = %s", got)
+					}
+					active := as[*localStackSession](t, as[*leasedLocalStackSession](t, as[*negotiatedStackSession](t, s).session).backendSession)
+					if active.tts != nil || !active.clientOutput {
+						t.Fatal("browser output initialized synthesis")
+					}
+					if err := s.close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			resident := 0
+			for _, l := range p.entries {
+				if l.owner != nil {
+					resident++
+				}
+			}
+			if resident != 1 {
+				t.Fatalf("retained %d dynamic combinations after eviction", resident)
+			}
+		})
+
+		t.Run("indivisible choices reject overrides before startup", func(t *testing.T) {
+			t.Parallel()
+			p := newLocalStackPool(testlog.New(t), testRuntime)
+			fixed := p.backend(&voicegateway.PipelineConfig{ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "asr", ContextSize: 32768}, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "llm"}, ContextSize: 65536}})
+			native := p.realtimeBackend(&voicegateway.RealtimeConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "audio"})
+			t.Cleanup(func() { _ = fixed.Close(); _ = native.Close() })
+			for _, b := range []backendConnector{fixed, native} {
+				s, err := b.connect(t.Context(), "invalid", &captureSink{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, RecognitionModelID: "asr"})); err == nil {
+					t.Fatal("accepted stage override on indivisible choice")
+				}
+				if err := s.close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, l := range p.entries {
+				if l.loaded != nil || l.loading != nil {
+					t.Fatal("rejected override loaded models")
+				}
+			}
+		})
+
+		t.Run("canceled startup releases dynamic reservation", func(t *testing.T) {
+			t.Parallel()
+			p := newLocalStackPool(testlog.New(t), testRuntime)
+			p.recognition = []voicegateway.ASRConfig{{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "asr", ContextSize: 32768}}
+			b := p.llmBackend(&voicegateway.LLMConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "llm", ContextSize: 65536})
+			t.Cleanup(func() { _ = b.Close() })
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			s, err := b.connect(ctx, "canceled", &captureSink{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.acceptClientMessage(ctx, mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); !errors.Is(err, context.Canceled) {
+				t.Fatalf("canceled setup = %v", err)
+			}
+			if err := s.close(); err != nil {
+				t.Fatal(err)
+			}
+			if len(p.entries) != 1 {
+				t.Fatal("canceled startup leaked dynamic entry")
+			}
+		})
+
+		t.Run("invalid selection never loads models", func(t *testing.T) {
+			t.Parallel()
+			p := newLocalStackPool(testlog.New(t), testRuntime)
+			p.recognition = []voicegateway.ASRConfig{{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "must-not-start", ContextSize: 32768}}
+			p.synthesis = []voicegateway.TTSConfig{{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "must-not-start", ContextSize: 32768}}
+			b := p.llmBackend(&voicegateway.LLMConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "must-not-start", ContextSize: 65536})
+			t.Cleanup(func() { _ = b.Close() })
+			for _, setup := range []voicev3.SessionSetup{
+				{RecognitionModelID: "unknown"},
+				{SynthesisModelID: "unknown"},
+				{RecognitionModelID: "ignored", Speech: &voicev3.SpeechConfig{Input: voicev3.SpeechLocationClient}},
+				{SynthesisModelID: "ignored", Speech: &voicev3.SpeechConfig{Output: voicev3.SpeechLocationClient}},
+			} {
+				s, err := b.connect(t.Context(), "invalid", &captureSink{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				setup.Kind = voicev3.MessageKindSessionSetup
+				if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err == nil {
+					t.Fatal("accepted invalid stage selection")
+				}
+				if err := s.close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(p.entries) != 1 || p.entries[0].loaded != nil {
+				t.Fatal("invalid selection initialized a runtime")
+			}
+		})
+
+		t.Run("synthesis selection shares and releases cold dynamic entries", func(t *testing.T) {
+			t.Parallel()
+			p := newLocalStackPool(testlog.New(t), testRuntime)
+			p.synthesis = []voicegateway.TTSConfig{
+				{ID: "tts-a", Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: "http://localhost:1", Model: "tts-a", Voice: "a"},
+				{ID: "tts-b", Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: "http://localhost:1", Model: "tts-b", Voice: "b"},
+			}
+			b := p.llmBackend(&voicegateway.LLMConfig{Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "llm"})
+			t.Cleanup(func() { _ = b.Close() })
+			speech := voicev3.SpeechConfig{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway}
+			for _, a := range p.synthesis {
+				l, err := b.selectStages(speech, &voicev3.SessionSetup{SynthesisModelID: a.ID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg := as[*voicegateway.PipelineConfig](t, l.cfg)
+				if cfg.TTS.Model != a.Model || cfg.ASR != (voicegateway.ASRConfig{}) || cfg.LLM.Model != "llm" {
+					t.Fatalf("composed stages = %+v", cfg)
+				}
+				same, err := b.selectStages(speech, &voicev3.SessionSetup{SynthesisModelID: a.ID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if same != l {
+					t.Fatal("same combination did not share runtime entry")
+				}
+				same.releaseReference()
+				l.releaseReference()
+				if len(p.entries) != 1 {
+					t.Fatal("cold dynamic combination leaked")
+				}
+			}
+		})
+	})
 }

@@ -3,8 +3,11 @@
 package voicertc
 
 import (
+	"encoding/binary"
 	"math"
 	"testing"
+
+	"github.com/tphakala/go-opus/opus"
 )
 
 func TestOpusEncoder(t *testing.T) {
@@ -66,6 +69,84 @@ func TestOpusEncoder(t *testing.T) {
 			if energy /= float64(len(pcm)); energy < 1e6 {
 				t.Errorf("energy = %.0f, want audible audio", energy)
 			}
+		})
+
+		t.Run("upsampled tone survives a decode round trip", func(t *testing.T) {
+			t.Parallel()
+			const (
+				freq       = 440.0
+				durationMs = 200
+				amplitude  = 28000.0
+				samples24  = 24000 * durationMs / 1000
+			)
+
+			pcm24Bytes := make([]byte, samples24*2)
+			for i := range samples24 {
+				ts := float64(i) / 24000.0
+				s := math.Sin(2 * math.Pi * freq * ts)
+				binary.LittleEndian.PutUint16(pcm24Bytes[i*2:], uint16(int16(s*amplitude))) //nolint:gosec // fits in int16
+			}
+
+			// 24kHz → 48kHz upsampling.
+			pcm48 := upsample24to48(pcm24Bytes, make([]int16, len(pcm24Bytes)))
+			if len(pcm48) != samples24*2 {
+				t.Fatalf("upsample: got %d samples, want %d", len(pcm48), samples24*2)
+			}
+
+			// Encode at 48kHz, 20ms frames (960 samples).
+			enc, err := newEncoder()
+			if err != nil {
+				t.Fatalf("newEncoder: %v", err)
+			}
+			var packets [][]byte
+			for i := 0; i+encoderFrameSamples <= len(pcm48); i += encoderFrameSamples {
+				pkt, encErr := enc.Encode(pcm48[i : i+encoderFrameSamples])
+				if encErr != nil {
+					t.Fatalf("Encode at %d: %v", i, encErr)
+				}
+				packets = append(packets, pkt)
+			}
+			frames := len(pcm48) / encoderFrameSamples
+			if len(packets) != frames {
+				t.Fatalf("packets: got %d, want %d", len(packets), frames)
+			}
+
+			// Decode at 48kHz.
+			dec, err := opus.NewDecoder(48000, 1)
+			if err != nil {
+				t.Fatalf("opus.NewDecoder: %v", err)
+			}
+			var decoded []int16
+			for _, pkt := range packets {
+				samples, decErr := decode48(dec, pkt)
+				if decErr != nil {
+					t.Fatalf("Decode: %v", decErr)
+				}
+				decoded = append(decoded, samples...)
+			}
+
+			expectedLen := frames * encoderFrameSamples
+			if len(decoded) < expectedLen-1 || len(decoded) > expectedLen+1 {
+				t.Fatalf("decoded length: got %d, want ~%d", len(decoded), expectedLen)
+			}
+
+			var energy float64
+			for _, s := range decoded {
+				energy += float64(s) * float64(s)
+			}
+			energy /= float64(len(decoded))
+			if energy < 5e6 {
+				t.Errorf("signal too quiet: energy=%.0f", energy)
+			}
+
+			crossings := countZeroCrossings(decoded)
+			expectedZC := int(freq * float64(durationMs) / 1000 * 2)
+			if percentDiff(crossings, expectedZC) > 25 {
+				t.Errorf("zero-crossings: got %d, want %d (±25%%)", crossings, expectedZC)
+			}
+
+			t.Logf("roundtrip OK: %d frames, %d samples, energy=%.0f, zc=%d",
+				frames, len(decoded), energy, crossings)
 		})
 	})
 }
@@ -135,4 +216,31 @@ func TestOpusDecoder(t *testing.T) {
 			}
 		})
 	})
+}
+
+func countZeroCrossings(samples []int16) int {
+	if len(samples) < 2 {
+		return 0
+	}
+	n := 0
+	for i := 1; i < len(samples); i++ {
+		if (samples[i-1] < 0) != (samples[i] < 0) {
+			n++
+		}
+	}
+	return n
+}
+
+func percentDiff(a, b int) int {
+	if b == 0 {
+		if a == 0 {
+			return 0
+		}
+		return 100
+	}
+	d := a - b
+	if d < 0 {
+		d = -d
+	}
+	return d * 100 / b
 }

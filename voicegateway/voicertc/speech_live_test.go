@@ -386,31 +386,6 @@ func TestLiveASR(t *testing.T) {
 			}
 		})
 	})
-	t.Run("input language", func(t *testing.T) {
-		t.Parallel()
-		for _, tc := range []struct {
-			name  string
-			score scoreboard.Score
-			want  string
-		}{
-			{"llama.cpp declines", llamacpp.Scoreboard(), ""},
-			{"gemini accepts", gemini.Scoreboard(), "fr"},
-			{"unqualified provider receives it", scoreboard.Score{}, "fr"},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				session := newFakeTranscription()
-				sessions := make(chan *fakeTranscription, 1)
-				sessions <- session
-				s, _, _ := newLiveTestSession(t, newLiveASR(&fakeTranscriber{score: tc.score, sessions: sessions}, "model"), "fr")
-				startSpeech(t, s)
-				audio := session.audioOption(t)
-				if audio.InputLanguage != tc.want || audio.InputFormat.SampleRate != defaultInputSampleRate {
-					t.Fatalf("audio option %+v, want language %q at %d Hz", audio, tc.want, defaultInputSampleRate)
-				}
-			})
-		}
-	})
 	t.Run("transcribe", func(t *testing.T) {
 		t.Parallel()
 		t.Run("valid", func(t *testing.T) {
@@ -517,8 +492,487 @@ func TestLiveASR(t *testing.T) {
 				})
 			}
 		})
+
+		t.Run("input language", func(t *testing.T) {
+			t.Parallel()
+			for _, tc := range []struct {
+				name  string
+				score scoreboard.Score
+				want  string
+			}{
+				{"llama.cpp declines", llamacpp.Scoreboard(), ""},
+				{"gemini accepts", gemini.Scoreboard(), "fr"},
+				{"unqualified provider receives it", scoreboard.Score{}, "fr"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
+					session := newFakeTranscription()
+					sessions := make(chan *fakeTranscription, 1)
+					sessions <- session
+					s, _, _ := newLiveTestSession(t, newLiveASR(&fakeTranscriber{score: tc.score, sessions: sessions}, "model"), "fr")
+					startSpeech(t, s)
+					audio := session.audioOption(t)
+					if audio.InputLanguage != tc.want || audio.InputFormat.SampleRate != defaultInputSampleRate {
+						t.Fatalf("audio option %+v, want language %q at %d Hz", audio, tc.want, defaultInputSampleRate)
+					}
+				})
+			}
+		})
+
+		t.Run("providers", func(t *testing.T) {
+			t.Parallel()
+			// The native peers prove that each concrete client accepts the
+			// adapter's options and delivers its transcript.
+			peer := func(t *testing.T, run func(context.Context, *websocket.Conn)) string {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					ws, err := websocket.Accept(w, r, nil)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					t.Cleanup(func() {
+						if err := ws.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
+							t.Error(err)
+						}
+					})
+					run(r.Context(), ws)
+				}))
+				t.Cleanup(srv.Close)
+				return srv.URL
+			}
+			t.Run("llama.cpp", func(t *testing.T) {
+				t.Parallel()
+				remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
+					writeRealtimeFixture(t, ctx, ws, `{"type":"session.created","session":{"type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":16000}}}}}`)
+					for msg := readRealtimeFixture(t, ctx, ws); msg != nil; msg = readRealtimeFixture(t, ctx, ws) {
+						if msg["type"] == "input_audio_buffer.append" {
+							break
+						}
+						t.Errorf("unexpected %v before audio", msg["type"])
+					}
+					writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.delta","item_id":"u","delta":"Revised draft"}`)
+					for msg := readRealtimeFixture(t, ctx, ws); msg != nil; msg = readRealtimeFixture(t, ctx, ws) {
+						if msg["type"] == "input_audio_buffer.commit" {
+							break
+						}
+					}
+					writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","item_id":"u","transcript":"Final words."}`)
+					_, _, _ = ws.Read(ctx)
+				})
+				p, err := llamacpp.New(t.Context(), genai.ProviderOptionRemote(remote))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := p.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				s, sink, _ := newLiveTestSession(t, newLiveASR(p, "ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF:Q4_K_M"), "fr")
+				startSpeech(t, s)
+				waitLiveDraft(t, sink, "Revised draft")
+				endSpeech(t, s)
+				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Final words.", 1)
+				if err := s.turns.Wait(); err != nil {
+					t.Fatal(err)
+				}
+			})
+			t.Run("cohere", func(t *testing.T) {
+				t.Parallel()
+				srv, uploads := uploadServer(t, "/v2/audio/transcriptions")
+				target, err := url.Parse(srv.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, model := range []string{"cohere-transcribe-2.0", "cohere-transcribe-2.0-nano"} {
+					p, err := cohere.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel(model), genai.ProviderOptionTransportWrapper(func(next http.RoundTripper) http.RoundTripper {
+						return &realtimeTestTransport{base: next, endpoint: target}
+					}))
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() {
+						if err := p.Close(); err != nil {
+							t.Error(err)
+						}
+					})
+					s, sink, _ := newLiveTestSession(t, newBatchASR(p, p.ModelID(), nil), "fr")
+					startSpeech(t, s)
+					endSpeech(t, s)
+					waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour.", 1)
+					if err := s.turns.Wait(); err != nil {
+						t.Fatal(err)
+					}
+					if got, want := <-uploads, map[string]string{"language": "fr", "model": model, "rate": "16000"}; !reflect.DeepEqual(got, want) {
+						t.Errorf("%s upload %v, want %v", model, got, want)
+					}
+					if drafts := liveTexts(t, sink, voicev3.MessageKindTranscriptDraft); len(drafts) != 0 {
+						t.Errorf("%s published drafts %q", model, drafts)
+					}
+				}
+			})
+			t.Run("genai provider without a live session", func(t *testing.T) {
+				t.Parallel()
+				// Ollama's scoreboard qualifies no transcription session, and its
+				// client transcribes complete files, so the genai engine batches.
+				upload, uploads := uploadServer(t, "/v1/audio/transcriptions")
+				target, err := url.Parse(upload.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				mux := http.NewServeMux()
+				mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = io.WriteString(w, `{"version":"0.40.14"}`)
+				})
+				mux.Handle("POST /v1/audio/transcriptions", httputil.NewSingleHostReverseProxy(target))
+				srv := httptest.NewServer(mux)
+				t.Cleanup(srv.Close)
+				a := newTestLocalStackASR(t, &voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "ollama", Server: voicegateway.ModelServer(srv.URL), Model: "lfm3-audio"})
+				if a.batch == nil {
+					t.Fatal("ollama did not route to batch transcription")
+				}
+				s, sink, _ := newLiveTestSession(t, a, "fr")
+				startSpeech(t, s)
+				endSpeech(t, s)
+				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour.", 1)
+				if err := s.turns.Wait(); err != nil {
+					t.Fatal(err)
+				}
+				// genai owns Ollama's other form fields.
+				if got := <-uploads; got["language"] != "fr" || got["model"] != "lfm3-audio" || got["rate"] != strconv.Itoa(defaultInputSampleRate) {
+					t.Errorf("upload %v, want French lfm3-audio at %d Hz", got, defaultInputSampleRate)
+				}
+			})
+			t.Run("crispasr", func(t *testing.T) {
+				t.Parallel()
+				srv, uploads := uploadServer(t, "/v1/audio/transcriptions")
+				a := newTestLocalStackASR(t, &voicegateway.ASRConfig{Engine: voicegateway.ASREngineCrispASR, Model: string(crispasr.Nano), Server: voicegateway.ModelServer(srv.URL)})
+				t.Run("valid", func(t *testing.T) {
+					t.Parallel()
+					s, sink, _ := newLiveTestSession(t, a, "fr")
+					startSpeech(t, s)
+					endSpeech(t, s)
+					waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour.", 1)
+					if err := s.turns.Wait(); err != nil {
+						t.Fatal(err)
+					}
+					if got, want := <-uploads, map[string]string{"language": "fr", "rate": strconv.Itoa(defaultInputSampleRate), "response_format": "json"}; !reflect.DeepEqual(got, want) {
+						t.Errorf("upload %v, want %v", got, want)
+					}
+					if drafts := liveTexts(t, sink, voicev3.MessageKindTranscriptDraft); len(drafts) != 0 {
+						t.Errorf("final-only session published drafts %q", drafts)
+					}
+				})
+				t.Run("error", func(t *testing.T) {
+					t.Parallel()
+					err := a.checkLanguage("th")
+					if _, ok := errors.AsType[*unsupportedLanguageError](err); !ok {
+						t.Errorf("Thai session: %v, want an unsupported language", err)
+					}
+				})
+			})
+			t.Run("nemospeech", func(t *testing.T) {
+				t.Parallel()
+				t.Run("streaming", func(t *testing.T) {
+					t.Parallel()
+					// The peer follows NeMo-Speech.cpp's realtime protocol: JSON
+					// control messages and binary PCM frames.
+					remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
+						writeRealtimeFixture(t, ctx, ws, `{"type":"session.created"}`)
+						update := readRealtimeFixture(t, ctx, ws)
+						if session, _ := update["session"].(map[string]any); session["language"] != "fr-FR" || session["sample_rate"] != float64(defaultInputSampleRate) {
+							t.Errorf("session.update %v, want fr-FR at %d Hz", update, defaultInputSampleRate)
+						}
+						writeRealtimeFixture(t, ctx, ws, `{"type":"session.updated"}`)
+						if typ, _, err := ws.Read(ctx); err != nil || typ != websocket.MessageBinary {
+							t.Errorf("first input %v, %v; want binary audio", typ, err)
+							return
+						}
+						writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.delta","delta":"Bonjour"}`)
+						for {
+							typ, data, err := ws.Read(ctx)
+							if err != nil {
+								t.Error(err)
+								return
+							}
+							if typ == websocket.MessageText && strings.Contains(string(data), "input_audio_buffer.commit") {
+								break
+							}
+						}
+						writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","transcript":"Bonjour tout le monde."}`)
+						writeRealtimeFixture(t, ctx, ws, `{"type":"input_audio_buffer.committed"}`)
+						_, _, _ = ws.Read(ctx)
+					})
+					a := newTestLocalStackASR(t, &voicegateway.ASRConfig{Engine: voicegateway.ASREngineNemoSpeech, Model: string(nemospeech.NemotronASR), Server: voicegateway.ModelServer(remote)})
+					if a.provider == nil {
+						t.Fatal("Nemotron does not stream")
+					}
+					s, sink, _ := newLiveTestSession(t, a, "fr")
+					startSpeech(t, s)
+					waitLiveDraft(t, sink, "Bonjour")
+					endSpeech(t, s)
+					waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour tout le monde.", 1)
+					if err := s.turns.Wait(); err != nil {
+						t.Fatal(err)
+					}
+				})
+				t.Run("final only", func(t *testing.T) {
+					t.Parallel()
+					srv, uploads := uploadServer(t, "/v1/audio/transcriptions")
+					a := newTestLocalStackASR(t, &voicegateway.ASRConfig{Engine: voicegateway.ASREngineNemoSpeech, Model: string(nemospeech.ParakeetTDT), Server: voicegateway.ModelServer(srv.URL)})
+					if a.batch == nil {
+						t.Fatal("Parakeet TDT does not transcribe in batch")
+					}
+					s, sink, _ := newLiveTestSession(t, a, "fr")
+					startSpeech(t, s)
+					endSpeech(t, s)
+					waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour.", 1)
+					if err := s.turns.Wait(); err != nil {
+						t.Fatal(err)
+					}
+					// Parakeet TDT detects the language; none is sent.
+					if got, want := <-uploads, map[string]string{"rate": strconv.Itoa(defaultInputSampleRate), "response_format": "json"}; !reflect.DeepEqual(got, want) {
+						t.Errorf("upload %v, want %v", got, want)
+					}
+					if drafts := liveTexts(t, sink, voicev3.MessageKindTranscriptDraft); len(drafts) != 0 {
+						t.Errorf("final-only session published drafts %q", drafts)
+					}
+				})
+			})
+			t.Run("vosk", func(t *testing.T) {
+				t.Parallel()
+				// The peer follows vosk-server's protocol: a configuration, then
+				// one result per binary PCM message and per end of input.
+				remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
+					if config := readRealtimeFixture(t, ctx, ws); !reflect.DeepEqual(config, map[string]any{"config": map[string]any{"sample_rate": float64(defaultInputSampleRate)}}) {
+						t.Errorf("config %v, want %d Hz", config, defaultInputSampleRate)
+					}
+					for {
+						typ, data, err := ws.Read(ctx)
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						if typ == websocket.MessageText {
+							if string(data) != `{"eof" : 1}` {
+								t.Errorf("text message %q", data)
+							}
+							break
+						}
+						writeRealtimeFixture(t, ctx, ws, `{"partial" : "turn on"}`)
+					}
+					writeRealtimeFixture(t, ctx, ws, `{"text" : "turn on the light"}`)
+					_, _, _ = ws.Read(ctx)
+				})
+				c, err := vosk.New(http.DefaultClient, remote, vosk.English)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s, sink, _ := newLiveTestSession(t, newLiveASR(c, string(vosk.English)), "en")
+				startSpeech(t, s)
+				waitLiveDraft(t, sink, "turn on")
+				endSpeech(t, s)
+				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "turn on the light", 1)
+				if err := s.turns.Wait(); err != nil {
+					t.Fatal(err)
+				}
+			})
+			t.Run("connect rejects the language", func(t *testing.T) {
+				t.Parallel()
+				// genai's Mistral client rejects a language without an ISO-639-1 code
+				// before it dials.
+				p, err := mistral.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("voxtral-mini-transcribe-realtime-3"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := p.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				s, sink, _ := newLiveTestSession(t, newLiveASR(p, p.ModelID()), "fil")
+				startSpeech(t, s)
+				endSpeech(t, s)
+				waitLiveMessage(t, sink, voicev3.MessageKindError, "", 1)
+				if err := s.turns.Wait(); err != nil {
+					t.Fatal(err)
+				}
+				sink.mu.Lock()
+				defer sink.mu.Unlock()
+				var got []string
+				for _, raw := range sink.msgs {
+					var msg voicev3.Error
+					if err := json.Unmarshal(raw, &msg); err != nil {
+						t.Fatal(err)
+					}
+					if msg.Kind == voicev3.MessageKindError {
+						got = append(got, msg.Message)
+					}
+				}
+				if want := []string{"asr: voxtral-mini-transcribe-realtime-3 does not support Filipino"}; !slices.Equal(got, want) {
+					t.Errorf("errors %q, want %q", got, want)
+				}
+			})
+			t.Run("mistral", func(t *testing.T) {
+				t.Parallel()
+				const session = `{"request_id":"r","model":"voxtral-mini-transcribe-realtime-3","audio_format":{"encoding":"pcm_s16le","sample_rate":16000}}`
+				remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
+					writeRealtimeFixture(t, ctx, ws, `{"type":"session.created","session":`+session+`}`)
+					update := readRealtimeFixture(t, ctx, ws)
+					if cfg, _ := update["session"].(map[string]any); cfg["language"] != "fr" || as[map[string]any](t, cfg["audio_format"])["sample_rate"] != float64(defaultInputSampleRate) {
+						t.Errorf("session.update %v, want French at %d Hz", update, defaultInputSampleRate)
+					}
+					writeRealtimeFixture(t, ctx, ws, `{"type":"session.updated","session":`+session+`}`)
+					for msg := readRealtimeFixture(t, ctx, ws); msg != nil && msg["type"] != "input_audio.append"; msg = readRealtimeFixture(t, ctx, ws) {
+					}
+					writeRealtimeFixture(t, ctx, ws, `{"type":"transcription.text.delta","text":"Initial draft"}`)
+					for msg := readRealtimeFixture(t, ctx, ws); msg != nil && msg["type"] != "input_audio.end"; msg = readRealtimeFixture(t, ctx, ws) {
+					}
+					writeRealtimeFixture(t, ctx, ws, `{"type":"transcription.done","text":"Final words."}`)
+					_, _, _ = ws.Read(ctx)
+				})
+				target, err := url.Parse(remote)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p, err := mistral.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("voxtral-mini-transcribe-realtime-3"), genai.ProviderOptionTransportWrapper(func(next http.RoundTripper) http.RoundTripper {
+					return &realtimeTestTransport{base: next, endpoint: target}
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := p.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				s, sink, _ := newLiveTestSession(t, newLiveASR(p, p.ModelID()), "fr")
+				startSpeech(t, s)
+				waitLiveDraft(t, sink, "Initial draft")
+				endSpeech(t, s)
+				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Final words.", 1)
+				if err := s.turns.Wait(); err != nil {
+					t.Fatal(err)
+				}
+			})
+			t.Run("openai", func(t *testing.T) {
+				t.Parallel()
+				// OpenAI's transcription session accepts only 24 kHz input.
+				const session = `{"id":"sess","type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":24000},"turn_detection":null}}}`
+				appended := make(chan []byte, 1)
+				remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
+					writeRealtimeFixture(t, ctx, ws, `{"type":"session.created","session":`+session+`}`)
+					readRealtimeFixture(t, ctx, ws)
+					writeRealtimeFixture(t, ctx, ws, `{"type":"session.updated","session":`+session+`}`)
+					var pcm []byte
+					for {
+						_, data, err := ws.Read(ctx)
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						var msg struct {
+							Type  string `json:"type"`
+							Audio []byte `json:"audio"`
+						}
+						if err := json.Unmarshal(data, &msg); err != nil {
+							t.Error(err)
+							return
+						}
+						if msg.Type == "input_audio_buffer.commit" {
+							break
+						}
+						if len(pcm) == 0 {
+							writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.delta","item_id":"u","delta":"Initial draft"}`)
+						}
+						pcm = append(pcm, msg.Audio...)
+					}
+					appended <- pcm
+					writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","item_id":"u","transcript":"Final words."}`)
+					_, _, _ = ws.Read(ctx)
+				})
+				target, err := url.Parse(remote)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p, err := openairesponses.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("gpt-live-transcribe"), genai.ProviderOptionTransportWrapper(func(next http.RoundTripper) http.RoundTripper {
+					return &realtimeTestTransport{base: next, endpoint: target}
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := p.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				s, sink, _ := newLiveTestSession(t, newLiveASR(p, p.ModelID()), "fr")
+				if got := s.inputSampleRate(); got != 24000 {
+					t.Fatalf("microphone rate %d Hz, want 24000", got)
+				}
+				startSpeech(t, s)
+				waitLiveDraft(t, sink, "Initial draft")
+				endSpeech(t, s)
+				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Final words.", 1)
+				if err := s.turns.Wait(); err != nil {
+					t.Fatal(err)
+				}
+				// The microphone PCM reaches the session unresampled.
+				if pcm := <-appended; !bytes.HasPrefix(pcm, loudPCMAt(24000, 200)) {
+					t.Errorf("session received %d bytes that do not start with the 24 kHz speech", len(pcm))
+				}
+			})
+			t.Run("gemini", func(t *testing.T) {
+				t.Parallel()
+				remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
+					setup := readRealtimeFixture(t, ctx, ws)
+					transcription, _ := setup["setup"].(map[string]any)["inputAudioTranscription"].(map[string]any)
+					if codes, _ := transcription["languageCodes"].([]any); !slices.Equal(codes, []any{"fr"}) {
+						t.Errorf("input transcription %v, want languageCodes [fr]", transcription)
+					}
+					writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
+					for msg := readRealtimeFixture(t, ctx, ws); msg != nil; msg = readRealtimeFixture(t, ctx, ws) {
+						if as[map[string]any](t, msg["realtimeInput"])["audio"] != nil {
+							break
+						}
+					}
+					writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"interimInputTranscription":{"text":"Initial draft"}}}`)
+					for msg := readRealtimeFixture(t, ctx, ws); msg != nil; msg = readRealtimeFixture(t, ctx, ws) {
+						if as[map[string]any](t, msg["realtimeInput"])["activityEnd"] != nil {
+							break
+						}
+					}
+					writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"inputTranscription":{"text":"Final words."}}}`)
+					writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"generationComplete":true}}`)
+					_, _, _ = ws.Read(ctx)
+				})
+				target, err := url.Parse(remote)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p, err := gemini.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("gemini-3.5-transcribe-live"), genai.ProviderOptionTransportWrapper(func(next http.RoundTripper) http.RoundTripper {
+					return &realtimeTestTransport{base: next, endpoint: target}
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := p.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				s, sink, _ := newLiveTestSession(t, newLiveASR(p, p.ModelID()), "fr")
+				startSpeech(t, s)
+				waitLiveDraft(t, sink, "Initial draft")
+				endSpeech(t, s)
+				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Final words.", 1)
+				if err := s.turns.Wait(); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
 	})
-	t.Run("batch", func(t *testing.T) {
+	t.Run("transcribeBatch", func(t *testing.T) {
 		t.Parallel()
 		t.Run("valid", func(t *testing.T) {
 			t.Parallel()
@@ -616,458 +1070,6 @@ func TestLiveASR(t *testing.T) {
 						t.Fatal("failed recognition reached the LLM")
 					}
 				})
-			}
-		})
-	})
-	t.Run("providers", func(t *testing.T) {
-		t.Parallel()
-		// The native peers prove that each concrete client accepts the
-		// adapter's options and delivers its transcript.
-		peer := func(t *testing.T, run func(context.Context, *websocket.Conn)) string {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				ws, err := websocket.Accept(w, r, nil)
-				if err != nil {
-					t.Error(err)
-					return
-				}
-				t.Cleanup(func() {
-					if err := ws.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
-						t.Error(err)
-					}
-				})
-				run(r.Context(), ws)
-			}))
-			t.Cleanup(srv.Close)
-			return srv.URL
-		}
-		t.Run("llama.cpp", func(t *testing.T) {
-			t.Parallel()
-			remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
-				writeRealtimeFixture(t, ctx, ws, `{"type":"session.created","session":{"type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":16000}}}}}`)
-				for msg := readRealtimeFixture(t, ctx, ws); msg != nil; msg = readRealtimeFixture(t, ctx, ws) {
-					if msg["type"] == "input_audio_buffer.append" {
-						break
-					}
-					t.Errorf("unexpected %v before audio", msg["type"])
-				}
-				writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.delta","item_id":"u","delta":"Revised draft"}`)
-				for msg := readRealtimeFixture(t, ctx, ws); msg != nil; msg = readRealtimeFixture(t, ctx, ws) {
-					if msg["type"] == "input_audio_buffer.commit" {
-						break
-					}
-				}
-				writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","item_id":"u","transcript":"Final words."}`)
-				_, _, _ = ws.Read(ctx)
-			})
-			p, err := llamacpp.New(t.Context(), genai.ProviderOptionRemote(remote))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := p.Close(); err != nil {
-					t.Error(err)
-				}
-			})
-			s, sink, _ := newLiveTestSession(t, newLiveASR(p, "ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF:Q4_K_M"), "fr")
-			startSpeech(t, s)
-			waitLiveDraft(t, sink, "Revised draft")
-			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Final words.", 1)
-			if err := s.turns.Wait(); err != nil {
-				t.Fatal(err)
-			}
-		})
-		t.Run("cohere", func(t *testing.T) {
-			t.Parallel()
-			srv, uploads := uploadServer(t, "/v2/audio/transcriptions")
-			target, err := url.Parse(srv.URL)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, model := range []string{"cohere-transcribe-2.0", "cohere-transcribe-2.0-nano"} {
-				p, err := cohere.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel(model), genai.ProviderOptionTransportWrapper(func(next http.RoundTripper) http.RoundTripper {
-					return &realtimeTestTransport{base: next, endpoint: target}
-				}))
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() {
-					if err := p.Close(); err != nil {
-						t.Error(err)
-					}
-				})
-				s, sink, _ := newLiveTestSession(t, newBatchASR(p, p.ModelID(), nil), "fr")
-				startSpeech(t, s)
-				endSpeech(t, s)
-				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour.", 1)
-				if err := s.turns.Wait(); err != nil {
-					t.Fatal(err)
-				}
-				if got, want := <-uploads, map[string]string{"language": "fr", "model": model, "rate": "16000"}; !reflect.DeepEqual(got, want) {
-					t.Errorf("%s upload %v, want %v", model, got, want)
-				}
-				if drafts := liveTexts(t, sink, voicev3.MessageKindTranscriptDraft); len(drafts) != 0 {
-					t.Errorf("%s published drafts %q", model, drafts)
-				}
-			}
-		})
-		t.Run("genai provider without a live session", func(t *testing.T) {
-			t.Parallel()
-			// Ollama's scoreboard qualifies no transcription session, and its
-			// client transcribes complete files, so the genai engine batches.
-			upload, uploads := uploadServer(t, "/v1/audio/transcriptions")
-			target, err := url.Parse(upload.URL)
-			if err != nil {
-				t.Fatal(err)
-			}
-			mux := http.NewServeMux()
-			mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = io.WriteString(w, `{"version":"0.40.14"}`)
-			})
-			mux.Handle("POST /v1/audio/transcriptions", httputil.NewSingleHostReverseProxy(target))
-			srv := httptest.NewServer(mux)
-			t.Cleanup(srv.Close)
-			a := newTestLocalStackASR(t, &voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "ollama", Server: voicegateway.ModelServer(srv.URL), Model: "lfm3-audio"})
-			if a.batch == nil {
-				t.Fatal("ollama did not route to batch transcription")
-			}
-			s, sink, _ := newLiveTestSession(t, a, "fr")
-			startSpeech(t, s)
-			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour.", 1)
-			if err := s.turns.Wait(); err != nil {
-				t.Fatal(err)
-			}
-			// genai owns Ollama's other form fields.
-			if got := <-uploads; got["language"] != "fr" || got["model"] != "lfm3-audio" || got["rate"] != strconv.Itoa(defaultInputSampleRate) {
-				t.Errorf("upload %v, want French lfm3-audio at %d Hz", got, defaultInputSampleRate)
-			}
-		})
-		t.Run("crispasr", func(t *testing.T) {
-			t.Parallel()
-			srv, uploads := uploadServer(t, "/v1/audio/transcriptions")
-			a := newTestLocalStackASR(t, &voicegateway.ASRConfig{Engine: voicegateway.ASREngineCrispASR, Model: string(crispasr.Nano), Server: voicegateway.ModelServer(srv.URL)})
-			t.Run("valid", func(t *testing.T) {
-				t.Parallel()
-				s, sink, _ := newLiveTestSession(t, a, "fr")
-				startSpeech(t, s)
-				endSpeech(t, s)
-				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour.", 1)
-				if err := s.turns.Wait(); err != nil {
-					t.Fatal(err)
-				}
-				if got, want := <-uploads, map[string]string{"language": "fr", "rate": strconv.Itoa(defaultInputSampleRate), "response_format": "json"}; !reflect.DeepEqual(got, want) {
-					t.Errorf("upload %v, want %v", got, want)
-				}
-				if drafts := liveTexts(t, sink, voicev3.MessageKindTranscriptDraft); len(drafts) != 0 {
-					t.Errorf("final-only session published drafts %q", drafts)
-				}
-			})
-			t.Run("error", func(t *testing.T) {
-				t.Parallel()
-				err := a.checkLanguage("th")
-				if _, ok := errors.AsType[*unsupportedLanguageError](err); !ok {
-					t.Errorf("Thai session: %v, want an unsupported language", err)
-				}
-			})
-		})
-		t.Run("nemospeech", func(t *testing.T) {
-			t.Parallel()
-			t.Run("streaming", func(t *testing.T) {
-				t.Parallel()
-				// The peer follows NeMo-Speech.cpp's realtime protocol: JSON
-				// control messages and binary PCM frames.
-				remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
-					writeRealtimeFixture(t, ctx, ws, `{"type":"session.created"}`)
-					update := readRealtimeFixture(t, ctx, ws)
-					if session, _ := update["session"].(map[string]any); session["language"] != "fr-FR" || session["sample_rate"] != float64(defaultInputSampleRate) {
-						t.Errorf("session.update %v, want fr-FR at %d Hz", update, defaultInputSampleRate)
-					}
-					writeRealtimeFixture(t, ctx, ws, `{"type":"session.updated"}`)
-					if typ, _, err := ws.Read(ctx); err != nil || typ != websocket.MessageBinary {
-						t.Errorf("first input %v, %v; want binary audio", typ, err)
-						return
-					}
-					writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.delta","delta":"Bonjour"}`)
-					for {
-						typ, data, err := ws.Read(ctx)
-						if err != nil {
-							t.Error(err)
-							return
-						}
-						if typ == websocket.MessageText && strings.Contains(string(data), "input_audio_buffer.commit") {
-							break
-						}
-					}
-					writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","transcript":"Bonjour tout le monde."}`)
-					writeRealtimeFixture(t, ctx, ws, `{"type":"input_audio_buffer.committed"}`)
-					_, _, _ = ws.Read(ctx)
-				})
-				a := newTestLocalStackASR(t, &voicegateway.ASRConfig{Engine: voicegateway.ASREngineNemoSpeech, Model: string(nemospeech.NemotronASR), Server: voicegateway.ModelServer(remote)})
-				if a.provider == nil {
-					t.Fatal("Nemotron does not stream")
-				}
-				s, sink, _ := newLiveTestSession(t, a, "fr")
-				startSpeech(t, s)
-				waitLiveDraft(t, sink, "Bonjour")
-				endSpeech(t, s)
-				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour tout le monde.", 1)
-				if err := s.turns.Wait(); err != nil {
-					t.Fatal(err)
-				}
-			})
-			t.Run("final only", func(t *testing.T) {
-				t.Parallel()
-				srv, uploads := uploadServer(t, "/v1/audio/transcriptions")
-				a := newTestLocalStackASR(t, &voicegateway.ASRConfig{Engine: voicegateway.ASREngineNemoSpeech, Model: string(nemospeech.ParakeetTDT), Server: voicegateway.ModelServer(srv.URL)})
-				if a.batch == nil {
-					t.Fatal("Parakeet TDT does not transcribe in batch")
-				}
-				s, sink, _ := newLiveTestSession(t, a, "fr")
-				startSpeech(t, s)
-				endSpeech(t, s)
-				waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Bonjour.", 1)
-				if err := s.turns.Wait(); err != nil {
-					t.Fatal(err)
-				}
-				// Parakeet TDT detects the language; none is sent.
-				if got, want := <-uploads, map[string]string{"rate": strconv.Itoa(defaultInputSampleRate), "response_format": "json"}; !reflect.DeepEqual(got, want) {
-					t.Errorf("upload %v, want %v", got, want)
-				}
-				if drafts := liveTexts(t, sink, voicev3.MessageKindTranscriptDraft); len(drafts) != 0 {
-					t.Errorf("final-only session published drafts %q", drafts)
-				}
-			})
-		})
-		t.Run("vosk", func(t *testing.T) {
-			t.Parallel()
-			// The peer follows vosk-server's protocol: a configuration, then
-			// one result per binary PCM message and per end of input.
-			remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
-				if config := readRealtimeFixture(t, ctx, ws); !reflect.DeepEqual(config, map[string]any{"config": map[string]any{"sample_rate": float64(defaultInputSampleRate)}}) {
-					t.Errorf("config %v, want %d Hz", config, defaultInputSampleRate)
-				}
-				for {
-					typ, data, err := ws.Read(ctx)
-					if err != nil {
-						t.Error(err)
-						return
-					}
-					if typ == websocket.MessageText {
-						if string(data) != `{"eof" : 1}` {
-							t.Errorf("text message %q", data)
-						}
-						break
-					}
-					writeRealtimeFixture(t, ctx, ws, `{"partial" : "turn on"}`)
-				}
-				writeRealtimeFixture(t, ctx, ws, `{"text" : "turn on the light"}`)
-				_, _, _ = ws.Read(ctx)
-			})
-			c, err := vosk.New(http.DefaultClient, remote, vosk.English)
-			if err != nil {
-				t.Fatal(err)
-			}
-			s, sink, _ := newLiveTestSession(t, newLiveASR(c, string(vosk.English)), "en")
-			startSpeech(t, s)
-			waitLiveDraft(t, sink, "turn on")
-			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "turn on the light", 1)
-			if err := s.turns.Wait(); err != nil {
-				t.Fatal(err)
-			}
-		})
-		t.Run("connect rejects the language", func(t *testing.T) {
-			t.Parallel()
-			// genai's Mistral client rejects a language without an ISO-639-1 code
-			// before it dials.
-			p, err := mistral.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("voxtral-mini-transcribe-realtime-3"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := p.Close(); err != nil {
-					t.Error(err)
-				}
-			})
-			s, sink, _ := newLiveTestSession(t, newLiveASR(p, p.ModelID()), "fil")
-			startSpeech(t, s)
-			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev3.MessageKindError, "", 1)
-			if err := s.turns.Wait(); err != nil {
-				t.Fatal(err)
-			}
-			sink.mu.Lock()
-			defer sink.mu.Unlock()
-			var got []string
-			for _, raw := range sink.msgs {
-				var msg voicev3.Error
-				if err := json.Unmarshal(raw, &msg); err != nil {
-					t.Fatal(err)
-				}
-				if msg.Kind == voicev3.MessageKindError {
-					got = append(got, msg.Message)
-				}
-			}
-			if want := []string{"asr: voxtral-mini-transcribe-realtime-3 does not support Filipino"}; !slices.Equal(got, want) {
-				t.Errorf("errors %q, want %q", got, want)
-			}
-		})
-		t.Run("mistral", func(t *testing.T) {
-			t.Parallel()
-			const session = `{"request_id":"r","model":"voxtral-mini-transcribe-realtime-3","audio_format":{"encoding":"pcm_s16le","sample_rate":16000}}`
-			remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
-				writeRealtimeFixture(t, ctx, ws, `{"type":"session.created","session":`+session+`}`)
-				update := readRealtimeFixture(t, ctx, ws)
-				if cfg, _ := update["session"].(map[string]any); cfg["language"] != "fr" || as[map[string]any](t, cfg["audio_format"])["sample_rate"] != float64(defaultInputSampleRate) {
-					t.Errorf("session.update %v, want French at %d Hz", update, defaultInputSampleRate)
-				}
-				writeRealtimeFixture(t, ctx, ws, `{"type":"session.updated","session":`+session+`}`)
-				for msg := readRealtimeFixture(t, ctx, ws); msg != nil && msg["type"] != "input_audio.append"; msg = readRealtimeFixture(t, ctx, ws) {
-				}
-				writeRealtimeFixture(t, ctx, ws, `{"type":"transcription.text.delta","text":"Initial draft"}`)
-				for msg := readRealtimeFixture(t, ctx, ws); msg != nil && msg["type"] != "input_audio.end"; msg = readRealtimeFixture(t, ctx, ws) {
-				}
-				writeRealtimeFixture(t, ctx, ws, `{"type":"transcription.done","text":"Final words."}`)
-				_, _, _ = ws.Read(ctx)
-			})
-			target, err := url.Parse(remote)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p, err := mistral.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("voxtral-mini-transcribe-realtime-3"), genai.ProviderOptionTransportWrapper(func(next http.RoundTripper) http.RoundTripper {
-				return &realtimeTestTransport{base: next, endpoint: target}
-			}))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := p.Close(); err != nil {
-					t.Error(err)
-				}
-			})
-			s, sink, _ := newLiveTestSession(t, newLiveASR(p, p.ModelID()), "fr")
-			startSpeech(t, s)
-			waitLiveDraft(t, sink, "Initial draft")
-			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Final words.", 1)
-			if err := s.turns.Wait(); err != nil {
-				t.Fatal(err)
-			}
-		})
-		t.Run("openai", func(t *testing.T) {
-			t.Parallel()
-			// OpenAI's transcription session accepts only 24 kHz input.
-			const session = `{"id":"sess","type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":24000},"turn_detection":null}}}`
-			appended := make(chan []byte, 1)
-			remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
-				writeRealtimeFixture(t, ctx, ws, `{"type":"session.created","session":`+session+`}`)
-				readRealtimeFixture(t, ctx, ws)
-				writeRealtimeFixture(t, ctx, ws, `{"type":"session.updated","session":`+session+`}`)
-				var pcm []byte
-				for {
-					_, data, err := ws.Read(ctx)
-					if err != nil {
-						t.Error(err)
-						return
-					}
-					var msg struct {
-						Type  string `json:"type"`
-						Audio []byte `json:"audio"`
-					}
-					if err := json.Unmarshal(data, &msg); err != nil {
-						t.Error(err)
-						return
-					}
-					if msg.Type == "input_audio_buffer.commit" {
-						break
-					}
-					if len(pcm) == 0 {
-						writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.delta","item_id":"u","delta":"Initial draft"}`)
-					}
-					pcm = append(pcm, msg.Audio...)
-				}
-				appended <- pcm
-				writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","item_id":"u","transcript":"Final words."}`)
-				_, _, _ = ws.Read(ctx)
-			})
-			target, err := url.Parse(remote)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p, err := openairesponses.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("gpt-live-transcribe"), genai.ProviderOptionTransportWrapper(func(next http.RoundTripper) http.RoundTripper {
-				return &realtimeTestTransport{base: next, endpoint: target}
-			}))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := p.Close(); err != nil {
-					t.Error(err)
-				}
-			})
-			s, sink, _ := newLiveTestSession(t, newLiveASR(p, p.ModelID()), "fr")
-			if got := s.inputSampleRate(); got != 24000 {
-				t.Fatalf("microphone rate %d Hz, want 24000", got)
-			}
-			startSpeech(t, s)
-			waitLiveDraft(t, sink, "Initial draft")
-			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Final words.", 1)
-			if err := s.turns.Wait(); err != nil {
-				t.Fatal(err)
-			}
-			// The microphone PCM reaches the session unresampled.
-			if pcm := <-appended; !bytes.HasPrefix(pcm, loudPCMAt(24000, 200)) {
-				t.Errorf("session received %d bytes that do not start with the 24 kHz speech", len(pcm))
-			}
-		})
-		t.Run("gemini", func(t *testing.T) {
-			t.Parallel()
-			remote := peer(t, func(ctx context.Context, ws *websocket.Conn) {
-				setup := readRealtimeFixture(t, ctx, ws)
-				transcription, _ := setup["setup"].(map[string]any)["inputAudioTranscription"].(map[string]any)
-				if codes, _ := transcription["languageCodes"].([]any); !slices.Equal(codes, []any{"fr"}) {
-					t.Errorf("input transcription %v, want languageCodes [fr]", transcription)
-				}
-				writeRealtimeFixture(t, ctx, ws, `{"setupComplete":{}}`)
-				for msg := readRealtimeFixture(t, ctx, ws); msg != nil; msg = readRealtimeFixture(t, ctx, ws) {
-					if as[map[string]any](t, msg["realtimeInput"])["audio"] != nil {
-						break
-					}
-				}
-				writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"interimInputTranscription":{"text":"Initial draft"}}}`)
-				for msg := readRealtimeFixture(t, ctx, ws); msg != nil; msg = readRealtimeFixture(t, ctx, ws) {
-					if as[map[string]any](t, msg["realtimeInput"])["activityEnd"] != nil {
-						break
-					}
-				}
-				writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"inputTranscription":{"text":"Final words."}}}`)
-				writeRealtimeFixture(t, ctx, ws, `{"serverContent":{"generationComplete":true}}`)
-				_, _, _ = ws.Read(ctx)
-			})
-			target, err := url.Parse(remote)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p, err := gemini.New(t.Context(), genai.ProviderOptionAPIKey("test-key"), genai.ProviderOptionModel("gemini-3.5-transcribe-live"), genai.ProviderOptionTransportWrapper(func(next http.RoundTripper) http.RoundTripper {
-				return &realtimeTestTransport{base: next, endpoint: target}
-			}))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := p.Close(); err != nil {
-					t.Error(err)
-				}
-			})
-			s, sink, _ := newLiveTestSession(t, newLiveASR(p, p.ModelID()), "fr")
-			startSpeech(t, s)
-			waitLiveDraft(t, sink, "Initial draft")
-			endSpeech(t, s)
-			waitLiveMessage(t, sink, voicev3.MessageKindTranscriptDelta, "Final words.", 1)
-			if err := s.turns.Wait(); err != nil {
-				t.Fatal(err)
 			}
 		})
 	})

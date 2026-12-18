@@ -721,86 +721,60 @@ func TestLocalStackPool(t *testing.T) {
 		}
 		stackVariant(t, b, clientSpeechConfig()).release()
 	})
-}
 
-func TestLocalStackBackend(t *testing.T) {
-	t.Parallel()
-	t.Run("independent speech stages", func(t *testing.T) {
+	t.Run("choice switch keeps servers both choices need", func(t *testing.T) {
 		t.Parallel()
-		for _, mode := range []voicev3.SpeechConfig{
-			{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationClient},
-			{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway},
-			{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient},
-			{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationGateway},
-		} {
-			t.Run(string(mode.Input)+"/"+string(mode.Output), func(t *testing.T) {
-				t.Parallel()
-				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-				t.Cleanup(cancel)
-				b := newTestLocalStackBackend(t, newFixedLiveASR("Hello"), echoLLM{}, longTTS{ms: 1})
-				sink := &captureSink{changed: make(chan struct{}, 1)}
-				var session backendSession
-				var err error
-				if mode == clientSpeechConfig() {
-					session = b.newTextSession(ctx, "mixed", sink)
-				} else {
-					session, err = b.connect(ctx, "mixed", sink)
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { _ = session.close() })
-				if err := session.acceptClientMessage(ctx, mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Speech: &mode})); err != nil {
-					t.Fatal(err)
-				}
-				if !sink.isReady() {
-					t.Fatal("configured session did not become ready")
-				}
-				if mode.Input == voicev3.SpeechLocationClient {
-					if err := session.acceptMicPCM(ctx, loudPCM(200)); err == nil {
-						t.Fatal("client recognition accepted microphone audio")
-					}
-					if err := session.acceptClientMessage(ctx, mustJSON(t, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Hello"})); err != nil {
-						t.Fatal(err)
-					}
-				} else {
-					if err := session.acceptMicPCM(ctx, loudPCM(200)); err != nil {
-						t.Fatal(err)
-					}
-					if err := session.acceptMicPCM(ctx, silencePCM(300)); err != nil {
-						t.Fatal(err)
-					}
-				}
-				// A recognized utterance reports idle before its turn starts thinking.
-				for states := sink.turnStates(); !slices.Contains(states, voicev3.TurnStateThinking) || states[len(states)-1] != voicev3.TurnStateIdle; states = sink.turnStates() {
-					select {
-					case <-sink.changed:
-					case <-ctx.Done():
-						t.Fatal(ctx.Err())
-					}
-				}
-				if sink.assistantText() != "echo: Hello" {
-					t.Fatalf("assistant text = %q", sink.assistantText())
-				}
-				if mode.Output == voicev3.SpeechLocationClient {
-					if sink.pcmLen() != 0 || slices.Contains(sink.kinds(), voicev3.MessageKindSpeechStarted) || slices.Contains(sink.kinds(), voicev3.MessageKindSpeechEnded) {
-						t.Fatal("client synthesis received gateway audio or speech events")
-					}
-					if mode.Input == voicev3.SpeechLocationGateway {
-						before := kindCount(sink.kinds(), voicev3.MessageKindInterrupted)
-						if err := session.acceptMicPCM(ctx, loudPCM(200)); err != nil {
-							t.Fatal(err)
-						}
-						if kindCount(sink.kinds(), voicev3.MessageKindInterrupted) != before+1 {
-							t.Fatal("new microphone onset did not interrupt client playback after generation idle")
-						}
-					}
-				} else if sink.pcmLen() == 0 || !slices.Contains(sink.kinds(), voicev3.MessageKindSpeechStarted) {
-					t.Fatal("gateway synthesis produced no audio")
-				}
-			})
+		p := newLocalStackPool(testlog.New(t), testRuntime)
+		var mu sync.Mutex
+		servers := map[string]*closeSignalServer{}
+		starts := map[string]int{}
+		p.servers.launch = func(_ context.Context, _ *slog.Logger, spec serverSpec) (managedServer, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			starts[spec.model]++
+			s := &closeSignalServer{closed: make(chan struct{})}
+			servers[spec.model] = s
+			return s, nil
+		}
+		choice := func(llm string) *lazyLocalStack {
+			cfg := voicegateway.PipelineConfig{
+				ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "voxtral", ContextSize: 32768},
+				LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: llm}, ContextSize: 32768},
+				TTS: voicegateway.TTSConfig{Engine: voicegateway.TTSEngineKittenTTS, Server: voicegateway.ModelServerManaged, Model: "KittenML/kitten-tts-2-mini", Voice: "Eleanor"},
+			}
+			b := p.backend(&cfg)
+			t.Cleanup(func() { _ = b.Close() })
+			return stackVariant(t, b, voicev3.SpeechConfig{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationGateway})
+		}
+		a, b := choice("llm-a"), choice("llm-b")
+		if _, err := a.acquire(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		a.release()
+		if _, err := b.acquire(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(b.release)
+		// The evicted choice's server stops once the new load took what it needs.
+		select {
+		case <-servers["llm-a"].closed:
+		case <-t.Context().Done():
+			t.Fatal("unused server of the evicted choice kept running")
+		}
+		for _, model := range []string{"voxtral", "KittenML/kitten-tts-2-mini"} {
+			select {
+			case <-servers[model].closed:
+				t.Fatalf("shared %s server stopped on choice switch", model)
+			default:
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if starts["voxtral"] != 1 || starts["KittenML/kitten-tts-2-mini"] != 1 || starts["llm-a"] != 1 || starts["llm-b"] != 1 {
+			t.Fatalf("starts = %v, want one per model", starts)
 		}
 	})
+
 	t.Run("unused workers never initialize", func(t *testing.T) {
 		t.Parallel()
 		cfg := voicegateway.PipelineConfig{
@@ -852,152 +826,6 @@ func TestLocalStackBackend(t *testing.T) {
 			}
 		}
 	})
-	t.Run("unsupported setup does not initialize native or composed models", func(t *testing.T) {
-		t.Parallel()
-		p := newLocalStackPool(testlog.New(t), testRuntime)
-		local := p.backend(poolTestConfig("text"))
-		native := p.realtimeBackend(&voicegateway.RealtimeConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "must-not-start"})
-		t.Cleanup(func() { _ = local.Close(); _ = native.Close() })
-		for _, backend := range []backendConnector{local, native} {
-			var s backendSession
-			var err error
-			if backend == local {
-				s = local.newTextSession(t.Context(), "invalid", &captureSink{})
-			} else {
-				s, err = backend.connect(t.Context(), "invalid", &captureSink{})
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, mode := range []voicev3.SpeechConfig{{Input: "invalid"}, {Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway}} {
-				if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Speech: &mode})); err == nil {
-					t.Fatalf("accepted unsupported mode %+v", mode)
-				}
-			}
-			if err := s.close(); err != nil {
-				t.Fatal(err)
-			}
-		}
-		for _, entry := range p.entries {
-			if entry.loaded != nil || entry.loading != nil || entry.users != 0 {
-				t.Fatal("rejected setup initialized or pinned a runtime")
-			}
-		}
-	})
-	t.Run("mixed sessions share bounded residency", func(t *testing.T) {
-		t.Parallel()
-		// The remote llama.cpp synthesis stage is pinged and tokenized when it
-		// loads. The test runs outside a synctest bubble because it dials.
-		health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/tokenize" {
-				_, _ = io.WriteString(w, `{"tokens":[]}`)
-				return
-			}
-			_, _ = io.WriteString(w, `{"status":"ok"}`)
-		}))
-		t.Cleanup(health.Close)
-		cfg := poolTestConfig("mixed")
-		cfg.TextOnly = false
-		cfg.ASR = voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "asr"}
-		cfg.TTS = voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServer(health.URL), Model: "tts", Voice: "voice"}
-		p := newLocalStackPool(testlog.New(t), voicegateway.RuntimeConfig{IdleTimeoutSeconds: 3600, MaxInstances: 1})
-		b := p.backend(cfg)
-		t.Cleanup(func() { _ = b.Close() })
-		a, err := b.connect(t.Context(), "input", &captureSink{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := a.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Speech: &voicev3.SpeechConfig{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient}})); err != nil {
-			t.Fatal(err)
-		}
-		sink := &barrierSink{messages: make(chan []byte, 16)}
-		c, err := b.connect(t.Context(), "output", sink)
-		if err != nil {
-			t.Fatal(err)
-		}
-		done := make(chan error, 1)
-		go func() {
-			done <- c.acceptClientMessage(t.Context(), mustGatewayServerMessage(&voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Speech: &voicev3.SpeechConfig{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway}}))
-		}()
-		var status voicev3.SessionStatus
-		if err := json.Unmarshal(<-sink.messages, &status); err != nil {
-			t.Fatal(err)
-		}
-		if status.Message != "Server is waiting for a free voice model slot…" {
-			t.Fatalf("second mode bypassed pinned capacity: %+v", status)
-		}
-		if err := a.close(); err != nil {
-			t.Fatal(err)
-		}
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-		active := as[*localStackSession](t, as[*leasedLocalStackSession](t, as[*negotiatedStackSession](t, c).session).backendSession)
-		if !active.clientInput || active.clientOutput || active.liveASR != nil || active.tts == nil {
-			t.Fatal("second session inherited the first session's stages")
-		}
-		if err := c.close(); err != nil {
-			t.Fatal(err)
-		}
-	})
-}
-
-func TestMixedSpeechCapabilities(t *testing.T) {
-	t.Parallel()
-	cfg := voicegateway.PipelineConfig{
-		ASR:            voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "asr"},
-		LLM:            voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "llm"}},
-		TTS:            voicegateway.TTSConfig{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: "http://localhost:1", Model: "tts", Voice: "voice"},
-		UnavailableTTS: true,
-	}
-	p := newLocalStackPool(testlog.New(t), testRuntime)
-	b := p.backend(&cfg)
-	t.Cleanup(func() { _ = b.Close() })
-	choice, err := backendChoice(t.Context(), b, "mixed", "Mixed")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []voicev3.SpeechConfig{
-		{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient},
-		{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationClient},
-	}
-	if !slices.Equal(choice.SpeechModes, want) {
-		t.Fatalf("available combinations = %+v", choice.SpeechModes)
-	}
-	s, err := b.connect(t.Context(), "default", &captureSink{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); err == nil {
-		t.Fatal("unavailable configured default silently changed speech ownership")
-	}
-	if err := s.close(); err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range p.entries {
-		if entry.loaded != nil {
-			t.Fatal("unavailable default loaded a fallback runtime")
-		}
-	}
-}
-
-func TestNativeSpeechNegotiation(t *testing.T) {
-	t.Parallel()
-	for _, mode := range []voicev3.SpeechConfig{
-		{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway},
-		{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient},
-		{Input: "invalid"},
-	} {
-		msg := voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Speech: &mode, Context: voicev3.Context{SystemInstruction: "Test"}}
-		var provider realtimeBridgeSession
-		if err := provider.setup(&msg); err == nil {
-			t.Fatal("native provider accepted client speech without a provider connection")
-		}
-		var llama llamaRealtimeSession
-		if err := llama.setup(&msg); err == nil {
-			t.Fatal("native llama accepted client speech without a provider connection")
-		}
-	}
 }
 
 // blockedAdmission models provider admission that has not returned a turn handle.
@@ -1015,253 +843,41 @@ func (c *blockedAdmission) user(ctx context.Context, _ string) (llmStep, error) 
 
 func TestNegotiatedStackSession(t *testing.T) {
 	t.Parallel()
-	t.Run("close cancels in-progress admission", func(t *testing.T) {
+	t.Run("close", func(t *testing.T) {
 		t.Parallel()
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		t.Cleanup(cancel)
-		conv := &blockedAdmission{entered: make(chan struct{})}
-		b := newTestLocalStackBackend(t, nil, fixedConversationLLM{conv: conv}, nil)
-		s := b.newTextSession(ctx, "closing", &captureSink{})
-		if err := s.acceptClientMessage(ctx, mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); err != nil {
-			t.Fatal(err)
-		}
-		admitted := make(chan error, 1)
-		go func() {
-			admitted <- s.acceptClientMessage(ctx, mustGatewayServerMessage(&voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Hello"}))
-		}()
-		select {
-		case <-conv.entered:
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
-		closed := make(chan error, 1)
-		go func() { closed <- s.close() }()
-		select {
-		case err := <-closed:
-			if err != nil {
+		t.Run("cancels in-progress admission", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			t.Cleanup(cancel)
+			conv := &blockedAdmission{entered: make(chan struct{})}
+			b := newTestLocalStackBackend(t, nil, fixedConversationLLM{conv: conv}, nil)
+			s := b.newTextSession(ctx, "closing", &captureSink{})
+			if err := s.acceptClientMessage(ctx, mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); err != nil {
 				t.Fatal(err)
 			}
-		case <-ctx.Done():
-			t.Fatal("close failed to cancel provider admission")
-		}
-		if err := <-admitted; err != nil {
-			t.Fatal(err)
-		}
-	})
-}
-
-func TestIndependentSpeechStages(t *testing.T) {
-	t.Parallel()
-	t.Run("compose unbundled recognition and language models", func(t *testing.T) {
-		t.Parallel()
-		requests := make(chan string, 8)
-		// Each recognizer is a remote llama.cpp server; its transcription
-		// sessions carry no model, so the server reports its own model.
-		recognizer := func(model string) string {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/health":
-					_, _ = io.WriteString(w, `{"status":"ok"}`)
-				case "/v1/realtime":
-					ws, err := websocket.Accept(w, r, nil)
-					if err != nil {
-						t.Error(err)
-						return
-					}
-					defer func() { _ = ws.CloseNow() }()
-					ctx := r.Context()
-					writeRealtimeFixture(t, ctx, ws, `{"type":"session.created","session":{"type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":16000}}}}}`)
-					for msg := readRealtimeFixture(t, ctx, ws); msg != nil && msg["type"] != "input_audio_buffer.commit"; msg = readRealtimeFixture(t, ctx, ws) {
-					}
-					requests <- "asr:" + model
-					writeRealtimeFixture(t, ctx, ws, `{"type":"conversation.item.input_audio_transcription.completed","item_id":"u","transcript":"Hello"}`)
-					_, _, _ = ws.Read(ctx)
-				default:
-					t.Errorf("unexpected request %s", r.URL.Path)
-				}
-			}))
-			t.Cleanup(srv.Close)
-			return srv.URL
-		}
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/chat":
-				var body struct {
-					Model string `json:"model"`
-				}
-				if err := json.UnmarshalRead(r.Body, &body); err != nil {
-					t.Error(err)
-					return
-				}
-				requests <- "llm:" + body.Model
-				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: [DONE]\n\n"))
-			default:
-				t.Errorf("unexpected request %s", r.URL.Path)
+			admitted := make(chan error, 1)
+			go func() {
+				admitted <- s.acceptClientMessage(ctx, mustGatewayServerMessage(&voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Hello"}))
+			}()
+			select {
+			case <-conv.entered:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
 			}
-		}))
-		t.Cleanup(server.Close)
-		p := newLocalStackPool(testlog.New(t), voicegateway.RuntimeConfig{IdleTimeoutSeconds: 3600, MaxInstances: 1})
-		p.recognition = []voicegateway.ASRConfig{
-			{ID: "asr-a", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServer(recognizer("asr-a")), Model: "asr-a"},
-			{ID: "asr-b", Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServer(recognizer("asr-b")), Model: "asr-b"},
-		}
-		for _, model := range []string{"llm-a", "llm-b"} {
-			b := p.llmBackend(&voicegateway.LLMConfig{Provider: "openaicompatible", Server: voicegateway.ModelServer(server.URL + "/chat"), Model: model})
-			t.Cleanup(func() {
-				if err := b.Close(); err != nil {
-					t.Error(err)
-				}
-			})
-			for _, a := range p.recognition {
-				sink := &realtimeEventSink{events: make(chan struct{}, 1)}
-				s, err := b.connect(t.Context(), "independent", sink)
+			closed := make(chan error, 1)
+			go func() { closed <- s.close() }()
+			select {
+			case err := <-closed:
 				if err != nil {
 					t.Fatal(err)
 				}
-				setup := voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, RecognitionModelID: a.ID, Speech: &voicev3.SpeechConfig{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationClient}}
-				if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err != nil {
-					t.Fatal(err)
-				}
-				if err := s.acceptMicPCM(t.Context(), loudPCM(200)); err != nil {
-					t.Fatal(err)
-				}
-				if err := s.acceptMicPCM(t.Context(), silencePCM(400)); err != nil {
-					t.Fatal(err)
-				}
-				sink.waitForKind(t, voicev3.MessageKindAssistantTextDelta, 1)
-				if got := <-requests; got != "asr:"+a.Model {
-					t.Fatalf("recognition request = %s", got)
-				}
-				if got := <-requests; got != "llm:"+model {
-					t.Fatalf("language request = %s", got)
-				}
-				active := as[*localStackSession](t, as[*leasedLocalStackSession](t, as[*negotiatedStackSession](t, s).session).backendSession)
-				if active.tts != nil || !active.clientOutput {
-					t.Fatal("browser output initialized synthesis")
-				}
-				if err := s.close(); err != nil {
-					t.Fatal(err)
-				}
+			case <-ctx.Done():
+				t.Fatal("close failed to cancel provider admission")
 			}
-		}
-		resident := 0
-		for _, l := range p.entries {
-			if l.owner != nil {
-				resident++
-			}
-		}
-		if resident != 1 {
-			t.Fatalf("retained %d dynamic combinations after eviction", resident)
-		}
-	})
-	t.Run("indivisible choices reject overrides before startup", func(t *testing.T) {
-		t.Parallel()
-		p := newLocalStackPool(testlog.New(t), testRuntime)
-		fixed := p.backend(&voicegateway.PipelineConfig{ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "asr", ContextSize: 32768}, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "llm"}, ContextSize: 65536}})
-		native := p.realtimeBackend(&voicegateway.RealtimeConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "audio"})
-		t.Cleanup(func() { _ = fixed.Close(); _ = native.Close() })
-		for _, b := range []backendConnector{fixed, native} {
-			s, err := b.connect(t.Context(), "invalid", &captureSink{})
-			if err != nil {
+			if err := <-admitted; err != nil {
 				t.Fatal(err)
 			}
-			if err := s.acceptClientMessage(t.Context(), mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, RecognitionModelID: "asr"})); err == nil {
-				t.Fatal("accepted stage override on indivisible choice")
-			}
-			if err := s.close(); err != nil {
-				t.Fatal(err)
-			}
-		}
-		for _, l := range p.entries {
-			if l.loaded != nil || l.loading != nil {
-				t.Fatal("rejected override loaded models")
-			}
-		}
-	})
-	t.Run("canceled startup releases dynamic reservation", func(t *testing.T) {
-		t.Parallel()
-		p := newLocalStackPool(testlog.New(t), testRuntime)
-		p.recognition = []voicegateway.ASRConfig{{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "asr", ContextSize: 32768}}
-		b := p.llmBackend(&voicegateway.LLMConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "llm", ContextSize: 65536})
-		t.Cleanup(func() { _ = b.Close() })
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		s, err := b.connect(ctx, "canceled", &captureSink{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.acceptClientMessage(ctx, mustJSON(t, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})); !errors.Is(err, context.Canceled) {
-			t.Fatalf("canceled setup = %v", err)
-		}
-		if err := s.close(); err != nil {
-			t.Fatal(err)
-		}
-		if len(p.entries) != 1 {
-			t.Fatal("canceled startup leaked dynamic entry")
-		}
-	})
-	t.Run("invalid selection never loads models", func(t *testing.T) {
-		t.Parallel()
-		p := newLocalStackPool(testlog.New(t), testRuntime)
-		p.recognition = []voicegateway.ASRConfig{{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "must-not-start", ContextSize: 32768}}
-		p.synthesis = []voicegateway.TTSConfig{{Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "must-not-start", ContextSize: 32768}}
-		b := p.llmBackend(&voicegateway.LLMConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "must-not-start", ContextSize: 65536})
-		t.Cleanup(func() { _ = b.Close() })
-		for _, setup := range []voicev3.SessionSetup{
-			{RecognitionModelID: "unknown"},
-			{SynthesisModelID: "unknown"},
-			{RecognitionModelID: "ignored", Speech: &voicev3.SpeechConfig{Input: voicev3.SpeechLocationClient}},
-			{SynthesisModelID: "ignored", Speech: &voicev3.SpeechConfig{Output: voicev3.SpeechLocationClient}},
-		} {
-			s, err := b.connect(t.Context(), "invalid", &captureSink{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			setup.Kind = voicev3.MessageKindSessionSetup
-			if err := s.acceptClientMessage(t.Context(), mustJSON(t, setup)); err == nil {
-				t.Fatal("accepted invalid stage selection")
-			}
-			if err := s.close(); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if len(p.entries) != 1 || p.entries[0].loaded != nil {
-			t.Fatal("invalid selection initialized a runtime")
-		}
-	})
-	t.Run("synthesis selection shares and releases cold dynamic entries", func(t *testing.T) {
-		t.Parallel()
-		p := newLocalStackPool(testlog.New(t), testRuntime)
-		p.synthesis = []voicegateway.TTSConfig{
-			{ID: "tts-a", Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: "http://localhost:1", Model: "tts-a", Voice: "a"},
-			{ID: "tts-b", Engine: voicegateway.TTSEngineGenAI, Provider: "llamacpp", Server: "http://localhost:1", Model: "tts-b", Voice: "b"},
-		}
-		b := p.llmBackend(&voicegateway.LLMConfig{Provider: "openaicompatible", Server: "http://localhost:1/chat", Model: "llm"})
-		t.Cleanup(func() { _ = b.Close() })
-		speech := voicev3.SpeechConfig{Input: voicev3.SpeechLocationClient, Output: voicev3.SpeechLocationGateway}
-		for _, a := range p.synthesis {
-			l, err := b.selectStages(speech, &voicev3.SessionSetup{SynthesisModelID: a.ID})
-			if err != nil {
-				t.Fatal(err)
-			}
-			cfg := as[*voicegateway.PipelineConfig](t, l.cfg)
-			if cfg.TTS.Model != a.Model || cfg.ASR != (voicegateway.ASRConfig{}) || cfg.LLM.Model != "llm" {
-				t.Fatalf("composed stages = %+v", cfg)
-			}
-			same, err := b.selectStages(speech, &voicev3.SessionSetup{SynthesisModelID: a.ID})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if same != l {
-				t.Fatal("same combination did not share runtime entry")
-			}
-			same.releaseReference()
-			l.releaseReference()
-			if len(p.entries) != 1 {
-				t.Fatal("cold dynamic combination leaked")
-			}
-		}
+		})
 	})
 }
 
@@ -1319,60 +935,4 @@ func (s *closeSignalServer) URL() string { return "http://localhost:1" }
 func (s *closeSignalServer) Close() error {
 	close(s.closed)
 	return nil
-}
-
-func TestLocalStackPoolSharedServers(t *testing.T) {
-	t.Parallel()
-	t.Run("choice switch keeps servers both choices need", func(t *testing.T) {
-		t.Parallel()
-		p := newLocalStackPool(testlog.New(t), testRuntime)
-		var mu sync.Mutex
-		servers := map[string]*closeSignalServer{}
-		starts := map[string]int{}
-		p.servers.launch = func(_ context.Context, _ *slog.Logger, spec serverSpec) (managedServer, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			starts[spec.model]++
-			s := &closeSignalServer{closed: make(chan struct{})}
-			servers[spec.model] = s
-			return s, nil
-		}
-		choice := func(llm string) *lazyLocalStack {
-			cfg := voicegateway.PipelineConfig{
-				ASR: voicegateway.ASRConfig{Engine: voicegateway.ASREngineGenAI, Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: "voxtral", ContextSize: 32768},
-				LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: llm}, ContextSize: 32768},
-				TTS: voicegateway.TTSConfig{Engine: voicegateway.TTSEngineKittenTTS, Server: voicegateway.ModelServerManaged, Model: "KittenML/kitten-tts-2-mini", Voice: "Eleanor"},
-			}
-			b := p.backend(&cfg)
-			t.Cleanup(func() { _ = b.Close() })
-			return stackVariant(t, b, voicev3.SpeechConfig{Input: voicev3.SpeechLocationGateway, Output: voicev3.SpeechLocationGateway})
-		}
-		a, b := choice("llm-a"), choice("llm-b")
-		if _, err := a.acquire(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		a.release()
-		if _, err := b.acquire(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(b.release)
-		// The evicted choice's server stops once the new load took what it needs.
-		select {
-		case <-servers["llm-a"].closed:
-		case <-t.Context().Done():
-			t.Fatal("unused server of the evicted choice kept running")
-		}
-		for _, model := range []string{"voxtral", "KittenML/kitten-tts-2-mini"} {
-			select {
-			case <-servers[model].closed:
-				t.Fatalf("shared %s server stopped on choice switch", model)
-			default:
-			}
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		if starts["voxtral"] != 1 || starts["KittenML/kitten-tts-2-mini"] != 1 || starts["llm-a"] != 1 || starts["llm-b"] != 1 {
-			t.Fatalf("starts = %v, want one per model", starts)
-		}
-	})
 }

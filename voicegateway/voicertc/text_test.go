@@ -35,166 +35,7 @@ import (
 	"github.com/maruel/genai"
 )
 
-func TestServeTextSessionCloseLogging(t *testing.T) { //nolint:paralleltest // The cases replace the process logger.
-	// These cases change the process logger, so do not run them in parallel.
-	for _, tc := range []struct { //nolint:paralleltest // The cases replace the process logger.
-		name    string
-		status  websocket.StatusCode
-		abrupt  bool
-		wantLog bool
-	}{
-		{name: "normal closure", status: websocket.StatusNormalClosure},
-		{name: "going away", status: websocket.StatusGoingAway},
-		{name: "policy violation", status: websocket.StatusPolicyViolation, wantLog: true},
-		{name: "abrupt disconnect", abrupt: true, wantLog: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var logs bytes.Buffer
-			bridge := newTestTextBridge(t, fixedConversationLLM{conv: &fakeConversation{}})
-			bridge.log = slog.New(slog.NewTextHandler(&logs, nil))
-			done := make(chan error, 1)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				done <- bridge.ServeTextSession(r.Context(), w, r)
-			}))
-			t.Cleanup(server.Close)
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			t.Cleanup(cancel)
-			conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
-			if resp != nil && resp.Body != nil {
-				_ = resp.Body.Close()
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = conn.CloseNow() })
-			// Wait until the server owns the socket: an immediate disconnect
-			// can cancel the HTTP request context before Hijack completes.
-			writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
-			expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
-			if tc.abrupt {
-				err = conn.CloseNow()
-			} else {
-				err = conn.Close(tc.status, "")
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case err := <-done:
-				if err != nil {
-					t.Fatal(err)
-				}
-			case <-ctx.Done():
-				t.Fatal("text session did not end")
-			}
-			if got := strings.Contains(logs.String(), "voicertc: text session closed"); got != tc.wantLog {
-				t.Fatalf("disconnect log = %t, want %t; logs: %s", got, tc.wantLog, logs.String())
-			}
-		})
-	}
-}
-
 var update = flag.Bool("update", false, "rewrite internal/voicetest/testdata/text_session.jsonl")
-
-// TestServeTextSessionTrace records a production text session, through its activity log, for the
-// client tests and fixtures that replay internal/voicetest/testdata/text_session.jsonl. Those
-// clients speak v3, so the session does.
-func TestServeTextSessionTrace(t *testing.T) {
-	t.Parallel()
-	conv := &fakeConversation{userStep: fakeLLMStep{deltas: []string{"Ready."}, reply: llmReply{text: "Ready."}}}
-	bridge := newTestTextBridge(t, fixedConversationLLM{conv: conv})
-	conn := dialTextSession(t, bridge)
-	ctx := t.Context()
-	var wire []activitydata.Record
-	for _, msg := range []any{
-		voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup},
-		voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Hello"},
-		voicev3.ContextUpdate{Kind: voicev3.MessageKindContextUpdate, Context: voicev3.Context{Text: "Build is waiting"}, Generate: true},
-	} {
-		writeMessage(t, ctx, conn, msg)
-		data, err := json.Marshal(msg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		wire = append(wire, activitydata.Record{Source: activitydata.SourceClient, Message: data})
-		// Each client message ends at readiness or at the turn it starts.
-		for done := false; !done; {
-			kind, data := readMessage(t, ctx, conn)
-			switch kind {
-			case voicev3.MessageKindSessionReady:
-				done = true
-			case voicev3.MessageKindTurnStatus:
-				var status voicev3.TurnStatus
-				if err := json.Unmarshal(data, &status); err != nil {
-					t.Fatal(err)
-				}
-				done = status.State == voicev3.TurnStateIdle
-			default:
-			}
-			wire = append(wire, activitydata.Record{Source: activitydata.SourceGateway, Message: data})
-		}
-	}
-	// The gateway writes each record before acting on a client message or delivering its own.
-	paths, err := filepath.Glob(filepath.Join(bridge.activityLogDir, "*.jsonl"))
-	if err != nil || len(paths) != 1 {
-		t.Fatalf("activity logs = %v, %v", paths, err)
-	}
-	data, err := os.ReadFile(paths[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	var b bytes.Buffer
-	responseIDs := map[string]string{}
-	for i, line := range bytes.Split(bytes.TrimSuffix(data, []byte{'\n'}), []byte{'\n'}) {
-		var record activitydata.Record
-		if err := json.Unmarshal(line, &record); err != nil {
-			t.Fatal(err)
-		}
-		if i >= len(wire) || record.Source != wire[i].Source || !bytes.Equal(record.Message, wire[i].Message) {
-			t.Fatalf("activity record %d = %s %s, want the wire message %+v", i, record.Source, record.Message, wire[min(i, len(wire)-1)])
-		}
-		// Timestamps and response IDs vary between runs; keep only their order and identity.
-		record.Timestamp = apidto.UnixMilli(int64(i + 1))
-		if record.Kind == string(voicev3.MessageKindAssistantTextDelta) {
-			var delta voicev3.AssistantTextDelta
-			if err := json.Unmarshal(record.Message, &delta); err != nil {
-				t.Fatal(err)
-			}
-			id, ok := responseIDs[delta.ResponseID]
-			if !ok {
-				id = fmt.Sprintf("response-%d", len(responseIDs)+1)
-				responseIDs[delta.ResponseID] = id
-			}
-			delta.ResponseID = id
-			if record.Message, err = json.Marshal(delta); err != nil {
-				t.Fatal(err)
-			}
-		}
-		line, err := json.Marshal(record)
-		if err != nil {
-			t.Fatal(err)
-		}
-		b.Write(line)
-		b.WriteByte('\n')
-	}
-	if n := bytes.Count(data, []byte{'\n'}); n != len(wire) {
-		t.Fatalf("activity log has %d records, want the %d wire messages", n, len(wire))
-	}
-	const path = "../../internal/voicetest/testdata/text_session.jsonl"
-	if *update {
-		if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := b.String(); got != string(want) {
-		t.Fatalf("text session differs from %s; rerun with -update and review the diff\nwant:\n%s\ngot:\n%s", path, want, got)
-	}
-}
 
 // lifecycleRecorder records ordered lifecycle events from test doubles.
 type lifecycleRecorder struct {
@@ -344,104 +185,6 @@ func (protocolConversation) user(context.Context, string) (llmStep, error) {
 	}), finish: func() (llmReply, error) { return llmReply{text: "Ready"}, nil }}, nil
 }
 
-func TestServeTextSessionReasoningAndUsage(t *testing.T) {
-	t.Parallel()
-	for _, transport := range []string{"browser", "native"} {
-		t.Run(transport, func(t *testing.T) {
-			t.Parallel()
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			t.Cleanup(cancel)
-			llm := protocolLLMSpy{reasoning: make(chan bool, 1)}
-			bridge := newTestTextBridge(t, llm)
-			h := voicegateway.NewEmbeddedHandler(testlog.New(t), func() voicegateway.MediaBridge { return bridge }, bridge)
-			server := httptest.NewServer(h)
-			t.Cleanup(server.Close)
-			prefix := server.URL + "/api/voicegateway/v3/voice/text"
-			address := "ws" + strings.TrimPrefix(prefix, "http")
-			var options *websocket.DialOptions
-			if transport == "browser" {
-				request, err := http.NewRequestWithContext(ctx, http.MethodPost, prefix+"/ticket", strings.NewReader(`{}`))
-				if err != nil {
-					t.Fatal(err)
-				}
-				response, err := server.Client().Do(request)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var ticket voicev3.VoiceTextTicketResp
-				err = json.UnmarshalRead(response.Body, &ticket)
-				_ = response.Body.Close()
-				if err != nil {
-					t.Fatal(err)
-				}
-				address += "/browser"
-				options = &websocket.DialOptions{Subprotocols: []string{"gomode.text.future", "gomode.text.v3", "gomode.ticket." + ticket.Ticket}}
-			}
-			conn, response, err := websocket.Dial(ctx, address, options)
-			if response != nil && response.Body != nil {
-				_ = response.Body.Close()
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = conn.CloseNow() })
-			if transport == "browser" && conn.Subprotocol() != "gomode.text.v3" {
-				t.Fatalf("negotiated %q", conn.Subprotocol())
-			}
-			writeMessage(t, ctx, conn, map[string]any{"kind": "session.setup", "voice": map[string]any{"name": "", "language": "en-US"}, "includeReasoning": true, "conversationID": "conversation-1"})
-			expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
-			// The setup is recorded before the backend starts, so it is on disk once ready arrives.
-			setup := recordedSetup(t, bridge.activityLogDir)
-			var message voicev3.SessionSetup
-			if err := json.Unmarshal(setup.Message, &message); err != nil {
-				t.Fatal(err)
-			}
-			if setup.Protocol != "v3" || !message.IncludeReasoning || message.ConversationID != "conversation-1" {
-				t.Fatalf("recorded setup = %s %s, want v3 with reasoning enabled and its conversation", setup.Protocol, setup.Message)
-			}
-			select {
-			case got := <-llm.reasoning:
-				if !got {
-					t.Fatalf("reasoning preference = %v", got)
-				}
-			case <-ctx.Done():
-				t.Fatal(ctx.Err())
-			}
-			writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Hello"})
-			var kinds []voicev3.MessageKind
-			for {
-				_, data, err := conn.Read(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var env voicev3.MessageEnvelope
-				if err := json.Unmarshal(data, &env); err != nil {
-					t.Fatal(err)
-				}
-				kinds = append(kinds, env.Kind)
-				if env.Kind == voicev3.MessageKindTurnStatus {
-					var status voicev3.TurnStatus
-					if err := json.Unmarshal(data, &status); err != nil {
-						t.Fatal(err)
-					}
-					if status.State == voicev3.TurnStateIdle {
-						break
-					}
-				}
-			}
-			if !slices.Contains(kinds, voicev3.MessageKindAssistantTextDelta) {
-				t.Fatalf("no answer in %v", kinds)
-			}
-			for _, kind := range []voicev3.MessageKind{voicev3.MessageKindReasoningDelta, voicev3.MessageKindSessionUsage} {
-				if !slices.Contains(kinds, kind) {
-					t.Fatalf("missing %s in %v", kind, kinds)
-				}
-			}
-			_ = conn.Close(websocket.StatusNormalClosure, "")
-		})
-	}
-}
-
 func TestServeTextSession(t *testing.T) {
 	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
@@ -505,6 +248,264 @@ func TestServeTextSession(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("logs abnormal closes", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name    string
+			status  websocket.StatusCode
+			abrupt  bool
+			wantLog bool
+		}{
+			{name: "normal closure", status: websocket.StatusNormalClosure},
+			{name: "going away", status: websocket.StatusGoingAway},
+			{name: "policy violation", status: websocket.StatusPolicyViolation, wantLog: true},
+			{name: "abrupt disconnect", abrupt: true, wantLog: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				var logs bytes.Buffer
+				bridge := newTestTextBridge(t, fixedConversationLLM{conv: &fakeConversation{}})
+				bridge.log = slog.New(slog.NewTextHandler(&logs, nil))
+				done := make(chan error, 1)
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					done <- bridge.ServeTextSession(r.Context(), w, r)
+				}))
+				t.Cleanup(server.Close)
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				t.Cleanup(cancel)
+				conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+				if resp != nil && resp.Body != nil {
+					_ = resp.Body.Close()
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = conn.CloseNow() })
+				// Wait until the server owns the socket: an immediate disconnect
+				// can cancel the HTTP request context before Hijack completes.
+				writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
+				expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+				if tc.abrupt {
+					err = conn.CloseNow()
+				} else {
+					err = conn.Close(tc.status, "")
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-ctx.Done():
+					t.Fatal("text session did not end")
+				}
+				if got := strings.Contains(logs.String(), "voicertc: text session closed"); got != tc.wantLog {
+					t.Fatalf("disconnect log = %t, want %t; logs: %s", got, tc.wantLog, logs.String())
+				}
+			})
+		}
+	})
+
+	// trace records a production text session, through its activity log, for the
+	// client tests and fixtures that replay internal/voicetest/testdata/text_session.jsonl. Those
+	// clients speak v3, so the session does.
+	t.Run("trace", func(t *testing.T) {
+		t.Parallel()
+		conv := &fakeConversation{userStep: fakeLLMStep{deltas: []string{"Ready."}, reply: llmReply{text: "Ready."}}}
+		bridge := newTestTextBridge(t, fixedConversationLLM{conv: conv})
+		conn := dialTextSession(t, bridge)
+		ctx := t.Context()
+		var wire []activitydata.Record
+		for _, msg := range []any{
+			voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup},
+			voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Hello"},
+			voicev3.ContextUpdate{Kind: voicev3.MessageKindContextUpdate, Context: voicev3.Context{Text: "Build is waiting"}, Generate: true},
+		} {
+			writeMessage(t, ctx, conn, msg)
+			data, err := json.Marshal(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire = append(wire, activitydata.Record{Source: activitydata.SourceClient, Message: data})
+			// Each client message ends at readiness or at the turn it starts.
+			for done := false; !done; {
+				kind, data := readMessage(t, ctx, conn)
+				switch kind {
+				case voicev3.MessageKindSessionReady:
+					done = true
+				case voicev3.MessageKindTurnStatus:
+					var status voicev3.TurnStatus
+					if err := json.Unmarshal(data, &status); err != nil {
+						t.Fatal(err)
+					}
+					done = status.State == voicev3.TurnStateIdle
+				default:
+				}
+				wire = append(wire, activitydata.Record{Source: activitydata.SourceGateway, Message: data})
+			}
+		}
+		// The gateway writes each record before acting on a client message or delivering its own.
+		paths, err := filepath.Glob(filepath.Join(bridge.activityLogDir, "*.jsonl"))
+		if err != nil || len(paths) != 1 {
+			t.Fatalf("activity logs = %v, %v", paths, err)
+		}
+		data, err := os.ReadFile(paths[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b bytes.Buffer
+		responseIDs := map[string]string{}
+		for i, line := range bytes.Split(bytes.TrimSuffix(data, []byte{'\n'}), []byte{'\n'}) {
+			var record activitydata.Record
+			if err := json.Unmarshal(line, &record); err != nil {
+				t.Fatal(err)
+			}
+			if i >= len(wire) || record.Source != wire[i].Source || !bytes.Equal(record.Message, wire[i].Message) {
+				t.Fatalf("activity record %d = %s %s, want the wire message %+v", i, record.Source, record.Message, wire[min(i, len(wire)-1)])
+			}
+			// Timestamps and response IDs vary between runs; keep only their order and identity.
+			record.Timestamp = apidto.UnixMilli(int64(i + 1))
+			if record.Kind == string(voicev3.MessageKindAssistantTextDelta) {
+				var delta voicev3.AssistantTextDelta
+				if err := json.Unmarshal(record.Message, &delta); err != nil {
+					t.Fatal(err)
+				}
+				id, ok := responseIDs[delta.ResponseID]
+				if !ok {
+					id = fmt.Sprintf("response-%d", len(responseIDs)+1)
+					responseIDs[delta.ResponseID] = id
+				}
+				delta.ResponseID = id
+				if record.Message, err = json.Marshal(delta); err != nil {
+					t.Fatal(err)
+				}
+			}
+			line, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.Write(line)
+			b.WriteByte('\n')
+		}
+		if n := bytes.Count(data, []byte{'\n'}); n != len(wire) {
+			t.Fatalf("activity log has %d records, want the %d wire messages", n, len(wire))
+		}
+		const path = "../../internal/voicetest/testdata/text_session.jsonl"
+		if *update {
+			if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		want, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := b.String(); got != string(want) {
+			t.Fatalf("text session differs from %s; rerun with -update and review the diff\nwant:\n%s\ngot:\n%s", path, want, got)
+		}
+	})
+
+	t.Run("reasoning and usage", func(t *testing.T) {
+		t.Parallel()
+		for _, transport := range []string{"browser", "native"} {
+			t.Run(transport, func(t *testing.T) {
+				t.Parallel()
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				t.Cleanup(cancel)
+				llm := protocolLLMSpy{reasoning: make(chan bool, 1)}
+				bridge := newTestTextBridge(t, llm)
+				h := voicegateway.NewEmbeddedHandler(testlog.New(t), func() voicegateway.MediaBridge { return bridge }, bridge)
+				server := httptest.NewServer(h)
+				t.Cleanup(server.Close)
+				prefix := server.URL + "/api/voicegateway/v3/voice/text"
+				address := "ws" + strings.TrimPrefix(prefix, "http")
+				var options *websocket.DialOptions
+				if transport == "browser" {
+					request, err := http.NewRequestWithContext(ctx, http.MethodPost, prefix+"/ticket", strings.NewReader(`{}`))
+					if err != nil {
+						t.Fatal(err)
+					}
+					response, err := server.Client().Do(request)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var ticket voicev3.VoiceTextTicketResp
+					err = json.UnmarshalRead(response.Body, &ticket)
+					_ = response.Body.Close()
+					if err != nil {
+						t.Fatal(err)
+					}
+					address += "/browser"
+					options = &websocket.DialOptions{Subprotocols: []string{"gomode.text.future", "gomode.text.v3", "gomode.ticket." + ticket.Ticket}}
+				}
+				conn, response, err := websocket.Dial(ctx, address, options)
+				if response != nil && response.Body != nil {
+					_ = response.Body.Close()
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = conn.CloseNow() })
+				if transport == "browser" && conn.Subprotocol() != "gomode.text.v3" {
+					t.Fatalf("negotiated %q", conn.Subprotocol())
+				}
+				writeMessage(t, ctx, conn, map[string]any{"kind": "session.setup", "voice": map[string]any{"name": "", "language": "en-US"}, "includeReasoning": true, "conversationID": "conversation-1"})
+				expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+				// The setup is recorded before the backend starts, so it is on disk once ready arrives.
+				setup := recordedSetup(t, bridge.activityLogDir)
+				var message voicev3.SessionSetup
+				if err := json.Unmarshal(setup.Message, &message); err != nil {
+					t.Fatal(err)
+				}
+				if setup.Protocol != "v3" || !message.IncludeReasoning || message.ConversationID != "conversation-1" {
+					t.Fatalf("recorded setup = %s %s, want v3 with reasoning enabled and its conversation", setup.Protocol, setup.Message)
+				}
+				select {
+				case got := <-llm.reasoning:
+					if !got {
+						t.Fatalf("reasoning preference = %v", got)
+					}
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+				writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Hello"})
+				var kinds []voicev3.MessageKind
+				for {
+					_, data, err := conn.Read(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var env voicev3.MessageEnvelope
+					if err := json.Unmarshal(data, &env); err != nil {
+						t.Fatal(err)
+					}
+					kinds = append(kinds, env.Kind)
+					if env.Kind == voicev3.MessageKindTurnStatus {
+						var status voicev3.TurnStatus
+						if err := json.Unmarshal(data, &status); err != nil {
+							t.Fatal(err)
+						}
+						if status.State == voicev3.TurnStateIdle {
+							break
+						}
+					}
+				}
+				if !slices.Contains(kinds, voicev3.MessageKindAssistantTextDelta) {
+					t.Fatalf("no answer in %v", kinds)
+				}
+				for _, kind := range []voicev3.MessageKind{voicev3.MessageKindReasoningDelta, voicev3.MessageKindSessionUsage} {
+					if !slices.Contains(kinds, kind) {
+						t.Fatalf("missing %s in %v", kind, kinds)
+					}
+				}
+				_ = conn.Close(websocket.StatusNormalClosure, "")
+			})
+		}
+	})
 }
 
 // readyGateConn holds the gateway's session.ready write after the client has
@@ -550,71 +551,6 @@ func recordedSetup(t *testing.T, dir string) activitydata.Record {
 	}
 	t.Fatalf("no session.setup in %s", data)
 	return activitydata.Record{}
-}
-
-func TestTextSinkEscalatesLogFailure(t *testing.T) {
-	t.Parallel()
-	log, err := openActivityLog(t.TempDir(), "closed", voiceapi.ProtocolV3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := log.close(); err != nil {
-		t.Fatal(err)
-	}
-	accepted := make(chan *websocket.Conn, 1)
-	release := make(chan struct{})
-	handlerDone := make(chan struct{})
-	var handlerErr error
-	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer close(handlerDone)
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			handlerErr = err
-			return
-		}
-		defer func() { _ = conn.CloseNow() }()
-		accepted <- conn
-		<-release
-	}))
-	t.Cleanup(httpServer.Close)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	t.Cleanup(cancel)
-	client, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(httpServer.URL, "http"), nil)
-	if resp != nil && resp.Body != nil {
-		_ = resp.Body.Close()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn := <-accepted
-	sessionCtx, sessionCancel := context.WithCancel(t.Context())
-	sink := &textSink{log: testlog.New(t), conn: conn, activityLog: log, cancel: sessionCancel}
-	t.Cleanup(func() {
-		sessionCancel()
-		_ = client.CloseNow()
-		close(release)
-		<-handlerDone
-		if handlerErr != nil {
-			t.Error(handlerErr)
-		}
-	})
-
-	sink.sendTurnError(sessionCtx, "llm: out of memory")
-
-	_, data, err := client.Read(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var msg voicev3.Error
-	if err := json.Unmarshal(data, &msg); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(msg.Message, "activity log: ") || msg.Recoverable {
-		t.Fatalf("error = %+v, want a fatal activity-log failure", msg)
-	}
-	if sessionCtx.Err() == nil {
-		t.Fatal("log failure left the session running")
-	}
 }
 
 // dialTextSession opens a v3 text session, as the gateway handler's v3 route does.
@@ -785,4 +721,75 @@ func expectToolCall(t *testing.T, ctx context.Context, conn *websocket.Conn) voi
 		t.Fatal(err)
 	}
 	return msg
+}
+
+func TestTextSink(t *testing.T) {
+	t.Parallel()
+	t.Run("sendTurnError", func(t *testing.T) {
+		t.Parallel()
+		t.Run("escalates an activity log failure", func(t *testing.T) {
+			t.Parallel()
+			log, err := openActivityLog(t.TempDir(), "closed", voiceapi.ProtocolV3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := log.close(); err != nil {
+				t.Fatal(err)
+			}
+			accepted := make(chan *websocket.Conn, 1)
+			release := make(chan struct{})
+			handlerDone := make(chan struct{})
+			var handlerErr error
+			httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(handlerDone)
+				conn, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					handlerErr = err
+					return
+				}
+				defer func() { _ = conn.CloseNow() }()
+				accepted <- conn
+				<-release
+			}))
+			t.Cleanup(httpServer.Close)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			t.Cleanup(cancel)
+			client, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(httpServer.URL, "http"), nil)
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn := <-accepted
+			sessionCtx, sessionCancel := context.WithCancel(t.Context())
+			sink := &textSink{log: testlog.New(t), conn: conn, activityLog: log, cancel: sessionCancel}
+			t.Cleanup(func() {
+				sessionCancel()
+				_ = client.CloseNow()
+				close(release)
+				<-handlerDone
+				if handlerErr != nil {
+					t.Error(handlerErr)
+				}
+			})
+
+			sink.sendTurnError(sessionCtx, "llm: out of memory")
+
+			_, data, err := client.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var msg voicev3.Error
+			if err := json.Unmarshal(data, &msg); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(msg.Message, "activity log: ") || msg.Recoverable {
+				t.Fatalf("error = %+v, want a fatal activity-log failure", msg)
+			}
+			if sessionCtx.Err() == nil {
+				t.Fatal("log failure left the session running")
+			}
+		})
+	})
 }

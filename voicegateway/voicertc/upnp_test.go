@@ -165,24 +165,27 @@ func TestTryMapUPnPUDP(t *testing.T) {
 
 func TestUpnpMapping(t *testing.T) {
 	t.Parallel()
-	t.Run("refresh surfaces error", func(t *testing.T) {
+	t.Run("refresh", func(t *testing.T) {
 		t.Parallel()
-		client := &upnpWANConnectionFake{addErr: errors.New("boom")}
-		mapping := &upnpMapping{log: testlog.New(t), client: client, externalPort: 40000, internalPort: 3478}
-		err := mapping.refresh(t.Context(), "192.168.1.20")
-		if err == nil {
-			t.Fatal("expected error")
-		}
-		if !strings.Contains(mapping.refreshError(), "boom") {
-			t.Fatalf("refreshError = %q, want boom", mapping.refreshError())
-		}
-		client.addErr = nil
-		if err := mapping.refresh(t.Context(), "192.168.1.20"); err != nil {
-			t.Fatal(err)
-		}
-		if mapping.refreshError() != "" {
-			t.Fatalf("refreshError = %q, want empty", mapping.refreshError())
-		}
+		t.Run("surfaces the error", func(t *testing.T) {
+			t.Parallel()
+			client := &upnpWANConnectionFake{addErr: errors.New("boom")}
+			mapping := &upnpMapping{log: testlog.New(t), client: client, externalPort: 40000, internalPort: 3478}
+			err := mapping.refresh(t.Context(), "192.168.1.20")
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !strings.Contains(mapping.refreshError(), "boom") {
+				t.Fatalf("refreshError = %q, want boom", mapping.refreshError())
+			}
+			client.addErr = nil
+			if err := mapping.refresh(t.Context(), "192.168.1.20"); err != nil {
+				t.Fatal(err)
+			}
+			if mapping.refreshError() != "" {
+				t.Fatalf("refreshError = %q, want empty", mapping.refreshError())
+			}
+		})
 	})
 }
 

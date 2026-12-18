@@ -2,12 +2,12 @@
 //
 // testdata/text_session.jsonl holds the recording in the activity log format of
 // voicegateway/voicertc/data/v2, with fixed timestamps and response IDs.
-// voicegateway/voicertc's TestServeTextSessionTrace drives the production text
+// voicegateway/voicertc's TestServeTextSession/trace drives the production text
 // session with its client messages, checks that the activity log matches the
 // messages on the wire, and fails when the log differs from the recording.
 // Regenerate it with:
 //
-//	go test ./voicegateway/voicertc -run TestServeTextSessionTrace -update
+//	go test ./voicegateway/voicertc -run 'TestServeTextSession/trace' -update
 //
 // The web voice tests replay the file, and the Android voice fixture serves its
 // gateway replies, so client tests cannot assume messages the gateway does not
