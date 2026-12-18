@@ -193,9 +193,9 @@ class ServiceShellSessionTest {
         session.discard("test")
         val source = entries.getValue(peer)
         source.bearerStore.onNavigation(source.key.url)
-        val handler = ServiceAuthMessageHandler(source.bearerStore, { registry.invalidateSharedOrigin(source) }) {}
+        val handler = ServiceAuthMessageHandler(source.bearerStore, { registry.invalidateSharedCookies(source) }) {}
         assertTrue(handler.receive(Uri.parse(source.key.url), true, source.key.url, """{"authChanging":true}"""))
-        assertFalse("a same-origin account change revokes cookie access", session.bearerStore.authReady.value)
+        assertFalse("a same-host account change revokes cookie access", session.bearerStore.authReady.value)
         assertNull(session.frontendDeclarations)
         registry.close()
         view.destroy()
@@ -275,6 +275,7 @@ class ServiceShellSessionTest {
                 ServiceShellKey("a", "https://shared.test/a"),
                 ServiceShellKey("b", "https://shared.test/b"),
                 ServiceShellKey("c", "https://other.test"),
+                ServiceShellKey("d", "https://shared.test:8443/d"),
             )
         val entries = registry.reconcile(keys).values.toList()
         entries.forEach { entry ->
@@ -284,7 +285,7 @@ class ServiceShellSessionTest {
         val source = entries.first()
         val peer = entries[1]
         val unrelated = entries[2]
-        val handler = ServiceAuthMessageHandler(source.bearerStore, { registry.invalidateSharedOrigin(source) }) {}
+        val handler = ServiceAuthMessageHandler(source.bearerStore, { registry.invalidateSharedCookies(source) }) {}
         handler.receive(Uri.parse(source.key.url), true, source.key.url, """{"bearerToken":"account"}""")
         assertTrue(peer.bearerStore.authReady.value)
         handler.receive(Uri.parse(source.key.url), true, source.key.url, """{"authChanging":true}""")
@@ -294,6 +295,7 @@ class ServiceShellSessionTest {
             peer.bearerStore.receive(Uri.parse(peer.key.url), true, peer.key.url, """{"bearerToken":"stale"}"""),
         )
         assertTrue(unrelated.bearerStore.authReady.value)
+        assertFalse("cookies ignore the port", entries[3].bearerStore.authReady.value)
         registry.close()
     }
 
@@ -375,12 +377,12 @@ class ServiceShellSessionTest {
         val settled = """{"authChanged":true,"nativeAccess":true}"""
         val origin = Uri.parse("https://shared.test")
         first.bearerStore.onNavigation(first.key.url)
-        val firstHandler = ServiceAuthMessageHandler(first.bearerStore, { registry.invalidateSharedOrigin(first) }) {}
+        val firstHandler = ServiceAuthMessageHandler(first.bearerStore, { registry.invalidateSharedCookies(first) }) {}
         assertTrue(firstHandler.receive(origin, true, first.key.url, settled))
         val firstEpoch = first.bearerStore.authEpoch.value
         second.bearerStore.onNavigation(second.key.url)
         val secondHandler =
-            ServiceAuthMessageHandler(second.bearerStore, { registry.invalidateSharedOrigin(second) }) {}
+            ServiceAuthMessageHandler(second.bearerStore, { registry.invalidateSharedCookies(second) }) {}
         assertTrue(secondHandler.receive(origin, true, second.key.url, settled))
         assertTrue(first.bearerStore.authReady.value)
         assertTrue(second.bearerStore.authReady.value)

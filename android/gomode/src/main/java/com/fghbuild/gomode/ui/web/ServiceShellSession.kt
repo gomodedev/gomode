@@ -46,8 +46,8 @@
 // signals, preparation-owner replacement, identity changes, page replacement, and failed main-frame
 // navigation clear declarations and reject pending results. A host without MCP groups can still
 // supply frontend tools once its page confirms native access; the shell invents no MCP endpoint.
-// Entries share Android WebView cookies, so services on one origin share a cookie identity:
-// account-changing signals synchronously invalidate same-origin peers, while a new page's settled
+// Entries share Android WebView cookies, so services on one host share a cookie identity:
+// account-changing signals synchronously invalidate same-host peers, while a new page's settled
 // cookie readiness establishes only its own access.
 package com.fghbuild.gomode.ui.web
 
@@ -86,8 +86,8 @@ internal data class ServiceShellState(
     val attentionRequired: Boolean = false,
 )
 
-// Each saved service owns its entry. Entries do not create isolated cookie profiles:
-// services on the same origin share WebView cookies.
+// Each saved service owns its entry. Entries do not create isolated cookie profiles: services on the same host
+// share WebView cookies, whatever their scheme, port, or path, since cookies are scoped by host (RFC 6265 section 8.5).
 internal class ServiceShellSession(
     val key: ServiceShellKey,
     val onSharedIdentityChanged: () -> Unit,
@@ -381,7 +381,7 @@ internal class ServiceShellSession(
     }
 }
 
-// Application-owned entries share cookies by origin, but never native authorization or page ownership.
+// Application-owned entries share cookies by host, but never native authorization or page ownership.
 internal class ServiceShellRegistry {
     private val entries = linkedMapOf<ServiceShellKey, ServiceShellSession>()
 
@@ -390,17 +390,27 @@ internal class ServiceShellRegistry {
         keys.forEach { key ->
             entries.getOrPut(key) {
                 ServiceShellSession(key) {
-                    entries[key]?.let(::invalidateSharedOrigin)
+                    entries[key]?.let(::invalidateSharedCookies)
                 }
             }
         }
         return entries.toMap()
     }
 
-    fun invalidateSharedOrigin(source: ServiceShellSession) {
+    // An account change on one page changes the cookies every service on its host reads.
+    fun invalidateSharedCookies(source: ServiceShellSession) {
+        val host =
+            source.key.url
+                .toUri()
+                .host ?: return
         entries.values
-            .filter { it !== source && isTrustedPermissionOrigin(it.key.url.toUri(), source.key.url) }
-            .forEach { it.invalidateSharedIdentity() }
+            .filter {
+                it !== source &&
+                    it.key.url
+                        .toUri()
+                        .host
+                        .equals(host, ignoreCase = true)
+            }.forEach { it.invalidateSharedIdentity() }
     }
 
     fun close() {

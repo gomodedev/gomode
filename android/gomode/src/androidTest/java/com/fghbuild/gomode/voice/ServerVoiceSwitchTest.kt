@@ -119,7 +119,9 @@ class ServerVoiceSwitchTest {
                     bearerServer.start()
                     val repository = SettingsRepository(MemoryPreferences())
                     val bearerID = repository.addService("Bearer service", bearerServer.url("/").toString())
-                    val cookieID = repository.addService("Cookie service", cookieServer.url("/").toString())
+                    // Cookies ignore the port: a second host keeps the two services' cookie identities apart.
+                    val cookieURL = cookieServer.url("/").toString().replace("localhost", "127.0.0.1")
+                    val cookieID = repository.addService("Cookie service", cookieURL)
                     repository.selectSpeech(mode)
                     repository.updateServerTools(ServerTools.DECLARE)
                     repository.settings.first {
@@ -314,7 +316,9 @@ class ServerVoiceSwitchTest {
                     bearerServer.start()
                     val repository = SettingsRepository(MemoryPreferences())
                     val bearerID = repository.addService("Bearer service", bearerServer.url("/").toString())
-                    val cookieID = repository.addService("Cookie service", cookieServer.url("/").toString())
+                    // Cookies ignore the port: a second host keeps the two services' cookie identities apart.
+                    val cookieURL = cookieServer.url("/").toString().replace("localhost", "127.0.0.1")
+                    val cookieID = repository.addService("Cookie service", cookieURL)
                     repository.selectSpeech(mode)
                     repository.settings.first {
                         it.activeServiceId == cookieID &&
@@ -334,14 +338,14 @@ class ServerVoiceSwitchTest {
                                 .fetchSemanticsNodes()
                                 .isNotEmpty()
                         }
-                        val currentPage = visiblePage(cookieServer.url("/").toString())
+                        val currentPage = visiblePage(cookieURL)
                         composeRule.onNodeWithTag("gomode-web-open-settings").performClick()
                         composeRule.onNodeWithTag("gomode-settings").assertExists()
                         composeRule.onNodeWithTag("gomode-voice-connect").assertDoesNotExist()
                         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
                         composeRule.onNodeWithTag("gomode-settings").assertDoesNotExist()
                         composeRule.onNodeWithTag("gomode-voice-connect").performClick()
-                        assertSame(currentPage, visiblePage(cookieServer.url("/").toString()))
+                        assertSame(currentPage, visiblePage(cookieURL))
                         composeRule.waitUntil(30_000) { cookie.sessions.size == 1 }
                         waitForConnected()
                         val conversation = cookie.sessions.single()
@@ -538,7 +542,7 @@ class ServerVoiceSwitchTest {
                         // Destroy the hidden participant's actual shared renderer. Native voice and its
                         // original setup/history must outlive both page owners becoming unavailable.
                         repeat(2) { recovery ->
-                            val sponsorView = visiblePage(cookieServer.url("/").toString())
+                            val sponsorView = visiblePage(cookieURL)
                             repository.switchService(bearerID)
                             val hiddenView = visiblePage(bearerServer.url("/").toString())
                             composeRule.runOnUiThread { hiddenView.evaluateJavascript("window.holdTool=true", null) }
@@ -601,7 +605,7 @@ class ServerVoiceSwitchTest {
                             val restoredHidden = visiblePage(bearerServer.url("/").toString())
                             assertNotSame(hiddenView, restoredHidden)
                             repository.switchService(cookieID)
-                            assertNotSame(sponsorView, visiblePage(cookieServer.url("/").toString()))
+                            assertNotSame(sponsorView, visiblePage(cookieURL))
                             repository.switchService(bearerID)
                             assertSame(restoredHidden, visiblePage(bearerServer.url("/").toString()))
                             conversation.send(catalogCommand("restored-$recovery", bearerID, "frontend", "echo"))

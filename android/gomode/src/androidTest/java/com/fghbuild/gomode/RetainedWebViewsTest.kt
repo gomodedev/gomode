@@ -386,7 +386,7 @@ class RetainedWebViewsTest {
                             visible = selected === entry,
                             reloadToken = 0,
                             serviceSession = entry,
-                            onSharedAuthInvalidated = { registry.invalidateSharedOrigin(entry) },
+                            onSharedAuthInvalidated = { registry.invalidateSharedCookies(entry) },
                             onAuthInvalidated = {},
                         )
                     }

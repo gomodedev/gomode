@@ -20,7 +20,7 @@
 //
 // Discarding the page clears its bearer and page trust as a reload does. A settled cookie identity
 // keeps native access: its cookies live in the app-wide CookieManager, which native requests read,
-// and an account change on a same-origin page still revokes it.
+// and an account change on a same-host page still revokes it.
 package com.fghbuild.gomode.ui.web
 
 import android.net.Uri

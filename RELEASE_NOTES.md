@@ -200,6 +200,9 @@
 
 ## Fixes
 
+- On Android, signing out or switching accounts on one server's page now also signs out every saved server on
+  the same host, whatever its port. Cookies ignore the port, so those servers already shared the account, but
+  only servers with the same port noticed the change.
 - OpenAI Realtime voice lists no longer mark `alloy` as the default voice. Like Gemini Live, they leave the
   default to the provider, so Android's voice setting shows **Provider default**.
 - Even G2 glasses stop sending microphone audio to the phone between voice sessions. Their left arm kept
@@ -242,6 +245,9 @@
 
 ## Documentation updates
 
+- In `docs.gomode.dev/guide/host.md`, where it describes sign-in, say to give each Go Mode server its own
+  hostname: Android Go Mode servers on one host share cookies whatever their port, so signing out of one signs
+  out the others.
 - In `docs.gomode.dev/guide/host.md`, **Add tools and voice**: set `annotations.readOnlyHint` on a tool that
   changes nothing. Gateway voice then calls it in the background: the model may keep speaking, and a call it
   cancels closes its MCP request. Android **Declare all** declares such a tool `readOnly` and `async`;
