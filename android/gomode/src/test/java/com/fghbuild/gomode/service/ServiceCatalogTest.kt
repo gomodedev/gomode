@@ -73,6 +73,7 @@ import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -1891,6 +1892,36 @@ class ServiceCatalogTest {
                     catalog.close()
                     entry.close()
                     discarded.destroy()
+                    CookieManager.getInstance().removeAllCookies(null)
+                }
+            }
+        }
+
+    @Test
+    fun `a first sign-in prepares the MCP session once`() =
+        runTest {
+            Fixture("Cookie").use { fixture ->
+                fixture.supportsResources = false
+                val entry = fixture.entry("cookie", authenticated = false)
+                CookieManager.getInstance().setCookie(entry.key.url, "session=cookie; path=/")
+                // Every MCP request reads the glasses extensions as it is built, before it is sent.
+                val built = AtomicInteger()
+                // The shell owner's Dispatchers.Main.immediate runs the catalog inside each auth write.
+                val scope = CoroutineScope(backgroundScope.coroutineContext + Dispatchers.Unconfined)
+                val catalog = ServiceCatalog(scope, glassesExtensions = { null.also { built.incrementAndGet() } })
+                try {
+                    catalog.reconcile(mapOf(entry.key to entry), emptyMap())
+                    catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.WAITING_FOR_SIGN_IN }
+                    assertTrue(receiveAuth(entry, """{"authChanged":true,"nativeAccess":true}"""))
+                    catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.READY }
+                    assertEquals(
+                        listOf("server/discover", "tools/list"),
+                        fixture.requests.map { it.getHeader("Mcp-Method") },
+                    )
+                    assertEquals("no preparation was abandoned", fixture.requests.size, built.get())
+                } finally {
+                    catalog.close()
+                    entry.close()
                     CookieManager.getInstance().removeAllCookies(null)
                 }
             }

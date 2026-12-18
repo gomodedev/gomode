@@ -157,9 +157,11 @@ internal class ServiceBearerStore(
             cookieIdentitySettled = true
             if (confirmsRetained) return true
             endRetainedAccess()
+            // Observers may run inside each write: granting access before the new epoch would prepare the
+            // old authority, then the new one.
+            _authEpoch.value += 1
             _token.value = null
             _authReady.value = nativeAccess
-            _authEpoch.value += 1
             return true
         }
         if (!message.has("bearerToken") ||

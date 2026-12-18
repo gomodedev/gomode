@@ -204,6 +204,8 @@
 - On Android, signing out or switching accounts on one server's page now also signs out every saved server on
   the same host, whatever its port. Cookies ignore the port, so those servers already shared the account, but
   only servers with the same port noticed the change.
+- On Android, a server page's first sign-in connects its MCP session once. It connected twice, and the first
+  connection was dropped, which delayed the server's tools.
 - OpenAI Realtime voice lists no longer mark `alloy` as the default voice. Like Gemini Live, they leave the
   default to the provider, so Android's voice setting shows **Provider default**.
 - Even G2 glasses stop sending microphone audio to the phone between voice sessions. Their left arm kept
