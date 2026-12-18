@@ -221,9 +221,9 @@ ToolAnnotations describe MCP tool behavior hints.
 |-------|------|-------------|----------|
 | `title` | `string` | Title is a human-readable title for the tool. |  |
 | `readOnlyHint` | `boolean` | ReadOnlyHint indicates the tool does not modify its environment. |  |
-| `destructiveHint` | `boolean` | DestructiveHint indicates the tool may perform destructive updates. |  |
+| `destructiveHint` | `boolean` | DestructiveHint indicates the tool may perform destructive updates. MCP treats an absent hint as true; an unset hint is omitted. |  |
 | `idempotentHint` | `boolean` | IdempotentHint indicates repeated calls with the same arguments have no additional effect. |  |
-| `openWorldHint` | `boolean` | OpenWorldHint indicates the tool may interact with external entities. |  |
+| `openWorldHint` | `boolean` | OpenWorldHint indicates the tool may interact with external entities. MCP treats an absent hint as true; an unset hint is omitted. |  |
 
 ### ToolDescriptor
 

@@ -1755,11 +1755,13 @@ type ToolAnnotations struct {
 	// ReadOnlyHint indicates the tool does not modify its environment.
 	ReadOnlyHint bool `json:"readOnlyHint,omitzero"`
 	// DestructiveHint indicates the tool may perform destructive updates.
-	DestructiveHint bool `json:"destructiveHint,omitzero"`
+	// MCP treats an absent hint as true; an unset hint is omitted.
+	DestructiveHint *bool `json:"destructiveHint,omitzero"`
 	// IdempotentHint indicates repeated calls with the same arguments have no additional effect.
 	IdempotentHint bool `json:"idempotentHint,omitzero"`
 	// OpenWorldHint indicates the tool may interact with external entities.
-	OpenWorldHint bool `json:"openWorldHint,omitzero"`
+	// MCP treats an absent hint as true; an unset hint is omitted.
+	OpenWorldHint *bool `json:"openWorldHint,omitzero"`
 }
 
 // ToolsCallParams is the request params payload for tools/call.

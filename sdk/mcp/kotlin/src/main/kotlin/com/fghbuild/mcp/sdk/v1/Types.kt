@@ -477,11 +477,17 @@ data class ToolAnnotations(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val title: String? = null,
     /** ReadOnlyHint indicates the tool does not modify its environment. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val readOnlyHint: Boolean? = null,
-    /** DestructiveHint indicates the tool may perform destructive updates. */
+    /**
+     * DestructiveHint indicates the tool may perform destructive updates.
+     * MCP treats an absent hint as true; an unset hint is omitted.
+     */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val destructiveHint: Boolean? = null,
     /** IdempotentHint indicates repeated calls with the same arguments have no additional effect. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val idempotentHint: Boolean? = null,
-    /** OpenWorldHint indicates the tool may interact with external entities. */
+    /**
+     * OpenWorldHint indicates the tool may interact with external entities.
+     * MCP treats an absent hint as true; an unset hint is omitted.
+     */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val openWorldHint: Boolean? = null,
 )
 

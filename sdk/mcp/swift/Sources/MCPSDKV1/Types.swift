@@ -485,10 +485,12 @@ public struct ToolAnnotations: Codable {
     /// ReadOnlyHint indicates the tool does not modify its environment.
     public let readOnlyHint: Bool?
     /// DestructiveHint indicates the tool may perform destructive updates.
+    /// MCP treats an absent hint as true; an unset hint is omitted.
     public let destructiveHint: Bool?
     /// IdempotentHint indicates repeated calls with the same arguments have no additional effect.
     public let idempotentHint: Bool?
     /// OpenWorldHint indicates the tool may interact with external entities.
+    /// MCP treats an absent hint as true; an unset hint is omitted.
     public let openWorldHint: Bool?
 
     public init(title: String? = nil, readOnlyHint: Bool? = nil, destructiveHint: Bool? = nil, idempotentHint: Bool? = nil, openWorldHint: Bool? = nil) {

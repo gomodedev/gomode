@@ -229,11 +229,17 @@ export interface ToolAnnotations {
   title?: string;
   /** ReadOnlyHint indicates the tool does not modify its environment. */
   readOnlyHint?: boolean;
-  /** DestructiveHint indicates the tool may perform destructive updates. */
+  /**
+   * DestructiveHint indicates the tool may perform destructive updates.
+   * MCP treats an absent hint as true; an unset hint is omitted.
+   */
   destructiveHint?: boolean;
   /** IdempotentHint indicates repeated calls with the same arguments have no additional effect. */
   idempotentHint?: boolean;
-  /** OpenWorldHint indicates the tool may interact with external entities. */
+  /**
+   * OpenWorldHint indicates the tool may interact with external entities.
+   * MCP treats an absent hint as true; an unset hint is omitted.
+   */
   openWorldHint?: boolean;
 }
 

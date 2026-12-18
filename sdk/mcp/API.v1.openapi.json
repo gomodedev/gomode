@@ -927,7 +927,7 @@
         "properties": {
           "destructiveHint": {
             "type": "boolean",
-            "description": "DestructiveHint indicates the tool may perform destructive updates."
+            "description": "DestructiveHint indicates the tool may perform destructive updates.\nMCP treats an absent hint as true; an unset hint is omitted."
           },
           "idempotentHint": {
             "type": "boolean",
@@ -935,7 +935,7 @@
           },
           "openWorldHint": {
             "type": "boolean",
-            "description": "OpenWorldHint indicates the tool may interact with external entities."
+            "description": "OpenWorldHint indicates the tool may interact with external entities.\nMCP treats an absent hint as true; an unset hint is omitted."
           },
           "readOnlyHint": {
             "type": "boolean",

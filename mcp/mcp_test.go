@@ -1918,3 +1918,29 @@ func (r *filterReplacingRegistry) SubscribeResourceUpdates(ctx context.Context, 
 	}
 	return func(func(ResourceUpdate, error) bool) { <-ctx.Done() }, nil
 }
+
+func TestToolAnnotations(t *testing.T) {
+	t.Parallel()
+	// MCP defaults destructiveHint and openWorldHint to true, so an explicit
+	// false must reach the client while an unset hint stays absent.
+	for _, tc := range []struct {
+		name string
+		in   ToolAnnotations
+		want string
+	}{
+		{name: "unset", in: ToolAnnotations{}, want: `{}`},
+		{name: "false", in: ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(false)}, want: `{"destructiveHint":false,"openWorldHint":false}`},
+		{name: "true", in: ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(true)}, want: `{"readOnlyHint":true,"destructiveHint":true,"idempotentHint":true,"openWorldHint":true}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := json.Marshal(tc.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
