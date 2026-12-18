@@ -1944,3 +1944,47 @@ func TestToolAnnotations(t *testing.T) {
 		})
 	}
 }
+
+func TestToolSpec(t *testing.T) {
+	t.Parallel()
+	t.Run("Validate", func(t *testing.T) {
+		t.Parallel()
+		spec := func(a *ToolAnnotations) ToolSpec {
+			s := NewToolSpec("tool", "Tool", "A tool.", func(context.Context, *ToolRequest[struct{}]) ToolResult[TextOutput] {
+				return TextToolResult("ok")
+			})
+			s.Annotations = a
+			return s
+		}
+		t.Run("valid", func(t *testing.T) {
+			t.Parallel()
+			for name, a := range map[string]*ToolAnnotations{
+				"read-only":       {ReadOnlyHint: true},
+				"destructive":     {DestructiveHint: new(true)},
+				"not destructive": {DestructiveHint: new(false)},
+			} {
+				s := spec(a)
+				if err := s.Validate(); err != nil {
+					t.Errorf("%s: %v", name, err)
+				}
+			}
+		})
+		t.Run("error", func(t *testing.T) {
+			t.Parallel()
+			for name, a := range map[string]*ToolAnnotations{
+				"no annotations":       nil,
+				"destructive unstated": {IdempotentHint: true},
+			} {
+				s := spec(a)
+				if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "must set DestructiveHint") {
+					t.Errorf("%s: err = %v", name, err)
+				}
+			}
+			s := spec(&ToolAnnotations{ReadOnlyHint: true})
+			s.InputSchema = nil
+			if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "input schema") {
+				t.Errorf("nil input schema: err = %v", err)
+			}
+		})
+	})
+}

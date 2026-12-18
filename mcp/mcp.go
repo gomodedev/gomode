@@ -2238,8 +2238,8 @@ func mcpPrimitiveSchemaType(schemaType string) bool {
 //
 // It rejects a schema that cannot be encoded for the wire, that requires a
 // property it does not declare, or that mirrors parameter headers in a way the
-// request path rejects (see HeaderParams). Startup and the tool catalog test
-// call it so a malformed catalog fails before a client sees it.
+// request path rejects (see HeaderParams). [ToolSpec.Validate] calls it so a
+// malformed catalog fails before a client sees it.
 func ValidateToolSchema(schema *jsonschema.Schema) error {
 	if schema == nil {
 		return errors.New("tool schema is nil")
@@ -2549,6 +2549,58 @@ type ToolSpec struct {
 	Handler      ToolHandler
 }
 
+// NewToolSpec builds a [ToolSpec] with reflected input and output schemas.
+func NewToolSpec[In, Out any](name, title, description string, handler func(context.Context, *ToolRequest[In]) ToolResult[Out]) ToolSpec {
+	inputSchema := SchemaFor[In]()
+	AddHeaderToProperty(inputSchema, "task_number", "Task-Number")
+	// Output values can contain recursive structures such as compound table
+	// filters. Keep their definitions instead of infinitely inlining them.
+	r := jsonschema.Reflector{Anonymous: true, Mapper: toolTypeSchema}
+	outputSchema := r.ReflectFromType(reflect.TypeFor[Out]())
+	// MCP exposes an object at the schema root. Keep its definition as well:
+	// recursive properties may still reference that root through $defs.
+	if root := outputSchema.Definitions[strings.TrimPrefix(outputSchema.Ref, "#/$defs/")]; root != nil {
+		expanded := *root
+		expanded.Version = outputSchema.Version
+		expanded.Definitions = outputSchema.Definitions
+		outputSchema = &expanded
+	}
+	return ToolSpec{
+		Name:         name,
+		Title:        title,
+		Description:  description,
+		InputSchema:  inputSchema,
+		OutputSchema: outputSchema,
+		Handler: func(ctx context.Context, params *ToolsCallParams) (RawToolResult, error) {
+			args, err := DecodeToolArgument[In](params.Arguments)
+			if err != nil {
+				return RawToolResult{}, ErrInvalidParams("invalid arguments: %w", err)
+			}
+			return handler(ctx, &ToolRequest[In]{Params: RequestParams{Meta: params.Meta}, Arguments: args}).toRawToolResult(), nil
+		},
+	}
+}
+
+// Validate reports whether s is safe to advertise: its input schema and, when
+// set, its output schema pass [ValidateToolSchema], and a tool that is not
+// read-only states DestructiveHint. MCP reads a missing destructiveHint as
+// true; requiring it keeps each tool's choice visible where it is declared.
+// Hosts call it for every tool at startup.
+func (s *ToolSpec) Validate() error {
+	if err := ValidateToolSchema(s.InputSchema); err != nil {
+		return fmt.Errorf("tool %s input schema: %w", s.Name, err)
+	}
+	if s.OutputSchema != nil {
+		if err := ValidateToolSchema(s.OutputSchema); err != nil {
+			return fmt.Errorf("tool %s output schema: %w", s.Name, err)
+		}
+	}
+	if s.Annotations == nil || !s.Annotations.ReadOnlyHint && s.Annotations.DestructiveHint == nil {
+		return fmt.Errorf("tool %s is not read-only, so its annotations must set DestructiveHint", s.Name)
+	}
+	return nil
+}
+
 // ToolResult carries a tool handler's output. The T type parameter exists only
 // to drive output-schema generation in [NewToolSpec] (via the [0]T phantom field);
 // it does NOT constrain Structured, which stays any so error paths can substitute
@@ -2617,38 +2669,6 @@ func toolResultText(v any) string {
 		}
 	}
 	return string(data)
-}
-
-// NewToolSpec builds a [ToolSpec] with reflected input and output schemas.
-func NewToolSpec[In, Out any](name, title, description string, handler func(context.Context, *ToolRequest[In]) ToolResult[Out]) ToolSpec {
-	inputSchema := SchemaFor[In]()
-	AddHeaderToProperty(inputSchema, "task_number", "Task-Number")
-	// Output values can contain recursive structures such as compound table
-	// filters. Keep their definitions instead of infinitely inlining them.
-	r := jsonschema.Reflector{Anonymous: true, Mapper: toolTypeSchema}
-	outputSchema := r.ReflectFromType(reflect.TypeFor[Out]())
-	// MCP exposes an object at the schema root. Keep its definition as well:
-	// recursive properties may still reference that root through $defs.
-	if root := outputSchema.Definitions[strings.TrimPrefix(outputSchema.Ref, "#/$defs/")]; root != nil {
-		expanded := *root
-		expanded.Version = outputSchema.Version
-		expanded.Definitions = outputSchema.Definitions
-		outputSchema = &expanded
-	}
-	return ToolSpec{
-		Name:         name,
-		Title:        title,
-		Description:  description,
-		InputSchema:  inputSchema,
-		OutputSchema: outputSchema,
-		Handler: func(ctx context.Context, params *ToolsCallParams) (RawToolResult, error) {
-			args, err := DecodeToolArgument[In](params.Arguments)
-			if err != nil {
-				return RawToolResult{}, ErrInvalidParams("invalid arguments: %w", err)
-			}
-			return handler(ctx, &ToolRequest[In]{Params: RequestParams{Meta: params.Meta}, Arguments: args}).toRawToolResult(), nil
-		},
-	}
 }
 
 // AddHeaderToProperty marks a primitive schema property as mirrored in an MCP parameter header.

@@ -119,6 +119,9 @@
   result: an MCP call closes its HTTP response stream, which MCP's Streamable HTTP transport defines as
   cancellation, and a frontend tool sees its abort signal or `cancelGoModeVoiceTool`. `McpClient`'s
   `mcpClient.callTool` takes an optional `AbortSignal` as its fourth argument.
+- `mcp.ToolSpec.Validate` checks a tool before a host advertises it: its schemas, as `ValidateToolSchema` does,
+  and that a tool that is not read-only sets `DestructiveHint`. MCP reads a missing `destructiveHint` as `true`;
+  requiring it keeps each tool's choice explicit. Call it for every tool at startup.
 - `voicegateway.EmbeddedRoutes` yields each route `NewEmbeddedHandler` serves, for every published version,
   with its `ServeMux` pattern and whether it authenticates its own ticket. A host that registers gateway routes
   one by one, to apply its own authentication or rate limits, iterates it instead of listing the routes and
