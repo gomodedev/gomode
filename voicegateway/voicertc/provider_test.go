@@ -365,6 +365,65 @@ func TestRealtimeBridgeSessionRetriesWithoutOutputLanguage(t *testing.T) {
 	}
 }
 
+func TestRealtimeBridgeSessionRetriesWithoutInputLanguage(t *testing.T) {
+	t.Parallel()
+	// MOSS transcribes without being asked and has no input language setting, so
+	// genai rejects the hint before dialing and the gateway drops it.
+	var dials atomic.Int32
+	endpoint := newRealtimeFixtureEndpoint(t, func(*http.Request) { dials.Add(1) }, func(ctx context.Context, ws *websocket.Conn) {
+		for _, reply := range []string{
+			`{"action":"session_attached","data":{"session_id":"session-1","memory_scope":"session","delegation":"none"}}`,
+			`{"action":"session.updated","data":{"error":"","tools":[],"reply_language":"en"}}`,
+			"",
+		} {
+			m := readRealtimeFixture(t, ctx, ws)
+			if reply == "" {
+				// Accept the requested output format as is.
+				b, err := json.Marshal(map[string]any{"action": "media.configured", "data": map[string]any{
+					"error": "", "profile": "custom", "playback": m["playback"],
+					"input_audio":  map[string]any{"format": "pcm16", "sample_rate": 16000, "channels": 1, "framing": "s16le"},
+					"output_audio": m["output_audio"],
+				}})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				reply = string(b)
+			}
+			// MOSS sends control messages as text; binary frames carry audio.
+			if err := ws.Write(ctx, websocket.MessageText, []byte(reply)); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+		_, _, _ = ws.Read(ctx)
+	})
+	backend := &realtimeFixtureBackend{
+		log: testlog.New(t), provider: "moss", apiKey: "test-key", model: "moss-live-1.1",
+		endpoint: endpoint,
+	}
+	sink := &realtimeEventSink{events: make(chan struct{}, 1)}
+	session, err := backend.connect(t.Context(), "gateway-fixture", sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := as[*realtimeBridgeSession](t, session)
+	t.Cleanup(func() {
+		if err := s.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","voice":{"language":"en-US"},"context":{"systemInstruction":"Answer briefly."}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !sink.isReady() {
+		t.Fatal("session did not become ready")
+	}
+	if n := dials.Load(); n != 1 {
+		t.Fatalf("%d connections dialed, want 1", n)
+	}
+}
+
 func TestRealtimeBridgeSessionReportsProviderErrorsAsRecoverable(t *testing.T) {
 	t.Parallel()
 	sink := &captureSink{}
@@ -502,12 +561,6 @@ func TestRealtimeBridgeBackend(t *testing.T) {
 			if opts[0] != genai.IncludeReasoning {
 				t.Fatalf("%s omitted requested reasoning output: %v", provider, opts)
 			}
-		}
-	})
-	t.Run("inputTranscription", func(t *testing.T) {
-		t.Parallel()
-		if !(&realtimeBridgeBackend{log: testlog.New(t), provider: "gemini"}).policy().inputTranscription || (&realtimeBridgeBackend{log: testlog.New(t), provider: "openai"}).policy().inputTranscription {
-			t.Fatal("input transcription policy differs from the provider contract")
 		}
 	})
 }

@@ -55,7 +55,7 @@ func TestSmokeLlamaRealtimeGateway(t *testing.T) {
 	t.Logf("runtime log: %s", logFile.Name())
 	start := time.Now()
 	pool := newLocalStackPool(log, testRuntime)
-	b, err := backendForConfig(log, &voicegateway.RealtimeConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: llamaRealtimeSmokeModel, CacheDir: cache, Threads: 8, MaxOutputTokens: 256}, pool)
+	b, err := backendForConfig(log, &voicegateway.RealtimeConfig{Provider: "llamacpp", Server: voicegateway.ModelServerManaged, Model: llamaRealtimeSmokeModel, CacheDir: cache, Threads: 8, Slots: voicegateway.DefaultSlots, MaxOutputTokens: 256}, pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestSmokeLlamaRealtimeGateway(t *testing.T) {
 					t.Fatalf("completed response omitted expected spoken tool; gateway messages: %s", realtimeSmokeMessages(msgs))
 				}
 				if sink.pcmLen() <= beforeResult {
-					t.Fatal("tool continuation produced no PCM")
+					t.Fatalf("tool continuation produced no PCM; gateway messages: %s", realtimeSmokeMessages(msgs))
 				}
 				t.Logf("spoken input %.2fs; set_volume(30) at %s; PCM24 %.2fs (after result %.2fs); total %s (unpaced)", float64(len(pcm))/32000, firstTool, float64(sink.pcmLen())/48000, float64(sink.pcmLen()-beforeResult)/48000, time.Since(start))
 				return

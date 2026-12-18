@@ -19,6 +19,7 @@ import (
 	"github.com/maruel/genai/providers/gemini"
 	"github.com/maruel/genai/providers/openaibase"
 	"github.com/maruel/genai/providers/openairesponses"
+	"github.com/maruel/genai/scoreboard"
 )
 
 // realtimeBridgeBackend retains gateway policy; genai owns provider transport.
@@ -39,9 +40,6 @@ type realtimeProvider struct {
 	name string
 	// scope prefixes client-facing error messages.
 	scope string
-	// inputTranscription requests transcripts of the user's speech. It stays
-	// off where transcription is a separately billed model, as on OpenAI.
-	inputTranscription bool
 	// options returns the provider's session option. A nonempty Gemini handle
 	// resumes that session on a new connection, which accepts the results of
 	// the resumed calls.
@@ -67,9 +65,8 @@ var realtimeProviders = map[string]realtimeProvider{
 	// the conversation to the next one.
 	// https://ai.google.dev/gemini-api/docs/live-api/session-management
 	"gemini": {
-		name:               "Gemini Live",
-		scope:              "gemini",
-		inputTranscription: true,
+		name:  "Gemini Live",
+		scope: "gemini",
 		options: func(handle string, resumed []genai.ToolCall) genai.RealtimeOption {
 			return &gemini.RealtimeOption{SessionResumption: true, ResumeHandle: handle, ResumeToolCalls: resumed}
 		},
@@ -96,26 +93,41 @@ func (b *realtimeBridgeBackend) policy() realtimeProvider {
 //
 // The list marks no default: a session that names no voice sends none, so the
 // provider's default speaks.
+//
+// TODO: when genai's scoreboard sets RealtimeFunctionality.CatalogVoices for
+// the model, also offer the provider's catalog voices for each voice language,
+// each carrying that language: for Gemini, (*gemini.Client).ListVoices with
+// ListVoicesRequest{Type: prebuilt, LanguageCode: [the language]}, cached per
+// language. Pass the chosen voice ID as RealtimeOptionAudio.Voice.
 func (b *realtimeBridgeBackend) voices(ctx context.Context) ([]voicev3.Voice, error) {
 	p, err := b.newProvider(ctx)
 	if err != nil {
 		return nil, err
 	}
-	score := p.Scoreboard()
+	f := realtimeScore(p, b.model)
 	if err := p.Close(); err != nil {
 		return nil, err
 	}
+	if f == nil {
+		return nil, nil
+	}
+	voices := make([]voicev3.Voice, len(f.Voices))
+	for i, name := range f.Voices {
+		voices[i] = voicev3.Voice{Name: name}
+	}
+	return voices, nil
+}
+
+// realtimeScore returns the scoreboard's realtime functionality of model, or
+// nil when the scoreboard does not measure it.
+func realtimeScore(p genai.Provider, model string) *scoreboard.RealtimeFunctionality {
+	score := p.Scoreboard()
 	for i := range score.Realtime {
-		r := &score.Realtime[i]
-		if r.Realtime != nil && slices.Contains(r.Models, b.model) {
-			voices := make([]voicev3.Voice, len(r.Realtime.Voices))
-			for i, name := range r.Realtime.Voices {
-				voices[i] = voicev3.Voice{Name: name}
-			}
-			return voices, nil
+		if r := &score.Realtime[i]; r.Realtime != nil && slices.Contains(r.Models, model) {
+			return r.Realtime
 		}
 	}
-	return nil, nil
+	return nil
 }
 
 func (b *realtimeBridgeBackend) newProvider(ctx context.Context) (genai.Provider, error) {
@@ -362,8 +374,11 @@ func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 	// well as to the policy's language line, which applySessionPolicy added to
 	// the instruction and which is the only lever on providers without one.
 	audio := &genai.RealtimeOptionAudio{Voice: msg.Voice.Name, OutputLanguage: msg.Voice.Language, OutputTranscription: true}
-	if s.backend.policy().inputTranscription {
-		// InputLanguage hints input transcription only, so it goes with it.
+	// Input transcription is requested wherever genai's scoreboard measured
+	// transcripts without their own usage; a separately billed transcription
+	// model stays off. InputLanguage hints input transcription only, so it goes
+	// with it.
+	if f := realtimeScore(s.provider, s.backend.model); f != nil && f.InputTranscript != scoreboard.InputTranscriptNone && !f.InputTranscriptUsage {
 		audio.InputTranscription, audio.InputLanguage = true, msg.Voice.Language
 	}
 	s.setupOpts = []genai.RealtimeOption{
@@ -374,10 +389,19 @@ func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 		audio,
 	}
 	s.setupMsg = msg
+	// genai rejects a language setting before connecting to a provider without
+	// one; each retry drops one setting.
 	rt, err := s.dial("", nil)
-	if err != nil && rejectsOption(err, "RealtimeOptionAudio.OutputLanguage") {
-		// genai rejects the setting before connecting to a provider without one.
-		audio.OutputLanguage = ""
+retry:
+	for err != nil {
+		switch {
+		case audio.OutputLanguage != "" && rejectsOption(err, "RealtimeOptionAudio.OutputLanguage"):
+			audio.OutputLanguage = ""
+		case audio.InputLanguage != "" && rejectsOption(err, "RealtimeOptionAudio.InputLanguage"):
+			audio.InputLanguage = ""
+		default:
+			break retry
+		}
 		rt, err = s.dial("", nil)
 	}
 	s.mu.Lock()
