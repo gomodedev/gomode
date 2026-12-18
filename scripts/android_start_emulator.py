@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 
 from android_devices import (
     ADB_COMMAND_SECONDS,
@@ -173,75 +174,47 @@ def _emulator_exited(proc: subprocess.Popen, log_path: str) -> str | None:
 
 
 def _wait_for_device(adb: str, emulator_proc: subprocess.Popen, log_path: str) -> int:
-    """Wait for an adb device to become ready and finish booting.
+    """Wait for adb to list the launched AVD, then for it to finish booting.
 
-    Also monitors the emulator process so we can fail fast if it exits
-    early instead of waiting for the full adb timeout.
+    Every poll names the AVD's serial: an unqualified adb command reaches any other connected device, whose
+    boot then passes for the emulator's. Also monitors the emulator process to fail fast if it exits early.
     """
     deadline = time.monotonic() + BOOT_SECONDS
     while time.monotonic() < deadline:
-        # Check if the emulator died.
         msg = _emulator_exited(emulator_proc, log_path)
         if msg:
             print(msg, file=sys.stderr)
             return 1
-
-        # Poll adb with a short timeout so we can re-check the emulator.
         try:
-            subprocess.run(
-                [adb, "wait-for-device"],
-                capture_output=True,
-                timeout=min(5, deadline - time.monotonic()),
-                check=False,
-            )
-            # Connected — now wait for boot.
-            return _wait_for_boot(adb, emulator_proc, log_path, deadline)
-        except subprocess.TimeoutExpired:
-            continue
-
-    print(f"No adb device connected after {BOOT_SECONDS}s.", file=sys.stderr)
-    return 1
-
-
-def _wait_for_boot(adb: str, emulator_proc: subprocess.Popen, log_path: str, deadline: float) -> int:
-    """Wait until the device finishes booting, AndroidWifi has an IPv4 default route, and it is unlocked."""
-    while time.monotonic() < deadline:
-        msg = _emulator_exited(emulator_proc, log_path)
-        if msg:
-            print(msg, file=sys.stderr)
-            return 1
-
-        try:
-            result = subprocess.run(
-                [adb, "shell", "getprop", "sys.boot_completed"],
-                capture_output=True,
-                text=True,
-                timeout=ADB_COMMAND_SECONDS,
-                check=False,
-            )
-            if result.stdout.strip() == "1":
-                serial = _running_avd_serial(adb)
-                if serial is not None:
-                    try:
-                        ensure_emulator_ipv4_route(adb, serial, 5.0)
-                        disable_auto_lock(adb, serial)
-                        unlock_screen(adb, serial)
-                    except (RuntimeError, subprocess.SubprocessError) as error:
-                        print(error, file=sys.stderr)
-                        return 1
-                return 0
-        except subprocess.TimeoutExpired:
-            pass
+            serial = _running_avd_serial(adb)
+        except subprocess.CalledProcessError:
+            # The console may not answer `emu avd name` while the emulator starts.
+            serial = None
+        if serial is not None:
+            return _wait_for_existing_boot(adb, serial, deadline, lambda: _emulator_exited(emulator_proc, log_path))
         time.sleep(2)
 
-    print(f"Device did not finish booting in {BOOT_SECONDS}s.", file=sys.stderr)
+    print(f"Emulator '{AVD_NAME}' did not appear in adb after {BOOT_SECONDS}s.", file=sys.stderr)
     return 1
 
 
-def _wait_for_existing_boot(adb: str, serial: str) -> int:
-    """Wait for an already-running emulator to finish booting, verify its IPv4 route, and unlock it."""
-    deadline = time.monotonic() + BOOT_SECONDS
+def _wait_for_existing_boot(
+    adb: str,
+    serial: str,
+    deadline: float | None = None,
+    exited: Callable[[], str | None] = lambda: None,
+) -> int:
+    """Wait for an emulator to finish booting, verify its IPv4 route, and unlock it.
+
+    `exited` reports why a launched emulator process exited, so the wait fails fast.
+    """
+    if deadline is None:
+        deadline = time.monotonic() + BOOT_SECONDS
     while time.monotonic() < deadline:
+        msg = exited()
+        if msg:
+            print(msg, file=sys.stderr)
+            return 1
         try:
             result = subprocess.run(
                 [adb, "-s", serial, "shell", "getprop", "sys.boot_completed"],
