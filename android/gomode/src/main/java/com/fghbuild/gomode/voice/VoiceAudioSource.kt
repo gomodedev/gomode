@@ -3,8 +3,8 @@
 // VoiceAudioInput owns the process's one selected source. It selects the offered stream (the glasses'
 // microphone, which followGlassesMicrophone offers while they are worn) unless a Bluetooth voice device is
 // connected, and the phone microphone otherwise; VoiceSession routes the phone path to Bluetooth. The voice
-// panel can pick the stream or the phone for the current call (VoiceAudioChoice); a call's end returns the
-// choice to automatic (ConversationVoiceSession). Device recognition (MicrophoneAudioSource) and the WebRTC
+// panel can pick the stream or the phone, during a call or before one (VoiceAudioChoice); a call's end returns
+// the choice to automatic (ConversationVoiceSession). Device recognition (MicrophoneAudioSource) and the WebRTC
 // microphone track (RtcStreamCapture) both follow the selection, so a change during a conversation replaces
 // the source under a running recognizer or peer connection.
 //
@@ -58,7 +58,7 @@ internal sealed interface VoiceAudioSource {
     }
 }
 
-/** How the voice panel chose the source for the current call. */
+/** How the voice panel chose the source until the current or the next call ends. */
 internal enum class VoiceAudioChoice {
     /** The offered stream unless a Bluetooth voice device is connected, the phone otherwise. */
     AUTOMATIC,

@@ -40,8 +40,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -1240,8 +1242,10 @@ class VoicePanelTest {
         composeRule.onNodeWithContentDescription("Calling tool: example_tool…").assertDoesNotExist()
     }
 
+    // Routes that do not fit beside the other controls collapse into one button, whose menu names and checks them,
+    // so the toolbar keeps every control on screen.
     @Test
-    fun audioOutputShowsTheConfirmedRouteAndOffersHeadphones() {
+    fun audioPickerCollapsesIntoAMenuWhenItsTogglesDoNotFit() {
         var selected: Int? = null
         composeRule.setContent {
             MaterialTheme {
@@ -1267,27 +1271,43 @@ class VoicePanelTest {
                     onOpenSettings = {},
                     serviceReconnect = null,
                     onCycleApp = {},
-                    canCycleApps = false,
+                    canCycleApps = true,
                     issues = emptyList(),
                     onDismissIssues = {},
+                    modifier = Modifier.width(360.dp),
                 )
             }
         }
-        composeRule.onNodeWithTag("gomode-voice-audio-1").assertIsOn()
-        for (id in 1..5) {
-            composeRule.onNodeWithTag("gomode-voice-audio-$id").performScrollTo().assertIsDisplayed()
-            composeRule.onNodeWithTag("gomode-voice-audio-icon-$id", useUnmergedTree = true).assertIsDisplayed()
+        val panel = composeRule.onNodeWithTag("gomode-voice-actions").fetchSemanticsNode().boundsInRoot
+        for (tag in listOf("gomode-web-open-settings", "gomode-next-app", "gomode-microphone-mode")) {
+            val bounds =
+                composeRule
+                    .onNodeWithTag(tag)
+                    .assertIsDisplayed()
+                    .fetchSemanticsNode()
+                    .boundsInRoot
+            assertTrue("$tag must fit the toolbar", bounds.right <= panel.right)
         }
+        val end = composeRule.onNodeWithTag("gomode-voice-disconnect").fetchSemanticsNode().boundsInRoot
+        assertTrue(end.right <= panel.right)
+        composeRule.onNodeWithTag("gomode-voice-audio-1").assertDoesNotExist()
+        composeRule.onNodeWithTag("gomode-voice-audio-menu-chevron", useUnmergedTree = true).assertIsDisplayed()
+        capture("audio-menu-closed")
         composeRule
-            .onNodeWithTag("gomode-voice-audio-2")
-            .performScrollTo()
+            .onNodeWithTag("gomode-voice-audio-menu")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Earpiece"))
             .performClick()
+        capture("audio-menu")
+        composeRule.onNodeWithTag("gomode-voice-audio-1").assertIsDisplayed().assertIsSelected()
+        for (id in 2..5) composeRule.onNodeWithTag("gomode-voice-audio-$id").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithText("Headphones").performClick()
         assertEquals(2, selected)
+        composeRule.onNodeWithTag("gomode-voice-audio-1").assertDoesNotExist()
     }
 
-    // Offered glasses show beside the phone routes; picking them moves the selection off the route, and picking a
-    // route moves it back to the phone microphone.
+    // Offered glasses show beside the phone routes, idle or in a call. Picking them moves the selection off the
+    // routes, and picking a route moves it back to the phone microphone; an idle pick holds into the next call.
     @Test
     fun audioPickerOffersTheGlassesMicrophone() {
         val input =
@@ -1304,7 +1324,6 @@ class VoicePanelTest {
         val state =
             mutableStateOf(
                 VoiceState(
-                    connected = true,
                     availableDevices =
                         listOf(
                             AudioDevice(1, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, "Earpiece"),
@@ -1313,6 +1332,7 @@ class VoicePanelTest {
                     selectedDeviceId = 1,
                 ),
             )
+        val width = mutableStateOf(411.dp)
         composeRule.setContent {
             MaterialTheme {
                 VoicePanel(
@@ -1328,33 +1348,40 @@ class VoicePanelTest {
                     canCycleApps = false,
                     issues = emptyList(),
                     onDismissIssues = {},
+                    modifier = Modifier.width(width.value),
                 )
             }
         }
         try {
             composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertDoesNotExist()
-            composeRule.runOnIdle { input.choose(VoiceAudioChoice.PHONE) }
             composeRule.runOnIdle { input.offer(stream) }
-            val glasses = composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertIsDisplayed().assertIsOff()
+            val glasses = composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertIsDisplayed()
             composeRule.onNodeWithTag("gomode-voice-audio-icon-glasses", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithTag("gomode-voice-audio-1").assertIsOn()
-            glasses.performClick().assertIsOn()
-            capture("glasses")
-            assertEquals(stream, input.source.value)
-            composeRule.onNodeWithTag("gomode-voice-audio-1").assertIsOff()
             composeRule.onNodeWithTag("gomode-voice-audio-2").performClick()
             assertEquals(2, selected)
             assertEquals(VoiceAudioSource.PhoneMicrophone, input.source.value)
-            composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertIsOff()
-            // Idle, a route keeps only its output meaning: picks last one call.
-            composeRule.runOnIdle {
-                input.choose(VoiceAudioChoice.AUTOMATIC)
-                state.value = state.value.copy(connected = false)
-            }
-            composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertDoesNotExist()
+            glasses.assertIsOff()
+            glasses.performClick().assertIsOn()
+            assertEquals(stream, input.source.value)
+            composeRule.onNodeWithTag("gomode-voice-audio-1").assertIsOff()
+            capture("glasses-idle")
+            composeRule.runOnIdle { state.value = state.value.copy(connected = true) }
+            glasses.assertIsOn()
+            assertEquals(stream, input.source.value)
             composeRule.onNodeWithTag("gomode-voice-audio-1").performClick()
             assertEquals(1, selected)
+            assertEquals(VoiceAudioSource.PhoneMicrophone, input.source.value)
+            glasses.assertIsOff()
+            // The menu offers the glasses too.
+            composeRule.runOnIdle { width.value = 280.dp }
+            composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertDoesNotExist()
+            composeRule.onNodeWithTag("gomode-voice-audio-menu").performClick()
+            composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertIsNotSelected()
+            composeRule.onNodeWithText("Glasses").performClick()
             assertEquals(stream, input.source.value)
+            composeRule
+                .onNodeWithTag("gomode-voice-audio-menu")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Glasses"))
         } finally {
             composeRule.runOnIdle {
                 input.choose(VoiceAudioChoice.AUTOMATIC)

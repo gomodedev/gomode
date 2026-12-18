@@ -2,6 +2,11 @@
 
 ## Features
 
+- The Android voice toolbar's audio picker offers worn glasses' microphone with an eyeglasses icon, before a call
+  and during one. A pick holds until the next call ends, which returns voice to the automatic choice: the
+  glasses unless a Bluetooth voice device is connected. When the routes do not fit beside the other controls,
+  they collapse into one button that shows the selected route and opens a menu of all of them, so the toolbar
+  no longer overflows.
 - Voice gateways offer **MOSS-Live**, MOSI's full-duplex voice model `moss-live-1.1`, as the `moss-live`
   realtime choice. Set `MOSS_API_KEY`; without it, standalone gateways hide the choice. A copied
   `voice-choices.toml` adds the `[[realtime]]` entry with `provider = "moss"` to offer it.

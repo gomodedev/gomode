@@ -16,6 +16,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -38,11 +39,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconToggleButton
 import androidx.compose.material3.RichTooltip
@@ -52,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -90,8 +95,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -113,6 +120,7 @@ private const val BAR_COUNT = 3
 private const val BAR_MIN_HEIGHT = 4f
 private const val BAR_MAX_HEIGHT = 20f
 private const val BAR_CONTAINER_SIZE = 24
+private const val DISABLED_CONTENT_ALPHA = 0.38f
 private val TranscriptHeight = 220.dp
 
 data class MicrophonePermissionRecovery(
@@ -443,8 +451,9 @@ private fun VoiceToolbar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        // The audio picker takes the width its neighbors leave, and collapses into a menu when that is too little.
         Row(
-            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -454,8 +463,8 @@ private fun VoiceToolbar(
                     devices = voiceState.availableDevices,
                     selectedDeviceId = voiceState.selectedDeviceId,
                     switching = voiceState.audioSwitching || voiceState.connectStatus != null,
-                    started = voiceState.started,
                     onSelect = onSelectDevice,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
             }
             if (voiceState.connected) {
@@ -692,23 +701,69 @@ private fun ConversationPanel(
     }
 }
 
+/**
+ * AudioDevicePicker lists the routes voice can use: the phone's, and the glasses' microphone while worn glasses
+ * offer one. Picking the glasses or a route sets the voice source's choice, which holds until the current or the
+ * next call ends; while voice hears the glasses, no route shows as selected. Each route is a toggle when all of
+ * them fit the width [modifier] allows; otherwise one button shows the selected route and opens a menu of them.
+ */
 @Composable
 internal fun AudioDevicePicker(
     devices: List<AudioDevice>,
     selectedDeviceId: Int?,
     switching: Boolean,
-    started: Boolean,
     onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    // During a call, glasses that voice can hear join Android's routes; while voice hears them, no route shows as
-    // selected. Picks last one call, so none is made while idle.
     val input = (LocalContext.current.applicationContext as GoModeApplication).voiceAudioInput
-    val glasses =
-        input.offered
-            .collectAsState()
-            .value
-            .takeIf { started }
-    val hearsGlasses = started && input.source.collectAsState().value is VoiceAudioSource.Stream
+    val glasses = input.offered.collectAsState().value != null
+    val hearsGlasses = input.source.collectAsState().value is VoiceAudioSource.Stream
+    val routes =
+        buildList {
+            devices.forEach { device ->
+                add(
+                    AudioRoute(
+                        device.id.toString(),
+                        audioDeviceIcon(device.type),
+                        device.name,
+                        selected = !hearsGlasses && device.id == selectedDeviceId,
+                    ) {
+                        if (glasses) input.choose(VoiceAudioChoice.PHONE)
+                        onSelect(device.id)
+                    },
+                )
+            }
+            if (glasses) {
+                add(
+                    AudioRoute("glasses", R.drawable.ic_eyeglasses, "Glasses", hearsGlasses) {
+                        input.choose(VoiceAudioChoice.STREAM)
+                    },
+                )
+            }
+        }
+    BoxWithConstraints(modifier) {
+        if (maxWidth >= LocalMinimumInteractiveComponentSize.current * routes.size) {
+            AudioToggles(routes, switching)
+        } else {
+            AudioMenu(routes, switching)
+        }
+    }
+}
+
+// AudioRoute is one route of AudioDevicePicker; [key] names its test tags.
+private class AudioRoute(
+    val key: String,
+    @param:DrawableRes val icon: Int,
+    val name: String,
+    val selected: Boolean,
+    val onClick: () -> Unit,
+)
+
+@Composable
+private fun AudioToggles(
+    routes: List<AudioRoute>,
+    switching: Boolean,
+) {
     val groupColor = MaterialTheme.colorScheme.surfaceContainerHighest
     Row(
         modifier =
@@ -724,48 +779,90 @@ internal fun AudioDevicePicker(
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        devices.forEach { device ->
-            AudioToggle(
-                selected = !hearsGlasses && device.id == selectedDeviceId,
-                switching = switching,
-                tag = "gomode-voice-audio-${device.id}",
-                icon = audioDeviceIcon(device.type),
-                description = device.name,
-                iconTag = "gomode-voice-audio-icon-${device.id}",
+        routes.forEach { AudioToggle(it, switching) }
+    }
+}
+
+// AudioMenu shows the selected route's icon; its menu names every route and checks the selected one.
+@Composable
+private fun AudioMenu(
+    routes: List<AudioRoute>,
+    switching: Boolean,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selected = routes.firstOrNull { it.selected }
+    Box {
+        // The chevron tells the button apart from the inline route toggles it replaces.
+        Surface(
+            onClick = { expanded = true },
+            enabled = !switching,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier =
+                Modifier.minimumInteractiveComponentSize().testTag("gomode-voice-audio-menu").semantics {
+                    contentDescription = "Audio"
+                    selected?.let { stateDescription = it.name }
+                },
+        ) {
+            Row(
+                Modifier
+                    .height(40.dp)
+                    .padding(start = 8.dp, end = 4.dp)
+                    .alpha(if (switching) DISABLED_CONTENT_ALPHA else 1f),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (started) input.choose(VoiceAudioChoice.PHONE)
-                onSelect(device.id)
+                Icon(painterResource(selected?.icon ?: R.drawable.ic_volume_up), contentDescription = null)
+                Icon(
+                    painterResource(if (expanded) R.drawable.ic_expand_less else R.drawable.ic_expand_more),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp).testTag("gomode-voice-audio-menu-chevron"),
+                )
             }
         }
-        if (glasses != null) {
-            AudioToggle(
-                selected = hearsGlasses,
-                switching = switching,
-                tag = "gomode-voice-audio-glasses",
-                icon = R.drawable.ic_eyeglasses,
-                description = "Glasses",
-                iconTag = "gomode-voice-audio-icon-glasses",
-            ) { input.choose(VoiceAudioChoice.STREAM) }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
+        ) {
+            routes.forEach { route ->
+                DropdownMenuItem(
+                    text = { Text(route.name) },
+                    onClick = {
+                        expanded = false
+                        route.onClick()
+                    },
+                    leadingIcon = { Icon(painterResource(route.icon), contentDescription = null) },
+                    trailingIcon =
+                        if (route.selected) {
+                            { Icon(painterResource(R.drawable.ic_check), contentDescription = null) }
+                        } else {
+                            null
+                        },
+                    enabled = !switching,
+                    modifier =
+                        Modifier.testTag("gomode-voice-audio-${route.key}").semantics {
+                            this.selected =
+                                route.selected
+                        },
+                )
+            }
         }
     }
 }
 
-// One route of AudioDevicePicker: a toggle that shows whether voice uses it.
+// AudioToggle shows whether voice uses [route].
 @Composable
 private fun AudioToggle(
-    selected: Boolean,
+    route: AudioRoute,
     switching: Boolean,
-    tag: String,
-    @DrawableRes icon: Int,
-    description: String,
-    iconTag: String,
-    onClick: () -> Unit,
 ) {
+    val selected = route.selected
     OutlinedIconToggleButton(
-        modifier = Modifier.testTag(tag),
+        modifier = Modifier.testTag("gomode-voice-audio-${route.key}"),
         checked = selected,
         enabled = !switching,
-        onCheckedChange = { onClick() },
+        onCheckedChange = { route.onClick() },
         border =
             if (selected) {
                 BorderStroke(
@@ -784,9 +881,9 @@ private fun AudioToggle(
             ),
     ) {
         Icon(
-            painterResource(icon),
-            contentDescription = description,
-            modifier = Modifier.size(24.dp).testTag(iconTag),
+            painterResource(route.icon),
+            contentDescription = route.name,
+            modifier = Modifier.size(24.dp).testTag("gomode-voice-audio-icon-${route.key}"),
         )
     }
 }

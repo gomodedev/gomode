@@ -316,7 +316,6 @@ internal fun LockedCarCall(
                                     devices = voiceState.availableDevices,
                                     selectedDeviceId = voiceState.selectedDeviceId,
                                     switching = voiceState.audioSwitching,
-                                    started = voiceState.started,
                                     onSelect = onSelectDevice,
                                 )
                             }
