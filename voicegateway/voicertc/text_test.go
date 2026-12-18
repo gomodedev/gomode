@@ -247,6 +247,67 @@ func TestServeTextSession(t *testing.T) {
 				}
 			})
 		}
+		t.Run("client leaving during cold startup cancels the session", func(t *testing.T) {
+			t.Parallel()
+			for _, action := range []string{"disconnect", "overflow", "overflow-disconnect", "session.close"} {
+				t.Run(action, func(t *testing.T) {
+					t.Parallel()
+					ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+					t.Cleanup(cancel)
+					started := make(chan struct{}, 1)
+					model := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+						started <- struct{}{}
+						<-r.Context().Done()
+					}))
+					t.Cleanup(model.Close)
+					p := newLocalStackPool(testlog.New(t), testRuntime)
+					b := p.backend(&voicegateway.PipelineConfig{TextOnly: true, LLM: voicegateway.LLMConfig{ModelConfig: voicegateway.ModelConfig{Provider: "llamacpp", Server: voicegateway.ModelServer(model.URL), Model: "chat"}}})
+					t.Cleanup(func() { _ = b.Close() })
+					done := make(chan error, 1)
+					logDir := t.TempDir()
+					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						done <- serveTextSession(r.Context(), testlog.New(t), w, r, "cancel-loading", logDir, b)
+					}))
+					t.Cleanup(server.Close)
+					conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+					if resp != nil && resp.Body != nil {
+						_ = resp.Body.Close()
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = conn.CloseNow() })
+					writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
+					expectKind(t, ctx, conn, voicev3.MessageKindSessionStatus)
+					select {
+					case <-started:
+					case <-ctx.Done():
+						t.Fatal("provider did not start")
+					}
+					if action != "disconnect" {
+						writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
+						if action == "session.close" {
+							writeMessage(t, ctx, conn, voicev3.SessionClose{Kind: voicev3.MessageKindSessionClose})
+						} else {
+							writeMessage(t, ctx, conn, voicev3.ContextUpdate{Kind: voicev3.MessageKindContextUpdate})
+						}
+					}
+					if action == "disconnect" || action == "overflow-disconnect" {
+						if err := conn.CloseNow(); err != nil {
+							t.Fatal(err)
+						}
+					}
+					select {
+					case err := <-done:
+						if !errors.Is(err, context.Canceled) {
+							t.Fatalf("startup = %v", err)
+						}
+					case <-ctx.Done():
+						t.Fatal("disconnected text session kept waiting on startup")
+					}
+				})
+			}
+		})
 	})
 
 	t.Run("logs abnormal closes", func(t *testing.T) {
