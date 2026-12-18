@@ -85,8 +85,7 @@
 - Android voice picks its microphone by itself, and **Settings** drops **Use glasses microphone for voice**. A
   connected Bluetooth headset or speaker always wins: voice hears and speaks through it. Without one, voice
   hears worn glasses that have a microphone, and the phone otherwise. Even G2 glasses report that they are off
-  only once their temples are folded or they are in the case; laid down open, they still count as worn. The
-  voice panel's audio picker shows a
+  a few seconds after they come off, even with their temples open. The voice panel's audio picker shows a
   glasses icon beside the phone, speaker, and Bluetooth routes during a call while worn glasses offer a
   microphone; picking it or a route overrides that choice until the call ends. While voice hears the glasses,
   replies and thinking music go silent, since their microphone has no echo cancellation; the rest of a reply
@@ -260,7 +259,7 @@
   firmware shows it.
 - In `docs.gomode.dev/guide/android.md`, remove **Use glasses microphone for voice** and say that voice uses a
   connected Bluetooth headset first, then worn glasses with a microphone, then the phone; that Even G2 glasses
-  count as taken off only once folded or in their case; that the glasses
+  count as taken off a few seconds after removal, even with their temples open; that the glasses
   icon in the voice panel's audio picker picks them during a call, for that call; and that replies show without
   speaking while voice hears the glasses.
 - In `docs.gomode.dev/guide/voice.md`, **Discovery**: change the route to `GET /api/voicegateway/v3/voice/choices`.
