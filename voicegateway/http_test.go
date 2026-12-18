@@ -565,6 +565,40 @@ func (b *choiceBridge) ServeTextChoice(_ context.Context, w http.ResponseWriter,
 	return nil
 }
 
+func TestEmbeddedRoutes(t *testing.T) {
+	t.Parallel()
+	handler := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return &fakeMediaBridge{} }, nil)
+	// ServeMux answers an unregistered pattern with this body; every gateway
+	// handler writes its own error.
+	const unmatched = "404 page not found\n"
+	ticketAuth := map[voiceapi.ProtocolVersion][]string{}
+	for rt := range EmbeddedRoutes() {
+		method, path, ok := strings.Cut(rt.Pattern, " ")
+		if !ok || !strings.HasPrefix(path, "/api/voicegateway/"+rt.Version.String()+"/voice/") {
+			t.Fatalf("pattern %q does not belong to %s", rt.Pattern, rt.Version)
+		}
+		if rt.TicketAuth {
+			ticketAuth[rt.Version] = append(ticketAuth[rt.Version], rt.Pattern)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), method, strings.ReplaceAll(path, "{sessionID}", "s"), http.NoBody))
+		if w.Body.String() == unmatched {
+			t.Errorf("%s is not served", rt.Pattern)
+		}
+	}
+	for _, v := range voiceapi.ProtocolVersions() {
+		want := []string{"GET /api/voicegateway/" + v.String() + "/voice/text/browser"}
+		if !slices.Equal(ticketAuth[v], want) {
+			t.Errorf("%s ticket routes = %q, want %q", v, ticketAuth[v], want)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/"+v.String()+"/voice/health", http.NoBody))
+		if w.Body.String() != unmatched {
+			t.Errorf("embedded %s health is served", v)
+		}
+	}
+}
+
 func TestVoiceChoices(t *testing.T) {
 	t.Parallel()
 	t.Run("projects speech modes onto exposed transports", func(t *testing.T) {

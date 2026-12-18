@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
+	"iter"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -93,8 +94,9 @@ func NewHandler(
 // enforces request authentication before dispatch. textSessions may be nil. log
 // receives request failures.
 //
-// Hosts may exempt only the browser text ticket redemption GET from their
-// authentication middleware: that handler authenticates its single-use ticket.
+// Hosts may exempt only the browser text ticket redemption GET, the
+// [Route.TicketAuth] route of [EmbeddedRoutes], from their authentication
+// middleware: that handler authenticates its single-use ticket.
 // Ticket issuance and native text WebSocket handshakes require host authentication.
 func NewEmbeddedHandler(log *slog.Logger, bridge MediaBridgeProvider, textSessions TextSessionServer) http.Handler {
 	return newHandler(log, nil, bridge, textSessions, false, false, nil)
@@ -122,24 +124,16 @@ func newHandler(log *slog.Logger, issuers []TrustedIssuerConfig, bridge MediaBri
 	}
 	mux := http.NewServeMux()
 	for _, version := range voiceapi.ProtocolVersions() {
-		prefix := "/api/voicegateway/" + version.String() + "/voice"
-		// Each route binds its version to the sessions it opens.
-		register := func(pattern string, handle http.HandlerFunc) {
-			mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-				handle(w, r.WithContext(voiceapi.WithProtocolVersion(r.Context(), version)))
+		for i := range gatewayRoutes {
+			rt := &gatewayRoutes[i]
+			if rt.standalone && !includeHealth {
+				continue
+			}
+			// Each route binds its version to the sessions it opens.
+			mux.HandleFunc(rt.pattern(version), func(w http.ResponseWriter, r *http.Request) {
+				rt.handle(h, w, r.WithContext(voiceapi.WithProtocolVersion(r.Context(), version)))
 			})
 		}
-		if includeHealth {
-			register("GET "+prefix+"/health", h.handleHealth)
-		}
-		register("GET "+prefix+"/info", h.handleInfo)
-		register("GET "+prefix+"/choices", h.handleChoices)
-		register("POST "+prefix+"/rtc/offer", h.handleOffer)
-		register("POST "+prefix+"/rtc/{sessionID}/diagnostics", h.handleDiagnostics)
-		register("POST "+prefix+"/rtc/{sessionID}", h.handleClose)
-		register("GET "+prefix+"/text", h.handleTextSession)
-		register("GET "+prefix+"/text/browser", h.handleBrowserTextSession)
-		register("POST "+prefix+"/text/ticket", h.handleTextTicket)
 	}
 
 	// The routes own their error bodies' request IDs, so they normalize the ID
@@ -148,6 +142,70 @@ func newHandler(log *slog.Logger, issuers []TrustedIssuerConfig, bridge MediaBri
 		return apidto.RequestIDHandler(allowTrustedIssuerOrigins(issuers, mux))
 	}
 	return apidto.RequestIDHandler(mux)
+}
+
+// Route is one route that [NewEmbeddedHandler] serves.
+//
+// Immutable.
+type Route struct {
+	// Pattern is the [http.ServeMux] pattern, such as
+	// "POST /api/voicegateway/v3/voice/rtc/offer".
+	Pattern string
+	// Version is the wire contract the route serves.
+	Version voiceapi.ProtocolVersion
+	// TicketAuth reports that the route authenticates its own single-use
+	// ticket. A host may exempt only these routes from its authentication.
+	TicketAuth bool
+}
+
+// EmbeddedRoutes yields every route [NewEmbeddedHandler] serves, for each
+// published version. A host that registers the routes one by one, such as to
+// apply its own authentication or rate limits, follows added routes and
+// retired versions without an edit.
+func EmbeddedRoutes() iter.Seq[Route] {
+	return func(yield func(Route) bool) {
+		for _, version := range voiceapi.ProtocolVersions() {
+			for i := range gatewayRoutes {
+				rt := &gatewayRoutes[i]
+				if rt.standalone {
+					continue
+				}
+				if !yield(Route{Pattern: rt.pattern(version), Version: version, TicketAuth: rt.ticketAuth}) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// gatewayRoute is one route below a version's prefix.
+type gatewayRoute struct {
+	method string
+	path   string
+	// standalone routes are served only by [NewHandler].
+	standalone bool
+	ticketAuth bool
+	handle     func(*handler, http.ResponseWriter, *http.Request)
+}
+
+// pattern returns the [http.ServeMux] pattern of the route for version v.
+func (rt *gatewayRoute) pattern(v voiceapi.ProtocolVersion) string {
+	return rt.method + " /api/voicegateway/" + v.String() + "/voice" + rt.path
+}
+
+// gatewayRoutes is the route table of every handler and of [EmbeddedRoutes].
+//
+// Immutable.
+var gatewayRoutes = []gatewayRoute{
+	{method: http.MethodGet, path: "/health", standalone: true, handle: (*handler).handleHealth},
+	{method: http.MethodGet, path: "/info", handle: (*handler).handleInfo},
+	{method: http.MethodGet, path: "/choices", handle: (*handler).handleChoices},
+	{method: http.MethodPost, path: "/rtc/offer", handle: (*handler).handleOffer},
+	{method: http.MethodPost, path: "/rtc/{sessionID}/diagnostics", handle: (*handler).handleDiagnostics},
+	{method: http.MethodPost, path: "/rtc/{sessionID}", handle: (*handler).handleClose},
+	{method: http.MethodGet, path: "/text", handle: (*handler).handleTextSession},
+	{method: http.MethodGet, path: "/text/browser", ticketAuth: true, handle: (*handler).handleBrowserTextSession},
+	{method: http.MethodPost, path: "/text/ticket", handle: (*handler).handleTextTicket},
 }
 
 // allowTrustedIssuerOrigins permits browser clients hosted by a trusted service

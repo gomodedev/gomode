@@ -114,6 +114,10 @@
   result: an MCP call closes its HTTP response stream, which MCP's Streamable HTTP transport defines as
   cancellation, and a frontend tool sees its abort signal or `cancelGoModeVoiceTool`. `McpClient`'s
   `mcpClient.callTool` takes an optional `AbortSignal` as its fourth argument.
+- `voicegateway.EmbeddedRoutes` yields each route `NewEmbeddedHandler` serves, for every published version,
+  with its `ServeMux` pattern and whether it authenticates its own ticket. A host that registers gateway routes
+  one by one, to apply its own authentication or rate limits, iterates it instead of listing the routes and
+  follows added routes and retired versions without an edit.
 
 ## Upgrading
 - The Even G2 SDK's `G2ArmLink` adds `setAudioNotifications(enabled)`, and `G2GattConnector` opens each link
