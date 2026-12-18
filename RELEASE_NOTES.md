@@ -160,7 +160,7 @@
 
 - `mcp.ToolAnnotations.DestructiveHint` and `OpenWorldHint` are `*bool`. MCP treats an absent hint as true, and
   tools/list dropped a false value, so a tool that set them false still read as destructive and open-world. A
-  host sets `new(false)` where it set `false`, and deletes an explicit `true`, which matches the default.
+  host writes `new(false)` where it wrote `false` and `new(true)` where it wrote `true`; an unset hint stays absent.
 - `mcp.Registry.Tools` takes the request metadata: `Tools(ctx context.Context, meta *mcp.RequestMeta)`.
   tools/list passes the request's `_meta`, so a host can list a tool only for the client capabilities the
   request declares, such as glasses through `mcp.ClientDisplay`. Add the parameter to each registry.
