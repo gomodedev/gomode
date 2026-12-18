@@ -70,7 +70,7 @@ class ServiceShellSessionTest {
             session.ownPage { released++ }
             val authEpoch = session.bearerStore.authEpoch.value
             val revision = session.frontendTools.revision
-            session.discard()
+            session.discard("test")
             assertEquals(1, released)
             assertFalse(session.isCurrentPage(page))
             assertEquals(WebShellLoadState.Discarded, session.state.value.load)
@@ -86,7 +86,7 @@ class ServiceShellSessionTest {
             // The cookie identity keeps native access; a bearer leaves with its page.
             assertEquals(bearer == null, session.bearerStore.authReady.value)
             assertEquals(bearer == null, session.bearerStore.authEpoch.value == authEpoch)
-            session.discard()
+            session.discard("test")
             assertEquals("a discard without a page does nothing", 1, session.state.value.webViewGeneration)
             session.requestPage()
             assertTrue(session.state.value.pageRequested)
@@ -102,7 +102,7 @@ class ServiceShellSessionTest {
         val view = WebView(RuntimeEnvironment.getApplication())
         preparedPage(session, view, bearer = null)
         session.ownPage {}
-        session.discard()
+        session.discard("test")
         session.openPage()
         session.invalidatePageAuthentication()
         session.updateLoad(WebShellLoadState.Loading)
@@ -123,35 +123,42 @@ class ServiceShellSessionTest {
     }
 
     @Test
-    fun aCancelledRebuildReleasesItsPendingPageAndKeepsTheDeclarations() =
+    fun aCancelledRebuildKeepsItsPageUntilItSignsIn() =
         runTest {
             val session = ServiceShellSession(ServiceShellKey("saved", "https://service.test")) {}
             val view = WebView(RuntimeEnvironment.getApplication())
             preparedPage(session, view, bearer = null)
             session.ownPage {}
-            session.discard()
+            session.discard("test")
             val unbuilt = launch(start = CoroutineStart.UNDISPATCHED) { session.rebuildPage { awaitCancellation() } }
-            assertTrue(session.state.value.pageRequested)
             unbuilt.cancelAndJoin()
-            assertFalse("a page not built yet is no longer requested", session.state.value.pageRequested)
+            assertTrue("the page stays requested so it still signs in", session.state.value.pageRequested)
 
             var released = 0
-            val first = launch(start = CoroutineStart.UNDISPATCHED) { session.rebuildPage { awaitCancellation() } }
-            val second = launch(start = CoroutineStart.UNDISPATCHED) { session.rebuildPage { awaitCancellation() } }
             session.openPage()
             session.ownPage { released++ }
             session.invalidatePageAuthentication()
             session.updateLoad(WebShellLoadState.Loading)
-            first.cancelAndJoin()
-            assertEquals("another call still waits for the page", 0, released)
-            second.cancelAndJoin()
-            assertEquals(1, released)
-            assertEquals(WebShellLoadState.Discarded, session.state.value.load)
-            assertFalse(session.state.value.pageRequested)
-            assertTrue(session.frontendTools.needsPage)
-            assertEquals(listOf("select"), session.frontendDeclarations?.map { it.name })
+            assertFalse("a loading page is not discardable", session.discardable)
+            session.updateLoad(WebShellLoadState.Ready)
+            assertFalse("a page signing in is not discardable", session.discardable)
+            val rebuilt = WebView(RuntimeEnvironment.getApplication())
+            rebuilt.loadUrl(session.key.url)
+            prepareSignedInPage(session)
+            session.frontendTools.register(
+                rebuilt,
+                """[{"name":"select","description":"Select","parameters":{}}]""",
+                JSONObject()
+                    .put("document", session.frontendPreparation.document)
+                    .put("token", "identity")
+                    .put("scope", "scope"),
+            )
+            assertTrue(session.discardable)
+            assertEquals(0, released)
+            assertFalse(session.frontendTools.needsPage)
             session.close()
             view.destroy()
+            rebuilt.destroy()
         }
 
     @Test
@@ -167,7 +174,7 @@ class ServiceShellSessionTest {
             val view = WebView(RuntimeEnvironment.getApplication())
             preparedPage(session, view, bearer = null)
             session.ownPage {}
-            session.discard()
+            session.discard("test")
             action(session)
             assertTrue(session.frontendTools.declarations.isEmpty())
             assertFalse(session.frontendTools.needsPage)
@@ -183,7 +190,7 @@ class ServiceShellSessionTest {
         val view = WebView(RuntimeEnvironment.getApplication())
         preparedPage(session, view, bearer = null)
         session.ownPage {}
-        session.discard()
+        session.discard("test")
         val source = entries.getValue(peer)
         source.bearerStore.onNavigation(source.key.url)
         val handler = ServiceAuthMessageHandler(source.bearerStore, { registry.invalidateSharedOrigin(source) }) {}

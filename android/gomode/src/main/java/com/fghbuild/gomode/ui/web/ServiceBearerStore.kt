@@ -48,6 +48,9 @@ internal class ServiceBearerStore(
     val identityEpoch: StateFlow<Long> = _identityEpoch.asStateFlow()
     private var lastBearer: String? = null
 
+    // The current page settled a cookie identity without native access, such as a signed-out account.
+    val signedOut: Boolean get() = trustedPageActive && cookieIdentitySettled && !_authReady.value
+
     fun invalidateIdentity(accountChanged: Boolean = false) {
         if (accountChanged) _identityEpoch.value++
         trustedPageActive = false

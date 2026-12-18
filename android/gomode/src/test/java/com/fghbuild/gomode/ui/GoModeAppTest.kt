@@ -3,6 +3,11 @@ package com.fghbuild.gomode.ui
 
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.sdk.v1.Settings
+import com.fghbuild.gomode.sdk.v1.VoiceGatewaySettings
+import com.fghbuild.gomode.sdk.v1.WebShellSettings
+import com.fghbuild.gomode.service.ServiceReadiness
+import com.fghbuild.gomode.ui.web.ServiceShellState
 import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.voice.AudioDevice
 import com.fghbuild.gomode.voice.VoiceIssueKey
@@ -219,6 +224,29 @@ class GoModeAppTest {
     fun readyServiceAndWebViewNeedNoRecoveryStrip() {
         assertNull(
             shellRecoveryState(bootstrapError = null, webLoadState = WebShellLoadState.Ready, bootstrapFailure = null),
+        )
+    }
+
+    @Test
+    fun settingsOffersNoButtonForAPageThatLoadsWhenItsServerIsSelected() {
+        val ready =
+            ServiceBootstrapState.Ready(
+                Settings(
+                    service = "generic",
+                    apiVersion = 1,
+                    webShell = WebShellSettings(3, emptyList(), VoiceGatewaySettings(required = false)),
+                ),
+            )
+        val discarded = ServiceShellState(bootstrap = ready, load = WebShellLoadState.Discarded)
+        assertNull(serviceRetryTarget(discarded, authReady = false, readiness = ServiceReadiness.NOT_LOADED))
+        assertNull(serviceRetryTarget(ServiceShellState(bootstrap = ready), authReady = false, readiness = null))
+        assertEquals(
+            ServiceRetryTarget.PAGE,
+            serviceRetryTarget(
+                ServiceShellState(bootstrap = ready, load = WebShellLoadState.Failed("offline"), pageRequested = true),
+                authReady = false,
+                readiness = ServiceReadiness.WAITING_FOR_PAGE,
+            ),
         )
     }
 }

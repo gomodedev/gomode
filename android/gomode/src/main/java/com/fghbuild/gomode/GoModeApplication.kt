@@ -241,6 +241,12 @@ class GoModeApplication :
     private fun connectedGlassesExtensions(): ClientExtensions? =
         if (glassesDelegate.isInitialized()) glassesOwner.connectedExtensions else null
 
+    // Trimming must not create the shell owner.
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (serviceShellOwnerDelegate.isInitialized()) serviceShellOwner.onTrimMemory(level)
+    }
+
     override fun onTerminate() {
         if (modelLoadDiagnosticsDelegate.isInitialized()) modelLoadDiagnostics.close()
         if (carDialVoiceOwnerDelegate.isInitialized()) carDialVoiceOwner.close()

@@ -1052,7 +1052,6 @@ private fun GoModeContent(
                         when (retryTargets[entry]) {
                             ServiceRetryTarget.BOOTSTRAP -> entry.reloadBootstrap()
                             ServiceRetryTarget.CATALOG -> onRetryService(entry.key)
-                            ServiceRetryTarget.LOAD -> entry.requestPage()
                             ServiceRetryTarget.PAGE -> entry.reloadWeb()
                             null -> Unit
                         }
@@ -1070,10 +1069,14 @@ private fun GoModeContent(
         key(entry) {
             val entryState by entry.state.collectAsStateWithLifecycle()
             val selected = entry === serviceSession && activeNativeScreen == null && activeURL.isNotBlank()
+            // Voice preparation leaves a discarded page alone: its declarations and cookie access serve
+            // the call, and a frontend tool call rebuilds it.
             LaunchedEffect(entry, selected, prepareAllPages) {
-                if (selected || prepareAllPages) entry.requestPage()
+                if (selected || (prepareAllPages && entry.state.value.load != WebShellLoadState.Discarded)) {
+                    entry.requestPage()
+                }
             }
-            if ((entryState.pageRequested || selected || prepareAllPages) &&
+            if ((entryState.pageRequested || selected) &&
                 entry.key.url.isNotBlank() &&
                 entryState.bootstrap !is ServiceBootstrapState.Error
             ) {
@@ -1098,7 +1101,6 @@ internal enum class ServiceRetryTarget(
 ) {
     BOOTSTRAP("Retry settings"),
     CATALOG("Retry connection"),
-    LOAD("Load page"),
     PAGE("Reload page"),
 }
 
@@ -1109,10 +1111,16 @@ internal fun serviceRetryTarget(
 ): ServiceRetryTarget? =
     when {
         (state.load as? WebShellLoadState.Failed)?.canRetry == false -> null
+
         state.bootstrap !is ServiceBootstrapState.Ready -> ServiceRetryTarget.BOOTSTRAP
-        state.load != WebShellLoadState.Ready && !state.pageRequested -> ServiceRetryTarget.LOAD
+
+        // A page never loaded or discarded loads when its server is selected, so Settings offers no button for it.
+        !state.pageRequested && state.load != WebShellLoadState.Ready -> null
+
         state.load != WebShellLoadState.Ready || !authReady -> ServiceRetryTarget.PAGE
+
         readiness != null && readiness != ServiceReadiness.READY -> ServiceRetryTarget.CATALOG
+
         else -> null
     }
 

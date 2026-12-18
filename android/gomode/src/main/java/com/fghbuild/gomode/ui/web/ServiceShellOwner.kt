@@ -1,7 +1,20 @@
 // Owns retained service pages and their catalog across calls and Activity replacement.
+//
+// Only the shown page and the most recently shown stay live, LIVE_PAGE_CAP in all; the active
+// service's page ranks next to the shown one, so a call's target outlives a voice server switch in
+// the background. The cap drops to 1 on a low-RAM device, or when ActivityManager reports low memory
+// as a hidden page would stay live. TRIM_MEMORY_BACKGROUND discards every page not shown, and so do the
+// running levels Android 13 still delivers. After TRIM_MEMORY_UI_HIDDEN, each hidden page is discarded
+// once it freezes, until a page shows again. Every discard keeps a page still loading or signing in
+// (see ServiceShellSession.discardable) and is logged with its reason. Voice preparation loads the saved
+// pages that never loaded, so each settles its identity, but leaves discarded pages alone: their
+// declarations and cookie access serve the call, and a frontend tool call rebuilds its page.
 package com.fghbuild.gomode.ui.web
 
+import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.os.SystemClock
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
@@ -30,6 +43,9 @@ import kotlinx.coroutines.launch
 
 private const val BOOTSTRAP_RETRY_INITIAL_MS = 1_000L
 private const val BOOTSTRAP_RETRY_MAX_MS = 30_000L
+private const val LIVE_PAGE_CAP = 3
+private const val LOW_MEMORY_LIVE_PAGE_CAP = 1
+private const val MIB = 1024 * 1024
 
 internal enum class ServiceCallStage { PAGE, SIGN_IN, TOOLS, FRONTEND }
 
@@ -55,6 +71,11 @@ internal class ServiceShellOwner(
 
     private var settingsJob: Job? = null
     private val networkMonitor = DefaultNetworkMonitor(context)
+    private val activityManager = context.getSystemService(ActivityManager::class.java)
+
+    // Set by TRIM_MEMORY_UI_HIDDEN until a page shows again; hidden pages are then discarded as they freeze.
+    private var uiHidden = false
+    private var freezeCheck: Job? = null
 
     // Cold dial construction must not start page/network work before Telecom ownership.
     fun start() {
@@ -152,6 +173,14 @@ internal class ServiceShellOwner(
                     }
                 }
             }
+            launch {
+                combine(
+                    entry.state,
+                    entry.bearerStore.authEpoch,
+                    entry.bearerStore.authReady,
+                    entry.frontendPreparation.ready,
+                ) { _, _, _, _ -> }.collect { retainPages() }
+            }
             entry.state
                 .map { Triple(it.pageRequested, it.webViewGeneration, it.webReloadToken) }
                 .distinctUntilChanged()
@@ -169,7 +198,10 @@ internal class ServiceShellOwner(
         val key = ServiceShellKey(settings.activeServiceId, settings.activeServiceURL)
         val current = state.first { key in it.entries }.entries
         val target = current.getValue(key)
-        current.values.filter { it.key.url.isNotBlank() }.forEach { it.requestPage() }
+        target.requestPage()
+        current.values
+            .filter { it.key.url.isNotBlank() && it.state.value.load != WebShellLoadState.Discarded }
+            .forEach { it.requestPage() }
         val ready =
             target.state.first {
                 it.load == WebShellLoadState.Ready ||
@@ -193,6 +225,78 @@ internal class ServiceShellOwner(
             check(entries[key] === target) { "Saved service changed during preparation" }
             if (target.isFrontendReady && catalog.isReady(key)) return target
         }
+    }
+
+    // Applies Android's memory trim [level] to the live pages.
+    fun onTrimMemory(level: Int) {
+        if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            uiHidden = true
+            retainPages()
+            return
+        }
+        val name =
+            when (level) {
+                ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> "TRIM_MEMORY_BACKGROUND"
+                else -> "trim level $level"
+            }
+        entries.values
+            .filter { !it.state.value.shown && it.discardable }
+            .forEach { it.discard("$name discards every page not shown") }
+    }
+
+    // Discards the live pages beyond the cap and, after TRIM_MEMORY_UI_HIDDEN, the frozen ones.
+    private fun retainPages() {
+        val live = entries.values.filter { it.hasPage }
+        if (live.any { it.state.value.shown }) uiHidden = false
+        if (uiHidden) {
+            live
+                .filter { !it.state.value.shown && it.frozen && it.discardable }
+                .forEach { it.discard("frozen after TRIM_MEMORY_UI_HIDDEN") }
+        }
+        val settings = state.value.settings
+        val active = ServiceShellKey(settings.activeServiceId, settings.activeServiceURL)
+        val ranked =
+            live
+                .filter { it.hasPage }
+                .sortedWith(
+                    compareByDescending<ServiceShellSession> { it.state.value.shown }
+                        .thenByDescending { it.key == active }
+                        .thenByDescending { it.lastShownAt },
+                )
+        if (ranked.size > 1) {
+            val (cap, reason) = liveCap()
+            ranked.drop(cap).filter { it.discardable }.forEach { it.discard(reason) }
+        }
+        scheduleFreezeCheck()
+    }
+
+    // Reads the memory signals only as a hidden page would stay live.
+    private fun liveCap(): Pair<Int, String> {
+        if (activityManager.isLowRamDevice) return LOW_MEMORY_LIVE_PAGE_CAP to "low-RAM device keeps 1 live page"
+        val memory = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
+        if (memory.lowMemory || memory.availMem < memory.threshold) {
+            return LOW_MEMORY_LIVE_PAGE_CAP to
+                "low memory keeps 1 live page: ${memory.availMem / MIB} MiB available, " +
+                "threshold ${memory.threshold / MIB} MiB"
+        }
+        return LIVE_PAGE_CAP to "more than $LIVE_PAGE_CAP live pages"
+    }
+
+    private fun scheduleFreezeCheck() {
+        freezeCheck?.cancel()
+        freezeCheck = null
+        if (!uiHidden) return
+        val now = SystemClock.elapsedRealtime()
+        val next =
+            entries.values
+                .mapNotNull { it.freezesAt }
+                .filter { it > now }
+                .minOrNull() ?: return
+        freezeCheck =
+            scope.launch {
+                delay(next - now)
+                retainPages()
+            }
     }
 
     fun setVoiceConnected(connected: Boolean) {

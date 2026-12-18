@@ -18,6 +18,7 @@ import com.fghbuild.gomode.sdk.v1.WebShellSettings
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.testing.jsonResponse
 import com.fghbuild.gomode.ui.ServiceBootstrapState
+import com.fghbuild.gomode.ui.web.PAGE_FREEZE_DELAY_MS
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.gomode.ui.web.WebShellLoadState
@@ -67,6 +68,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -1600,8 +1603,8 @@ class ServiceCatalogTest {
                         }
 
                         val authorization = catalog.authorization(cookie.key)
-                        cookie.discard()
-                        bearer.discard()
+                        cookie.discard("test")
+                        bearer.discard("test")
                         catalog.state.first { it[bearer.key]?.readiness == ServiceReadiness.NOT_LOADED }
                         assertEquals(ServiceReadiness.READY, catalog.state.value[cookie.key]?.readiness)
                         assertTrue(catalog.isReady(cookie.key))
@@ -1658,7 +1661,7 @@ class ServiceCatalogTest {
                             )
                         }
 
-                        // No page arrives: the call times out and releases its page request.
+                        // No page arrives: the call times out, and the page stays requested so it still signs in.
                         val unbuilt = frontendCall("select")
                         cookie.state.first { it.pageRequested }
                         assertEquals(
@@ -1669,7 +1672,7 @@ class ServiceCatalogTest {
                                 .getValue("error")
                                 .jsonPrimitive.content,
                         )
-                        assertFalse(cookie.state.value.pageRequested)
+                        assertTrue(cookie.state.value.pageRequested)
                         assertEquals(WebShellLoadState.Discarded, cookie.state.value.load)
                         assertTrue(cookie.frontendTools.needsPage)
                         assertTrue(catalog.isReady(cookie.key))
@@ -1717,6 +1720,85 @@ class ServiceCatalogTest {
                         views.forEach { it.destroy() }
                         cookies.removeAllCookies(null)
                     }
+                }
+            }
+        }
+
+    @Test
+    fun `a frozen hidden page is discarded and rebuilt for a frontend call`() =
+        runTest {
+            Fixture("Cookie").use { fixture ->
+                val cookies = CookieManager.getInstance()
+                val entry = fixture.entry("cookie", authenticated = false)
+                cookies.setCookie(entry.key.url, "session=cookie; path=/")
+                entry.openPage()
+                var released = 0
+                entry.ownPage { released++ }
+                prepareSignedInPage(entry)
+                val frozen = DeferredWebView(entry.key.url, entry.frontendTools)
+                entry.frontendTools.register(
+                    frozen,
+                    """[{"name":"select","description":"Select","parameters":{"type":"object"}}]""",
+                    org.json
+                        .JSONObject()
+                        .put("document", entry.frontendPreparation.document)
+                        .put("token", "identity")
+                        .put("scope", "scope"),
+                )
+                val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                try {
+                    catalog.reconcile(mapOf(entry.key to entry), emptyMap())
+                    catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.READY }
+                    entry.pageVisibilityChanged(visible = false, paused = true)
+                    ShadowSystemClock.advanceBy(Duration.ofMillis(PAGE_FREEZE_DELAY_MS))
+                    assertTrue(entry.frozen)
+
+                    // A call waiting on real MCP reconnection runs its deadline in real time.
+                    val selected =
+                        async(Dispatchers.Default) {
+                            requireNotNull(
+                                catalog.execute(
+                                    "dispatch_service_tool",
+                                    buildJsonObject {
+                                        put("server_id", "cookie")
+                                        put("kind", "frontend")
+                                        put("tool", "select")
+                                        put("arguments", buildJsonObject {})
+                                    },
+                                    "conversation",
+                                ) { true },
+                            )
+                        }
+                    entry.state.first { it.pageRequested }
+                    assertEquals(1, released)
+                    assertTrue(entry.frontendTools.needsPage)
+
+                    // Stand in for the page the shell owner builds.
+                    entry.openPage()
+                    entry.ownPage {}
+                    entry.invalidatePageAuthentication()
+                    entry.updateLoad(WebShellLoadState.Loading)
+                    prepareSignedInPage(entry)
+                    val rebuilt = DeferredWebView(entry.key.url, entry.frontendTools)
+                    entry.frontendTools.register(
+                        rebuilt,
+                        """[{"name":"select","description":"Select","parameters":{"type":"object"}}]""",
+                        org.json
+                            .JSONObject()
+                            .put("document", entry.frontendPreparation.document)
+                            .put("token", "identity")
+                            .put("scope", "scope"),
+                    )
+                    rebuilt.invoked.await()
+                    rebuilt.complete("""{"source":"rebuilt"}""")
+                    assertEquals("rebuilt", selected.await().resultString("source"))
+                    assertFalse("the frozen page never ran the tool", frozen.invoked.isCompleted)
+                    rebuilt.destroy()
+                } finally {
+                    catalog.close()
+                    entry.close()
+                    frozen.destroy()
+                    cookies.removeAllCookies(null)
                 }
             }
         }

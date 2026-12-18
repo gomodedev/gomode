@@ -26,15 +26,21 @@
 // and pending frontend calls. Only its frontend declarations stay, listed for the model but needing
 // a page to run, and a settled cookie identity keeps native access, since cookies and the HTTP cache
 // live app-wide. Requesting the page builds a fresh one, which keeps those declarations until it
-// registers its own; the owner decides when to discard.
+// registers its own. ServiceShellOwner decides when to discard; it leaves a page that is still
+// loading or signing in, since discarding it would strand its service without access. A page
+// paused PAGE_FREEZE_DELAY_MS ago is frozen: Blink stops it about a minute after it is hidden
+// (kStopInBackground), so it can neither sign in nor answer a tool.
 //
 // A frontend tool call to a discarded page rebuilds it through rebuildPage(). The new page is never
 // paused before it is attached: WebView reports a never-attached, unpaused page as visible, so Blink
 // runs it without a window and does not freeze it, even in a background call with no Activity. It
 // still has no native UI, focus, audio, or media capture, like every hidden page. Opening the service
-// attaches that page instead of building another. Go Mode does not support bearer-only services (see
-// ServiceBearerStore): without a settled cookie identity, a discarded service has no MCP access or
-// tool list, and its tools return only once its page is opened.
+// attaches that page instead of building another. A call that times out or is cancelled leaves the
+// page loading, so it still signs in and restores the service's access; the owner discards it later.
+// A frontend tool call to a frozen page discards it first, then rebuilds it the same way. Go Mode
+// does not support bearer-only services (see ServiceBearerStore): without a settled cookie identity,
+// a discarded service has no MCP access or tool list, and its tools return only once its page is
+// opened.
 //
 // Frontend tools dispatch only through their owning entry while native access is ready. Not-ready
 // signals, preparation-owner replacement, identity changes, page replacement, and failed main-frame
@@ -59,6 +65,9 @@ import kotlinx.coroutines.flow.update
 
 private const val TAG = "GoModeServiceShell"
 
+// Blink freezes a page about a minute after it is hidden (kStopInBackground).
+internal const val PAGE_FREEZE_DELAY_MS = 60_000L
+
 internal data class ServiceShellKey(
     val serviceID: String,
     val url: String,
@@ -71,6 +80,8 @@ internal data class ServiceShellState(
     val webReloadToken: Int = 0,
     val webViewGeneration: Long = 0,
     val pageRequested: Boolean = false,
+    // The live page shows in a started shell.
+    val shown: Boolean = false,
     val navigationURL: String? = null,
     val attentionRequired: Boolean = false,
 )
@@ -104,7 +115,38 @@ internal class ServiceShellSession(
     private var releasePage: (() -> Unit)? = null
     private var webPage: ServiceWebPage? = null
     private var webPageGeneration = -1L
-    private var rebuildCalls = 0
+
+    // Elapsed realtime at which the live page was last paused while hidden; null while it shows or runs
+    // unpaused, such as a rebuilt page never attached.
+    private var pausedAt: Long? = null
+
+    // Elapsed realtime at which the live page last stopped showing, or MAX_VALUE while it shows; 0 when
+    // never shown. The owner keeps the most recently shown pages live.
+    var lastShownAt = 0L
+        private set
+
+    // Whether this service holds a live page.
+    val hasPage: Boolean get() = releasePage != null
+
+    // Whether the live page was paused long enough for Blink to freeze it.
+    val frozen: Boolean get() = freezesAt?.let { it <= SystemClock.elapsedRealtime() } == true
+
+    // When the live, paused page freezes; null while it shows or runs unpaused.
+    val freezesAt: Long? get() = pausedAt?.takeIf { hasPage }?.plus(PAGE_FREEZE_DELAY_MS)
+
+    // Whether the owner may discard the live page: it loaded and prepared its frontend, or settled a
+    // signed-out identity, or froze. A page still loading or signing in stays, so a discard cannot strand
+    // its service without access; a failed page stays to show its failure.
+    val discardable: Boolean
+        get() =
+            hasPage &&
+                (
+                    frozen ||
+                        (
+                            state.value.load == WebShellLoadState.Ready &&
+                                (isFrontendReady || bearerStore.signedOut)
+                        )
+                )
 
     suspend fun awaitFrontendReady(identity: Long) {
         combine(state, bearerStore.authReady, frontendPreparation.ready, bearerStore.identityEpoch) { _, _, _, epoch ->
@@ -128,24 +170,26 @@ internal class ServiceShellSession(
     }
 
     // Requests a page for a frontend tool call of a discarded one, then returns what [ready] returns once
-    // the call can dispatch. When the last waiting call ends while the page has not registered its tools
-    // and was never attached, the pending page is released and the service is discarded again.
+    // the call can dispatch. The page stays requested when the call ends first, so it still signs in.
     suspend fun <T> rebuildPage(ready: suspend () -> T): T {
         check(active && frontendTools.needsPage) { "No discarded page to rebuild" }
         val started = SystemClock.elapsedRealtime()
-        rebuildCalls++
-        try {
-            requestPage()
-            return ready().also {
-                val elapsed = SystemClock.elapsedRealtime() - started
-                Log.i(TAG, "Rebuilt ${key.serviceID} page for a frontend tool in $elapsed ms")
-            }
-        } finally {
-            rebuildCalls--
-            if (rebuildCalls == 0 && frontendTools.needsPage && webPage?.unattached != false) {
-                if (releasePage == null) mutableState.update { it.copy(pageRequested = false) } else discard()
-            }
+        requestPage()
+        return ready().also {
+            val elapsed = SystemClock.elapsedRealtime() - started
+            Log.i(TAG, "Rebuilt ${key.serviceID} page for a frontend tool in $elapsed ms")
         }
+    }
+
+    // Called by the live page when it shows or hides; [paused] when hiding paused it.
+    fun pageVisibilityChanged(
+        visible: Boolean,
+        paused: Boolean,
+    ) {
+        val now = SystemClock.elapsedRealtime()
+        if (state.value.shown || visible) lastShownAt = if (visible) Long.MAX_VALUE else now
+        pausedAt = if (paused) pausedAt ?: now else null
+        mutableState.update { it.copy(shown = visible) }
     }
 
     fun ownPage(release: () -> Unit) {
@@ -294,10 +338,11 @@ internal class ServiceShellSession(
     }
 
     // A no-op without a live page. Declarations stay from a prepared page, or from a discarded one while
-    // its replacement prepares.
-    fun discard() {
+    // its replacement prepares. [reason] is logged, so a device run can follow the retention policy.
+    fun discard(reason: String) {
         if (!active) return
         val release = releasePage ?: return
+        Log.i(TAG, "Discarded ${key.serviceID} page: $reason")
         val retain = isFrontendReady || frontendTools.needsPage
         frontendPreparation.navigate()
         bearerStore.discard()
@@ -305,11 +350,14 @@ internal class ServiceShellSession(
         pageGeneration++
         releasePage = null
         webPage = null
+        pausedAt = null
+        if (state.value.shown) lastShownAt = SystemClock.elapsedRealtime()
         mutableState.update {
             it.copy(
                 load = WebShellLoadState.Discarded,
                 webViewGeneration = it.webViewGeneration + 1,
                 pageRequested = false,
+                shown = false,
                 attentionRequired = false,
             )
         }

@@ -17,7 +17,8 @@
 // ready without reconnecting, and its declarations list the frontend tools the page left; a
 // bearer-only one is not loaded until a new page signs in. A call to one of those frontend tools
 // rebuilds the page, waits until the participant reconnects with it, then dispatches, all within the
-// invocation's deadline. A tool the rebuilt page no longer declares answers unavailable.
+// invocation's deadline; a frozen hidden page is discarded first and rebuilt the same way. A tool the
+// rebuilt page no longer declares answers unavailable.
 package com.fghbuild.gomode.service
 
 import android.util.Log
@@ -346,6 +347,10 @@ internal class ServiceCatalog(
         val directKind = if (direct) (if (name in declared.frontendNames) "frontend" else "mcp") else null
         val frontend =
             directKind == "frontend" || (name == DISPATCH_TOOL && args["kind"]?.jsonPrimitive?.content == "frontend")
+        // Blink froze the hidden page, so it cannot answer; a rebuilt page can.
+        if (frontend && participant.entry.frozen && isReady(active)) {
+            participant.entry.discard("frozen when its frontend tool was called")
+        }
         // A bearer-only service has no access while discarded, so it is not ready and cannot rebuild.
         if (!frontend || !participant.entry.frontendTools.needsPage || !isReady(active)) {
             return executeOn(participant, name, args, id, directKind, query, sessionID, locale, isCurrent)

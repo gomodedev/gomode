@@ -68,7 +68,7 @@ class DiscardedPageRebuildTest {
                     }
                 }
                 onMain {
-                    entry.discard()
+                    entry.discard("test")
                     assertEquals(WebShellLoadState.Discarded, entry.state.value.load)
                     assertTrue(entry.frontendTools.needsPage)
                     assertTrue("a cookie identity keeps native access", owner.catalog.isReady(entry.key))

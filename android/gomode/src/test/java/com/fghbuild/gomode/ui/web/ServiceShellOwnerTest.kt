@@ -1,25 +1,33 @@
-// Verifies bounded page and manifest recovery across startup failures and route changes.
+// Verifies bounded page and manifest recovery across startup failures and route changes, and live-page retention.
 package com.fghbuild.gomode.ui.web
 
+import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.net.ConnectivityManager
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,6 +39,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -237,6 +247,247 @@ class ServiceShellOwnerTest {
                 Dispatchers.resetMain()
             }
         }
+
+    @Test
+    @Config(
+        shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class],
+        instrumentedPackages = ["androidx.webkit"],
+    )
+    fun theCapKeepsTheShownPageAndTheMostRecentlyShown() =
+        runTest {
+            livePages().use { pages ->
+                pages.showInOrder()
+                pages.settleAll()
+                assertEquals(pages.entries.takeLast(3), pages.live())
+                pages.entries.take(2).forEach { assertEquals(WebShellLoadState.Discarded, it.state.value.load) }
+            }
+        }
+
+    @Test
+    @Config(
+        shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class],
+        instrumentedPackages = ["androidx.webkit"],
+    )
+    fun aLowRamDeviceOrLowMemoryKeepsOnlyTheShownPage() =
+        runTest {
+            val manager = shadowOf(RuntimeEnvironment.getApplication().getSystemService(ActivityManager::class.java))
+            val lowMemory =
+                listOf(
+                    { manager.setIsLowRamDevice(true) },
+                    { manager.setMemoryInfo(ActivityManager.MemoryInfo().apply { lowMemory = true }) },
+                    {
+                        manager.setMemoryInfo(
+                            ActivityManager.MemoryInfo().apply {
+                                availMem = 100
+                                threshold = 200
+                            },
+                        )
+                    },
+                )
+            for (signal in lowMemory) {
+                signal()
+                livePages().use { pages ->
+                    pages.showInOrder()
+                    pages.settleAll()
+                    assertEquals(listOf(pages.shown), pages.live())
+                }
+                manager.setIsLowRamDevice(false)
+                manager.setMemoryInfo(ActivityManager.MemoryInfo())
+            }
+        }
+
+    @Test
+    @Config(
+        shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class],
+        instrumentedPackages = ["androidx.webkit"],
+    )
+    fun aTimedOutRebuildKeepsItsPageUntilItSignsIn() =
+        runTest {
+            val manager = shadowOf(RuntimeEnvironment.getApplication().getSystemService(ActivityManager::class.java))
+            manager.setIsLowRamDevice(true)
+            try {
+                livePages().use { pages ->
+                    pages.showInOrder()
+                    pages.settleAll()
+                    val rebuilt = pages.entries.first()
+                    assertTrue(rebuilt.frontendTools.needsPage)
+                    launch { rebuilt.rebuildPage { awaitCancellation() } }.also {
+                        runCurrent()
+                        it.cancelAndJoin()
+                    }
+                    runCurrent()
+                    assertEquals(listOf(rebuilt, pages.shown), pages.live().sortedBy { pages.entries.indexOf(it) })
+                    rebuilt.updateLoad(WebShellLoadState.Ready)
+                    runCurrent()
+                    assertTrue("a loaded page signing in stays", rebuilt.hasPage)
+                    prepareSignedInPage(rebuilt)
+                    runCurrent()
+                    assertEquals(listOf(pages.shown), pages.live())
+                }
+            } finally {
+                manager.setIsLowRamDevice(false)
+            }
+        }
+
+    @Test
+    @Config(
+        shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class],
+        instrumentedPackages = ["androidx.webkit"],
+    )
+    fun backgroundAndRunningTrimLevelsDiscardEveryPageNotShown() =
+        runTest {
+            @Suppress("DEPRECATION") // Android 13, this app's minSdk, still delivers the running levels.
+            val levels =
+                listOf(
+                    ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
+                    ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
+                    ComponentCallbacks2.TRIM_MEMORY_COMPLETE,
+                )
+            for (level in levels) {
+                livePages().use { pages ->
+                    pages.showInOrder()
+                    pages.settleAll()
+                    val loading = pages.entries.first()
+                    loading.requestPage()
+                    runCurrent()
+                    assertTrue(loading.hasPage)
+                    pages.owner.onTrimMemory(level)
+                    assertEquals("level $level", listOf(loading, pages.shown), pages.live())
+                }
+            }
+        }
+
+    @Test
+    @Config(
+        shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class],
+        instrumentedPackages = ["androidx.webkit"],
+    )
+    fun uiHiddenDiscardsHiddenPagesAsTheyFreezeUntilAPageShows() =
+        runTest {
+            livePages().use { pages ->
+                pages.showInOrder()
+                pages.settleAll()
+                val (oldest, recent, shown) = pages.live()
+                // Go Mode leaves the screen.
+                pages.hide(shown)
+                pages.owner.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+                assertEquals("no hidden page froze yet", 3, pages.live().size)
+                // The older hidden pages freeze first; the page shown last freezes a second later.
+                pages.elapse(PAGE_FREEZE_DELAY_MS - 1_000)
+                assertEquals(listOf(shown), pages.live())
+                assertEquals(WebShellLoadState.Discarded, oldest.state.value.load)
+                assertEquals(WebShellLoadState.Discarded, recent.state.value.load)
+
+                pages.show(shown)
+                pages.hide(shown)
+                pages.elapse(PAGE_FREEZE_DELAY_MS)
+                assertEquals("showing a page ends the trim", listOf(shown), pages.live())
+            }
+        }
+
+    @Test
+    @Config(
+        shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class],
+        instrumentedPackages = ["androidx.webkit"],
+    )
+    fun voicePreparationLeavesDiscardedPagesAlone() =
+        runTest {
+            livePages().use { pages ->
+                pages.showInOrder()
+                pages.settleAll()
+                pages.owner.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+                val discarded = pages.entries.dropLast(1)
+                discarded.forEach { assertEquals(WebShellLoadState.Discarded, it.state.value.load) }
+                val preparation =
+                    launch { pages.owner.prepareCall(pages.settings.settings.value) {} }
+                runCurrent()
+                discarded.forEach {
+                    assertFalse(it.state.value.pageRequested)
+                    assertFalse(it.hasPage)
+                }
+                assertTrue(pages.shown.hasPage)
+                preparation.cancelAndJoin()
+            }
+        }
+
+    // Five saved services, each with a page the owner built; the last one is active.
+    private suspend fun TestScope.livePages(): LivePages {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val server = MockWebServer()
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = MockResponse().setBody(SETTINGS_JSON)
+            }
+        server.start()
+        val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
+        val ids = (0 until 5).map { settings.addService("Service $it", server.url("/$it/").toString()) }
+        settings.switchService(ids.last())
+        settings.settings.first { it.activeServiceId == ids.last() && it.services.size == ids.size }
+        val owner = ServiceShellOwner(RuntimeEnvironment.getApplication(), settings, glassesExtensions = { null })
+        owner.start()
+        runCurrent()
+        val entries = ids.map { id -> owner.entries.values.single { it.key.serviceID == id } }
+        entries.forEach { it.requestPage() }
+        runCurrent()
+        check(entries.all { it.hasPage })
+        return LivePages(this, server, settings, owner, entries)
+    }
+
+    private class LivePages(
+        private val test: TestScope,
+        private val server: MockWebServer,
+        val settings: SettingsRepository,
+        val owner: ServiceShellOwner,
+        val entries: List<ServiceShellSession>,
+    ) : AutoCloseable {
+        private val context = RuntimeEnvironment.getApplication()
+        private val attachments = mutableMapOf<ServiceShellSession, Any>()
+
+        val shown get() = entries.last()
+
+        // Shows each page a second after the previous one, leaving the last one shown.
+        fun showInOrder() {
+            entries.forEach { entry ->
+                ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+                show(entry)
+                if (entry !== shown) hide(entry)
+            }
+        }
+
+        fun show(entry: ServiceShellSession) {
+            val attachment = attachments.getOrPut(entry) { Any() }
+            val page = entry.page(context)
+            page.attach(attachment, context, WebMediaPermissions(context), {}, {}, {}, {})
+            page.setHostVisible(attachment, true)
+            test.runCurrent()
+        }
+
+        fun hide(entry: ServiceShellSession) {
+            entry.page(context).setHostVisible(attachments.getValue(entry), false)
+            test.runCurrent()
+        }
+
+        fun settleAll() {
+            entries.forEach(::prepareSignedInPage)
+            test.runCurrent()
+        }
+
+        // Advances the clock Blink and the owner read.
+        fun elapse(ms: Long) {
+            ShadowSystemClock.advanceBy(Duration.ofMillis(ms))
+            test.advanceTimeBy(ms)
+            test.runCurrent()
+        }
+
+        // The services holding a live page, in saved order.
+        fun live() = entries.filter { it.hasPage }
+
+        override fun close() {
+            owner.close()
+            server.shutdown()
+            Dispatchers.resetMain()
+        }
+    }
 
     private companion object {
         const val SETTINGS_JSON = """

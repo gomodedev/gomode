@@ -123,6 +123,14 @@
   with its `ServeMux` pattern and whether it authenticates its own ticket. A host that registers gateway routes
   one by one, to apply its own authentication or rate limits, iterates it instead of listing the routes and
   follows added routes and retired versions without an edit.
+- Android keeps at most 3 server pages live: the shown page, the active server's, and the most recently shown.
+  It keeps 1 on a low-RAM device or when Android reports low memory. Android's `TRIM_MEMORY_BACKGROUND`
+  releases every page not shown; after `TRIM_MEMORY_UI_HIDDEN`, each hidden page is released about a minute
+  after it was hidden, once Chromium has frozen it. A released server keeps its cookies, its sign-in, and its
+  frontend tools: a frontend tool call rebuilds its page in the background, as does a call to a frozen hidden
+  page. Opening a released server loads its page fresh, so its in-page state, such as scroll position or an
+  unsaved form, is gone. Starting voice no longer reloads a released page. Settings no longer offers "Load page"
+  for a released or never-loaded server; selecting the server loads its page.
 
 ## Upgrading
 - Android Go Mode requires each host to sign its page in with cookies, which `gomodeAuth`'s `authChanged`

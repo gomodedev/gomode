@@ -705,6 +705,7 @@ internal class ServiceWebPage(
             webView.clearFocus()
             if (!unattached) webView.onPause()
         }
+        serviceSession.pageVisibilityChanged(visible, paused = !visible && !unattached)
         // Android may answer while the page is hidden; decide once capture is allowed again.
         if (nativeAllowed) mediaPermissions.settle()
     }
