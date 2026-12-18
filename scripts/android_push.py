@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install and launch the release Go Mode APK on a selected Android device."""
+"""Install and launch the release or debug Go Mode APK on a selected Android device."""
 
 import os
 import subprocess
@@ -9,6 +9,9 @@ from android_devices import adb_path, claim_device, ready_device_serials
 
 
 def main() -> int:
+    build = sys.argv[1] if len(sys.argv) > 1 else "release"
+    if build not in ("release", "debug"):
+        raise RuntimeError(f"Unknown build: {build}")
     adb = adb_path()
     ready = ready_device_serials(adb)
     requested = os.environ.get("ANDROID_SERIAL")
@@ -19,10 +22,10 @@ def main() -> int:
     if not ready:
         raise RuntimeError("No ready Android device found")
 
-    apk = "android/gomode/build/outputs/apk/release/gomode-release.apk"
+    apk = f"android/gomode/build/outputs/apk/{build}/gomode-{build}.apk"
     for serial in ready:
         claim_device(serial)
-        print(f"Installing Go Mode on {serial}", flush=True)
+        print(f"Installing the Go Mode {build} build on {serial}", flush=True)
         subprocess.run([adb, "-s", serial, "install", "-r", apk], check=True)
         subprocess.run(
             [

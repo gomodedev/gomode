@@ -4,9 +4,11 @@ package com.fghbuild.gomode
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.media.AudioManager
 import android.os.Bundle
 import android.util.AtomicFile
+import android.webkit.WebView
 import androidx.annotation.VisibleForTesting
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.work.Configuration
@@ -103,6 +105,8 @@ class GoModeApplication :
 
     override fun onCreate() {
         super.onCreate()
+        // A debug build exposes its hosted pages to Chrome DevTools over adb; WebView never does so by itself.
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
         registerActivityLifecycleCallbacks(
             object : ActivityLifecycleCallbacks {
                 override fun onActivityStarted(activity: Activity) {

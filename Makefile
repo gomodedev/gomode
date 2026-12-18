@@ -44,6 +44,16 @@ ANDROID_E2E_APK_TASKS := \
 # '--module app --shard 0/2'; empty runs every model-free suite.
 ANDROID_E2E_SELECTION ?=
 
+# The build make android-push installs: release, or debug for Chrome DevTools on its pages.
+ANDROID_PUSH_BUILD ?= release
+ifeq ($(ANDROID_PUSH_BUILD),release)
+ANDROID_PUSH_TASK := assembleRelease
+else ifeq ($(ANDROID_PUSH_BUILD),debug)
+ANDROID_PUSH_TASK := assembleDebug
+else
+$(error ANDROID_PUSH_BUILD must be release or debug)
+endif
+
 # ANDROID_VERBOSE=true replaces Gradle's --quiet with a plain log of every task
 # and its outcome, so gate logs show which Android checks ran.
 ANDROID_VERBOSE ?= false
@@ -199,10 +209,11 @@ android-start-emulator:
 android-stop-emulator:
 	@uv run --locked python scripts/android_stop_emulator.py
 
-# Builds, installs, and launches the release app on a connected device.
+# Builds, installs, and launches the app on a connected device. ANDROID_PUSH_BUILD=debug installs the debug
+# build in place of the release one, keeping the app's data, with its WebView pages open to Chrome DevTools.
 android-push: android-sdk
-	@cd ./android && ./gradlew :gomode:assembleRelease $(GRADLE_LOG_ARGS)
-	@uv run --locked python scripts/android_push.py
+	@cd ./android && ./gradlew :gomode:$(ANDROID_PUSH_TASK) $(GRADLE_LOG_ARGS)
+	@uv run --locked python scripts/android_push.py $(ANDROID_PUSH_BUILD)
 
 # Slow: runs all model-free app and independent Telecom tests on an emulator.
 android-e2e:
