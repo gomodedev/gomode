@@ -412,11 +412,11 @@ internal class CarDialVoiceOwner(
         // The replacement call now owns hang-up before storage, auth, networking or model work.
         next.failure = CarDialFailure.SETTINGS
         next.timing.enter(VoiceStartupStage.SETTINGS)
-        withTimeout(1_000) {
+        // Service selection shares the startup deadline. The replacement call can cancel it.
+        if (settingsRepository.settings.value.activeServiceId != next.server.id) {
             settingsRepository.switchService(next.server.id)
-            settingsRepository.settings.first { it.activeServiceId == next.server.id }
         }
-        val settings = settingsRepository.settings.value
+        val settings = settingsRepository.settings.first { it.activeServiceId == next.server.id }
         next.selection = settings
         checkCurrent(current, next)
         mutableState.value = mutableState.value.copy(status = CarDialStatus.PREPARING)

@@ -201,6 +201,8 @@
 
 ## Fixes
 
+- Android car dialing can start voice from a cold process without loading WebView before answering Telecom.
+  After the replacement call starts, saving a server selection uses the voice startup deadline.
 - On Android, signing out or switching accounts on one server's page now also signs out every saved server on
   the same host, whatever its port. Cookies ignore the port, so those servers already shared the account, but
   only servers with the same port noticed the change.

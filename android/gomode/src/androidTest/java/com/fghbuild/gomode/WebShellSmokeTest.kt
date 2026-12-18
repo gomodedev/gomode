@@ -156,7 +156,10 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
         }
         composeRule.onNodeWithTag("gomode-voice-connect").assertExists()
         composeRule.onNodeWithTag("gomode-voice-disconnect").assertDoesNotExist()
-        tapDomElement("#save-note")
+        waitForDom("Save a note button is visible") { "isVisible('#save-note')" }
+        executeDom("save a note after re-enabling the microphone") {
+            "(document.querySelector('#save-note').click(), true)"
+        }
         waitForText("Saved to your field notes.")
     }
 

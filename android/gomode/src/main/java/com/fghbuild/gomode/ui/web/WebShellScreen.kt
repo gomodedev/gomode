@@ -11,6 +11,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
@@ -210,6 +211,11 @@ internal class ServiceWebPage(
         }
     val webView =
         WebView(pageContext).apply {
+            // Expose debug pages over adb once the first page needs WebView. Initializing the provider
+            // in Application.onCreate spends Telecom's redirection budget even before the callback.
+            if (applicationContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+                WebView.setWebContentsDebuggingEnabled(true)
+            }
             id = R.id.web_shell
             // WebView uses native layout params for CSS viewport sizing, even inside AndroidView.
             layoutParams =
