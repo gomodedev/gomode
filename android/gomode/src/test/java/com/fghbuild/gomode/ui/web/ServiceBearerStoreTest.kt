@@ -194,6 +194,59 @@ class ServiceBearerStoreTest {
         assertEquals(1, sharedChanges)
     }
 
+    @Test
+    fun aRebuiltPageKeepsADiscardedCookieIdentityUntilItChangesIt() {
+        // Each case: the rebuilt page's first document starts, then [change] runs; whether access stays retained.
+        val cases =
+            listOf<Triple<String, Boolean, (ServiceBearerStore) -> Unit>>(
+                Triple("same identity", true, { it.receive(origin, true, serviceURL, settled(true)) }),
+                Triple("signed out", false, { it.receive(origin, true, serviceURL, settled(false)) }),
+                Triple(
+                    "account changing",
+                    false,
+                    { it.receive(origin, true, serviceURL, """{"authChanging":true}""") },
+                ),
+                Triple("bearer", false, { it.receive(origin, true, serviceURL, token("bearer")) }),
+                Triple("untrusted navigation", false, { it.onNavigation("https://evil.test") }),
+                Triple("shared account change", false, { it.invalidateIdentity(accountChanged = true) }),
+                Triple("next document", false, {
+                    it.receive(origin, true, serviceURL, settled(true))
+                    it.startDocument()
+                }),
+                Triple("account switch on the page", false, {
+                    it.receive(origin, true, serviceURL, settled(true))
+                    it.receive(origin, true, serviceURL, settled(true))
+                }),
+            )
+        for ((name, retained, change) in cases) {
+            val store = ServiceBearerStore(serviceURL)
+            store.onNavigation(serviceURL)
+            assertTrue(store.receive(origin, true, serviceURL, settled(true)))
+            store.discard()
+            assertTrue(name, store.retainedAccess.value)
+            val epoch = store.authEpoch.value
+            val identity = store.identityEpoch.value
+            store.startDocument()
+            store.onNavigation(serviceURL)
+            assertTrue(name, store.authReady.value && store.retainedAccess.value && store.authEpoch.value == epoch)
+            change(store)
+            assertEquals(name, retained, store.retainedAccess.value)
+            assertEquals(name, retained, store.authEpoch.value == epoch && store.identityEpoch.value == identity)
+            if (retained) assertTrue(name, store.authReady.value && store.tokenFor(serviceURL) == null)
+        }
+    }
+
+    @Test
+    fun aDiscardedBearerIsNotRetained() {
+        val store = ServiceBearerStore(serviceURL)
+        store.onNavigation(serviceURL)
+        assertTrue(store.receive(origin, true, serviceURL, settled(true)))
+        assertTrue(store.receive(origin, true, serviceURL, token("bearer")))
+        store.discard()
+        assertFalse(store.retainedAccess.value)
+        assertFalse(store.authReady.value)
+    }
+
     private fun token(value: String): String = """{"bearerToken":"$value"}"""
 
     private fun settled(nativeAccess: Boolean): String = """{"authChanged":true,"nativeAccess":$nativeAccess}"""

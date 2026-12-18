@@ -1642,7 +1642,7 @@ class ServiceCatalogTest {
                             },
                         )
 
-                        // A call waiting on real MCP reconnection runs its deadline in real time.
+                        // A call waiting on a rebuild runs its deadline in real time.
                         fun frontendCall(
                             tool: String,
                             context: CoroutineContext = EmptyCoroutineContext,
@@ -1682,22 +1682,9 @@ class ServiceCatalogTest {
                         // cookie and declares select alone.
                         val removed = frontendCall("removed", Dispatchers.Default)
                         cookie.state.first { it.pageRequested }
-                        cookie.openPage()
-                        cookie.ownPage {}
-                        cookie.invalidatePageAuthentication()
-                        cookie.updateLoad(WebShellLoadState.Loading)
+                        startRebuiltDocument(cookie)
                         assertEquals(listOf("select", "removed"), cookie.frontendDeclarations?.map { it.name })
-                        prepareSignedInPage(cookie)
-                        val rebuilt = DeferredWebView(cookie.key.url, cookie.frontendTools)
-                        cookie.frontendTools.register(
-                            rebuilt,
-                            """[{"name":"select","description":"Select","parameters":{"type":"object"}}]""",
-                            org.json
-                                .JSONObject()
-                                .put("document", cookie.frontendPreparation.document)
-                                .put("token", "identity")
-                                .put("scope", "scope"),
-                        )
+                        val rebuilt = signInRebuiltPage(cookie)
                         val unavailable = removed.await()
                         assertTrue(unavailable.isError)
                         assertTrue(
@@ -1753,7 +1740,7 @@ class ServiceCatalogTest {
                     ShadowSystemClock.advanceBy(Duration.ofMillis(PAGE_FREEZE_DELAY_MS))
                     assertTrue(entry.frozen)
 
-                    // A call waiting on real MCP reconnection runs its deadline in real time.
+                    // A call waiting on a rebuild runs its deadline in real time.
                     val selected =
                         async(Dispatchers.Default) {
                             requireNotNull(
@@ -1773,22 +1760,8 @@ class ServiceCatalogTest {
                     assertEquals(1, released)
                     assertTrue(entry.frontendTools.needsPage)
 
-                    // Stand in for the page the shell owner builds.
-                    entry.openPage()
-                    entry.ownPage {}
-                    entry.invalidatePageAuthentication()
-                    entry.updateLoad(WebShellLoadState.Loading)
-                    prepareSignedInPage(entry)
-                    val rebuilt = DeferredWebView(entry.key.url, entry.frontendTools)
-                    entry.frontendTools.register(
-                        rebuilt,
-                        """[{"name":"select","description":"Select","parameters":{"type":"object"}}]""",
-                        org.json
-                            .JSONObject()
-                            .put("document", entry.frontendPreparation.document)
-                            .put("token", "identity")
-                            .put("scope", "scope"),
-                    )
+                    startRebuiltDocument(entry)
+                    val rebuilt = signInRebuiltPage(entry)
                     rebuilt.invoked.await()
                     rebuilt.complete("""{"source":"rebuilt"}""")
                     assertEquals("rebuilt", selected.await().resultString("source"))
@@ -1801,6 +1774,188 @@ class ServiceCatalogTest {
                     cookies.removeAllCookies(null)
                 }
             }
+        }
+
+    @Test
+    fun `a rebuilt page that confirms its cookie identity keeps the MCP session`() =
+        runTest {
+            Fixture("Cookie").use { fixture ->
+                val entry = fixture.cookieEntry()
+                val discarded = registerSelect(entry)
+                val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                try {
+                    catalog.reconcile(mapOf(entry.key to entry), emptyMap())
+                    catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.READY }
+                    val authorization = catalog.authorization(entry.key)
+                    entry.discard("test")
+
+                    val selected = selectCall(catalog)
+                    entry.state.first { it.pageRequested }
+                    startRebuiltDocument(entry)
+                    assertTrue("the rebuilt document keeps the cookie identity's access", catalog.isReady(entry.key))
+                    val rebuilt = signInRebuiltPage(entry)
+                    rebuilt.invoked.await()
+                    rebuilt.complete("""{"source":"rebuilt"}""")
+                    assertEquals("rebuilt", selected.await().resultString("source"))
+                    assertTrue(
+                        "the MCP session survived",
+                        authorization != null && authorization === catalog.authorization(entry.key),
+                    )
+                    rebuilt.destroy()
+                } finally {
+                    catalog.close()
+                    entry.close()
+                    discarded.destroy()
+                    CookieManager.getInstance().removeAllCookies(null)
+                }
+            }
+        }
+
+    @Test
+    fun `an account change during or after a rebuild reconnects the MCP session`() =
+        runTest {
+            Fixture("Cookie").use { fixture ->
+                val entry = fixture.cookieEntry()
+                val views = mutableListOf(registerSelect(entry))
+                val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                try {
+                    catalog.reconcile(mapOf(entry.key to entry), emptyMap())
+                    catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.READY }
+                    val initial = catalog.authorization(entry.key)
+
+                    // During: the rebuilt page switches accounts before it settles its identity.
+                    entry.discard("test")
+                    val during = selectCall(catalog)
+                    entry.state.first { it.pageRequested }
+                    startRebuiltDocument(entry)
+                    assertTrue(receiveAuth(entry, """{"authChanging":true}"""))
+                    assertFalse(catalog.isReady(entry.key))
+                    views += signInRebuiltPage(entry)
+                    views.last().invoked.await()
+                    views.last().complete("""{"source":"during"}""")
+                    assertEquals("during", during.await().resultString("source"))
+                    val switched = catalog.authorization(entry.key)
+                    assertTrue(switched != null && switched !== initial)
+
+                    // After: a rebuild keeps the session, then the page switches accounts.
+                    entry.discard("test")
+                    val after = selectCall(catalog)
+                    entry.state.first { it.pageRequested }
+                    startRebuiltDocument(entry)
+                    views += signInRebuiltPage(entry)
+                    views.last().invoked.await()
+                    views.last().complete("""{"source":"after"}""")
+                    assertEquals("after", after.await().resultString("source"))
+                    assertTrue(switched === catalog.authorization(entry.key))
+                    assertTrue(receiveAuth(entry, """{"authChanged":true,"nativeAccess":true}"""))
+                    catalog.state.first {
+                        catalog.authorization(entry.key).let { value -> value != null && value !== switched }
+                    }
+                } finally {
+                    catalog.close()
+                    entry.close()
+                    views.forEach { it.destroy() }
+                    CookieManager.getInstance().removeAllCookies(null)
+                }
+            }
+        }
+
+    @Test
+    fun `a rebuilt page whose sign-in changed the cookies reconnects the MCP session before dispatch`() =
+        runTest {
+            Fixture("Cookie").use { fixture ->
+                val entry = fixture.cookieEntry()
+                val discarded = registerSelect(entry)
+                val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                try {
+                    catalog.reconcile(mapOf(entry.key to entry), emptyMap())
+                    catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.READY }
+                    val authorization = catalog.authorization(entry.key)
+                    entry.discard("test")
+
+                    val selected = selectCall(catalog)
+                    entry.state.first { it.pageRequested }
+                    startRebuiltDocument(entry)
+                    CookieManager.getInstance().setCookie(entry.key.url, "session=rotated; path=/")
+                    val rebuilt = signInRebuiltPage(entry)
+                    rebuilt.invoked.await()
+                    rebuilt.complete("""{"source":"rebuilt"}""")
+                    assertEquals("rebuilt", selected.await().resultString("source"))
+                    assertTrue(catalog.authorization(entry.key) !== authorization)
+                    assertEquals(
+                        "session=rotated",
+                        fixture.requests.last { it.getHeader("Mcp-Method") == "tools/list" }.getHeader("Cookie"),
+                    )
+                    rebuilt.destroy()
+                } finally {
+                    catalog.close()
+                    entry.close()
+                    discarded.destroy()
+                    CookieManager.getInstance().removeAllCookies(null)
+                }
+            }
+        }
+
+    // Stands in for the page the shell owner builds after a discard: its first document starts loading.
+    private fun startRebuiltDocument(entry: ServiceShellSession) {
+        entry.openPage()
+        entry.ownPage {}
+        entry.startDocument()
+        entry.bearerStore.onNavigation(entry.key.url)
+        entry.updateLoad(WebShellLoadState.Loading)
+    }
+
+    // Signs the rebuilt page in through its cookie, then registers select before it reports ready, as a page does.
+    private fun signInRebuiltPage(entry: ServiceShellSession): DeferredWebView {
+        assertTrue(receiveAuth(entry, """{"authChanged":true,"nativeAccess":true}"""))
+        entry.updateLoad(WebShellLoadState.Ready)
+        val preparation = entry.frontendPreparation
+        val request =
+            org.json
+                .JSONObject()
+                .put("frontendDocument", preparation.document)
+                .put("frontendRequest", "page")
+        val token = org.json.JSONObject(checkNotNull(preparation.acknowledge(request))).getString("frontendToken")
+        val view = registerSelect(entry)
+        preparation.update(
+            org.json
+                .JSONObject()
+                .put("document", preparation.document)
+                .put("token", token)
+                .put("ready", true),
+        ) {}
+        return view
+    }
+
+    // Registers select on [entry]'s page.
+    private fun registerSelect(entry: ServiceShellSession) =
+        DeferredWebView(entry.key.url, entry.frontendTools).also { view ->
+            entry.frontendTools.register(
+                view,
+                """[{"name":"select","description":"Select","parameters":{"type":"object"}}]""",
+                org.json
+                    .JSONObject()
+                    .put("document", entry.frontendPreparation.document)
+                    .put("token", "identity")
+                    .put("scope", "scope"),
+            )
+        }
+
+    // A call waiting on a rebuild runs its deadline in real time.
+    private fun kotlinx.coroutines.test.TestScope.selectCall(catalog: ServiceCatalog) =
+        async(Dispatchers.Default) {
+            requireNotNull(
+                catalog.execute(
+                    "dispatch_service_tool",
+                    buildJsonObject {
+                        put("server_id", "cookie")
+                        put("kind", "frontend")
+                        put("tool", "select")
+                        put("arguments", buildJsonObject {})
+                    },
+                    "conversation",
+                ) { true },
+            )
         }
 
     @Test
@@ -2174,6 +2329,16 @@ class ServiceCatalogTest {
             server.start()
         }
 
+        // A page signed in through its cookie alone, loaded and prepared.
+        fun cookieEntry(): ServiceShellSession {
+            val entry = entry("cookie", authenticated = false)
+            CookieManager.getInstance().setCookie(entry.key.url, "session=cookie; path=/")
+            entry.openPage()
+            entry.ownPage {}
+            prepareSignedInPage(entry)
+            return entry
+        }
+
         fun entry(
             id: String,
             authenticated: Boolean = true,
@@ -2228,6 +2393,11 @@ class ServiceCatalogTest {
             )
             completeFrontendPreparation(entry)
         }
+
+        fun receiveAuth(
+            entry: ServiceShellSession,
+            payload: String,
+        ) = entry.bearerStore.receive(Uri.parse(entry.key.url), true, entry.key.url, payload)
 
         fun objectOf(vararg pairs: Pair<String, String>) =
             JsonObject(

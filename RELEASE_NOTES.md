@@ -130,7 +130,8 @@
   releases every page not shown; after `TRIM_MEMORY_UI_HIDDEN`, each hidden page is released about a minute
   after it was hidden, once Chromium has frozen it. A released server keeps its cookies, its sign-in, and its
   frontend tools: a frontend tool call rebuilds its page in the background, as does a call to a frozen hidden
-  page. Opening a released server loads its page fresh, so its in-page state, such as scroll position or an
+  page, and runs once the page registers its tools. The server's MCP connection stays open unless the rebuilt
+  page signs in to another account, sends a bearer, or changes its cookies. Opening a released server loads its page fresh, so its in-page state, such as scroll position or an
   unsaved form, is gone. Starting voice no longer reloads a released page. Settings no longer offers "Load page"
   for a released or never-loaded server; selecting the server loads its page.
 
@@ -138,7 +139,8 @@
 - Android Go Mode requires each host to sign its page in with cookies, which `gomodeAuth`'s `authChanged`
   reports as a settled identity. A `bearerToken` still supplements it for MCP and voice requests, but a host
   that signs in with a bearer alone is not supported: Android may release a hidden server's page and rebuild
-  it later, and only cookies sign the rebuilt page in.
+  it later, and only cookies sign the rebuilt page in. A host that switches accounts without changing its
+  cookies must still send `authChanging`, or Android keeps the previous account's MCP session.
 - The Even G2 SDK's `G2ArmLink` adds `setAudioNotifications(enabled)`, and `G2GattConnector` opens each link
   with the audio characteristic's notifications off. `G2Glasses` turns them on before each microphone start
   and off once nobody listens. A host's own `G2ArmLink` implements it: an arm without the audio

@@ -2,7 +2,9 @@
 //
 // Go Mode requires a cookie-backed identity, which the app-wide CookieManager keeps for app start and
 // for a page rebuilt after a discard. A bearer only supplements it, for MCP and voice requests; a
-// service that signs in with a bearer alone is not supported.
+// service that signs in with a bearer alone is not supported. The cookies are the identity: a page
+// that switches accounts without changing them, such as through browser storage, must still send
+// {"authChanging": true}, or native requests keep the previous account.
 //
 // window.gomodeAuth is exposed to the exact service origin through AndroidX WebView's message
 // listener and accepts messages only from the main frame while the page stays on that origin. Every
@@ -20,7 +22,12 @@
 //
 // Discarding the page clears its bearer and page trust as a reload does. A settled cookie identity
 // keeps native access: its cookies live in the app-wide CookieManager, which native requests read,
-// and an account change on a same-host page still revokes it.
+// and an account change on a same-host page still revokes it. The first document of the page rebuilt
+// after the discard keeps that access while it signs in, since it reads the same cookies: its
+// {"authChanged":true,"nativeAccess":true} confirms the identity without changing authEpoch, and any
+// other auth message, an untrusted navigation, or a later document revokes it as on a live page.
+// retainedAccess holds while access continues from the discard; the catalog then keeps the
+// service's MCP session, whose requests carry only the unchanged cookies.
 package com.fghbuild.gomode.ui.web
 
 import android.net.Uri
@@ -48,10 +55,18 @@ internal class ServiceBearerStore(
     val identityEpoch: StateFlow<Long> = _identityEpoch.asStateFlow()
     private var lastBearer: String? = null
 
+    // Native access continues unchanged from a discarded page's settled cookie identity.
+    private val _retainedAccess = MutableStateFlow(false)
+    val retainedAccess: StateFlow<Boolean> = _retainedAccess.asStateFlow()
+
+    // No document started since the discard that retained access.
+    private var awaitingDocument = false
+
     // The current page settled a cookie identity without native access, such as a signed-out account.
     val signedOut: Boolean get() = trustedPageActive && cookieIdentitySettled && !_authReady.value
 
     fun invalidateIdentity(accountChanged: Boolean = false) {
+        endRetainedAccess()
         if (accountChanged) _identityEpoch.value++
         trustedPageActive = false
         _token.value = null
@@ -61,11 +76,30 @@ internal class ServiceBearerStore(
 
     fun discard() {
         trustedPageActive = false
-        if (cookieIdentitySettled && _authReady.value && _token.value == null) return
+        if (cookieIdentitySettled && _authReady.value && _token.value == null) {
+            _retainedAccess.value = true
+            awaitingDocument = true
+            return
+        }
         invalidateIdentity()
     }
 
+    // A trusted main-frame document started. Only the first one after a discard keeps retained access.
+    fun startDocument() {
+        if (awaitingDocument && _retainedAccess.value) {
+            awaitingDocument = false
+            return
+        }
+        invalidateIdentity()
+    }
+
+    private fun endRetainedAccess() {
+        _retainedAccess.value = false
+        awaitingDocument = false
+    }
+
     fun deactivate() {
+        endRetainedAccess()
         lastBearer = null
         active = false
         trustedPageActive = false
@@ -79,6 +113,7 @@ internal class ServiceBearerStore(
         cookieIdentitySettled = false
         trustedPageActive = pageURL?.let { trustedPage(it, serviceURL) } == true
         if (!trustedPageActive) {
+            endRetainedAccess()
             _token.value = null
             _authReady.value = false
             if (wasTrusted) _authEpoch.value += 1
@@ -100,6 +135,7 @@ internal class ServiceBearerStore(
             !message.has("nativeAccess") &&
             !message.has("bearerToken")
         ) {
+            endRetainedAccess()
             _authReady.value = false
             _token.value = null
             cookieIdentitySettled = false
@@ -113,10 +149,14 @@ internal class ServiceBearerStore(
             message.opt("nativeAccess") is Boolean
         ) {
             val nativeAccess = message.getBoolean("nativeAccess")
+            // The rebuilt page's first settlement finds the identity its discarded page left.
+            val confirmsRetained = _retainedAccess.value && nativeAccess && !cookieIdentitySettled
             if (cookieIdentitySettled || !nativeAccess) {
                 _identityEpoch.value++
             }
             cookieIdentitySettled = true
+            if (confirmsRetained) return true
+            endRetainedAccess()
             _token.value = null
             _authReady.value = nativeAccess
             _authEpoch.value += 1
@@ -153,6 +193,7 @@ internal class ServiceBearerStore(
             _identityEpoch.value++
         }
         if (token != null) lastBearer = token
+        endRetainedAccess()
         val ready = token != null
         // StateFlow can conflate logout followed by the same token; authority must change before observers run.
         if (_token.value != token || _authReady.value != ready) _authEpoch.value += 1

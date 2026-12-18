@@ -255,7 +255,7 @@ internal class ServiceWebPage(
                     ) {
                         // This document-start message, unlike onPageStarted, cannot
                         // arrive after this document's auth/preparation messages.
-                        serviceSession.invalidatePageAuthentication()
+                        serviceSession.startDocument()
                         authHandler.onNavigation(view.url)
                         frontendTools.clear(view)
                         reply.postMessage(

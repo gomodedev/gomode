@@ -50,7 +50,7 @@ internal data class FrontendToolDeclaration(
 internal const val FRONTEND_TOOL_TIMEOUT_MS = 5_000L
 
 // The deadline of a frontend tool invocation whose discarded page must load first: on a slow network, a page
-// load takes seconds even from the HTTP cache, then the page signs in and its server's MCP session reconnects.
+// load takes seconds even from the HTTP cache, then the page signs in and registers its tools.
 internal const val FRONTEND_REBUILD_TIMEOUT_MS = 15_000L
 
 internal class FrontendVoiceTools(

@@ -42,6 +42,11 @@
 // a discarded service has no MCP access or tool list, and its tools return only once its page is
 // opened.
 //
+// The rebuilt page's first document keeps the settled cookie identity's native access while it signs
+// in (see ServiceBearerStore), so the catalog keeps the service's MCP session and a frontend tool call
+// waits only for the page to register its tools. An account change, a bearer, or a revocation from
+// that page still ends the session, as on a live page.
+//
 // Frontend tools dispatch only through their owning entry while native access is ready. Not-ready
 // signals, preparation-owner replacement, identity changes, page replacement, and failed main-frame
 // navigation clear declarations and reject pending results. A host without MCP groups can still
@@ -303,6 +308,14 @@ internal class ServiceShellSession(
                 )
             }
         }
+    }
+
+    // A trusted main-frame document started: it must prepare its frontend anew, and validate access
+    // independently of the account pinned by voice unless it replaces a discarded page.
+    fun startDocument() {
+        frontendPreparation.navigate()
+        bearerStore.startDocument()
+        frontendTools.retirePage()
     }
 
     // Every replacement document must validate access independently of the account pinned by voice.

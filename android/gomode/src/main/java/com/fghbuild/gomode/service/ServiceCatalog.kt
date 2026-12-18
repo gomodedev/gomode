@@ -16,9 +16,11 @@
 // reach shared voice. A participant whose page was discarded with a settled cookie identity stays
 // ready without reconnecting, and its declarations list the frontend tools the page left; a
 // bearer-only one is not loaded until a new page signs in. A call to one of those frontend tools
-// rebuilds the page, waits until the participant reconnects with it, then dispatches, all within the
-// invocation's deadline; a frozen hidden page is discarded first and rebuilt the same way. A tool the
-// rebuilt page no longer declares answers unavailable.
+// rebuilds the page, waits until the new page registers its tools, then dispatches, all within the
+// invocation's deadline; a frozen hidden page is discarded first and rebuilt the same way. The MCP
+// session survives a rebuilt page that confirms the same cookie identity, since its requests carry
+// the same cookies and no bearer; an account change, a bearer, a revocation, or changed cookies
+// reconnect it. A tool the rebuilt page no longer declares answers unavailable.
 package com.fghbuild.gomode.service
 
 import android.util.Log
@@ -519,14 +521,14 @@ internal class ServiceCatalog(
                 scope.launch {
                     combine(
                         entry.state.map { Triple(it.bootstrap, it.load, it.pageRequested) }.distinctUntilChanged(),
-                        entry.bearerStore.authReady,
+                        combine(entry.bearerStore.authReady, entry.bearerStore.retainedAccess, ::Pair),
                         entry.bearerStore.authEpoch,
                         entry.bearerStore.token,
                         retry,
-                    ) { (bootstrap, load, requested), ready, epoch, token, retry ->
-                        // A page discarded with a settled cookie identity keeps native access, so the
-                        // participant keeps its preparation as if the page were still loaded.
-                        val access = if (load == WebShellLoadState.Discarded && ready) WebShellLoadState.Ready else load
+                    ) { (bootstrap, load, requested), (ready, retained), epoch, token, retry ->
+                        // Native access retained from a discarded page's settled cookie identity needs no page,
+                        // so the participant keeps its preparation while the page is discarded or rebuilt.
+                        val access = if (ready && retained) WebShellLoadState.Ready else load
                         ParticipantIdentity(
                             bootstrap,
                             access,
@@ -600,29 +602,49 @@ internal class ServiceCatalog(
                 }
         }
 
-        // Waits until a rebuilt page prepared its frontend and this participant reconnected with it; false once
-        // the page failed to load.
-        suspend fun awaitRebuilt(): Boolean =
-            combine(
+        // Waits until a rebuilt page registered its frontend tools while this participant's preparation is
+        // current; false once the page failed to load. A page that confirmed the retained cookie identity
+        // leaves the preparation current. One whose sign-in changed the cookies the MCP session sends
+        // reconnects it.
+        suspend fun awaitRebuilt(): Boolean {
+            var reconnected: PreparedService? = null
+            return combine(
                 mutableState,
                 entry.state,
                 entry.bearerStore.authReady,
                 entry.frontendPreparation.ready,
             ) { _, page, _, _ ->
+                val value = prepared
                 when {
-                    page.load is WebShellLoadState.Failed -> false
-                    entry.isFrontendReady && !entry.frontendTools.needsPage && prepared?.let(::current) == true -> true
-                    else -> null
+                    page.load is WebShellLoadState.Failed -> {
+                        false
+                    }
+
+                    !entry.isFrontendReady || entry.frontendTools.needsPage -> {
+                        null
+                    }
+
+                    value != null && current(value) -> {
+                        true
+                    }
+
+                    else -> {
+                        if (value != null && value !== reconnected && value.mcp?.authorization?.isCurrent() == false) {
+                            reconnected = value
+                            retry.value++
+                        }
+                        null
+                    }
                 }
             }.filterNotNull().first()
+        }
 
         fun current(value: PreparedService): Boolean =
             networkAvailable &&
                 members[entry.key] === this &&
                 prepared === value &&
                 entry.bearerStore.authReady.value &&
-                entry.state.value.load
-                    .let { it == WebShellLoadState.Ready || it == WebShellLoadState.Discarded } &&
+                (entry.state.value.load == WebShellLoadState.Ready || entry.bearerStore.retainedAccess.value) &&
                 value.identity.bootstrap == entry.state.value.bootstrap &&
                 value.identity.epoch == entry.bearerStore.authEpoch.value &&
                 value.identity.token == entry.bearerStore.token.value &&
