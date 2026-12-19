@@ -13,7 +13,8 @@
 - Voice gateways offer **GPT-Live**, OpenAI's full-duplex `gpt-live-1.2`, as the `gpt-live` realtime
   choice, and Google's `gemini-live-1` as `gemini-live-1`. GPT-Live decides when to speak; the gateway
   infers its speech start and end from its output audio, and reports no usage for it. Its tools run on a
-  separately billed `gpt-6-luna` backend. A copied `voice-choices.toml` adds the `[[realtime]]` entries to
+  separately billed `gpt-6-luna` backend. It reads server context updates slowly: 13 KB delayed a reply by
+  about 20 seconds. A copied `voice-choices.toml` adds the `[[realtime]]` entries to
   offer them.
 - The `gemini-live` and `gemini-live-thinking` realtime choices are labeled **Gemini 4 Live** and **Gemini 4
   Live Thinking**, naming their model beside Gemini Live 1. Their ids, and saved selections, are unchanged.

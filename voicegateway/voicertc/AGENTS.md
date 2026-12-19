@@ -103,7 +103,11 @@ advances only as input audio arrives. It reports no `TurnEvents` and streams
 silent output, so `assistantSpeechGate` derives assistant speech boundaries
 from output audio. It sends no interruption or user speech start. Function tools
 run on a Responses backend that genai declares; calls are never cancelled.
-Usage arrives only as a provider event and is not reported.
+Usage arrives only as a provider event and is not reported. GPT-Live takes
+at most 500 tokens per text append, so genai splits `context.update` text into
+500-byte appends; the model reads them at about 170 to 240 tokens per second
+of streamed audio, so a full 13,000-character context delays its reply by
+about 20 seconds.
 
 ## MOSS-Live Protocol
 
