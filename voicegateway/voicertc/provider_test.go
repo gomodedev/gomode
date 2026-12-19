@@ -5,6 +5,7 @@ package voicertc
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -359,27 +360,24 @@ func TestRealtimeBridgeBackend(t *testing.T) {
 	t.Run("setupOptions", func(t *testing.T) {
 		t.Parallel()
 		setup := &voicev3.SessionSetup{Voice: voicev3.VoiceConfig{Language: "fr-CA"}}
-		resumed := []genai.ToolCall{{ID: "bg-1", Name: "find"}}
-		geminiOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "gemini"}).setupOptions(setup, "handle", resumed)
-		if o := as[*gemini.RealtimeOption](t, geminiOpts[0]); len(geminiOpts) != 1 || !o.SessionResumption || o.ResumeHandle != "handle" || !reflect.DeepEqual(o.ResumeToolCalls, resumed) {
-			t.Fatalf("Gemini options = %+v", geminiOpts)
-		}
-		openAIOpts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "openai"}).setupOptions(setup, "", nil)
-		if o, ok := openAIOpts[0].(*openairesponses.RealtimeOption); len(openAIOpts) != 1 || !ok || *o.Truncation != (openaibase.Truncation{Strategy: openaibase.TruncationRetentionRatio, Ratio: 0.8}) {
-			t.Fatalf("OpenAI options = %+v", openAIOpts)
-		}
-		for _, provider := range []string{"gemini", "openai"} {
-			opts := (&realtimeBridgeBackend{log: testlog.New(t), provider: provider, effort: genai.EffortLow}).setupOptions(setup, "", nil)
-			if opts[0] != genai.EffortLow {
-				t.Fatalf("%s effort option = %v", provider, opts[0])
-			}
+		if opts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "openai", effort: genai.EffortLow}).setupOptions(setup); !reflect.DeepEqual(opts, []genai.RealtimeOption{genai.EffortLow}) {
+			t.Fatalf("effort options = %v", opts)
 		}
 		setup.IncludeReasoning = true
-		for _, provider := range []string{"gemini", "openai"} {
-			opts := (&realtimeBridgeBackend{log: testlog.New(t), provider: provider}).setupOptions(setup, "", nil)
-			if opts[0] != genai.IncludeReasoning {
-				t.Fatalf("%s omitted requested reasoning output: %v", provider, opts)
-			}
+		if opts := (&realtimeBridgeBackend{log: testlog.New(t), provider: "gemini"}).setupOptions(setup); !reflect.DeepEqual(opts, []genai.RealtimeOption{genai.IncludeReasoning}) {
+			t.Fatalf("reasoning options = %v", opts)
+		}
+	})
+	t.Run("policy", func(t *testing.T) {
+		t.Parallel()
+		resumed := []genai.ToolCall{{ID: "bg-1", Name: "find"}}
+		geminiOpt := (&realtimeBridgeBackend{provider: "gemini"}).policy().options("handle", resumed)
+		if o := as[*gemini.RealtimeOption](t, geminiOpt); !o.SessionResumption || o.ResumeHandle != "handle" || !reflect.DeepEqual(o.ResumeToolCalls, resumed) {
+			t.Fatalf("Gemini option = %+v", o)
+		}
+		openAIOpt := (&realtimeBridgeBackend{provider: "openai"}).policy().options("", nil)
+		if o := as[*openairesponses.RealtimeOption](t, openAIOpt); *o.Truncation != (openaibase.Truncation{Strategy: openaibase.TruncationRetentionRatio, Ratio: 0.8}) {
+			t.Fatalf("OpenAI option = %+v", o)
 		}
 	})
 }
@@ -710,6 +708,101 @@ func TestRealtimeBridgeSession(t *testing.T) {
 			}
 			if !sink.isReady() {
 				t.Fatal("empty server instructions prevented readiness")
+			}
+		})
+
+		t.Run("duplex session without turn events", func(t *testing.T) {
+			t.Parallel()
+			// genai opens gpt-live-* over OpenAI's Live protocol, which rejects
+			// a turn mode, languages and truncation before dialing.
+			var dials atomic.Int32
+			starts := make(chan map[string]any, 1)
+			mic := make(chan struct{}, 1)
+			silence := testPCMAtRate(500, 0, 24000)
+			speech := testPCMAtRate(200, 2000, 24000)
+			pause := testPCMAtRate(500, 0, 24000)
+			endpoint := newRealtimeFixtureEndpoint(t, func(r *http.Request) {
+				dials.Add(1)
+				if r.URL.Path != "/v1/live/sessions" {
+					t.Errorf("path = %q", r.URL.Path)
+				}
+			}, func(ctx context.Context, ws *websocket.Conn) {
+				starts <- readRealtimeFixture(t, ctx, ws)
+				writeRealtimeFixture(t, ctx, ws, `{"type":"session.started","event_id":"e0","session":{"id":"live_1","model":"gpt-live-1.2","audio":{"format":{"type":"audio/pcm","rate":24000}}}}`)
+				n := 0
+				for n < len(silence) {
+					msg := readRealtimeFixture(t, ctx, ws)
+					if msg == nil {
+						return
+					}
+					audio, ok := msg["audio"].(string)
+					if !ok {
+						t.Errorf("microphone message: %v", msg)
+						return
+					}
+					pcm, err := base64.StdEncoding.DecodeString(audio)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					n += len(pcm)
+				}
+				mic <- struct{}{}
+				// Output streams silence around speech and its pauses.
+				for _, pcm := range [][]byte{silence, speech, pause, speech, silence, silence, silence} {
+					b, err := json.Marshal(map[string]any{"type": "session.output_audio.delta", "delta": pcm})
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					writeRealtimeFixture(t, ctx, ws, string(b))
+				}
+				_, _, _ = ws.Read(ctx)
+			})
+			backend := &realtimeFixtureBackend{
+				log: testlog.New(t), provider: "openai", apiKey: "test-key", model: "gpt-live-1.2",
+				endpoint: endpoint,
+			}
+			sink := &realtimeEventSink{events: make(chan struct{}, 1)}
+			session, err := backend.connect(t.Context(), "gateway-fixture", sink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := as[*realtimeBridgeSession](t, session)
+			t.Cleanup(func() {
+				if err := s.close(); err != nil {
+					t.Error(err)
+				}
+			})
+			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","voice":{"language":"fr-CA"},"context":{"systemInstruction":"Answer briefly."}}`)); err != nil {
+				t.Fatal(err)
+			}
+			if !sink.isReady() {
+				t.Fatal("session did not become ready")
+			}
+			if n := dials.Load(); n != 1 {
+				t.Fatalf("%d connections dialed, want 1", n)
+			}
+			start := as[map[string]any](t, (<-starts)["session"])
+			if instruction := as[string](t, start["instructions"]); !strings.HasSuffix(instruction, "Reply in Canadian French.") {
+				t.Fatalf("instructions: %q", instruction)
+			}
+			// The model paces itself on input, so silence is not gated.
+			if err := s.acceptMicPCM(t.Context(), silence); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-mic:
+			case <-time.After(5 * time.Second):
+				t.Fatal("microphone silence did not reach the provider")
+			}
+			sink.waitForKind(t, voicev3.MessageKindSpeechEnded, 1)
+			want := []voicev3.MessageKind{voicev3.MessageKindSpeechStarted, voicev3.MessageKindSpeechEnded}
+			if got := sink.kinds(); !slices.Equal(got, want) {
+				t.Fatalf("kinds = %v, want %v", got, want)
+			}
+			if got := sink.pcmLen(); got != 2*len(speech)+len(pause) {
+				t.Fatalf("played %d bytes, want speech and its pause: %d", got, 2*len(speech)+len(pause))
 			}
 		})
 

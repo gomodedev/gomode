@@ -9,6 +9,10 @@ import (
 
 type realtimeAudioMode uint8
 
+// quietRMS is the PCM16 RMS at or below which audio is near-silent, about
+// -50 dBFS.
+const quietRMS = 100
+
 const (
 	realtimeAudioManual realtimeAudioMode = iota
 	realtimeAudioServer
@@ -126,9 +130,9 @@ func (g *realtimeAudioGate) silenceTurn(pcm []byte) bool {
 
 func (g *realtimeAudioGate) voiced(frame []byte) bool {
 	if g.mode == realtimeAudioServer {
-		// About -50dBFS: noise and quiet speech pass through so the provider
-		// owns classification. This gate only suppresses near-silent audio.
-		return frameRMS(frame) > 100
+		// Noise and quiet speech pass through so the provider owns
+		// classification. This gate only suppresses near-silent audio.
+		return frameRMS(frame) > quietRMS
 	}
 	var energy int64
 	for i := 0; i < len(frame); i += 2 {

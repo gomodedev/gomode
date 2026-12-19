@@ -139,18 +139,15 @@ func (b *realtimeBridgeBackend) newProvider(ctx context.Context) (genai.Provider
 	return cfg.NewProvider(ctx, opts...)
 }
 
-// setupOptions returns the session options; handle and resumed are Gemini's
-// resumption state.
-func (b *realtimeBridgeBackend) setupOptions(msg *voicev3.SessionSetup, handle string, resumed []genai.ToolCall) []genai.RealtimeOption {
+// setupOptions returns the configured session options other than the
+// provider policy's option.
+func (b *realtimeBridgeBackend) setupOptions(msg *voicev3.SessionSetup) []genai.RealtimeOption {
 	var opts []genai.RealtimeOption
 	if msg.IncludeReasoning {
 		opts = append(opts, genai.IncludeReasoning)
 	}
 	if b.effort != "" {
 		opts = append(opts, b.effort)
-	}
-	if o := b.policy().options; o != nil {
-		opts = append(opts, o(handle, resumed))
 	}
 	return opts
 }
@@ -161,7 +158,7 @@ func (b *realtimeBridgeBackend) connect(ctx context.Context, sessionID string, s
 		return nil, fmt.Errorf("create %s provider: %w", b.policy().name, err)
 	}
 	life, cancel := context.WithCancel(ctx)
-	return &realtimeBridgeSession{id: sessionID, backend: b, provider: provider, sink: sink, ctx: life, cancel: cancel, swapped: make(chan struct{})}, nil
+	return &realtimeBridgeSession{id: sessionID, backend: b, provider: provider, sink: sink, ctx: life, cancel: cancel, swapped: make(chan struct{}), policyOptions: b.policy().options}, nil
 }
 
 // realtimeBridgeSession defers connection until session.setup supplies policy.
@@ -176,6 +173,11 @@ func (b *realtimeBridgeBackend) connect(ctx context.Context, sessionID string, s
 // assistant speech ends. A connection that issued no handle ends the session,
 // so a resume that fails immediately cannot loop. Sends wait while a
 // replacement connects.
+//
+// A duplex session, such as OpenAI's GPT-Live, takes every microphone frame,
+// silence included: its model paces itself on continuous input. A session
+// without turn events streams output audio continuously, silence included, and
+// never ends a turn; speech marks the assistant's speech boundaries in it.
 type realtimeBridgeSession struct {
 	usage    usageTracker
 	id       string
@@ -185,8 +187,15 @@ type realtimeBridgeSession struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	// setupOpts and setupMsg are immutable once setup publishes realtime.
-	setupOpts   []genai.RealtimeOption
-	setupMsg    *voicev3.SessionSetup
+	setupOpts []genai.RealtimeOption
+	setupMsg  *voicev3.SessionSetup
+	// policyOptions is the provider policy's option, nil once the provider
+	// rejected it. Immutable once setup publishes realtime.
+	policyOptions func(handle string, resumed []genai.ToolCall) genai.RealtimeOption
+	// duplex and speech are immutable once setup publishes realtime; speech is
+	// nil for a session that reports turn events.
+	duplex      bool
+	speech      *assistantSpeechGate
 	workers     sync.WaitGroup
 	closeOnce   sync.Once
 	closeErr    error
@@ -389,8 +398,10 @@ func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 		audio,
 	}
 	s.setupMsg = msg
-	// genai rejects a language setting before connecting to a provider without
-	// one; each retry drops one setting.
+	// genai rejects a setting before connecting to a provider without it; each
+	// retry drops one preference. A duplex model, where the model decides when
+	// to speak, rejects a turn mode, and GPT-Live rejects OpenAI Realtime's
+	// truncation.
 	rt, err := s.dial("", nil)
 retry:
 	for err != nil {
@@ -399,6 +410,10 @@ retry:
 			audio.OutputLanguage = ""
 		case audio.InputLanguage != "" && rejectsOption(err, "RealtimeOptionAudio.InputLanguage"):
 			audio.InputLanguage = ""
+		case slices.Contains(s.setupOpts, genai.RealtimeOption(genai.RealtimeTurnServer)) && rejectsOption(err, "RealtimeTurnDetection"):
+			s.setupOpts = slices.DeleteFunc(s.setupOpts, func(o genai.RealtimeOption) bool { return o == genai.RealtimeTurnServer })
+		case s.policyOptions != nil && rejectsOption(err, "RealtimeOption.Truncation"):
+			s.policyOptions = nil
 		default:
 			break retry
 		}
@@ -414,8 +429,18 @@ retry:
 		s.mu.Unlock()
 		return errors.Join(errSessionClosed, rt.Close())
 	}
+	info := rt.Info()
+	s.duplex = info.TurnDetection == genai.RealtimeTurnDuplex
+	if !info.Capabilities.TurnEvents {
+		playback, ok := s.sink.(backendSpeechSink)
+		if !ok {
+			s.mu.Unlock()
+			return errors.Join(errors.New("a session without turn events requires paced speech playback"), rt.Close())
+		}
+		s.speech = &assistantSpeechGate{sink: playback}
+	}
 	s.realtime = rt
-	s.audioGate = newRealtimeAudioGate(rt.Info().InputFormat.SampleRate, s.microphoneAudioMode())
+	s.audioGate = newRealtimeAudioGate(info.InputFormat.SampleRate, s.microphoneAudioMode())
 	// Ready precedes receive delivery and cannot be emitted after close wins.
 	s.sink.backendReady(s.ctx)
 	s.workers.Go(func() { s.rxLoop(rt) })
@@ -426,7 +451,10 @@ retry:
 // dial connects to the provider with the setup policy, resuming handle when
 // nonempty.
 func (s *realtimeBridgeSession) dial(handle string, resumed []genai.ToolCall) (genai.RealtimeSession, error) {
-	opts := append(slices.Clip(s.setupOpts), s.backend.setupOptions(s.setupMsg, handle, resumed)...)
+	opts := append(slices.Clip(s.setupOpts), s.backend.setupOptions(s.setupMsg)...)
+	if s.policyOptions != nil {
+		opts = append(opts, s.policyOptions(handle, resumed))
+	}
 	rt, err := s.provider.ConnectRealtime(s.ctx, opts...)
 	if err != nil {
 		return nil, err
@@ -448,6 +476,9 @@ func (s *realtimeBridgeSession) acceptMicPCM(ctx context.Context, pcm []byte) er
 	}
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
+	if s.duplex {
+		return s.sendLocked(ctx, genai.RealtimeInputContent{Audio: pcm})
+	}
 	commit := rt.Info().Capabilities.AudioCommit
 	for chunk := range s.audioGate.push(pcm) {
 		if err := s.sendLocked(ctx, genai.RealtimeInputContent{Audio: chunk.audio}); err != nil {
@@ -629,6 +660,10 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 		// transcript entry owns them.
 		return s.usage.report(s.ctx, s.sink, s.id, s.provider.Name(), s.provider.ModelID(), gatewayResponseID(s.id, event.ResponseID), event.Usage)
 	case genai.RealtimeEventContentAudio:
+		if s.speech != nil {
+			s.speech.push(event.Content.Audio)
+			break
+		}
 		s.sink.addAssistantPCM(event.Content.Audio)
 		if !s.assistantSpeaking {
 			s.assistantSpeaking = true
@@ -1056,3 +1091,46 @@ func (t *realtimeTranscript) consume(event *genai.RealtimeEvent) string {
 	t.text.WriteString(event.Content.Text)
 	return event.Content.Text
 }
+
+// assistantSpeechGate marks the assistant's speech in an output stream that
+// carries silence and no turn events. It forwards speech and the pauses within
+// it, and ends speech after [assistantSpeechTail] of quiet output; the RTP
+// playback owner sends speech.started and speech.ended as that audio plays.
+// The receive worker owns it.
+//
+// TODO: Calibrate quietRMS and assistantSpeechTail against GPT-Live output
+// audio. genai's recordings mask audio, so record a gpt-live-1.2 gateway
+// session's output PCM and compare the RMS of its silent frames with its
+// quietest speech, and its pause lengths within a reply.
+type assistantSpeechGate struct {
+	sink backendSpeechSink
+	// quiet holds the quiet output since the last speech, at most
+	// assistantSpeechTail plus one chunk.
+	quiet []byte
+	open  bool
+}
+
+func (g *assistantSpeechGate) push(pcm []byte) {
+	if frameRMS(pcm) > quietRMS {
+		if len(g.quiet) != 0 {
+			g.sink.addAssistantSpeechPCM(g.quiet)
+			g.quiet = g.quiet[:0]
+		}
+		g.sink.addAssistantSpeechPCM(pcm)
+		g.open = true
+		return
+	}
+	if !g.open {
+		return
+	}
+	g.quiet = append(g.quiet, pcm...)
+	if len(g.quiet) >= assistantSpeechTail {
+		g.quiet = g.quiet[:0]
+		g.open = false
+		g.sink.finishAssistantSpeech()
+	}
+}
+
+// assistantSpeechTail is the quiet output that ends assistant speech, as
+// mono PCM16LE bytes at the gateway's output rate: one second.
+const assistantSpeechTail = backendOutputSampleRate * 2

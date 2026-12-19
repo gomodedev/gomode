@@ -92,6 +92,19 @@ per provider response; the provider starts the continuation. Verify setup
 options against `providers/openaibase` when changing transcription or turn
 detection.
 
+## GPT-Live Protocol
+
+genai opens `gpt-live-*` conversation models over OpenAI's full-duplex
+`/v1/live/sessions` (`providers/openaibase/live.go`). It rejects a turn mode,
+languages, effort and truncation before dialing; setup drops each rejected
+preference and retries. The session reports `genai.RealtimeTurnDuplex`, so
+`acceptMicPCM` forwards every frame, silence included: the model's timeline
+advances only as input audio arrives. It reports no `TurnEvents` and streams
+silent output, so `assistantSpeechGate` derives assistant speech boundaries
+from output audio. It sends no interruption or user speech start. Function tools
+run on a Responses backend that genai declares; calls are never cancelled.
+Usage arrives only as a provider event and is not reported.
+
 ## MOSS-Live Protocol
 
 The `moss` backend uses `providers/moss` through the shared `RealtimeSession`

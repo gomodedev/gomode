@@ -10,6 +10,13 @@
 - Voice gateways offer **MOSS-Live**, MOSI's full-duplex voice model `moss-live-1.1`, as the `moss-live`
   realtime choice. Set `MOSS_API_KEY`; without it, standalone gateways hide the choice. A copied
   `voice-choices.toml` adds the `[[realtime]]` entry with `provider = "moss"` to offer it.
+- Voice gateways offer **GPT-Live**, OpenAI's full-duplex `gpt-live-1.2`, as the `gpt-live` realtime
+  choice, and Google's `gemini-live-1` as `gemini-live-1`. GPT-Live decides when to speak; the gateway
+  infers its speech start and end from its output audio, and reports no usage for it. Its tools run on a
+  separately billed `gpt-6-luna` backend. A copied `voice-choices.toml` adds the `[[realtime]]` entries to
+  offer them.
+- The `gemini-live` and `gemini-live-thinking` realtime choices are labeled **Gemini 4 Live** and **Gemini 4
+  Live Thinking**, naming their model beside Gemini Live 1. Their ids, and saved selections, are unchanged.
 - Voice instructions name the session language in English and apply it to both sides of the conversation:
   the last line reads "The user speaks Canadian French. Reply in Canadian French." for `fr-CA`, where it read
   "Speak in fr-CA.". This holds for every gateway model and for Android's on-device models, which name it as
