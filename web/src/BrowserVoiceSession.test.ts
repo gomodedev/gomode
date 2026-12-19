@@ -1,4 +1,4 @@
-// Tests browser-speech voice sessions over the authenticated text gateway transport.
+// Tests browser-speech voice sessions over the authenticated control WebSocket.
 
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -13,6 +13,10 @@ import { resolveBrowserVoiceEndpoints } from "./BrowserVoiceManifest";
 import { mcpClient } from "./McpClient";
 
 class FakeWebSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
   static instances: FakeWebSocket[] = [];
   readyState = 0;
   sent: string[] = [];
@@ -33,8 +37,15 @@ class FakeWebSocket {
   send(text: string): void {
     this.sent.push(text);
   }
-  close(): void {
+  closeCode: number | undefined;
+  close(code?: number): void {
+    this.closeCode = code;
     this.readyState = 3;
+  }
+  /** The connection drops with the close code the browser reports; 1006 without a peer close frame. */
+  drop(code: number): void {
+    this.readyState = 3;
+    this.onclose?.(new window.CloseEvent("close", { code }));
   }
   message(value: unknown): void {
     this.onmessage?.(new window.MessageEvent("message", { data: JSON.stringify(value) }));
@@ -138,7 +149,7 @@ it("keeps a gateway policy rejection terminal instead of reconnecting", async ()
   const socket = await readySocket();
   socket.onclose?.(new window.CloseEvent("close", { code: 1008 }));
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(session.issues.message("connection")).toBe("Text voice connection closed (1008)");
+  expect(session.issues.message("connection")).toBe("Voice connection closed (1008)");
   expect(FakeWebSocket.instances).toHaveLength(1);
 });
 
@@ -161,7 +172,7 @@ it("retries a failed gateway fetch but preserves a programming error during reco
     if (++requests === 1) throw new TypeError("Failed to fetch");
     return fetch(input, init);
   };
-  socket.onerror?.();
+  socket.drop(1006);
   await vi.advanceTimersByTimeAsync(2_000);
   await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
   const replacement = FakeWebSocket.instances[1];
@@ -172,7 +183,7 @@ it("retries a failed gateway fetch but preserves a programming error during reco
   vi.mocked(mcpClient.serverInstructions).mockImplementationOnce(() => {
     throw new TypeError("Broken application invariant");
   });
-  replacement.onerror?.();
+  replacement.drop(1006);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(session.issues.message("connection")).toBe("Broken application invariant");
   expect(FakeWebSocket.instances).toHaveLength(2);
@@ -201,7 +212,7 @@ it("explains a text gateway connection failure and releases the session", async 
   await session.connect();
   const socket = FakeWebSocket.instances[0];
   ok(socket);
-  socket.onerror?.();
+  socket.drop(1006);
   expect(session.issues.message("connection")).toBe("Voice gateway unreachable.");
   expect(session.state.connected).toBe(false);
   expect(socket.readyState).toBe(3);
@@ -229,6 +240,89 @@ it("clears startup progress only when ready and ignores late progress", async ()
   socket.message({ kind: "session.status", message: "Server is starting voice models…" });
   expect(session.state.connectStatus).toBeNull();
   expect(session.state.connected).toBe(true);
+});
+
+describe("control WebSocket resume", () => {
+  async function resumableSocket(): Promise<FakeWebSocket> {
+    vi.useFakeTimers();
+    await session.connect();
+    const socket = FakeWebSocket.instances[0];
+    ok(socket);
+    socket.open();
+    socket.message({ kind: "session.ready", resumeToken: "token-1" });
+    return socket;
+  }
+
+  it("resumes a dropped connection, then sends what the gateway missed and what waited", async () => {
+    const socket = await resumableSocket();
+    const conversationID = session.conversationID;
+    socket.message({ kind: "turn.status", state: "idle" });
+    socket.drop(1006);
+    expect(session.state.connectPhase).toBe("reconnecting");
+    expect(session.state.connected).toBe(true);
+    session.announce("Alert during resume");
+    expect(socket.sent.some((text) => text.includes("Alert during resume"))).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+    const replacement = FakeWebSocket.instances[1];
+    ok(replacement);
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.body).toEqual({ choiceID: "remote", transport: "text" });
+    replacement.open();
+    // Two gateway messages arrived: session.ready and turn.status.
+    expect(JSON.parse(replacement.sent[0] ?? "{}")).toEqual({
+      kind: "session.resume",
+      resumeToken: "token-1",
+      received: 2,
+    });
+    // The gateway missed the last message sent on the dropped connection.
+    const missed = socket.sent.at(-1);
+    replacement.message({ kind: "session.resumed", resumeToken: "token-2", received: socket.sent.length - 1 });
+    expect(replacement.sent[1]).toBe(missed);
+    expect(replacement.sent.slice(2).some((text) => text.includes("Alert during resume"))).toBe(true);
+    expect(session.state.connectPhase).toBeNull();
+    expect(session.state.connected).toBe(true);
+    expect(session.conversationID).toBe(conversationID);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    // No new session started.
+    expect(mcpClient.serverInstructions).toHaveBeenCalledOnce();
+
+    // The next drop resumes with the rotated token.
+    replacement.drop(1006);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(3));
+    FakeWebSocket.instances[2]?.open();
+    expect(JSON.parse(FakeWebSocket.instances[2]?.sent[0] ?? "{}")).toMatchObject({ resumeToken: "token-2" });
+  });
+
+  it("starts a new session when the gateway rejects the resume", async () => {
+    const socket = await resumableSocket();
+    socket.drop(1006);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+    const rejected = FakeWebSocket.instances[1];
+    ok(rejected);
+    rejected.open();
+    rejected.message({ kind: "error", message: "session cannot resume" });
+    expect(rejected.closeCode).toBe(1000);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(3));
+    FakeWebSocket.instances[2]?.open();
+    expect(JSON.parse(FakeWebSocket.instances[2]?.sent[0] ?? "{}")).toMatchObject({ kind: "session.setup" });
+  });
+
+  it("moves a ready session to a new connection on a network change", async () => {
+    const socket = await resumableSocket();
+    const conversationID = session.conversationID;
+    window.dispatchEvent(new window.Event("online"));
+    expect(socket.closeCode).toBe(4000);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+    FakeWebSocket.instances[1]?.open();
+    expect(JSON.parse(FakeWebSocket.instances[1]?.sent[0] ?? "{}")).toMatchObject({ kind: "session.resume" });
+    expect(session.conversationID).toBe(conversationID);
+    expect(mcpClient.serverInstructions).toHaveBeenCalledOnce();
+  });
 });
 
 async function readySocket(): Promise<FakeWebSocket> {
@@ -275,11 +369,11 @@ it("ends text voice visibly when a tool result cannot be sent", async () => {
   const socket = await readySocket();
   callTool.mockResolvedValue({ structuredContent: { value: "private result" } });
   socket.message({ kind: "turn.status", state: "thinking" });
-  const send = vi.spyOn(socket, "send").mockImplementation(() => {
-    throw new Error("private result");
-  });
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const send = vi.spyOn(socket, "send");
   socket.message({ kind: "tool.call", id: "delivery", name: "save", args: {} });
+  // The connection closed before its close event arrives; a session without a resume token
+  // cannot queue the result.
+  socket.readyState = 2;
   await vi.waitFor(() =>
     expect(session.issues.message("connection")).toBe(
       "Couldn't deliver the action's result. Reconnect voice. The action may have completed; check before repeating it.",
@@ -289,9 +383,8 @@ it("ends text voice visibly when a tool result cannot be sent", async () => {
   expect(session.state.connected).toBe(false);
   expect(session.state.activeTool).toBeNull();
   expect(earcon.setThinking).toHaveBeenLastCalledWith(false);
-  expect(send).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
   expect(callTool).toHaveBeenCalledOnce();
-  expect(warning).toHaveBeenCalledExactlyOnceWith("Voice message send failed", "Error");
 });
 
 // Ready starts recognition; a gateway turn aborts it, and the browser ends it
@@ -1067,7 +1160,7 @@ describe("browser voice sessions", () => {
   it("retains full microphone mute when retrying after a gateway error", async () => {
     const socket = await readySocket();
     session.setMicrophoneMode("muted");
-    socket.onerror?.();
+    socket.drop(1006);
     expect(session.state.microphoneMode).toBe("muted");
     await session.connect();
     const replacement = FakeWebSocket.instances.at(-1);
@@ -1087,7 +1180,7 @@ describe("browser voice sessions", () => {
     const socket = await readySocket();
     socket.message({ kind: "turn.status", state: "thinking" });
     expect(earcon.setThinking).toHaveBeenLastCalledWith(true);
-    socket.onerror?.();
+    socket.drop(1006);
     expect(earcon.setThinking).toHaveBeenLastCalledWith(false);
     await session.connect();
     const replacement = FakeWebSocket.instances[1];
@@ -1150,7 +1243,7 @@ describe("browser voice sessions", () => {
           )
         : gatewayFetch(input, init);
     const socket = await readySocket();
-    expect(requests[0]?.body).toEqual({ choiceID: "remote" });
+    expect(requests[0]?.body).toEqual({ choiceID: "remote", transport: "text" });
     finishTurn(socket, "Ready");
     fakeSynthesis.complete();
     const recognition = FakeRecognition.instances[0];
@@ -1176,10 +1269,11 @@ describe("browser voice sessions", () => {
     const socket = await readySocket();
     expect(requests[0]?.body).toEqual({
       choiceID: "remote",
+      transport: "text",
       service: { kind: "web", instanceID: "one", baseURL: "https://host.example", token: "scoped-token" },
     });
-    expect(socket.url.toString()).toBe("wss://gateway.example/api/voicegateway/v3/voice/text/browser");
-    expect(socket.protocols).toEqual(["gomode.text.v3", "gomode.ticket.one-time-ticket"]);
+    expect(socket.url.toString()).toBe("wss://gateway.example/api/voicegateway/v3/voice/session/browser");
+    expect(socket.protocols).toEqual(["gomode.session.v3", "gomode.ticket.one-time-ticket"]);
     expect(JSON.parse(socket.sent[0] ?? "{}").voice.language).toBe("fr-CA");
     expect(JSON.parse(socket.sent[0] ?? "{}").speech).toEqual({ input: "client", output: "client" });
     expect(JSON.parse(socket.sent[0] ?? "{}")).not.toHaveProperty("recognitionModelID");
@@ -1206,7 +1300,7 @@ describe("browser voice sessions", () => {
     await session.loadVoiceChoices();
     session.selectChoice("local");
     await readySocket();
-    expect(requests[0]?.body).toEqual({ choiceID: "local" });
+    expect(requests[0]?.body).toEqual({ choiceID: "local", transport: "text" });
     expect(JSON.parse(localStorage.getItem("gomode.voiceSetup.https://gateway.example")!).partsChoiceID).toBe("local");
   });
 
@@ -1216,7 +1310,7 @@ describe("browser voice sessions", () => {
     session.selectSpeechOutput("client");
     await readySocket();
     expect(requests[0]?.authorization).toBe("Bearer host-bearer");
-    expect(requests[0]?.body).toEqual({ choiceID: "remote" });
+    expect(requests[0]?.body).toEqual({ choiceID: "remote", transport: "text" });
   });
 
   it("listens during playback and keeps one copy of user text", async () => {
@@ -1474,9 +1568,9 @@ it("routes discovered standalone text tickets and WebSockets through the gateway
   session.selectSpeechInput("client");
   session.selectSpeechOutput("client");
   const socket = await readySocket();
-  expect(requests[0]?.url).toBe(origin + "/test/api/voicegateway/v3/voice/text/ticket");
-  const expected = new URL("/test/api/voicegateway/v3/voice/text/browser", origin);
+  expect(requests[0]?.url).toBe(origin + "/test/api/voicegateway/v3/voice/session/ticket");
+  const expected = new URL("/test/api/voicegateway/v3/voice/session/browser", origin);
   expected.protocol = expected.protocol === "https:" ? "wss:" : "ws:";
   expect(socket.url.href).toBe(expected.href);
-  expect(socket.protocols).toEqual(["gomode.text.v3", "gomode.ticket.one-time-ticket"]);
+  expect(socket.protocols).toEqual(["gomode.session.v3", "gomode.ticket.one-time-ticket"]);
 });

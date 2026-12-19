@@ -8,6 +8,7 @@ import { MicrophoneInput } from "./MicrophoneInput";
 import { voiceIssues, type VoiceIssues, type VoiceIssueKey, type VoiceSettingsIssueKey } from "./VoiceIssues";
 import { NetworkRequestError, observeNetworkChanges } from "./NetworkChanges";
 import { mergeVoiceUsage, type VoiceUsage } from "./VoiceUsage";
+import { ControlChannel } from "./VoiceControl";
 import { batch, createSignal, untrack } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 
@@ -19,8 +20,9 @@ import {
   type Error as GatewayError,
   type UserMessage,
   type MessageEnvelope,
-  type RTCAnswer,
-  type RTCOffer,
+  type PeerAnswer,
+  type PeerOffer,
+  type PeerPlan,
   type SessionSetup,
   type ToolResult,
   type ToolCall,
@@ -34,16 +36,15 @@ import {
   type SessionStatus,
   type SessionUsage,
   type TokenUsage,
-  type VoiceRTCClientDiagnostics,
-  type VoiceRTCDiagnosticsResp,
   MessageKindContextUpdate,
   MessageKindAssistantTextDelta,
   MessageKindReasoningDelta,
   MessageKindUserMessage,
   MessageKindError,
   MessageKindInterrupted,
-  MessageKindRTCAnswer,
-  MessageKindRTCOffer,
+  MessageKindPeerAnswer,
+  MessageKindPeerOffer,
+  MessageKindPeerPlan,
   MessageKindSessionReady,
   MessageKindSessionStatus,
   MessageKindSessionUsage,
@@ -59,6 +60,7 @@ import {
   MessageKindTurnCancel,
   TurnStateIdle,
   TurnStateThinking,
+  PeerRemoteGateway,
   type ServiceAuthorization,
   type VoiceChoice,
   type VoiceChoicesResp,
@@ -95,7 +97,15 @@ import {
 const SETUP_TIMEOUT_MS = 15000;
 const ICE_GATHERING_TIMEOUT_MS = 10000;
 const ICE_HOST_CANDIDATE_GRACE_MS = 1000;
+/**
+ * How long a disconnected or failed peer connection waits for the gateway's next peer.plan before
+ * the session starts over. The gateway declares its end failed about 10 s after media stops.
+ */
+const PEER_RECOVERY_MS = 20_000;
+/** How long a disconnected peer connection may recover before a session that is not ready starts over. */
 const ICE_DISCONNECTED_GRACE_MS = 5000;
+/** Control WebSocket close codes after which a new session may succeed. */
+const RETRYABLE_CLOSE_CODES: readonly number[] = [1001, 1006, 1011, 1012, 1013, 1014];
 /**
  * Recovery from a lost connection keeps reconnecting until a replacement session stays ready for
  * RECOVERY_STABLE_MS, or until RECOVERY_WINDOW_MS has passed since the loss, long enough to ride out
@@ -170,7 +180,7 @@ async function gatewayFetch(
         : "Voice gateway unreachable.";
     throw new NetworkRequestError(message, { cause: error });
   }
-  const message = gatewayHTTPError(response.status, path);
+  const message = gatewayHTTPError(response.status);
   if (message !== null) {
     await response.body?.cancel();
     throw new globalThis.Error(message);
@@ -180,16 +190,14 @@ async function gatewayFetch(
 
 // Classify gateway HTTP failures before the SDK tries to decode a proxy's empty
 // or HTML response as JSON. Keep application validation errors with the SDK.
-function gatewayHTTPError(status: number, path: string): string | null {
+function gatewayHTTPError(status: number): string | null {
   switch (status) {
     case 401:
       return `Voice authorization failed (HTTP ${status}).`;
     case 403:
       return "Voice access denied (HTTP 403).";
     case 404:
-      return path.startsWith("/api/voicegateway/v3/voice/rtc/") && !path.endsWith("/rtc/offer")
-        ? "Voice session not found (HTTP 404)."
-        : "Voice gateway not found (HTTP 404).";
+      return "Voice gateway not found (HTTP 404).";
     case 408:
     case 504:
       return `Voice connection timed out (HTTP ${status}).`;
@@ -240,86 +248,6 @@ function gatewaySnapshot(): GatewaySnapshot {
     preparation: sessionPreparation,
     api: voicegatewaySDK.createApiClient((path, init) => gatewayFetch(url.href, bearerProvider, headers, path, init)),
   };
-}
-
-function stripTrailingSlash(value: string): string {
-  return value.replace(/\/+$/, "");
-}
-
-/** Resolves the token subject used to detect an identity change across token refreshes. */
-function scopedTokenSubject(service: ServiceAuthorization): string | null {
-  const token = service.token;
-  const parts = token.split(".");
-  const payload = parts.length === 2 ? parts[0] : parts.length === 3 ? parts[1] : undefined;
-  if (!payload) return null;
-  try {
-    const binary = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
-    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-    const claims: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    if (typeof claims !== "object" || claims === null) return null;
-    const fields = claims as Record<string, unknown>;
-    if (typeof fields.sub !== "string" || fields.sub === "") return null;
-    if (
-      typeof fields.serviceKind === "string" ||
-      typeof fields.serviceInstanceID === "string" ||
-      typeof fields.backendOrigin === "string"
-    ) {
-      // Transitional scoped Ed25519 token: bind every service claim.
-      if (
-        fields.serviceKind !== service.kind ||
-        fields.serviceInstanceID !== service.instanceID ||
-        fields.backendOrigin !== service.baseURL
-      )
-        return null;
-      return fields.sub;
-    }
-    // OAuth access token: bind the issuer to the service base URL.
-    if (typeof fields.iss === "string" && stripTrailingSlash(fields.iss) === stripTrailingSlash(service.baseURL))
-      return fields.sub;
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function sameServiceIdentity(offer: ServiceAuthorization, refreshed: ServiceAuthorization): boolean {
-  const subject = scopedTokenSubject(offer);
-  return (
-    subject !== null &&
-    scopedTokenSubject(refreshed) === subject &&
-    offer.kind === refreshed.kind &&
-    offer.instanceID === refreshed.instanceID &&
-    offer.baseURL === refreshed.baseURL
-  );
-}
-
-async function closeVoiceGatewaySession(
-  snapshot: GatewaySnapshot,
-  sessionID: string,
-  offerService: ServiceAuthorization | null,
-): Promise<void> {
-  const token = await refreshedServiceToken(snapshot, offerService);
-  const headers: Record<string, string> = token === null ? {} : { Authorization: `Bearer ${token}` };
-  await snapshot.api.closeVoiceRTC(sessionID, headers);
-}
-
-async function refreshedServiceToken(
-  snapshot: GatewaySnapshot,
-  offerService: ServiceAuthorization | null,
-): Promise<string | null> {
-  if (offerService !== null && snapshot.serviceProvider !== null) {
-    try {
-      const refreshed = await snapshot.serviceProvider();
-      if (sameServiceIdentity(offerService, refreshed)) {
-        return refreshed.token;
-      } else {
-        console.warn("Voice gateway authorization changed identity; using offer token");
-      }
-    } catch (error: unknown) {
-      console.warn("Could not refresh voice gateway authorization", error);
-    }
-  }
-  return offerService?.token ?? null;
 }
 
 /**
@@ -403,11 +331,6 @@ export interface TranscriptEntry {
 }
 
 export type SpeechSelection = Required<SpeechConfig>;
-type VoiceChannel = RTCDataChannel | WebSocket;
-
-function voiceChannelOpen(channel: VoiceChannel): boolean {
-  return channel.readyState === "open" || channel.readyState === 1; // WebSocket.OPEN
-}
 
 export type MicrophoneMode = "listening" | "muteOnce" | "muted";
 
@@ -814,7 +737,24 @@ type ValidatedVoiceChoices = Omit<VoiceChoicesResp, "choices" | "defaults"> & {
   defaults: NonNullable<VoiceChoicesResp["defaults"]>;
 };
 
-function validateVoiceChoices(value: VoiceChoicesResp): ValidatedVoiceChoices {
+// A newer gateway may advertise transports this client lacks: drop them, their defaults, and
+// choices left without a transport.
+function knownTransports(value: VoiceChoicesResp): VoiceChoicesResp {
+  if (!Array.isArray(value.choices) || !Array.isArray(value.defaults)) return value;
+  const choices = value.choices.flatMap((choice) => {
+    if (choice === null || typeof choice !== "object" || !Array.isArray(choice.transports)) return [choice];
+    const transports = choice.transports.filter((transport) => VOICE_TRANSPORTS.includes(transport));
+    if (transports.length === 0) return choice.transports.length === 0 ? [choice] : [];
+    return [{ ...choice, transports }];
+  });
+  const defaults = value.defaults.filter(
+    (fallback) => fallback === null || typeof fallback !== "object" || VOICE_TRANSPORTS.includes(fallback.transport),
+  );
+  return { ...value, choices, defaults };
+}
+
+function validateVoiceChoices(response: VoiceChoicesResp): ValidatedVoiceChoices {
+  const value = knownTransports(response);
   if (
     !Array.isArray(value.choices) ||
     !Array.isArray(value.defaults) ||
@@ -833,7 +773,6 @@ function validateVoiceChoices(value: VoiceChoicesResp): ValidatedVoiceChoices {
         choice.label === "" ||
         !Array.isArray(choice.transports) ||
         choice.transports.length === 0 ||
-        choice.transports.some((transport) => !VOICE_TRANSPORTS.includes(transport)) ||
         !validVoices(choice.voices) ||
         (choice.speechModes !== undefined &&
           (!Array.isArray(choice.speechModes) ||
@@ -854,7 +793,6 @@ function validateVoiceChoices(value: VoiceChoicesResp): ValidatedVoiceChoices {
   if (
     validated.defaults.some(
       (fallback) =>
-        !VOICE_TRANSPORTS.includes(fallback.transport) ||
         typeof fallback.id !== "string" ||
         fallback.id === "" ||
         !validated.choices.some(
@@ -902,22 +840,25 @@ class VoiceConnection {
   readonly lifetime = new AbortController();
   /** Aborts each gateway tool call in flight, by call ID, when tool.cancel names it. */
   readonly toolCalls = new Map<string, AbortController>();
+  /** The media peer connection of the current peer.plan, null before the first plan and for text. */
   pc: RTCPeerConnection | null = null;
-  channel: VoiceChannel | null = null;
+  planID: string | null = null;
+  /** Falls back to a new session when a failed peer connection gets no new plan. */
+  peerRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Commits the first microphone route once a peer connection sends it. */
+  inputInstalled: (() => void) | null = null;
+  channel: ControlChannel | null = null;
   speech: BrowserSpeech | null = null;
   readonly speechBuffer = new BrowserSpeechBuffer();
   microphone: MediaStream | null = null;
   outgoing: ReturnType<MicrophoneInput["connect"]> | null = null;
   speaker: HTMLAudioElement | null = null;
-  rtc: { sessionID: string; service: ServiceAuthorization | null } | null = null;
   offerSDP = "";
   answerSDP = "";
   setupTimer: ReturnType<typeof setTimeout> | null = null;
   reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   stopObservingNetwork: (() => void) | null = null;
   recovering = false;
-  /** Settles once dispose() closed the gateway session, or at once without one. */
-  closed: Promise<void> = Promise.resolve();
 
   constructor(readonly gateway: GatewaySnapshot) {}
 
@@ -937,12 +878,13 @@ class VoiceConnection {
     this.stopObservingNetwork = null;
     this.clearSetupTimer();
     if (this.reconnectTimer !== null) clearTimeout(this.reconnectTimer);
+    if (this.peerRecoveryTimer !== null) clearTimeout(this.peerRecoveryTimer);
+    this.peerRecoveryTimer = null;
     this.speaker?.pause();
     if (this.speaker !== null) this.speaker.srcObject = null;
     this.speechBuffer.clear();
     this.speech?.close();
-    if (this.channel instanceof WebSocket) this.channel.close(1000);
-    else this.channel?.close();
+    this.channel?.close();
     this.pc?.close();
     this.outgoing?.close();
     this.microphone?.getTracks().forEach((track) => track.stop());
@@ -955,14 +897,8 @@ class VoiceConnection {
     this.offerSDP = "";
     this.answerSDP = "";
     this.reconnectTimer = null;
-    if (this.rtc !== null) {
-      this.closed = closeVoiceGatewaySession(this.gateway, this.rtc.sessionID, this.rtc.service).catch(
-        (error: unknown) => {
-          console.warn("Could not close voice gateway session", error);
-        },
-      );
-      this.rtc = null;
-    }
+    this.planID = null;
+    this.inputInstalled = null;
   }
 }
 
@@ -1518,9 +1454,7 @@ export class VoiceSession {
 
   // Resolves the session's choice and the gateway's STUN servers; the gateway
   // owns STUN, so the client contacts none it does not advertise.
-  private async _resolveSessionChoice(
-    attempt: VoiceConnection,
-  ): Promise<{ choiceID: string; stunServers: string[] } | null> {
+  private async _resolveSessionChoice(attempt: VoiceConnection): Promise<{ choiceID: string } | null> {
     const snapshot = attempt.gateway;
     const metadata = validateVoiceChoices(await snapshot.api.voiceChoices());
     if (!this._ownsConnection(attempt)) return null;
@@ -1625,7 +1559,7 @@ export class VoiceSession {
         s.voiceStatus = "ready";
       });
     if (snapshot.version === untrack(gatewayVersion)) this._reportVoiceName(null);
-    return { choiceID, stunServers: metadata.stunServers ?? [] };
+    return { choiceID };
   }
 
   /** Save recognition ownership for the next session. */
@@ -1700,8 +1634,10 @@ export class VoiceSession {
     return this._audioRoutes.selectInputDevice(deviceId);
   }
 
+  // The microphone sends nothing before session.ready, so the model hears no speech it cannot answer.
   private _microphoneActive(): boolean {
     return (
+      this.state.connected &&
       this._connection?.recovering !== true &&
       !microphoneMuted(this.state) &&
       (this.state.speechInput === "gateway" || this.state.listening)
@@ -1988,11 +1924,10 @@ export class VoiceSession {
     this._setStatus("setup", "Setting up WebRTC…");
 
     try {
-      const snapshot = attempt.gateway;
       if (!(await this._prepareHostSession(attempt))) return;
       const resolved = await this._resolveSessionChoice(attempt);
       if (resolved === null || this._connection !== attempt) return;
-      const { choiceID, stunServers } = resolved;
+      const { choiceID } = resolved;
       const [systemInstruction, mcpTools, serviceContext] = await Promise.all([
         mcpClient.serverInstructions({ sessionID: this.conversationID }),
         mcpClient.listTools({ sessionID: this.conversationID }),
@@ -2003,12 +1938,6 @@ export class VoiceSession {
       if (!this._ownsConnection(attempt)) return;
       // This client owns the bounded session baseline and refreshes it on every
       // reconnect; ConversationContext.ts owns the context contract.
-
-      // Create PeerConnection.
-      const pc = new RTCPeerConnection({
-        iceServers: stunServers.length === 0 ? [] : [{ urls: stunServers }],
-      });
-      attempt.pc = pc;
 
       if (this.state.speechInput === "gateway") {
         await this._microphoneInput.prepare();
@@ -2022,7 +1951,7 @@ export class VoiceSession {
         video: false,
       };
       // Initial acquisition owns input routing too: devicechange must queue any
-      // arrival until the first stream has been installed on the PeerConnection.
+      // arrival until the first stream has been installed on a PeerConnection.
       const inputInstalled = this._audioRoutes.beginCapture();
       if (!navigator.mediaDevices?.getUserMedia)
         throw new Error("Microphone access requires HTTPS and a supported browser.");
@@ -2035,104 +1964,33 @@ export class VoiceSession {
       this._update((s) => {
         s.microphoneAccess = "granted";
       });
+      // The microphone stays off until session.ready; see _microphoneActive.
       micStream.getAudioTracks().forEach((track) => {
         track.enabled = this._microphoneActive();
       });
       if (this.state.speechInput === "gateway") {
         attempt.outgoing = this._microphoneInput.connect(micStream);
-        for (const track of attempt.outgoing.stream.getAudioTracks()) {
-          track.enabled = this._microphoneActive();
-          pc.addTrack(track, attempt.outgoing.stream);
-        }
-      } else {
-        pc.addTransceiver("audio", { direction: "recvonly" });
+        for (const track of attempt.outgoing.stream.getAudioTracks()) track.enabled = this._microphoneActive();
       }
-      inputInstalled(inputId);
+      attempt.inputInstalled = () => inputInstalled(inputId);
       await this.enumerateDevices();
       if (!this._ownsConnection(attempt)) return;
       const activeMicStream = attempt.microphone;
       if (activeMicStream === null) return;
-
       this._monitorMicrophone(activeMicStream);
 
-      // Speaker audio from remote RTP track.
-      pc.ontrack = (evt) => {
-        if (!this._ownsConnection(attempt) || this.state.speechOutput !== "gateway") return;
-        const audio = new Audio();
-        attempt.speaker = audio;
-        audio.srcObject = evt.streams[0] ?? new MediaStream([evt.track]);
-        this._audioRoutes.speakerAttached();
-        void this.resumeAudio();
-      };
-
-      // Create data channel carrying the voice gateway control protocol.
-      const dc = pc.createDataChannel("voice-gateway", { ordered: true });
-      attempt.channel = dc;
-      this._createBrowserSpeech(attempt, dc);
-
-      dc.onmessage = (evt: MessageEvent<string>) => {
-        if (!this._ownsChannel(attempt, dc)) return;
-        this._handleMessage(evt.data, attempt, dc).catch((err: unknown) => {
-          if (this._ownsConnection(attempt)) {
-            this._setError(err instanceof Error ? err.message : "Message handling failed");
-          }
-        });
-      };
-
-      dc.onopen = () => {
-        if (!this._ownsChannel(attempt, dc)) return;
-        this._setStatus("waiting", "Waiting for server…");
-        this._sendSetup(mcpTools, systemInstruction, serviceContext);
-      };
-
-      dc.onclose = () => {
-        if (!this._ownsChannel(attempt, dc)) return;
-        if (this.state.connected) {
-          this._update((s) => {
-            s.connected = false;
-            s.listening = false;
-            s.speaking = false;
-          });
-        }
-      };
-
-      pc.oniceconnectionstatechange = () => {
-        const st = pc.iceConnectionState;
-        if (st === "failed") {
-          this._scheduleReconnect(attempt, `WebRTC ICE ${st}`, 0);
-        } else if (st === "disconnected") {
-          this._scheduleReconnect(attempt, `WebRTC ICE ${st}`, ICE_DISCONNECTED_GRACE_MS);
-        } else if (st === "connected" && !attempt.recovering && attempt.reconnectTimer !== null) {
-          clearTimeout(attempt.reconnectTimer);
-          attempt.reconnectTimer = null;
-        } else if (st === "closed") {
-          void this._setDiagnosticError(pc, `WebRTC ICE ${st}`);
-        }
-      };
-
-      // SDP offer/answer exchange.
+      // The gateway answers session.setup with peer.plan; _applyPeerPlan
+      // negotiates media on the control WebSocket.
       this._setStatus("signaling", "Signaling…");
-      const offer = await pc.createOffer();
+      const channel = this._openControl(attempt, "webrtc", choiceID, () =>
+        this._sendSetup(mcpTools, systemInstruction, serviceContext),
+      );
+      this._createBrowserSpeech(attempt, channel);
+      await channel.start();
       if (!this._ownsConnection(attempt)) return;
-      const offerSDP = await completeLocalOffer(pc, offer);
-      if (!this._ownsConnection(attempt)) return;
-      attempt.offerSDP = offerSDP;
-      const service = snapshot.serviceProvider === null ? null : await snapshot.serviceProvider();
-      if (!this._ownsConnection(attempt)) return;
-      const request = service === null ? { sdp: offerSDP, choiceID } : { sdp: offerSDP, choiceID, service };
-      const resp = await snapshot.api.voiceRTCOffer(request);
-      if (!this._ownsConnection(attempt)) {
-        void closeVoiceGatewaySession(snapshot, resp.sessionID, service).catch((error: unknown) =>
-          console.warn("Could not close cancelled voice session", error),
-        );
-        return;
-      }
-      attempt.rtc = { sessionID: resp.sessionID, service };
-      attempt.answerSDP = resp.sdp;
-      await pc.setRemoteDescription({ type: "answer", sdp: resp.sdp });
-      if (!this._ownsConnection(attempt)) return;
-      this._startSetupTimer(pc);
-
+      attempt.setSetupTimer(() => {
+        if (this._ownsChannel(attempt, channel) && !this.state.connected) this._setConnectionTimeoutError(attempt);
+      });
       this._update((s) => {
         s.listening = true;
       });
@@ -2181,16 +2039,14 @@ export class VoiceSession {
       return;
     }
     try {
-      const snapshot = attempt.gateway;
       if (!(await this._prepareHostSession(attempt))) return;
       const resolved = await this._resolveSessionChoice(attempt);
       if (resolved === null || this._connection !== attempt) return;
       const { choiceID } = resolved;
-      const [systemInstruction, tools, serviceContext, service] = await Promise.all([
+      const [systemInstruction, tools, serviceContext] = await Promise.all([
         mcpClient.serverInstructions({ sessionID: this.conversationID }),
         mcpClient.listTools({ sessionID: this.conversationID }),
         readInitialModelContext({ sessionID: this.conversationID }),
-        snapshot.serviceProvider?.() ?? Promise.resolve(null),
       ]);
       if (!this._ownsConnection(attempt)) return;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -2206,43 +2062,14 @@ export class VoiceSession {
         s.microphoneAccess = "granted";
       });
       this._monitorMicrophone(stream);
-      const response = await snapshot.api.voiceTextTicket(service === null ? { choiceID } : { choiceID, service });
+      const channel = this._openControl(attempt, "text", choiceID, () =>
+        this._sendSetup(tools, systemInstruction, serviceContext),
+      );
+      this._createBrowserSpeech(attempt, channel);
+      await channel.start();
       if (!this._ownsConnection(attempt)) return;
-      const url = new URL("api/voicegateway/v3/voice/text/browser", snapshot.url);
-      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-      const socket = new WebSocket(url, ["gomode.text.v3", `gomode.ticket.${response.ticket}`]);
-      attempt.channel = socket;
-      this._createBrowserSpeech(attempt, socket);
-      socket.onopen = () => {
-        if (!this._ownsChannel(attempt, socket)) return;
-        this._setStatus("waiting", "Waiting for server…");
-        this._sendSetup(tools, systemInstruction, serviceContext);
-      };
-      socket.onmessage = (event: MessageEvent<unknown>) => {
-        if (typeof event.data !== "string") return;
-        void this._handleMessage(event.data, attempt, socket).catch((error: unknown) => {
-          if (this._ownsChannel(attempt, socket))
-            this._setError(error instanceof Error ? error.message : "Text voice message failed");
-        });
-      };
-      socket.onerror = () => {
-        if (!this._ownsChannel(attempt, socket)) return;
-        if (this.state.connected || this._reconnectAttempts > 0)
-          this._scheduleReconnect(attempt, "Network connection lost", 1000);
-        else this._setError("Voice gateway unreachable.");
-      };
-      socket.onclose = (event) => {
-        if (!this._ownsChannel(attempt, socket)) return;
-        if (event.code === 1000) this.disconnect();
-        else if (
-          [1001, 1006, 1011, 1012, 1013, 1014].includes(event.code) &&
-          (this.state.connected || this._reconnectAttempts > 0)
-        )
-          this._scheduleReconnect(attempt, "Network connection lost", 1000);
-        else this._setError(`Text voice connection closed (${event.code})`);
-      };
       attempt.setSetupTimer(() => {
-        if (this._ownsChannel(attempt, socket) && !this.state.connected) this._setError("Voice connection timed out.");
+        if (this._ownsChannel(attempt, channel) && !this.state.connected) this._setError("Voice connection timed out.");
       });
     } catch (error) {
       if (this._ownsConnection(attempt)) {
@@ -2255,7 +2082,141 @@ export class VoiceSession {
     }
   }
 
-  private _createBrowserSpeech(attempt: VoiceConnection, channel: VoiceChannel): void {
+  /**
+   * Creates the session's control WebSocket channel; start() opens it. Each connection, the first
+   * and each that resumes the session, takes a new single-use ticket.
+   */
+  private _openControl(
+    attempt: VoiceConnection,
+    transport: VoiceTransport,
+    choiceID: string,
+    sendSetup: () => void,
+  ): ControlChannel {
+    const snapshot = attempt.gateway;
+    const dial = async (): Promise<WebSocket> => {
+      const service = snapshot.serviceProvider === null ? null : await snapshot.serviceProvider();
+      const response = await snapshot.api.voiceSessionTicket(
+        service === null ? { choiceID, transport } : { choiceID, transport, service },
+      );
+      // A session that ended during the ticket request opens no WebSocket.
+      attempt.lifetime.signal.throwIfAborted();
+      const url = new URL("api/voicegateway/v3/voice/session/browser", snapshot.url);
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      return new WebSocket(url, ["gomode.session.v3", `gomode.ticket.${response.ticket}`]);
+    };
+    const channel: ControlChannel = new ControlChannel(dial, {
+      open: () => {
+        if (!this._ownsChannel(attempt, channel)) return;
+        this._setStatus("waiting", "Waiting for server…");
+        sendSetup();
+      },
+      message: (text) => {
+        void this._handleMessage(text, attempt, channel).catch((error: unknown) => {
+          if (this._ownsChannel(attempt, channel))
+            this._setError(error instanceof Error ? error.message : "Voice message failed");
+        });
+      },
+      resuming: () => {
+        if (this._ownsChannel(attempt, channel)) this._setStatus("reconnecting", "Network connection lost; resuming…");
+      },
+      resumed: () => {
+        if (!this._ownsChannel(attempt, channel) || !this.state.connected) return;
+        this._update((s) => {
+          s.connectStatus = null;
+          s.connectPhase = null;
+        });
+      },
+      ended: (end, code) => {
+        if (!this._ownsChannel(attempt, channel)) return;
+        if (end === "closed") this.disconnect();
+        // A policy or protocol rejection (1008, 1002) is terminal; network and server failures retry.
+        else if (RETRYABLE_CLOSE_CODES.includes(code) && (this.state.connected || this._reconnectAttempts > 0))
+          this._scheduleReconnect(attempt, "Network connection lost", 1000);
+        else this._setError(code === 1006 ? "Voice gateway unreachable." : `Voice connection closed (${code})`);
+      },
+    });
+    attempt.channel = channel;
+    return channel;
+  }
+
+  /**
+   * Builds the peer connection that a peer.plan describes and offers it once ICE gathering
+   * completes. A later plan replaces the peer connection.
+   */
+  private async _applyPeerPlan(attempt: VoiceConnection, channel: ControlChannel, plan: PeerPlan): Promise<void> {
+    if (plan.remote !== PeerRemoteGateway) throw new Error(`Unsupported voice media plan: ${String(plan.remote)}`);
+    attempt.pc?.close();
+    attempt.speaker?.pause();
+    if (attempt.speaker !== null) attempt.speaker.srcObject = null;
+    attempt.speaker = null;
+    const iceServers = (plan.iceServers ?? []).map((server) => ({ urls: server.urls }));
+    const pc = new RTCPeerConnection({ iceServers });
+    attempt.pc = pc;
+    attempt.planID = plan.id;
+    attempt.offerSDP = "";
+    attempt.answerSDP = "";
+    const outgoing = attempt.outgoing;
+    if (outgoing !== null) {
+      for (const track of outgoing.stream.getAudioTracks()) pc.addTrack(track, outgoing.stream);
+    } else {
+      pc.addTransceiver("audio", { direction: "recvonly" });
+    }
+    const inputInstalled = attempt.inputInstalled;
+    attempt.inputInstalled = null;
+    if (inputInstalled !== null) {
+      inputInstalled();
+      // Enumeration during capture defers to it; recover a device lost before installation.
+      void this.enumerateDevices();
+    }
+    pc.ontrack = (evt) => {
+      if (!this._ownsConnection(attempt) || attempt.pc !== pc || this.state.speechOutput !== "gateway") return;
+      const audio = new Audio();
+      attempt.speaker = audio;
+      audio.srcObject = evt.streams[0] ?? new MediaStream([evt.track]);
+      this._audioRoutes.speakerAttached();
+      void this.resumeAudio();
+    };
+    pc.oniceconnectionstatechange = () => {
+      if (!this._ownsConnection(attempt) || attempt.pc !== pc) return;
+      const state = pc.iceConnectionState;
+      if (state === "connected" || state === "completed") {
+        if (attempt.peerRecoveryTimer !== null) clearTimeout(attempt.peerRecoveryTimer);
+        attempt.peerRecoveryTimer = null;
+        if (attempt.reconnectTimer !== null) clearTimeout(attempt.reconnectTimer);
+        attempt.reconnectTimer = null;
+      } else if (state === "failed" || state === "disconnected") {
+        if (!this.state.connected) {
+          // Before session.ready no conversation is at stake, and the setup timer would end the
+          // session first: start over at once. A failed peer never recovers, so the reconnect owns
+          // the attempt and its backoff may outlast the setup timer.
+          if (state === "failed") attempt.clearSetupTimer();
+          this._scheduleReconnect(attempt, `WebRTC ICE ${state}`, state === "failed" ? 0 : ICE_DISCONNECTED_GRACE_MS);
+        } else if (attempt.peerRecoveryTimer === null) {
+          // The gateway sends a new plan when its end of the peer fails; without one, start over.
+          attempt.peerRecoveryTimer = setTimeout(() => {
+            attempt.peerRecoveryTimer = null;
+            if (this._ownsConnection(attempt) && attempt.pc === pc)
+              this._scheduleReconnect(attempt, `WebRTC ICE ${pc.iceConnectionState}`, 0);
+          }, PEER_RECOVERY_MS);
+        }
+      }
+    };
+    const offerSDP = await completeLocalOffer(pc, await pc.createOffer());
+    if (!this._ownsChannel(attempt, channel) || attempt.pc !== pc) return;
+    attempt.offerSDP = offerSDP;
+    const offer: PeerOffer = { kind: MessageKindPeerOffer, planID: plan.id, sdp: offerSDP };
+    this._sendOn(channel, JSON.stringify(offer), VOICE_MESSAGE_DELIVERY_ERROR);
+  }
+
+  private async _acceptPeerAnswer(attempt: VoiceConnection, answer: PeerAnswer): Promise<void> {
+    const pc = attempt.pc;
+    // An answer to a replaced plan has no peer connection left.
+    if (pc === null || answer.planID !== attempt.planID) return;
+    attempt.answerSDP = answer.sdp;
+    await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
+  }
+
+  private _createBrowserSpeech(attempt: VoiceConnection, channel: ControlChannel): void {
     // With speech off, browser speech exists only to recognize.
     if (this.state.speechInput !== "client" && (this.state.speechOutput !== "client" || this.state.speechOff)) return;
     const speech = new BrowserSpeech(this.state.languageTag, this.state.browserVoiceURI, this.state.browserSpeechRate, {
@@ -2440,8 +2401,13 @@ export class VoiceSession {
     this._flushPendingNotifications(true);
   }
 
+  /**
+   * Whether context updates wait. Before session.ready the gateway admits only a few messages, and
+   * the ready handler flushes what waited.
+   */
   private _contextUpdateBlocked(): boolean {
     return (
+      !this.state.connected ||
       this._connection?.recovering === true ||
       (this._connection !== null && this._connection.channel === null) ||
       this._browserUserSpeechActive ||
@@ -2492,23 +2458,15 @@ export class VoiceSession {
   // Private helpers
   // -----------------------------------------------------------------------
 
-  /** Send a message via the WebRTC data channel. */
+  /** Send a message on the control WebSocket. */
   private _send(msg: string): void {
     const channel = this._connection?.channel ?? null;
     if (channel !== null) this._sendOn(channel, msg, VOICE_MESSAGE_DELIVERY_ERROR);
   }
 
-  private _sendOn(channel: VoiceChannel, msg: string, failureMessage: string): void {
+  private _sendOn(channel: ControlChannel, msg: string, failureMessage: string): void {
     if (channel !== this._connection?.channel) return;
-    try {
-      if (voiceChannelOpen(channel)) {
-        channel.send(msg);
-        return;
-      }
-    } catch (error: unknown) {
-      console.warn("Voice message send failed", error instanceof Error ? error.name : "unknown error");
-    }
-    this._setError(failureMessage);
+    if (!channel.send(msg)) this._setError(failureMessage);
   }
 
   /** Install the successor before closing resources or publishing cleanup state. */
@@ -2523,6 +2481,9 @@ export class VoiceSession {
       if (this._connection !== next) return;
       if (next !== null) {
         next.stopObservingNetwork = observeNetworkChanges(() => {
+          // A ready session moves to a new control WebSocket and keeps its conversation; the gateway
+          // replans media that the change broke.
+          if (next.channel?.reconnect() === true) return;
           this._scheduleReconnect(next, navigator.onLine ? "Network changed" : "Waiting for network", 0);
         });
       }
@@ -2602,16 +2563,6 @@ export class VoiceSession {
     }, delay);
   }
 
-  private _startSetupTimer(pc: RTCPeerConnection): void {
-    const connection = this._connection;
-    if (connection === null || !this._ownsConnection(connection) || connection.pc !== pc) return;
-    connection.setSetupTimer(() => {
-      if (this._ownsConnection(connection) && connection.pc === pc && !this.state.connected) {
-        void this._setConnectionTimeoutError(pc);
-      }
-    });
-  }
-
   private _pauseForRecovery(connection: VoiceConnection): void {
     connection.recovering = true;
     connection.lifetime.abort();
@@ -2636,49 +2587,27 @@ export class VoiceSession {
     });
   }
 
-  private async _setConnectionTimeoutError(pc: RTCPeerConnection): Promise<void> {
-    await this._setDiagnosticError(pc, "Connection timed out — server did not respond");
-  }
-
-  private async _setDiagnosticError(pc: RTCPeerConnection, fallback: string): Promise<void> {
-    const connection = this._connection;
-    if (connection === null || !this._ownsConnection(connection) || connection.pc !== pc) return;
-    const sessionID = connection.rtc?.sessionID;
-    const snapshot = connection.gateway;
-    if (!sessionID) {
-      this._setError(fallback);
+  // Media that did not connect reports the peer connection's state and the candidates each side
+  // offered.
+  private _setConnectionTimeoutError(attempt: VoiceConnection): void {
+    const pc = attempt.pc;
+    if (pc === null) {
+      this._setError("Connection timed out — server did not respond");
       return;
     }
-    try {
-      const token = await refreshedServiceToken(snapshot, connection.rtc?.service ?? null);
-      if (!this._ownsConnection(connection) || connection.pc !== pc) return;
-      const diagnostics = await snapshot.api.diagnoseVoiceRTC(
-        sessionID,
-        { client: this._clientDiagnostics(pc) },
-        token === null ? {} : { Authorization: `Bearer ${token}` },
-      );
-      if (!this._ownsConnection(connection) || connection.pc !== pc) return;
-      logVoiceRTCDiagnostics(diagnostics, connection.offerSDP, connection.answerSDP);
-      if (this._ownsConnection(connection) && connection.pc === pc && !this.state.connected) {
-        this._setError(formatVoiceRTCDiagnostics(diagnostics));
-      }
-    } catch (e: unknown) {
-      const detail = e instanceof Error ? ` (${e.message})` : "";
-      if (this._ownsConnection(connection) && connection.pc === pc && !this.state.connected) {
-        this._setError(`${fallback}${detail}`);
-      }
-    }
-  }
-
-  private _clientDiagnostics(pc: RTCPeerConnection): VoiceRTCClientDiagnostics {
-    const channelState = this._connection?.channel?.readyState;
-    return {
+    console.warn("Voice media did not connect", {
       iceConnectionState: pc.iceConnectionState,
       iceGatheringState: pc.iceGatheringState,
       connectionState: pc.connectionState,
       signalingState: pc.signalingState,
-      dataChannelState: typeof channelState === "string" ? channelState : undefined,
-    };
+      clientOfferCandidates: summarizeSDPCandidates(attempt.offerSDP),
+      gatewayAnswerCandidates: summarizeSDPCandidates(attempt.answerSDP),
+    });
+    this._setError(
+      attempt.answerSDP === ""
+        ? "Connection timed out — server did not answer the media offer"
+        : `Connection timed out — media did not connect (ICE ${pc.iceConnectionState}; gateway candidates: ${summarizeSDPCandidates(attempt.answerSDP)})`,
+    );
   }
 
   /** Report the setup's choice failure, null when it resolves; stage names the speech field that owns it. */
@@ -2740,11 +2669,10 @@ export class VoiceSession {
     return !this.state.speechOff && (this.state.speechOutput !== "client" || !browserSpeechAvoidsChimes());
   }
 
-  // Ends the connection; the end's completion note waits until the gateway closed its session.
+  // Ends the connection; closing the control WebSocket closes the gateway session.
   private _closeConnection(): void {
-    const previous = this._connection;
     this._replaceConnection(null, false);
-    void (previous?.closed ?? Promise.resolve()).then(() => this._modeChime.ended());
+    this._modeChime.ended();
   }
 
   private async _publishCallMetadata(attempt: VoiceConnection): Promise<void> {
@@ -2857,7 +2785,6 @@ export class VoiceSession {
       this.conversationID,
     );
     setup.speech = this.speech;
-    if (this._connection?.pc) setup.renegotiation = true;
     if (this._sessionComposable && this.state.speechInput === "gateway" && this._sessionSpeechModelIDs.input !== null)
       setup.recognitionModelID = this._sessionSpeechModelIDs.input;
     if (this._sessionComposable && this.state.speechOutput === "gateway" && this._sessionSpeechModelIDs.output !== null)
@@ -2873,30 +2800,11 @@ export class VoiceSession {
     return attempt === this._connection && !attempt.recovering;
   }
 
-  private _ownsChannel(attempt: VoiceConnection, channel: VoiceChannel): boolean {
+  private _ownsChannel(attempt: VoiceConnection, channel: ControlChannel): boolean {
     return this._ownsConnection(attempt) && channel === attempt.channel;
   }
 
-  // _answerRTCOffer applies the gateway's renegotiation, which caps the Opus
-  // encoder at the session's microphone rate. A failure keeps the negotiated
-  // media, so it is logged instead of ending the session.
-  private async _answerRTCOffer(attempt: VoiceConnection, channel: VoiceChannel, offer: RTCOffer): Promise<void> {
-    const pc = attempt.pc;
-    if (pc === null) return;
-    try {
-      await pc.setRemoteDescription({ type: "offer", sdp: offer.sdp });
-      await pc.setLocalDescription();
-    } catch (error: unknown) {
-      console.warn("Could not apply the voice gateway's media renegotiation", error);
-      return;
-    }
-    const sdp = pc.localDescription?.sdp;
-    if (!sdp || !this._ownsChannel(attempt, channel)) return;
-    const answer: RTCAnswer = { kind: MessageKindRTCAnswer, sdp };
-    this._sendOn(channel, JSON.stringify(answer), VOICE_MESSAGE_DELIVERY_ERROR);
-  }
-
-  private async _handleMessage(text: string, attempt: VoiceConnection, channel: VoiceChannel): Promise<void> {
+  private async _handleMessage(text: string, attempt: VoiceConnection, channel: ControlChannel): Promise<void> {
     if (!this._ownsChannel(attempt, channel)) return;
     let env: MessageEnvelope;
     try {
@@ -2904,8 +2812,13 @@ export class VoiceSession {
     } catch {
       return;
     }
-    if (env.kind === MessageKindRTCOffer) {
-      await this._answerRTCOffer(attempt, channel, JSON.parse(text) as RTCOffer);
+    if (env.kind === MessageKindPeerPlan) {
+      if (this.transport !== "webrtc") throw new Error("The voice gateway sent a media plan to a text session");
+      await this._applyPeerPlan(attempt, channel, JSON.parse(text) as PeerPlan);
+      return;
+    }
+    if (env.kind === MessageKindPeerAnswer) {
+      await this._acceptPeerAnswer(attempt, JSON.parse(text) as PeerAnswer);
       return;
     }
     if (env.kind === MessageKindSessionUsage) {
@@ -3152,7 +3065,7 @@ export class VoiceSession {
     });
   }
 
-  private async _handleToolCall(msg: ToolCall, attempt: VoiceConnection, channel: VoiceChannel): Promise<void> {
+  private async _handleToolCall(msg: ToolCall, attempt: VoiceConnection, channel: ControlChannel): Promise<void> {
     if (!this._ownsChannel(attempt, channel)) return;
     if (!msg.id || !msg.name) return;
     const sessionID = this.conversationID;
@@ -3266,7 +3179,7 @@ export class VoiceSession {
     }
   }
 
-  private _sendToolResult(channel: VoiceChannel, result: ToolResult): void {
+  private _sendToolResult(channel: ControlChannel, result: ToolResult): void {
     this._sendOn(channel, JSON.stringify(result), VOICE_TOOL_RESULT_DELIVERY_ERROR);
   }
 }
@@ -3363,18 +3276,6 @@ function isUsableIPv4(address: string | undefined): boolean {
   return octets.length === 4 && octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255);
 }
 
-function logVoiceRTCDiagnostics(diagnostics: VoiceRTCDiagnosticsResp, offerSDP: string, answerSDP: string): void {
-  console.warn("Voice RTC diagnostics", {
-    issue: diagnostics.issue,
-    side: diagnostics.side,
-    message: diagnostics.message,
-    server: diagnostics.server,
-    client: diagnostics.client,
-    clientOfferCandidates: summarizeSDPCandidates(offerSDP),
-    serverAnswerCandidates: summarizeSDPCandidates(answerSDP),
-  });
-}
-
 export function summarizeSDPCandidates(sdp: string): string {
   const candidates: string[] = [];
   for (const line of sdp.split("\n")) {
@@ -3385,14 +3286,6 @@ export function summarizeSDPCandidates(sdp: string): string {
     candidates.push(`${fields[4]}:${fields[5]} ${fields[7]}`);
   }
   return candidates.length === 0 ? "none" : candidates.join(", ");
-}
-
-export function formatVoiceRTCDiagnostics(diagnostics: VoiceRTCDiagnosticsResp): string {
-  const side = diagnostics.side === "none" ? "unknown" : diagnostics.side;
-  const mappingError = diagnostics.server.udpMappingError
-    ? ` — UDP mapping: ${diagnostics.server.udpMappingError}`
-    : "";
-  return `${side}: ${diagnostics.issue} — ${diagnostics.message}${mappingError}`;
 }
 
 /** Replay the newest finalized transcript lines that fit, oldest first, as `speaker: text`. */

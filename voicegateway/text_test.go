@@ -31,7 +31,31 @@ func (f textSessionServerFunc) ServeTextSession(ctx context.Context, w http.Resp
 	return f(ctx, w, r)
 }
 
-func TestTextSessionTickets(t *testing.T) {
+// sessionServerFunc serves both the control WebSocket and the Android text
+// route.
+type sessionServerFunc func(context.Context, http.ResponseWriter, *http.Request, SessionStart) error
+
+func (f sessionServerFunc) ServeTextSession(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
+	return f(ctx, w, r, SessionStart{})
+}
+
+func (f sessionServerFunc) ServeSession(ctx context.Context, w http.ResponseWriter, r *http.Request, start SessionStart) error {
+	return f(ctx, w, r, start)
+}
+
+// standaloneSessions returns a standalone handler whose session and text
+// servers are s.
+func standaloneSessions(t *testing.T, issuers []TrustedIssuerConfig, s sessionServerFunc) (http.Handler, error) {
+	return NewHandler(testlog.New(t), issuers, nil, s, s)
+}
+
+// embeddedSessions returns an embedded handler whose session and text servers
+// are s.
+func embeddedSessions(t *testing.T, s sessionServerFunc) http.Handler {
+	return NewEmbeddedHandler(testlog.New(t), nil, s, s)
+}
+
+func TestSessionTickets(t *testing.T) {
 	t.Parallel()
 	t.Run("authenticated origin-bound single-use ticket", func(t *testing.T) {
 		t.Parallel()
@@ -46,10 +70,13 @@ func TestTextSessionTickets(t *testing.T) {
 		}
 		origin := u.Scheme + "://" + u.Host
 		var calls atomic.Int32
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, textSessionServerFunc(func(_ context.Context, w http.ResponseWriter, r *http.Request) error {
+		handler, err := standaloneSessions(t, cfg.TrustedIssuers, sessionServerFunc(func(_ context.Context, w http.ResponseWriter, r *http.Request, start SessionStart) error {
 			calls.Add(1)
-			if r.Header.Get("Origin") != "" || r.Header.Get("Sec-WebSocket-Protocol") != "gomode.text.v3" {
+			if r.Header.Get("Origin") != "" || r.Header.Get("Sec-WebSocket-Protocol") != "gomode.session.v3" {
 				t.Error("authorized ticket headers were not normalized for the transport")
+			}
+			if start.Transport != voicev3.VoiceTransportText || start.Owner == "" {
+				t.Errorf("ticket opened %+v, want a text session bound to its owner", start)
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return nil
@@ -59,7 +86,7 @@ func TestTextSessionTickets(t *testing.T) {
 		}
 		issue := func(requestOrigin, body, contentType, accept string) *httptest.ResponseRecorder {
 			// An unknown-length body still carries credentials and media metadata.
-			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/text/ticket", bytes.NewBufferString(body))
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/session/ticket", bytes.NewBufferString(body))
 			r.ContentLength = -1
 			r.Header.Set("Origin", requestOrigin)
 			if contentType != "" {
@@ -72,10 +99,10 @@ func TestTextSessionTickets(t *testing.T) {
 			handler.ServeHTTP(w, r)
 			return w
 		}
-		if got := issue(origin, `{}`, "text/plain", "text/plain").Code; got != http.StatusBadRequest {
+		if got := issue(origin, `{"transport":"text"}`, "text/plain", "text/plain").Code; got != http.StatusBadRequest {
 			t.Fatalf("missing auth status = %d", got)
 		}
-		body := `{"service":` + serviceJSON + `}`
+		body := `{"transport":"text","service":` + serviceJSON + `}`
 		assertErrorResponse(t, issue("https://wrong-origin.example", body, "text/plain", "text/plain"), http.StatusForbidden, voiceapi.CodeForbidden, "voice origin does not match service")
 		w := issue(origin, body, "text/plain", "application/json")
 		assertErrorResponse(t, w, http.StatusUnsupportedMediaType, voiceapi.CodeBadRequest, "request body must use application/json")
@@ -88,7 +115,7 @@ func TestTextSessionTickets(t *testing.T) {
 		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("ticket response = %d %s", w.Code, w.Body.String())
 		}
-		var response voicev3.VoiceTextTicketResp
+		var response voicev3.VoiceSessionTicketResp
 		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
 			t.Fatal(err)
 		}
@@ -96,14 +123,14 @@ func TestTextSessionTickets(t *testing.T) {
 			t.Fatal("empty ticket")
 		}
 		redeem := func(requestOrigin, protocols string) int {
-			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/text/browser", http.NoBody)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/session/browser", http.NoBody)
 			r.Header.Set("Origin", requestOrigin)
 			r.Header.Set("Sec-WebSocket-Protocol", protocols)
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, r)
 			return w.Code
 		}
-		protocols := "gomode.text.v3, gomode.ticket." + response.Ticket
+		protocols := "gomode.session.v3, gomode.ticket." + response.Ticket
 		if got := redeem(origin, protocols); got != http.StatusNoContent {
 			t.Fatalf("redeem status = %d", got)
 		}
@@ -114,14 +141,14 @@ func TestTextSessionTickets(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
 			t.Fatal(err)
 		}
-		if got := redeem("https://attacker.example", "gomode.text.v3, gomode.ticket."+response.Ticket); got != http.StatusUnauthorized {
+		if got := redeem("https://attacker.example", "gomode.session.v3, gomode.ticket."+response.Ticket); got != http.StatusUnauthorized {
 			t.Fatalf("origin mismatch status = %d", got)
 		}
 		w = issue(origin, body, "", "")
 		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
 			t.Fatal(err)
 		}
-		if got := redeem(origin, "gomode.text.future, gomode.ticket."+response.Ticket); got != http.StatusUnauthorized {
+		if got := redeem(origin, "gomode.session.future, gomode.ticket."+response.Ticket); got != http.StatusUnauthorized {
 			t.Fatalf("protocol mismatch status = %d", got)
 		}
 		if got := redeem(origin, "gomode.ticket."); got != http.StatusUnauthorized {
@@ -133,13 +160,30 @@ func TestTextSessionTickets(t *testing.T) {
 		if calls.Load() != 1 {
 			t.Fatalf("delegations = %d, want one", calls.Load())
 		}
+		if got := issue(origin, `{"transport":"carrier-pigeon","service":`+serviceJSON+`}`, "", "").Code; got != http.StatusBadRequest {
+			t.Fatalf("unknown transport status = %d", got)
+		}
 	})
 	t.Run("each route binds its version", func(t *testing.T) {
 		t.Parallel()
 		got := make(chan voiceapi.ProtocolVersion, 2)
-		handler := NewEmbeddedHandler(testlog.New(t), nil, textSessionServerFunc(func(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
+		// v2 browsers open text sessions on the text routes; v3 browsers
+		// open every session on the control WebSocket.
+		route := func(version voiceapi.ProtocolVersion) string {
+			if version == voiceapi.ProtocolV2 {
+				return "/api/voicegateway/v2/voice/text/"
+			}
+			return "/api/voicegateway/" + version.String() + "/voice/session/"
+		}
+		subprotocol := func(version voiceapi.ProtocolVersion) string {
+			if version == voiceapi.ProtocolV2 {
+				return version.TextSubprotocol()
+			}
+			return version.SessionSubprotocol()
+		}
+		handler := embeddedSessions(t, sessionServerFunc(func(ctx context.Context, w http.ResponseWriter, r *http.Request, _ SessionStart) error {
 			got <- voiceapi.ProtocolVersionFromContext(ctx)
-			if r.Header.Get("Sec-WebSocket-Protocol") != voiceapi.ProtocolVersionFromContext(ctx).TextSubprotocol() {
+			if r.Header.Get("Sec-WebSocket-Protocol") != subprotocol(voiceapi.ProtocolVersionFromContext(ctx)) {
 				t.Errorf("subprotocol %q for %s", r.Header.Get("Sec-WebSocket-Protocol"), voiceapi.ProtocolVersionFromContext(ctx))
 			}
 			w.WriteHeader(http.StatusNoContent)
@@ -147,16 +191,16 @@ func TestTextSessionTickets(t *testing.T) {
 		}))
 		issue := func(version voiceapi.ProtocolVersion) string {
 			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/"+version.String()+"/voice/text/ticket", strings.NewReader(`{}`)))
-			var response voicev3.VoiceTextTicketResp
+			handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, route(version)+"ticket", strings.NewReader(`{"transport":"text"}`)))
+			var response voicev3.VoiceSessionTicketResp
 			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
 				t.Fatal(err)
 			}
 			return response.Ticket
 		}
 		redeem := func(version voiceapi.ProtocolVersion, ticket string) int {
-			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/"+version.String()+"/voice/text/browser", http.NoBody)
-			r.Header.Set("Sec-WebSocket-Protocol", version.TextSubprotocol()+", gomode.ticket."+ticket)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, route(version)+"browser", http.NoBody)
+			r.Header.Set("Sec-WebSocket-Protocol", subprotocol(version)+", gomode.ticket."+ticket)
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, r)
 			return w.Code
@@ -182,8 +226,8 @@ func TestTextSessionTickets(t *testing.T) {
 			t.Fatal(err)
 		}
 		origin := u.Scheme + "://" + u.Host
-		h, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, textSessionServerFunc(func(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
-			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"gomode.text.v3"}})
+		h, err := standaloneSessions(t, cfg.TrustedIssuers, sessionServerFunc(func(ctx context.Context, w http.ResponseWriter, r *http.Request, _ SessionStart) error {
+			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"gomode.session.v3"}})
 			if err != nil {
 				return err
 			}
@@ -198,23 +242,23 @@ func TestTextSessionTickets(t *testing.T) {
 		}
 		server := httptest.NewServer(h)
 		t.Cleanup(server.Close)
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/text/ticket", strings.NewReader(`{"service":`+serviceJSON+`}`))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/session/ticket", strings.NewReader(`{"transport":"text","service":`+serviceJSON+`}`))
 		r.Header.Set("Origin", origin)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != http.StatusOK {
 			t.Fatalf("issue status = %d", w.Code)
 		}
-		var ticket voicev3.VoiceTextTicketResp
+		var ticket voicev3.VoiceSessionTicketResp
 		if err := json.Unmarshal(w.Body.Bytes(), &ticket); err != nil {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		t.Cleanup(cancel)
 		headers := http.Header{"Origin": []string{origin}}
-		conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/api/voicegateway/v3/voice/text/browser", &websocket.DialOptions{
+		conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/api/voicegateway/v3/voice/session/browser", &websocket.DialOptions{
 			HTTPHeader:   headers,
-			Subprotocols: []string{"gomode.text.v3", "gomode.ticket." + ticket.Ticket},
+			Subprotocols: []string{"gomode.session.v3", "gomode.ticket." + ticket.Ticket},
 		})
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
@@ -223,7 +267,7 @@ func TestTextSessionTickets(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = conn.CloseNow() })
-		if conn.Subprotocol() != "gomode.text.v3" {
+		if conn.Subprotocol() != "gomode.session.v3" {
 			t.Fatalf("subprotocol = %q", conn.Subprotocol())
 		}
 		if _, _, err := conn.Read(ctx); err != nil {
@@ -235,12 +279,12 @@ func TestTextSessionTickets(t *testing.T) {
 	})
 	t.Run("browser route requires a ticket even when embedded", func(t *testing.T) {
 		t.Parallel()
-		h := NewEmbeddedHandler(testlog.New(t), nil, textSessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request) error {
+		h := embeddedSessions(t, sessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request, SessionStart) error {
 			t.Error("browser route delegated without a ticket")
 			return nil
 		}))
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/text/browser", http.NoBody))
+		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/session/browser", http.NoBody))
 		if w.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d", w.Code)
 		}
@@ -248,21 +292,21 @@ func TestTextSessionTickets(t *testing.T) {
 	t.Run("rejects expired tickets", func(t *testing.T) {
 		t.Parallel()
 		h := &handler{textTickets: map[string]textTicket{"expired": {origin: "https://host.example", expires: time.Now().Add(-time.Second)}}}
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/text/browser", http.NoBody)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/session/browser", http.NoBody)
 		r.Header.Set("Origin", "https://host.example")
-		r.Header.Set("Sec-WebSocket-Protocol", "gomode.text.v3, gomode.ticket.expired")
+		r.Header.Set("Sec-WebSocket-Protocol", "gomode.session.v3, gomode.ticket.expired")
 		w := httptest.NewRecorder()
-		h.handleBrowserTextSession(w, r)
+		h.handleBrowserSession(w, r)
 		if w.Code != http.StatusUnauthorized {
 			t.Fatalf("expired status = %d", w.Code)
 		}
 	})
 	t.Run("a full ticket table rejects until the earliest ticket expires", func(t *testing.T) {
 		t.Parallel()
-		h := NewEmbeddedHandler(testlog.New(t), nil, textSessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request) error { return nil }))
+		h := embeddedSessions(t, sessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request, SessionStart) error { return nil }))
 		issue := func(body, contentType, accept string) *httptest.ResponseRecorder {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/text/ticket", strings.NewReader(body))
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/session/ticket", strings.NewReader(body))
 			if contentType != "" {
 				r.Header.Set("Content-Type", contentType)
 			}
@@ -273,24 +317,44 @@ func TestTextSessionTickets(t *testing.T) {
 			return w
 		}
 		assertErrorResponse(t, issue("not JSON", "text/plain", "application/json"), http.StatusUnsupportedMediaType, voiceapi.CodeBadRequest, "request body must use application/json")
-		assertErrorResponse(t, issue(`{}`, "application/json", "text/plain"), http.StatusNotAcceptable, voiceapi.CodeBadRequest, "no acceptable response media type; this route serves application/json")
+		assertErrorResponse(t, issue(`{"transport":"text"}`, "application/json", "text/plain"), http.StatusNotAcceptable, voiceapi.CodeBadRequest, "no acceptable response media type; this route serves application/json")
 		for range 1024 {
-			if w := issue(`{}`, "", ""); w.Code != http.StatusOK {
+			if w := issue(`{"transport":"text"}`, "", ""); w.Code != http.StatusOK {
 				t.Fatalf("ticket status = %d %s", w.Code, w.Body)
 			}
 		}
-		w := issue(`{}`, "", "")
+		w := issue(`{"transport":"text"}`, "", "")
 		assertErrorResponse(t, w, http.StatusTooManyRequests, voiceapi.CodeRateLimited, "too many pending voice tickets")
 		// Tickets live 30 s, so the earliest one frees its slot within that.
 		if s, err := strconv.Atoi(w.Header().Get("Retry-After")); err != nil || s < 1 || s > 30 {
 			t.Errorf("Retry-After = %q, want 1 to 30", w.Header().Get("Retry-After"))
 		}
 	})
+	t.Run("v2 text route rejects a webrtc ticket", func(t *testing.T) {
+		t.Parallel()
+		server := sessionServerFunc(func(_ context.Context, w http.ResponseWriter, _ *http.Request, _ SessionStart) error {
+			t.Error("v2 text route served a webrtc ticket")
+			w.WriteHeader(http.StatusNoContent)
+			return nil
+		})
+		h := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return &fakeMediaBridge{} }, server, server)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/session/ticket", strings.NewReader(`{"transport":"webrtc"}`)))
+		var ticket voicev3.VoiceSessionTicketResp
+		if err := json.Unmarshal(w.Body.Bytes(), &ticket); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("ticket: %d %s", w.Code, w.Body)
+		}
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text/browser", http.NoBody)
+		r.Header.Set("Sec-WebSocket-Protocol", "gomode.text.v2, gomode.ticket."+ticket.Ticket)
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		assertErrorResponse(t, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, "invalid or expired voice ticket")
+	})
 	t.Run("unavailable backend does not issue tickets", func(t *testing.T) {
 		t.Parallel()
-		h := NewEmbeddedHandler(testlog.New(t), nil, nil)
+		h := NewEmbeddedHandler(testlog.New(t), nil, nil, nil)
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/text/ticket", strings.NewReader(`{}`)))
+		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/session/ticket", strings.NewReader(`{"transport":"text"}`)))
 		if w.Code != http.StatusServiceUnavailable {
 			t.Fatalf("status = %d", w.Code)
 		}
@@ -302,7 +366,7 @@ func TestTextSessionRoute(t *testing.T) {
 
 	t.Run("unavailable without a text server", func(t *testing.T) {
 		t.Parallel()
-		handler := NewEmbeddedHandler(testlog.New(t), nil, nil)
+		handler := NewEmbeddedHandler(testlog.New(t), nil, nil, nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/text", http.NoBody))
 		if rec.Code != http.StatusServiceUnavailable {
@@ -312,7 +376,7 @@ func TestTextSessionRoute(t *testing.T) {
 
 	t.Run("requires service authorization", func(t *testing.T) {
 		t.Parallel()
-		handler, err := NewHandler(testlog.New(t), nil, nil, textSessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request) error {
+		handler, err := NewHandler(testlog.New(t), nil, nil, nil, textSessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request) error {
 			t.Error("text session server was called without authorization")
 			return nil
 		}))
@@ -334,7 +398,7 @@ func TestTextSessionRoute(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return nil
 		})
-		handler := NewEmbeddedHandler(testlog.New(t), nil, server)
+		handler := NewEmbeddedHandler(testlog.New(t), nil, nil, server)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/text", http.NoBody))
 		if !called {
@@ -364,7 +428,7 @@ func TestTextSessionRoute(t *testing.T) {
 				t.Parallel()
 				var logs bytes.Buffer
 				log := slog.New(slog.NewJSONHandler(&logs, nil))
-				handler := NewEmbeddedHandler(log, nil, textSessionServerFunc(func(_ context.Context, w http.ResponseWriter, r *http.Request) error {
+				handler := NewEmbeddedHandler(log, nil, nil, textSessionServerFunc(func(_ context.Context, w http.ResponseWriter, r *http.Request) error {
 					return tc.serve(log, w, r)
 				}))
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/text", http.NoBody)
@@ -393,7 +457,7 @@ func TestTextSessionRoute(t *testing.T) {
 			t.Fatal(err)
 		}
 		called := false
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, textSessionServerFunc(func(_ context.Context, w http.ResponseWriter, _ *http.Request) error {
+		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil, textSessionServerFunc(func(_ context.Context, w http.ResponseWriter, _ *http.Request) error {
 			called = true
 			w.WriteHeader(http.StatusNoContent)
 			return nil
@@ -424,7 +488,7 @@ func TestTextSessionRoute(t *testing.T) {
 			t.Fatal(err)
 		}
 		called := false
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, textSessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request) error {
+		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil, textSessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request) error {
 			called = true
 			return nil
 		}))

@@ -5,11 +5,24 @@ import { expect } from "../tests/expect";
 
 import {
   type ContextUpdate,
+  type PeerAnswer,
+  type PeerOffer,
+  type PeerPlan,
+  type SessionReady,
+  type SessionResume,
+  type SessionResumed,
   type UserMessage,
   type ReasoningDelta,
   type SessionSetup,
   type ToolResult,
   MessageKindContextUpdate,
+  MessageKindPeerAnswer,
+  MessageKindPeerOffer,
+  MessageKindPeerPlan,
+  MessageKindSessionReady,
+  MessageKindSessionResume,
+  MessageKindSessionResumed,
+  PeerRemoteGateway,
   MessageKindReasoningDelta,
   MessageKindUserMessage,
   MessageKindSessionSetup,
@@ -72,5 +85,32 @@ describe("voice gateway generated protocol DTOs", () => {
     };
 
     expect(JSON.stringify(msg)).toBe('{"kind":"reasoning.delta","text":"Compare the two dates. "}');
+  });
+
+  it("parses and serializes control WebSocket media negotiation exactly", () => {
+    const plan: PeerPlan = {
+      kind: MessageKindPeerPlan,
+      id: "plan-1",
+      remote: PeerRemoteGateway,
+      iceServers: [{ urls: ["stun:stun.example:3478"] }],
+    };
+    const offer: PeerOffer = { kind: MessageKindPeerOffer, planID: "plan-1", sdp: "v=0" };
+    const answer: PeerAnswer = { kind: MessageKindPeerAnswer, planID: "plan-1", sdp: "v=0" };
+
+    expect(JSON.stringify(plan)).toBe(
+      '{"kind":"peer.plan","id":"plan-1","remote":"gateway","iceServers":[{"urls":["stun:stun.example:3478"]}]}',
+    );
+    expect(JSON.stringify(offer)).toBe('{"kind":"peer.offer","planID":"plan-1","sdp":"v=0"}');
+    expect(JSON.stringify(answer)).toBe('{"kind":"peer.answer","planID":"plan-1","sdp":"v=0"}');
+  });
+
+  it("parses and serializes control WebSocket resume exactly", () => {
+    const ready: SessionReady = { kind: MessageKindSessionReady, resumeToken: "token-1" };
+    const resume: SessionResume = { kind: MessageKindSessionResume, resumeToken: "token-1", received: 7 };
+    const resumed: SessionResumed = { kind: MessageKindSessionResumed, resumeToken: "token-2", received: 3 };
+
+    expect(JSON.stringify(ready)).toBe('{"kind":"session.ready","resumeToken":"token-1"}');
+    expect(JSON.stringify(resume)).toBe('{"kind":"session.resume","resumeToken":"token-1","received":7}');
+    expect(JSON.stringify(resumed)).toBe('{"kind":"session.resumed","resumeToken":"token-2","received":3}');
   });
 });

@@ -424,13 +424,39 @@ describe("voice choices", () => {
   it("rejects choices without valid transports", async () => {
     const session = createVoiceSession();
     try {
-      for (const transports of [null, [], ["invalid"]]) {
+      for (const transports of [null, []]) {
         globalThis.fetch = async () =>
           new Response(JSON.stringify({ ...independent, choices: [{ id: "a", label: "A", transports }] }));
         await session.loadVoiceChoices();
         expect(session.state.choicesStatus).toBe("error");
         expect(session.issues.message("choices")).toContain("invalid choices");
       }
+    } finally {
+      session.disconnect();
+    }
+  });
+
+  it("ignores transports this client does not know", async () => {
+    const session = createVoiceSession();
+    try {
+      globalThis.fetch = async () =>
+        new Response(
+          JSON.stringify({
+            ...independent,
+            choices: [
+              ...independent.choices.map((choice) =>
+                choice.id === "first" ? { ...choice, transports: ["text", "future"] } : choice,
+              ),
+              { id: "later", label: "Later", transports: ["future"] },
+            ],
+            defaults: [...independent.defaults, { transport: "future", id: "later" }],
+          }),
+        );
+      await session.loadVoiceChoices();
+      expect(session.state.choicesStatus).toBe("ready");
+      expect(session.state.choices.map((choice) => choice.id)).toEqual(["first", "second", "bundle", "native"]);
+      expect(session.state.choices[0]?.transports).toEqual(["text"]);
+      expect(session.state.defaultChoiceIDs).toEqual({ text: "first", webrtc: "bundle" });
     } finally {
       session.disconnect();
     }
@@ -778,7 +804,6 @@ describe("voice choices", () => {
         { transport: "webrtc", id: "gemini" },
       ],
       [{ transport: "text", id: "gemini" }],
-      [{ transport: "", id: "gemini" }],
       [{ transport: "webrtc", id: "" }],
     ]) {
       configureVoiceGateway("https://voice.example", null);

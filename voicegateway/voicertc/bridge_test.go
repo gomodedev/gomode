@@ -278,7 +278,7 @@ data: [DONE]
 		if _, err := backend.connect(t.Context(), "unsupported", &captureSink{}); err == nil {
 			t.Fatal("text-only backend accepted audio")
 		}
-		handler := voicegateway.NewEmbeddedHandler(testlog.New(t), func() voicegateway.MediaBridge { return bridge }, bridge)
+		handler := voicegateway.NewEmbeddedHandler(testlog.New(t), func() voicegateway.MediaBridge { return bridge }, bridge, bridge)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "POST", "/api/voicegateway/v3/voice/rtc/offer", strings.NewReader(`{"sdp":"m=audio "}`)))
 		if rec.Code != http.StatusBadRequest {
@@ -587,6 +587,34 @@ func dialVoiceRTCClient(ctx context.Context, t *testing.T, fn voiceRTCOffer) *vo
 		t.Fatal(err)
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
+	}
+	return s
+}
+
+// newControlPeerClient returns a client peer connection with a microphone
+// track that reports the energy of the assistant voice.
+func newControlPeerClient(t *testing.T) *voiceRTCTestSession {
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &voiceRTCTestSession{pc: pc, mediaErrs: make(chan error, 1), remoteAudioEnergy: make(chan float64, 1)}
+	t.Cleanup(func() {
+		if err := pc.Close(); err != nil {
+			t.Error(err)
+		}
+		s.wg.Wait()
+	})
+	pc.OnTrack(func(tr *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		if tr.Kind() == webrtc.RTPCodecTypeAudio {
+			s.wg.Go(func() { s.collectAudioEnergy(tr) })
+		}
+	})
+	if s.micTrack, err = webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus}, "audio", "local-mic"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pc.AddTrack(s.micTrack); err != nil {
+		t.Fatal(err)
 	}
 	return s
 }
@@ -1458,7 +1486,7 @@ func TestSession(t *testing.T) {
 			})
 			s := &session{log: testlog.New(t), id: "client-recognition", backend: backend, activityLog: log}
 			// The loop returns before reading a track when the backend has no rate.
-			s.audioRxLoop(t.Context(), nil)
+			s.audioRxLoop(t.Context(), nil, nil)
 			data, err := os.ReadFile(log.f.Name())
 			if err != nil {
 				t.Fatal(err)

@@ -81,7 +81,7 @@ func newProductionGateway(ctx context.Context, f *fixture) (*productionGateway, 
 // settings and MCP endpoint.
 func (g *productionGateway) routes(service http.Handler) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/api/voicegateway/", voicegateway.NewEmbeddedHandler(g.log, func() voicegateway.MediaBridge { return g.bridge }, g.bridge))
+	mux.Handle("/api/voicegateway/", voicegateway.NewEmbeddedHandler(g.log, func() voicegateway.MediaBridge { return g.bridge }, g.bridge, g.bridge))
 	mux.Handle("/", service)
 	return mux
 }

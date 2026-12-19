@@ -158,6 +158,7 @@ func buildTestTextBridge(t *testing.T, llm llmAdapter) *Bridge {
 		activityLogDir: t.TempDir(),
 		textCtx:        textCtx,
 		textCancel:     textCancel,
+		sessions:       make(map[string]*session),
 	}
 }
 
@@ -479,14 +480,15 @@ func TestServeTextSession(t *testing.T) {
 				t.Cleanup(cancel)
 				llm := protocolLLMSpy{reasoning: make(chan bool, 1)}
 				bridge := newTestTextBridge(t, llm)
-				h := voicegateway.NewEmbeddedHandler(testlog.New(t), func() voicegateway.MediaBridge { return bridge }, bridge)
+				h := voicegateway.NewEmbeddedHandler(testlog.New(t), func() voicegateway.MediaBridge { return bridge }, bridge, bridge)
 				server := httptest.NewServer(h)
 				t.Cleanup(server.Close)
-				prefix := server.URL + "/api/voicegateway/v3/voice/text"
-				address := "ws" + strings.TrimPrefix(prefix, "http")
+				// Browsers open the control WebSocket; Android opens the text route.
+				prefix := server.URL + "/api/voicegateway/v3/voice/session"
+				address := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/voicegateway/v3/voice/text"
 				var options *websocket.DialOptions
 				if transport == "browser" {
-					request, err := http.NewRequestWithContext(ctx, http.MethodPost, prefix+"/ticket", strings.NewReader(`{}`))
+					request, err := http.NewRequestWithContext(ctx, http.MethodPost, prefix+"/ticket", strings.NewReader(`{"transport":"text"}`))
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -494,14 +496,14 @@ func TestServeTextSession(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					var ticket voicev3.VoiceTextTicketResp
+					var ticket voicev3.VoiceSessionTicketResp
 					err = json.UnmarshalRead(response.Body, &ticket)
 					_ = response.Body.Close()
 					if err != nil {
 						t.Fatal(err)
 					}
-					address += "/browser"
-					options = &websocket.DialOptions{Subprotocols: []string{"gomode.text.future", "gomode.text.v3", "gomode.ticket." + ticket.Ticket}}
+					address = "ws" + strings.TrimPrefix(prefix, "http") + "/browser"
+					options = &websocket.DialOptions{Subprotocols: []string{"gomode.session.future", "gomode.session.v3", "gomode.ticket." + ticket.Ticket}}
 				}
 				conn, response, err := websocket.Dial(ctx, address, options)
 				if response != nil && response.Body != nil {
@@ -511,7 +513,7 @@ func TestServeTextSession(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = conn.CloseNow() })
-				if transport == "browser" && conn.Subprotocol() != "gomode.text.v3" {
+				if transport == "browser" && conn.Subprotocol() != "gomode.session.v3" {
 					t.Fatalf("negotiated %q", conn.Subprotocol())
 				}
 				writeMessage(t, ctx, conn, map[string]any{"kind": "session.setup", "voice": map[string]any{"name": "", "language": "en-US"}, "includeReasoning": true, "conversationID": "conversation-1"})
@@ -627,16 +629,22 @@ func dialTextSession(t *testing.T, bridge *Bridge) *websocket.Conn {
 }
 
 // dialTextSessionInMemory serves one text session on server and dials it over
-// client. A net.Pipe keeps the HTTP upgrade and WebSocket I/O inside the
-// virtual clock.
+// client.
 func dialTextSessionInMemory(t *testing.T, bridge *Bridge, client, server net.Conn) *websocket.Conn {
+	return dialInMemory(t, bridge.ServeTextSession, client, server, nil)
+}
+
+// dialInMemory serves one WebSocket with serve on server and dials it over
+// client with opts. A net.Pipe keeps the HTTP upgrade and WebSocket I/O inside
+// the virtual clock.
+func dialInMemory(t *testing.T, serve func(context.Context, http.ResponseWriter, *http.Request) error, client, server net.Conn, opts *websocket.DialOptions) *websocket.Conn {
 	ln := &textTestListener{incoming: make(chan net.Conn, 1), closed: make(chan struct{})}
 	ln.incoming <- server
 	srv := &http.Server{
 		ReadHeaderTimeout: 5 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if err := bridge.ServeTextSession(r.Context(), w, r); err != nil {
-				t.Errorf("ServeTextSession() error = %v", err)
+			if err := serve(r.Context(), w, r); err != nil {
+				t.Errorf("serve error = %v", err)
 			}
 		}),
 	}
@@ -658,7 +666,11 @@ func dialTextSessionInMemory(t *testing.T, bridge *Bridge, client, server net.Co
 		}
 		return client, nil
 	}}
-	return dialTextTestWebSocket(t, "ws://text.test", &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport}})
+	if opts == nil {
+		opts = &websocket.DialOptions{}
+	}
+	opts.HTTPClient = &http.Client{Transport: transport}
+	return dialTextTestWebSocket(t, "ws://text.test", opts)
 }
 
 type textTestListener struct {

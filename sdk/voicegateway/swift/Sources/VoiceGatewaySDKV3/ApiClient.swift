@@ -403,11 +403,11 @@ public final class ApiClient {
     public func voiceChoices(headers: [String: String] = [:]) async throws -> VoiceChoicesResp {
         try await request("GET", path: "/api/voicegateway/v3/voice/choices", headers: headers)
     }
-    /// Authorizes a browser text-session upgrade with a short-lived, single-use ticket.
-    public func voiceTextTicket(req: VoiceTextTicketReq, headers: [String: String] = [:]) async throws -> VoiceTextTicketResp {
-        try await request("POST", path: "/api/voicegateway/v3/voice/text/ticket", body: try encoder.encode(req), headers: headers)
+    /// Authorizes a browser control WebSocket upgrade with a short-lived, single-use ticket.
+    public func voiceSessionTicket(req: VoiceSessionTicketReq, headers: [String: String] = [:]) async throws -> VoiceSessionTicketResp {
+        try await request("POST", path: "/api/voicegateway/v3/voice/session/ticket", body: try encoder.encode(req), headers: headers)
     }
-    /// Exchanges a WebRTC SDP offer for an answer, opening a voice gateway session.
+    /// Exchanges a WebRTC SDP offer for an answer, opening an Android data channel session.
     public func voiceRTCOffer(req: VoiceRTCOfferReq, headers: [String: String] = [:]) async throws -> VoiceRTCAnswerResp {
         try await request("POST", path: "/api/voicegateway/v3/voice/rtc/offer", body: try encoder.encode(req), headers: headers)
     }

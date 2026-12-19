@@ -114,9 +114,30 @@
   answered. When Gemini Live moves a session to a new connection without loss, pending `async` calls keep
   running, unless the model issued them together with a sync call, and their late `tool.result` reaches the
   new connection with no `tool.cancel`; after a lossy move, or for a sync call and the calls issued with it,
-  the gateway sends `tool.cancel` as before. v3 is served at `/api/voicegateway/v3/voice/` with the
-  `gomode.text.v3` text subprotocol. The SDKs add `@gomodedev/gomode/sdk/voicegateway/v3/*`, Kotlin
-  `com.fghbuild.voicegateway.sdk.v3`, and Swift `VoiceGatewaySDKV3`.
+  the gateway sends `tool.cancel` as before. v3 is served at `/api/voicegateway/v3/voice/`. The SDKs add
+  `@gomodedev/gomode/sdk/voicegateway/v3/*`, Kotlin `com.fghbuild.voicegateway.sdk.v3`, and Swift
+  `VoiceGatewaySDKV3`.
+- Voice gateway v3 runs each browser session, text or gateway media, on one control WebSocket. A client takes
+  a single-use ticket from `POST /api/voicegateway/v3/voice/session/ticket` with the `transport` and, on a
+  standalone gateway, the service authorization, then opens `GET /api/voicegateway/v3/voice/session/browser`
+  with the subprotocols `gomode.session.v3` and `gomode.ticket.<ticket>`. For gateway media,
+  the gateway answers `session.setup` with `peer.plan`: the plan's `id`, `remote` `gateway`, and the ICE
+  servers. The client adds its microphone track, offers once ICE gathering completes with `peer.offer`, and
+  applies the gateway's `peer.answer`, which already requests the model's microphone rate as Opus
+  `maxplaybackrate`. `session.ready` follows once the model is ready and media connects; the browser keeps its
+  microphone off until then. When the gateway's end of the media fails, it sends a new `peer.plan`, and the
+  client replaces its peer connection. These messages replace `POST /voice/rtc/offer`, the data channel,
+  `rtc.offer`, `rtc.answer`, and the diagnostics and close routes for web clients.
+- A v3 control WebSocket survives a network change. `session.ready` carries a secret `resumeToken`. When the
+  connection drops after it, the gateway keeps the session, its model connection, and its media peer for 30
+  seconds. The client takes a new ticket, opens a new control WebSocket, and sends `session.resume` with the
+  token and the count of gateway messages it received. The gateway answers `session.resumed` with a new token
+  and the count of client messages it received, sends again the messages the client missed, and the client
+  sends again the ones the gateway missed. The browser resumes a dropped control WebSocket, and moves to a new
+  one on a network change, without restarting the conversation; when resume fails, it starts a new session as
+  before. A client's close with status 1000 or 1001 ends the session at once. The gateway closes with 1000
+  when the session ends, and with 1001 when it shuts down, after which the browser starts a new session.
+- Web voice ignores a transport it does not know in the gateway's choices, instead of rejecting the catalog.
 - Web and Android voice speak gateway v3. They declare an MCP tool `readOnly` and `async` when its annotations
   set `readOnlyHint: true`; every other tool, including native and frontend tools, stays sync. Android gateway
   voice in **Discover on demand** adds `query_service_tool`, declared `readOnly` and `async`: it calls only an
@@ -157,13 +178,13 @@
 ## Upgrading
 
 - Building Go Mode now requires Go 1.27.5 or later. Upgrade the Go toolchain on hosts that disable automatic toolchain downloads.
-- Voice gateway v2 and v3 negotiate JSON on `GET /voice/info`, `GET /voice/choices`, and
-  `POST /voice/text/ticket` under their versioned prefixes. Custom HTTP clients should send
-  `Accept: application/json` or allow JSON with a wildcard. Send ticket bodies as JSON with
-  `Content-Type: application/json`. Missing headers default to JSON. The gateway returns JSON
-  errors with HTTP 406 for an unacceptable response type and 415 for an unsupported ticket
-  body media type. On standalone gateways, the ticket body must first authenticate the
-  service and match the request origin. Existing SDK defaults work with these routes.
+- Voice gateway v2 and v3 negotiate JSON on `GET /voice/info` and `GET /voice/choices` under their versioned
+  prefixes, and on the ticket routes: v2 `POST /voice/text/ticket` and v3 `POST /voice/session/ticket`. Custom
+  HTTP clients should send `Accept: application/json` or allow JSON with a wildcard. Send ticket bodies as
+  JSON with `Content-Type: application/json`. Missing headers default to JSON. The gateway returns JSON errors
+  with HTTP 406 for an unacceptable response type and 415 for an unsupported ticket body media type. On
+  standalone gateways, the ticket body must first authenticate the service and match the request origin.
+  Existing SDK defaults work with these routes.
 - Android Go Mode requires each host to sign its page in with cookies, which `gomodeAuth`'s `authChanged`
   reports as a settled identity. A `bearerToken` still supplements it for MCP and voice requests, but a host
   that signs in with a bearer alone is not supported: Android may release a hidden server's page and rebuild
@@ -189,12 +210,20 @@
   client keeps its behavior: its tools run as `sync`, and a cancelled call still arrives as `interrupted` with
   `source` `tool`, now once per cancelled call the client has not answered. When the gateway replaces its model
   connection mid-turn, a further `interrupted` with `source` `user` follows. To move a client to v3, switch the
-  route prefix, the text subprotocol, and the SDK import to v3; set `readOnly` on tools without side effects and
+  route prefix and the SDK import to v3, and open sessions on the control WebSocket; set `readOnly` on tools without side effects and
   `async` only on tools that tolerate cancellation and repeated calls; stop a call on `tool.cancel`; and stop
   reading `interrupted.source`.
 - Web and Android voice need a gateway that serves v3. Upgrade a separate voice gateway to this release
   before, or with, the hosts and apps that use it: a gateway from v0.7.1 or earlier serves only v2, and voice
   fails to connect to it.
+- The v3 `/voice/text/ticket` and `/voice/text/browser` routes are gone, and v3 `VoiceTextTicketReq` and
+  `VoiceTextTicketResp` became `VoiceSessionTicketReq`, which adds the required `transport`, and
+  `VoiceSessionTicketResp`. Browser clients use the control WebSocket routes. Hosts that list gateway routes in
+  their own middleware add `/api/voicegateway/v3/voice/session/browser` and `/session/ticket`, and pass
+  WebSocket upgrades on the first. `voicegateway.EmbeddedRoutes` lists them. `voicegateway.NewHandler` and
+  `voicegateway.NewEmbeddedHandler` take a `voicegateway.SessionServer` before the text session server; pass
+  the `voicertc.Bridge` in both. A nil session server makes the control WebSocket routes reply 503. Until Android moves to the control WebSocket, v3 keeps `POST /voice/rtc/offer`, the data channel,
+  `rtc.offer`, `rtc.answer`, the RTC diagnostics and close routes, and `/voice/text` for Android only.
 - Go hosts that implement `voicegateway.DiagnosticMediaBridge` or `voicegateway.VoiceChoiceProvider` import
   `voicegateway/api/v3` instead of `voicegateway/api/v2`. The handler binds each route's version to the
   session's context; a host bridge reads it with `api.ProtocolVersionFromContext`. Hosts that list gateway
@@ -215,7 +244,7 @@
 - Android and the browser split each voice chime: the first note plays as soon as a start or hang-up arrives,
   such as a glasses gesture, a car dial, or the hang-up button, and the second once voice is listening or has
   fully ended, so the pause between them varies. Voice has fully ended once Telecom ended the call on Android,
-  and once the gateway closed its session in the browser. A hang-up while voice is still starting now chimes too.
+  and once the browser closed its control WebSocket. A hang-up while voice is still starting now chimes too.
 - With speech **Off**, Android still plays the voice connection and disconnection chimes; it plays no speech
   or thinking music. Before, it played no chimes either.
 - The Even G2 SDK's `G2Glasses.connect()` returns the session's `G2Connection`, which owns that session's
@@ -299,8 +328,10 @@
   speaking while voice hears the glasses.
 - In `docs.gomode.dev/guide/voice.md`, **Discovery**: change the route to `GET /api/voicegateway/v3/voice/choices`.
 - In `docs.gomode.dev/guide/voice.md`, **External gateway authentication**: change the ticket route to
-  `POST /api/voicegateway/v3/voice/text/ticket`, and state that the text WebSocket takes the `gomode.text.v3`
-  subprotocol.
+  `POST /api/voicegateway/v3/voice/session/ticket` with the session's `transport`, and state that
+  `/api/voicegateway/v3/voice/session/browser` takes the `gomode.session.v3` subprotocol and carries every
+  session, with gateway media negotiated by `peer.plan`, `peer.offer`, and `peer.answer`, and that a dropped
+  connection resumes with `session.resume` within 30 seconds.
 - In `docs.gomode.dev/guide/voice.md`, add **Tool calls** after **Audio and text modes**: a `ToolDeclaration`
   takes two hints, both false by default. `readOnly` states that the tool does not change state. `async` asks
   that the call not hold the reply: the model may keep speaking and end its turn, and the late `tool.result`
@@ -313,9 +344,9 @@
   sync call, and their results reach the new connection.
 - In `docs.gomode.dev/guide/voice.md`, add **Upgrade to** the first release tag that contains v3, beside
   **Upgrade to v0.7.0**: v2 stays served until two release tags contain v3, and not before 2026-12-22. To move
-  a client, switch the route prefix to `/api/voicegateway/v3/voice/`, the text subprotocol to
-  `gomode.text.v3`, and the SDK import to v3; handle `tool.cancel`; and stop reading `interrupted.source`,
-  which v3 removes.
+  a client, switch the route prefix to `/api/voicegateway/v3/voice/` and the SDK import to v3, open sessions
+  on the control WebSocket with the `gomode.session.v3` subprotocol; handle `tool.cancel`; and stop reading
+  `interrupted.source`, which v3 removes.
 - In `docs.gomode.dev/guide/voice.md`, change the closing line to the generated v3 API reference.
 - In `docs.gomode.dev/guide/voice.md`, **Audio and text modes**, in the paragraph on common voice instructions:
   the instructions end with the session language named in English, as the user's language and the reply

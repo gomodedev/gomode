@@ -1,4 +1,4 @@
-// Voice gateway versions and text subprotocols shared by HTTP and media transports.
+// Voice gateway versions and WebSocket subprotocols shared by HTTP and media transports.
 
 package api
 
@@ -18,7 +18,8 @@ const (
 	// TODO(2026-12-22): delete v2 once this date has passed and two release tags contain v3.
 	// Count them with `git tag --contains` on the commit that added api/v3. Delete ProtocolV2,
 	// api/v2, voicertc/compat.go and voicertc/compat_test.go, the v2 SDK in sdk/voicegateway
-	// with its package.json export, and the v2 tests. Every client in this repository speaks v3.
+	// with its package.json export, the v2-only routes in voicegateway/http.go, and the v2 tests.
+	// Every client in this repository speaks v3.
 
 	// ProtocolV2 is the gateway contract published with Go Mode v0.4.0.
 	ProtocolV2
@@ -42,8 +43,13 @@ func (v ProtocolVersion) String() string {
 	}
 }
 
-// TextSubprotocol returns the WebSocket subprotocol for this wire version.
+// TextSubprotocol returns the WebSocket subprotocol of the /voice/text route
+// for this wire version.
 func (v ProtocolVersion) TextSubprotocol() string { return "gomode.text." + v.String() }
+
+// SessionSubprotocol returns the WebSocket subprotocol of the control
+// WebSocket, the /voice/session/browser route, for this wire version.
+func (v ProtocolVersion) SessionSubprotocol() string { return "gomode.session." + v.String() }
 
 // AcceptsTextSubprotocol permits native clients to omit negotiation. Otherwise
 // the route-selected protocol must appear among the offered alternatives.

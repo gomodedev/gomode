@@ -75,13 +75,40 @@ type ChoiceTextSessionServer interface {
 	ServeTextChoice(ctx context.Context, w http.ResponseWriter, r *http.Request, choiceID string) error
 }
 
+// SessionServer serves control WebSocket sessions, which carry the session
+// protocol of every transport over one WebSocket; see [voicev3.MessageKind].
+// The v3 /voice/session routes reply 503 when the handler has none.
+type SessionServer interface {
+	// ServeSession upgrades r, whose authorization the handler verified, to a
+	// control WebSocket. Its first message either starts a session for start
+	// or resumes one that start.Owner owns. It owns the response like
+	// [TextSessionServer.ServeTextSession] and returns once the WebSocket
+	// closes; a resumable session can outlive it.
+	ServeSession(ctx context.Context, w http.ResponseWriter, r *http.Request, start SessionStart) error
+}
+
+// SessionStart is what the handler authorized for a control WebSocket.
+type SessionStart struct {
+	// ChoiceID is a choice that offers Transport.
+	ChoiceID string
+	// Transport is the session's transport.
+	Transport voicev3.VoiceTransport
+	// Owner identifies the service user a standalone gateway authenticated;
+	// only the same owner resumes the session. It is empty on embedded
+	// gateways, whose hosts authenticate requests themselves.
+	Owner string
+}
+
 // NewHandler validates standalone issuer policy and returns authenticated voice
-// gateway routes. textSessions may be nil when no backend serves text sessions.
-// log receives request failures.
+// gateway routes. sessions serves the control WebSocket of every transport;
+// textSessions serves the Android and v2 text routes and advertises the text
+// choices. Either may be nil, and its routes then reply 503. log receives
+// request failures.
 func NewHandler(
 	log *slog.Logger,
 	issuers []TrustedIssuerConfig,
 	bridge MediaBridge,
+	sessions SessionServer,
 	textSessions TextSessionServer,
 ) (http.Handler, error) {
 	for i := range issuers {
@@ -89,28 +116,29 @@ func NewHandler(
 			return nil, err
 		}
 	}
-	return newHandler(log, issuers, func() MediaBridge { return bridge }, textSessions, true, true, nil), nil
+	return newHandler(log, issuers, func() MediaBridge { return bridge }, sessions, textSessions, true, true, nil), nil
 }
 
 // NewEmbeddedHandler returns voice gateway routes for a caller that already
-// enforces request authentication before dispatch. textSessions may be nil. log
-// receives request failures.
+// enforces request authentication before dispatch. sessions and textSessions
+// are as in [NewHandler]. log receives request failures.
 //
-// Hosts may exempt only the browser text ticket redemption GET, the
-// [Route.TicketAuth] route of [EmbeddedRoutes], from their authentication
-// middleware: that handler authenticates its single-use ticket.
-// Ticket issuance and native text WebSocket handshakes require host authentication.
-func NewEmbeddedHandler(log *slog.Logger, bridge MediaBridgeProvider, textSessions TextSessionServer) http.Handler {
-	return newHandler(log, nil, bridge, textSessions, false, false, nil)
+// Hosts may exempt only the browser ticket redemption GETs, the
+// [Route.TicketAuth] routes of [EmbeddedRoutes], from their authentication
+// middleware: those handlers authenticate their single-use ticket.
+// Ticket issuance and native WebSocket handshakes require host authentication.
+func NewEmbeddedHandler(log *slog.Logger, bridge MediaBridgeProvider, sessions SessionServer, textSessions TextSessionServer) http.Handler {
+	return newHandler(log, nil, bridge, sessions, textSessions, false, false, nil)
 }
 
 // newHandler builds the route table. verifier is nil in production and set by
 // tests that control the OAuth discovery clock and JWKS cache lifetimes.
-func newHandler(log *slog.Logger, issuers []TrustedIssuerConfig, bridge MediaBridgeProvider, textSessions TextSessionServer, requireServiceAuth, includeHealth bool, verifier *oauthverify.Verifier) http.Handler {
+func newHandler(log *slog.Logger, issuers []TrustedIssuerConfig, bridge MediaBridgeProvider, sessions SessionServer, textSessions TextSessionServer, requireServiceAuth, includeHealth bool, verifier *oauthverify.Verifier) http.Handler {
 	h := &handler{
 		log:                log,
 		issuers:            issuers,
 		bridge:             bridge,
+		sessionServer:      sessions,
 		textSessions:       textSessions,
 		requireServiceAuth: requireServiceAuth,
 		verifier:           verifier,
@@ -128,7 +156,7 @@ func newHandler(log *slog.Logger, issuers []TrustedIssuerConfig, bridge MediaBri
 	for _, version := range voiceapi.ProtocolVersions() {
 		for i := range gatewayRoutes {
 			rt := &gatewayRoutes[i]
-			if rt.standalone && !includeHealth {
+			if (rt.standalone && !includeHealth) || !rt.serves(version) {
 				continue
 			}
 			// Each route binds its version to the sessions it opens.
@@ -169,7 +197,7 @@ func EmbeddedRoutes() iter.Seq[Route] {
 		for _, version := range voiceapi.ProtocolVersions() {
 			for i := range gatewayRoutes {
 				rt := &gatewayRoutes[i]
-				if rt.standalone {
+				if rt.standalone || !rt.serves(version) {
 					continue
 				}
 				if !yield(Route{Pattern: rt.pattern(version), Version: version, TicketAuth: rt.ticketAuth}) {
@@ -187,7 +215,14 @@ type gatewayRoute struct {
 	// standalone routes are served only by [NewHandler].
 	standalone bool
 	ticketAuth bool
-	handle     func(*handler, http.ResponseWriter, *http.Request)
+	// only, when set, is the one version that serves the route.
+	only   *voiceapi.ProtocolVersion
+	handle func(*handler, http.ResponseWriter, *http.Request)
+}
+
+// serves reports whether version v serves the route.
+func (rt *gatewayRoute) serves(v voiceapi.ProtocolVersion) bool {
+	return rt.only == nil || *rt.only == v
 }
 
 // pattern returns the [http.ServeMux] pattern of the route for version v.
@@ -202,13 +237,24 @@ var gatewayRoutes = []gatewayRoute{
 	{method: http.MethodGet, path: "/health", standalone: true, handle: (*handler).handleHealth},
 	{method: http.MethodGet, path: "/info", handle: (*handler).handleInfo},
 	{method: http.MethodGet, path: "/choices", handle: (*handler).handleChoices},
+	// TODO: the /rtc routes and v3's /text serve only Android. Delete them, with
+	// [MediaBridge.HandleOffer], once Android opens sessions on the control
+	// WebSocket; v2 keeps /text until v2 is deleted.
 	{method: http.MethodPost, path: "/rtc/offer", handle: (*handler).handleOffer},
 	{method: http.MethodPost, path: "/rtc/{sessionID}/diagnostics", handle: (*handler).handleDiagnostics},
 	{method: http.MethodPost, path: "/rtc/{sessionID}", handle: (*handler).handleClose},
 	{method: http.MethodGet, path: "/text", handle: (*handler).handleTextSession},
-	{method: http.MethodGet, path: "/text/browser", ticketAuth: true, handle: (*handler).handleBrowserTextSession},
-	{method: http.MethodPost, path: "/text/ticket", handle: (*handler).handleTextTicket},
+	{method: http.MethodGet, path: "/text/browser", ticketAuth: true, only: &protocolV2, handle: (*handler).handleBrowserTextSession},
+	{method: http.MethodPost, path: "/text/ticket", only: &protocolV2, handle: (*handler).handleTextTicket},
+	{method: http.MethodGet, path: "/session/browser", ticketAuth: true, only: &protocolV3, handle: (*handler).handleBrowserSession},
+	{method: http.MethodPost, path: "/session/ticket", only: &protocolV3, handle: (*handler).handleSessionTicket},
 }
+
+// Addressable versions for [gatewayRoute.only].
+var (
+	protocolV2 = voiceapi.ProtocolV2
+	protocolV3 = voiceapi.ProtocolV3
+)
 
 // allowTrustedIssuerOrigins permits browser clients hosted by a trusted service
 // to call the standalone gateway with a host-issued token in the offer body.
@@ -239,6 +285,7 @@ type handler struct {
 	log                *slog.Logger
 	issuers            []TrustedIssuerConfig
 	bridge             MediaBridgeProvider
+	sessionServer      SessionServer
 	textSessions       TextSessionServer
 	requireServiceAuth bool
 	verifier           *oauthverify.Verifier
@@ -492,9 +539,21 @@ func (h *handler) handleClose(w http.ResponseWriter, r *http.Request) {
 	voiceapi.WriteJSON(h.log, w, http.StatusOK, CloseSessionResp{Status: "closed"})
 }
 
-// handleTextTicket keeps browser WebSocket credentials out of URLs. The JSON
-// request uses the same standalone service authorization as a WebRTC offer.
+// handleTextTicket issues v2 browser text session tickets.
 func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
+	h.issueTicket(w, r, voicev3.VoiceTransportText)
+}
+
+// handleSessionTicket issues browser control WebSocket tickets for the
+// requested transport.
+func (h *handler) handleSessionTicket(w http.ResponseWriter, r *http.Request) {
+	h.issueTicket(w, r, "")
+}
+
+// issueTicket keeps browser WebSocket credentials out of URLs. The JSON request
+// uses the same standalone service authorization as a WebRTC offer. A
+// transport, when set, replaces the request's, which a v2 request omits.
+func (h *handler) issueTicket(w http.ResponseWriter, r *http.Request, transport voicev3.VoiceTransport) {
 	w.Header().Set("Cache-Control", "no-store")
 	jsonTypes := []string{apidto.MediaTypeJSON}
 	// The standalone gateway authenticates credentials carried in this bounded
@@ -508,16 +567,20 @@ func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 	if h.requireServiceAuth {
 		body = io.TeeReader(body, &payload)
 	}
-	var req voicev3.VoiceTextTicketReq
+	var req voicev3.VoiceSessionTicketReq
 	if err := json.UnmarshalRead(body, &req); err != nil {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "invalid request body"})
 		return
 	}
+	if transport != "" {
+		req.Transport = transport
+	}
+	identity, ok := h.authorizeService(w, r, req.Service)
+	if !ok {
+		return
+	}
 	origin := r.Header.Get("Origin")
 	if h.requireServiceAuth {
-		if _, ok := h.authorizeService(w, r, req.Service); !ok {
-			return
-		}
 		u, err := url.Parse(req.Service.BaseURL)
 		if err != nil || (origin != "" && origin != u.Scheme+"://"+u.Host) {
 			voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusForbidden, Code: voiceapi.CodeForbidden, Message: "voice origin does not match service"})
@@ -528,11 +591,10 @@ func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.textSessions == nil {
-		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "text voice sessions unavailable"})
+	if !h.servesTransport(w, r, transport == "") {
 		return
 	}
-	choiceID, ok := h.selectChoice(w, r, req.ChoiceID, voicev3.VoiceTransportText)
+	choiceID, ok := h.selectChoice(w, r, req.ChoiceID, req.Transport)
 	if !ok {
 		return
 	}
@@ -554,17 +616,46 @@ func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ticket := rand.Text()
-	h.textTickets[ticket] = textTicket{origin: origin, choiceID: choiceID, expires: now.Add(30 * time.Second)}
+	h.textTickets[ticket] = textTicket{origin: origin, start: SessionStart{ChoiceID: choiceID, Transport: req.Transport, Owner: identity.owner()}, expires: now.Add(30 * time.Second)}
 	h.textTicketMu.Unlock()
-	voiceapi.WriteJSON(h.log, w, http.StatusOK, voicev3.VoiceTextTicketResp{Ticket: ticket})
+	voiceapi.WriteJSON(h.log, w, http.StatusOK, voicev3.VoiceSessionTicketResp{Ticket: ticket})
 }
 
-// handleBrowserTextSession always requires a ticket, including on embedded
-// gateways. Hosts can expose this redemption route without exempting the native
-// text route from their existing authentication middleware.
+// servesTransport reports whether the handler serves sessions on the control
+// WebSocket when control is set and otherwise on the v2 text routes, and
+// writes the error response when it does not. selectChoice validates the
+// transport.
+func (h *handler) servesTransport(w http.ResponseWriter, r *http.Request, control bool) bool {
+	if control && h.sessionServer == nil || !control && h.textSessions == nil {
+		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "voice sessions unavailable"})
+		return false
+	}
+	return true
+}
+
+// handleBrowserTextSession serves a v2 browser text session for a ticket.
 func (h *handler) handleBrowserTextSession(w http.ResponseWriter, r *http.Request) {
+	entry, r, ok := h.redeemTicket(w, r, voiceapi.ProtocolVersionFromContext(r.Context()).TextSubprotocol(), voicev3.VoiceTransportText)
+	if ok {
+		h.serveTextSession(w, r, entry.start.ChoiceID)
+	}
+}
+
+// handleBrowserSession serves a browser control WebSocket for a ticket.
+func (h *handler) handleBrowserSession(w http.ResponseWriter, r *http.Request) {
+	entry, r, ok := h.redeemTicket(w, r, voiceapi.ProtocolVersionFromContext(r.Context()).SessionSubprotocol(), "")
+	if ok {
+		h.serveSession(w, r, entry.start)
+	}
+}
+
+// redeemTicket always requires a ticket, including on embedded gateways. Hosts
+// can expose the redemption routes without exempting the native WebSocket
+// routes from their existing authentication middleware. It returns the request
+// to upgrade with the route's subprotocol. A transport, when set, is the only
+// one the route accepts; the v2 text route sets it.
+func (h *handler) redeemTicket(w http.ResponseWriter, r *http.Request, subprotocol string, transport voicev3.VoiceTransport) (textTicket, *http.Request, bool) {
 	var ticket string
-	subprotocol := voiceapi.ProtocolVersionFromContext(r.Context()).TextSubprotocol()
 	textProtocol := false
 	for _, header := range r.Header.Values("Sec-WebSocket-Protocol") {
 		for protocol := range strings.SplitSeq(header, ",") {
@@ -575,7 +666,7 @@ func (h *handler) handleBrowserTextSession(w http.ResponseWriter, r *http.Reques
 			if value, ok := strings.CutPrefix(protocol, "gomode.ticket."); ok {
 				if ticket != "" || value == "" {
 					voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: "invalid voice ticket"})
-					return
+					return textTicket{}, r, false
 				}
 				ticket = value
 			}
@@ -585,9 +676,9 @@ func (h *handler) handleBrowserTextSession(w http.ResponseWriter, r *http.Reques
 	entry, ok := h.textTickets[ticket]
 	delete(h.textTickets, ticket)
 	h.textTicketMu.Unlock()
-	if ticket == "" || !textProtocol || !ok || !time.Now().Before(entry.expires) || entry.origin != r.Header.Get("Origin") {
+	if ticket == "" || !textProtocol || !ok || !time.Now().Before(entry.expires) || entry.origin != r.Header.Get("Origin") || transport != "" && entry.start.Transport != transport {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: "invalid or expired voice ticket"})
-		return
+		return textTicket{}, r, false
 	}
 	// The issuing authenticated request binds the exact browser origin. The
 	// upgrade has matched it, so the transport's same-origin default check
@@ -595,7 +686,7 @@ func (h *handler) handleBrowserTextSession(w http.ResponseWriter, r *http.Reques
 	r = r.Clone(r.Context())
 	r.Header.Del("Origin")
 	r.Header.Set("Sec-WebSocket-Protocol", subprotocol)
-	h.serveTextSession(w, r, entry.choiceID)
+	return entry, r, true
 }
 
 func (h *handler) handleTextSession(w http.ResponseWriter, r *http.Request) {
@@ -618,6 +709,19 @@ func (h *handler) handleTextSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.serveTextSession(w, r, choiceID)
+}
+
+// serveSession runs a control WebSocket that the server owns, like
+// serveTextSession.
+func (h *handler) serveSession(w http.ResponseWriter, r *http.Request, start SessionStart) {
+	// The ticket route checked h.sessionServer when it authorized start.
+	err := h.sessionServer.ServeSession(r.Context(), w, r, start)
+	if e, ok := errors.AsType[*voiceapi.Error](err); ok && e.Status >= http.StatusInternalServerError {
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(r.Context(), "voice session failed", "rid", r.Header.Get("X-Request-ID"), "err", err)
+	}
 }
 
 func (h *handler) serveTextSession(w http.ResponseWriter, r *http.Request, choiceID string) {
@@ -833,13 +937,22 @@ func (h *handler) verifyOAuthToken(ctx context.Context, issuer *TrustedIssuerCon
 }
 
 type textTicket struct {
-	choiceID string
-	origin   string
-	expires  time.Time
+	start   SessionStart
+	origin  string
+	expires time.Time
 }
 
 type serviceSessionIdentity struct {
 	kind, instanceID, origin, subject string
+}
+
+// owner returns the [SessionStart.Owner] of the identity, empty for the zero
+// identity of an embedded gateway.
+func (i *serviceSessionIdentity) owner() string {
+	if *i == (serviceSessionIdentity{}) {
+		return ""
+	}
+	return strings.Join([]string{i.kind, i.instanceID, i.origin, i.subject}, "\n")
 }
 
 func hasVoiceSessionCapability(claims *gomode.ScopedTokenClaims) bool {

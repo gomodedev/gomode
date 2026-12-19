@@ -52,28 +52,18 @@ describe("voice gateway bearer authentication", () => {
     }
   });
 
-  it("distinguishes a missing diagnostics session from a missing gateway", async () => {
-    globalThis.fetch = async () =>
-      new Response(JSON.stringify({ error: { code: "NOT_FOUND", message: "voice session not found" } }), {
-        status: 404,
-      });
-    await expect(voiceGatewayApi.diagnoseVoiceRTC("expired", { client: {} })).rejects.toThrow(
-      "Voice session not found (HTTP 404).",
-    );
-  });
-
   it("adds the latest bearer token to same-origin signaling requests", async () => {
     let token = "first";
     configureVoiceGateway("/", null, () => token);
     const authorizations: string[] = [];
     globalThis.fetch = async (_input, init) => {
       authorizations.push(new Headers(init?.headers).get("Authorization") ?? "");
-      return new Response(JSON.stringify({ sessionID: "s1", sdp: "answer" }));
+      return new Response(JSON.stringify({ ticket: "t" }));
     };
 
-    await voiceGatewayApi.voiceRTCOffer({ sdp: "offer" });
+    await voiceGatewayApi.voiceSessionTicket({ transport: "webrtc" });
     token = "second";
-    await voiceGatewayApi.closeVoiceRTC("s1");
+    await voiceGatewayApi.voiceSessionTicket({ transport: "webrtc" });
     expect(authorizations).toEqual(["Bearer first", "Bearer second"]);
   });
 
@@ -89,23 +79,11 @@ describe("voice gateway bearer authentication", () => {
     globalThis.fetch = async (_input, init) => {
       authorization = new Headers(init?.headers).get("Authorization");
       hostPin = new Headers(init?.headers).get("X-Host-Session");
-      return new Response(JSON.stringify({ sessionID: "s1", sdp: "answer" }));
+      return new Response(JSON.stringify({ ticket: "t" }));
     };
 
-    await voiceGatewayApi.voiceRTCOffer({ sdp: "offer" });
+    await voiceGatewayApi.voiceSessionTicket({ transport: "webrtc" });
     expect(authorization).toBeNull();
     expect(hostPin).toBeNull();
-  });
-
-  it("preserves a scoped session token when closing an external gateway session", async () => {
-    configureVoiceGateway("https://voice.example.com", null, () => "host-token");
-    let authorization: string | null = null;
-    globalThis.fetch = async (_input, init) => {
-      authorization = new Headers(init?.headers).get("Authorization");
-      return new Response(JSON.stringify({ status: "ok" }));
-    };
-
-    await voiceGatewayApi.closeVoiceRTC("s1", { Authorization: "Bearer scoped-token" });
-    expect(authorization).toBe("Bearer scoped-token");
   });
 });

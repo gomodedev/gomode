@@ -30,6 +30,11 @@ const (
 // serveTextSession upgrades r to a WebSocket and runs one text session. The
 // voice gateway handler has matched r's text subprotocol to the route version.
 //
+// TODO: Delete serveTextSession and textSink once Android opens text sessions
+// on the control WebSocket and v2 is deleted. Only Android's /voice/text route
+// and the v2 text routes reach it; Bridge.ServeSession serves browser text
+// sessions.
+//
 // The WebSocket carries the same JSON messages as the RTC voice-gateway data
 // channel. websocket.Accept writes its own HTTP error response when the upgrade
 // fails, so a returned error is for logging only.

@@ -27,10 +27,15 @@ export type MessageKind =
   | "tool.result"
   | "turn.cancel"
   | "session.close"
+  | "session.resume"
+  | "peer.offer"
   | "rtc.answer"
   | "session.ready"
   | "session.status"
+  | "session.resumed"
   | "session.usage"
+  | "peer.plan"
+  | "peer.answer"
   | "rtc.offer"
   | "transcript.delta"
   | "transcript.draft"
@@ -53,10 +58,15 @@ export const MessageKindUserMessage = "user.message";
 export const MessageKindToolResult = "tool.result";
 export const MessageKindTurnCancel = "turn.cancel";
 export const MessageKindSessionClose = "session.close";
+export const MessageKindSessionResume = "session.resume";
+export const MessageKindPeerOffer = "peer.offer";
 export const MessageKindRTCAnswer = "rtc.answer";
 export const MessageKindSessionReady = "session.ready";
 export const MessageKindSessionStatus = "session.status";
+export const MessageKindSessionResumed = "session.resumed";
 export const MessageKindSessionUsage = "session.usage";
+export const MessageKindPeerPlan = "peer.plan";
+export const MessageKindPeerAnswer = "peer.answer";
 export const MessageKindRTCOffer = "rtc.offer";
 export const MessageKindTranscriptDelta = "transcript.delta";
 export const MessageKindTranscriptDraft = "transcript.draft";
@@ -70,6 +80,13 @@ export const MessageKindToolCancel = "tool.cancel";
 export const MessageKindTurnStatus = "turn.status";
 export const MessageKindInterrupted = "interrupted";
 export const MessageKindError = "error";
+
+export type PeerRemote =
+  | "gateway";
+/**
+ * Supported values.
+ */
+export const PeerRemoteGateway = "gateway";
 
 export type Speaker =
   | "user"
@@ -366,27 +383,35 @@ export interface ServiceAuthorization {
 }
 
 /**
- * VoiceTextTicketReq authorizes a browser text-session WebSocket upgrade.
+ * VoiceSessionTicketReq authorizes a browser control WebSocket upgrade.
  * Embedded hosts authenticate this HTTP request before dispatch.
  */
-export interface VoiceTextTicketReq {
-  /** ChoiceID selects a text-capable choice, bound to the issued ticket. */
+export interface VoiceSessionTicketReq {
+  /**
+   * ChoiceID selects a choice that offers Transport, bound to the issued
+   * ticket. Empty uses the transport's default choice.
+   */
   choiceID?: string;
+  /** Transport is the session's transport, bound to the issued ticket. */
+  transport: VoiceTransport;
   /** Service authorizes a session on a standalone gateway. */
   service?: ServiceAuthorization;
 }
 
 /**
- * VoiceTextTicketResp carries a single-use ticket that expires after 30 seconds.
- * Connect to /api/voicegateway/v3/voice/text/browser with the
- * gomode.ticket.<ticket> WebSocket subprotocol alongside gomode.text.v3.
+ * VoiceSessionTicketResp carries a single-use ticket that expires after 30
+ * seconds. Connect to /api/voicegateway/v3/voice/session/browser with the
+ * gomode.ticket.<ticket> WebSocket subprotocol alongside gomode.session.v3.
  * Never put it in a URL or store it persistently.
  */
-export interface VoiceTextTicketResp {
+export interface VoiceSessionTicketResp {
   ticket: string;
 }
 
-/** VoiceRTCOfferReq is the request body for POST /api/voicegateway/v3/voice/rtc/offer. */
+/**
+ * VoiceRTCOfferReq is the request body for POST /api/voicegateway/v3/voice/rtc/offer,
+ * which only Android uses until it opens sessions on the control WebSocket.
+ */
 export interface VoiceRTCOfferReq {
   /** ChoiceID selects a gateway choice; empty uses the advertised default. */
   choiceID?: string;
@@ -396,7 +421,10 @@ export interface VoiceRTCOfferReq {
   service?: ServiceAuthorization;
 }
 
-/** VoiceRTCAnswerResp is the response for POST /api/voicegateway/v3/voice/rtc/offer. */
+/**
+ * VoiceRTCAnswerResp is the response for POST /api/voicegateway/v3/voice/rtc/offer,
+ * which only Android uses.
+ */
 export interface VoiceRTCAnswerResp {
   /** SDP is the gateway WebRTC answer session description to pass to setRemoteDescription with type "answer". */
   sdp: string;
@@ -483,7 +511,7 @@ export interface StatusResp {
 }
 
 /**
- * MessageEnvelope carries the kind used to dispatch data-channel messages.
+ * MessageEnvelope carries the kind used to dispatch session messages.
  * Every message is I-JSON (RFC 7493): valid UTF-8 with unique member names.
  * The gateway rejects a client message that is not, and reports an error
  * instead of a tool.call whose model arguments are not.
@@ -585,7 +613,8 @@ export interface SessionSetup {
    * sends one after session.ready when the session takes microphone audio
    * below 48 kHz, capping the client's Opus encoder with RFC 7587
    * maxplaybackrate so it stops spending uplink bits on audio the backend
-   * discards. It applies only to WebRTC sessions.
+   * discards. It applies only to Android's data channel sessions; on the
+   * control WebSocket, peer.answer carries the cap.
    */
   renegotiation?: boolean;
   /**
@@ -653,7 +682,114 @@ export interface SessionClose {
 }
 
 /**
- * RTCOffer is a gateway message that renegotiates the WebRTC media session.
+ * SessionResume is the first client message on a control WebSocket that
+ * replaces a dropped one.
+ *
+ * A control WebSocket session is resumable from session.ready on. When its
+ * connection drops without a close frame, or closes with a status other than
+ * 1000 or 1001, the gateway keeps the session, its model connection and its
+ * media peer for 30 seconds and queues what it sends meanwhile. The client
+ * opens a new control WebSocket, authorized as for a new session, and sends
+ * session.resume instead of session.setup. The gateway answers with
+ * session.resumed, then sends again every message the client has not
+ * received, in order; the client then sends again every message the gateway has
+ * not received. A late or unknown resume gets a fatal error: the client then
+ * starts a new session.
+ *
+ * Each side counts the messages it receives on a session's control
+ * WebSockets, session.setup included, apart from session.resume and
+ * session.resumed. The gateway keeps its last megabyte of messages to send
+ * again. A connection that resumes the session replaces any connection still
+ * attached to it.
+ */
+export interface SessionResume {
+  /** Kind must be "session.resume". */
+  kind: MessageKind;
+  /** ResumeToken is the latest token from session.ready or session.resumed. */
+  resumeToken: string;
+  /** Received counts the gateway messages the client received. */
+  received: number /* int64 */;
+}
+
+/** SessionResumed is a gateway message that accepts a session.resume. */
+export interface SessionResumed {
+  /** Kind is "session.resumed". */
+  kind: MessageKind;
+  /**
+   * ResumeToken replaces the token the session.resume carried, which no
+   * longer resumes the session.
+   */
+  resumeToken: string;
+  /** Received counts the client messages the gateway received. */
+  received: number /* int64 */;
+}
+
+/** ICEServer is one RTCIceServer a client configures for a media peer. */
+export interface ICEServer {
+  /** URLs lists stun: or stuns: URLs. */
+  urls: string[];
+}
+
+/**
+ * PeerPlan is a gateway message that asks the client to open a media peer
+ * connection.
+ *
+ * The gateway sends one after session.setup for a WebRTC session. The client
+ * creates an RTCPeerConnection with ICEServers, adds its microphone track
+ * disabled when the session recognizes speech on the gateway, otherwise a
+ * receive-only audio transceiver, creates an offer, waits until ICE gathering
+ * completes, and sends peer.offer. The gateway answers with peer.answer.
+ * session.ready follows once the gateway's model is ready and the peer
+ * connection is connected; the client enables its microphone track then.
+ *
+ * The gateway sends a new plan with a new ID to replace the peer connection,
+ * such as after its ICE connection fails. The client closes the previous peer
+ * connection and answers the new plan as the first one; the session and its
+ * conversation continue.
+ */
+export interface PeerPlan {
+  /** Kind is "peer.plan". */
+  kind: MessageKind;
+  /** ID identifies the plan; peer.offer and peer.answer repeat it. */
+  id: string;
+  /**
+   * Remote is the peer connection's remote end. A client rejects a session
+   * whose plan names a remote it does not support.
+   */
+  remote: PeerRemote;
+  /**
+   * ICEServers lists the ICE servers the client configures. Empty means none:
+   * the client gathers host candidates only.
+   */
+  iceServers?: ICEServer[];
+}
+
+/**
+ * PeerOffer is a client message that offers a peer connection for a peer.plan.
+ * The gateway ignores an offer for a plan it has replaced.
+ */
+export interface PeerOffer {
+  /** Kind must be "peer.offer". */
+  kind: MessageKind;
+  /** PlanID is the peer.plan ID the offer answers. */
+  planID: string;
+  /** SDP is the client's offer after ICE gathering completed. */
+  sdp: string;
+}
+
+/** PeerAnswer is a gateway message that answers a peer.offer. */
+export interface PeerAnswer {
+  /** Kind is "peer.answer". */
+  kind: MessageKind;
+  /** PlanID is the peer.plan ID of the offer. */
+  planID: string;
+  /** SDP is the gateway's answer, to apply as the remote description. */
+  sdp: string;
+}
+
+/**
+ * RTCOffer is a gateway message that renegotiates the WebRTC media session of
+ * an Android data channel session.
  *
  * The gateway sends at most one, after session.ready, and only to a client
  * whose session.setup set renegotiation. The client applies it as the remote
@@ -667,7 +803,10 @@ export interface RTCOffer {
   sdp: string;
 }
 
-/** RTCAnswer is a client message that answers rtc.offer. */
+/**
+ * RTCAnswer is a client message that answers rtc.offer on an Android data
+ * channel session.
+ */
 export interface RTCAnswer {
   /** Kind must be "rtc.answer". */
   kind: MessageKind;
@@ -685,6 +824,12 @@ export interface RTCAnswer {
 export interface SessionReady {
   /** Kind is "session.ready". */
   kind: MessageKind;
+  /**
+   * ResumeToken resumes the session on a new control WebSocket; see
+   * `SessionResume`. It is a secret: never log or persist it. Empty outside
+   * control WebSocket sessions and in a session.ready sent again on resume.
+   */
+  resumeToken?: string;
 }
 
 /**

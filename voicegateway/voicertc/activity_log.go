@@ -83,7 +83,8 @@ func (l *activityLog) record(source activitydata.Source, data []byte) error {
 	case voicev3.MessageKindTranscriptDraft:
 		// Drafts never enter conversation history.
 		return nil
-	case voicev3.MessageKindRTCOffer, voicev3.MessageKindRTCAnswer:
+	case voicev3.MessageKindRTCOffer, voicev3.MessageKindRTCAnswer,
+		voicev3.MessageKindPeerPlan, voicev3.MessageKindPeerOffer, voicev3.MessageKindPeerAnswer:
 		// Transport negotiation, which carries network addresses but no conversation.
 		return nil
 	default:

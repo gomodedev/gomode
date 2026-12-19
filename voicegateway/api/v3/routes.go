@@ -9,9 +9,13 @@ import (
 )
 
 // Routes lists the voice gateway JSON API endpoints used by the SDK generator.
-// It excludes the WebSocket text-session routes, GET
-// /api/voicegateway/v3/voice/text and /api/voicegateway/v3/voice/text/browser,
-// which carry no JSON request or response body.
+// It excludes the WebSocket routes, which carry no JSON request or response
+// body: GET /api/voicegateway/v3/voice/session/browser, which redeems a session
+// ticket, and GET /api/voicegateway/v3/voice/text, Android's text sessions.
+// Each speaks the messages of [MessageKind].
+//
+// The /rtc routes serve only Android, which still opens WebRTC sessions with an
+// HTTP offer.
 //
 // Immutable.
 var Routes = []apispec.Route{
@@ -20,18 +24,18 @@ var Routes = []apispec.Route{
 	{
 		Category:   "Voice",
 		HeadersArg: true,
-		Name:       "voiceTextTicket",
-		Doc:        "Authorizes a browser text-session upgrade with a short-lived, single-use ticket.",
+		Name:       "voiceSessionTicket",
+		Doc:        "Authorizes a browser control WebSocket upgrade with a short-lived, single-use ticket.",
 		Method:     "POST",
-		Path:       "/api/voicegateway/v3/voice/text/ticket",
-		Req:        reflect.TypeFor[VoiceTextTicketReq](),
-		Resp:       reflect.TypeFor[VoiceTextTicketResp](),
+		Path:       "/api/voicegateway/v3/voice/session/ticket",
+		Req:        reflect.TypeFor[VoiceSessionTicketReq](),
+		Resp:       reflect.TypeFor[VoiceSessionTicketResp](),
 	},
 	{
 		Category:               "Voice",
 		HeadersArg:             true,
 		Name:                   "voiceRTCOffer",
-		Doc:                    "Exchanges a WebRTC SDP offer for an answer, opening a voice gateway session.",
+		Doc:                    "Exchanges a WebRTC SDP offer for an answer, opening an Android data channel session.",
 		Method:                 "POST",
 		Path:                   "/api/voicegateway/v3/voice/rtc/offer",
 		Req:                    reflect.TypeFor[VoiceRTCOfferReq](),

@@ -43,7 +43,7 @@ import (
 // must enforce that expected origin. These routes have no host authentication;
 // anyone who can reach the listener can use the configured voice backends. log
 // receives MCP and voice request failures.
-func NewHandler(log *slog.Logger, addr net.Addr, externalURL string, bridge voicegateway.MediaBridge, text voicegateway.TextSessionServer) (http.Handler, error) {
+func NewHandler(log *slog.Logger, addr net.Addr, externalURL string, bridge voicegateway.MediaBridge, sessions voicegateway.SessionServer, text voicegateway.TextSessionServer) (http.Handler, error) {
 	origin, err := httpserver.CanonicalOrigin(externalURL)
 	if err != nil {
 		return nil, err
@@ -79,7 +79,7 @@ func NewHandler(log *slog.Logger, addr net.Addr, externalURL string, bridge voic
 	registry := newRegistry(log)
 	mh := &mcp.Handler{Log: log, Registry: registry, ServerInfo: mcp.Implementation{Name: "voice-gateway", Version: "1.0.0"}}
 	mux.HandleFunc("/api/mcp", mh.HandleMCP)
-	mux.Handle("/test/api/voicegateway/", http.StripPrefix("/test", voicegateway.NewEmbeddedHandler(log, func() voicegateway.MediaBridge { return bridge }, text)))
+	mux.Handle("/test/api/voicegateway/", http.StripPrefix("/test", voicegateway.NewEmbeddedHandler(log, func() voicegateway.MediaBridge { return bridge }, sessions, text)))
 	assets := &assetHandler{dist: dist}
 	mux.Handle("GET /{$}", assets)
 	mux.Handle("GET /assets/", assets)

@@ -333,7 +333,7 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { bridge.CloseAll(runtimeCtx) })
-	handler, err := voicegateway.NewHandler(testlog.New(t), issuers, bridge, nil)
+	handler, err := voicegateway.NewHandler(testlog.New(t), issuers, bridge, bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

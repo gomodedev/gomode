@@ -60,7 +60,7 @@ func TestNewHandler(t *testing.T) {
 	t.Parallel()
 	t.Run("invalid issuer policy", func(t *testing.T) {
 		t.Parallel()
-		_, err := NewHandler(testlog.New(t), []TrustedIssuerConfig{{Service: "example", Issuer: "https://service.example.com", PublicKey: "invalid"}}, nil, nil)
+		_, err := NewHandler(testlog.New(t), []TrustedIssuerConfig{{Service: "example", Issuer: "https://service.example.com", PublicKey: "invalid"}}, nil, nil, nil)
 		if err == nil || !strings.Contains(err.Error(), "trusted_issuers[0].public_key") {
 			t.Fatalf("invalid handler issuer = %v", err)
 		}
@@ -69,7 +69,7 @@ func TestNewHandler(t *testing.T) {
 		t.Parallel()
 		cfg, serviceJSON := testServiceAuth(t)
 		var logs bytes.Buffer
-		handler, err := NewHandler(slog.New(slog.NewJSONHandler(&logs, nil)), cfg.TrustedIssuers, &fakeMediaBridge{}, nil)
+		handler, err := NewHandler(slog.New(slog.NewJSONHandler(&logs, nil)), cfg.TrustedIssuers, &fakeMediaBridge{}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,7 +132,7 @@ func TestNewHandler(t *testing.T) {
 		t.Parallel()
 		cfg := configFile{}
 		cfg.TrustedIssuers = []TrustedIssuerConfig{{Service: "example", Issuer: "https://service.example.com", OAuth: true}}
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil)
+		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -186,7 +186,7 @@ func TestNewHandler(t *testing.T) {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/health", http.NoBody)
 		cfg := configFile{}
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil)
+		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -208,7 +208,7 @@ func TestNewHandler(t *testing.T) {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/rtc/offer", strings.NewReader(`{}`))
 		cfg := configFile{}
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil)
+		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -221,7 +221,7 @@ func TestNewHandler(t *testing.T) {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/rtc/offer", strings.NewReader(`{"sdp":"offer"}`))
 		cfg := configFile{}
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil)
+		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -260,7 +260,7 @@ func TestNewHandler(t *testing.T) {
 			Issuer:    "https://service.example.com",
 			PublicKey: encodedPublicKey,
 		}}
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil)
+		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -272,7 +272,7 @@ func TestNewHandler(t *testing.T) {
 		t.Parallel()
 		cfg, service := testServiceAuth(t)
 		var bridge *fakeMediaBridge
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, bridge, nil)
+		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, bridge, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -293,7 +293,7 @@ func TestNewHandler(t *testing.T) {
 	t.Run("offer succeeds with trusted service", func(t *testing.T) {
 		t.Parallel()
 		cfg, service := testServiceAuth(t)
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, &fakeMediaBridge{}, nil)
+		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, &fakeMediaBridge{}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,7 +324,7 @@ func TestNewHandler(t *testing.T) {
 		t.Parallel()
 		cfg, service := testServiceAuth(t)
 		var logs bytes.Buffer
-		handler, err := NewHandler(slog.New(slog.NewJSONHandler(&logs, nil)), cfg.TrustedIssuers, &failingMediaBridge{}, nil)
+		handler, err := NewHandler(slog.New(slog.NewJSONHandler(&logs, nil)), cfg.TrustedIssuers, &failingMediaBridge{}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -350,7 +350,7 @@ func TestNewHandler(t *testing.T) {
 		t.Parallel()
 		cfg := configFile{}
 		var logs bytes.Buffer
-		handler, err := NewHandler(slog.New(slog.NewJSONHandler(&logs, nil)), cfg.TrustedIssuers, &fakeMediaBridge{}, nil)
+		handler, err := NewHandler(slog.New(slog.NewJSONHandler(&logs, nil)), cfg.TrustedIssuers, &fakeMediaBridge{}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -372,7 +372,7 @@ func TestNewHandler(t *testing.T) {
 	t.Run("offer rejects token without voice capability", func(t *testing.T) {
 		t.Parallel()
 		cfg, service := testServiceAuth(t, "other")
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, &fakeMediaBridge{}, nil)
+		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, &fakeMediaBridge{}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -387,7 +387,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 	t.Parallel()
 	t.Run("offer accepts sdp without service authorization", func(t *testing.T) {
 		t.Parallel()
-		handler := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return &fakeMediaBridge{} }, nil)
+		handler := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return &fakeMediaBridge{} }, nil, nil)
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/rtc/offer", strings.NewReader(`{"sdp":"offer"}`))
 		handler.ServeHTTP(w, req)
@@ -405,7 +405,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 
 	t.Run("diagnostics returns structured issue", func(t *testing.T) {
 		t.Parallel()
-		handler := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return &fakeMediaBridge{} }, nil)
+		handler := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return &fakeMediaBridge{} }, nil, nil)
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/rtc/session-1/diagnostics", strings.NewReader(`{"client":{"iceConnectionState":"failed"}}`))
 		handler.ServeHTTP(w, req)
@@ -426,7 +426,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 
 	t.Run("diagnostics reports unavailable bridge", func(t *testing.T) {
 		t.Parallel()
-		handler := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return nil }, nil)
+		handler := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return nil }, nil, nil)
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/rtc/session-1/diagnostics", strings.NewReader(`{}`))
 		handler.ServeHTTP(w, req)
@@ -445,7 +445,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 	t.Run("close reports unavailable bridge", func(t *testing.T) {
 		t.Parallel()
 
-		handler := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return nil }, nil)
+		handler := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return nil }, nil, nil)
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/rtc/session-1", http.NoBody)
 		handler.ServeHTTP(w, req)
@@ -454,7 +454,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 
 	t.Run("health is standalone only", func(t *testing.T) {
 		t.Parallel()
-		handler := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return &fakeMediaBridge{} }, nil)
+		handler := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return &fakeMediaBridge{} }, nil, nil)
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/health", http.NoBody)
 		handler.ServeHTTP(w, req)
@@ -540,6 +540,7 @@ type choiceBridge struct {
 
 	rtcChoice  string
 	textChoice string
+	session    SessionStart
 	choices    *voicev3.VoiceChoicesResp
 }
 
@@ -567,10 +568,15 @@ func (b *choiceBridge) ServeTextChoice(_ context.Context, w http.ResponseWriter,
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
+func (b *choiceBridge) ServeSession(_ context.Context, w http.ResponseWriter, _ *http.Request, start SessionStart) error {
+	b.session = start
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
 
 func TestEmbeddedRoutes(t *testing.T) {
 	t.Parallel()
-	handler := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return &fakeMediaBridge{} }, nil)
+	handler := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return &fakeMediaBridge{} }, nil, nil)
 	// ServeMux answers an unregistered pattern with this body; every gateway
 	// handler writes its own error.
 	const unmatched = "404 page not found\n"
@@ -590,7 +596,10 @@ func TestEmbeddedRoutes(t *testing.T) {
 		}
 	}
 	for _, v := range voiceapi.ProtocolVersions() {
-		want := []string{"GET /api/voicegateway/" + v.String() + "/voice/text/browser"}
+		want := []string{"GET /api/voicegateway/" + v.String() + "/voice/session/browser"}
+		if v == voiceapi.ProtocolV2 {
+			want = []string{"GET /api/voicegateway/v2/voice/text/browser"}
+		}
 		if !slices.Equal(ticketAuth[v], want) {
 			t.Errorf("%s ticket routes = %q, want %q", v, ticketAuth[v], want)
 		}
@@ -649,7 +658,7 @@ func TestVoiceChoices(t *testing.T) {
 				if tc.text {
 					text = b
 				}
-				h := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return media }, text)
+				h := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return media }, nil, text)
 				w := httptest.NewRecorder()
 				h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v3/voice/choices", http.NoBody))
 				var got voicev3.VoiceChoicesResp
@@ -697,7 +706,7 @@ func TestVoiceChoices(t *testing.T) {
 			},
 		}
 		b := &choiceBridge{choices: &catalog}
-		h := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return b }, b)
+		h := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return b }, b, b)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v3/voice/choices", http.NoBody))
 		var got voicev3.VoiceChoicesResp
@@ -710,7 +719,7 @@ func TestVoiceChoices(t *testing.T) {
 	})
 	b := &choiceBridge{}
 	cfg, service := testServiceAuth(t)
-	h, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, b, b)
+	h, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, b, b, b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -751,30 +760,34 @@ func TestVoiceChoices(t *testing.T) {
 			}
 		}
 	}
-	// Each family defaults to its own choice.
+	// Each transport defaults to its own choice.
 	for _, tc := range []struct {
-		id     string
-		status int
-	}{{"", 200}, {"remote", 200}, {"live", 400}, {"missing", 400}} {
-		w := request("POST", "/api/voicegateway/v3/voice/text/ticket", `{"choiceID":"`+tc.id+`","service":`+service+`}`)
+		transport voicev3.VoiceTransport
+		id        string
+		status    int
+	}{
+		{voicev3.VoiceTransportText, "", 200}, {voicev3.VoiceTransportText, "remote", 200}, {voicev3.VoiceTransportText, "live", 400}, {voicev3.VoiceTransportText, "missing", 400},
+		{voicev3.VoiceTransportWebRTC, "", 200}, {voicev3.VoiceTransportWebRTC, "live", 200}, {voicev3.VoiceTransportWebRTC, "missing", 400},
+	} {
+		w := request("POST", "/api/voicegateway/v3/voice/session/ticket", `{"transport":"`+string(tc.transport)+`","choiceID":"`+tc.id+`","service":`+service+`}`)
 		if w.Code != tc.status {
-			t.Fatalf("ticket %q: %d %s", tc.id, w.Code, w.Body)
+			t.Fatalf("%s ticket %q: %d %s", tc.transport, tc.id, w.Code, w.Body)
 		}
 	}
-	w = request("POST", "/api/voicegateway/v3/voice/text/ticket", `{"choiceID":"remote","service":`+service+`}`)
+	w = request("POST", "/api/voicegateway/v3/voice/session/ticket", `{"transport":"webrtc","service":`+service+`}`)
 	if w.Code != 200 {
 		t.Fatalf("ticket: %d %s", w.Code, w.Body)
 	}
-	var ticket voicev3.VoiceTextTicketResp
+	var ticket voicev3.VoiceSessionTicketResp
 	if err := json.Unmarshal(w.Body.Bytes(), &ticket); err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v3/voice/text/browser?choiceID=live", http.NoBody)
-	r.Header.Set("Sec-WebSocket-Protocol", "gomode.text.v3, gomode.ticket."+ticket.Ticket)
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v3/voice/session/browser?choiceID=remote&transport=text", http.NoBody)
+	r.Header.Set("Sec-WebSocket-Protocol", "gomode.session.v3, gomode.ticket."+ticket.Ticket)
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	if w.Code != 204 || b.textChoice != "remote" {
-		t.Fatalf("bound ticket: %d choice %q", w.Code, b.textChoice)
+	if w.Code != 204 || b.session.ChoiceID != "live" || b.session.Transport != voicev3.VoiceTransportWebRTC {
+		t.Fatalf("bound ticket: %d session %+v", w.Code, b.session)
 	}
 	// Native selection retains the authenticated handshake and rejects unsupported transports.
 	var auth voicev3.ServiceAuthorization
@@ -803,7 +816,7 @@ func TestEmbeddedChoiceCapabilities(t *testing.T) {
 	t.Run("named text server without media", func(t *testing.T) {
 		t.Parallel()
 		text := &choiceBridge{}
-		h := NewEmbeddedHandler(testlog.New(t), nil, text)
+		h := NewEmbeddedHandler(testlog.New(t), nil, nil, text)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v3/voice/choices", http.NoBody))
 		var choices voicev3.VoiceChoicesResp
@@ -847,15 +860,17 @@ func TestEmbeddedChoiceCapabilities(t *testing.T) {
 				}
 			}
 			calls := 0
+			var sessions SessionServer
 			var text TextSessionServer
 			if tc.text {
-				text = textSessionServerFunc(func(_ context.Context, w http.ResponseWriter, _ *http.Request) error {
+				server := sessionServerFunc(func(_ context.Context, w http.ResponseWriter, _ *http.Request, _ SessionStart) error {
 					calls++
 					w.WriteHeader(http.StatusNoContent)
 					return nil
 				})
+				sessions, text = server, server
 			}
-			h := NewEmbeddedHandler(testlog.New(t), media, text)
+			h := NewEmbeddedHandler(testlog.New(t), media, sessions, text)
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v3/voice/choices", http.NoBody))
 			var choices voicev3.VoiceChoicesResp
@@ -897,7 +912,7 @@ func TestEmbeddedChoiceCapabilities(t *testing.T) {
 			}
 			if tc.text && tc.media {
 				w := httptest.NewRecorder()
-				h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "POST", "/api/voicegateway/v3/voice/text/ticket", strings.NewReader(`{"choiceID":"remote"}`)))
+				h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "POST", "/api/voicegateway/v3/voice/session/ticket", strings.NewReader(`{"transport":"text","choiceID":"remote"}`)))
 				if w.Code != http.StatusBadRequest {
 					t.Fatalf("unroutable text ticket: %d %s", w.Code, w.Body)
 				}
@@ -910,12 +925,12 @@ func TestVoiceGatewayInfo(t *testing.T) {
 	t.Parallel()
 	// Embedded and standalone gateways both serve it, even without a voice transport.
 	cfg, _ := testServiceAuth(t)
-	standalone, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil)
+	standalone, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, h := range map[string]http.Handler{
-		"embedded":   NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return nil }, nil),
+		"embedded":   NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return nil }, nil, nil),
 		"standalone": standalone,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -938,7 +953,7 @@ func TestVoiceGatewayInfo(t *testing.T) {
 
 func TestVoiceMetadataNegotiation(t *testing.T) {
 	t.Parallel()
-	h := NewEmbeddedHandler(testlog.New(t), nil, nil)
+	h := NewEmbeddedHandler(testlog.New(t), nil, nil, nil)
 	for _, version := range voiceapi.ProtocolVersions() {
 		for _, route := range []string{"choices", "info"} {
 			path := "/api/voicegateway/" + version.String() + "/voice/" + route

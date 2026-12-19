@@ -12,7 +12,8 @@ type StatusResp struct {
 	Status string `json:"status"`
 }
 
-// VoiceRTCOfferReq is the request body for POST /api/voicegateway/v3/voice/rtc/offer.
+// VoiceRTCOfferReq is the request body for POST /api/voicegateway/v3/voice/rtc/offer,
+// which only Android uses until it opens sessions on the control WebSocket.
 type VoiceRTCOfferReq struct {
 	// ChoiceID selects a gateway choice; empty uses the advertised default.
 	ChoiceID string `json:"choiceID,omitempty"`
@@ -22,20 +23,23 @@ type VoiceRTCOfferReq struct {
 	Service *ServiceAuthorization `json:"service,omitzero"`
 }
 
-// VoiceTextTicketReq authorizes a browser text-session WebSocket upgrade.
+// VoiceSessionTicketReq authorizes a browser control WebSocket upgrade.
 // Embedded hosts authenticate this HTTP request before dispatch.
-type VoiceTextTicketReq struct {
-	// ChoiceID selects a text-capable choice, bound to the issued ticket.
+type VoiceSessionTicketReq struct {
+	// ChoiceID selects a choice that offers Transport, bound to the issued
+	// ticket. Empty uses the transport's default choice.
 	ChoiceID string `json:"choiceID,omitempty"`
+	// Transport is the session's transport, bound to the issued ticket.
+	Transport VoiceTransport `json:"transport"`
 	// Service authorizes a session on a standalone gateway.
 	Service *ServiceAuthorization `json:"service,omitzero"`
 }
 
-// VoiceTextTicketResp carries a single-use ticket that expires after 30 seconds.
-// Connect to /api/voicegateway/v3/voice/text/browser with the
-// gomode.ticket.<ticket> WebSocket subprotocol alongside gomode.text.v3.
+// VoiceSessionTicketResp carries a single-use ticket that expires after 30
+// seconds. Connect to /api/voicegateway/v3/voice/session/browser with the
+// gomode.ticket.<ticket> WebSocket subprotocol alongside gomode.session.v3.
 // Never put it in a URL or store it persistently.
-type VoiceTextTicketResp struct {
+type VoiceSessionTicketResp struct {
 	Ticket string `json:"ticket"`
 }
 
@@ -47,7 +51,8 @@ type ServiceAuthorization struct {
 	Token      string `json:"token"`
 }
 
-// VoiceRTCAnswerResp is the response for POST /api/voicegateway/v3/voice/rtc/offer.
+// VoiceRTCAnswerResp is the response for POST /api/voicegateway/v3/voice/rtc/offer,
+// which only Android uses.
 type VoiceRTCAnswerResp struct {
 	// SDP is the gateway WebRTC answer session description to pass to setRemoteDescription with type "answer".
 	SDP string `json:"sdp"`
@@ -220,10 +225,13 @@ type VoiceRTCDiagnosticsResp struct {
 // VoiceTransport identifies how clients communicate with a voice choice.
 type VoiceTransport string
 
+// Clients ignore a transport they do not know, so a gateway can offer a new
+// one beside these.
 const (
 	// VoiceTransportText carries text with client speech recognition and synthesis.
 	VoiceTransportText VoiceTransport = "text"
-	// VoiceTransportWebRTC carries audio through WebRTC.
+	// VoiceTransportWebRTC carries audio through a WebRTC peer connection to
+	// the gateway.
 	VoiceTransportWebRTC VoiceTransport = "webrtc"
 )
 

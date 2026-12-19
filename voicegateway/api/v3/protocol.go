@@ -1,10 +1,20 @@
-// Data-channel protocol types for voice gateway WebRTC sessions.
+// Session protocol types for the voice gateway control WebSocket.
 
 package v3
 
 import "encoding/json/jsontext"
 
-// MessageKind identifies a voice gateway WebRTC data-channel message.
+// TODO: Android still opens WebRTC sessions with POST /voice/rtc/offer, carries
+// these messages on the "voice-gateway" data channel, renegotiates with
+// rtc.offer and rtc.answer, and opens text sessions on /voice/text. Delete those
+// routes and messages, with SessionSetup.Renegotiation, once Android uses the
+// control WebSocket.
+
+// MessageKind identifies a voice gateway session message.
+//
+// A session's messages travel over one control WebSocket, the /voice/session
+// routes, for every transport. Media is a separate WebRTC peer connection that
+// the peer.plan, peer.offer and peer.answer messages negotiate.
 type MessageKind string
 
 const (
@@ -20,15 +30,27 @@ const (
 	MessageKindTurnCancel MessageKind = "turn.cancel"
 	// MessageKindSessionClose asks the gateway to close the session.
 	MessageKindSessionClose MessageKind = "session.close"
-	// MessageKindRTCAnswer answers the gateway's rtc.offer.
+	// MessageKindSessionResume reattaches a session to a new control WebSocket.
+	MessageKindSessionResume MessageKind = "session.resume"
+	// MessageKindPeerOffer carries the client's SDP offer for a peer.plan.
+	MessageKindPeerOffer MessageKind = "peer.offer"
+	// MessageKindRTCAnswer answers the gateway's rtc.offer on Android's data
+	// channel sessions.
 	MessageKindRTCAnswer MessageKind = "rtc.answer"
 	// MessageKindSessionReady reports that the gateway session is ready.
 	MessageKindSessionReady MessageKind = "session.ready"
 	// MessageKindSessionStatus reports startup progress before session.ready.
 	MessageKindSessionStatus MessageKind = "session.status"
+	// MessageKindSessionResumed accepts a session.resume.
+	MessageKindSessionResumed MessageKind = "session.resumed"
 	// MessageKindSessionUsage reports cumulative provider usage for this connection.
 	MessageKindSessionUsage MessageKind = "session.usage"
-	// MessageKindRTCOffer renegotiates the WebRTC media session.
+	// MessageKindPeerPlan asks the client to open a media peer connection.
+	MessageKindPeerPlan MessageKind = "peer.plan"
+	// MessageKindPeerAnswer carries the SDP answer to a peer.offer.
+	MessageKindPeerAnswer MessageKind = "peer.answer"
+	// MessageKindRTCOffer renegotiates the WebRTC media of Android's data
+	// channel sessions.
 	MessageKindRTCOffer MessageKind = "rtc.offer"
 	// MessageKindTranscriptDelta streams transcript text.
 	MessageKindTranscriptDelta MessageKind = "transcript.delta"
@@ -79,7 +101,7 @@ const (
 	TurnStateTranscribing TurnState = "transcribing"
 )
 
-// MessageEnvelope carries the kind used to dispatch data-channel messages.
+// MessageEnvelope carries the kind used to dispatch session messages.
 // Every message is I-JSON (RFC 7493): valid UTF-8 with unique member names.
 // The gateway rejects a client message that is not, and reports an error
 // instead of a tool.call whose model arguments are not.
@@ -151,7 +173,8 @@ type SessionSetup struct {
 	// sends one after session.ready when the session takes microphone audio
 	// below 48 kHz, capping the client's Opus encoder with RFC 7587
 	// maxplaybackrate so it stops spending uplink bits on audio the backend
-	// discards. It applies only to WebRTC sessions.
+	// discards. It applies only to Android's data channel sessions; on the
+	// control WebSocket, peer.answer carries the cap.
 	Renegotiation bool `json:"renegotiation,omitzero"`
 	// ConversationID is a client-generated identity, stable across the gateway
 	// sessions of one conversation: transport recovery and model-session
@@ -168,7 +191,111 @@ type SessionClose struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// RTCOffer is a gateway message that renegotiates the WebRTC media session.
+// SessionResume is the first client message on a control WebSocket that
+// replaces a dropped one.
+//
+// A control WebSocket session is resumable from session.ready on. When its
+// connection drops without a close frame, or closes with a status other than
+// 1000 or 1001, the gateway keeps the session, its model connection and its
+// media peer for 30 seconds and queues what it sends meanwhile. The client
+// opens a new control WebSocket, authorized as for a new session, and sends
+// session.resume instead of session.setup. The gateway answers with
+// session.resumed, then sends again every message the client has not
+// received, in order; the client then sends again every message the gateway has
+// not received. A late or unknown resume gets a fatal error: the client then
+// starts a new session.
+//
+// Each side counts the messages it receives on a session's control
+// WebSockets, session.setup included, apart from session.resume and
+// session.resumed. The gateway keeps its last megabyte of messages to send
+// again. A connection that resumes the session replaces any connection still
+// attached to it.
+type SessionResume struct {
+	// Kind must be "session.resume".
+	Kind MessageKind `json:"kind"`
+	// ResumeToken is the latest token from session.ready or session.resumed.
+	ResumeToken string `json:"resumeToken"`
+	// Received counts the gateway messages the client received.
+	Received int64 `json:"received"`
+}
+
+// SessionResumed is a gateway message that accepts a session.resume.
+type SessionResumed struct {
+	// Kind is "session.resumed".
+	Kind MessageKind `json:"kind"`
+	// ResumeToken replaces the token the session.resume carried, which no
+	// longer resumes the session.
+	ResumeToken string `json:"resumeToken"`
+	// Received counts the client messages the gateway received.
+	Received int64 `json:"received"`
+}
+
+// PeerRemote identifies the remote end of a media peer connection.
+type PeerRemote string
+
+const (
+	// PeerRemoteGateway is the gateway's own WebRTC endpoint: it receives the
+	// microphone and sends the assistant's speech.
+	PeerRemoteGateway PeerRemote = "gateway"
+)
+
+// ICEServer is one RTCIceServer a client configures for a media peer.
+type ICEServer struct {
+	// URLs lists stun: or stuns: URLs.
+	URLs []string `json:"urls"`
+}
+
+// PeerPlan is a gateway message that asks the client to open a media peer
+// connection.
+//
+// The gateway sends one after session.setup for a WebRTC session. The client
+// creates an RTCPeerConnection with ICEServers, adds its microphone track
+// disabled when the session recognizes speech on the gateway, otherwise a
+// receive-only audio transceiver, creates an offer, waits until ICE gathering
+// completes, and sends peer.offer. The gateway answers with peer.answer.
+// session.ready follows once the gateway's model is ready and the peer
+// connection is connected; the client enables its microphone track then.
+//
+// The gateway sends a new plan with a new ID to replace the peer connection,
+// such as after its ICE connection fails. The client closes the previous peer
+// connection and answers the new plan as the first one; the session and its
+// conversation continue.
+type PeerPlan struct {
+	// Kind is "peer.plan".
+	Kind MessageKind `json:"kind"`
+	// ID identifies the plan; peer.offer and peer.answer repeat it.
+	ID string `json:"id"`
+	// Remote is the peer connection's remote end. A client rejects a session
+	// whose plan names a remote it does not support.
+	Remote PeerRemote `json:"remote"`
+	// ICEServers lists the ICE servers the client configures. Empty means none:
+	// the client gathers host candidates only.
+	ICEServers []ICEServer `json:"iceServers,omitempty"`
+}
+
+// PeerOffer is a client message that offers a peer connection for a peer.plan.
+// The gateway ignores an offer for a plan it has replaced.
+type PeerOffer struct {
+	// Kind must be "peer.offer".
+	Kind MessageKind `json:"kind"`
+	// PlanID is the peer.plan ID the offer answers.
+	PlanID string `json:"planID"`
+	// SDP is the client's offer after ICE gathering completed.
+	SDP string `json:"sdp"`
+}
+
+// PeerAnswer is a gateway message that answers a peer.offer.
+type PeerAnswer struct {
+	// Kind is "peer.answer".
+	Kind MessageKind `json:"kind"`
+	// PlanID is the peer.plan ID of the offer.
+	PlanID string `json:"planID"`
+	// SDP is the gateway's answer, to apply as the remote description.
+	SDP string `json:"sdp"`
+}
+
+// RTCOffer is a gateway message that renegotiates the WebRTC media session of
+// an Android data channel session.
 //
 // The gateway sends at most one, after session.ready, and only to a client
 // whose session.setup set renegotiation. The client applies it as the remote
@@ -181,7 +308,8 @@ type RTCOffer struct {
 	SDP string `json:"sdp"`
 }
 
-// RTCAnswer is a client message that answers rtc.offer.
+// RTCAnswer is a client message that answers rtc.offer on an Android data
+// channel session.
 type RTCAnswer struct {
 	// Kind must be "rtc.answer".
 	Kind MessageKind `json:"kind"`
@@ -197,6 +325,10 @@ type RTCAnswer struct {
 type SessionReady struct {
 	// Kind is "session.ready".
 	Kind MessageKind `json:"kind"`
+	// ResumeToken resumes the session on a new control WebSocket; see
+	// [SessionResume]. It is a secret: never log or persist it. Empty outside
+	// control WebSocket sessions and in a session.ready sent again on resume.
+	ResumeToken string `json:"resumeToken,omitempty"`
 }
 
 // SessionStatus reports startup progress. Gateways repeat it at least every five

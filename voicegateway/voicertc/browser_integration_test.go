@@ -1,4 +1,4 @@
-// Tests real Chromium Opus DTX behavior and the lifetime of its DevTools connection.
+// Tests real Chromium sessions on the control WebSocket: Opus DTX and rate, resume, and the DevTools connection.
 
 //go:build integration
 
@@ -20,6 +20,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/gomodedev/gomode/internal/testlog"
+	"github.com/gomodedev/gomode/voicegateway"
 )
 
 // TestIntegrationBrowserOpusDTX measures Chromium's real libwebrtc encoder.
@@ -27,57 +30,28 @@ func TestIntegrationBrowserOpusDTX(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	t.Cleanup(cancel)
-	b := newTestBridge(ctx, t, &fakeBackendConnector{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			w.Header().Set("Content-Type", "text/html")
-			if _, err := w.Write([]byte("<!doctype html><title>Opus DTX test</title>")); err != nil {
-				t.Error(err)
-			}
-			return
-		}
-		var req struct {
-			SDP string `json:"sdp"`
-		}
-		if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 1<<20), &req); err != nil {
-			t.Error(err)
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		sdp, _, err := b.HandleOffer(r.Context(), req.SDP)
-		if err != nil {
-			t.Error(err)
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if got, ok := opusFmtp(sdp); !ok || got != "useinbandfec=1;usedtx=1" {
-			t.Errorf("answer opus fmtp = %q, want \"useinbandfec=1;usedtx=1\"", got)
-		}
-		// The control changes only the receive preference, keeping the same audio path.
-		if r.URL.Query().Get("dtx") == "0" {
-			sdp = strings.ReplaceAll(sdp, "usedtx=1", "usedtx=0")
-		}
-		if err := json.MarshalWrite(w, map[string]string{"sdp": sdp}); err != nil {
-			t.Error(err)
-		}
-	}))
-	t.Cleanup(srv.Close)
-
+	srv := newBrowserGateway(t, newTestBridge(ctx, t, &fakeBackendConnector{}))
 	c := newDTXBrowser(ctx, t)
 	c.navigate(srv.URL)
 	var res struct {
 		Result struct {
-			Value []browserDTXResult `json:"value"`
+			Value struct {
+				Answer string             `json:"answer"`
+				Runs   []browserDTXResult `json:"runs"`
+			} `json:"value"`
 		} `json:"result"`
 		ExceptionDetails jsontext.Value `json:"exceptionDetails"`
 	}
 	c.call("Runtime.evaluate", map[string]any{
-		"expression": browserDTXMeasurement, "awaitPromise": true, "returnByValue": true,
+		"expression": browserGatewayClient + browserDTXMeasurement, "awaitPromise": true, "returnByValue": true,
 	}, c.session, &res)
-	if len(res.ExceptionDetails) != 0 || len(res.Result.Value) != 2 {
+	if len(res.ExceptionDetails) != 0 || len(res.Result.Value.Runs) != 2 {
 		t.Fatalf("browser measurement failed: %+v", res)
 	}
-	ctl, dtx := res.Result.Value[0], res.Result.Value[1]
+	if got, ok := opusFmtp(res.Result.Value.Answer); !ok || !strings.Contains(got, "usedtx=1") {
+		t.Errorf("answer opus fmtp = %q, want usedtx=1", got)
+	}
+	ctl, dtx := res.Result.Value.Runs[0], res.Result.Value.Runs[1]
 	t.Logf("continuous: %+v; DTX: %+v", ctl, dtx)
 	if ctl.Quiet.Packets < 30 || dtx.Quiet.Packets*2 >= ctl.Quiet.Packets || dtx.Quiet.Bytes*2 >= ctl.Quiet.Bytes {
 		t.Fatal("DTX did not halve quiet-uplink packets and bytes")
@@ -88,40 +62,12 @@ func TestIntegrationBrowserOpusDTX(t *testing.T) {
 }
 
 // TestIntegrationBrowserOpusMaxPlaybackRate measures Chromium's real libwebrtc encoder
-// after the gateway renegotiates its 16 kHz microphone rate.
+// under the gateway's first answer, which requests its 16 kHz microphone rate.
 func TestIntegrationBrowserOpusMaxPlaybackRate(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	t.Cleanup(cancel)
-	b := newTestBridge(ctx, t, &fakeBackendConnector{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			w.Header().Set("Content-Type", "text/html")
-			if _, err := w.Write([]byte("<!doctype html><title>Opus maxplaybackrate test</title>")); err != nil {
-				t.Error(err)
-			}
-			return
-		}
-		var req struct {
-			SDP string `json:"sdp"`
-		}
-		if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 1<<20), &req); err != nil {
-			t.Error(err)
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		sdp, _, err := b.HandleOffer(r.Context(), req.SDP)
-		if err != nil {
-			t.Error(err)
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if err := json.MarshalWrite(w, map[string]string{"sdp": sdp}); err != nil {
-			t.Error(err)
-		}
-	}))
-	t.Cleanup(srv.Close)
-
+	srv := newBrowserGateway(t, newTestBridge(ctx, t, &fakeBackendConnector{}))
 	c := newDTXBrowser(ctx, t)
 	c.navigate(srv.URL)
 	var res struct {
@@ -131,7 +77,7 @@ func TestIntegrationBrowserOpusMaxPlaybackRate(t *testing.T) {
 		ExceptionDetails jsontext.Value `json:"exceptionDetails"`
 	}
 	c.call("Runtime.evaluate", map[string]any{
-		"expression": browserMaxPlaybackRateMeasurement, "awaitPromise": true, "returnByValue": true,
+		"expression": browserGatewayClient + browserMaxPlaybackRateMeasurement, "awaitPromise": true, "returnByValue": true,
 	}, c.session, &res)
 	if len(res.ExceptionDetails) != 0 || len(res.Result.Value) != 2 {
 		t.Fatalf("browser measurement failed: %+v", res)
@@ -144,12 +90,231 @@ func TestIntegrationBrowserOpusMaxPlaybackRate(t *testing.T) {
 	}
 }
 
+// TestIntegrationBrowserControlSession runs browser sessions through the
+// embedded gateway handler's control WebSocket, and resumes each on a new
+// connection.
+func TestIntegrationBrowserControlSession(t *testing.T) {
+	t.Parallel()
+	t.Run("text", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+		t.Cleanup(cancel)
+		conv := &fakeConversation{userStep: fakeLLMStep{deltas: []string{"Ready."}, reply: llmReply{text: "Ready."}}}
+		srv := newBrowserGateway(t, newTestTextBridge(t, fixedConversationLLM{conv: conv}))
+		c := newDTXBrowser(ctx, t)
+		c.navigate(srv.URL)
+		var res struct {
+			Result struct {
+				Value struct {
+					Replies       []string `json:"replies"`
+					Resumed       int64    `json:"resumed"`
+					Sent          int64    `json:"sent"`
+					StaleRejected bool     `json:"staleRejected"`
+				} `json:"value"`
+			} `json:"result"`
+			ExceptionDetails jsontext.Value `json:"exceptionDetails"`
+		}
+		c.call("Runtime.evaluate", map[string]any{
+			"expression": browserGatewayClient + browserTextResume, "awaitPromise": true, "returnByValue": true,
+		}, c.session, &res)
+		v := res.Result.Value
+		if len(res.ExceptionDetails) != 0 {
+			t.Fatalf("browser session failed: %s", res.ExceptionDetails)
+		}
+		if len(v.Replies) != 2 || v.Replies[0] != "Ready." || v.Replies[1] != "Ready." {
+			t.Fatalf("replies = %q, want one before and one after resume", v.Replies)
+		}
+		if v.Resumed != v.Sent || !v.StaleRejected {
+			t.Fatalf("resume acknowledged %d of %d messages, stale token rejected %v", v.Resumed, v.Sent, v.StaleRejected)
+		}
+	})
+	t.Run("gateway media", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+		t.Cleanup(cancel)
+		srv := newBrowserGateway(t, newTestBridge(ctx, t, &fakeBackendConnector{}))
+		c := newDTXBrowser(ctx, t)
+		c.navigate(srv.URL)
+		var res struct {
+			Result struct {
+				Value struct {
+					Before uint64 `json:"before"`
+					After  uint64 `json:"after"`
+					State  string `json:"state"`
+					Plans  int    `json:"plans"`
+				} `json:"value"`
+			} `json:"result"`
+			ExceptionDetails jsontext.Value `json:"exceptionDetails"`
+		}
+		c.call("Runtime.evaluate", map[string]any{
+			"expression": browserGatewayClient + browserMediaResume, "awaitPromise": true, "returnByValue": true,
+		}, c.session, &res)
+		v := res.Result.Value
+		if len(res.ExceptionDetails) != 0 {
+			t.Fatalf("browser session failed: %s", res.ExceptionDetails)
+		}
+		t.Logf("assistant audio bytes per second: %d before resume, %d after; peer %s", v.Before, v.After, v.State)
+		// The fake backend echoes the microphone, so assistant audio flows only
+		// while the session and its media peer live.
+		if v.Before == 0 || v.After*2 < v.Before || v.State != "connected" || v.Plans != 1 {
+			t.Fatalf("session = %+v, want one plan whose peer kept carrying audio across resume", v)
+		}
+	})
+}
+
+// newBrowserGateway serves an empty page beside the embedded gateway handler
+// for bridge, so the page's requests are same-origin.
+func newBrowserGateway(t *testing.T, bridge *Bridge) *httptest.Server {
+	h := voicegateway.NewEmbeddedHandler(testlog.New(t), func() voicegateway.MediaBridge { return bridge }, bridge, bridge)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			h.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		if _, err := w.Write([]byte("<!doctype html><title>Voice gateway test</title>")); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// browserGatewayClient defines gw, a minimal browser client of the control
+// WebSocket that counts messages for resume.
+const browserGatewayClient = `const gw = {
+  sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+  // open attaches a new control WebSocket to session s.
+  async open(s) {
+    const res = await fetch('/api/voicegateway/v3/voice/session/ticket', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({transport: s.transport})});
+    if (!res.ok) throw new Error(await res.text());
+    const {ticket} = await res.json();
+    const ws = new WebSocket(location.origin.replace('http', 'ws') + '/api/voicegateway/v3/voice/session/browser', ['gomode.session.v3', 'gomode.ticket.' + ticket]);
+    s.ws = ws;
+    ws.onmessage = ev => {
+      if (s.ws !== ws) return;
+      const msg = JSON.parse(ev.data);
+      if (msg.kind !== 'session.resumed') s.received++;
+      s.queue.push(msg);
+    };
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('control WebSocket failed')); });
+  },
+  async session(transport) {
+    const s = {transport, received: 0, sent: 0, queue: [], ws: null};
+    await gw.open(s);
+    return s;
+  },
+  send(s, msg) { s.sent++; s.ws.send(JSON.stringify(msg)); },
+  // next returns the next message of kind and drops the ones before it.
+  async next(s, kind) {
+    for (const deadline = Date.now() + 10000; Date.now() < deadline; await gw.sleep(20)) {
+      while (s.queue.length) {
+        const msg = s.queue.shift();
+        if (msg.kind === kind) return msg;
+        if (msg.kind === 'error') throw new Error(msg.message);
+      }
+    }
+    throw new Error('timed out waiting for ' + kind);
+  },
+  // resume moves s to a new control WebSocket, dropping the old one as a network change would.
+  async resume(s, token) {
+    s.ws.close(4000);
+    s.queue = [];
+    await gw.open(s);
+    s.ws.send(JSON.stringify({kind: 'session.resume', resumeToken: token, received: s.received}));
+    return gw.next(s, 'session.resumed');
+  },
+  // media answers the gateway's peer.plan with track and returns the connected peer.
+  async media(s, track, rewrite = sdp => sdp) {
+    const plan = await gw.next(s, 'peer.plan');
+    if (plan.remote !== 'gateway') throw new Error('unexpected remote ' + plan.remote);
+    const pc = new RTCPeerConnection({iceServers: plan.iceServers || []});
+    pc.addTrack(track);
+    await pc.setLocalDescription(await pc.createOffer());
+    if (pc.iceGatheringState !== 'complete') await new Promise(resolve => {
+      pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') resolve(); };
+    });
+    gw.send(s, {kind: 'peer.offer', planID: plan.id, sdp: pc.localDescription.sdp});
+    const answer = await gw.next(s, 'peer.answer');
+    if (answer.planID !== plan.id) throw new Error('answer for plan ' + answer.planID);
+    await pc.setRemoteDescription({type: 'answer', sdp: rewrite(answer.sdp)});
+    return {pc, answer: answer.sdp};
+  },
+  async outbound(pc) {
+    const r = [...(await pc.getStats()).values()].find(r => r.type === 'outbound-rtp' && r.kind === 'audio');
+    if (!r) throw new Error('No outbound audio stats');
+    return r;
+  },
+  async inbound(pc) {
+    const r = [...(await pc.getStats()).values()].find(r => r.type === 'inbound-rtp' && r.kind === 'audio');
+    return r ? r.bytesReceived : 0;
+  },
+};
+`
+
+// browserTextResume answers a user message before and after resume, and
+// checks that the replaced resume token no longer works.
+const browserTextResume = `(async () => {
+  const s = await gw.session('text');
+  gw.send(s, {kind: 'session.setup', voice: {name: '', language: 'en-US'}});
+  const ready = await gw.next(s, 'session.ready');
+  const replies = [];
+  gw.send(s, {kind: 'user.message', text: 'hi'});
+  replies.push((await gw.next(s, 'assistant.text.delta')).text);
+  await gw.next(s, 'turn.status');
+  const sent = s.sent;
+  const resumed = await gw.resume(s, ready.resumeToken);
+  gw.send(s, {kind: 'user.message', text: 'again'});
+  replies.push((await gw.next(s, 'assistant.text.delta')).text);
+  const stale = {transport: 'text', received: 0, sent: 0, queue: [], ws: null};
+  await gw.open(stale);
+  stale.ws.send(JSON.stringify({kind: 'session.resume', resumeToken: ready.resumeToken, received: 0}));
+  const rejection = await gw.next(stale, 'error');
+  s.ws.close(1000);
+  return {replies, resumed: resumed.received, sent, staleRejected: rejection.message === 'session cannot resume'};
+})()`
+
+// browserMediaResume negotiates gateway media, enables the microphone at
+// session.ready, and resumes the control WebSocket while audio flows.
+const browserMediaResume = `(async () => {
+  const ac = new AudioContext({sampleRate: 48000});
+  const source = ac.createOscillator();
+  const dest = ac.createMediaStreamDestination();
+  dest.channelCount = 1;
+  source.connect(dest);
+  source.start();
+  await ac.resume();
+  const track = dest.stream.getAudioTracks()[0];
+  track.enabled = false;
+  try {
+    const s = await gw.session('webrtc');
+    gw.send(s, {kind: 'session.setup', voice: {name: 'local', language: 'en'}});
+    const {pc} = await gw.media(s, track);
+    const ready = await gw.next(s, 'session.ready');
+    track.enabled = true;
+    async function received(ms) {
+      const start = await gw.inbound(pc); await gw.sleep(ms); return (await gw.inbound(pc)) - start;
+    }
+    await gw.sleep(500);
+    const before = await received(1000);
+    await gw.resume(s, ready.resumeToken);
+    const after = await received(1000);
+    let plans = 1;
+    for (const msg of s.queue) if (msg.kind === 'peer.plan') plans++;
+    const state = pc.connectionState;
+    s.ws.close(1000);
+    pc.close();
+    return {before, after, state, plans};
+  } finally {
+    source.stop(); await ac.close();
+  }
+})()`
+
 // browserMaxPlaybackRateMeasurement sends white noise, which needs every bit the
 // encoder allows, and returns the Opus payload bytes sent over 1.5 seconds
-// without and with renegotiation.
+// without and with the gateway's maxplaybackrate.
 const browserMaxPlaybackRateMeasurement = `(async () => {
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  async function run(renegotiation) {
+  async function run(capped) {
     const ac = new AudioContext({sampleRate: 48000});
     const noise = ac.createBuffer(1, 48000, 48000);
     const samples = noise.getChannelData(0);
@@ -160,50 +325,23 @@ const browserMaxPlaybackRateMeasurement = `(async () => {
     const dest = ac.createMediaStreamDestination();
     dest.channelCount = 1;
     source.connect(dest);
-    const pc = new RTCPeerConnection();
+    let pc = null;
     try {
-      pc.addTrack(dest.stream.getAudioTracks()[0]);
-      const dc = pc.createDataChannel('voice-gateway');
-      const ready = new Promise((resolve, reject) => {
-        let sessionReady = false;
-        dc.onopen = () => dc.send(JSON.stringify({kind: 'session.setup', voice: {name: 'local', language: 'en'}, renegotiation}));
-        dc.onmessage = async ev => {
-          const msg = JSON.parse(ev.data);
-          if (msg.kind === 'error') reject(new Error(msg.message));
-          if (msg.kind === 'session.ready') {
-            sessionReady = true;
-            if (!renegotiation) resolve();
-          }
-          if (msg.kind === 'rtc.offer' && sessionReady) {
-            await pc.setRemoteDescription({type: 'offer', sdp: msg.sdp});
-            await pc.setLocalDescription(await pc.createAnswer());
-            dc.send(JSON.stringify({kind: 'rtc.answer', sdp: pc.localDescription.sdp}));
-            resolve();
-          }
-        };
-      });
       source.start();
       await ac.resume();
-      await pc.setLocalDescription(await pc.createOffer());
-      if (pc.iceGatheringState !== 'complete') await new Promise(resolve => {
-        pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') resolve(); };
-      });
-      const res = await fetch('/offer', {method: 'POST', body: JSON.stringify({sdp: pc.localDescription.sdp})});
-      if (!res.ok) throw new Error(await res.text());
-      await pc.setRemoteDescription({type: 'answer', sdp: (await res.json()).sdp});
-      await ready;
-      async function bytes() {
-        const reports = await pc.getStats();
-        const r = [...reports.values()].find(r => r.type === 'outbound-rtp' && r.kind === 'audio');
-        if (!r) throw new Error('No outbound audio stats');
-        return r.bytesSent;
-      }
-      await sleep(500);
-      const start = await bytes();
-      await sleep(1500);
-      return (await bytes()) - start;
+      const s = await gw.session('webrtc');
+      gw.send(s, {kind: 'session.setup', voice: {name: 'local', language: 'en'}});
+      // The uncapped control drops the preference from the gateway's answer.
+      ({pc} = await gw.media(s, dest.stream.getAudioTracks()[0], sdp => capped ? sdp : sdp.replace(/;?maxplaybackrate=\d+/, '')));
+      await gw.next(s, 'session.ready');
+      await gw.sleep(500);
+      const start = (await gw.outbound(pc)).bytesSent;
+      await gw.sleep(1500);
+      const bytes = (await gw.outbound(pc)).bytesSent - start;
+      s.ws.close(1000);
+      return bytes;
     } finally {
-      pc.close(); source.stop(); await ac.close();
+      pc?.close(); source.stop(); await ac.close();
     }
   }
   return [await run(false), await run(true)];
@@ -407,8 +545,11 @@ func (c *dtxBrowser) call(m string, p any, sid string, v any) {
 	}
 }
 
+// browserDTXMeasurement returns the gateway's answer and the uplink of a tone,
+// silence and the tone again, without and with DTX. The control drops DTX from
+// the answer, which changes only the receive preference.
 const browserDTXMeasurement = `(async () => {
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  let answer = '';
   async function run(dtx) {
     const ac = new AudioContext({sampleRate: 48000});
     const source = ac.createOscillator();
@@ -418,52 +559,37 @@ const browserDTXMeasurement = `(async () => {
     source.frequency.value = 440;
     gain.gain.value = 0.2;
     source.connect(gain).connect(dest);
-    const pc = new RTCPeerConnection();
+    let pc = null;
     try {
-      pc.addTrack(dest.stream.getAudioTracks()[0]);
-      const dc = pc.createDataChannel('voice-gateway');
-      const ready = new Promise((resolve, reject) => {
-        dc.onopen = () => dc.send(JSON.stringify({kind: 'session.setup', voice: {name: 'local', language: 'en'}}));
-        dc.onmessage = ev => {
-          const msg = JSON.parse(ev.data);
-          if (msg.kind === 'session.ready') resolve();
-          if (msg.kind === 'error') reject(new Error(msg.message));
-        };
-      });
       source.start();
       await ac.resume();
-      await pc.setLocalDescription(await pc.createOffer());
-      if (pc.iceGatheringState !== 'complete') await new Promise(resolve => {
-        pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') resolve(); };
-      });
-      const res = await fetch('/offer?dtx=' + (dtx ? '1' : '0'), {
-        method: 'POST', body: JSON.stringify({sdp: pc.localDescription.sdp})
-      });
-      if (!res.ok) throw new Error(await res.text());
-      const answer = await res.json();
-      await pc.setRemoteDescription({type: 'answer', sdp: answer.sdp});
-      await ready;
+      const s = await gw.session('webrtc');
+      gw.send(s, {kind: 'session.setup', voice: {name: 'local', language: 'en'}});
+      const media = await gw.media(s, dest.stream.getAudioTracks()[0], sdp => dtx ? sdp : sdp.replaceAll('usedtx=1', 'usedtx=0'));
+      pc = media.pc;
+      answer = media.answer;
+      await gw.next(s, 'session.ready');
       async function stats() {
-        const reports = await pc.getStats();
-        const r = [...reports.values()].find(r => r.type === 'outbound-rtp' && r.kind === 'audio');
-        if (!r) throw new Error('No outbound audio stats');
+        const r = await gw.outbound(pc);
         return {packets: r.packetsSent, bytes: r.bytesSent};
       }
       async function measure(ms) {
-        const a = await stats(); await sleep(ms); const b = await stats();
+        const a = await stats(); await gw.sleep(ms); const b = await stats();
         return {packets: b.packets-a.packets, bytes: b.bytes-a.bytes};
       }
-      await sleep(300);
+      await gw.sleep(300);
       const speech = await measure(600);
       gain.gain.value = 0;
-      await sleep(400);
+      await gw.sleep(400);
       const quiet = await measure(1200);
       gain.gain.value = 0.2;
       const resumed = await measure(600);
+      s.ws.close(1000);
       return {speech, quiet, resumed};
     } finally {
-      pc.close(); source.stop(); await ac.close();
+      pc?.close(); source.stop(); await ac.close();
     }
   }
-  return Promise.all([run(false), run(true)]);
+  const runs = await Promise.all([run(false), run(true)]);
+  return {answer, runs};
 })()`

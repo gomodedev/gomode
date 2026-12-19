@@ -10,7 +10,6 @@ import { FakeMicrophoneContext, microphoneFrames } from "../tests/microphone-aud
 
 import {
   buildRecoveryContext,
-  formatVoiceRTCDiagnostics,
   MAX_RECOVERY_CONTEXT_CHARS,
   summarizeSDPCandidates,
   configureVoiceGateway,
@@ -34,18 +33,15 @@ const mcpMocks = {
 };
 import {
   MessageKindError,
-  MessageKindRTCAnswer,
-  MessageKindRTCOffer,
+  MessageKindPeerAnswer,
+  MessageKindPeerOffer,
+  MessageKindPeerPlan,
   MessageKindSessionReady,
   MessageKindToolCall,
   MessageKindTurnStatus,
   TurnStateIdle,
   TurnStateThinking,
-  VoiceRTCConnectivityIssueUDPUnreachable,
-  VoiceRTCConnectivitySideNetwork,
   type SessionSetup,
-  type VoiceRTCAnswerResp,
-  type VoiceRTCDiagnosticsResp,
 } from "../../sdk/voicegateway/ts/v3/types.gen";
 
 class FakePeerConnection extends EventTarget {
@@ -59,7 +55,6 @@ class FakePeerConnection extends EventTarget {
   static reflexiveCandidateDelayMs: number | null = null;
   static last: FakePeerConnection | null = null;
   static instances: FakePeerConnection[] = [];
-  static dataChannels: FakeDataChannel[] = [];
 
   connectionState: RTCPeerConnectionState = "new";
   iceConnectionState: RTCIceConnectionState = "new";
@@ -79,12 +74,6 @@ class FakePeerConnection extends EventTarget {
 
   addTrack(track: MediaStreamTrack): void {
     this.addedTracks.push(track);
-  }
-
-  createDataChannel(): RTCDataChannel {
-    const channel = new FakeDataChannel();
-    FakePeerConnection.dataChannels.push(channel);
-    return channel as unknown as RTCDataChannel;
   }
 
   createOffer(): Promise<RTCSessionDescriptionInit> {
@@ -139,19 +128,88 @@ class FakePeerConnection extends EventTarget {
   close(): void {}
 }
 
-class FakeDataChannel {
-  readonly send = vi.fn();
-  readyState: RTCDataChannelState = "open";
-  onclose: (() => void) | null = null;
-  onmessage: ((event: MessageEvent<string>) => void) | null = null;
-  onopen: (() => void) | null = null;
+/**
+ * A control WebSocket whose fake gateway negotiates media: it answers session.setup on a webrtc
+ * ticket with peer.plan and peer.offer with peer.answer. Tests open it and deliver other messages.
+ */
+class FakeControlSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  static instances: FakeControlSocket[] = [];
+  static plans = 0;
+  readonly send = vi.fn((text: string) => this.gateway(text));
+  readonly close = vi.fn((_code?: number, _reason?: string) => {
+    this.readyState = FakeControlSocket.CLOSED;
+  });
+  readyState: number = FakeControlSocket.OPEN;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+  private openHandler: (() => void) | null = null;
+  private opened = false;
 
-  close(): void {
-    this.readyState = "closed";
+  /** The connection opens on the next microtask; a test that calls onopen first opens it earlier, once. */
+  get onopen(): (() => void) | null {
+    return this.openHandler === null ? null : () => this.open();
+  }
+  set onopen(handler: (() => void) | null) {
+    this.openHandler = handler;
+    queueMicrotask(() => this.open());
+  }
+
+  private open(): void {
+    if (this.opened || this.readyState !== FakeControlSocket.OPEN) return;
+    this.opened = true;
+    this.openHandler?.();
+  }
+
+  constructor(
+    readonly url: URL,
+    readonly protocols: string[],
+  ) {
+    FakeControlSocket.instances.push(this);
+  }
+
+  get transport(): string | undefined {
+    const ticket = this.protocols
+      .find((protocol) => protocol.startsWith("gomode.ticket."))
+      ?.slice("gomode.ticket.".length);
+    return ticketRequests.find((request) => request.ticket === ticket)?.body.transport;
+  }
+
+  /** The messages the client sent, decoded. */
+  sentMessages(): Array<{ kind: string } & Record<string, unknown>> {
+    return this.send.mock.calls.map(([text]) => JSON.parse(text) as { kind: string } & Record<string, unknown>);
+  }
+
+  receive(value: unknown): void {
+    this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(value) }));
+  }
+
+  /** The connection drops with the close code the browser reports; 1006 without a peer close frame. */
+  drop(code: number): void {
+    this.readyState = FakeControlSocket.CLOSED;
+    this.onclose?.(new CloseEvent("close", { code }));
+  }
+
+  private gateway(text: string): void {
+    const msg = JSON.parse(text) as { kind: string; planID?: string };
+    if (msg.kind === "session.setup" && this.transport === "webrtc")
+      queueMicrotask(() =>
+        this.receive({
+          kind: MessageKindPeerPlan,
+          id: `plan-${++FakeControlSocket.plans}`,
+          remote: "gateway",
+          ...(advertisedSTUN === null ? {} : { iceServers: [{ urls: advertisedSTUN }] }),
+        }),
+      );
+    if (msg.kind === MessageKindPeerOffer)
+      queueMicrotask(() => this.receive({ kind: MessageKindPeerAnswer, planID: msg.planID, sdp: "answer-sdp" }));
   }
 }
 
-function dispatchToolCall(channel: FakeDataChannel | undefined, id: string, name: string): void {
+function dispatchToolCall(channel: FakeControlSocket | undefined, id: string, name: string): void {
   channel?.onmessage?.(
     new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindToolCall, id, name, args: {} }) }),
   );
@@ -180,11 +238,15 @@ function outgoingMicrophoneTrack(): MediaStreamTrack | undefined {
 }
 
 const originalFetch = globalThis.fetch;
-let closeRequests: Array<{ url: string; authorization: string | null }> = [];
-let offerRequests: Array<{ url: string; authorization: string | null; body: unknown }> = [];
-let diagnosticRequests: Array<{ url: string; authorization: string | null }> = [];
-let offerResponse: Promise<Response> | null = null;
-let diagnosticResponse: VoiceRTCDiagnosticsResp | null = null;
+interface TicketRequest {
+  url: string;
+  authorization: string | null;
+  body: { choiceID?: string; transport: string; service?: unknown };
+  ticket: string;
+}
+let ticketRequests: TicketRequest[] = [];
+/** Holds the next ticket response, so tests can end the session while it is pending. */
+let ticketResponse: Promise<void> | null = null;
 let offeredVoices: string[] | null = null;
 let advertisedSTUN: string[] | null = null;
 let mixedSpeech = false;
@@ -200,12 +262,6 @@ function serviceToken(subject: string, serial: number): string {
   return `${btoa(JSON.stringify(claims)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "")}.${serial}`;
 }
 
-function oauthToken(subject: string, serial: number): string {
-  const encode = (value: unknown) =>
-    btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-  return `${encode({ alg: "ES256", kid: "test-key", typ: "at+jwt" })}.${encode({ iss: "https://service.example.com", sub: subject, aud: "voice-gateway", scope: "voice.session", serial })}.signature-${serial}`;
-}
-
 afterEach(() => {
   globalThis.fetch = originalFetch;
 });
@@ -213,11 +269,8 @@ afterEach(() => {
 beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   localStorage.clear();
-  closeRequests = [];
-  offerRequests = [];
-  diagnosticRequests = [];
-  offerResponse = null;
-  diagnosticResponse = null;
+  ticketRequests = [];
+  ticketResponse = null;
   offeredVoices = null;
   advertisedSTUN = null;
   mixedSpeech = false;
@@ -273,23 +326,26 @@ beforeEach(() => {
           ],
         }),
       );
-    if (url.endsWith("/voice/rtc/offer")) {
-      offerRequests.push({ url, authorization, body: JSON.parse(String(init?.body)) });
-      return offerResponse ?? new Response(JSON.stringify({ sdp: "answer-sdp", sessionID: "session-1" }));
+    if (url.endsWith("/voice/session/ticket")) {
+      const ticket = `ticket-${ticketRequests.length + 1}`;
+      ticketRequests.push({
+        url,
+        authorization,
+        body: JSON.parse(String(init?.body)) as TicketRequest["body"],
+        ticket,
+      });
+      if (ticketResponse !== null) await ticketResponse;
+      return new Response(JSON.stringify({ ticket }));
     }
-    if (url.endsWith("/diagnostics")) {
-      diagnosticRequests.push({ url, authorization });
-      return new Response(JSON.stringify(diagnosticResponse ?? {}));
-    }
-    closeRequests.push({ url: String(input), authorization: new Headers(init?.headers).get("Authorization") });
-    return new Response(JSON.stringify({ status: "closed" }));
+    throw new Error(`unexpected gateway request ${url}`);
   };
   configureVoiceGateway("/", null);
   FakePeerConnection.completeICE = true;
   FakePeerConnection.reflexiveCandidateDelayMs = null;
   FakePeerConnection.last = null;
   FakePeerConnection.instances = [];
-  FakePeerConnection.dataChannels = [];
+  FakeControlSocket.instances = [];
+  FakeControlSocket.plans = 0;
   mcpMocks.mcpCallTool.mockReset();
   mcpMocks.mcpListTools.mockReset();
   mcpMocks.mcpListTools.mockResolvedValue([]);
@@ -305,6 +361,7 @@ beforeEach(() => {
   mcpMocks.mcpServerInstructions.mockReset();
   mcpMocks.mcpServerInstructions.mockResolvedValue("instructions");
   vi.stubGlobal("RTCPeerConnection", FakePeerConnection as unknown as typeof RTCPeerConnection);
+  vi.stubGlobal("WebSocket", FakeControlSocket as unknown as typeof WebSocket);
   vi.stubGlobal("AudioContext", FakeMicrophoneContext as unknown as typeof AudioContext);
   vi.stubGlobal(
     "requestAnimationFrame",
@@ -465,13 +522,13 @@ describe("VoiceSession", () => {
           finishConnection(new Response(JSON.stringify(catalog)));
           await connection;
           expect(session.issues.message("connection")).toBeNull();
-          const channel = FakePeerConnection.dataChannels.at(-1)!;
+          const channel = FakeControlSocket.instances.at(-1)!;
           channel.onopen?.();
           const start = JSON.parse(channel.send.mock.calls[0]![0] as string);
           expect(start).toMatchObject({
             speech: { input: "gateway", output: native ? "gateway" : "client" },
           });
-          expect(offerRequests.at(-1)!.body).toMatchObject({ choiceID: native ? "native" : "parts" });
+          expect(ticketRequests.at(-1)!.body).toMatchObject({ choiceID: native ? "native" : "parts" });
           if (native) expect(start.voice).toMatchObject({ name: "Kore" });
           else {
             expect(start.recognitionModelID).toBe("asr");
@@ -514,7 +571,7 @@ describe("VoiceSession", () => {
             session.selectSpeakingVoice("Luna");
           }
           await session.connect();
-          const channel = FakePeerConnection.dataChannels.at(-1)!;
+          const channel = FakeControlSocket.instances.at(-1)!;
           channel.onopen?.();
           const expected = {
             ...(input === "gateway" ? { recognitionModelID: "asr-b" } : {}),
@@ -530,12 +587,11 @@ describe("VoiceSession", () => {
           channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: "session.ready" }) }));
           localStorage.setItem("gomode.voiceSpeechModel.https://voice.example.input", "asr-a");
           localStorage.setItem("gomode.voiceSpeechModel.https://voice.example.output", "tts-a");
-          const offers = offerRequests.length;
+          const offers = ticketRequests.length;
           vi.useFakeTimers();
-          triggerIceState("failed");
-          await vi.advanceTimersByTimeAsync(0);
-          await vi.waitFor(() => expect(offerRequests.length).toBe(offers + 1));
-          const replacement = FakePeerConnection.dataChannels.at(-1)!;
+          await failMedia(session);
+          await vi.waitFor(() => expect(ticketRequests.length).toBe(offers + 1));
+          const replacement = FakeControlSocket.instances.at(-1)!;
           replacement.onopen?.();
           expect(JSON.parse(replacement.send.mock.calls[0]![0] as string)).toMatchObject(expected);
         } finally {
@@ -557,7 +613,7 @@ describe("VoiceSession", () => {
     try {
       await session.connect();
       expect(session.issues.message("connection")).toBeNull();
-      const channel = FakePeerConnection.dataChannels.at(-1)!;
+      const channel = FakeControlSocket.instances.at(-1)!;
       channel.onopen?.();
       expect(JSON.parse(channel.send.mock.calls[0]![0] as string)).toMatchObject({ recognitionModelID: "asr-a" });
       expect(localStorage.getItem("gomode.voiceSpeechModel.https://voice.example.input")).toBe("removed");
@@ -575,7 +631,7 @@ describe("VoiceSession", () => {
       await session.loadVoiceChoices();
       session.selectSpeechModel("input", "asr-b");
       await session.connect();
-      const channel = FakePeerConnection.dataChannels.at(-1)!;
+      const channel = FakeControlSocket.instances.at(-1)!;
       channel.onopen?.();
       channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: "session.ready" }) }));
       const gatewayFetch = globalThis.fetch;
@@ -586,12 +642,11 @@ describe("VoiceSession", () => {
         return new Response(JSON.stringify({ ...catalog, recognitionModels: [{ id: "asr-a", label: "ASR A" }] }));
       };
       vi.useFakeTimers();
-      triggerIceState("failed");
-      await vi.advanceTimersByTimeAsync(0);
+      await failMedia(session);
       await vi.waitFor(() =>
         expect(session.issues.message("choices")).toContain("Session speech model is unavailable"),
       );
-      expect(offerRequests).toHaveLength(1);
+      expect(ticketRequests).toHaveLength(1);
     } finally {
       session.disconnect();
       vi.useRealTimers();
@@ -609,7 +664,7 @@ describe("VoiceSession", () => {
       await session.connect();
       expect(session.issues.message("connection")).toBeNull();
       const pc = FakePeerConnection.last!;
-      const channel = FakePeerConnection.dataChannels.at(-1)!;
+      const channel = FakeControlSocket.instances.at(-1)!;
       const message = (value: unknown) =>
         channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify(value) }));
       channel.onopen?.();
@@ -656,7 +711,7 @@ describe("VoiceSession", () => {
     try {
       session.selectSpeechOutput("client");
       await session.connect();
-      const channel = FakePeerConnection.dataChannels.at(-1)!;
+      const channel = FakeControlSocket.instances.at(-1)!;
       const message = (value: unknown) =>
         channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify(value) }));
       channel.onopen?.();
@@ -692,7 +747,7 @@ describe("VoiceSession", () => {
     try {
       session.selectSpeechOutput("client");
       await session.connect();
-      const channel = FakePeerConnection.dataChannels.at(-1)!;
+      const channel = FakeControlSocket.instances.at(-1)!;
       const message = (value: unknown) =>
         channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify(value) }));
       channel.onopen?.();
@@ -746,7 +801,7 @@ describe("VoiceSession", () => {
       await session.connect();
       expect(session.issues.message("connection")).toBeNull();
       const pc = FakePeerConnection.last!;
-      const channel = FakePeerConnection.dataChannels.at(-1)!;
+      const channel = FakeControlSocket.instances.at(-1)!;
       const message = (value: unknown) =>
         channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify(value) }));
       channel.onopen?.();
@@ -806,7 +861,7 @@ describe("VoiceSession", () => {
     try {
       session.selectSpeechInput("client");
       await session.connect();
-      const channel = FakePeerConnection.dataChannels.at(-1)!;
+      const channel = FakeControlSocket.instances.at(-1)!;
       const message = (value: unknown) =>
         channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify(value) }));
       channel.onopen?.();
@@ -859,14 +914,13 @@ describe("VoiceSession", () => {
     try {
       session.selectSpeechOutput("client");
       await session.connect();
-      const old = FakePeerConnection.dataChannels.at(-1)!;
+      const old = FakeControlSocket.instances.at(-1)!;
       old.onopen?.();
       old.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: "session.ready" }) }));
       vi.useFakeTimers();
-      triggerIceState("failed");
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.waitFor(() => expect(offerRequests).toHaveLength(2));
-      const current = FakePeerConnection.dataChannels.at(-1)!;
+      await failMedia(session);
+      await vi.waitFor(() => expect(ticketRequests).toHaveLength(2));
+      const current = FakeControlSocket.instances.at(-1)!;
       current.onopen?.();
       expect(JSON.parse(current.send.mock.calls[0]![0] as string).speech).toEqual({
         input: "gateway",
@@ -893,7 +947,7 @@ describe("VoiceSession", () => {
     try {
       session.selectSpeechOutput("client");
       await session.connect();
-      const channel = FakePeerConnection.dataChannels.at(-1)!;
+      const channel = FakeControlSocket.instances.at(-1)!;
       channel.onopen?.();
       const message = (value: unknown) =>
         channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify(value) }));
@@ -929,6 +983,7 @@ describe("VoiceSession", () => {
     const session = createVoiceSession();
     try {
       await session.connect();
+      readyNow();
       const context = FakeMicrophoneContext.instances.find((context) => context.gains.length > 0);
       expect(context).toBeDefined();
       context!.state = "suspended";
@@ -938,7 +993,7 @@ describe("VoiceSession", () => {
       expect(gain.gain.value).toBe(1);
       expect(FakePeerConnection.last?.addedTracks[0]).toBe(context!.destinations[0]!.stream.getAudioTracks()[0]);
       const event = (kind: string) =>
-        FakePeerConnection.dataChannels
+        FakeControlSocket.instances
           .at(-1)
           ?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind }) }));
       event("speech.started");
@@ -993,6 +1048,7 @@ describe("VoiceSession", () => {
     const context = FakeMicrophoneContext.instances[0];
     expect(context).toBeDefined();
     await session.connect();
+    readyNow();
     expect(FakeMicrophoneContext.instances.filter((context) => context.gains.length === 0)).toHaveLength(1);
     poll();
     expect(session.state.micLevel).toBeGreaterThan(0.3);
@@ -1054,7 +1110,7 @@ describe("VoiceSession", () => {
       status.dispatchEvent(new Event("change"));
       expect(session.state.microphoneAccess).toBe("denied");
       expect(session.state.connectStatus).toBeNull();
-      expect(FakePeerConnection.dataChannels.at(-1)?.readyState).toBe("closed");
+      expect(FakeControlSocket.instances.at(-1)?.readyState).toBe(FakeControlSocket.CLOSED);
       session.issues.raise("connection", "Gateway unavailable", null);
       session.issues.raise("audioInput", "Device unavailable", null);
       window.dispatchEvent(new window.Event("focus"));
@@ -1188,7 +1244,7 @@ describe("VoiceSession", () => {
     expect(session.state.microphoneAccess).toBe("granted");
     expect(session.state.connected).toBe(false);
     expect(stop).toHaveBeenCalledOnce();
-    expect(offerRequests).toHaveLength(0);
+    expect(ticketRequests).toHaveLength(0);
     session.disconnect();
   });
 
@@ -1212,7 +1268,7 @@ describe("VoiceSession", () => {
       const session = createVoiceSession({ chime: silentChime() });
       try {
         await session.connect();
-        FakePeerConnection.dataChannels[0]?.onmessage?.(
+        FakeControlSocket.instances[0]?.onmessage?.(
           new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }),
         );
         if (late) session.disconnect();
@@ -1443,8 +1499,9 @@ describe("VoiceSession", () => {
       await session.enumerateDevices();
       initial.resolve({ getTracks: () => [usb], getAudioTracks: () => [usb] } as unknown as MediaStream);
       await connecting;
+      // The first peer.plan installs the initial microphone, then the queued route applies.
+      await vi.waitFor(() => expect(session.state.selectedInputId).toBe("bt"));
       expect(FakePeerConnection.last?.sender.replaceTrack).toHaveBeenCalledWith(outgoingMicrophoneTrack());
-      expect(session.state.selectedInputId).toBe("bt");
       expect(localStorage.getItem("gomode.voiceInputDevice")).toBe("bt");
     } finally {
       session.disconnect();
@@ -1656,9 +1713,11 @@ describe("VoiceSession", () => {
     const session = createVoiceSession();
     await session.selectInputDevice("usb");
     await session.connect();
+    await vi.waitFor(() =>
+      expect(FakePeerConnection.last?.sender.replaceTrack).toHaveBeenCalledWith(outgoingMicrophoneTrack()),
+    );
     expect(FakePeerConnection.last?.addedTracks).toHaveLength(1);
     expect(FakePeerConnection.last?.addedTracks[0]).not.toBe(oldTrack);
-    expect(FakePeerConnection.last?.sender.replaceTrack).toHaveBeenCalledWith(outgoingMicrophoneTrack());
     expect(stop).toHaveBeenCalledOnce();
     expect(session.state.selectedInputId).toBe("");
     session.disconnect();
@@ -1901,7 +1960,8 @@ describe("VoiceSession", () => {
     const session = createVoiceSession();
     try {
       await session.connect();
-      const channel = FakePeerConnection.dataChannels.at(-1);
+      readyNow();
+      const channel = FakeControlSocket.instances.at(-1);
       const event = (kind: string) =>
         channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind }) }));
       session.setMicrophoneMode("muteOnce");
@@ -2069,6 +2129,7 @@ describe("VoiceSession", () => {
     const session = createVoiceSession();
     try {
       await session.connect();
+      readyNow();
       session.setMicrophoneMode("muteOnce");
       const replacement = deferred<void>();
       FakePeerConnection.last?.sender.replaceTrack.mockImplementation(() => replacement.promise);
@@ -2078,7 +2139,7 @@ describe("VoiceSession", () => {
       } as unknown as MediaStream);
       const switching = session.selectInputDevice("headset");
       await vi.waitFor(() => expect(FakePeerConnection.last?.sender.replaceTrack).toHaveBeenCalled());
-      FakePeerConnection.dataChannels.at(-1)?.onmessage?.(
+      FakeControlSocket.instances.at(-1)?.onmessage?.(
         new MessageEvent("message", {
           data: JSON.stringify({ kind: "speech.started" }),
         }),
@@ -2087,7 +2148,7 @@ describe("VoiceSession", () => {
       replacement.resolve();
       await switching;
       expect(newTrack.enabled).toBe(false);
-      FakePeerConnection.dataChannels.at(-1)?.onmessage?.(
+      FakeControlSocket.instances.at(-1)?.onmessage?.(
         new MessageEvent("message", {
           data: JSON.stringify({ kind: "speech.ended" }),
         }),
@@ -2137,7 +2198,7 @@ describe("VoiceSession", () => {
     await connecting;
 
     expect(FakePeerConnection.instances).toHaveLength(0);
-    expect(offerRequests).toHaveLength(0);
+    expect(ticketRequests).toHaveLength(0);
     expect(session.state.connectStatus).toBeNull();
     expect(session.issues.message("connection")).toBeNull();
   });
@@ -2155,72 +2216,25 @@ describe("VoiceSession", () => {
     await connecting;
 
     expect(stop).toHaveBeenCalledOnce();
-    expect(offerRequests).toHaveLength(0);
+    expect(ticketRequests).toHaveLength(0);
     expect(session.state.connectStatus).toBeNull();
     expect(session.issues.message("connection")).toBeNull();
   });
 
-  it("ignores a late signaling response and stale data-channel events", async () => {
-    const offer = deferred<VoiceRTCAnswerResp>();
-    offerResponse = offer.promise.then((answer) => new Response(JSON.stringify(answer)));
+  it("opens no control WebSocket for a ticket that arrives after disconnect", async () => {
+    const ticket = deferred<void>();
+    ticketResponse = ticket.promise;
     const session = createVoiceSession();
 
     const connecting = session.connect();
-    await vi.waitFor(() => expect(offerRequests).toHaveLength(1));
+    await vi.waitFor(() => expect(ticketRequests).toHaveLength(1));
     session.disconnect();
-    offer.resolve({ sdp: "answer-sdp", sessionID: "late-session" });
+    ticket.resolve();
     await connecting;
-    FakePeerConnection.dataChannels[0]?.onopen?.();
 
-    await vi.waitFor(() =>
-      expect(closeRequests).toEqual([
-        { url: `${window.location.origin}/api/voicegateway/v3/voice/rtc/late-session`, authorization: null },
-      ]),
-    );
-    expect(FakePeerConnection.dataChannels[0]?.send).not.toHaveBeenCalled();
+    expect(FakeControlSocket.instances).toHaveLength(0);
     expect(session.state.connectStatus).toBeNull();
     expect(session.state.listening).toBe(false);
-    expect(session.issues.message("connection")).toBeNull();
-  });
-
-  it("refreshes the token for a late external session close without restoring UI on failure", async () => {
-    let issued = 0;
-    configureVoiceGateway("https://voice.example.com", async () => ({
-      kind: "example",
-      instanceID: "home",
-      baseURL: "https://service.example.com",
-      token: serviceToken("user-1", ++issued),
-    }));
-    const offer = deferred<VoiceRTCAnswerResp>();
-    offerResponse = offer.promise.then((answer) => new Response(JSON.stringify(answer)));
-    const fetchOffer = globalThis.fetch;
-    globalThis.fetch = async (input, init) => {
-      if (String(input).endsWith("/voice/rtc/offer") || String(input).endsWith("/voice/choices"))
-        return fetchOffer(input, init);
-      closeRequests.push({ url: String(input), authorization: new Headers(init?.headers).get("Authorization") });
-      return new Response(JSON.stringify({ error: { code: "UNAVAILABLE", message: "gateway unavailable" } }), {
-        status: 503,
-      });
-    };
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const session = createVoiceSession();
-
-    const connecting = session.connect();
-    await vi.waitFor(() => expect(offerRequests).toHaveLength(1));
-    session.disconnect();
-    offer.resolve({ sdp: "answer-sdp", sessionID: "late-external-session" });
-    await connecting;
-
-    await vi.waitFor(() =>
-      expect(closeRequests).toEqual([
-        {
-          url: "https://voice.example.com/api/voicegateway/v3/voice/rtc/late-external-session",
-          authorization: `Bearer ${serviceToken("user-1", 2)}`,
-        },
-      ]),
-    );
-    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
-    expect(session.state.connectStatus).toBeNull();
     expect(session.issues.message("connection")).toBeNull();
   });
 
@@ -2245,7 +2259,7 @@ describe("VoiceSession", () => {
     const session = createVoiceSession({ chime: silentChime() });
     try {
       await session.connect();
-      const channel = FakePeerConnection.dataChannels[0];
+      const channel = FakeControlSocket.instances[0];
       channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
       for (const id of ["mute-1", "mute-2"]) {
         dispatchToolCall(channel, id, "mute");
@@ -2312,12 +2326,13 @@ describe("VoiceSession", () => {
     const chime = { prepare: vi.fn(), play: vi.fn() };
     const session = createVoiceSession({ chime });
     await session.connect();
-    const channel = FakePeerConnection.dataChannels[0];
+    const channel = FakeControlSocket.instances[0];
     channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
     dispatchToolCall(channel, "hang-up-1", "hang_up");
 
     expect(mcpMocks.mcpCallTool).not.toHaveBeenCalled();
-    expect(chime.play).toHaveBeenLastCalledWith("disconnecting");
+    expect(chime.play.mock.calls.slice(-2)).toEqual([["disconnecting"], ["disconnected"]]);
+    expect(channel?.close).toHaveBeenCalledWith(1000);
     expect(session.state.connected).toBe(false);
   });
 
@@ -2325,7 +2340,7 @@ describe("VoiceSession", () => {
     const session = createVoiceSession({ chime: silentChime() });
     try {
       await session.connect();
-      const channel = FakePeerConnection.dataChannels[0];
+      const channel = FakeControlSocket.instances[0];
       channel?.onopen?.();
       for (const [index, error] of [null, "domain validation metadata"].entries()) {
         const content = { error, result: "saved" };
@@ -2400,7 +2415,7 @@ describe("VoiceSession", () => {
     const session = createVoiceSession({ chime: silentChime() });
     try {
       await session.connect();
-      const channel = FakePeerConnection.dataChannels[0];
+      const channel = FakeControlSocket.instances[0];
       channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
       dispatchToolCall(channel, "call-1", "lookup");
       dispatchToolCall(channel, "call-2", "status");
@@ -2449,7 +2464,7 @@ describe("VoiceSession", () => {
         voiceToolDeclarations([{ name: "select_item", description: "Conflict", inputSchema: {} }], declarations),
       ).toThrow(/conflicts/);
       await session.connect();
-      const channel = FakePeerConnection.dataChannels[0];
+      const channel = FakeControlSocket.instances[0];
       channel?.onopen?.();
       dispatchToolCall(channel, "frontend-1", "select_item");
       await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
@@ -2510,7 +2525,7 @@ describe("VoiceSession", () => {
     });
     try {
       await session.connect();
-      const retired = FakePeerConnection.dataChannels[0]!;
+      const retired = FakeControlSocket.instances[0]!;
       retired.onmessage?.(
         new MessageEvent("message", {
           data: JSON.stringify({ kind: MessageKindError, message: "retired failure" }),
@@ -2519,12 +2534,12 @@ describe("VoiceSession", () => {
       await vi.waitFor(() => expect(replacement).not.toBeNull());
       await replacement;
       expect(FakePeerConnection.instances).toHaveLength(2);
-      const current = FakePeerConnection.dataChannels[1]!;
+      const current = FakeControlSocket.instances[1]!;
       current.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
       expect(session.state.connected).toBe(true);
       expect(session.issues.message("connection")).toBeNull();
-      expect(retired.readyState).toBe("closed");
-      expect(current.readyState).toBe("open");
+      expect(retired.readyState).toBe(FakeControlSocket.CLOSED);
+      expect(current.readyState).toBe(FakeControlSocket.OPEN);
     } finally {
       dispose();
       session.disconnect();
@@ -2546,7 +2561,7 @@ describe("VoiceSession", () => {
     });
     try {
       await session.connect();
-      dispatchToolCall(FakePeerConnection.dataChannels[0], "retired-before-host", "select_item");
+      dispatchToolCall(FakeControlSocket.instances[0], "retired-before-host", "select_item");
       await Promise.resolve();
       expect(execute).not.toHaveBeenCalled();
     } finally {
@@ -2590,7 +2605,7 @@ describe("VoiceSession", () => {
       try {
         await session.connect();
         const previous = session.conversationID;
-        const channel = FakePeerConnection.dataChannels[0];
+        const channel = FakeControlSocket.instances[0];
         dispatchToolCall(channel, "retired-result", "select_item");
         await vi.waitFor(() => expect(replaced).toBe(true));
         await replacement;
@@ -2628,7 +2643,7 @@ describe("VoiceSession", () => {
     const session = createVoiceSession({ chime: silentChime() });
     try {
       await session.connect();
-      const channel = FakePeerConnection.dataChannels[0];
+      const channel = FakeControlSocket.instances[0];
       channel?.onopen?.();
       dispatchToolCall(channel, "pending-frontend", "select_item");
       await vi.waitFor(() => expect(session.state.activeTool).toBe("select_item"));
@@ -2649,7 +2664,7 @@ describe("VoiceSession", () => {
     const earcon = { prepare: vi.fn(), setThinking: vi.fn() };
     const session = createVoiceSession({ chime: silentChime(), thinking: earcon });
     await session.connect();
-    const channel = FakePeerConnection.dataChannels[0];
+    const channel = FakeControlSocket.instances[0];
     channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
     channel?.onmessage?.(
       new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindTurnStatus, state: TurnStateThinking }) }),
@@ -2669,7 +2684,7 @@ describe("VoiceSession", () => {
     const connecting = session.connect();
     expect(chime.play.mock.calls).toEqual([["connecting"]]);
     await connecting;
-    const channel = FakePeerConnection.dataChannels[0];
+    const channel = FakeControlSocket.instances[0];
     channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
     channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
     session.disconnect();
@@ -2681,35 +2696,28 @@ describe("VoiceSession", () => {
     );
   });
 
-  it("plays the end's completion note once the gateway closed its session", async () => {
+  it("plays the end's completion note as the control WebSocket closes the gateway session", async () => {
     const chime = { prepare: vi.fn(), play: vi.fn() };
-    const closing = deferred<Response>();
-    const fetchGateway = globalThis.fetch;
-    globalThis.fetch = async (input, init) =>
-      String(input).endsWith("/voice/rtc/session-1") ? closing.promise : fetchGateway(input, init);
     const session = createVoiceSession({ chime });
     await session.connect();
-    const channel = FakePeerConnection.dataChannels[0];
-    channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
+    const channel = FakeControlSocket.instances[0];
+    channel?.receive({ kind: MessageKindSessionReady });
 
     session.disconnect();
-    // The service token refresh and the close request both wait on the network.
-    for (let i = 0; i < 10; i++) await Promise.resolve();
-    expect(chime.play).toHaveBeenLastCalledWith("disconnecting");
-    closing.resolve(new Response(JSON.stringify({ status: "closed" })));
-    await vi.waitFor(() => expect(chime.play).toHaveBeenLastCalledWith("disconnected"));
+    expect(channel?.close).toHaveBeenCalledWith(1000);
+    expect(chime.play.mock.calls.slice(-2)).toEqual([["disconnecting"], ["disconnected"]]);
   });
 
   it("ends a start that is still connecting with the end notes but not its readiness", async () => {
     const chime = { prepare: vi.fn(), play: vi.fn() };
-    const offer = deferred<VoiceRTCAnswerResp>();
-    offerResponse = offer.promise.then((answer) => new Response(JSON.stringify(answer)));
+    const ticket = deferred<void>();
+    ticketResponse = ticket.promise;
     const session = createVoiceSession({ chime });
 
     const connecting = session.connect();
-    await vi.waitFor(() => expect(offerRequests).toHaveLength(1));
+    await vi.waitFor(() => expect(ticketRequests).toHaveLength(1));
     session.disconnect();
-    offer.resolve({ sdp: "answer-sdp", sessionID: "late-session" });
+    ticket.resolve();
     await connecting;
 
     await vi.waitFor(() =>
@@ -2731,11 +2739,12 @@ describe("VoiceSession", () => {
     });
     const session = createVoiceSession();
     await session.connect();
-    const channel = FakePeerConnection.dataChannels[0];
+    const channel = FakeControlSocket.instances[0];
     dispatchToolCall(channel, "active-tool", "lookup");
 
-    await vi.waitFor(() => expect(channel?.send).toHaveBeenCalledOnce());
-    expect(JSON.parse(channel?.send.mock.calls[0]?.[0] as string)).toEqual({
+    const results = () => channel?.sentMessages().filter((msg) => msg.kind === "tool.result") ?? [];
+    await vi.waitFor(() => expect(results()).toHaveLength(1));
+    expect(results()[0]).toEqual({
       kind: "tool.result",
       id: "active-tool",
       name: "lookup",
@@ -2771,9 +2780,9 @@ describe("VoiceSession", () => {
     const session = createVoiceSession();
     session.selectLanguage("fr-CA");
     await session.connect();
-    dispatchToolCall(FakePeerConnection.dataChannels[0], "first", "lookup");
+    dispatchToolCall(FakeControlSocket.instances[0], "first", "lookup");
     const firstID = mcpMocks.mcpCallTool.mock.calls[0]?.[2]?.sessionID;
-    dispatchToolCall(FakePeerConnection.dataChannels[0], "frontend-first", "select_item");
+    dispatchToolCall(FakeControlSocket.instances[0], "frontend-first", "select_item");
     await vi.waitFor(() => expect(frontend).toHaveBeenCalledOnce());
     expect(frontend.mock.calls[0]?.[1].sessionID).toBe(firstID);
     expect(mcpMocks.mcpReadTextResource.mock.calls[0]?.[2]?.sessionID).toBe(firstID);
@@ -2788,18 +2797,17 @@ describe("VoiceSession", () => {
     contextPublish.mockImplementationOnce(() => reconnect.promise);
     vi.useFakeTimers();
     try {
-      triggerIceState("failed");
-      await vi.advanceTimersByTimeAsync(0);
+      await failMedia(session);
       expect(scope.contextPublication()).toEqual({ failure: "request", pending: true });
       expect(mcpMocks.mcpReadTextResource).toHaveBeenCalledTimes(2);
       reconnect.resolve();
       await vi.advanceTimersByTimeAsync(0);
-      await vi.waitFor(() => expect(offerRequests).toHaveLength(2));
+      await vi.waitFor(() => expect(ticketRequests).toHaveLength(2));
       expect(scope.contextPublication()).toEqual({ failure: null, pending: false });
       expect(retireSession).not.toHaveBeenCalled();
-      dispatchToolCall(FakePeerConnection.dataChannels[1], "reconnected", "lookup");
+      dispatchToolCall(FakeControlSocket.instances[1], "reconnected", "lookup");
       expect(mcpMocks.mcpCallTool.mock.calls[1]?.[2]).toEqual({ locale: "fr-CA", sessionID: firstID });
-      dispatchToolCall(FakePeerConnection.dataChannels[1], "frontend-recovered", "select_item");
+      dispatchToolCall(FakeControlSocket.instances[1], "frontend-recovered", "select_item");
       await vi.waitFor(() => expect(frontend).toHaveBeenCalledTimes(2));
       expect(frontend.mock.calls[1]?.[1].sessionID).toBe(firstID);
       expect(mcpMocks.mcpReadTextResource.mock.calls[1]?.[2]?.sessionID).toBe(firstID);
@@ -2808,11 +2816,11 @@ describe("VoiceSession", () => {
       expect(scope.contextPublication()).toEqual({ failure: null, pending: false });
       session.selectLanguage("de-DE");
       await session.connect();
-      dispatchToolCall(FakePeerConnection.dataChannels[2], "new", "lookup");
+      dispatchToolCall(FakeControlSocket.instances[2], "new", "lookup");
       expect(mcpMocks.mcpCallTool.mock.calls[2]?.[2]?.sessionID).toMatch(/^[0-9a-f]{32}$/);
       expect(mcpMocks.mcpCallTool.mock.calls[2]?.[2]?.sessionID).not.toBe(firstID);
       expect(mcpMocks.mcpCallTool.mock.calls[2]?.[2]?.locale).toBe("de-DE");
-      dispatchToolCall(FakePeerConnection.dataChannels[2], "frontend-new", "select_item");
+      dispatchToolCall(FakeControlSocket.instances[2], "frontend-new", "select_item");
       await vi.waitFor(() => expect(frontend).toHaveBeenCalledTimes(3));
       expect(frontend.mock.calls[2]?.[1].sessionID).toBe(mcpMocks.mcpCallTool.mock.calls[2]?.[2]?.sessionID);
       expect(frontend.mock.calls[2]?.[1].sessionID).not.toBe(firstID);
@@ -2829,47 +2837,40 @@ describe("VoiceSession", () => {
   });
 
   it("surfaces tool result delivery failures without replaying the action", async () => {
-    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
-    for (const failure of ["closed", "exception"]) {
-      const session = createVoiceSession();
-      await session.connect();
-      const channel = FakePeerConnection.dataChannels.at(-1);
-      if (!channel) throw new Error("Missing voice channel");
-      session.setState((state) => ({ ...state, connected: true, turnState: TurnStateThinking }));
-      mcpMocks.mcpCallTool.mockResolvedValue({ structuredContent: { private: "private result" } });
-      const calls = mcpMocks.mcpCallTool.mock.calls.length;
-      if (failure === "closed") channel.readyState = "closed";
-      else
-        channel.send.mockImplementation(() => {
-          throw new Error("private result");
-        });
-      dispatchToolCall(channel, "delivery", "save");
-      await vi.waitFor(() =>
-        expect(session.issues.message("connection")).toBe(
-          "Couldn't deliver the action's result. Reconnect voice. The action may have completed; check before repeating it.",
-        ),
-      );
-      expect(session.state.connected).toBe(false);
-      expect(session.state.turnState).toBe(TurnStateIdle);
-      expect(session.state.activeTool).toBeNull();
-      expect(mcpMocks.mcpCallTool.mock.calls.length).toBe(calls + 1);
-      const sends = channel.send.mock.calls.length;
-      dispatchToolCall(channel, "late", "save");
-      expect(channel.send.mock.calls.length).toBe(sends);
-      expect(mcpMocks.mcpCallTool.mock.calls.length).toBe(calls + 1);
-      // Only a throwing send logs; a closed channel fails without an exception.
-      expect(warning).toHaveBeenCalledTimes(failure === "exception" ? 1 : 0);
-      session.disconnect();
-    }
-    expect(warning).toHaveBeenCalledExactlyOnceWith("Voice message send failed", "Error");
+    const session = createVoiceSession();
+    await session.connect();
+    const channel = FakeControlSocket.instances.at(-1);
+    if (!channel) throw new Error("Missing voice channel");
+    session.setState((state) => ({ ...state, connected: true, turnState: TurnStateThinking }));
+    mcpMocks.mcpCallTool.mockResolvedValue({ structuredContent: { private: "private result" } });
+    const calls = mcpMocks.mcpCallTool.mock.calls.length;
+    // The connection closed before its close event; without a resume token nothing can queue it.
+    channel.readyState = FakeControlSocket.CLOSING;
+    dispatchToolCall(channel, "delivery", "save");
+    await vi.waitFor(() =>
+      expect(session.issues.message("connection")).toBe(
+        "Couldn't deliver the action's result. Reconnect voice. The action may have completed; check before repeating it.",
+      ),
+    );
+    expect(session.state.connected).toBe(false);
+    expect(session.state.turnState).toBe(TurnStateIdle);
+    expect(session.state.activeTool).toBeNull();
+    expect(mcpMocks.mcpCallTool.mock.calls.length).toBe(calls + 1);
+    const sends = channel.send.mock.calls.length;
+    dispatchToolCall(channel, "late", "save");
+    expect(channel.send.mock.calls.length).toBe(sends);
+    expect(mcpMocks.mcpCallTool.mock.calls.length).toBe(calls + 1);
+    session.disconnect();
   });
 
   it("wakes for a queued alert after a silent model turn becomes idle", async () => {
     const session = createVoiceSession();
     try {
       await session.connect();
-      const channel = FakePeerConnection.dataChannels.at(-1);
+      const channel = FakeControlSocket.instances.at(-1);
       if (!channel) throw new Error("Missing voice channel");
+      channel.onopen?.();
+      channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: "session.ready" }) }));
       const event = (state: string) =>
         channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: "turn.status", state }) }));
       event("thinking");
@@ -2901,14 +2902,37 @@ describe("VoiceSession", () => {
     }
   });
 
+  it("holds an alert until session.ready", async () => {
+    const session = createVoiceSession();
+    try {
+      await session.connect();
+      const channel = FakeControlSocket.instances.at(-1);
+      if (!channel) throw new Error("Missing voice channel");
+      channel.onopen?.();
+      session.announce("Build is waiting");
+      const update = JSON.stringify({
+        kind: "context.update",
+        context: { text: "Build is waiting" },
+        generate: true,
+      });
+      expect(channel.send.mock.calls.some(([text]) => text === update)).toBe(false);
+      channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: "session.ready" }) }));
+      expect(channel.send.mock.calls.some(([text]) => text === update)).toBe(true);
+    } finally {
+      session.disconnect();
+    }
+  });
+
   it("holds alerts past the update limit for the next idle turn", async () => {
     const session = createVoiceSession();
     try {
       await session.connect();
-      const channel = FakePeerConnection.dataChannels.at(-1);
+      const channel = FakeControlSocket.instances.at(-1);
       if (!channel) throw new Error("Missing voice channel");
       const event = (state: string) =>
         channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: "turn.status", state }) }));
+      channel.onopen?.();
+      channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: "session.ready" }) }));
       const alerts = ["a", "b", "c"].map((letter) => letter.repeat(6000));
       event("thinking");
       for (const alert of alerts) session.announce(alert);
@@ -2930,7 +2954,7 @@ describe("VoiceSession", () => {
     const session = createVoiceSession();
     try {
       await session.connect();
-      const channel = FakePeerConnection.dataChannels.at(-1);
+      const channel = FakeControlSocket.instances.at(-1);
       if (!channel) throw new Error("Missing voice channel");
       channel.onopen?.();
       const setup = JSON.parse(channel.send.mock.calls[0]?.[0] as string) as { context: { text: string } };
@@ -2961,9 +2985,12 @@ describe("VoiceSession", () => {
   it("surfaces a rejected current context send", async () => {
     const session = createVoiceSession();
     await session.connect();
-    const channel = FakePeerConnection.dataChannels.at(-1);
+    const channel = FakeControlSocket.instances.at(-1);
     if (!channel) throw new Error("Missing voice channel");
-    channel.readyState = "closed";
+    channel.onopen?.();
+    // Without a resume token, the session cannot queue the update.
+    channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: "session.ready" }) }));
+    channel.readyState = FakeControlSocket.CLOSED;
     session.setServiceContext(new Map([["test://context", "private context"]]));
     expect(session.issues.message("connection")).toBe("Couldn't send a voice message. Reconnect voice.");
     expect(session.state.connected).toBe(false);
@@ -2975,7 +3002,7 @@ describe("VoiceSession", () => {
     await session.connect();
     session.issues.raise("audioOutput", "Speaker disconnected. Choose another speaker.", null);
     session.issues.raise("gateway", "Streaming OutOfOrder support is unmeasured", null);
-    FakePeerConnection.dataChannels
+    FakeControlSocket.instances
       .at(-1)
       ?.onmessage?.(
         new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindError, message: "fatal failure" }) }),
@@ -3011,7 +3038,7 @@ describe("VoiceSession", () => {
     const session = createVoiceSession({ chime: silentChime() });
     for (const failure of ["first failure", "second failure"]) {
       await session.connect();
-      FakePeerConnection.dataChannels
+      FakeControlSocket.instances
         .at(-1)
         ?.onmessage?.(
           new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindError, message: failure }) }),
@@ -3022,7 +3049,7 @@ describe("VoiceSession", () => {
     await session.connect();
     // A retry keeps the failure listed until it succeeds.
     expect(session.issues.message("connection")).toBe("second failure");
-    FakePeerConnection.dataChannels
+    FakeControlSocket.instances
       .at(-1)
       ?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
     expect(session.issues.message("connection")).toBeNull();
@@ -3033,7 +3060,7 @@ describe("VoiceSession", () => {
     mcpMocks.mcpCallTool.mockResolvedValue({ structuredContent: {} });
     const session = createVoiceSession();
     await session.connect();
-    const channel = FakePeerConnection.dataChannels.at(-1);
+    const channel = FakeControlSocket.instances.at(-1);
     dispatchToolCall(channel, "first", "same_tool");
     dispatchToolCall(channel, "second", "same_tool");
     expect(session.state.toolHistory.map((entry) => entry.name)).toEqual(["same_tool", "same_tool"]);
@@ -3057,7 +3084,7 @@ describe("VoiceSession", () => {
     mcpMocks.mcpCallTool.mockReturnValue(tool.promise);
     const session = createVoiceSession({ chime: silentChime() });
     await session.connect();
-    const channel = FakePeerConnection.dataChannels[0];
+    const channel = FakeControlSocket.instances[0];
     channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
     dispatchToolCall(channel, "pending-tool", "lookup");
     expect(session.state.activeTool).toBe("lookup");
@@ -3074,8 +3101,8 @@ describe("VoiceSession", () => {
     expect(session.issues.message("connection")).toBeNull();
     expect(session.state.activeTool).toBe("lookup");
     expect(session.issues.message("gateway")).toBe("Streaming OutOfOrder support is unmeasured");
-    expect(channel?.readyState).toBe("open");
-    expect(closeRequests).toEqual([]);
+    expect(channel?.readyState).toBe(FakeControlSocket.OPEN);
+    expect(channel?.close).not.toHaveBeenCalled();
     tool.resolve({ structuredContent: { answer: "late" } });
     await tool.promise;
     await Promise.resolve();
@@ -3089,7 +3116,7 @@ describe("VoiceSession", () => {
   it("replaces live drafts, commits atomically, and isolates replaced connections", async () => {
     const session = createVoiceSession();
     await session.connect();
-    const channel = FakePeerConnection.dataChannels[0];
+    const channel = FakeControlSocket.instances[0];
     const send = (value: object) => channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify(value) }));
     send({ kind: "transcript.draft", id: "a", text: "I love pears" });
     send({ kind: "transcript.draft", id: "a", text: "I love bananas" });
@@ -3121,7 +3148,7 @@ describe("VoiceSession", () => {
     mcpMocks.mcpCallTool.mockReturnValue(tool.promise);
     const session = createVoiceSession();
     await session.connect();
-    dispatchToolCall(FakePeerConnection.dataChannels[0], "old-tool", "lookup");
+    dispatchToolCall(FakeControlSocket.instances[0], "old-tool", "lookup");
     await vi.waitFor(() => expect(mcpMocks.mcpCallTool).toHaveBeenCalled());
 
     session.disconnect();
@@ -3129,7 +3156,7 @@ describe("VoiceSession", () => {
     tool.resolve({ structuredContent: { error: "late result" }, isError: true });
     await new Promise((resolve) => setImmediate(resolve));
 
-    expect(FakePeerConnection.dataChannels[1]?.send).not.toHaveBeenCalled();
+    expect(FakeControlSocket.instances[1]?.sentMessages().filter((msg) => msg.kind === "tool.result")).toEqual([]);
     expect(session.state.transcript).toEqual([]);
     expect(session.state.activeTool).toBeNull();
     session.disconnect();
@@ -3140,7 +3167,7 @@ describe("VoiceSession", () => {
     mcpMocks.mcpCallTool.mockReturnValue(tool.promise);
     const session = createVoiceSession();
     await session.connect();
-    dispatchToolCall(FakePeerConnection.dataChannels[0], "old-tool", "lookup");
+    dispatchToolCall(FakeControlSocket.instances[0], "old-tool", "lookup");
     await vi.waitFor(() => expect(mcpMocks.mcpCallTool).toHaveBeenCalled());
 
     session.disconnect();
@@ -3148,7 +3175,7 @@ describe("VoiceSession", () => {
     tool.reject(new Error("late failure"));
     await new Promise((resolve) => setImmediate(resolve));
 
-    expect(FakePeerConnection.dataChannels[1]?.send).not.toHaveBeenCalled();
+    expect(FakeControlSocket.instances[1]?.sentMessages().filter((msg) => msg.kind === "tool.result")).toEqual([]);
     expect(session.state.transcript).toEqual([]);
     expect(session.state.activeTool).toBeNull();
     session.disconnect();
@@ -3174,7 +3201,7 @@ describe("VoiceSession", () => {
     try {
       await session.connect();
       expect(session.issues.message("connection")).toBeNull();
-      expect(offerRequests[0]?.body).toMatchObject({ choiceID: "other" });
+      expect(ticketRequests[0]?.body).toMatchObject({ choiceID: "other" });
       expect(session.state.choiceIDs.webrtc).toBe("other");
     } finally {
       session.disconnect();
@@ -3186,7 +3213,7 @@ describe("VoiceSession", () => {
     await session.loadVoiceChoices();
     session.selectChoice("gemini");
     await session.connect();
-    const channel = FakePeerConnection.dataChannels.at(-1)!;
+    const channel = FakeControlSocket.instances.at(-1)!;
     channel.onopen?.();
     channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: "session.ready" }) }));
     const gatewayFetch = globalThis.fetch;
@@ -3204,12 +3231,11 @@ describe("VoiceSession", () => {
         : gatewayFetch(input, init);
     vi.useFakeTimers();
     try {
-      triggerIceState("failed");
-      await vi.advanceTimersByTimeAsync(0);
+      await failMedia(session);
       await vi.waitFor(() =>
         expect(session.issues.message("choices")).toContain("Session voice choice is unavailable"),
       );
-      expect(offerRequests).toHaveLength(1);
+      expect(ticketRequests).toHaveLength(1);
     } finally {
       session.disconnect();
       vi.useRealTimers();
@@ -3228,14 +3254,13 @@ describe("VoiceSession", () => {
     configureVoiceGateway("https://replacement.example", null);
     instructions.resolve("instructions");
     await connecting;
-    expect(offerRequests[0]?.url).toContain("https://original.example/");
+    expect(ticketRequests[0]?.url).toContain("https://original.example/");
     vi.useFakeTimers();
     try {
-      triggerIceState("failed");
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.waitFor(() => expect(offerRequests).toHaveLength(2));
-      expect(offerRequests[1]?.url).toContain("https://original.example/");
-      expect(offerRequests[1]?.body).toMatchObject({ choiceID: "gemini" });
+      await failMedia(session);
+      await vi.waitFor(() => expect(ticketRequests).toHaveLength(2));
+      expect(ticketRequests[1]?.url).toContain("https://original.example/");
+      expect(ticketRequests[1]?.body).toMatchObject({ choiceID: "gemini" });
     } finally {
       session.disconnect();
       vi.useRealTimers();
@@ -3245,7 +3270,7 @@ describe("VoiceSession", () => {
   it("names the conversation in every setup of its reconnects and a new one in the next conversation", async () => {
     const setupConversation = (index: number) =>
       vi.waitFor(() => {
-        const channel = FakePeerConnection.dataChannels[index];
+        const channel = FakeControlSocket.instances[index];
         channel?.onopen?.();
         return (JSON.parse(channel?.send.mock.calls[0]?.[0] as string) as SessionSetup).conversationID;
       });
@@ -3255,9 +3280,8 @@ describe("VoiceSession", () => {
     expect(first).toMatch(/^[0-9a-f]{32}$/);
     vi.useFakeTimers();
     try {
-      triggerIceState("failed");
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.waitFor(() => expect(offerRequests).toHaveLength(2));
+      await failMedia(session);
+      await vi.waitFor(() => expect(ticketRequests).toHaveLength(2));
       expect(await setupConversation(1)).toBe(first);
     } finally {
       session.disconnect();
@@ -3273,18 +3297,23 @@ describe("VoiceSession", () => {
     }
   });
 
-  it("sends the complete local SDP after ICE gathering", async () => {
+  it("offers the complete local SDP after ICE gathering", async () => {
     const session = createVoiceSession();
-
-    await session.connect();
-
-    expect(offerRequests[0]?.body).toEqual({
-      choiceID: "gemini",
-      sdp: "v=0\r\na=candidate:1 1 udp 2130706431 192.0.2.2 50000 typ host\r\n",
-    });
+    try {
+      await session.connect();
+      const channel = await negotiated();
+      expect(channel.sentMessages().find((msg) => msg.kind === MessageKindPeerOffer)).toEqual({
+        kind: MessageKindPeerOffer,
+        planID: "plan-1",
+        sdp: "v=0\r\na=candidate:1 1 udp 2130706431 192.0.2.2 50000 typ host\r\n",
+      });
+      expect(FakePeerConnection.last?.remoteDescriptions).toEqual([{ type: "answer", sdp: "answer-sdp" }]);
+    } finally {
+      session.disconnect();
+    }
   });
 
-  it("includes host-issued authorization for an external gateway", async () => {
+  it("includes host-issued authorization for an external gateway and closes its session on disconnect", async () => {
     let issued = 0;
     const service = {
       kind: "example",
@@ -3300,108 +3329,16 @@ describe("VoiceSession", () => {
 
     await session.connect();
 
-    expect(offerRequests[0]?.body).toEqual({
-      choiceID: "gemini",
-      sdp: "v=0\r\na=candidate:1 1 udp 2130706431 192.0.2.2 50000 typ host\r\n",
-      service,
-    });
+    expect(ticketRequests[0]?.body).toEqual({ choiceID: "gemini", transport: "webrtc", service });
+    const channel = FakeControlSocket.instances[0];
+    expect(channel?.url.toString()).toBe("wss://voice.example.com/api/voicegateway/v3/voice/session/browser");
+    expect(channel?.protocols).toEqual(["gomode.session.v3", "gomode.ticket.ticket-1"]);
     session.disconnect();
-    await vi.waitFor(() =>
-      expect(closeRequests).toEqual([
-        {
-          url: "https://voice.example.com/api/voicegateway/v3/voice/rtc/session-1",
-          authorization: `Bearer ${serviceToken("user-1", 2)}`,
-        },
-      ]),
-    );
+    session.disconnect();
+    expect(channel?.close.mock.calls).toEqual([[1000]]);
   });
 
-  it("refreshes an OAuth access token by issuer and subject", async () => {
-    let issued = 0;
-    const service = {
-      kind: "example",
-      instanceID: "home",
-      baseURL: "https://service.example.com",
-      token: oauthToken("user-1", 1),
-    };
-    configureVoiceGateway("https://voice.example.com", async () => ({
-      ...service,
-      token: oauthToken("user-1", ++issued),
-    }));
-    const session = createVoiceSession();
-
-    await session.connect();
-    session.disconnect();
-
-    await vi.waitFor(() =>
-      expect(closeRequests).toEqual([
-        {
-          url: "https://voice.example.com/api/voicegateway/v3/voice/rtc/session-1",
-          authorization: `Bearer ${oauthToken("user-1", 2)}`,
-        },
-      ]),
-    );
-  });
-
-  it("attempts close with the offer token if refresh fails", async () => {
-    let issued = false;
-    configureVoiceGateway("https://voice.example.com", async () => {
-      if (issued) throw new Error("token endpoint unavailable");
-      issued = true;
-      return {
-        kind: "example",
-        instanceID: "home",
-        baseURL: "https://service.example.com",
-        token: serviceToken("user-1", 1),
-      };
-    });
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const session = createVoiceSession();
-    await session.connect();
-    session.disconnect();
-
-    await vi.waitFor(() =>
-      expect(closeRequests).toEqual([
-        {
-          url: "https://voice.example.com/api/voicegateway/v3/voice/rtc/session-1",
-          authorization: `Bearer ${serviceToken("user-1", 1)}`,
-        },
-      ]),
-    );
-    expect(warn).toHaveBeenCalled();
-  });
-
-  it("keeps the offer gateway and account when configuration changes before close", async () => {
-    let issued = 0;
-    configureVoiceGateway("https://old-voice.example.com", async () => ({
-      kind: "example",
-      instanceID: "home",
-      baseURL: "https://service.example.com",
-      token: serviceToken(++issued === 1 ? "user-1" : "user-2", issued),
-    }));
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const session = createVoiceSession();
-    await session.connect();
-    configureVoiceGateway("https://new-voice.example.com", async () => ({
-      kind: "example",
-      instanceID: "home",
-      baseURL: "https://service.example.com",
-      token: serviceToken("user-2", 3),
-    }));
-    session.disconnect();
-
-    await vi.waitFor(() =>
-      expect(closeRequests).toEqual([
-        {
-          url: "https://old-voice.example.com/api/voicegateway/v3/voice/rtc/session-1",
-          authorization: `Bearer ${serviceToken("user-1", 1)}`,
-        },
-      ]),
-    );
-    expect(warn).toHaveBeenCalledWith("Voice gateway authorization changed identity; using offer token");
-  });
-
-  it("sends the offer to the captured gateway when token issuance is pending", async () => {
+  it("requests the ticket from the captured gateway when token issuance is pending", async () => {
     const authorization = deferred<{ kind: string; instanceID: string; baseURL: string; token: string }>();
     const oldProvider = vi.fn(() => authorization.promise);
     configureVoiceGateway("https://old-voice.example.com", oldProvider);
@@ -3424,96 +3361,41 @@ describe("VoiceSession", () => {
     authorization.resolve(service);
     await connecting;
 
-    expect(offerRequests).toEqual([
+    expect(ticketRequests).toEqual([
       {
-        url: "https://old-voice.example.com/api/voicegateway/v3/voice/rtc/offer",
+        url: "https://old-voice.example.com/api/voicegateway/v3/voice/session/ticket",
         authorization: null,
-        body: {
-          choiceID: "gemini",
-          sdp: "v=0\r\na=candidate:1 1 udp 2130706431 192.0.2.2 50000 typ host\r\n",
-          service,
-        },
+        body: { choiceID: "gemini", transport: "webrtc", service },
+        ticket: "ticket-1",
       },
     ]);
+    expect(FakeControlSocket.instances[0]?.url.host).toBe("old-voice.example.com");
     session.disconnect();
   });
 
-  it("keeps the offer gateway and account for a late response after reconfiguration", async () => {
-    let issued = 0;
-    configureVoiceGateway("https://old-voice.example.com", async () => ({
-      kind: "example",
-      instanceID: "home",
-      baseURL: "https://service.example.com",
-      token: serviceToken(++issued === 1 ? "user-1" : "user-2", issued),
-    }));
-    const offer = deferred<VoiceRTCAnswerResp>();
-    offerResponse = offer.promise.then((answer) => new Response(JSON.stringify(answer)));
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const session = createVoiceSession();
-    const connecting = session.connect();
-    await vi.waitFor(() => expect(offerRequests).toHaveLength(1));
-    session.disconnect();
-    configureVoiceGateway("https://new-voice.example.com", async () => ({
-      kind: "example",
-      instanceID: "home",
-      baseURL: "https://service.example.com",
-      token: serviceToken("user-2", 3),
-    }));
-    offer.resolve({ sdp: "answer-sdp", sessionID: "late-session" });
-    await connecting;
-
-    await vi.waitFor(() =>
-      expect(closeRequests).toEqual([
-        {
-          url: "https://old-voice.example.com/api/voicegateway/v3/voice/rtc/late-session",
-          authorization: `Bearer ${serviceToken("user-1", 1)}`,
-        },
-      ]),
-    );
-    expect(warn).toHaveBeenCalledWith("Voice gateway authorization changed identity; using offer token");
-  });
-
-  it("closes a same-origin gateway session on disconnect only once", async () => {
-    const session = createVoiceSession();
-    await session.connect();
-
-    session.disconnect();
-    session.disconnect();
-
-    await vi.waitFor(() =>
-      expect(closeRequests).toEqual([
-        {
-          url: `${window.location.origin}/api/voicegateway/v3/voice/rtc/session-1`,
-          authorization: null,
-        },
-      ]),
-    );
-  });
-
-  it("leaves same-origin close authentication to the gateway fetch wrapper", async () => {
+  it("authenticates same-origin ticket requests through the gateway fetch wrapper", async () => {
     let token: string | null = "host-token";
     configureVoiceGateway("/", null, () => token);
     const session = createVoiceSession();
-    await session.connect();
-    token = "refreshed-token";
-
-    session.disconnect();
-
-    expect(offerRequests[0]?.body).toEqual({
-      choiceID: "gemini",
-      sdp: "v=0\r\na=candidate:1 1 udp 2130706431 192.0.2.2 50000 typ host\r\n",
-    });
-    await vi.waitFor(() =>
-      expect(closeRequests).toEqual([
-        {
-          url: `${window.location.origin}/api/voicegateway/v3/voice/rtc/session-1`,
-          authorization: "Bearer refreshed-token",
-        },
-      ]),
-    );
+    try {
+      await session.connect();
+      expect(ticketRequests[0]?.body).toEqual({ choiceID: "gemini", transport: "webrtc" });
+      expect(ticketRequests[0]?.authorization).toBe("Bearer host-token");
+      token = "refreshed-token";
+      // A resume takes a new ticket with the current token.
+      const channel = FakeControlSocket.instances[0];
+      ok(channel);
+      channel.onopen?.();
+      channel.receive({ kind: MessageKindSessionReady, resumeToken: "token-1" });
+      channel.drop(1006);
+      await vi.waitFor(() => expect(ticketRequests).toHaveLength(2));
+      expect(ticketRequests[1]?.authorization).toBe("Bearer refreshed-token");
+    } finally {
+      session.disconnect();
+    }
   });
 
-  it("retains originating host headers for signaling and cleanup after session replacement", async () => {
+  it("retains originating host headers for every control connection after reconfiguration", async () => {
     let identity = "session-A";
     const seen: Array<{ url: string; identity: string | null }> = [];
     const fetchGateway = globalThis.fetch;
@@ -3523,15 +3405,22 @@ describe("VoiceSession", () => {
     };
     configureVoiceGateway("/", null, undefined, () => ({ "X-Host-Session": identity }));
     const session = createVoiceSession();
-    await session.connect();
-    identity = "session-B";
-    configureVoiceGateway("/", null, undefined, () => ({ "X-Host-Session": identity }));
-    session.disconnect();
-    await vi.waitFor(() => expect(closeRequests).toHaveLength(1));
-    expect(seen.some((request) => request.url.endsWith("/rtc/offer"))).toBe(true);
-    expect(
-      seen.filter((request) => request.url.includes("/rtc/")).every((request) => request.identity === "session-A"),
-    ).toBe(true);
+    try {
+      await session.connect();
+      const channel = FakeControlSocket.instances[0];
+      ok(channel);
+      channel.onopen?.();
+      channel.receive({ kind: MessageKindSessionReady, resumeToken: "token-1" });
+      identity = "session-B";
+      configureVoiceGateway("/", null, undefined, () => ({ "X-Host-Session": identity }));
+      channel.drop(1006);
+      await vi.waitFor(() => expect(FakeControlSocket.instances).toHaveLength(2));
+      const tickets = seen.filter((request) => request.url.endsWith("/voice/session/ticket"));
+      expect(tickets).toHaveLength(2);
+      expect(tickets.every((request) => request.identity === "session-A")).toBe(true);
+    } finally {
+      session.disconnect();
+    }
   });
 
   it("closes the gateway session and drops late tools when the voice protocol reports a fatal error", async () => {
@@ -3539,95 +3428,40 @@ describe("VoiceSession", () => {
     mcpMocks.mcpCallTool.mockReturnValue(tool.promise);
     const session = createVoiceSession();
     await session.connect();
-    const channel = FakePeerConnection.dataChannels[0];
+    const channel = FakeControlSocket.instances[0];
     dispatchToolCall(channel, "pending-tool", "lookup");
 
-    FakePeerConnection.dataChannels[0]?.onmessage?.(
-      new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindError, message: "session failed" }) }),
-    );
+    channel?.receive({ kind: MessageKindError, message: "session failed" });
 
-    await vi.waitFor(() =>
-      expect(closeRequests).toEqual([
-        {
-          url: `${window.location.origin}/api/voicegateway/v3/voice/rtc/session-1`,
-          authorization: null,
-        },
-      ]),
-    );
+    expect(channel?.close).toHaveBeenCalledWith(1000);
     expect(session.issues.message("connection")).toBe("session failed");
     expect(session.state.connected).toBe(false);
-    expect(channel?.readyState).toBe("closed");
+    expect(channel?.readyState).toBe(FakeControlSocket.CLOSED);
     tool.resolve({ structuredContent: { answer: "late" } });
     await tool.promise;
     await Promise.resolve();
-    expect(channel?.send).not.toHaveBeenCalled();
+    expect(channel?.sentMessages().filter((msg) => msg.kind === "tool.result")).toEqual([]);
   });
 
-  it("refreshes host authorization for standalone diagnostics", async () => {
-    let issue = 0;
-    configureVoiceGateway("https://voice.example.com", async () => ({
-      kind: "example",
-      instanceID: "home",
-      baseURL: "https://service.example.com",
-      token: serviceToken("user-1", ++issue),
-    }));
-    diagnosticResponse = {} as VoiceRTCDiagnosticsResp;
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const session = createVoiceSession();
-    try {
-      await session.connect();
-      configureVoiceGateway("https://new-voice.example.com", async () => ({
-        kind: "example",
-        instanceID: "home",
-        baseURL: "https://service.example.com",
-        token: serviceToken("user-2", 3),
-      }));
-      triggerIceState("closed");
-
-      await vi.waitFor(() => expect(warn).toHaveBeenCalledWith("Voice RTC diagnostics", expect.any(Object)));
-      expect(diagnosticRequests).toHaveLength(1);
-      expect(diagnosticRequests[0]?.authorization).toBe(`Bearer ${serviceToken("user-1", 2)}`);
-      expect(diagnosticRequests[0]?.url).toBe(
-        "https://voice.example.com/api/voicegateway/v3/voice/rtc/session-1/diagnostics",
-      );
-    } finally {
-      session.disconnect();
-    }
-  });
-
-  for (const outcome of ["response", "failure"]) {
-    it(`ignores a delayed diagnostic ${outcome} after the network goes offline`, async (t) => {
+  for (const answered of [true, false]) {
+    it(`reports why media did not connect ${answered ? "after the answer" : "without an answer"}`, async () => {
       vi.useFakeTimers();
-      let online = true;
-      t.mock.getter(navigator, "onLine", () => online);
-      const connection = new EventTarget();
-      Object.defineProperty(navigator, "connection", { configurable: true, value: connection });
-      t.after(() => {
-        Reflect.deleteProperty(navigator, "connection");
-      });
-      const response = deferred<Response>();
-      const requested = deferred<void>();
-      const fetch = globalThis.fetch;
-      globalThis.fetch = async (input, init) => {
-        if (String(input).endsWith("/diagnostics")) {
-          requested.resolve();
-          return response.promise;
-        }
-        return fetch(input, init);
-      };
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       const session = createVoiceSession();
       try {
         await session.connect();
+        const channel = FakeControlSocket.instances[0];
+        ok(channel);
+        if (!answered) channel.send.mockImplementation(() => {});
+        channel.onopen?.();
+        if (!answered) channel.receive({ kind: MessageKindPeerPlan, id: "plan-1", remote: "gateway" });
         await vi.advanceTimersByTimeAsync(15_000);
-        await requested.promise;
-        online = false;
-        connection.dispatchEvent(new Event("change"));
-        await vi.advanceTimersByTimeAsync(0);
-        if (outcome === "response") response.resolve(Response.json({}));
-        else response.reject(new TypeError("Old network diagnostics failed"));
-        await vi.advanceTimersByTimeAsync(60_000);
-        expect(session.issues.message("connection")).toBeNull();
-        expect(session.state.connectPhase).toBe("reconnecting");
+        expect(session.issues.message("connection")).toBe(
+          answered
+            ? "Connection timed out — media did not connect (ICE new; gateway candidates: none)"
+            : "Connection timed out — server did not answer the media offer",
+        );
+        expect(warn).toHaveBeenCalledWith("Voice media did not connect", expect.any(Object));
       } finally {
         session.disconnect();
         vi.useRealTimers();
@@ -3714,27 +3548,65 @@ describe("VoiceSession", () => {
     }
   });
 
-  it("answers the gateway's media renegotiation", async () => {
+  it("replaces the peer connection for each peer.plan and ignores an answer to a replaced plan", async () => {
     const session = createVoiceSession();
     try {
       await session.connect();
-      const channel = FakePeerConnection.dataChannels[0];
-      channel?.onopen?.();
-      expect(JSON.parse(channel?.send.mock.calls[0]?.[0] as string)).toMatchObject({
-        kind: "session.setup",
-        renegotiation: true,
+      const channel = await negotiated();
+      expect(channel.sentMessages()[0]).toMatchObject({ kind: "session.setup" });
+      expect(channel.sentMessages()[0]).not.toHaveProperty("renegotiation");
+      const first = FakePeerConnection.last;
+      ok(first);
+      const close = vi.spyOn(first, "close");
+      channel.send.mockImplementation(() => {});
+      channel.receive({
+        kind: MessageKindPeerPlan,
+        id: "plan-2",
+        remote: "gateway",
+        iceServers: [{ urls: ["stun:b"] }],
       });
-      channel?.onmessage?.(
-        new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindRTCOffer, sdp: "gateway-offer" }) }),
-      );
       await vi.waitFor(() =>
-        expect(channel?.send.mock.calls.map(([text]) => JSON.parse(text as string)).at(-1)).toEqual({
-          kind: MessageKindRTCAnswer,
-          sdp: "renegotiated-answer",
-        }),
+        expect(channel.sentMessages().filter((msg) => msg.kind === MessageKindPeerOffer)).toHaveLength(2),
       );
-      expect(FakePeerConnection.last?.remoteDescriptions.at(-1)).toEqual({ type: "offer", sdp: "gateway-offer" });
+      const second = FakePeerConnection.last;
+      ok(second);
+      expect(second).not.toBe(first);
+      expect(close).toHaveBeenCalledOnce();
+      expect(second.configuration?.iceServers).toEqual([{ urls: ["stun:b"] }]);
+      expect(channel.sentMessages().at(-1)).toMatchObject({ kind: MessageKindPeerOffer, planID: "plan-2" });
+      channel.receive({ kind: MessageKindPeerAnswer, planID: "plan-1", sdp: "stale-answer" });
+      await Promise.resolve();
+      expect(second.remoteDescriptions).toEqual([]);
+      channel.receive({ kind: MessageKindPeerAnswer, planID: "plan-2", sdp: "second-answer" });
+      await vi.waitFor(() => expect(second.remoteDescriptions).toEqual([{ type: "answer", sdp: "second-answer" }]));
       expect(session.issues.message("connection")).toBeNull();
+    } finally {
+      session.disconnect();
+    }
+  });
+
+  it("rejects a media plan for another remote", async () => {
+    const session = createVoiceSession();
+    await session.connect();
+    const channel = FakeControlSocket.instances[0];
+    ok(channel);
+    const peers = FakePeerConnection.instances.length;
+    channel.receive({ kind: MessageKindPeerPlan, id: "plan-9", remote: "provider" });
+    await vi.waitFor(() => expect(session.issues.message("connection")).toBe("Unsupported voice media plan: provider"));
+    expect(FakePeerConnection.instances).toHaveLength(peers);
+  });
+
+  it("keeps the microphone off until session.ready", async () => {
+    const session = createVoiceSession();
+    try {
+      await session.connect();
+      const channel = await negotiated();
+      const track = outgoingMicrophoneTrack();
+      ok(track);
+      expect(FakePeerConnection.last?.addedTracks).toContain(track);
+      expect(track.enabled).toBe(false);
+      channel.receive({ kind: MessageKindSessionReady });
+      expect(track.enabled).toBe(true);
     } finally {
       session.disconnect();
     }
@@ -3748,9 +3620,9 @@ describe("VoiceSession", () => {
     session.setShowReasoning(true);
 
     await session.connect();
-    FakePeerConnection.dataChannels[0]?.onopen?.();
+    FakeControlSocket.instances[0]?.onopen?.();
 
-    const sent = FakePeerConnection.dataChannels[0]?.send.mock.calls[0]?.[0];
+    const sent = FakeControlSocket.instances[0]?.send.mock.calls[0]?.[0];
     const setup = JSON.parse(sent as string);
     expect(setup).toMatchObject({ kind: "session.setup", includeReasoning: true });
     // Each advertised resource contributes its server text verbatim.
@@ -3765,7 +3637,7 @@ describe("VoiceSession", () => {
       offeredVoices = catalog;
       const session = createVoiceSession();
       await session.connect();
-      const channel = FakePeerConnection.dataChannels.at(-1);
+      const channel = FakeControlSocket.instances.at(-1);
       channel?.onopen?.();
       expect(JSON.parse(channel?.send.mock.calls[0]?.[0] as string).voice).not.toHaveProperty("name");
       session.disconnect();
@@ -3786,19 +3658,16 @@ describe("VoiceSession", () => {
     configureVoiceGateway("https://replacement.example", null);
     instructions.resolve("instructions");
     await connecting;
-    FakePeerConnection.dataChannels[0]?.onopen?.();
-    expect(JSON.parse(FakePeerConnection.dataChannels[0]?.send.mock.calls[0]?.[0] as string).voice.name).toBe("Aoede");
+    FakeControlSocket.instances[0]?.onopen?.();
+    expect(JSON.parse(FakeControlSocket.instances[0]?.send.mock.calls[0]?.[0] as string).voice.name).toBe("Aoede");
     expect(() => session.selectSpeakingVoice("Orus")).toThrow("End the session");
     vi.useFakeTimers();
     try {
-      triggerIceState("failed");
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.waitFor(() => expect(offerRequests).toHaveLength(2));
-      FakePeerConnection.dataChannels[1]?.onopen?.();
-      expect(JSON.parse(FakePeerConnection.dataChannels[1]?.send.mock.calls[0]?.[0] as string).voice.name).toBe(
-        "Aoede",
-      );
-      expect(offerRequests[1]?.url).toContain("https://original.example/");
+      await failMedia(session);
+      await vi.waitFor(() => expect(ticketRequests).toHaveLength(2));
+      FakeControlSocket.instances[1]?.onopen?.();
+      expect(JSON.parse(FakeControlSocket.instances[1]?.send.mock.calls[0]?.[0] as string).voice.name).toBe("Aoede");
+      expect(ticketRequests[1]?.url).toContain("https://original.example/");
     } finally {
       session.disconnect();
       vi.useRealTimers();
@@ -3823,23 +3692,22 @@ describe("VoiceSession", () => {
       await session.loadVoiceChoices();
       if (row.voice !== "") session.selectSpeakingVoice(row.voice);
       await session.connect();
-      const channel = FakePeerConnection.dataChannels[0];
+      const channel = FakeControlSocket.instances[0];
       channel?.onopen?.();
       channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
       expect(session.state.connected).toBe(true);
       offeredVoices = row.voices;
       vi.useFakeTimers();
       try {
-        triggerIceState("failed");
-        await vi.advanceTimersByTimeAsync(0);
+        await failMedia(session);
         if (row.browserError) {
           await vi.waitFor(() =>
             expect(session.issues.message("connection")).toContain("speaking voice is unavailable"),
           );
-          expect(offerRequests).toHaveLength(1);
+          expect(ticketRequests).toHaveLength(1);
         } else {
-          await vi.waitFor(() => expect(offerRequests).toHaveLength(2));
-          const recovered = FakePeerConnection.dataChannels.at(-1);
+          await vi.waitFor(() => expect(ticketRequests).toHaveLength(2));
+          const recovered = FakeControlSocket.instances.at(-1);
           recovered?.onopen?.();
           expect(JSON.parse(recovered?.send.mock.calls[0]?.[0] as string).voice.name).toBe(row.voice || undefined);
         }
@@ -3860,10 +3728,8 @@ describe("VoiceSession", () => {
     await session.connect();
     expect(session.issues.message("connection")).toBeNull();
     expect(session.state.voiceName).toBe("");
-    FakePeerConnection.dataChannels[0]?.onopen?.();
-    expect(
-      JSON.parse(FakePeerConnection.dataChannels[0]?.send.mock.calls[0]?.[0] as string).voice?.name,
-    ).toBeUndefined();
+    FakeControlSocket.instances[0]?.onopen?.();
+    expect(JSON.parse(FakeControlSocket.instances[0]?.send.mock.calls[0]?.[0] as string).voice?.name).toBeUndefined();
     session.disconnect();
   });
 
@@ -3877,7 +3743,7 @@ describe("VoiceSession", () => {
     });
     try {
       await session.connect();
-      expect(offerRequests).toHaveLength(0);
+      expect(ticketRequests).toHaveLength(0);
       expect(session.issues.message("voiceName")).toBe("Voice storage unavailable");
       expect(session.state.voiceStatus).toBe("error");
     } finally {
@@ -3894,8 +3760,8 @@ describe("VoiceSession", () => {
     session.selectLanguage(" fr-ca ");
     expect(createVoiceSession().state.languageTag).toBe("fr-CA");
     await session.connect();
-    FakePeerConnection.dataChannels[0]?.onopen?.();
-    const sent = FakePeerConnection.dataChannels[0]?.send.mock.calls[0]?.[0];
+    FakeControlSocket.instances[0]?.onopen?.();
+    const sent = FakeControlSocket.instances[0]?.send.mock.calls[0]?.[0];
     expect(JSON.parse(sent as string).voice.language).toBe("fr-CA");
     expect(() => session.selectLanguage("en-US")).toThrow("End the session");
     session.disconnect();
@@ -3916,7 +3782,7 @@ describe("VoiceSession", () => {
     const session = createVoiceSession({ chime });
     session.selectLanguage("es-MX");
     await session.connect();
-    const channel = FakePeerConnection.dataChannels[0];
+    const channel = FakeControlSocket.instances[0];
     channel?.onopen?.();
     const setup = JSON.parse(channel?.send.mock.calls[0]?.[0] as string);
     expect(setup.context.systemInstruction).toBe(instructions);
@@ -3935,9 +3801,9 @@ describe("VoiceSession", () => {
     const session = createVoiceSession();
 
     await session.connect();
-    FakePeerConnection.dataChannels[0]?.onopen?.();
+    FakeControlSocket.instances[0]?.onopen?.();
 
-    const sent = FakePeerConnection.dataChannels[0]?.send.mock.calls[0]?.[0];
+    const sent = FakeControlSocket.instances[0]?.send.mock.calls[0]?.[0];
     const instruction = JSON.parse(sent as string).context.systemInstruction;
     expect(instruction).toBe("");
   });
@@ -3947,10 +3813,10 @@ describe("VoiceSession", () => {
     const session = createVoiceSession();
 
     await session.connect();
-    FakePeerConnection.dataChannels[0]?.onopen?.();
+    FakeControlSocket.instances[0]?.onopen?.();
 
-    expect(offerRequests).toHaveLength(1);
-    const sent = FakePeerConnection.dataChannels[0]?.send.mock.calls[0]?.[0];
+    expect(ticketRequests).toHaveLength(1);
+    const sent = FakeControlSocket.instances[0]?.send.mock.calls[0]?.[0];
     expect(JSON.parse(sent as string).context.text ?? "").toBe("");
   });
 
@@ -3961,17 +3827,19 @@ describe("VoiceSession", () => {
     const session = createVoiceSession();
 
     try {
-      const connect = session.connect();
+      await session.connect();
+      const channel = FakeControlSocket.instances[0];
+      ok(channel);
+      channel.onopen?.();
+      const offers = () => channel.sentMessages().filter((msg) => msg.kind === MessageKindPeerOffer);
       await vi.advanceTimersByTimeAsync(49);
-      expect(offerRequests).toHaveLength(0);
+      expect(offers()).toHaveLength(0);
 
       await vi.advanceTimersByTimeAsync(1);
-      await connect;
 
-      expect(offerRequests[0]?.body).toEqual({
-        choiceID: "gemini",
-        sdp: "v=0\r\na=candidate:1 1 udp 2130706431 192.0.2.2 50000 typ host\r\na=candidate:2 1 udp 1694498815 203.0.113.2 50000 typ srflx raddr 192.0.2.2 rport 50000\r\n",
-      });
+      expect(offers()[0]?.sdp).toBe(
+        "v=0\r\na=candidate:1 1 udp 2130706431 192.0.2.2 50000 typ host\r\na=candidate:2 1 udp 1694498815 203.0.113.2 50000 typ srflx raddr 192.0.2.2 rport 50000\r\n",
+      );
       expect(FakePeerConnection.last?.iceGatheringState).toBe("gathering");
     } finally {
       session.disconnect();
@@ -3979,20 +3847,20 @@ describe("VoiceSession", () => {
     }
   });
 
-  it("does not start setup timeout before signaling completes", async () => {
+  it("does not start the setup timeout before the ticket arrives", async () => {
     vi.useFakeTimers();
-    const offer = deferred<VoiceRTCAnswerResp>();
-    offerResponse = offer.promise.then((answer) => new Response(JSON.stringify(answer)));
+    const ticket = deferred<void>();
+    ticketResponse = ticket.promise;
     const session = createVoiceSession();
 
     try {
       const connect = session.connect();
-      await vi.waitFor(() => expect(offerRequests).toHaveLength(1));
+      await vi.waitFor(() => expect(ticketRequests).toHaveLength(1));
 
       await vi.advanceTimersByTimeAsync(15_000);
 
       expect(session.issues.message("connection")).toBeNull();
-      offer.resolve({ sdp: "answer-sdp", sessionID: "session-1" });
+      ticket.resolve();
       await connect;
     } finally {
       session.disconnect();
@@ -4005,7 +3873,7 @@ describe("VoiceSession", () => {
     const session = createVoiceSession({ chime: silentChime() });
     try {
       await session.connect();
-      const channel = FakePeerConnection.dataChannels[0];
+      const channel = FakeControlSocket.instances[0];
       channel?.onopen?.();
       for (let i = 0; i < 5; i++) {
         await vi.advanceTimersByTimeAsync(10000);
@@ -4033,6 +3901,33 @@ describe("VoiceSession", () => {
   });
 });
 
+/** The gateway reports session.ready on the latest control WebSocket, which enables the microphone. */
+function readyNow(): void {
+  FakeControlSocket.instances.at(-1)?.receive({ kind: MessageKindSessionReady });
+}
+
+/** Opens the latest control WebSocket and waits until the fake gateway answered its media offer. */
+async function negotiated(): Promise<FakeControlSocket> {
+  const channel = FakeControlSocket.instances.at(-1);
+  if (!channel) throw new Error("Expected a control WebSocket");
+  channel.onopen?.();
+  await vi.waitFor(() => expect(FakePeerConnection.last?.remoteDescriptions.length).toBeGreaterThan(0));
+  return channel;
+}
+
+/** How long a failed peer connection waits for the gateway's next peer.plan; VoiceSession.ts owns it. */
+const PEER_RECOVERY_MS = 20_000;
+
+/**
+ * Media fails and the gateway sends no new plan, so the session starts over: at once before
+ * session.ready, after PEER_RECOVERY_MS once ready. Needs fake timers.
+ */
+async function failMedia(session: { state: { connected: boolean } }): Promise<void> {
+  const ready = session.state.connected;
+  triggerIceState("failed");
+  await vi.advanceTimersByTimeAsync(ready ? PEER_RECOVERY_MS : 0);
+}
+
 function triggerIceState(state: RTCIceConnectionState): void {
   const pc = FakePeerConnection.last;
   if (!pc) throw new Error("Expected a peer connection");
@@ -4044,7 +3939,7 @@ describe("voice network recovery", () => {
   it("associates response reports independently of text order, fragments and reasoning", async () => {
     const session = createVoiceSession();
     const send = (message: object) =>
-      FakePeerConnection.dataChannels[0]?.onmessage?.(new MessageEvent("message", { data: JSON.stringify(message) }));
+      FakeControlSocket.instances[0]?.onmessage?.(new MessageEvent("message", { data: JSON.stringify(message) }));
     const report = (responseID: string | undefined, inputTokens: number) =>
       send({
         kind: "session.usage",
@@ -4102,7 +3997,7 @@ describe("voice network recovery", () => {
   it("retains usage across recovery and disconnect, then resets for a new conversation", async () => {
     vi.useFakeTimers();
     const session = createVoiceSession();
-    const report = (channel: FakeDataChannel, sessionID: string, inputTokens: number) =>
+    const report = (channel: FakeControlSocket, sessionID: string, inputTokens: number) =>
       channel.onmessage?.(
         new MessageEvent("message", {
           data: JSON.stringify({
@@ -4118,16 +4013,15 @@ describe("voice network recovery", () => {
       );
     try {
       await session.connect();
-      const first = FakePeerConnection.dataChannels[0]!;
+      const first = FakeControlSocket.instances[0]!;
       report(first, "one", 100);
       report(first, "one", 100);
       expect(session.state.usage?.totals.inputTokens).toBe(100);
-      triggerIceState("failed");
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.waitFor(() => expect(FakePeerConnection.dataChannels).toHaveLength(2));
-      report(FakePeerConnection.dataChannels[1]!, "two", 30);
+      await failMedia(session);
+      await vi.waitFor(() => expect(FakeControlSocket.instances).toHaveLength(2));
+      report(FakeControlSocket.instances[1]!, "two", 30);
       report(first, "one", 999);
-      const recovered = FakePeerConnection.dataChannels[1]!;
+      const recovered = FakeControlSocket.instances[1]!;
       for (const responseID of ["one/response", "two/response"])
         recovered.onmessage?.(
           new MessageEvent("message", {
@@ -4151,17 +4045,18 @@ describe("voice network recovery", () => {
     const session = createVoiceSession();
     try {
       await session.connect();
-      const channel = FakePeerConnection.dataChannels[0]!;
+      const channel = FakeControlSocket.instances[0]!;
       channel.onopen?.();
+      await vi.advanceTimersByTimeAsync(0);
+      channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: "session.ready" }) }));
       triggerIceState("disconnected");
-      channel.send.mockImplementation(() => {
-        throw new Error("private context");
-      });
+      // The connection closed before its close event; a session without a resume token cannot queue.
+      channel.readyState = FakeControlSocket.CLOSING;
       session.setServiceContext(new Map([["test://context", "context"]]));
       const failure = session.issues.message("connection");
       expect(failure).toContain("Reconnect voice");
-      expect(warning).toHaveBeenCalledExactlyOnceWith("Voice message send failed", "Error");
-      await vi.advanceTimersByTimeAsync(5_000);
+      expect(warning).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(PEER_RECOVERY_MS);
       expect(FakePeerConnection.instances).toHaveLength(1);
       expect(session.issues.message("connection")).toBe(failure);
       expect(session.state.connected).toBe(false);
@@ -4180,19 +4075,15 @@ describe("voice network recovery", () => {
     const session = createVoiceSession();
     try {
       await session.connect();
-      FakePeerConnection.dataChannels[0]?.onopen?.();
+      FakeControlSocket.instances[0]?.onopen?.();
 
-      triggerIceState("failed");
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.waitFor(() => expect(FakePeerConnection.dataChannels).toHaveLength(2));
-      expect(closeRequests).toContainEqual({
-        url: `${window.location.origin}/api/voicegateway/v3/voice/rtc/session-1`,
-        authorization: null,
-      });
-      FakePeerConnection.dataChannels[1]?.onopen?.();
+      await failMedia(session);
+      await vi.waitFor(() => expect(FakeControlSocket.instances).toHaveLength(2));
+      expect(FakeControlSocket.instances[0]?.close).toHaveBeenCalledWith(1000);
+      FakeControlSocket.instances[1]?.onopen?.();
 
-      const firstSetup = FakePeerConnection.dataChannels[0]?.send.mock.calls[0]?.[0];
-      const secondSetup = FakePeerConnection.dataChannels[1]?.send.mock.calls[0]?.[0];
+      const firstSetup = FakeControlSocket.instances[0]?.send.mock.calls[0]?.[0];
+      const secondSetup = FakeControlSocket.instances[1]?.send.mock.calls[0]?.[0];
       expect(JSON.parse(firstSetup as string).context.text).toContain("Old state");
       expect(JSON.parse(secondSetup as string).context.text).toContain("Fresh state");
     } finally {
@@ -4208,17 +4099,17 @@ describe("voice network recovery", () => {
       await session.connect();
       const retired = FakePeerConnection.last!;
       const close = vi.spyOn(retired, "close");
-      const retiredChannel = FakePeerConnection.dataChannels[0]!;
+      const retiredChannel = FakeControlSocket.instances[0]!;
       await session.connect();
       expect(close).toHaveBeenCalledOnce();
-      expect(retiredChannel.readyState).toBe("closed");
+      expect(retiredChannel.readyState).toBe(FakeControlSocket.CLOSED);
       triggerIceState("disconnected");
       retired.iceConnectionState = "connected";
       retired.oniceconnectionstatechange?.call(
         retired as unknown as RTCPeerConnection,
         new Event("iceconnectionstatechange"),
       );
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(PEER_RECOVERY_MS);
       await vi.waitFor(() => expect(FakePeerConnection.instances).toHaveLength(3));
     } finally {
       session.disconnect();
@@ -4239,6 +4130,31 @@ describe("voice network recovery", () => {
       await vi.advanceTimersByTimeAsync(1);
 
       expect(FakePeerConnection.instances).toHaveLength(1);
+    } finally {
+      session.disconnect();
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits for the gateway's next plan after ready media drops, then starts over", async () => {
+    vi.useFakeTimers();
+    const session = createVoiceSession();
+    try {
+      await session.connect();
+      FakeControlSocket.instances[0]?.receive({ kind: MessageKindSessionReady });
+      triggerIceState("disconnected");
+      await vi.advanceTimersByTimeAsync(PEER_RECOVERY_MS - 1);
+      triggerIceState("connected");
+      await vi.advanceTimersByTimeAsync(PEER_RECOVERY_MS);
+      expect(FakePeerConnection.instances).toHaveLength(1);
+      expect(session.state.connected).toBe(true);
+
+      triggerIceState("failed");
+      await vi.advanceTimersByTimeAsync(PEER_RECOVERY_MS - 1);
+      expect(FakePeerConnection.instances).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitFor(() => expect(FakePeerConnection.instances).toHaveLength(2));
+      expect(FakeControlSocket.instances).toHaveLength(2);
     } finally {
       session.disconnect();
       vi.useRealTimers();
@@ -4304,7 +4220,7 @@ describe("voice network recovery", () => {
       media.resolve({ getTracks: () => [{ stop }] } as unknown as MediaStream);
       await connecting;
       expect(stop).toHaveBeenCalledOnce();
-      expect(offerRequests).toHaveLength(0);
+      expect(ticketRequests).toHaveLength(0);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(session.issues.message("connection")).toBeNull();
     } finally {
@@ -4318,23 +4234,25 @@ describe("voice network recovery", () => {
     const session = createVoiceSession();
     try {
       await session.connect();
-      triggerIceState("failed");
-      await vi.advanceTimersByTimeAsync(0);
+      await failMedia(session);
       await vi.waitFor(() => expect(FakePeerConnection.instances).toHaveLength(2));
-      triggerIceState("failed");
+      await failMedia(session);
       await vi.advanceTimersByTimeAsync(999);
       expect(FakePeerConnection.instances).toHaveLength(2);
       await vi.advanceTimersByTimeAsync(1);
       await vi.waitFor(() => expect(FakePeerConnection.instances).toHaveLength(3));
-      triggerIceState("failed");
+      await failMedia(session);
       await vi.advanceTimersByTimeAsync(1499);
       expect(FakePeerConnection.instances).toHaveLength(3);
       await vi.advanceTimersByTimeAsync(1);
       await vi.waitFor(() => expect(FakePeerConnection.instances).toHaveLength(4));
 
+      // Each replacement fails as soon as it has a peer connection, before its setup timeout.
       for (let i = 0; i < 40 && session.issues.message("connection") === null; i++) {
-        triggerIceState("failed");
-        await vi.advanceTimersByTimeAsync(30_000);
+        const peers = FakePeerConnection.instances.length;
+        await failMedia(session);
+        for (let waited = 0; waited < 30_000 && FakePeerConnection.instances.length === peers; waited += 500)
+          await vi.advanceTimersByTimeAsync(500);
       }
       expect(session.issues.message("connection")).toBe("Voice connection lost; stopped reconnecting after 5 minutes");
       expect(FakePeerConnection.instances.length).toBeLessThan(25);
@@ -4348,21 +4266,21 @@ describe("voice network recovery", () => {
     vi.useFakeTimers();
     const session = createVoiceSession();
     const ready = () => {
-      const channel = FakePeerConnection.dataChannels.at(-1);
+      const channel = FakeControlSocket.instances.at(-1);
       channel?.onopen?.();
       channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: "session.ready" }) }));
     };
     try {
       await session.connect();
-      triggerIceState("failed");
-      await vi.advanceTimersByTimeAsync(0);
+      await failMedia(session);
       await vi.waitFor(() => expect(FakePeerConnection.instances).toHaveLength(2));
       ready();
       await vi.advanceTimersByTimeAsync(0);
       expect(session.issues.message("connection")).toBeNull();
-      await vi.advanceTimersByTimeAsync(29_000);
+      // The loss is reported PEER_RECOVERY_MS after media fails, still within the stable period.
+      await vi.advanceTimersByTimeAsync(9_000);
       expect(session.state.conversationActive).toBe(true);
-      triggerIceState("failed");
+      await failMedia(session);
       expect(session.state.conversationActive).toBe(true);
       await vi.advanceTimersByTimeAsync(999);
       expect(FakePeerConnection.instances).toHaveLength(2);
@@ -4371,8 +4289,7 @@ describe("voice network recovery", () => {
 
       ready();
       await vi.advanceTimersByTimeAsync(30_000);
-      triggerIceState("failed");
-      await vi.advanceTimersByTimeAsync(0);
+      await failMedia(session);
       await vi.waitFor(() => expect(FakePeerConnection.instances).toHaveLength(4));
       expect(session.issues.message("connection")).toBeNull();
       expect(session.state.conversationActive).toBe(true);
@@ -4391,7 +4308,7 @@ describe("voice network recovery", () => {
       await session.connect();
       triggerIceState("disconnected");
       session.disconnect();
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(PEER_RECOVERY_MS);
 
       expect(FakePeerConnection.instances).toHaveLength(1);
     } finally {
@@ -4467,26 +4384,7 @@ describe("summarizeSDPCandidates", () => {
   });
 });
 
-describe("formatVoiceRTCDiagnostics", () => {
-  it("surfaces UDP mapping errors", () => {
-    const diagnostics: VoiceRTCDiagnosticsResp = {
-      sessionID: "voice-session",
-      issue: VoiceRTCConnectivityIssueUDPUnreachable,
-      side: VoiceRTCConnectivitySideNetwork,
-      message: "server is waiting for a WebRTC data channel",
-      server: {
-        sessionFound: true,
-        udpMappingError: "refresh UPnP UDP mapping 40000 -> 3478: timeout",
-      },
-    };
-
-    expect(formatVoiceRTCDiagnostics(diagnostics)).toContain(
-      "UDP mapping: refresh UPnP UDP mapping 40000 -> 3478: timeout",
-    );
-  });
-});
-
-it("pins the gateway base path for RTC signaling and cleanup", async () => {
+it("pins the gateway base path for control WebSocket signaling", async () => {
   const prepareSession = vi.fn(async (_sessionID: string, _signal: AbortSignal) => {});
   const retireSession = vi.fn();
   configureVoiceGateway("/test/", null, undefined, undefined, { prepareSession, retireSession });
@@ -4494,11 +4392,12 @@ it("pins the gateway base path for RTC signaling and cleanup", async () => {
   await session.connect();
   expect(prepareSession).toHaveBeenCalledOnce();
   expect(prepareSession.mock.calls[0]?.[0]).toBe(session.conversationID);
-  expect(offerRequests[0]?.url).toBe(window.location.origin + "/test/api/voicegateway/v3/voice/rtc/offer");
+  expect(ticketRequests[0]?.url).toBe(window.location.origin + "/test/api/voicegateway/v3/voice/session/ticket");
+  const expected = new URL("/test/api/voicegateway/v3/voice/session/browser", window.location.origin);
+  expected.protocol = expected.protocol === "https:" ? "wss:" : "ws:";
+  expect(FakeControlSocket.instances[0]?.url.toString()).toBe(expected.toString());
   configureVoiceGateway("/replacement/", null);
   session.disconnect();
   expect(retireSession).toHaveBeenCalledExactlyOnceWith(session.conversationID);
-  await vi.waitFor(() =>
-    expect(closeRequests[0]?.url).toBe(window.location.origin + "/test/api/voicegateway/v3/voice/rtc/session-1"),
-  );
+  expect(FakeControlSocket.instances[0]?.close).toHaveBeenCalledWith(1000);
 });

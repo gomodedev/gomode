@@ -99,10 +99,15 @@ public struct MessageKind: Codable, Equatable, Hashable {
     public static let ToolResult = MessageKind("tool.result")
     public static let TurnCancel = MessageKind("turn.cancel")
     public static let SessionClose = MessageKind("session.close")
+    public static let SessionResume = MessageKind("session.resume")
+    public static let PeerOffer = MessageKind("peer.offer")
     public static let RTCAnswer = MessageKind("rtc.answer")
     public static let SessionReady = MessageKind("session.ready")
     public static let SessionStatus = MessageKind("session.status")
+    public static let SessionResumed = MessageKind("session.resumed")
     public static let SessionUsage = MessageKind("session.usage")
+    public static let PeerPlan = MessageKind("peer.plan")
+    public static let PeerAnswer = MessageKind("peer.answer")
     public static let RTCOffer = MessageKind("rtc.offer")
     public static let TranscriptDelta = MessageKind("transcript.delta")
     public static let TranscriptDraft = MessageKind("transcript.draft")
@@ -118,6 +123,26 @@ public struct MessageKind: Codable, Equatable, Hashable {
     public static let Error = MessageKind("error")
 
     public static func other(_ value: String) -> MessageKind { MessageKind(value) }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        value = try c.decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(value)
+    }
+}
+
+public struct PeerRemote: Codable, Equatable, Hashable {
+    public let value: String
+
+    public init(_ value: String) { self.value = value }
+
+    public static let Gateway = PeerRemote("gateway")
+
+    public static func other(_ value: String) -> PeerRemote { PeerRemote(value) }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
@@ -551,25 +576,29 @@ public struct ServiceAuthorization: Codable {
     }
 }
 
-/// VoiceTextTicketReq authorizes a browser text-session WebSocket upgrade.
+/// VoiceSessionTicketReq authorizes a browser control WebSocket upgrade.
 /// Embedded hosts authenticate this HTTP request before dispatch.
-public struct VoiceTextTicketReq: Codable {
-    /// ChoiceID selects a text-capable choice, bound to the issued ticket.
+public struct VoiceSessionTicketReq: Codable {
+    /// ChoiceID selects a choice that offers Transport, bound to the issued
+    /// ticket. Empty uses the transport's default choice.
     public let choiceID: String?
+    /// Transport is the session's transport, bound to the issued ticket.
+    public let transport: VoiceTransport
     /// Service authorizes a session on a standalone gateway.
     public let service: ServiceAuthorization?
 
-    public init(choiceID: String? = nil, service: ServiceAuthorization? = nil) {
+    public init(choiceID: String? = nil, transport: VoiceTransport, service: ServiceAuthorization? = nil) {
         self.choiceID = choiceID
+        self.transport = transport
         self.service = service
     }
 }
 
-/// VoiceTextTicketResp carries a single-use ticket that expires after 30 seconds.
-/// Connect to /api/voicegateway/v3/voice/text/browser with the
-/// gomode.ticket.<ticket> WebSocket subprotocol alongside gomode.text.v3.
+/// VoiceSessionTicketResp carries a single-use ticket that expires after 30
+/// seconds. Connect to /api/voicegateway/v3/voice/session/browser with the
+/// gomode.ticket.<ticket> WebSocket subprotocol alongside gomode.session.v3.
 /// Never put it in a URL or store it persistently.
-public struct VoiceTextTicketResp: Codable {
+public struct VoiceSessionTicketResp: Codable {
     public let ticket: String
 
     public init(ticket: String) {
@@ -577,7 +606,8 @@ public struct VoiceTextTicketResp: Codable {
     }
 }
 
-/// VoiceRTCOfferReq is the request body for POST /api/voicegateway/v3/voice/rtc/offer.
+/// VoiceRTCOfferReq is the request body for POST /api/voicegateway/v3/voice/rtc/offer,
+/// which only Android uses until it opens sessions on the control WebSocket.
 public struct VoiceRTCOfferReq: Codable {
     /// ChoiceID selects a gateway choice; empty uses the advertised default.
     public let choiceID: String?
@@ -593,7 +623,8 @@ public struct VoiceRTCOfferReq: Codable {
     }
 }
 
-/// VoiceRTCAnswerResp is the response for POST /api/voicegateway/v3/voice/rtc/offer.
+/// VoiceRTCAnswerResp is the response for POST /api/voicegateway/v3/voice/rtc/offer,
+/// which only Android uses.
 public struct VoiceRTCAnswerResp: Codable {
     /// SDP is the gateway WebRTC answer session description to pass to setRemoteDescription with type "answer".
     public let sdp: String
@@ -729,7 +760,7 @@ public struct StatusResp: Codable {
     }
 }
 
-/// MessageEnvelope carries the kind used to dispatch data-channel messages.
+/// MessageEnvelope carries the kind used to dispatch session messages.
 /// Every message is I-JSON (RFC 7493): valid UTF-8 with unique member names.
 /// The gateway rejects a client message that is not, and reports an error
 /// instead of a tool.call whose model arguments are not.
@@ -861,7 +892,8 @@ public struct SessionSetup: Codable {
     /// sends one after session.ready when the session takes microphone audio
     /// below 48 kHz, capping the client's Opus encoder with RFC 7587
     /// maxplaybackrate so it stops spending uplink bits on audio the backend
-    /// discards. It applies only to WebRTC sessions.
+    /// discards. It applies only to Android's data channel sessions; on the
+    /// control WebSocket, peer.answer carries the cap.
     public let renegotiation: Bool?
     /// ConversationID is a client-generated identity, stable across the gateway
     /// sessions of one conversation: transport recovery and model-session
@@ -989,7 +1021,137 @@ public struct SessionClose: Codable {
     }
 }
 
-/// RTCOffer is a gateway message that renegotiates the WebRTC media session.
+/// SessionResume is the first client message on a control WebSocket that
+/// replaces a dropped one.
+///
+/// A control WebSocket session is resumable from session.ready on. When its
+/// connection drops without a close frame, or closes with a status other than
+/// 1000 or 1001, the gateway keeps the session, its model connection and its
+/// media peer for 30 seconds and queues what it sends meanwhile. The client
+/// opens a new control WebSocket, authorized as for a new session, and sends
+/// session.resume instead of session.setup. The gateway answers with
+/// session.resumed, then sends again every message the client has not
+/// received, in order; the client then sends again every message the gateway has
+/// not received. A late or unknown resume gets a fatal error: the client then
+/// starts a new session.
+///
+/// Each side counts the messages it receives on a session's control
+/// WebSockets, session.setup included, apart from session.resume and
+/// session.resumed. The gateway keeps its last megabyte of messages to send
+/// again. A connection that resumes the session replaces any connection still
+/// attached to it.
+public struct SessionResume: Codable {
+    /// Kind must be "session.resume".
+    public let kind: MessageKind
+    /// ResumeToken is the latest token from session.ready or session.resumed.
+    public let resumeToken: String
+    /// Received counts the gateway messages the client received.
+    public let received: Int
+
+    public init(kind: MessageKind, resumeToken: String, received: Int) {
+        self.kind = kind
+        self.resumeToken = resumeToken
+        self.received = received
+    }
+}
+
+/// SessionResumed is a gateway message that accepts a session.resume.
+public struct SessionResumed: Codable {
+    /// Kind is "session.resumed".
+    public let kind: MessageKind
+    /// ResumeToken replaces the token the session.resume carried, which no
+    /// longer resumes the session.
+    public let resumeToken: String
+    /// Received counts the client messages the gateway received.
+    public let received: Int
+
+    public init(kind: MessageKind, resumeToken: String, received: Int) {
+        self.kind = kind
+        self.resumeToken = resumeToken
+        self.received = received
+    }
+}
+
+/// ICEServer is one RTCIceServer a client configures for a media peer.
+public struct ICEServer: Codable {
+    /// URLs lists stun: or stuns: URLs.
+    public let urls: [String]
+
+    public init(urls: [String]) {
+        self.urls = urls
+    }
+}
+
+/// PeerPlan is a gateway message that asks the client to open a media peer
+/// connection.
+///
+/// The gateway sends one after session.setup for a WebRTC session. The client
+/// creates an RTCPeerConnection with ICEServers, adds its microphone track
+/// disabled when the session recognizes speech on the gateway, otherwise a
+/// receive-only audio transceiver, creates an offer, waits until ICE gathering
+/// completes, and sends peer.offer. The gateway answers with peer.answer.
+/// session.ready follows once the gateway's model is ready and the peer
+/// connection is connected; the client enables its microphone track then.
+///
+/// The gateway sends a new plan with a new ID to replace the peer connection,
+/// such as after its ICE connection fails. The client closes the previous peer
+/// connection and answers the new plan as the first one; the session and its
+/// conversation continue.
+public struct PeerPlan: Codable {
+    /// Kind is "peer.plan".
+    public let kind: MessageKind
+    /// ID identifies the plan; peer.offer and peer.answer repeat it.
+    public let id: String
+    /// Remote is the peer connection's remote end. A client rejects a session
+    /// whose plan names a remote it does not support.
+    public let remote: PeerRemote
+    /// ICEServers lists the ICE servers the client configures. Empty means none:
+    /// the client gathers host candidates only.
+    public let iceServers: [ICEServer]?
+
+    public init(kind: MessageKind, id: String, remote: PeerRemote, iceServers: [ICEServer]? = nil) {
+        self.kind = kind
+        self.id = id
+        self.remote = remote
+        self.iceServers = iceServers
+    }
+}
+
+/// PeerOffer is a client message that offers a peer connection for a peer.plan.
+/// The gateway ignores an offer for a plan it has replaced.
+public struct PeerOffer: Codable {
+    /// Kind must be "peer.offer".
+    public let kind: MessageKind
+    /// PlanID is the peer.plan ID the offer answers.
+    public let planID: String
+    /// SDP is the client's offer after ICE gathering completed.
+    public let sdp: String
+
+    public init(kind: MessageKind, planID: String, sdp: String) {
+        self.kind = kind
+        self.planID = planID
+        self.sdp = sdp
+    }
+}
+
+/// PeerAnswer is a gateway message that answers a peer.offer.
+public struct PeerAnswer: Codable {
+    /// Kind is "peer.answer".
+    public let kind: MessageKind
+    /// PlanID is the peer.plan ID of the offer.
+    public let planID: String
+    /// SDP is the gateway's answer, to apply as the remote description.
+    public let sdp: String
+
+    public init(kind: MessageKind, planID: String, sdp: String) {
+        self.kind = kind
+        self.planID = planID
+        self.sdp = sdp
+    }
+}
+
+/// RTCOffer is a gateway message that renegotiates the WebRTC media session of
+/// an Android data channel session.
 ///
 /// The gateway sends at most one, after session.ready, and only to a client
 /// whose session.setup set renegotiation. The client applies it as the remote
@@ -1007,7 +1169,8 @@ public struct RTCOffer: Codable {
     }
 }
 
-/// RTCAnswer is a client message that answers rtc.offer.
+/// RTCAnswer is a client message that answers rtc.offer on an Android data
+/// channel session.
 public struct RTCAnswer: Codable {
     /// Kind must be "rtc.answer".
     public let kind: MessageKind
@@ -1028,9 +1191,14 @@ public struct RTCAnswer: Codable {
 public struct SessionReady: Codable {
     /// Kind is "session.ready".
     public let kind: MessageKind
+    /// ResumeToken resumes the session on a new control WebSocket; see
+    /// `SessionResume`. It is a secret: never log or persist it. Empty outside
+    /// control WebSocket sessions and in a session.ready sent again on resume.
+    public let resumeToken: String?
 
-    public init(kind: MessageKind) {
+    public init(kind: MessageKind, resumeToken: String? = nil) {
         self.kind = kind
+        self.resumeToken = resumeToken
     }
 }
 
