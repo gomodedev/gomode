@@ -30,6 +30,8 @@ const (
 	MessageKindSessionResume MessageKind = "session.resume"
 	// MessageKindPeerOffer carries the client's SDP offer for a peer.plan.
 	MessageKindPeerOffer MessageKind = "peer.offer"
+	// MessageKindPeerPlayback reports the playback of a provider peer's audio.
+	MessageKindPeerPlayback MessageKind = "peer.playback"
 	// MessageKindSessionReady reports that the gateway session is ready.
 	MessageKindSessionReady MessageKind = "session.ready"
 	// MessageKindSessionStatus reports startup progress before session.ready.
@@ -42,6 +44,8 @@ const (
 	MessageKindPeerPlan MessageKind = "peer.plan"
 	// MessageKindPeerAnswer carries the SDP answer to a peer.offer.
 	MessageKindPeerAnswer MessageKind = "peer.answer"
+	// MessageKindPeerOutput mutes or unmutes the playback of a provider peer's audio.
+	MessageKindPeerOutput MessageKind = "peer.output"
 	// MessageKindTranscriptDelta streams transcript text.
 	MessageKindTranscriptDelta MessageKind = "transcript.delta"
 	// MessageKindTranscriptDraft replaces provisional user text, without committing it.
@@ -220,6 +224,10 @@ const (
 	// PeerRemoteGateway is the gateway's own WebRTC endpoint: it receives the
 	// microphone and sends the assistant's speech.
 	PeerRemoteGateway PeerRemote = "gateway"
+	// PeerRemoteProvider is the model provider's WebRTC endpoint: the client
+	// exchanges audio with the model directly, while the gateway keeps the
+	// provider's credentials, posts the offer and controls the conversation.
+	PeerRemoteProvider PeerRemote = "provider"
 )
 
 // ICEServer is one RTCIceServer a client configures for a media peer.
@@ -228,21 +236,38 @@ type ICEServer struct {
 	URLs []string `json:"urls"`
 }
 
+// PeerDataChannel is one data channel the client creates on a media peer
+// connection, with default parameters: ordered, reliable and negotiated
+// in-band. The client neither reads nor writes it.
+type PeerDataChannel struct {
+	// Label is the channel label.
+	Label string `json:"label"`
+}
+
 // PeerPlan is a gateway message that asks the client to open a media peer
 // connection.
 //
-// The gateway sends one after session.setup for a WebRTC session. The client
-// creates an RTCPeerConnection with ICEServers, adds its microphone track
-// disabled when the session recognizes speech on the gateway, otherwise a
-// receive-only audio transceiver, creates an offer, waits until ICE gathering
-// completes, and sends peer.offer. The gateway answers with peer.answer.
-// session.ready follows once the gateway's model is ready and the peer
-// connection is connected; the client enables its microphone track then.
+// The gateway sends one for a WebRTC session: after session.setup when the
+// remote is the gateway, and once the provider session is prepared when the
+// remote is the provider. The client creates an RTCPeerConnection with
+// ICEServers, adds its microphone track disabled when the session recognizes
+// speech on the gateway or the remote is the provider, otherwise a
+// receive-only audio transceiver, creates each of DataChannels, creates an
+// offer, waits until ICE gathering completes, and sends peer.offer. The
+// gateway answers with peer.answer. session.ready follows once the gateway's
+// model is ready and, when the remote is the gateway, the peer connection is
+// connected; the client enables its microphone track then.
+//
+// When the remote is the provider, the client plays the peer's remote audio
+// track, reports its playback with peer.playback, and applies peer.output. The
+// gateway does not see the audio, so it derives speech.started and
+// speech.ended from those reports.
 //
 // The gateway sends a new plan with a new ID to replace the peer connection,
 // such as after its ICE connection fails. The client closes the previous peer
 // connection and answers the new plan as the first one; the session and its
-// conversation continue.
+// conversation continue. A provider that cannot renegotiate media gets no new
+// plan: when its peer connection fails, the provider ends the session.
 type PeerPlan struct {
 	// Kind is "peer.plan".
 	Kind MessageKind `json:"kind"`
@@ -254,6 +279,9 @@ type PeerPlan struct {
 	// ICEServers lists the ICE servers the client configures. Empty means none:
 	// the client gathers host candidates only.
 	ICEServers []ICEServer `json:"iceServers,omitempty"`
+	// DataChannels lists the data channels the client creates before its
+	// offer. Empty means none.
+	DataChannels []PeerDataChannel `json:"dataChannels,omitempty"`
 }
 
 // PeerOffer is a client message that offers a peer connection for a peer.plan.
@@ -273,11 +301,66 @@ type PeerAnswer struct {
 	Kind MessageKind `json:"kind"`
 	// PlanID is the peer.plan ID of the offer.
 	PlanID string `json:"planID"`
-	// SDP is the gateway's answer, to apply as the remote description. When
-	// the session's model takes microphone audio below 48 kHz, its Opus fmtp
-	// requests that rate as RFC 7587 maxplaybackrate, which caps the client's
-	// encoder from the first packet.
+	// SDP is the remote end's answer, to apply as the remote description.
+	// When the remote is the gateway and the session's model takes microphone
+	// audio below 48 kHz, its Opus fmtp requests that rate as RFC 7587
+	// maxplaybackrate, which caps the client's encoder from the first packet.
 	SDP string `json:"sdp"`
+}
+
+// PeerPlayback is a client message that reports the playback of the remote
+// audio track of a peer.plan whose remote is the provider.
+//
+// The client sends one every 100 ms while the peer connection has inbound
+// audio statistics and a control WebSocket carries the session; otherwise it
+// drops the report. Reports are outside the resume sequence: the client
+// neither counts nor stores them for replay, and session.resumed's received
+// excludes them. The counters are the
+// cumulative values of the track's RTCInboundRtpStreamStats, as
+// RTCRtpReceiver.getStats() reports them
+// (https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe
+// the audio the provider sent, whether or not the client plays it.
+type PeerPlayback struct {
+	// Kind must be "peer.playback".
+	Kind MessageKind `json:"kind"`
+	// PlanID is the peer.plan ID of the peer connection.
+	PlanID string `json:"planID"`
+	// JitterBufferEmittedCount counts the samples the jitter buffer emitted.
+	JitterBufferEmittedCount int64 `json:"jitterBufferEmittedCount"`
+	// RemovedSamplesForAcceleration counts the samples playout removed to
+	// catch up.
+	RemovedSamplesForAcceleration int64 `json:"removedSamplesForAcceleration"`
+	// InsertedSamplesForDeceleration counts the samples playout inserted to
+	// slow down.
+	InsertedSamplesForDeceleration int64 `json:"insertedSamplesForDeceleration"`
+	// ConcealedSamples counts the samples concealed for lost or late packets.
+	ConcealedSamples int64 `json:"concealedSamples"`
+	// TotalSamplesReceived counts the samples decoded from received packets.
+	TotalSamplesReceived int64 `json:"totalSamplesReceived"`
+	// TotalAudioEnergy sums, over the played samples, the square of their
+	// audio level, a linear value from 0 to 1, times their duration.
+	TotalAudioEnergy float64 `json:"totalAudioEnergy"`
+	// TotalSamplesDuration is the duration of the played samples in seconds.
+	TotalSamplesDuration float64 `json:"totalSamplesDuration"`
+	// Audible reports that the client plays the audio to an output: false
+	// while peer.output mutes it.
+	Audible bool `json:"audible"`
+}
+
+// PeerOutput is a gateway message that mutes or unmutes the playback of the
+// remote audio track of a peer.plan whose remote is the provider. Playback
+// starts unmuted.
+//
+// The gateway mutes the assistant's speech when the client sends turn.cancel
+// while it plays, since the provider may not stop it, and unmutes once the
+// provider's audio turns quiet.
+type PeerOutput struct {
+	// Kind is "peer.output".
+	Kind MessageKind `json:"kind"`
+	// PlanID is the peer.plan ID of the peer connection.
+	PlanID string `json:"planID"`
+	// Muted silences the remote audio while true.
+	Muted bool `json:"muted"`
 }
 
 // SessionReady is a gateway message that reports the session is ready.
@@ -316,6 +399,10 @@ type TokenUsage struct {
 	CachedTokens *int64 `json:"cachedTokens,omitempty"`
 	// ReasoningTokens is the reported reasoning breakdown.
 	ReasoningTokens *int64 `json:"reasoningTokens,omitempty"`
+	// SessionSeconds is the billed session duration in seconds, reported by a
+	// provider that bills realtime sessions by time. It is a session total,
+	// absent from LastResponse and ResponseUsage.
+	SessionSeconds *float64 `json:"sessionSeconds,omitempty"`
 }
 
 // SessionUsage is an idempotent snapshot for one gateway connection. Clients

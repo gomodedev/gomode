@@ -101,6 +101,33 @@ class VoiceChoicesTest {
         }
 
     @Test
+    fun `discovery ignores choices whose media this client cannot open`() =
+        runTest {
+            MockWebServer().use { server ->
+                server.start()
+                server.enqueue(
+                    MockResponse().setBody(
+                        """{"choices":[
+                          {"id":"relayed","label":"Relayed","transports":["webrtc"],"media":"gateway"},
+                          {"id":"direct","label":"Direct","transports":["webrtc"],"media":"provider"},
+                          {"id":"future","label":"Future","transports":["webrtc"],"media":"satellite"}
+                        ],"defaults":[{"transport":"webrtc","id":"future"}]}""",
+                    ),
+                )
+                val serviceURL = server.url("/").toString()
+                val serviceSettings =
+                    Settings(
+                        "fixture",
+                        apiVersion = 1,
+                        webShell = WebShellSettings(1, emptyList(), VoiceGatewaySettings(false, serviceURL)),
+                    )
+                val discovered = discoverVoiceChoices(serviceURL, serviceSettings) { null }
+                assertEquals(listOf("relayed", "direct"), discovered.catalog.choices.map { it.id })
+                assertEquals(emptyList<VoiceChoiceDefault>(), discovered.catalog.defaults)
+            }
+        }
+
+    @Test
     fun `the gateway version comes from its info route, without service credentials for an external gateway`() =
         runTest {
             MockWebServer().use { server ->

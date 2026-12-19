@@ -5,6 +5,8 @@ package voicertc
 import (
 	"context"
 	"io"
+
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 type backendConnector interface {
@@ -34,4 +36,26 @@ type backendSink interface {
 	cancelSession()
 	addAssistantPCM(pcm []byte)
 	clearAssistantAudio()
+}
+
+// mediaConnector is a backendConnector that reports the remote end of its
+// WebRTC sessions' media peer. Other connectors' media peer is the gateway.
+type mediaConnector interface {
+	mediaRemote() voicev3.PeerRemote
+}
+
+// providerPeerSink is the backendSink of a WebRTC control session whose media
+// a provider peer carries.
+type providerPeerSink interface {
+	// planProviderPeer sends a peer.plan whose remote is the provider and whose
+	// client creates channels.
+	planProviderPeer(ctx context.Context, channels []voicev3.PeerDataChannel) error
+}
+
+// providerPeerSession is a backendSession whose media a provider peer carries.
+// It reports ready once the provider session that the answer starts is
+// attached.
+type providerPeerSession interface {
+	// answerPeer exchanges the client's SDP offer for the provider's answer.
+	answerPeer(ctx context.Context, offer string) (string, error)
 }

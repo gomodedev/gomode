@@ -241,8 +241,8 @@ func NewBridge(ctx context.Context, log *slog.Logger, cfg *voicegateway.Resolved
 	// composable LLMs add WebRTC support. A composed LLM is the fallback when
 	// there is no eligible native model or fixed preset.
 	var preferred []voicev3.VoiceChoiceDefault
-	for _, ch := range advertised.Choices {
-		if !ch.Composable && slices.Contains(ch.Transports, voicev3.VoiceTransportWebRTC) {
+	for i := range advertised.Choices {
+		if ch := &advertised.Choices[i]; !ch.Composable && slices.Contains(ch.Transports, voicev3.VoiceTransportWebRTC) {
 			preferred = []voicev3.VoiceChoiceDefault{{Transport: voicev3.VoiceTransportWebRTC, ID: ch.ID}}
 			break
 		}
@@ -314,7 +314,8 @@ func newBridgeWithBackend(ctx context.Context, log *slog.Logger, backend backend
 func (b *Bridge) VoiceChoices() voicev3.VoiceChoicesResp {
 	out := b.choices
 	out.Choices = make([]voicev3.VoiceChoice, len(b.choices.Choices))
-	for i, ch := range b.choices.Choices {
+	for i := range b.choices.Choices {
+		ch := b.choices.Choices[i]
 		ch.Transports = append([]voicev3.VoiceTransport(nil), ch.Transports...)
 		ch.Voices = slices.Clone(ch.Voices)
 		ch.SpeechModes = slices.Clone(ch.SpeechModes)
@@ -372,7 +373,7 @@ func (b *Bridge) ServeSession(ctx context.Context, w http.ResponseWriter, r *htt
 			return local.newTextSession(ctx, sessionID, sink), nil
 		}
 	}
-	return b.startSession(ctx, conn, data, start, connect)
+	return b.startSession(ctx, conn, data, start, mediaRemote(connector), connect)
 }
 
 // SetOnSessionClosed registers a callback for every session removed from this
@@ -471,6 +472,9 @@ func (b *Bridge) HandleChoiceOffer(ctx context.Context, sdpOffer, choiceID strin
 	}
 	if !slices.Contains(backendTransports(connector), voicev3.VoiceTransportWebRTC) {
 		return "", "", errors.New("text-only choice does not support WebRTC audio")
+	}
+	if mediaRemote(connector) != voicev3.PeerRemoteGateway {
+		return "", "", errors.New("v2 does not support provider media")
 	}
 
 	if !strings.Contains(sdpOffer, "m=audio ") {
@@ -804,9 +808,10 @@ func (b *Bridge) newSession(ctx context.Context) (*session, context.Context, err
 }
 
 // startSession runs a new control WebSocket session whose first message is
-// first, and connect opens its backend. It returns once conn detaches; the
-// session may wait for resume.
-func (b *Bridge) startSession(ctx context.Context, conn *websocket.Conn, first []byte, start voicegateway.SessionStart, connect func(context.Context, string, backendSink) (backendSession, error)) error {
+// first, and connect opens its backend; remote is the remote end of a WebRTC
+// session's media peer. It returns once conn detaches; the session may wait
+// for resume.
+func (b *Bridge) startSession(ctx context.Context, conn *websocket.Conn, first []byte, start voicegateway.SessionStart, remote voicev3.PeerRemote, connect func(context.Context, string, backendSink) (backendSession, error)) error {
 	sess, sessionCtx, err := b.newSession(ctx)
 	if err != nil {
 		_ = conn.Close(websocket.StatusInternalError, "open voice activity log")
@@ -820,7 +825,11 @@ func (b *Bridge) startSession(ctx context.Context, conn *websocket.Conn, first [
 		for _, u := range b.stunServers {
 			sess.iceServers = append(sess.iceServers, voicev3.ICEServer{URLs: []string{u}})
 		}
-		sess.audioTrack, err = webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus}, "audio", "assistant-voice")
+		if remote == voicev3.PeerRemoteProvider {
+			sess.providerMedia = true
+		} else {
+			sess.audioTrack, err = webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus}, "audio", "assistant-voice")
+		}
 	}
 	var backend backendSession
 	if err == nil {
@@ -1077,6 +1086,9 @@ func defaultBackendChoices(ctx context.Context, backend backendConnector) (voice
 
 func backendChoice(ctx context.Context, backend backendConnector, id, label string) (voicev3.VoiceChoice, error) {
 	ch := voicev3.VoiceChoice{ID: id, Label: label, Transports: backendTransports(backend), SpeechModes: []voicev3.SpeechConfig{gatewaySpeechConfig()}}
+	if slices.Contains(ch.Transports, voicev3.VoiceTransportWebRTC) {
+		ch.Media = mediaRemote(backend)
+	}
 	if local, ok := backend.(*localStackBackend); ok {
 		ch.SpeechModes = local.speechModes()
 		ch.Composable = local.composition != nil
@@ -1087,8 +1099,22 @@ func backendChoice(ctx context.Context, backend backendConnector, id, label stri
 			return voicev3.VoiceChoice{}, err
 		}
 		ch.Voices = voices
+		if provider.peerMedia {
+			if err := provider.checkPeer(ctx); err != nil {
+				return voicev3.VoiceChoice{}, fmt.Errorf("voice choice %q: %w", id, err)
+			}
+		}
 	}
 	return ch, nil
+}
+
+// mediaRemote returns the remote end of the media peer of backend's WebRTC
+// sessions.
+func mediaRemote(backend backendConnector) voicev3.PeerRemote {
+	if m, ok := backend.(mediaConnector); ok {
+		return m.mediaRemote()
+	}
+	return voicev3.PeerRemoteGateway
 }
 
 func backendTransports(backend backendConnector) []voicev3.VoiceTransport {
@@ -1125,7 +1151,7 @@ func backendForConfig(log *slog.Logger, cfg voicegateway.Choice, pool *localStac
 		if entry.APIKeyEnvVar != "" && !entry.APIKeyOptional && key == "" {
 			return nil, fmt.Errorf("%s not configured", entry.APIKeyEnvVar)
 		}
-		return &realtimeBridgeBackend{log: log, provider: c.Provider, server: c.Server, apiKey: key, model: c.Model, effort: c.Effort}, nil
+		return &realtimeBridgeBackend{log: log, provider: c.Provider, server: c.Server, apiKey: key, model: c.Model, effort: c.Effort, peerMedia: c.Media == voicegateway.RealtimeMediaProvider}, nil
 	default:
 		return nil, fmt.Errorf("unsupported pipeline configuration %T", cfg)
 	}
@@ -1134,8 +1160,10 @@ func backendForConfig(log *slog.Logger, cfg voicegateway.Choice, pool *localStac
 // session holds all state for one bridge session.
 //
 // A control WebSocket session has a link and runs for its first connection's
-// transport: a text session has no audio track; a WebRTC session negotiates a
-// peer connection per peer.plan, all sending the same audio track. A v2 data
+// transport: a text session has no audio track; a WebRTC session with gateway
+// media negotiates a peer connection per peer.plan, all sending the same audio
+// track; a WebRTC session with provider media has no audio track: the backend
+// answers its one plan's offer, and the client reports its playback. A v2 data
 // channel session has no link: its control channel is dc and its one peer
 // connection comes from HandleChoiceOffer.
 type session struct {
@@ -1159,6 +1187,11 @@ type session struct {
 	owner      string
 	incoming   chan []byte
 	iceServers []voicev3.ICEServer
+	// providerMedia reports that the provider is the media peer's remote.
+	// Immutable. serveControl owns playback, which derives the assistant's
+	// speech events from the client's peer.playback reports.
+	providerMedia bool
+	playback      providerPlayback
 	// readyMu orders session.ready before the turn messages held for it in
 	// held. session.ready of a WebRTC session waits for media, and the
 	// backend may start a turn before media connects.
@@ -1362,12 +1395,28 @@ func (s *session) readControl(ctx context.Context, conn *websocket.Conn) {
 			continue
 		}
 		ready := s.link.isReady()
-		if !ready {
-			var env voicev3.MessageEnvelope
-			if json.Unmarshal(data, &env) == nil && env.Kind == voicev3.MessageKindSessionClose {
-				s.cancel(errSessionClosed)
+		var env voicev3.MessageEnvelope
+		if json.Unmarshal(data, &env) != nil {
+			env.Kind = ""
+		}
+		if !ready && env.Kind == voicev3.MessageKindSessionClose {
+			s.cancel(errSessionClosed)
+			return
+		}
+		if env.Kind == voicev3.MessageKindPeerPlayback {
+			// Playback reports are outside the resume sequence: the link does
+			// not count them. Before session.ready they describe no speech.
+			if !s.link.carries(conn) {
 				return
 			}
+			if ready {
+				select {
+				case s.incoming <- data:
+				case <-ctx.Done():
+					return
+				}
+			}
+			continue
 		}
 		s.link.admitMu.Lock()
 		if !s.link.admit(conn) {
@@ -1577,10 +1626,35 @@ func (s *session) acceptClientMessage(ctx context.Context, backend backendSessio
 	}
 	switch env.Kind {
 	case voicev3.MessageKindPeerOffer:
+		if s.providerMedia {
+			return s.acceptProviderOffer(ctx, backend, data)
+		}
 		if s.link == nil || s.audioTrack == nil {
 			return errors.New("peer.offer outside a WebRTC control WebSocket session")
 		}
 		return s.acceptPeerOffer(ctx, data)
+	case voicev3.MessageKindPeerPlayback:
+		if !s.providerMedia {
+			return errors.New("peer.playback outside a provider media session")
+		}
+		var msg voicev3.PeerPlayback
+		if err := decodeGatewayMessage(data, env.Kind, &msg); err != nil {
+			return err
+		}
+		msgs, err := s.playback.report(&msg)
+		if err != nil {
+			return err
+		}
+		if s.playback.interval > 0 {
+			s.log.DebugContext(ctx, "voicertc: provider playback", "session", s.id, "level", s.playback.level, "duration", s.playback.interval, "loud", s.playback.loud, "audible", msg.Audible)
+		}
+		return s.sendPlaybackMessages(ctx, msgs)
+	case voicev3.MessageKindTurnCancel:
+		if s.providerMedia {
+			if err := s.sendPlaybackMessages(ctx, s.playback.cancel()); err != nil {
+				return err
+			}
+		}
 	case voicev3.MessageKindSessionSetup:
 		s.mu.Lock()
 		planned := s.planID != ""
@@ -1603,6 +1677,67 @@ func (s *session) acceptClientMessage(ctx context.Context, backend backendSessio
 	default:
 	}
 	return backend.acceptClientMessage(ctx, data)
+}
+
+// planProviderPeer implements providerPeerSink. The backend calls it while
+// serveControl handles session.setup.
+func (s *session) planProviderPeer(ctx context.Context, channels []voicev3.PeerDataChannel) error {
+	id := generateSessionID()
+	s.mu.Lock()
+	s.planID = id
+	s.mu.Unlock()
+	s.playback = providerPlayback{planID: id}
+	return s.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.PeerPlan{
+		Kind:         voicev3.MessageKindPeerPlan,
+		ID:           id,
+		Remote:       voicev3.PeerRemoteProvider,
+		ICEServers:   s.iceServers,
+		DataChannels: channels,
+	}))
+}
+
+// acceptProviderOffer has the backend exchange the client's offer for the
+// provider's answer, once per plan.
+func (s *session) acceptProviderOffer(ctx context.Context, backend backendSession, data []byte) error {
+	var offer voicev3.PeerOffer
+	if err := decodeGatewayMessage(data, voicev3.MessageKindPeerOffer, &offer); err != nil {
+		return err
+	}
+	if !strings.Contains(offer.SDP, "m=audio ") {
+		return errors.New("peer.offer must include an audio track")
+	}
+	s.mu.Lock()
+	current, answered := s.planID, s.peerAnswered
+	if offer.PlanID == current {
+		s.peerAnswered = true
+	}
+	s.mu.Unlock()
+	if offer.PlanID != current {
+		return fmt.Errorf("peer.offer for plan %q, want %q", offer.PlanID, current)
+	}
+	if answered {
+		return errors.New("peer.offer repeats an offered plan")
+	}
+	peer, ok := backend.(providerPeerSession)
+	if !ok {
+		return errors.New("the backend has no provider peer")
+	}
+	sdp, err := peer.answerPeer(ctx, offer.SDP)
+	if err != nil {
+		return fmt.Errorf("media: %w", err)
+	}
+	s.log.InfoContext(ctx, "voicertc: provider peer answered", "session", s.id, "plan", offer.PlanID)
+	return s.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.PeerAnswer{Kind: voicev3.MessageKindPeerAnswer, PlanID: offer.PlanID, SDP: sdp}))
+}
+
+// sendPlaybackMessages sends msgs, the messages that playback derived.
+func (s *session) sendPlaybackMessages(ctx context.Context, msgs []any) error {
+	for _, msg := range msgs {
+		if err := s.sendGatewayMessage(ctx, mustGatewayServerMessage(msg)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // sendGatewayMessage records and delivers data, a v3 message, in the session's

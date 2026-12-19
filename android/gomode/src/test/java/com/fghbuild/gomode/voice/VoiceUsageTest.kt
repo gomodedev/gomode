@@ -102,4 +102,17 @@ class VoiceUsageTest {
         assertEquals(recovered, mergeVoiceUsage(recovered, recovered.latest))
         assertNull(mergeVoiceUsage(null, first.copy(totals = TokenUsage())).totals.inputTokens)
     }
+
+    @Test
+    fun sessionSecondsAddUpAcrossReconnects() {
+        val first = SessionUsage(MessageKind.SessionUsage, "one", "test", "model", TokenUsage(sessionSeconds = 3.0))
+        val updated =
+            mergeVoiceUsage(mergeVoiceUsage(null, first), first.copy(totals = TokenUsage(sessionSeconds = 5.0)))
+        val recovered =
+            mergeVoiceUsage(updated, first.copy(sessionID = "two", totals = TokenUsage(sessionSeconds = 2.5)))
+        assertEquals(7.5, recovered.totals.sessionSeconds!!, 0.0)
+        assertNull(recovered.totals.inputTokens)
+        assertNull(mergeVoiceUsage(null, first.copy(totals = TokenUsage())).totals.sessionSeconds)
+        assertEquals("1:05", formatSessionTime(65.9))
+    }
 }

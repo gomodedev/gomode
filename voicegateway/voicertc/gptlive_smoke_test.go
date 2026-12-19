@@ -1,0 +1,272 @@
+// Real GPT-Live session with provider media: OpenAI speaks over the client's peer, playback reports frame its speech, and it calls a tool and reports usage at close.
+
+//go:build smoke
+
+package voicertc
+
+import (
+	"context"
+	"encoding/json/v2"
+	"math"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
+	"github.com/tphakala/go-opus/opus"
+
+	"github.com/gomodedev/gomode/internal/testlog"
+	"github.com/gomodedev/gomode/voicegateway"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
+)
+
+// TestSmokeGPTLiveProviderMedia bills OpenAI for about a minute of GPT-Live.
+//
+//nolint:paralleltest // Smoke tests call live providers one at a time to stay within rate limits and keep timings uncontended.
+func TestSmokeGPTLiveProviderMedia(t *testing.T) {
+	key := os.Getenv("OPENAI_API_KEY")
+	if key == "" {
+		t.Skip("OPENAI_API_KEY required")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	t.Cleanup(cancel)
+	backend := &realtimeBridgeBackend{log: testlog.New(t), provider: "openai", apiKey: key, model: "gpt-live-1.2", peerMedia: true}
+	bridge := newTestBridge(ctx, t, backend)
+	conn := dialControl(ctx, t, controlServer(t, bridge, voicegateway.SessionStart{Transport: voicev3.VoiceTransportWebRTC}))
+	writeMessage(t, ctx, conn, voicev3.SessionSetup{
+		Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: "en-US"},
+		Tools: []voicev3.ToolDeclaration{{
+			Name: "get_secret_word", Description: "Returns today's secret word.", Parameters: []byte(`{"type":"object","properties":{}}`),
+		}},
+	})
+	var plan voicev3.PeerPlan
+	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerPlan), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Remote != voicev3.PeerRemoteProvider {
+		t.Fatalf("peer.plan remote = %q, want the provider", plan.Remote)
+	}
+	client := newControlPeerClient(t)
+	// The client reports playback from the decoded provider audio with
+	// libwebrtc's receiver level, so the gateway logs each interval's level for
+	// calibration and derives speech from it.
+	playout := &smokePlayout{}
+	client.pc.OnTrack(func(tr *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		if tr.Kind() == webrtc.RTPCodecTypeAudio {
+			client.wg.Go(func() { playout.collect(tr) })
+		}
+	})
+	for _, ch := range plan.DataChannels {
+		if _, err := client.pc.CreateDataChannel(ch.Label, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeMessage(t, ctx, conn, voicev3.PeerOffer{Kind: voicev3.MessageKindPeerOffer, PlanID: plan.ID, SDP: gatheredOffer(ctx, t, client.pc)})
+	var answer voicev3.PeerAnswer
+	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerAnswer), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}); err != nil {
+		t.Fatal(err)
+	}
+	expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+	start := time.Now()
+	reportCtx, stopReports := context.WithCancel(ctx)
+	var reports sync.WaitGroup
+	reports.Go(func() { playout.report(reportCtx, conn, plan.ID) })
+	// GPT-Live advances only while microphone audio arrives, as a client's
+	// open microphone sends it: stream silence.
+	enc, err := newEncoder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	silence, err := enc.Encode(make([]int16, encoderFrameSamples))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports.Go(func() {
+		tick := time.NewTicker(frameDuration)
+		defer tick.Stop()
+		for {
+			select {
+			case <-reportCtx.Done():
+				return
+			case <-tick.C:
+			}
+			if client.micTrack.WriteSample(media.Sample{Data: silence, Duration: frameDuration}) != nil {
+				return
+			}
+		}
+	})
+	t.Cleanup(func() { stopReports(); reports.Wait() })
+	writeMessage(t, ctx, conn, voicev3.UserMessage{
+		Kind: voicev3.MessageKindUserMessage, Text: "Call get_secret_word now, then say the secret word out loud.",
+	})
+
+	// The model speaks over the client's peer and calls the tool; the gateway
+	// relays the call and the transcript.
+	var called, started, ended bool
+	var transcript strings.Builder
+	for !called || !ended || !strings.Contains(strings.ToLower(transcript.String()), "pineapple") {
+		// A read whose context ends closes the WebSocket, so read with the
+		// test's deadline only.
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("called %v, speech started %v and ended %v, transcript %q: %v", called, started, ended, transcript.String(), err)
+		}
+		var env voicev3.MessageEnvelope
+		if err := json.Unmarshal(data, &env); err != nil {
+			t.Fatal(err)
+		}
+		switch env.Kind {
+		case voicev3.MessageKindError:
+			t.Fatalf("gateway error: %s", data)
+		case voicev3.MessageKindToolCall:
+			var call voicev3.ToolCall
+			if err := json.Unmarshal(data, &call); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%s: tool.call %s", smokeElapsed(start), call.Name)
+			called = true
+			writeMessage(t, ctx, conn, voicev3.ToolResult{
+				Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: []byte(`{"word":"pineapple"}`),
+			})
+		case voicev3.MessageKindSpeechStarted:
+			t.Logf("%s: speech.started", smokeElapsed(start))
+			started = true
+		case voicev3.MessageKindSpeechEnded:
+			t.Logf("%s: speech.ended", smokeElapsed(start))
+			ended = started
+		case voicev3.MessageKindTranscriptDelta:
+			var d voicev3.TranscriptDelta
+			if err := json.Unmarshal(data, &d); err != nil {
+				t.Fatal(err)
+			}
+			if d.Speaker == voicev3.SpeakerAssistant {
+				transcript.WriteString(d.Text)
+			}
+		default:
+			// Turn, speech and usage messages do not decide this test.
+		}
+	}
+	t.Logf("%s: transcript %q", smokeElapsed(start), transcript.String())
+
+	stopReports()
+	reports.Wait()
+
+	// session.close ends the provider session; its last usage precedes the
+	// normal close.
+	writeMessage(t, ctx, conn, voicev3.SessionClose{Kind: voicev3.MessageKindSessionClose})
+	var seconds float64
+	for {
+		_, data, err := conn.Read(ctx)
+		if websocket.CloseStatus(err) == websocket.StatusNormalClosure {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var usage voicev3.SessionUsage
+		if err := json.Unmarshal(data, &usage); err == nil && usage.Kind == voicev3.MessageKindSessionUsage && usage.Totals.SessionSeconds != nil {
+			seconds = *usage.Totals.SessionSeconds
+		}
+	}
+	t.Logf("session seconds: %g", seconds)
+	if seconds <= 0 {
+		t.Fatal("the session closed without reporting its billed seconds")
+	}
+}
+
+// smokePlayout accumulates the decoded provider audio as libwebrtc's
+// inbound-rtp receiver does: the samples, and totalAudioEnergy and
+// totalSamplesDuration from AudioLevel::ComputeLevel (audio/audio_level.cc),
+// which web and Android report.
+type smokePlayout struct {
+	mu       sync.Mutex
+	samples  int64
+	energy   float64
+	duration float64
+	// absMax, count and level are AudioLevel's abs_max_, count_ and
+	// current_level_full_range_.
+	absMax int16
+	count  int
+	level  int16
+}
+
+// computeLevel ports AudioLevel::ComputeLevel for one 10 ms frame: the level
+// is the largest sample seen since the last update, refreshed every 11th
+// frame, after which the held maximum decays to a quarter.
+func (p *smokePlayout) computeLevel(frame []int16) {
+	for _, v := range frame {
+		a := v
+		if a < 0 {
+			a = -max(a, -math.MaxInt16)
+		}
+		p.absMax = max(p.absMax, a)
+	}
+	if p.count == 10 {
+		p.level = p.absMax
+		p.count = 0
+		p.absMax >>= 2
+	} else {
+		p.count++
+	}
+	d := float64(len(frame)) / encoderSampleRate
+	e := float64(p.level) / math.MaxInt16
+	p.energy += e * e * d
+	p.duration += d
+}
+
+func (p *smokePlayout) collect(tr *webrtc.TrackRemote) {
+	dec, err := opus.NewDecoder(encoderSampleRate, 1)
+	if err != nil {
+		return
+	}
+	for {
+		pkt, _, err := tr.ReadRTP()
+		if err != nil {
+			return
+		}
+		pcm, err := decode48(dec, pkt.Payload)
+		if err != nil || len(pcm) == 0 {
+			continue
+		}
+		p.mu.Lock()
+		p.samples += int64(len(pcm))
+		for frame := range slices.Chunk(pcm, encoderSampleRate/100) {
+			p.computeLevel(frame)
+		}
+		p.mu.Unlock()
+	}
+}
+
+// report sends peer.playback every 100 ms until ctx ends.
+func (p *smokePlayout) report(ctx context.Context, conn *websocket.Conn, planID string) {
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		p.mu.Lock()
+		r := voicev3.PeerPlayback{
+			Kind: voicev3.MessageKindPeerPlayback, PlanID: planID, JitterBufferEmittedCount: p.samples,
+			TotalSamplesReceived: p.samples, TotalAudioEnergy: p.energy, TotalSamplesDuration: p.duration, Audible: true,
+		}
+		p.mu.Unlock()
+		data, err := json.Marshal(&r)
+		if err != nil {
+			return
+		}
+		if conn.Write(ctx, websocket.MessageText, data) != nil {
+			return
+		}
+	}
+}

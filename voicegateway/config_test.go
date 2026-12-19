@@ -2074,6 +2074,7 @@ threads = 4
 slots = 3
 context_size = 4096
 max_output_tokens = 512
+media = "provider"
 [[llm]]
 id = "chat"
 label = "Chat"
@@ -2126,6 +2127,7 @@ tts = "mouth"
 				Provider: "llamacpp", Auth: "codex", Server: "http://127.0.0.1:8081", Model: "org/model",
 				Effort: "high", OpenRouterSort: "latency", APIKeyName: "REALTIME_KEY",
 				Staged: true, CacheDir: "cache", Threads: 4, Slots: 3, ContextSize: 4096, MaxOutputTokens: 512,
+				Media: RealtimeMediaProvider,
 			}},
 			ASR:   []ASRConfig{{ID: "ears", Label: "Ears", Engine: ASREngineVosk, Provider: "p", Server: "ws://127.0.0.1:2700", Model: "vosk-model", ContextSize: 1024, Slots: 6}},
 			LLM:   []LLMConfig{{ID: "chat", Label: "Chat", Provider: "openaicompatible", Model: "chat-model", APIKeyName: "CHAT_KEY", ContextSize: 8192, Slots: 5}},

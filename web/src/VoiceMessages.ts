@@ -54,6 +54,7 @@ export const defaultVoiceMessages = {
   usageCached: "Cached input",
   usageReasoning: "Reasoning",
   usageContext: "Context tokens",
+  usageSessionTime: "Session time",
   toolHistory: "Recent tool calls",
   usageNotReported: "Not reported",
   voiceSettings: "Voice settings",

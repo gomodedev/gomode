@@ -142,6 +142,9 @@ type Realtime struct {
 	Slots           int    `toml:"slots"`
 	ContextSize     int    `toml:"context_size"`
 	MaxOutputTokens int64  `toml:"max_output_tokens"`
+	// Media is "gateway", the default, or "provider"; see
+	// voicegateway.RealtimeMedia.
+	Media string `toml:"media"`
 }
 
 // LLM is one [[llm]] entry.

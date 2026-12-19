@@ -469,6 +469,12 @@ export default function VoiceOverlay(props: {
 
 // Sub-panels
 
+/** Formats billed session time as minutes and seconds, such as 1:05, as Android does. */
+function formatSessionTime(seconds: number): string {
+  const whole = Math.max(0, Math.trunc(seconds));
+  return `${Math.trunc(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
 function UsagePanel(props: { usage: VoiceUsage | null; messages: Accessor<VoiceMessages> }) {
   const absent = () => props.messages().usageNotReported;
   const model = () =>
@@ -478,7 +484,13 @@ function UsagePanel(props: { usage: VoiceUsage | null; messages: Accessor<VoiceM
   const count = (value: number | undefined) => value?.toLocaleString() ?? absent();
   const reportedTotals = () => {
     const totals = props.usage?.totals;
-    return totals !== undefined && Object.values(totals).some((value) => value !== undefined) ? totals : null;
+    if (totals === undefined) return null;
+    const { sessionSeconds: _, ...tokens } = totals;
+    return Object.values(tokens).some((value) => value !== undefined) ? totals : null;
+  };
+  const sessionTime = () => {
+    const seconds = props.usage?.totals.sessionSeconds;
+    return seconds === undefined ? null : formatSessionTime(seconds);
   };
   return (
     <>
@@ -486,8 +498,24 @@ function UsagePanel(props: { usage: VoiceUsage | null; messages: Accessor<VoiceM
         <Show when={model()}>
           <p class={styles.usageModel}>{model()}</p>
         </Show>
-        <Show when={reportedTotals()} fallback={<p class={styles.usageEmpty}>{absent()}</p>}>
+        <Show
+          when={reportedTotals()}
+          fallback={
+            <Show when={sessionTime() === null}>
+              <p class={styles.usageEmpty}>{absent()}</p>
+            </Show>
+          }
+        >
           {(counts) => <TokenCounts counts={counts()} messages={props.messages} />}
+        </Show>
+        <Show when={sessionTime()}>
+          {(time) => (
+            <ResponseMetric
+              icon="schedule"
+              value={time()}
+              description={`${props.messages().usageSessionTime}: ${time()}`}
+            />
+          )}
         </Show>
         <Show when={props.usage?.latest.contextTokens !== undefined || props.usage?.latest.contextWindow !== undefined}>
           <ResponseMetric
@@ -986,7 +1014,7 @@ function TokenCounts(props: { counts: TokenUsage; messages: Accessor<VoiceMessag
 }
 
 function ResponseMetric(props: {
-  icon: "arrowUpward" | "arrowDownward" | "cached" | "psychology" | "dataUsage";
+  icon: "arrowUpward" | "arrowDownward" | "cached" | "psychology" | "dataUsage" | "schedule";
   metric?: keyof TokenUsage;
   value: string;
   description: string;

@@ -197,6 +197,17 @@ internal class ControlChannel(
         return true
     }
 
+    /**
+     * Sends text only while a connection carries the session, outside the resume sequence: it is
+     * neither counted nor kept for replay, as peer.playback requires. For periodic reports that a
+     * later one supersedes. Returns false, dropping text, while the channel connects or resumes.
+     */
+    fun sendIfConnected(text: String): Boolean {
+        val current = socket
+        if (done || current == null || !opened || resumeDeadline != null) return false
+        return current.send(text)
+    }
+
     /** Replaces a connection that may no longer work, such as after a network change. Returns whether it resumes. */
     fun reconnect(): Boolean {
         // Before session.ready there is no token, and a drop ends the channel.

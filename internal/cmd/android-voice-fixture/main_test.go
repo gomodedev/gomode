@@ -558,8 +558,13 @@ func TestProductionGateway(t *testing.T) {
 		if err := json.UnmarshalRead(resp.Body, &catalog); err != nil {
 			t.Fatal(err)
 		}
-		if len(catalog.Choices) != 1 || catalog.Choices[0].ID != "production" ||
-			catalog.DefaultChoiceID(voicev3.VoiceTransportWebRTC) != "production" {
+		// The native audio choice takes the WebRTC default; separate stages pick the composable one.
+		ids := make([]string, len(catalog.Choices))
+		for i := range catalog.Choices {
+			ids[i] = catalog.Choices[i].ID
+		}
+		if !slices.Equal(ids, []string{providerChoiceID, "production"}) || catalog.Choices[0].Media != voicev3.PeerRemoteProvider ||
+			catalog.DefaultChoiceID(voicev3.VoiceTransportText) != "production" {
 			t.Fatalf("production catalog = %+v", catalog)
 		}
 		if len(catalog.RecognitionModels) != 1 || catalog.RecognitionModels[0].ID != "production-asr" {

@@ -97,6 +97,23 @@ export class ControlChannel {
     return true;
   }
 
+  /**
+   * Sends a report outside the resume sequence: it neither counts toward session.resume nor waits
+   * in the outbox, so a resume never replays it. Returns false, dropping text, before the first
+   * connection opens and while the channel resumes.
+   */
+  sendUnsequenced(text: string): boolean {
+    const socket = this.socket;
+    if (this.done || socket === null || this.resumeDeadline !== null || socket.readyState !== WebSocket.OPEN)
+      return false;
+    try {
+      socket.send(text);
+    } catch {
+      return false;
+    }
+    return true;
+  }
+
   /** Replaces a connection that may no longer work, such as after a network change. Returns whether it resumes. */
   reconnect(): boolean {
     // Before session.ready there is no token, and a drop ends the channel.

@@ -1,4 +1,4 @@
-// Tests real Chromium sessions on the control WebSocket: Opus DTX and rate, resume, and the DevTools connection.
+// Tests real Chromium sessions on the control WebSocket: Opus DTX and rate, resume, provider media playback, and the DevTools connection.
 
 //go:build integration
 
@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,8 +22,10 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/gomodedev/gomode/internal/gptlivetest"
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // TestIntegrationBrowserOpusDTX measures Chromium's real libwebrtc encoder.
@@ -160,6 +163,84 @@ func TestIntegrationBrowserControlSession(t *testing.T) {
 			t.Fatalf("session = %+v, want one plan whose peer kept carrying audio across resume", v)
 		}
 	})
+	t.Run("provider media", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+		t.Cleanup(cancel)
+		fake, err := gptlivetest.New(testlog.New(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(fake.Close)
+		endpoint, err := url.Parse(fake.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		backend := &realtimeFixtureBackend{
+			log: testlog.New(t), provider: "openai", apiKey: "test-key", model: "gpt-live-1.2", peerMedia: true,
+			endpoint: endpoint,
+		}
+		srv := newBrowserGateway(t, newTestBridge(ctx, t, backend))
+		// The provider speaks once its sideband attaches and the page's peer
+		// connects; the page reports playback until the gateway ends speech.
+		var wg sync.WaitGroup
+		t.Cleanup(wg.Wait)
+		wg.Go(func() {
+			select {
+			case sess, ok := <-fake.Sessions():
+				if !ok {
+					return
+				}
+				for _, ch := range []<-chan struct{}{sess.Attached(), sess.Connected()} {
+					select {
+					case <-ch:
+					case <-ctx.Done():
+						return
+					}
+				}
+				sess.Speak(time.Second)
+			case <-ctx.Done():
+			}
+		})
+		c := newDTXBrowser(ctx, t)
+		c.navigate(srv.URL)
+		var res struct {
+			Result struct {
+				Value struct {
+					Channels []string           `json:"channels"`
+					Events   []string           `json:"events"`
+					Reports  int                `json:"reports"`
+					Last     map[string]float64 `json:"last"`
+				} `json:"value"`
+			} `json:"result"`
+			ExceptionDetails jsontext.Value `json:"exceptionDetails"`
+		}
+		c.call("Runtime.evaluate", map[string]any{
+			"expression": browserGatewayClient + browserProviderPlayback, "awaitPromise": true, "returnByValue": true,
+		}, c.session, &res)
+		v := res.Result.Value
+		if len(res.ExceptionDetails) != 0 {
+			t.Fatalf("browser session failed: %s", res.ExceptionDetails)
+		}
+		t.Logf("%d playback reports, last %v", v.Reports, v.Last)
+		if len(v.Channels) != 1 || v.Channels[0] != "oai-events" {
+			t.Errorf("plan data channels = %q, want the provider's oai-events", v.Channels)
+		}
+		if len(v.Events) != 2 || v.Events[0] != string(voicev3.MessageKindSpeechStarted) || v.Events[1] != string(voicev3.MessageKindSpeechEnded) {
+			t.Errorf("speech events = %q, want started then ended", v.Events)
+		}
+		for _, k := range []string{
+			"jitterBufferEmittedCount", "removedSamplesForAcceleration", "insertedSamplesForDeceleration",
+			"concealedSamples", "totalSamplesReceived", "totalAudioEnergy", "totalSamplesDuration",
+		} {
+			if _, ok := v.Last[k]; !ok {
+				t.Errorf("Chromium's inbound-rtp stats lack %s", k)
+			}
+		}
+		if v.Last["totalSamplesReceived"] == 0 || v.Last["totalAudioEnergy"] == 0 {
+			t.Errorf("last report = %v, want received audio with energy", v.Last)
+		}
+	})
 }
 
 // newBrowserGateway serves an empty page beside the embedded gateway handler
@@ -224,12 +305,17 @@ const browserGatewayClient = `const gw = {
     s.ws.send(JSON.stringify({kind: 'session.resume', resumeToken: token, received: s.received}));
     return gw.next(s, 'session.resumed');
   },
-  // media answers the gateway's peer.plan with track and returns the connected peer.
-  async media(s, track, rewrite = sdp => sdp) {
+  // media answers the next peer.plan, whose remote must be remote, with
+  // track and the plan's data channels, plays the remote audio, and returns
+  // the peer, the plan, the labels of the channels it created and the answer.
+  async media(s, track, {remote = 'gateway', rewrite = sdp => sdp} = {}) {
     const plan = await gw.next(s, 'peer.plan');
-    if (plan.remote !== 'gateway') throw new Error('unexpected remote ' + plan.remote);
+    if (plan.remote !== remote) throw new Error('unexpected remote ' + plan.remote);
     const pc = new RTCPeerConnection({iceServers: plan.iceServers || []});
     pc.addTrack(track);
+    const channels = (plan.dataChannels || []).map(c => pc.createDataChannel(c.label).label);
+    const audio = new Audio();
+    pc.ontrack = ev => { audio.srcObject = new MediaStream([ev.track]); audio.play(); };
     await pc.setLocalDescription(await pc.createOffer());
     if (pc.iceGatheringState !== 'complete') await new Promise(resolve => {
       pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') resolve(); };
@@ -238,7 +324,19 @@ const browserGatewayClient = `const gw = {
     const answer = await gw.next(s, 'peer.answer');
     if (answer.planID !== plan.id) throw new Error('answer for plan ' + answer.planID);
     await pc.setRemoteDescription({type: 'answer', sdp: rewrite(answer.sdp)});
-    return {pc, answer: answer.sdp};
+    return {pc, plan, channels, answer: answer.sdp};
+  },
+  // playback sends peer.playback with pc's inbound-rtp audio counters, as a
+  // client does every 100 ms, and returns them; it sends nothing before the
+  // first inbound audio.
+  async playback(s, pc, planID) {
+    const r = [...(await pc.getStats()).values()].find(r => r.type === 'inbound-rtp' && r.kind === 'audio');
+    if (!r) return null;
+    const keys = ['jitterBufferEmittedCount', 'removedSamplesForAcceleration', 'insertedSamplesForDeceleration',
+      'concealedSamples', 'totalSamplesReceived', 'totalAudioEnergy', 'totalSamplesDuration'];
+    const counters = Object.fromEntries(keys.filter(k => k in r).map(k => [k, r[k]]));
+    gw.send(s, {kind: 'peer.playback', planID, ...counters, audible: true});
+    return counters;
   },
   async outbound(pc) {
     const r = [...(await pc.getStats()).values()].find(r => r.type === 'outbound-rtp' && r.kind === 'audio');
@@ -310,6 +408,37 @@ const browserMediaResume = `(async () => {
   }
 })()`
 
+// browserProviderPlayback opens a provider media plan the way a client does:
+// it creates the plan's data channels, plays the remote audio, and reports
+// receiver stats every 100 ms until the gateway ends the speech they show.
+const browserProviderPlayback = `(async () => {
+  const ac = new AudioContext({sampleRate: 48000});
+  const track = ac.createMediaStreamDestination().stream.getAudioTracks()[0];
+  track.enabled = false;
+  const s = await gw.session('webrtc');
+  gw.send(s, {kind: 'session.setup', voice: {name: '', language: 'en-US'}});
+  const {pc, plan, channels} = await gw.media(s, track, {remote: 'provider'});
+  await gw.next(s, 'session.ready');
+  track.enabled = true;
+  const events = [];
+  let reports = 0, last = {};
+  try {
+    for (const deadline = Date.now() + 20000; events.length < 2 && Date.now() < deadline; await gw.sleep(100)) {
+      const counters = await gw.playback(s, pc, plan.id);
+      if (counters) { last = counters; reports++; }
+      for (const msg of s.queue.splice(0)) {
+        if (msg.kind === 'error') throw new Error(msg.message);
+        if (msg.kind === 'speech.started' || msg.kind === 'speech.ended') events.push(msg.kind);
+      }
+    }
+  } finally {
+    s.ws.close(1000);
+    pc.close();
+    await ac.close();
+  }
+  return {channels, events, reports, last};
+})()`
+
 // browserMaxPlaybackRateMeasurement sends white noise, which needs every bit the
 // encoder allows, and returns the Opus payload bytes sent over 1.5 seconds
 // without and with the gateway's maxplaybackrate.
@@ -332,7 +461,7 @@ const browserMaxPlaybackRateMeasurement = `(async () => {
       const s = await gw.session('webrtc');
       gw.send(s, {kind: 'session.setup', voice: {name: 'local', language: 'en'}});
       // The uncapped control drops the preference from the gateway's answer.
-      ({pc} = await gw.media(s, dest.stream.getAudioTracks()[0], sdp => capped ? sdp : sdp.replace(/;?maxplaybackrate=\d+/, '')));
+      ({pc} = await gw.media(s, dest.stream.getAudioTracks()[0], {rewrite: sdp => capped ? sdp : sdp.replace(/;?maxplaybackrate=\d+/, '')}));
       await gw.next(s, 'session.ready');
       await gw.sleep(500);
       const start = (await gw.outbound(pc)).bytesSent;
@@ -565,7 +694,7 @@ const browserDTXMeasurement = `(async () => {
       await ac.resume();
       const s = await gw.session('webrtc');
       gw.send(s, {kind: 'session.setup', voice: {name: 'local', language: 'en'}});
-      const media = await gw.media(s, dest.stream.getAudioTracks()[0], sdp => dtx ? sdp : sdp.replaceAll('usedtx=1', 'usedtx=0'));
+      const media = await gw.media(s, dest.stream.getAudioTracks()[0], {rewrite: sdp => dtx ? sdp : sdp.replaceAll('usedtx=1', 'usedtx=0')});
       pc = media.pc;
       answer = media.answer;
       await gw.next(s, 'session.ready');

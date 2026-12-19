@@ -169,9 +169,10 @@ class VoiceSessionLifecycleTest {
                         "createPeerConnectionObserver",
                         Long::class.javaPrimitiveType,
                         String::class.java,
+                        Boolean::class.javaPrimitiveType,
                     ).run {
                         isAccessible = true
-                        invoke(session, 0L, "plan") as PeerConnection.Observer
+                        invoke(session, 0L, "plan", false) as PeerConnection.Observer
                     }
             val connectivity = shadowOf(context.getSystemService(ConnectivityManager::class.java))
             val callback = connectivity.networkCallbacks.single()
@@ -200,6 +201,44 @@ class VoiceSessionLifecycleTest {
             assertNull(session.state.value.connectStatus)
             assertTrue(connectivity.networkCallbacks.isEmpty())
             session.close()
+        }
+
+    // A ready session's gateway peer waits for the gateway's next plan; a provider cannot renegotiate, so its peer's
+    // failure starts a new session at once.
+    @Test
+    fun aFailedProviderPeerStartsOverAtOnce() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            for (provider in listOf(false, true)) {
+                val session = createCloudSession(settingsRepository())
+                attachWaitingPeer(session, RecordingPeerConnection())
+                ConversationVoiceSession::class.java.getDeclaredField("voiceState").apply {
+                    isAccessible = true
+                    @Suppress("UNCHECKED_CAST") // Keep the controller's exposed state flow.
+                    val state = get(session) as MutableStateFlow<VoiceState>
+                    state.value = VoiceState(connected = true)
+                }
+                val observer =
+                    VoiceSession::class.java
+                        .getDeclaredMethod(
+                            "createPeerConnectionObserver",
+                            Long::class.javaPrimitiveType,
+                            String::class.java,
+                            Boolean::class.javaPrimitiveType,
+                        ).run {
+                            isAccessible = true
+                            invoke(session, 0L, "plan", provider) as PeerConnection.Observer
+                        }
+                observer.onIceConnectionChange(PeerConnection.IceConnectionState.FAILED)
+                runCurrent()
+                assertEquals(
+                    "provider=$provider",
+                    if (provider) "WebRTC ICE FAILED; reconnecting…" else null,
+                    session.state.value.connectStatus,
+                )
+                session.disconnect("test")
+                session.close()
+            }
         }
 
     @Test

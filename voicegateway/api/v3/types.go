@@ -63,6 +63,11 @@ type VoiceChoice struct {
 	SpeechModes []SpeechConfig `json:"speechModes,omitempty"`
 	// Composable allows independent recognition and synthesis model selections.
 	Composable bool `json:"composable,omitzero"`
+	// Media is the remote end of the media peer of the webrtc transport:
+	// gateway or provider. Omitted when the choice does not offer webrtc.
+	// Clients ignore a choice whose media they do not support, as they ignore
+	// an unknown transport.
+	Media PeerRemote `json:"media,omitempty"`
 }
 
 // Voice is one selectable voice of a voice choice or synthesis model.
@@ -161,9 +166,9 @@ func DefaultChoices(choices []VoiceChoice, preferred []VoiceChoiceDefault) []Voi
 			}
 		}
 		if id == "" {
-			for _, ch := range choices {
-				if slices.Contains(ch.Transports, transport) {
-					id = ch.ID
+			for i := range choices {
+				if slices.Contains(choices[i].Transports, transport) {
+					id = choices[i].ID
 					break
 				}
 			}

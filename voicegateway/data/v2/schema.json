@@ -175,6 +175,10 @@
           "type": "integer",
           "format": "int64"
         },
+        "media": {
+          "type": "string",
+          "description": "Media is \"gateway\", the default, or \"provider\"; see\nvoicegateway.RealtimeMedia."
+        },
         "model": {
           "type": "string"
         },

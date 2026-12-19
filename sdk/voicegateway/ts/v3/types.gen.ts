@@ -25,12 +25,14 @@ export type MessageKind =
   | "session.close"
   | "session.resume"
   | "peer.offer"
+  | "peer.playback"
   | "session.ready"
   | "session.status"
   | "session.resumed"
   | "session.usage"
   | "peer.plan"
   | "peer.answer"
+  | "peer.output"
   | "transcript.delta"
   | "transcript.draft"
   | "assistant.text.delta"
@@ -54,12 +56,14 @@ export const MessageKindTurnCancel = "turn.cancel";
 export const MessageKindSessionClose = "session.close";
 export const MessageKindSessionResume = "session.resume";
 export const MessageKindPeerOffer = "peer.offer";
+export const MessageKindPeerPlayback = "peer.playback";
 export const MessageKindSessionReady = "session.ready";
 export const MessageKindSessionStatus = "session.status";
 export const MessageKindSessionResumed = "session.resumed";
 export const MessageKindSessionUsage = "session.usage";
 export const MessageKindPeerPlan = "peer.plan";
 export const MessageKindPeerAnswer = "peer.answer";
+export const MessageKindPeerOutput = "peer.output";
 export const MessageKindTranscriptDelta = "transcript.delta";
 export const MessageKindTranscriptDraft = "transcript.draft";
 export const MessageKindAssistantTextDelta = "assistant.text.delta";
@@ -74,11 +78,13 @@ export const MessageKindInterrupted = "interrupted";
 export const MessageKindError = "error";
 
 export type PeerRemote =
-  | "gateway";
+  | "gateway"
+  | "provider";
 /**
  * Supported values.
  */
 export const PeerRemoteGateway = "gateway";
+export const PeerRemoteProvider = "provider";
 
 export type Speaker =
   | "user"
@@ -184,6 +190,13 @@ export interface VoiceChoice {
   speechModes?: SpeechConfig[];
   /** Composable allows independent recognition and synthesis model selections. */
   composable?: boolean;
+  /**
+   * Media is the remote end of the media peer of the webrtc transport:
+   * gateway or provider. Omitted when the choice does not offer webrtc.
+   * Clients ignore a choice whose media they do not support, as they ignore
+   * an unknown transport.
+   */
+  media?: PeerRemote;
 }
 
 /**
@@ -489,21 +502,40 @@ export interface ICEServer {
 }
 
 /**
+ * PeerDataChannel is one data channel the client creates on a media peer
+ * connection, with default parameters: ordered, reliable and negotiated
+ * in-band. The client neither reads nor writes it.
+ */
+export interface PeerDataChannel {
+  /** Label is the channel label. */
+  label: string;
+}
+
+/**
  * PeerPlan is a gateway message that asks the client to open a media peer
  * connection.
  *
- * The gateway sends one after session.setup for a WebRTC session. The client
- * creates an RTCPeerConnection with ICEServers, adds its microphone track
- * disabled when the session recognizes speech on the gateway, otherwise a
- * receive-only audio transceiver, creates an offer, waits until ICE gathering
- * completes, and sends peer.offer. The gateway answers with peer.answer.
- * session.ready follows once the gateway's model is ready and the peer
- * connection is connected; the client enables its microphone track then.
+ * The gateway sends one for a WebRTC session: after session.setup when the
+ * remote is the gateway, and once the provider session is prepared when the
+ * remote is the provider. The client creates an RTCPeerConnection with
+ * ICEServers, adds its microphone track disabled when the session recognizes
+ * speech on the gateway or the remote is the provider, otherwise a
+ * receive-only audio transceiver, creates each of DataChannels, creates an
+ * offer, waits until ICE gathering completes, and sends peer.offer. The
+ * gateway answers with peer.answer. session.ready follows once the gateway's
+ * model is ready and, when the remote is the gateway, the peer connection is
+ * connected; the client enables its microphone track then.
+ *
+ * When the remote is the provider, the client plays the peer's remote audio
+ * track, reports its playback with peer.playback, and applies peer.output. The
+ * gateway does not see the audio, so it derives speech.started and
+ * speech.ended from those reports.
  *
  * The gateway sends a new plan with a new ID to replace the peer connection,
  * such as after its ICE connection fails. The client closes the previous peer
  * connection and answers the new plan as the first one; the session and its
- * conversation continue.
+ * conversation continue. A provider that cannot renegotiate media gets no new
+ * plan: when its peer connection fails, the provider ends the session.
  */
 export interface PeerPlan {
   /** Kind is "peer.plan". */
@@ -520,6 +552,11 @@ export interface PeerPlan {
    * the client gathers host candidates only.
    */
   iceServers?: ICEServer[];
+  /**
+   * DataChannels lists the data channels the client creates before its
+   * offer. Empty means none.
+   */
+  dataChannels?: PeerDataChannel[];
 }
 
 /**
@@ -542,12 +579,79 @@ export interface PeerAnswer {
   /** PlanID is the peer.plan ID of the offer. */
   planID: string;
   /**
-   * SDP is the gateway's answer, to apply as the remote description. When
-   * the session's model takes microphone audio below 48 kHz, its Opus fmtp
-   * requests that rate as RFC 7587 maxplaybackrate, which caps the client's
-   * encoder from the first packet.
+   * SDP is the remote end's answer, to apply as the remote description.
+   * When the remote is the gateway and the session's model takes microphone
+   * audio below 48 kHz, its Opus fmtp requests that rate as RFC 7587
+   * maxplaybackrate, which caps the client's encoder from the first packet.
    */
   sdp: string;
+}
+
+/**
+ * PeerPlayback is a client message that reports the playback of the remote
+ * audio track of a peer.plan whose remote is the provider.
+ *
+ * The client sends one every 100 ms while the peer connection has inbound
+ * audio statistics and a control WebSocket carries the session; otherwise it
+ * drops the report. Reports are outside the resume sequence: the client
+ * neither counts nor stores them for replay, and session.resumed's received
+ * excludes them. The counters are the
+ * cumulative values of the track's RTCInboundRtpStreamStats, as
+ * RTCRtpReceiver.getStats() reports them
+ * (https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe
+ * the audio the provider sent, whether or not the client plays it.
+ */
+export interface PeerPlayback {
+  /** Kind must be "peer.playback". */
+  kind: MessageKind;
+  /** PlanID is the peer.plan ID of the peer connection. */
+  planID: string;
+  /** JitterBufferEmittedCount counts the samples the jitter buffer emitted. */
+  jitterBufferEmittedCount: number /* int64 */;
+  /**
+   * RemovedSamplesForAcceleration counts the samples playout removed to
+   * catch up.
+   */
+  removedSamplesForAcceleration: number /* int64 */;
+  /**
+   * InsertedSamplesForDeceleration counts the samples playout inserted to
+   * slow down.
+   */
+  insertedSamplesForDeceleration: number /* int64 */;
+  /** ConcealedSamples counts the samples concealed for lost or late packets. */
+  concealedSamples: number /* int64 */;
+  /** TotalSamplesReceived counts the samples decoded from received packets. */
+  totalSamplesReceived: number /* int64 */;
+  /**
+   * TotalAudioEnergy sums, over the played samples, the square of their
+   * audio level, a linear value from 0 to 1, times their duration.
+   */
+  totalAudioEnergy: number /* float64 */;
+  /** TotalSamplesDuration is the duration of the played samples in seconds. */
+  totalSamplesDuration: number /* float64 */;
+  /**
+   * Audible reports that the client plays the audio to an output: false
+   * while peer.output mutes it.
+   */
+  audible: boolean;
+}
+
+/**
+ * PeerOutput is a gateway message that mutes or unmutes the playback of the
+ * remote audio track of a peer.plan whose remote is the provider. Playback
+ * starts unmuted.
+ *
+ * The gateway mutes the assistant's speech when the client sends turn.cancel
+ * while it plays, since the provider may not stop it, and unmutes once the
+ * provider's audio turns quiet.
+ */
+export interface PeerOutput {
+  /** Kind is "peer.output". */
+  kind: MessageKind;
+  /** PlanID is the peer.plan ID of the peer connection. */
+  planID: string;
+  /** Muted silences the remote audio while true. */
+  muted: boolean;
 }
 
 /**
@@ -594,6 +698,12 @@ export interface TokenUsage {
   cachedTokens?: number /* int64 */;
   /** ReasoningTokens is the reported reasoning breakdown. */
   reasoningTokens?: number /* int64 */;
+  /**
+   * SessionSeconds is the billed session duration in seconds, reported by a
+   * provider that bills realtime sessions by time. It is a session total,
+   * absent from LastResponse and ResponseUsage.
+   */
+  sessionSeconds?: number /* float64 */;
 }
 
 /**

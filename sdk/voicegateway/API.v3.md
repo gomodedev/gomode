@@ -67,12 +67,14 @@ messages negotiate.
 | `session.close` | MessageKindSessionClose asks the gateway to close the session. |
 | `session.resume` | MessageKindSessionResume reattaches a session to a new control WebSocket. |
 | `peer.offer` | MessageKindPeerOffer carries the client's SDP offer for a peer.plan. |
+| `peer.playback` | MessageKindPeerPlayback reports the playback of a provider peer's audio. |
 | `session.ready` | MessageKindSessionReady reports that the gateway session is ready. |
 | `session.status` | MessageKindSessionStatus reports startup progress before session.ready. |
 | `session.resumed` | MessageKindSessionResumed accepts a session.resume. |
 | `session.usage` | MessageKindSessionUsage reports cumulative provider usage for this connection. |
 | `peer.plan` | MessageKindPeerPlan asks the client to open a media peer connection. |
 | `peer.answer` | MessageKindPeerAnswer carries the SDP answer to a peer.offer. |
+| `peer.output` | MessageKindPeerOutput mutes or unmutes the playback of a provider peer's audio. |
 | `transcript.delta` | MessageKindTranscriptDelta streams transcript text. |
 | `transcript.draft` | MessageKindTranscriptDraft replaces provisional user text, without committing it. |
 | `assistant.text.delta` | MessageKindAssistantTextDelta streams assistant text. |
@@ -93,6 +95,7 @@ PeerRemote identifies the remote end of a media peer connection.
 | Value | Description |
 |-------|-------------|
 | `gateway` | PeerRemoteGateway is the gateway's own WebRTC endpoint: it receives the microphone and sends the assistant's speech. |
+| `provider` | PeerRemoteProvider is the model provider's WebRTC endpoint: the client exchanges audio with the model directly, while the gateway keeps the provider's credentials, posts the offer and controls the conversation. |
 
 ### Speaker
 
@@ -173,6 +176,7 @@ VoiceChoice describes a selectable backend without exposing its credentials.
 | `voices` | `Voice[]` | Voices lists the selectable voices. Omitted when the choice does not offer voice selection. |  |
 | `speechModes` | `SpeechConfig[]` | SpeechModes lists supported input/output ownership combinations. Missing metadata from older gateways means transport defaults only. |  |
 | `composable` | `boolean` | Composable allows independent recognition and synthesis model selections. |  |
+| `media` | `PeerRemote` | Media is the remote end of the media peer of the webrtc transport: gateway or provider. Omitted when the choice does not offer webrtc. Clients ignore a choice whose media they do not support, as they ignore an unknown transport. |  |
 
 ### VoiceChoiceDefault
 
@@ -404,23 +408,42 @@ ICEServer is one RTCIceServer a client configures for a media peer.
 |-------|------|-------------|----------|
 | `urls` | `string[]` | URLs lists stun: or stuns: URLs. | yes |
 
+### PeerDataChannel
+
+PeerDataChannel is one data channel the client creates on a media peer
+connection, with default parameters: ordered, reliable and negotiated
+in-band. The client neither reads nor writes it.
+
+| Field | Type | Description | Required |
+|-------|------|-------------|----------|
+| `label` | `string` | Label is the channel label. | yes |
+
 ### PeerPlan
 
 PeerPlan is a gateway message that asks the client to open a media peer
 connection.
 
-The gateway sends one after session.setup for a WebRTC session. The client
-creates an RTCPeerConnection with ICEServers, adds its microphone track
-disabled when the session recognizes speech on the gateway, otherwise a
-receive-only audio transceiver, creates an offer, waits until ICE gathering
-completes, and sends peer.offer. The gateway answers with peer.answer.
-session.ready follows once the gateway's model is ready and the peer
-connection is connected; the client enables its microphone track then.
+The gateway sends one for a WebRTC session: after session.setup when the
+remote is the gateway, and once the provider session is prepared when the
+remote is the provider. The client creates an RTCPeerConnection with
+ICEServers, adds its microphone track disabled when the session recognizes
+speech on the gateway or the remote is the provider, otherwise a
+receive-only audio transceiver, creates each of DataChannels, creates an
+offer, waits until ICE gathering completes, and sends peer.offer. The
+gateway answers with peer.answer. session.ready follows once the gateway's
+model is ready and, when the remote is the gateway, the peer connection is
+connected; the client enables its microphone track then.
+
+When the remote is the provider, the client plays the peer's remote audio
+track, reports its playback with peer.playback, and applies peer.output. The
+gateway does not see the audio, so it derives speech.started and
+speech.ended from those reports.
 
 The gateway sends a new plan with a new ID to replace the peer connection,
 such as after its ICE connection fails. The client closes the previous peer
 connection and answers the new plan as the first one; the session and its
-conversation continue.
+conversation continue. A provider that cannot renegotiate media gets no new
+plan: when its peer connection fails, the provider ends the session.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
@@ -428,6 +451,7 @@ conversation continue.
 | `id` | `string` | ID identifies the plan; peer.offer and peer.answer repeat it. | yes |
 | `remote` | `PeerRemote` | Remote is the peer connection's remote end. A client rejects a session whose plan names a remote it does not support. | yes |
 | `iceServers` | `ICEServer[]` | ICEServers lists the ICE servers the client configures. Empty means none: the client gathers host candidates only. |  |
+| `dataChannels` | `PeerDataChannel[]` | DataChannels lists the data channels the client creates before its offer. Empty means none. |  |
 
 ### PeerOffer
 
@@ -448,7 +472,51 @@ PeerAnswer is a gateway message that answers a peer.offer.
 |-------|------|-------------|----------|
 | `kind` | `MessageKind` | Kind is "peer.answer". | yes |
 | `planID` | `string` | PlanID is the peer.plan ID of the offer. | yes |
-| `sdp` | `string` | SDP is the gateway's answer, to apply as the remote description. When the session's model takes microphone audio below 48 kHz, its Opus fmtp requests that rate as RFC 7587 maxplaybackrate, which caps the client's encoder from the first packet. | yes |
+| `sdp` | `string` | SDP is the remote end's answer, to apply as the remote description. When the remote is the gateway and the session's model takes microphone audio below 48 kHz, its Opus fmtp requests that rate as RFC 7587 maxplaybackrate, which caps the client's encoder from the first packet. | yes |
+
+### PeerPlayback
+
+PeerPlayback is a client message that reports the playback of the remote
+audio track of a peer.plan whose remote is the provider.
+
+The client sends one every 100 ms while the peer connection has inbound
+audio statistics and a control WebSocket carries the session; otherwise it
+drops the report. Reports are outside the resume sequence: the client
+neither counts nor stores them for replay, and session.resumed's received
+excludes them. The counters are the
+cumulative values of the track's RTCInboundRtpStreamStats, as
+RTCRtpReceiver.getStats() reports them
+(https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe
+the audio the provider sent, whether or not the client plays it.
+
+| Field | Type | Description | Required |
+|-------|------|-------------|----------|
+| `kind` | `MessageKind` | Kind must be "peer.playback". | yes |
+| `planID` | `string` | PlanID is the peer.plan ID of the peer connection. | yes |
+| `jitterBufferEmittedCount` | `int64` | JitterBufferEmittedCount counts the samples the jitter buffer emitted. | yes |
+| `removedSamplesForAcceleration` | `int64` | RemovedSamplesForAcceleration counts the samples playout removed to catch up. | yes |
+| `insertedSamplesForDeceleration` | `int64` | InsertedSamplesForDeceleration counts the samples playout inserted to slow down. | yes |
+| `concealedSamples` | `int64` | ConcealedSamples counts the samples concealed for lost or late packets. | yes |
+| `totalSamplesReceived` | `int64` | TotalSamplesReceived counts the samples decoded from received packets. | yes |
+| `totalAudioEnergy` | `float64` | TotalAudioEnergy sums, over the played samples, the square of their audio level, a linear value from 0 to 1, times their duration. | yes |
+| `totalSamplesDuration` | `float64` | TotalSamplesDuration is the duration of the played samples in seconds. | yes |
+| `audible` | `boolean` | Audible reports that the client plays the audio to an output: false while peer.output mutes it. | yes |
+
+### PeerOutput
+
+PeerOutput is a gateway message that mutes or unmutes the playback of the
+remote audio track of a peer.plan whose remote is the provider. Playback
+starts unmuted.
+
+The gateway mutes the assistant's speech when the client sends turn.cancel
+while it plays, since the provider may not stop it, and unmutes once the
+provider's audio turns quiet.
+
+| Field | Type | Description | Required |
+|-------|------|-------------|----------|
+| `kind` | `MessageKind` | Kind is "peer.output". | yes |
+| `planID` | `string` | PlanID is the peer.plan ID of the peer connection. | yes |
+| `muted` | `boolean` | Muted silences the remote audio while true. | yes |
 
 ### SessionReady
 
@@ -486,6 +554,7 @@ and output; providers differ in how they account for reasoning output.
 | `outputTokens` | `int64` | OutputTokens counts generated output as reported by the provider. |  |
 | `cachedTokens` | `int64` | CachedTokens is the reported cached-input breakdown. |  |
 | `reasoningTokens` | `int64` | ReasoningTokens is the reported reasoning breakdown. |  |
+| `sessionSeconds` | `float64` | SessionSeconds is the billed session duration in seconds, reported by a provider that bills realtime sessions by time. It is a session total, absent from LastResponse and ResponseUsage. |  |
 
 ### SessionUsage
 

@@ -120,6 +120,33 @@ describe("ControlChannel", () => {
     expect(h.ended).toEqual([]);
   });
 
+  it("sends a report outside the resume sequence, only while a connection carries the session", async () => {
+    const h = harness();
+    await h.channel.start();
+    const first = h.sockets[0]!;
+    const report = JSON.stringify({ kind: "peer.playback" });
+    expect(h.channel.sendUnsequenced(report)).toBe(false);
+    // Opening sends session.setup.
+    first.open();
+    first.receive({ kind: "session.ready", resumeToken: "t1" });
+    // More reports than the outbox holds leave the sequence alone.
+    for (let i = 0; i < 300; i++) expect(h.channel.sendUnsequenced(report)).toBe(true);
+    first.drop(1006);
+    // Dropped while resuming, it never reaches the next connection.
+    expect(h.channel.sendUnsequenced(report)).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    const second = h.sockets[1]!;
+    second.open();
+    expect(h.channel.sendUnsequenced(report)).toBe(false);
+    expect(JSON.parse(second.sent[0]!)).toEqual({ kind: "session.resume", resumeToken: "t1", received: 1 });
+    // The gateway missed session.setup; the resume sends it again and no report.
+    second.receive({ kind: "session.resumed", resumeToken: "t2", received: 0 });
+    expect(second.kinds()).toEqual(["session.resume", "session.setup"]);
+    expect(h.ended).toEqual([]);
+    expect(h.channel.sendUnsequenced(report)).toBe(true);
+    expect(second.kinds()).toEqual(["session.resume", "session.setup", "peer.playback"]);
+  });
+
   it("ends when the gateway rejects the resume", async () => {
     const h = harness();
     (await ready(h)).drop(1006);

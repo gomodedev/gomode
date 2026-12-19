@@ -36,6 +36,9 @@ type RealtimeConfig struct {
 	// conversation that outgrows it ends.
 	ContextSize     int
 	MaxOutputTokens int64
+	// Media selects the remote end of the client's media peer. Empty means
+	// [RealtimeMediaGateway].
+	Media RealtimeMedia
 }
 
 // CacheDirectory returns the configured managed runtime cache or its platform default.
@@ -50,6 +53,21 @@ func (c *RealtimeConfig) CacheDirectory() (string, error) {
 	return filepath.Join(base, "gomode", "llama-realtime"), nil
 }
 
+// RealtimeMedia selects where a realtime choice's audio flows.
+type RealtimeMedia string
+
+const (
+	// RealtimeMediaGateway streams audio between the client and the gateway,
+	// which streams it to the model.
+	RealtimeMediaGateway RealtimeMedia = "gateway"
+	// RealtimeMediaProvider streams audio between the client and the
+	// provider over WebRTC, while the gateway keeps the provider's key, posts
+	// the client's offer and controls the conversation. The gateway checks at
+	// startup that the provider accepts WebRTC peers for the model: genai's
+	// openai provider does for gpt-live-* models.
+	RealtimeMediaProvider RealtimeMedia = "provider"
+)
+
 func validRealtimeModel(model string) bool {
 	parts := strings.SplitN(model, "/", 3)
 	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
@@ -63,6 +81,15 @@ func (c *RealtimeConfig) validate() error {
 		return errors.Join(c.ModelConfig.validate("realtime"), errors.New("realtime.auth=codex does not support native audio"))
 	}
 	errs := []error{c.ModelConfig.validate("realtime")}
+	switch c.Media {
+	case "", RealtimeMediaGateway:
+	case RealtimeMediaProvider:
+		if c.Provider == "llamacpp" {
+			errs = append(errs, errors.New(`realtime.media = "provider" requires a hosted provider`))
+		}
+	default:
+		errs = append(errs, errors.New(`realtime.media must be "gateway" or "provider"`))
+	}
 	if c.Provider != "llamacpp" {
 		if c.Staged || c.CacheDir != "" || c.Threads != 0 || c.Slots != 0 || c.ContextSize != 0 || c.MaxOutputTokens != 0 {
 			errs = append(errs, errors.New("realtime staged, cache_dir, threads, slots, context_size and max_output_tokens require provider llamacpp"))

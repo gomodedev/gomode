@@ -12,7 +12,7 @@
   `voice-choices.toml` adds the `[[realtime]]` entry with `provider = "moss"` to offer it.
 - Voice gateways offer **GPT-Live**, OpenAI's full-duplex `gpt-live-1.2`, as the `gpt-live` realtime
   choice, and Google's `gemini-live-1` as `gemini-live-1`. GPT-Live decides when to speak; the gateway
-  infers its speech start and end from its output audio, and reports no usage for it. Its tools run on a
+  infers its speech start and end from its output audio, and reports its billed session time. Its tools run on a
   separately billed `gpt-6-luna` backend. It reads server context updates slowly: 13 KB delayed a reply by
   about 20 seconds. A copied `voice-choices.toml` adds the `[[realtime]]` entries to
   offer them.
@@ -145,6 +145,23 @@
   for the gateway's new `peer.plan` before it starts a new session. A client's close with status 1000 or 1001 ends the session at once. The gateway closes with 1000
   when the session ends, and with 1001 when it shuts down, after which the browser starts a new session.
 - Web voice ignores a transport it does not know in the gateway's choices, instead of rejecting the catalog.
+- Voice gateways can stream a GPT-Live choice's audio straight between the client and OpenAI. Set
+  `media = "provider"` on the `[[realtime]]` entry with `provider = "openai"` and a `gpt-live-*` model; the
+  gateway rejects it for other models. The key stays in the gateway. The v3 choice then carries `media`
+  `provider`, and v2 `/choices` omits it. The gateway answers `session.setup` with a `peer.plan` whose
+  `remote` is `provider` and whose `dataChannels` lists the channels the client creates before its offer;
+  the client adds its microphone, plays the remote audio, and offers once. The gateway posts the offer to
+  OpenAI and returns its answer in `peer.answer`. The provider cannot renegotiate, so a failed provider peer
+  ends the session. Web and Android open these choices and ignore a choice whose `media` they do not know.
+- During provider media, web and Android send `peer.playback` every 100 ms while the control WebSocket is
+  open: the receiver's five jitter buffer counters, its audio energy and duration, and whether output is
+  audible. Reports stay outside the resume sequence: neither side counts them, and a resume replays none.
+  The gateway derives `speech.started` and `speech.ended` from them. On `turn.cancel` during speech
+  it sends `peer.output` with `muted: true`, and unmuted once the audio goes quiet; the clients mute and
+  unmute the remote audio accordingly.
+- Session usage carries `sessionSeconds`, the billed session time of providers that bill by time; GPT-Live
+  reports it, and `session.close` waits for its last report. Web and Android voice usage panels show it as
+  **Session time** in minutes and seconds, such as `30:34`.
 - Web and Android voice speak gateway v3. They declare an MCP tool `readOnly` and `async` when its annotations
   set `readOnlyHint: true`; every other tool, including native and frontend tools, stays sync. Android gateway
   voice in **Discover on demand** adds `query_service_tool`, declared `readOnly` and `async`: it calls only an
@@ -363,6 +380,9 @@
   on the control WebSocket with the `gomode.session.v3` subprotocol; handle `tool.cancel`; and stop reading
   `interrupted.source`, which v3 removes.
 - In `docs.gomode.dev/guide/voice.md`, change the closing line to the generated v3 API reference.
+- In `docs.gomode.dev/guide/voice.md`, under the configuration of realtime choices, document `media = "provider"`
+  for `gpt-live-*` choices: audio flows between the client and OpenAI, the key stays in the gateway, clients
+  report playback with `peer.playback`, and the usage shows the billed session time.
 - In `docs.gomode.dev/guide/voice.md`, **Audio and text modes**, in the paragraph on common voice instructions:
   the instructions end with the session language named in English, as the user's language and the reply
   language, after the MCP server instructions. Realtime models that have their own language settings also

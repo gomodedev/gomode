@@ -54,6 +54,11 @@ type fixture struct {
 	// a WebRTC session.
 	control *websocket.Conn
 	rtc     bool
+	// provider relays the production gateway's provider-media choice.
+	provider *providerRelay
+	// liveProvider sends the provider-media choice to OpenAI instead of the
+	// fake; ProviderMediaSessionTest's @ModelAcceptance case needs it.
+	liveProvider bool
 }
 
 // waitLocked returns with f.mu held, reporting false when the client abandons
@@ -136,6 +141,9 @@ binding.then(document => {
 	mux.HandleFunc("POST /fixture/cancel", f.handleCancel)
 	mux.HandleFunc("POST /fixture/interrupt", f.handleInterrupt)
 	mux.HandleFunc("POST /fixture/drop", f.handleDrop)
+	mux.HandleFunc("POST /fixture/provider-speak", f.withProvider((*providerRelay).handleSpeak))
+	mux.HandleFunc("POST /fixture/provider-cancel", f.withProvider((*providerRelay).handleCancel))
+	mux.HandleFunc("POST /fixture/provider-message", f.withProvider((*providerRelay).handleMessage))
 	mux.HandleFunc("GET /fixture/frontend", f.handleFrontend)
 	mux.HandleFunc("POST /fixture/frontend-published", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
@@ -201,11 +209,15 @@ type mcpParams struct {
 // The fixture's MCP tools. fixtureLookupTool is read-only, so clients declare
 // it readOnly and async. It answers only once its caller abandons the request, which
 // MCP's Streamable HTTP transport defines as cancellation, or after
-// lookupTimeout. fixtureNoteTool, without annotations, answers at once.
+// lookupTimeout. fixtureNoteTool and fixtureSecretWordTool, without
+// annotations, answer at once; the latter returns secretWord, which a real
+// model repeats.
 const (
-	fixtureLookupTool = "fixture_lookup"
-	fixtureNoteTool   = "fixture_note"
-	lookupTimeout     = time.Minute
+	fixtureLookupTool     = "fixture_lookup"
+	fixtureNoteTool       = "fixture_note"
+	fixtureSecretWordTool = "fixture_secret_word"
+	lookupTimeout         = time.Minute
+	secretWord            = "pineapple"
 )
 
 // fixtureTools are the tools/list tools.
@@ -219,6 +231,11 @@ var fixtureTools = []mcp.ToolDescriptor{
 	{
 		Name:        fixtureNoteTool,
 		Description: "Record a note on the fixture service.",
+		InputSchema: &jsonschema.Schema{Type: "object"},
+	},
+	{
+		Name:        fixtureSecretWordTool,
+		Description: "Return today's secret word.",
 		InputSchema: &jsonschema.Schema{Type: "object"},
 	},
 }
@@ -293,6 +310,12 @@ func (f *fixture) callTool(ctx context.Context, name string) (any, bool) {
 		case <-time.After(lookupTimeout):
 		}
 	case fixtureNoteTool:
+	case fixtureSecretWordTool:
+		return mcp.ToolCallResult{
+			ResultType:        mcp.ResultTypeComplete,
+			Content:           []mcp.ContentBlock{},
+			StructuredContent: map[string]string{"word": secretWord},
+		}, true
 	default:
 		return mcp.ToolCallResult{
 			ResultType: mcp.ResultTypeComplete,
@@ -577,8 +600,33 @@ func (f *fixture) handleStats(w http.ResponseWriter, _ *http.Request) {
 	stats.ProductionMicrophoneRates = append([]int{}, f.stats.ProductionMicrophoneRates...)
 	stats.MCPToolCalls = append([]string{}, f.stats.MCPToolCalls...)
 	stats.MCPToolCallsCancelled = append([]string{}, f.stats.MCPToolCallsCancelled...)
+	stats.ProviderSpeech = append([]string{}, f.stats.ProviderSpeech...)
+	stats.ProviderOutputPlayback = append([]jsontext.Value{}, f.stats.ProviderOutputPlayback...)
+	provider := f.provider
 	f.mu.Unlock()
+	stats.ProviderDataChannels = []string{}
+	if provider != nil {
+		if s := provider.latest(); s != nil {
+			stats.ProviderDataChannels = s.DataChannels()
+			stats.ProviderMicrophonePackets = s.MicrophonePackets()
+		}
+	}
 	f.writeJSON(w, stats)
+}
+
+// withProvider serves handler with the production gateway's fake provider, or
+// rejects the request without a production gateway.
+func (f *fixture) withProvider(handler func(*providerRelay, http.ResponseWriter, *http.Request)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		provider := f.provider
+		f.mu.Unlock()
+		if provider == nil {
+			http.Error(w, "no production gateway", http.StatusConflict)
+			return
+		}
+		handler(provider, w, r)
+	}
 }
 
 func (f *fixture) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -860,8 +908,9 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:0", "listen address")
 	productionAddr := flag.String("production-addr", "127.0.0.1:0", "production gateway listen address")
 	rtcIP := flag.String("rtc-ip", "", "host candidate address visible from the emulator (10.0.2.2)")
+	liveProvider := flag.Bool("live-provider", false, "send the provider-media choice to OpenAI with OPENAI_API_KEY, billing it")
 	flag.Parse()
-	f := &fixture{rtcIP: *rtcIP}
+	f := &fixture{rtcIP: *rtcIP, liveProvider: *liveProvider}
 	// The recorder exposes the bridge's session cleanup causes to tests. genai and
 	// genaipy log through the default logger.
 	log := slog.New(productionRecorder{Handler: slog.NewTextHandler(os.Stderr, nil), fixture: f})

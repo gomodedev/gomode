@@ -44,7 +44,9 @@ import {
   MessageKindInterrupted,
   MessageKindPeerAnswer,
   MessageKindPeerOffer,
+  MessageKindPeerOutput,
   MessageKindPeerPlan,
+  MessageKindPeerPlayback,
   MessageKindSessionReady,
   MessageKindSessionStatus,
   MessageKindSessionUsage,
@@ -61,6 +63,10 @@ import {
   TurnStateIdle,
   TurnStateThinking,
   PeerRemoteGateway,
+  PeerRemoteProvider,
+  type PeerOutput,
+  type PeerPlayback,
+  type PeerRemote,
   type ServiceAuthorization,
   type VoiceChoice,
   type VoiceChoicesResp,
@@ -102,6 +108,8 @@ const ICE_HOST_CANDIDATE_GRACE_MS = 1000;
  * the session starts over. The gateway declares its end failed about 10 s after media stops.
  */
 const PEER_RECOVERY_MS = 20_000;
+/** The interval of peer.playback reports for a peer whose remote is the provider. */
+const PLAYBACK_REPORT_MS = 100;
 /** How long a disconnected peer connection may recover before a session that is not ready starts over. */
 const ICE_DISCONNECTED_GRACE_MS = 5000;
 /** Control WebSocket close codes after which a new session may succeed. */
@@ -499,6 +507,8 @@ function savedVoiceChoice(origin: string, transport: VoiceTransport): string | n
 }
 
 const VOICE_TRANSPORTS: readonly VoiceTransport[] = ["text", "webrtc"];
+/** The remote ends of a webrtc media peer that this client supports. */
+const PEER_REMOTES: readonly PeerRemote[] = [PeerRemoteGateway, PeerRemoteProvider];
 
 /**
  * Who speaks replies in the parts setup: a speech location, or "off", which plays no sound at all.
@@ -737,18 +747,28 @@ type ValidatedVoiceChoices = Omit<VoiceChoicesResp, "choices" | "defaults"> & {
   defaults: NonNullable<VoiceChoicesResp["defaults"]>;
 };
 
-// A newer gateway may advertise transports this client lacks: drop them, their defaults, and
-// choices left without a transport.
+// A newer gateway may advertise transports or webrtc media this client lacks: drop them, their
+// defaults, and choices left without a transport.
 function knownTransports(value: VoiceChoicesResp): VoiceChoicesResp {
   if (!Array.isArray(value.choices) || !Array.isArray(value.defaults)) return value;
+  // Choices whose webrtc transport names media this client does not support.
+  const unknownMedia = new Set<string>();
   const choices = value.choices.flatMap((choice) => {
     if (choice === null || typeof choice !== "object" || !Array.isArray(choice.transports)) return [choice];
-    const transports = choice.transports.filter((transport) => VOICE_TRANSPORTS.includes(transport));
+    const supportedMedia = choice.media === undefined || PEER_REMOTES.includes(choice.media);
+    if (!supportedMedia) unknownMedia.add(choice.id);
+    const transports = choice.transports.filter(
+      (transport) => VOICE_TRANSPORTS.includes(transport) && (transport !== "webrtc" || supportedMedia),
+    );
     if (transports.length === 0) return choice.transports.length === 0 ? [choice] : [];
     return [{ ...choice, transports }];
   });
   const defaults = value.defaults.filter(
-    (fallback) => fallback === null || typeof fallback !== "object" || VOICE_TRANSPORTS.includes(fallback.transport),
+    (fallback) =>
+      fallback === null ||
+      typeof fallback !== "object" ||
+      (VOICE_TRANSPORTS.includes(fallback.transport) &&
+        !(fallback.transport === "webrtc" && unknownMedia.has(fallback.id))),
   );
   return { ...value, choices, defaults };
 }
@@ -843,6 +863,10 @@ class VoiceConnection {
   /** The media peer connection of the current peer.plan, null before the first plan and for text. */
   pc: RTCPeerConnection | null = null;
   planID: string | null = null;
+  /** Sends peer.playback while the current plan's remote is the provider. */
+  playbackTimer: ReturnType<typeof setInterval> | null = null;
+  /** Whether peer.output muted the current plan's remote audio. */
+  outputMuted = false;
   /** Falls back to a new session when a failed peer connection gets no new plan. */
   peerRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
   /** Commits the first microphone route once a peer connection sends it. */
@@ -872,8 +896,14 @@ class VoiceConnection {
     if (!this.lifetime.signal.aborted) this.setupTimer = setTimeout(callback, SETUP_TIMEOUT_MS);
   }
 
+  stopPlaybackReports(): void {
+    if (this.playbackTimer !== null) clearInterval(this.playbackTimer);
+    this.playbackTimer = null;
+  }
+
   dispose(): void {
     this.lifetime.abort();
+    this.stopPlaybackReports();
     this.stopObservingNetwork?.();
     this.stopObservingNetwork = null;
     this.clearSetupTimer();
@@ -2143,7 +2173,10 @@ export class VoiceSession {
    * completes. A later plan replaces the peer connection.
    */
   private async _applyPeerPlan(attempt: VoiceConnection, channel: ControlChannel, plan: PeerPlan): Promise<void> {
-    if (plan.remote !== PeerRemoteGateway) throw new Error(`Unsupported voice media plan: ${String(plan.remote)}`);
+    if (!PEER_REMOTES.includes(plan.remote)) throw new Error(`Unsupported voice media plan: ${String(plan.remote)}`);
+    const provider = plan.remote === PeerRemoteProvider;
+    attempt.stopPlaybackReports();
+    attempt.outputMuted = false;
     attempt.pc?.close();
     attempt.speaker?.pause();
     if (attempt.speaker !== null) attempt.speaker.srcObject = null;
@@ -2160,6 +2193,8 @@ export class VoiceSession {
     } else {
       pc.addTransceiver("audio", { direction: "recvonly" });
     }
+    // The remote end owns these channels; the client only negotiates them.
+    for (const channelSpec of plan.dataChannels ?? []) pc.createDataChannel(channelSpec.label);
     const inputInstalled = attempt.inputInstalled;
     attempt.inputInstalled = null;
     if (inputInstalled !== null) {
@@ -2172,6 +2207,7 @@ export class VoiceSession {
       const audio = new Audio();
       attempt.speaker = audio;
       audio.srcObject = evt.streams[0] ?? new MediaStream([evt.track]);
+      audio.muted = attempt.outputMuted;
       this._audioRoutes.speakerAttached();
       void this.resumeAudio();
     };
@@ -2191,12 +2227,14 @@ export class VoiceSession {
           if (state === "failed") attempt.clearSetupTimer();
           this._scheduleReconnect(attempt, `WebRTC ICE ${state}`, state === "failed" ? 0 : ICE_DISCONNECTED_GRACE_MS);
         } else if (attempt.peerRecoveryTimer === null) {
-          // The gateway sends a new plan when its end of the peer fails; without one, start over.
+          // The gateway sends a new plan when its end of the peer fails; without one, start over. A
+          // provider remote cannot renegotiate, so only a disconnected peer gets time to recover.
+          const wait = !provider ? PEER_RECOVERY_MS : state === "failed" ? 0 : ICE_DISCONNECTED_GRACE_MS;
           attempt.peerRecoveryTimer = setTimeout(() => {
             attempt.peerRecoveryTimer = null;
             if (this._ownsConnection(attempt) && attempt.pc === pc)
               this._scheduleReconnect(attempt, `WebRTC ICE ${pc.iceConnectionState}`, 0);
-          }, PEER_RECOVERY_MS);
+          }, wait);
         }
       }
     };
@@ -2205,6 +2243,76 @@ export class VoiceSession {
     attempt.offerSDP = offerSDP;
     const offer: PeerOffer = { kind: MessageKindPeerOffer, planID: plan.id, sdp: offerSDP };
     this._sendOn(channel, JSON.stringify(offer), VOICE_MESSAGE_DELIVERY_ERROR);
+    if (provider) this._reportPlayback(attempt, channel, pc, plan.id);
+  }
+
+  /**
+   * Sends peer.playback every PLAYBACK_REPORT_MS while pc stays the current peer: the gateway does
+   * not see the provider's audio and derives speech events from these reports.
+   */
+  private _reportPlayback(
+    attempt: VoiceConnection,
+    channel: ControlChannel,
+    pc: RTCPeerConnection,
+    planID: string,
+  ): void {
+    let pending = false;
+    attempt.playbackTimer = setInterval(() => {
+      // A slow getStats() skips ticks rather than stacking reports.
+      if (pending) return;
+      pending = true;
+      void this._sendPlayback(attempt, channel, pc, planID).finally(() => {
+        pending = false;
+      });
+    }, PLAYBACK_REPORT_MS);
+  }
+
+  private async _sendPlayback(
+    attempt: VoiceConnection,
+    channel: ControlChannel,
+    pc: RTCPeerConnection,
+    planID: string,
+  ): Promise<void> {
+    const receiver = pc.getReceivers().find((candidate) => candidate.track.kind === "audio");
+    if (receiver === undefined) return;
+    let stats: RTCStatsReport;
+    try {
+      stats = await receiver.getStats();
+    } catch (error) {
+      // Closing the peer connection rejects a pending getStats().
+      if (this._ownsChannel(attempt, channel) && attempt.pc === pc)
+        console.warn("Could not read playback stats", error);
+      return;
+    }
+    if (!this._ownsChannel(attempt, channel) || attempt.pc !== pc) return;
+    let inbound: RTCInboundRtpStreamStats | null = null;
+    stats.forEach((entry: RTCStats) => {
+      const candidate = entry as RTCInboundRtpStreamStats;
+      if (candidate.type === "inbound-rtp" && candidate.kind === "audio") inbound = candidate;
+    });
+    if (inbound === null) return;
+    const counters: RTCInboundRtpStreamStats = inbound;
+    const speaker = attempt.speaker;
+    const report: PeerPlayback = {
+      kind: MessageKindPeerPlayback,
+      planID,
+      jitterBufferEmittedCount: counters.jitterBufferEmittedCount ?? 0,
+      removedSamplesForAcceleration: counters.removedSamplesForAcceleration ?? 0,
+      insertedSamplesForDeceleration: counters.insertedSamplesForDeceleration ?? 0,
+      concealedSamples: counters.concealedSamples ?? 0,
+      totalSamplesReceived: counters.totalSamplesReceived ?? 0,
+      totalAudioEnergy: counters.totalAudioEnergy ?? 0,
+      totalSamplesDuration: counters.totalSamplesDuration ?? 0,
+      audible: speaker !== null && !speaker.muted && !speaker.paused,
+    };
+    channel.sendUnsequenced(JSON.stringify(report));
+  }
+
+  /** Mutes or unmutes the current plan's remote audio, as peer.output asks. */
+  private _applyPeerOutput(attempt: VoiceConnection, output: PeerOutput): void {
+    if (output.planID !== attempt.planID) return;
+    attempt.outputMuted = output.muted;
+    if (attempt.speaker !== null) attempt.speaker.muted = output.muted;
   }
 
   private async _acceptPeerAnswer(attempt: VoiceConnection, answer: PeerAnswer): Promise<void> {
@@ -2818,6 +2926,10 @@ export class VoiceSession {
     }
     if (env.kind === MessageKindPeerAnswer) {
       await this._acceptPeerAnswer(attempt, JSON.parse(text) as PeerAnswer);
+      return;
+    }
+    if (env.kind === MessageKindPeerOutput) {
+      this._applyPeerOutput(attempt, JSON.parse(text) as PeerOutput);
       return;
     }
     if (env.kind === MessageKindSessionUsage) {

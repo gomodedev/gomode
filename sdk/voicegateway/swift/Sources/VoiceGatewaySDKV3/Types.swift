@@ -99,12 +99,14 @@ public struct MessageKind: Codable, Equatable, Hashable {
     public static let SessionClose = MessageKind("session.close")
     public static let SessionResume = MessageKind("session.resume")
     public static let PeerOffer = MessageKind("peer.offer")
+    public static let PeerPlayback = MessageKind("peer.playback")
     public static let SessionReady = MessageKind("session.ready")
     public static let SessionStatus = MessageKind("session.status")
     public static let SessionResumed = MessageKind("session.resumed")
     public static let SessionUsage = MessageKind("session.usage")
     public static let PeerPlan = MessageKind("peer.plan")
     public static let PeerAnswer = MessageKind("peer.answer")
+    public static let PeerOutput = MessageKind("peer.output")
     public static let TranscriptDelta = MessageKind("transcript.delta")
     public static let TranscriptDraft = MessageKind("transcript.draft")
     public static let AssistantTextDelta = MessageKind("assistant.text.delta")
@@ -137,6 +139,7 @@ public struct PeerRemote: Codable, Equatable, Hashable {
     public init(_ value: String) { self.value = value }
 
     public static let Gateway = PeerRemote("gateway")
+    public static let Provider = PeerRemote("provider")
 
     public static func other(_ value: String) -> PeerRemote { PeerRemote(value) }
 
@@ -301,14 +304,20 @@ public struct VoiceChoice: Codable {
     public let speechModes: [SpeechConfig]?
     /// Composable allows independent recognition and synthesis model selections.
     public let composable: Bool?
+    /// Media is the remote end of the media peer of the webrtc transport:
+    /// gateway or provider. Omitted when the choice does not offer webrtc.
+    /// Clients ignore a choice whose media they do not support, as they ignore
+    /// an unknown transport.
+    public let media: PeerRemote?
 
-    public init(id: String, label: String, transports: [VoiceTransport], voices: [Voice]? = nil, speechModes: [SpeechConfig]? = nil, composable: Bool? = nil) {
+    public init(id: String, label: String, transports: [VoiceTransport], voices: [Voice]? = nil, speechModes: [SpeechConfig]? = nil, composable: Bool? = nil, media: PeerRemote? = nil) {
         self.id = id
         self.label = label
         self.transports = transports
         self.voices = voices
         self.speechModes = speechModes
         self.composable = composable
+        self.media = media
     }
 }
 
@@ -737,21 +746,42 @@ public struct ICEServer: Codable {
     }
 }
 
+/// PeerDataChannel is one data channel the client creates on a media peer
+/// connection, with default parameters: ordered, reliable and negotiated
+/// in-band. The client neither reads nor writes it.
+public struct PeerDataChannel: Codable {
+    /// Label is the channel label.
+    public let label: String
+
+    public init(label: String) {
+        self.label = label
+    }
+}
+
 /// PeerPlan is a gateway message that asks the client to open a media peer
 /// connection.
 ///
-/// The gateway sends one after session.setup for a WebRTC session. The client
-/// creates an RTCPeerConnection with ICEServers, adds its microphone track
-/// disabled when the session recognizes speech on the gateway, otherwise a
-/// receive-only audio transceiver, creates an offer, waits until ICE gathering
-/// completes, and sends peer.offer. The gateway answers with peer.answer.
-/// session.ready follows once the gateway's model is ready and the peer
-/// connection is connected; the client enables its microphone track then.
+/// The gateway sends one for a WebRTC session: after session.setup when the
+/// remote is the gateway, and once the provider session is prepared when the
+/// remote is the provider. The client creates an RTCPeerConnection with
+/// ICEServers, adds its microphone track disabled when the session recognizes
+/// speech on the gateway or the remote is the provider, otherwise a
+/// receive-only audio transceiver, creates each of DataChannels, creates an
+/// offer, waits until ICE gathering completes, and sends peer.offer. The
+/// gateway answers with peer.answer. session.ready follows once the gateway's
+/// model is ready and, when the remote is the gateway, the peer connection is
+/// connected; the client enables its microphone track then.
+///
+/// When the remote is the provider, the client plays the peer's remote audio
+/// track, reports its playback with peer.playback, and applies peer.output. The
+/// gateway does not see the audio, so it derives speech.started and
+/// speech.ended from those reports.
 ///
 /// The gateway sends a new plan with a new ID to replace the peer connection,
 /// such as after its ICE connection fails. The client closes the previous peer
 /// connection and answers the new plan as the first one; the session and its
-/// conversation continue.
+/// conversation continue. A provider that cannot renegotiate media gets no new
+/// plan: when its peer connection fails, the provider ends the session.
 public struct PeerPlan: Codable {
     /// Kind is "peer.plan".
     public let kind: MessageKind
@@ -763,12 +793,16 @@ public struct PeerPlan: Codable {
     /// ICEServers lists the ICE servers the client configures. Empty means none:
     /// the client gathers host candidates only.
     public let iceServers: [ICEServer]?
+    /// DataChannels lists the data channels the client creates before its
+    /// offer. Empty means none.
+    public let dataChannels: [PeerDataChannel]?
 
-    public init(kind: MessageKind, id: String, remote: PeerRemote, iceServers: [ICEServer]? = nil) {
+    public init(kind: MessageKind, id: String, remote: PeerRemote, iceServers: [ICEServer]? = nil, dataChannels: [PeerDataChannel]? = nil) {
         self.kind = kind
         self.id = id
         self.remote = remote
         self.iceServers = iceServers
+        self.dataChannels = dataChannels
     }
 }
 
@@ -795,16 +829,90 @@ public struct PeerAnswer: Codable {
     public let kind: MessageKind
     /// PlanID is the peer.plan ID of the offer.
     public let planID: String
-    /// SDP is the gateway's answer, to apply as the remote description. When
-    /// the session's model takes microphone audio below 48 kHz, its Opus fmtp
-    /// requests that rate as RFC 7587 maxplaybackrate, which caps the client's
-    /// encoder from the first packet.
+    /// SDP is the remote end's answer, to apply as the remote description.
+    /// When the remote is the gateway and the session's model takes microphone
+    /// audio below 48 kHz, its Opus fmtp requests that rate as RFC 7587
+    /// maxplaybackrate, which caps the client's encoder from the first packet.
     public let sdp: String
 
     public init(kind: MessageKind, planID: String, sdp: String) {
         self.kind = kind
         self.planID = planID
         self.sdp = sdp
+    }
+}
+
+/// PeerPlayback is a client message that reports the playback of the remote
+/// audio track of a peer.plan whose remote is the provider.
+///
+/// The client sends one every 100 ms while the peer connection has inbound
+/// audio statistics and a control WebSocket carries the session; otherwise it
+/// drops the report. Reports are outside the resume sequence: the client
+/// neither counts nor stores them for replay, and session.resumed's received
+/// excludes them. The counters are the
+/// cumulative values of the track's RTCInboundRtpStreamStats, as
+/// RTCRtpReceiver.getStats() reports them
+/// (https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe
+/// the audio the provider sent, whether or not the client plays it.
+public struct PeerPlayback: Codable {
+    /// Kind must be "peer.playback".
+    public let kind: MessageKind
+    /// PlanID is the peer.plan ID of the peer connection.
+    public let planID: String
+    /// JitterBufferEmittedCount counts the samples the jitter buffer emitted.
+    public let jitterBufferEmittedCount: Int
+    /// RemovedSamplesForAcceleration counts the samples playout removed to
+    /// catch up.
+    public let removedSamplesForAcceleration: Int
+    /// InsertedSamplesForDeceleration counts the samples playout inserted to
+    /// slow down.
+    public let insertedSamplesForDeceleration: Int
+    /// ConcealedSamples counts the samples concealed for lost or late packets.
+    public let concealedSamples: Int
+    /// TotalSamplesReceived counts the samples decoded from received packets.
+    public let totalSamplesReceived: Int
+    /// TotalAudioEnergy sums, over the played samples, the square of their
+    /// audio level, a linear value from 0 to 1, times their duration.
+    public let totalAudioEnergy: Double
+    /// TotalSamplesDuration is the duration of the played samples in seconds.
+    public let totalSamplesDuration: Double
+    /// Audible reports that the client plays the audio to an output: false
+    /// while peer.output mutes it.
+    public let audible: Bool
+
+    public init(kind: MessageKind, planID: String, jitterBufferEmittedCount: Int, removedSamplesForAcceleration: Int, insertedSamplesForDeceleration: Int, concealedSamples: Int, totalSamplesReceived: Int, totalAudioEnergy: Double, totalSamplesDuration: Double, audible: Bool) {
+        self.kind = kind
+        self.planID = planID
+        self.jitterBufferEmittedCount = jitterBufferEmittedCount
+        self.removedSamplesForAcceleration = removedSamplesForAcceleration
+        self.insertedSamplesForDeceleration = insertedSamplesForDeceleration
+        self.concealedSamples = concealedSamples
+        self.totalSamplesReceived = totalSamplesReceived
+        self.totalAudioEnergy = totalAudioEnergy
+        self.totalSamplesDuration = totalSamplesDuration
+        self.audible = audible
+    }
+}
+
+/// PeerOutput is a gateway message that mutes or unmutes the playback of the
+/// remote audio track of a peer.plan whose remote is the provider. Playback
+/// starts unmuted.
+///
+/// The gateway mutes the assistant's speech when the client sends turn.cancel
+/// while it plays, since the provider may not stop it, and unmutes once the
+/// provider's audio turns quiet.
+public struct PeerOutput: Codable {
+    /// Kind is "peer.output".
+    public let kind: MessageKind
+    /// PlanID is the peer.plan ID of the peer connection.
+    public let planID: String
+    /// Muted silences the remote audio while true.
+    public let muted: Bool
+
+    public init(kind: MessageKind, planID: String, muted: Bool) {
+        self.kind = kind
+        self.planID = planID
+        self.muted = muted
     }
 }
 
@@ -854,12 +962,17 @@ public struct TokenUsage: Codable {
     public let cachedTokens: Int?
     /// ReasoningTokens is the reported reasoning breakdown.
     public let reasoningTokens: Int?
+    /// SessionSeconds is the billed session duration in seconds, reported by a
+    /// provider that bills realtime sessions by time. It is a session total,
+    /// absent from LastResponse and ResponseUsage.
+    public let sessionSeconds: Double?
 
-    public init(inputTokens: Int? = nil, outputTokens: Int? = nil, cachedTokens: Int? = nil, reasoningTokens: Int? = nil) {
+    public init(inputTokens: Int? = nil, outputTokens: Int? = nil, cachedTokens: Int? = nil, reasoningTokens: Int? = nil, sessionSeconds: Double? = nil) {
         self.inputTokens = inputTokens
         self.outputTokens = outputTokens
         self.cachedTokens = cachedTokens
         self.reasoningTokens = reasoningTokens
+        self.sessionSeconds = sessionSeconds
     }
 }
 

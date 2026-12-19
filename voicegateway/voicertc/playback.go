@@ -1,8 +1,13 @@
-// Byte-positioned speech boundaries owned by the paced RTP playback loop.
+// Assistant speech boundaries: byte-positioned in the paced RTP playback loop, or derived from provider-media playback reports.
 
 package voicertc
 
-import voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
+import (
+	"fmt"
+	"math"
+
+	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
+)
 
 // backendSpeechSink opts native realtime speech into common playback events.
 // Generation completion queues a boundary; it does not mean PCM has played.
@@ -69,3 +74,110 @@ func (p *assistantSpeechPlayback) tick(frameAvailable bool) []voicev3.MessageKin
 }
 
 func (p *assistantSpeechPlayback) pending() bool { return p.played < p.queued || p.inflight != 0 }
+
+// Speech thresholds of provider-media playback reports.
+//
+// One gpt-live-1.2 session of TestSmokeGPTLiveProviderMedia (2026-12-19), whose
+// gateway logs each report interval at debug as "voicertc: provider playback",
+// supports both values: the 100 ms intervals before speech peaked at a level
+// of 0.003, speech ran from 0.08 to 0.24 with its onset and fade crossing
+// 0.01, and the pause between the reply's two sentences lasted 0.3 s. Rerun it
+// to recalibrate for another model or voice.
+const (
+	// playbackSpeechLevel is the mean audio level above which a report
+	// interval carries speech: about -40 dBFS. libwebrtc derives the level of
+	// each 10 ms block from its peak sample, so decoded silence stays far
+	// below it.
+	playbackSpeechLevel = 0.01
+	// playbackSpeechTail is the quiet audio, in seconds, that ends assistant
+	// speech, as assistantSpeechTail does for gateway media.
+	playbackSpeechTail = 1.0
+)
+
+// providerPlayback derives the assistant's speech.started and speech.ended
+// from the peer.playback reports of a provider-media client, and mutes the
+// provider's speech that a turn.cancel interrupts until that speech ends.
+//
+// The provider's audio is speech while the audio level of the reported
+// intervals exceeds playbackSpeechLevel, and for playbackSpeechTail of audio
+// after it. The client hears speech while it is speech, audible and not
+// muted; speech.started and speech.ended mark that. The session's control
+// worker owns it.
+type providerPlayback struct {
+	// planID is the session's one provider plan.
+	planID string
+	// last is the previous report of planID, valid when have is set.
+	last voicev3.PeerPlayback
+	have bool
+	// loud reports provider speech; quiet is the audio time, in seconds,
+	// since its last loud interval.
+	loud  bool
+	quiet float64
+	// speaking reports that speech.started was sent without its speech.ended.
+	speaking bool
+	// muted reports that peer.output muted the plan's audio.
+	muted bool
+	// level and interval are the audio level and the duration, in seconds, of
+	// the interval the last report closed; interval is 0 when it set the
+	// baseline. They feed the calibration log.
+	level, interval float64
+}
+
+// report folds r into the state and returns the gateway messages it causes,
+// in order. A report for another plan is a client error.
+func (p *providerPlayback) report(r *voicev3.PeerPlayback) ([]any, error) {
+	if r.PlanID != p.planID {
+		return nil, fmt.Errorf("peer.playback for plan %q, want %q", r.PlanID, p.planID)
+	}
+	prev, have := p.last, p.have
+	p.last = *r
+	p.have = true
+	dd := r.TotalSamplesDuration - prev.TotalSamplesDuration
+	de := r.TotalAudioEnergy - prev.TotalAudioEnergy
+	// A first report, or counters that went backwards, only set the baseline.
+	p.level, p.interval = 0, 0
+	if have && dd > 0 && de >= 0 {
+		p.level, p.interval = math.Sqrt(de/dd), dd
+		if de/dd > playbackSpeechLevel*playbackSpeechLevel {
+			p.loud = true
+			p.quiet = 0
+		} else if p.loud {
+			p.quiet += dd
+			if p.quiet >= playbackSpeechTail {
+				p.loud = false
+			}
+		}
+	}
+	var out []any
+	if p.muted && !p.loud {
+		p.muted = false
+		out = append(out, &voicev3.PeerOutput{Kind: voicev3.MessageKindPeerOutput, PlanID: p.planID, Muted: false})
+	}
+	return p.update(out, r.Audible), nil
+}
+
+// cancel mutes the provider's speech, if any, until it ends, and returns the
+// gateway messages it causes, in order: peer.output, speech.ended and
+// interrupted.
+func (p *providerPlayback) cancel() []any {
+	if !p.loud || p.muted {
+		return nil
+	}
+	p.muted = true
+	out := p.update([]any{&voicev3.PeerOutput{Kind: voicev3.MessageKindPeerOutput, PlanID: p.planID, Muted: true}}, false)
+	return append(out, &voicev3.Interrupted{Kind: voicev3.MessageKindInterrupted})
+}
+
+// update appends to out the speech event that a change of what the client
+// hears causes.
+func (p *providerPlayback) update(out []any, audible bool) []any {
+	speaking := p.loud && audible && !p.muted
+	if speaking == p.speaking {
+		return out
+	}
+	p.speaking = speaking
+	if speaking {
+		return append(out, &voicev3.SpeechStarted{Kind: voicev3.MessageKindSpeechStarted, Speaker: voicev3.SpeakerAssistant})
+	}
+	return append(out, &voicev3.SpeechEnded{Kind: voicev3.MessageKindSpeechEnded, Speaker: voicev3.SpeakerAssistant})
+}

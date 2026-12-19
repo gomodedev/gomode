@@ -169,6 +169,39 @@ func TestNewBridge(t *testing.T) {
 		}
 	})
 
+	t.Run("provider media", func(t *testing.T) {
+		t.Parallel()
+		t.Run("valid", func(t *testing.T) {
+			t.Parallel()
+			cfg := voicegateway.ResolvedConfig{Runtime: testRuntime, Realtime: []voicegateway.RealtimeConfig{
+				{ID: "gateway", Label: "Gateway", Provider: "openai", Model: "gpt-live-1.2", Media: voicegateway.RealtimeMediaGateway},
+				{ID: "provider", Label: "Provider", Provider: "openai", Model: "gpt-live-1.2", Media: voicegateway.RealtimeMediaProvider},
+			}}
+			bridge, err := NewBridge(t.Context(), testlog.New(t), &cfg, configdata.WebRTC{DisableUPnP: true}, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { bridge.CloseAll(t.Context()) })
+			choices := bridge.VoiceChoices().Choices
+			if choices[0].Media != voicev3.PeerRemoteGateway || choices[1].Media != voicev3.PeerRemoteProvider {
+				t.Fatalf("media = %q and %q", choices[0].Media, choices[1].Media)
+			}
+			if _, _, err := bridge.HandleChoiceOffer(t.Context(), "v=0\r\nm=audio ", "provider"); err == nil || !strings.Contains(err.Error(), "provider media") {
+				t.Fatalf("v2 offer = %v, want rejected", err)
+			}
+		})
+		t.Run("error", func(t *testing.T) {
+			t.Parallel()
+			// OpenAI accepts WebRTC peers for GPT-Live models only.
+			cfg := voicegateway.ResolvedConfig{Runtime: testRuntime, Realtime: []voicegateway.RealtimeConfig{
+				{ID: "realtime", Label: "Realtime", Provider: "openai", Model: "gpt-realtime-2.1-mini", Media: voicegateway.RealtimeMediaProvider},
+			}}
+			if _, err := NewBridge(t.Context(), testlog.New(t), &cfg, configdata.WebRTC{DisableUPnP: true}, t.TempDir()); err == nil || !strings.Contains(err.Error(), "does not accept WebRTC peers") {
+				t.Fatalf("NewBridge = %v, want the choice rejected", err)
+			}
+		})
+	})
+
 	t.Run("text-only pipeline", func(t *testing.T) {
 		t.Parallel()
 		llmServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

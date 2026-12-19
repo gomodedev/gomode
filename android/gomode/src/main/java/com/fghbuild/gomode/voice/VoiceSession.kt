@@ -18,8 +18,8 @@
 // gathered a usable candidate, and whose answer comes in peer.answer. session.ready follows once
 // media connects, and only then does the microphone track transmit. A network change resumes the
 // control WebSocket and keeps the conversation. A peer whose ICE fails after session.ready waits
-// PEER_RECOVERY_MS for the gateway's next plan, then starts a new session; before session.ready, it
-// starts one at once.
+// PEER_RECOVERY_MS for the gateway's next plan, then starts a new session; before session.ready, or
+// when the plan's remote is the provider, which cannot renegotiate, it starts one at once.
 //
 // A session whose setup has speech off (VoiceSetupPreference.speechOff) pins it when it starts, so
 // a later settings change waits for the next session. It owns speech as device speech does, so the
@@ -67,7 +67,9 @@ import com.fghbuild.voicegateway.sdk.v3.MessageEnvelope
 import com.fghbuild.voicegateway.sdk.v3.MessageKind
 import com.fghbuild.voicegateway.sdk.v3.PeerAnswer
 import com.fghbuild.voicegateway.sdk.v3.PeerOffer
+import com.fghbuild.voicegateway.sdk.v3.PeerOutput
 import com.fghbuild.voicegateway.sdk.v3.PeerPlan
+import com.fghbuild.voicegateway.sdk.v3.PeerPlayback
 import com.fghbuild.voicegateway.sdk.v3.PeerRemote
 import com.fghbuild.voicegateway.sdk.v3.ReasoningDelta
 import com.fghbuild.voicegateway.sdk.v3.SessionSetup
@@ -121,6 +123,8 @@ import org.webrtc.RtpReceiver
 import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
+import org.webrtc.audio.AudioDeviceModule
+import org.webrtc.audio.JavaAudioDeviceModule
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.Inet6Address
@@ -324,9 +328,20 @@ internal class VoiceSession(
 
     // The current peer.plan; peerConnection belongs to it.
     private var planID: String? = null
+
+    // The data channels a provider plan lists, and its playback reports and peer.output state.
+    private val planDataChannels = mutableListOf<org.webrtc.DataChannel>()
+    private var playbackJob: Job? = null
+    private var outputMuted = false
+
+    // Whether the current plan's remote is the provider, whose playback reports need the receiver's level counters.
+    private var providerPlan = false
     private var peerRecoveryJob: Job? = null
     private var pinnedVoice: GatewayVoiceSelection? = null
     private var pcFactory: PeerConnectionFactory? = null
+
+    // The factory's audio device module, kept to mute provider output after the receiver measures it.
+    private var audioDeviceModule: AudioDeviceModule? = null
     private var rtcAudioSource: org.webrtc.AudioSource? = null
     private var localAudioTrack: org.webrtc.AudioTrack? = null
     private var micLevelJob: Job? = null
@@ -385,6 +400,9 @@ internal class VoiceSession(
 
     // Whether the remote RTP track carries the speech that plays: gateway speech while voice hears no stream.
     private val gatewayPlays: Boolean get() = !clientSpeech && !hearsStream()
+
+    // Whether the remote RTP track plays: gateway speech that peer.output does not mute.
+    private val remotePlays: Boolean get() = gatewayPlays && !outputMuted
 
     // Whether the gateway reports that its speech plays, heard or not.
     private var gatewaySpeaking = false
@@ -551,9 +569,13 @@ internal class VoiceSession(
                         Logging.enableLogToDebugOutput(
                             if (debuggable) Logging.Severity.LS_INFO else Logging.Severity.LS_WARNING,
                         )
+                        // The factory builds this same module when given none; holding it lets provider output mute.
+                        val adm = JavaAudioDeviceModule.builder(appContext).createAudioDeviceModule()
+                        audioDeviceModule = adm
                         pcFactory =
                             PeerConnectionFactory
                                 .builder()
+                                .setAudioDeviceModule(adm)
                                 .setAudioProcessingFactory(RtcMicrophoneProcessing.acquire(state))
                                 .createPeerConnectionFactory()
                     }
@@ -656,7 +678,7 @@ internal class VoiceSession(
         attempt: Long,
         origin: ControlChannel,
     ) {
-        if (plan.remote != PeerRemote.Gateway) {
+        if (plan.remote != PeerRemote.Gateway && plan.remote != PeerRemote.Provider) {
             setError("Unsupported voice media plan: ${plan.remote}")
             return
         }
@@ -664,12 +686,13 @@ internal class VoiceSession(
         val factory = checkNotNull(pcFactory)
         releasePeer()
         planID = plan.id
+        providerPlan = plan.remote == PeerRemote.Provider
         lastIceGatheringState = "new"
         val iceServers = plan.iceServers.orEmpty().map { PeerConnection.IceServer.builder(it.urls).createIceServer() }
         val pc =
             factory.createPeerConnection(
                 PeerConnection.RTCConfiguration(iceServers),
-                createPeerConnectionObserver(attempt, plan.id),
+                createPeerConnectionObserver(attempt, plan.id, providerPlan),
             ) ?: run {
                 setError("Failed to create PeerConnection")
                 return
@@ -685,6 +708,11 @@ internal class VoiceSession(
         } else {
             addMicrophoneTrack(factory, pc, attempt)
         }
+        // A provider plan lists the channels its offer must carry; the gateway owns what they say.
+        for (planned in plan.dataChannels.orEmpty()) {
+            planDataChannels += checkNotNull(pc.createDataChannel(planned.label, org.webrtc.DataChannel.Init()))
+        }
+        if (providerPlan) startPlaybackReports(attempt, pc, plan.id)
         try {
             val offer = checkNotNull(awaitSdp("Create offer") { pc.createOffer(it, MediaConstraints()) })
             setLocalDescriptionAndWaitForICE(pc, offer, startupTimingOwner)
@@ -796,6 +824,7 @@ internal class VoiceSession(
     private fun createPeerConnectionObserver(
         attempt: Long,
         plan: String,
+        provider: Boolean,
     ) = object : PeerConnection.Observer {
         private val network = networkMonitor.network.value
 
@@ -817,8 +846,9 @@ internal class VoiceSession(
                     PeerConnection.IceConnectionState.FAILED,
                     PeerConnection.IceConnectionState.DISCONNECTED,
                     -> {
-                        if (!voiceState.value.connected) {
-                            // Before session.ready no conversation is at stake: start over.
+                        if (!voiceState.value.connected || provider) {
+                            // Before session.ready no conversation is at stake, and a provider cannot
+                            // renegotiate, so the gateway sends no new plan: start over.
                             scheduleReconnect("WebRTC ICE $state", recoveryDelayMs(state))
                         } else if (peerRecoveryJob == null) {
                             // The gateway sends a new plan when its end of the peer fails; without one, start over.
@@ -882,8 +912,8 @@ internal class VoiceSession(
                 if (track is org.webrtc.AudioTrack) {
                     remoteAudioTrack = track
                     // Device speech owns output, or nothing plays; gateway audio then stays silent.
-                    track.setEnabled(gatewayPlays)
-                    Log.i(TAG, "WebRTC remote audio track enabled=$gatewayPlays")
+                    playRemoteAudio(remotePlays)
+                    Log.i(TAG, "WebRTC remote audio plays=$remotePlays")
                 }
             }
         }
@@ -910,6 +940,51 @@ internal class VoiceSession(
                     delay(MIC_LEVEL_POLL_MS)
                 }
             }
+    }
+
+    // Reports the remote audio's playout to the gateway, which derives the provider's speech events from it.
+    private fun startPlaybackReports(
+        attempt: Long,
+        pc: PeerConnection,
+        plan: String,
+    ) {
+        playbackJob?.cancel()
+        playbackJob =
+            scope.launch {
+                while (true) {
+                    delay(PEER_PLAYBACK_INTERVAL_MS)
+                    val result = CompletableDeferred<org.webrtc.RTCStatsReport>()
+                    pc.getStats { report -> result.complete(report) }
+                    val report = result.await()
+                    if (!ownsAttempt(attempt) || peerConnection !== pc) break
+                    val playback = peerPlayback(report, plan, audible = remoteAudioTrack != null && remotePlays)
+                    playback?.let {
+                        channel?.sendIfConnected(json.encodeToString(PeerPlayback.serializer(), it))
+                    }
+                }
+            }
+    }
+
+    // Applies the gateway's peer.output to the current plan's remote audio.
+    private fun applyPeerOutput(output: PeerOutput) {
+        if (output.planID != planID) return
+        outputMuted = output.muted
+        Log.i(TAG, "WebRTC remote audio muted=$outputMuted by the gateway")
+        playRemoteAudio(remotePlays)
+    }
+
+    // Plays or silences the remote audio track. A disabled track gets zero gain before libwebrtc measures its level
+    // (AudioRtpReceiver::Reconfigure, ChannelReceive::GetAudioFrameWithInfo), which would zero the energy that
+    // peer.playback reports; AudioTrack.setVolume applies the same gain. A provider plan therefore keeps its track
+    // enabled and mutes the audio device module, whose WebRtcAudioTrack writes zeros after the mixer pulled and
+    // measured the audio (stream-webrtc-android 1.3.10). Only the current plan's remote track plays through it.
+    private fun playRemoteAudio(plays: Boolean) {
+        val track = remoteAudioTrack ?: return
+        if (providerPlan) {
+            audioDeviceModule?.setSpeakerMute(!plays)
+        } else {
+            track.setEnabled(plays)
+        }
     }
 
     private fun stopMicLevelMonitoring() {
@@ -1128,9 +1203,16 @@ internal class VoiceSession(
         peerRecoveryJob?.cancel()
         peerRecoveryJob = null
         planID = null
+        if (providerPlan) audioDeviceModule?.setSpeakerMute(false)
+        providerPlan = false
         remoteAudioTrack = null
+        outputMuted = false
+        playbackJob?.cancel()
+        playbackJob = null
         stopMicLevelMonitoring()
         closePeerConnection()
+        planDataChannels.forEach { it.dispose() }
+        planDataChannels.clear()
         localAudioTrack?.dispose()
         localAudioTrack = null
         updateStreamCapture()
@@ -1197,6 +1279,8 @@ internal class VoiceSession(
         scope.cancel()
         pcFactory?.dispose()
         pcFactory = null
+        audioDeviceModule?.release()
+        audioDeviceModule = null
         RtcMicrophoneProcessing.release(state)
     }
 
@@ -1354,6 +1438,10 @@ internal class VoiceSession(
 
                 MessageKind.PeerAnswer -> {
                     acceptPeerAnswer(json.decodeFromString(PeerAnswer.serializer(), text))
+                }
+
+                MessageKind.PeerOutput -> {
+                    applyPeerOutput(json.decodeFromString(PeerOutput.serializer(), text))
                 }
 
                 MessageKind.SessionUsage -> {
@@ -1653,7 +1741,7 @@ internal class VoiceSession(
         speakerActive = false
         gatewaySpeaking = false
         speechOutput?.stop()
-        if (!clientSpeech) remoteAudioTrack?.setEnabled(false)
+        if (!clientSpeech) playRemoteAudio(false)
         voiceState.update {
             it.copy(
                 speaking = false,
@@ -1714,7 +1802,7 @@ internal class VoiceSession(
         }
         clientTurnIdle = false
         speakerActive = true
-        if (gatewayPlays) remoteAudioTrack?.setEnabled(true)
+        if (remotePlays) playRemoteAudio(true)
         if (!voiceState.value.speaking) stopClientListening()
     }
 
@@ -1735,9 +1823,9 @@ internal class VoiceSession(
         speechOutput?.silence(hearsStream())
         if (clientSpeech) return
         if (clientCancellation == ClientCancellation.NONE) {
-            remoteAudioTrack?.let {
-                it.setEnabled(gatewayPlays)
-                Log.i(TAG, "WebRTC remote audio track enabled=$gatewayPlays as voice hears the source")
+            if (remoteAudioTrack != null) {
+                playRemoteAudio(remotePlays)
+                Log.i(TAG, "WebRTC remote audio plays=$remotePlays as voice hears the source")
             }
         }
         val speaking = gatewaySpeaking && gatewayPlays

@@ -376,6 +376,17 @@
   margin-inline-end: 0.65em;
 }
 
+/* Conversation metrics after the token counts, such as session time, read as part of the same row. */
+.usageBody > .responseMetric {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+
+.tokenCounts + .responseMetric,
+.usageBody > .responseMetric + .responseMetric {
+  margin-inline-start: 0.65em;
+}
+
 .responseUsage {
   display: inline;
   margin-inline-start: 0.5em;

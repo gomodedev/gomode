@@ -29,6 +29,7 @@ export function mergeVoiceUsage(current: VoiceUsage | null, next: SessionUsage):
       outputTokens: count("outputTokens"),
       cachedTokens: count("cachedTokens"),
       reasoningTokens: count("reasoningTokens"),
+      sessionSeconds: count("sessionSeconds"),
     },
     latest: next,
   };

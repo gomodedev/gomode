@@ -34,6 +34,14 @@
 # effort.
 # Supported levels depend on the model. Omit it for models that reject effort.
 #
+# media on a [[realtime]] entry says where its audio flows:
+# - "gateway", the default: between the client and the gateway, which streams
+#   it to the model.
+# - "provider": over WebRTC between the client and the provider, while the
+#   gateway keeps the API key, posts the client's offer, and runs tools and
+#   context. The gateway refuses to start when the provider does not accept
+#   WebRTC peers for the model; OpenAI accepts them for gpt-live-* models.
+#
 # Prices checked 2026-11-05: USD, uncached input and output.
 
 # Managed LLMs, speech stages, and native llama.cpp audio load on first use.
@@ -101,6 +109,8 @@ id = "gpt-live"
 label = "GPT-Live 1.2"
 provider = "openai"
 model = "gpt-live-1.2"
+# Uncomment to stream audio straight to OpenAI instead of through the gateway.
+#media = "provider"
 
 [[realtime]]
 id = "moss-live"

@@ -41,6 +41,7 @@ import com.fghbuild.gomode.service.isTransientHTTPStatus
 import com.fghbuild.gomode.service.resolveServiceURL
 import com.fghbuild.gomode.service.serviceOrigin
 import com.fghbuild.voicegateway.sdk.v3.ApiClient
+import com.fghbuild.voicegateway.sdk.v3.PeerRemote
 import com.fghbuild.voicegateway.sdk.v3.SpeechConfig
 import com.fghbuild.voicegateway.sdk.v3.SpeechLocation
 import com.fghbuild.voicegateway.sdk.v3.Voice
@@ -493,8 +494,18 @@ internal suspend fun discoverVoiceChoices(
             ?: throw VoiceSetupException("Voice is not available for this service")
     val headers = gatewayMetadataHeaders(serviceURL, gatewayURL, bearerTokenFor)
     val catalog = ApiClient(gatewayURL, httpClient = httpClient).voiceChoices(headers)
-    return GatewayVoiceChoices(gatewayURL, catalog)
+    return GatewayVoiceChoices(gatewayURL, supportedVoiceChoices(catalog))
 }
+
+/** Drops the choices whose media peer this client cannot open, and the defaults that name them. */
+internal fun supportedVoiceChoices(catalog: VoiceChoicesResp): VoiceChoicesResp {
+    val choices = catalog.choices.filter { it.media == null || it.media in supportedPeerRemotes }
+    if (choices.size == catalog.choices.size) return catalog
+    val ids = choices.map { it.id }.toSet()
+    return catalog.copy(choices = choices, defaults = catalog.defaults.filter { it.id in ids })
+}
+
+private val supportedPeerRemotes = setOf(PeerRemote.Gateway, PeerRemote.Provider)
 
 /** The gateway's build version, or null when it reports none; a gateway without the info route throws. */
 internal suspend fun fetchVoiceGatewayVersion(

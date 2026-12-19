@@ -71,6 +71,23 @@ class FakePeerConnection extends EventTarget {
   }
 
   readonly addTransceiver = vi.fn();
+  readonly dataChannels: string[] = [];
+  /** The inbound-rtp audio statistics the receiver reports, null before any arrive. */
+  inbound: Record<string, unknown> | null = null;
+
+  createDataChannel(label: string): RTCDataChannel {
+    this.dataChannels.push(label);
+    return {} as RTCDataChannel;
+  }
+
+  getReceivers() {
+    return [
+      {
+        track: { kind: "audio" },
+        getStats: async () => new Map(this.inbound === null ? [] : [["inbound", this.inbound]]),
+      },
+    ];
+  }
 
   addTrack(track: MediaStreamTrack): void {
     this.addedTracks.push(track);
@@ -200,7 +217,7 @@ class FakeControlSocket {
         this.receive({
           kind: MessageKindPeerPlan,
           id: `plan-${++FakeControlSocket.plans}`,
-          remote: "gateway",
+          ...(providerMedia ? { remote: "provider", dataChannels: [{ label: "events" }] } : { remote: "gateway" }),
           ...(planICEServers === null ? {} : { iceServers: [{ urls: planICEServers }] }),
         }),
       );
@@ -249,6 +266,8 @@ let ticketRequests: TicketRequest[] = [];
 let ticketResponse: Promise<void> | null = null;
 let offeredVoices: string[] | null = null;
 let planICEServers: string[] | null = null;
+/** The fake gateway plans media with the provider as remote. */
+let providerMedia = false;
 let mixedSpeech = false;
 let independentSpeech = false;
 
@@ -273,6 +292,7 @@ beforeEach(() => {
   ticketResponse = null;
   offeredVoices = null;
   planICEServers = null;
+  providerMedia = false;
   mixedSpeech = false;
   independentSpeech = false;
   globalThis.fetch = async (input, init) => {
@@ -3590,9 +3610,109 @@ describe("VoiceSession", () => {
     const channel = FakeControlSocket.instances[0];
     ok(channel);
     const peers = FakePeerConnection.instances.length;
-    channel.receive({ kind: MessageKindPeerPlan, id: "plan-9", remote: "provider" });
-    await vi.waitFor(() => expect(session.issues.message("connection")).toBe("Unsupported voice media plan: provider"));
+    channel.receive({ kind: MessageKindPeerPlan, id: "plan-9", remote: "relay" });
+    await vi.waitFor(() => expect(session.issues.message("connection")).toBe("Unsupported voice media plan: relay"));
     expect(FakePeerConnection.instances).toHaveLength(peers);
+  });
+
+  it("plays a provider remote's audio, reports its playback, and applies peer.output", async () => {
+    providerMedia = true;
+    const speakers: Array<{ muted: boolean; paused: boolean }> = [];
+    vi.stubGlobal(
+      "Audio",
+      class {
+        muted = false;
+        paused = false;
+        srcObject: unknown = null;
+        constructor() {
+          speakers.push(this);
+        }
+        pause(): void {}
+        play(): Promise<void> {
+          return Promise.resolve();
+        }
+      },
+    );
+    vi.useFakeTimers();
+    const session = createVoiceSession();
+    try {
+      await session.connect();
+      const channel = await negotiated();
+      const pc = FakePeerConnection.last;
+      ok(pc);
+      expect(pc.dataChannels).toEqual(["events"]);
+      expect(pc.addedTracks).toHaveLength(1);
+      expect(channel.sentMessages().filter((msg) => msg.kind === MessageKindPeerOffer)).toHaveLength(1);
+      pc.ontrack?.call(pc as unknown as RTCPeerConnection, { streams: [{}] } as unknown as RTCTrackEvent);
+      expect(speakers).toHaveLength(1);
+      channel.receive({ kind: MessageKindSessionReady });
+      const playbacks = () => channel.sentMessages().filter((msg) => msg.kind === "peer.playback");
+      await vi.advanceTimersByTimeAsync(100);
+      // Without inbound statistics there is nothing to report.
+      expect(playbacks()).toEqual([]);
+      pc.inbound = {
+        type: "inbound-rtp",
+        kind: "audio",
+        jitterBufferEmittedCount: 4800,
+        removedSamplesForAcceleration: 1,
+        insertedSamplesForDeceleration: 2,
+        concealedSamples: 3,
+        totalSamplesReceived: 4900,
+        totalAudioEnergy: 0.5,
+        totalSamplesDuration: 0.1,
+      };
+      await vi.advanceTimersByTimeAsync(100);
+      expect(playbacks()).toEqual([
+        {
+          kind: "peer.playback",
+          planID: "plan-1",
+          jitterBufferEmittedCount: 4800,
+          removedSamplesForAcceleration: 1,
+          insertedSamplesForDeceleration: 2,
+          concealedSamples: 3,
+          totalSamplesReceived: 4900,
+          totalAudioEnergy: 0.5,
+          totalSamplesDuration: 0.1,
+          audible: true,
+        },
+      ]);
+      channel.receive({ kind: "peer.output", planID: "plan-1", muted: true });
+      expect(speakers[0]?.muted).toBe(true);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(playbacks()).toHaveLength(2);
+      expect(playbacks().at(-1)).toMatchObject({ audible: false });
+      // An output command for another plan changes nothing.
+      channel.receive({ kind: "peer.output", planID: "plan-0", muted: false });
+      expect(speakers[0]?.muted).toBe(true);
+      channel.receive({ kind: "peer.output", planID: "plan-1", muted: false });
+      expect(speakers[0]?.muted).toBe(false);
+      session.disconnect();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(playbacks()).toHaveLength(2);
+    } finally {
+      session.disconnect();
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts over at once when a provider remote's media fails", async () => {
+    providerMedia = true;
+    vi.useFakeTimers();
+    const session = createVoiceSession();
+    try {
+      await session.connect();
+      const channel = await negotiated();
+      channel.receive({ kind: MessageKindSessionReady });
+      const tickets = ticketRequests.length;
+      // A provider cannot renegotiate, so no new plan arrives.
+      triggerIceState("failed");
+      // Settle the new session's requests without letting PEER_RECOVERY_MS pass; waitFor would advance the clock.
+      for (let i = 0; i < 20 && ticketRequests.length === tickets; i++) await vi.advanceTimersByTimeAsync(0);
+      expect(ticketRequests.length).toBe(tickets + 1);
+    } finally {
+      session.disconnect();
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the microphone off until session.ready", async () => {

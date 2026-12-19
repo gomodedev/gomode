@@ -64,6 +64,37 @@ func TestRealtimeConfig(t *testing.T) {
 			}
 		})
 	})
+	t.Run("media", func(t *testing.T) {
+		t.Parallel()
+		t.Run("valid", func(t *testing.T) {
+			t.Parallel()
+			cfg := Config{Realtime: []RealtimeConfig{
+				{ID: "gateway", Label: "Gateway", Provider: "openai", Model: "gpt-live-1.2"},
+				{ID: "provider", Label: "Provider", Provider: "openai", Model: "gpt-live-1.2", Media: RealtimeMediaProvider},
+			}}
+			out, err := cfg.Resolve()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.Realtime[0].Media != RealtimeMediaGateway || out.Realtime[1].Media != RealtimeMediaProvider {
+				t.Fatalf("media = %q and %q", out.Realtime[0].Media, out.Realtime[1].Media)
+			}
+		})
+		t.Run("error", func(t *testing.T) {
+			t.Parallel()
+			for _, tc := range []struct {
+				c    RealtimeConfig
+				want string
+			}{
+				{RealtimeConfig{Provider: "openai", Model: "gpt-live-1.2", Media: "client"}, `realtime.media must be "gateway" or "provider"`},
+				{RealtimeConfig{Provider: "llamacpp", Server: "http://localhost", Model: "m", Slots: 1, Media: RealtimeMediaProvider}, "requires a hosted provider"},
+			} {
+				if err := tc.c.validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("validate(%+v) = %v, want %q", tc.c, err, tc.want)
+				}
+			}
+		})
+	})
 	t.Run("validate", func(t *testing.T) {
 		t.Parallel()
 		t.Run("valid", func(t *testing.T) {

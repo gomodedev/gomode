@@ -121,6 +121,7 @@ func configFromTOML(c *configdata.Choices) Config {
 			return RealtimeConfig{
 				ID: r.ID, Label: r.Label, ModelConfig: modelFromTOML(&r.ModelSettings), Staged: r.Staged, CacheDir: r.CacheDir,
 				Threads: r.Threads, Slots: r.Slots, ContextSize: r.ContextSize, MaxOutputTokens: r.MaxOutputTokens,
+				Media: RealtimeMedia(r.Media),
 			}
 		}),
 		ASR: convertSlice(c.ASR, func(a *configdata.ASR) ASRConfig {
@@ -151,7 +152,9 @@ func (c *Config) Resolve() (ResolvedConfig, error) {
 	out.Runtime.IdleTimeoutSeconds = cmp.Or(out.Runtime.IdleTimeoutSeconds, 3600)
 	out.Runtime.MaxInstances = cmp.Or(out.Runtime.MaxInstances, 2)
 	for i := range out.Realtime {
-		if r := &out.Realtime[i]; r.Provider == "llamacpp" {
+		r := &out.Realtime[i]
+		r.Media = cmp.Or(r.Media, RealtimeMediaGateway)
+		if r.Provider == "llamacpp" {
 			r.Slots = cmp.Or(r.Slots, DefaultSlots)
 			if r.Staged {
 				r.Effort = cmp.Or(r.Effort, "medium")

@@ -101,6 +101,7 @@ export const voiceMessages: VoiceMessages = {
   usageCached: "Entrada en caché",
   usageReasoning: "Razonamiento",
   usageContext: "Tokens de contexto",
+  usageSessionTime: "Duración de la sesión",
   toolHistory: "Llamadas recientes a herramientas",
   usageNotReported: "No indicado",
 };

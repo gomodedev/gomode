@@ -65,7 +65,7 @@ type controlLink struct {
 	sent        int64
 	replay      [][]byte
 	replayBytes int
-	// received counts the admitted client messages.
+	// received counts the admitted client messages, peer.playback excluded.
 	received int64
 	expiry   *time.Timer
 }
@@ -150,6 +150,14 @@ func (l *controlLink) admit(conn *websocket.Conn) bool {
 	}
 	l.received++
 	return true
+}
+
+// carries reports whether conn carries the session, for a client message
+// outside the resume sequence.
+func (l *controlLink) carries(conn *websocket.Conn) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.conn == conn
 }
 
 // detach releases conn after its read failed with err.

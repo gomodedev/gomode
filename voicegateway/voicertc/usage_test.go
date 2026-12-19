@@ -44,6 +44,20 @@ func TestUsageTracker(t *testing.T) {
 			}
 		})
 
+		t.Run("session seconds", func(t *testing.T) {
+			t.Parallel()
+			var tracker usageTracker
+			tracker.observe("s", "p", "m", "", &genai.Usage{SessionSeconds: 2})
+			tracker.observe("s", "p", "m", "", &genai.Usage{InputTokens: 5, OutputTokens: 1})
+			got := tracker.observe("s", "p", "m", "", &genai.Usage{SessionSeconds: 1.5})
+			if s := got.Totals.SessionSeconds; s == nil || *s != 3.5 || *got.Totals.InputTokens != 5 {
+				t.Fatalf("totals = %+v, want 3.5 s beside the tokens", got.Totals)
+			}
+			if got.LastResponse.SessionSeconds != nil {
+				t.Fatalf("seconds attributed to a response: %+v", got.LastResponse)
+			}
+		})
+
 		t.Run("correlated snapshots", func(t *testing.T) {
 			t.Parallel()
 			var tracker usageTracker

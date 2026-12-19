@@ -37,6 +37,13 @@ internal fun mergeVoiceUsage(
                         next.totals.reasoningTokens,
                         previous?.reasoningTokens,
                     ),
+                sessionSeconds =
+                    if (current?.totals?.sessionSeconds == null && next.totals.sessionSeconds == null) {
+                        null
+                    } else {
+                        val added = (next.totals.sessionSeconds ?: 0.0) - (previous?.sessionSeconds ?: 0.0)
+                        (current?.totals?.sessionSeconds ?: 0.0) + added
+                    },
             ),
         latest = next,
         responses =

@@ -30,9 +30,40 @@ type realtimeBridgeBackend struct {
 	apiKey   string
 	model    string
 	effort   genai.EffortLevel
+	// peerMedia streams the client's audio to the provider over WebRTC; see
+	// [voicegateway.RealtimeMediaProvider].
+	peerMedia bool
 }
 
 func (b *realtimeBridgeBackend) Close() error { return nil }
+
+// mediaRemote implements mediaConnector.
+func (b *realtimeBridgeBackend) mediaRemote() voicev3.PeerRemote {
+	if b.peerMedia {
+		return voicev3.PeerRemoteProvider
+	}
+	return voicev3.PeerRemoteGateway
+}
+
+// checkPeer reports whether the provider accepts WebRTC peers for the model
+// and plans no relayed data channel, which clients do not carry yet.
+func (b *realtimeBridgeBackend) checkPeer(ctx context.Context) error {
+	p, err := b.newProvider(ctx)
+	if err != nil {
+		return err
+	}
+	if !p.Capabilities().RealtimePeer {
+		return errors.Join(fmt.Errorf("%s does not accept WebRTC peers", b.policy().name), p.Close())
+	}
+	peer, err := p.PrepareRealtimePeer(ctx)
+	if err != nil {
+		return errors.Join(fmt.Errorf("%s does not accept WebRTC peers for %s: %w", b.policy().name, b.model, err), p.Close())
+	}
+	if slices.ContainsFunc(peer.Plan().DataChannels, func(d genai.RealtimeDataChannel) bool { return d.Relay }) {
+		return errors.Join(fmt.Errorf("%s relays data channels for %s, which clients do not support yet", b.policy().name, b.model), peer.Close(), p.Close())
+	}
+	return errors.Join(peer.Close(), p.Close())
+}
 
 // realtimeProvider is the gateway's policy for one genai realtime provider.
 type realtimeProvider struct {
@@ -193,14 +224,18 @@ type realtimeBridgeSession struct {
 	// rejected it. Immutable once setup publishes realtime.
 	policyOptions func(handle string, resumed []genai.ToolCall) genai.RealtimeOption
 	// duplex and speech are immutable once setup publishes realtime; speech is
-	// nil for a session that reports turn events.
-	duplex      bool
-	speech      *assistantSpeechGate
-	workers     sync.WaitGroup
-	closeOnce   sync.Once
-	closeErr    error
-	mu          sync.Mutex
-	realtime    genai.RealtimeSession
+	// nil for a session that reports turn events or whose media a provider
+	// peer carries.
+	duplex    bool
+	speech    *assistantSpeechGate
+	workers   sync.WaitGroup
+	closeOnce sync.Once
+	closeErr  error
+	mu        sync.Mutex
+	realtime  genai.RealtimeSession
+	// peer is the provider peer of a provider-media session once setup
+	// prepared it; close releases it.
+	peer        genai.RealtimePeer
 	configuring bool
 	closed      bool
 	// swapping holds sends until the receive worker publishes a replacement
@@ -210,9 +245,11 @@ type realtimeBridgeSession struct {
 	// The receive worker owns playback state, transcript reconciliation and
 	// connection resumption. resumeHandle is the latest handle the current
 	// connection issued; resumable reports that no activity followed it.
-	resumeHandle      string
-	resumable         bool
-	goAway            bool
+	resumeHandle string
+	resumable    bool
+	goAway       bool
+	// ended is the reason of the provider's session.closed, once received.
+	ended             string
 	assistantSpeaking bool
 	inputTranscript   realtimeTranscript
 	outputTranscript  realtimeTranscript
@@ -293,6 +330,7 @@ func (s *realtimeBridgeSession) acceptClientMessage(ctx context.Context, data []
 		return nil
 	}
 	if env.Kind == voicev3.MessageKindSessionClose {
+		s.end()
 		return errSessionClosed
 	}
 	if env.Kind == voicev3.MessageKindSessionSetup {
@@ -370,7 +408,7 @@ func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 		s.mu.Unlock()
 		return errSessionClosed
 	}
-	if s.configuring || s.realtime != nil {
+	if s.configuring || s.realtime != nil || s.peer != nil {
 		s.mu.Unlock()
 		return errors.New("session.setup already received")
 	}
@@ -402,7 +440,17 @@ func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 	// retry drops one preference. A duplex model, where the model decides when
 	// to speak, rejects a turn mode, and GPT-Live rejects OpenAI Realtime's
 	// truncation.
-	rt, err := s.dial("", nil)
+	var rt genai.RealtimeSession
+	var peer genai.RealtimePeer
+	open := func() (err error) {
+		if s.backend.peerMedia {
+			peer, err = s.prepare()
+		} else {
+			rt, err = s.dial("", nil)
+		}
+		return err
+	}
+	err = open()
 retry:
 	for err != nil {
 		switch {
@@ -417,13 +465,22 @@ retry:
 		default:
 			break retry
 		}
-		rt, err = s.dial("", nil)
+		err = open()
 	}
 	s.mu.Lock()
 	s.configuring = false
 	if err != nil {
 		s.mu.Unlock()
 		return fmt.Errorf("connect to %s: %w", s.backend.policy().name, err)
+	}
+	if peer != nil {
+		if s.closed {
+			s.mu.Unlock()
+			return errors.Join(errSessionClosed, peer.Close())
+		}
+		s.peer = peer
+		s.mu.Unlock()
+		return s.planPeer(peer)
 	}
 	if s.closed {
 		s.mu.Unlock()
@@ -448,14 +505,93 @@ retry:
 	return nil
 }
 
-// dial connects to the provider with the setup policy, resuming handle when
+// options assembles the setup policy's options, resuming handle when
 // nonempty.
-func (s *realtimeBridgeSession) dial(handle string, resumed []genai.ToolCall) (genai.RealtimeSession, error) {
+func (s *realtimeBridgeSession) options(handle string, resumed []genai.ToolCall) []genai.RealtimeOption {
 	opts := append(slices.Clip(s.setupOpts), s.backend.setupOptions(s.setupMsg)...)
 	if s.policyOptions != nil {
 		opts = append(opts, s.policyOptions(handle, resumed))
 	}
-	rt, err := s.provider.ConnectRealtime(s.ctx, opts...)
+	return opts
+}
+
+// prepare prepares the provider peer of a provider-media session with the
+// setup policy.
+func (s *realtimeBridgeSession) prepare() (genai.RealtimePeer, error) {
+	return s.provider.PrepareRealtimePeer(s.ctx, s.options("", nil)...)
+}
+
+// planPeer asks the client to open its media peer to the provider.
+func (s *realtimeBridgeSession) planPeer(peer genai.RealtimePeer) error {
+	sink, ok := s.sink.(providerPeerSink)
+	if !ok {
+		return errors.New("provider media requires a WebRTC control session")
+	}
+	plan := peer.Plan()
+	channels := make([]voicev3.PeerDataChannel, len(plan.DataChannels))
+	for i, ch := range plan.DataChannels {
+		channels[i] = voicev3.PeerDataChannel{Label: ch.Label}
+	}
+	return sink.planProviderPeer(s.ctx, channels)
+}
+
+// answerPeer implements providerPeerSession. It exchanges the client's offer
+// for the provider's answer, then attaches the control session in a worker so
+// the answer reaches the client meanwhile: GPT-Live replays only the 3 s
+// before the attach.
+func (s *realtimeBridgeSession) answerPeer(ctx context.Context, offer string) (string, error) {
+	s.mu.Lock()
+	peer := s.peer
+	s.mu.Unlock()
+	if peer == nil {
+		return "", errors.New("peer.offer before the provider peer is prepared")
+	}
+	answer, err := peer.Answer(ctx, offer)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", s.backend.policy().name, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return "", errSessionClosed
+	}
+	// Add while holding the state lock so close cannot start Wait before it.
+	s.workers.Go(func() { s.attach(peer) })
+	return answer, nil
+}
+
+// attach opens the provider's control session of an answered peer, then
+// reports the backend ready and delivers its events.
+func (s *realtimeBridgeSession) attach(peer genai.RealtimePeer) {
+	scope := s.backend.policy().scope
+	// checkPeer admits only plans without relayed data channels.
+	rt, err := peer.Session(s.ctx, nil)
+	if err != nil {
+		if s.ctx.Err() == nil {
+			s.backend.log.WarnContext(s.ctx, "voicertc: provider peer session failed", "session", s.id, "provider", scope, "err", err)
+			s.sink.sendGatewayError(s.ctx, scope+": "+err.Error())
+			s.sink.cancelSession()
+		}
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		if err := rt.Close(); err != nil {
+			s.backend.log.InfoContext(s.ctx, "voicertc: provider peer session close failed", "session", s.id, "provider", scope, "err", err)
+		}
+		return
+	}
+	s.duplex = rt.Info().TurnDetection == genai.RealtimeTurnDuplex
+	s.realtime = rt
+	s.sink.backendReady(s.ctx)
+	s.workers.Go(func() { s.rxLoop(rt) })
+}
+
+// dial connects to the provider with the setup policy, resuming handle when
+// nonempty.
+func (s *realtimeBridgeSession) dial(handle string, resumed []genai.ToolCall) (genai.RealtimeSession, error) {
+	rt, err := s.provider.ConnectRealtime(s.ctx, s.options(handle, resumed)...)
 	if err != nil {
 		return nil, err
 	}
@@ -496,21 +632,51 @@ func (s *realtimeBridgeSession) acceptMicPCM(ctx context.Context, pcm []byte) er
 	return nil
 }
 
+// end closes the provider session while the gateway session still delivers,
+// so the usage the provider reports on close reaches the client.
+func (s *realtimeBridgeSession) end() {
+	s.mu.Lock()
+	s.closed = true
+	rt := s.realtime
+	s.realtime = nil
+	s.mu.Unlock()
+	if rt == nil {
+		return
+	}
+	if err := rt.Close(); err != nil {
+		s.backend.log.InfoContext(s.ctx, "voicertc: provider close failed", "session", s.id, "provider", s.backend.policy().scope, "err", err)
+	}
+}
+
+// close closes the provider session before it cancels the receive worker:
+// genai's GPT-Live session sends session.close, and reads its answer, only
+// while its Receive runs.
 func (s *realtimeBridgeSession) close() error {
 	s.closeOnce.Do(func() {
-		s.cancel()
 		s.mu.Lock()
 		s.closed = true
 		rt := s.realtime
 		s.realtime = nil
+		peer := s.peer
 		s.mu.Unlock()
 		if rt != nil {
 			s.closeErr = rt.Close()
 		}
+		s.cancel()
 		s.workers.Wait()
+		if peer != nil {
+			s.closeErr = errors.Join(s.closeErr, peer.Close())
+		}
 		s.closeErr = errors.Join(s.closeErr, s.provider.Close())
 	})
 	return s.closeErr
+}
+
+// isClosed reports whether the session closed its provider session.
+func (s *realtimeBridgeSession) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
 }
 
 func (s *realtimeBridgeSession) rxLoop(rt genai.RealtimeSession) {
@@ -525,7 +691,12 @@ func (s *realtimeBridgeSession) receive(rt genai.RealtimeSession) genai.Realtime
 	scope := s.backend.policy().scope
 	for event, err := range rt.Receive(s.ctx) {
 		if err != nil {
-			if s.ctx.Err() != nil {
+			if s.ctx.Err() != nil || s.isClosed() {
+				return nil
+			}
+			if s.ended != "" {
+				s.backend.log.InfoContext(s.ctx, "voicertc: provider closed the session", "session", s.id, "provider", scope, "reason", s.ended)
+				s.sink.sendGatewayError(s.ctx, scope+": session closed: "+s.ended)
 				return nil
 			}
 			if s.resumeHandle == "" {
@@ -537,6 +708,9 @@ func (s *realtimeBridgeSession) receive(rt genai.RealtimeSession) genai.Realtime
 			return s.resume(rt)
 		}
 		if err := s.handleEvent(&event); err != nil {
+			if s.isClosed() {
+				return nil
+			}
 			s.backend.log.WarnContext(s.ctx, "voicertc: gateway delivery failed", "session", s.id, "provider", scope, "err", err)
 			s.sink.sendGatewayError(s.ctx, "session: "+err.Error())
 			s.sink.cancelSession()
@@ -719,6 +893,8 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 		case *gemini.GoAway:
 			s.backend.log.InfoContext(s.ctx, "voicertc: provider connection ending", "session", s.id, "provider", s.backend.policy().scope, "time_left", e.TimeLeft)
 			s.goAway = true
+		case *openairesponses.LiveSessionClosedMessage:
+			s.ended = string(e.Reason)
 		case *gemini.Resumption:
 			// An empty handle marks a point that cannot be resumed without loss;
 			// the previous handle remains the fallback.

@@ -331,7 +331,7 @@ func (h *handler) voiceChoices() voicev3.VoiceChoicesResp {
 	if provider, ok := bridge.(ChoiceMediaBridge); ok {
 		media = provider.VoiceChoices()
 	} else if bridge != nil {
-		media.Choices = []voicev3.VoiceChoice{{ID: "default", Label: "Default", Transports: []voicev3.VoiceTransport{voicev3.VoiceTransportWebRTC}}}
+		media.Choices = []voicev3.VoiceChoice{{ID: "default", Label: "Default", Transports: []voicev3.VoiceTransport{voicev3.VoiceTransportWebRTC}, Media: voicev3.PeerRemoteGateway}}
 		media.Defaults = []voicev3.VoiceChoiceDefault{{Transport: voicev3.VoiceTransportWebRTC, ID: "default"}}
 	}
 	text := voicev3.VoiceChoicesResp{Choices: []voicev3.VoiceChoice{}}
@@ -346,7 +346,9 @@ func (h *handler) voiceChoices() voicev3.VoiceChoicesResp {
 		text.Defaults = []voicev3.VoiceChoiceDefault{{Transport: voicev3.VoiceTransportText, ID: id}}
 	}
 	choices := voicev3.VoiceChoicesResp{Choices: []voicev3.VoiceChoice{}, RecognitionModels: slices.Clone(media.RecognitionModels), SynthesisModels: slices.Clone(media.SynthesisModels)}
-	for _, ch := range media.Choices {
+	for i := range media.Choices {
+		// The projection edits its own copy of the shared catalog entry.
+		ch := media.Choices[i]
 		if slices.Contains(ch.Transports, voicev3.VoiceTransportWebRTC) {
 			ch.Transports = []voicev3.VoiceTransport{voicev3.VoiceTransportWebRTC}
 			ch.Voices = slices.Clone(ch.Voices)
@@ -357,10 +359,12 @@ func (h *handler) voiceChoices() voicev3.VoiceChoicesResp {
 			ch.Transports = nil
 			ch.Voices = nil
 			ch.SpeechModes = nil
+			ch.Media = ""
 		}
 		choices.Choices = append(choices.Choices, ch)
 	}
-	for _, ch := range text.Choices {
+	for j := range text.Choices {
+		ch := &text.Choices[j]
 		if !slices.Contains(ch.Transports, voicev3.VoiceTransportText) {
 			continue
 		}
@@ -409,9 +413,13 @@ func (h *handler) handleChoices(w http.ResponseWriter, r *http.Request) {
 // removal condition.
 
 // handleChoicesV2 serves the v3 catalog as v2, whose clients also configure
-// the media bridge's STUN servers as their ICE servers.
+// the media bridge's STUN servers as their ICE servers. v2 has no provider
+// media, so its catalog omits those choices.
 func (h *handler) handleChoicesV2(w http.ResponseWriter, r *http.Request) {
-	data, err := json.Marshal(h.voiceChoices())
+	v3 := h.voiceChoices()
+	v3.Choices = slices.DeleteFunc(v3.Choices, func(ch voicev3.VoiceChoice) bool { return ch.Media == voicev3.PeerRemoteProvider })
+	v3.Defaults = voicev3.DefaultChoices(v3.Choices, v3.Defaults)
+	data, err := json.Marshal(v3)
 	var choices voicev2.VoiceChoicesResp
 	if err == nil {
 		err = json.Unmarshal(data, &choices)
@@ -488,11 +496,11 @@ func (h *handler) selectChoice(w http.ResponseWriter, r *http.Request, id string
 			return "", false
 		}
 	}
-	for _, ch := range choices.Choices {
-		if ch.ID != id {
+	for i := range choices.Choices {
+		if choices.Choices[i].ID != id {
 			continue
 		}
-		if slices.Contains(ch.Transports, transport) {
+		if slices.Contains(choices.Choices[i].Transports, transport) {
 			return id, true
 		}
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "voice choice does not support the requested transport"})

@@ -70,6 +70,22 @@ type fixtureStats struct {
 	// ProductionMicrophoneRates lists the maxplaybackrate of each production
 	// gateway peer.answer, in order; 0 leaves the client's Opus rate uncapped.
 	ProductionMicrophoneRates []int `json:"productionMicrophoneRates"`
+
+	// ProviderDataChannels lists the labels of the data channels the client
+	// opened on the latest fake provider session, and
+	// ProviderMicrophonePackets counts its microphone RTP packets.
+	ProviderDataChannels      []string `json:"providerDataChannels"`
+	ProviderMicrophonePackets int64    `json:"providerMicrophonePackets"`
+	// ProviderPlaybackReports counts the peer.playback messages of
+	// provider-media sessions; ProviderPlayback is the latest one.
+	ProviderPlaybackReports int            `json:"providerPlaybackReports"`
+	ProviderPlayback        jsontext.Value `json:"providerPlayback"`
+	// ProviderSpeech lists the speech.started and speech.ended kinds, and
+	// "peer.output muted" or "peer.output unmuted", that the gateway sent on
+	// provider-media sessions, in order. ProviderOutputPlayback holds the
+	// latest peer.playback the client had sent at each peer.output.
+	ProviderSpeech         []string         `json:"providerSpeech"`
+	ProviderOutputPlayback []jsontext.Value `json:"providerOutputPlayback"`
 }
 
 // mediaPeer is the WebRTC media of one control session; its messages travel on

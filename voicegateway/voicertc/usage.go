@@ -91,6 +91,14 @@ func (t *usageTracker) observe(id, provider, model, responseID string, u *genai.
 		adjustUsage(&t.totals, previous, last)
 		t.lastResponse = &last
 	}
+	if u != nil && u.SessionSeconds > 0 {
+		// Seconds are billed per session, not per response.
+		n := u.SessionSeconds
+		if t.totals.SessionSeconds != nil {
+			n += *t.totals.SessionSeconds
+		}
+		t.totals.SessionSeconds = new(n)
+	}
 	msg.LastResponse = t.lastResponse
 	msg.Totals = t.totals
 	if u != nil {

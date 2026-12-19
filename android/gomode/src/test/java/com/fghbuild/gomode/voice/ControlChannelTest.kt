@@ -79,6 +79,35 @@ class ControlChannelTest {
         }
 
     @Test
+    fun `reports stay outside the resume sequence and are dropped while resuming`() =
+        runTest {
+            val h = Harness(this)
+            h.channel.start()
+            assertFalse(h.channel.sendIfConnected("""{"kind":"peer.playback","n":0}"""))
+            val first = h.open()
+            h.receive(first, """{"kind":"session.ready","resumeToken":"t1"}""")
+            assertTrue(h.channel.send("""{"kind":"user.message","text":"hi"}"""))
+            // More reports than the outbox holds neither push the message out nor count toward resume.
+            repeat(300) { assertTrue(h.channel.sendIfConnected("""{"kind":"peer.playback","n":$it}""")) }
+            assertEquals("""{"kind":"peer.playback","n":299}""", first.sent.last())
+            h.fail(first)
+            assertFalse(h.channel.sendIfConnected("""{"kind":"peer.playback","n":300}"""))
+            val second = h.open()
+            h.receive(second, """{"kind":"session.resumed","resumeToken":"t2","received":0}""")
+            // The gateway missed the message; no report is replayed.
+            assertEquals(
+                listOf(
+                    """{"kind":"session.resume","resumeToken":"t1","received":1}""",
+                    """{"kind":"user.message","text":"hi"}""",
+                ),
+                second.sent,
+            )
+            assertEquals(listOf("resuming", "resumed"), h.events)
+            assertTrue(h.channel.sendIfConnected("""{"kind":"peer.playback","n":301}"""))
+            assertEquals("""{"kind":"peer.playback","n":301}""", second.sent.last())
+        }
+
+    @Test
     fun `a drop before ready ends the channel`() =
         runTest {
             val h = Harness(this)

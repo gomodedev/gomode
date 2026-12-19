@@ -1,4 +1,4 @@
-// Tests for sessions on the control WebSocket: media negotiation, resume and session end.
+// Tests for sessions on the control WebSocket: gateway and provider media negotiation, resume and session end.
 
 package voicertc
 
@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -20,6 +21,7 @@ import (
 	"github.com/pion/webrtc/v4"
 
 	"github.com/gomodedev/gomode"
+	"github.com/gomodedev/gomode/internal/gptlivetest"
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
@@ -253,6 +255,172 @@ func TestControlSession(t *testing.T) {
 			t.Fatal("no assistant audio")
 		}
 	})
+	t.Run("provider media rejects a second setup while its peer waits for the offer", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		t.Cleanup(cancel)
+		_, _, conn := newProviderMediaSession(ctx, t)
+		readProviderPlan(ctx, t, conn)
+		writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: "en-US"}})
+		var msg voicev3.Error
+		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindError), &msg); err != nil || !strings.Contains(msg.Message, "session.setup already received") {
+			t.Fatalf("second setup = %+v (%v), want rejected", msg, err)
+		}
+	})
+	t.Run("provider media playback reports stay outside the resume sequence", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		t.Cleanup(cancel)
+		fake, url, conn := newProviderMediaSession(ctx, t)
+		plan := readProviderPlan(ctx, t, conn)
+		answerProviderPlan(ctx, t, fake, conn, &plan)
+		// The client read peer.plan and peer.answer, then up to session.ready.
+		received, data := readUntilReady(ctx, t, conn)
+		received += 2
+		var ready voicev3.SessionReady
+		if err := json.Unmarshal(data, &ready); err != nil {
+			t.Fatal(err)
+		}
+		// The gateway's speech.started shows it processed the reports.
+		report := voicev3.PeerPlayback{Kind: voicev3.MessageKindPeerPlayback, PlanID: plan.ID, Audible: true}
+		for _, level := range []float64{0, 0.3, 0.3} {
+			report.TotalSamplesDuration += 0.1
+			report.TotalAudioEnergy += level * level * 0.1
+			writeMessage(t, ctx, conn, report)
+		}
+		expectKind(t, ctx, conn, voicev3.MessageKindSpeechStarted)
+		received++
+		_ = conn.CloseNow()
+		conn = dialControl(ctx, t, url)
+		writeMessage(t, ctx, conn, voicev3.SessionResume{Kind: voicev3.MessageKindSessionResume, ResumeToken: ready.ResumeToken, Received: received})
+		var resumed voicev3.SessionResumed
+		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindSessionResumed), &resumed); err != nil {
+			t.Fatal(err)
+		}
+		// session.setup and peer.offer count; the reports do not.
+		if resumed.Received != 2 {
+			t.Fatalf("session.resumed received = %d, want 2", resumed.Received)
+		}
+	})
+	t.Run("provider media", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		t.Cleanup(cancel)
+		fake, _, conn := newProviderMediaSession(ctx, t)
+		plan := readProviderPlan(ctx, t, conn)
+		client, live := answerProviderPlan(ctx, t, fake, conn, &plan)
+		// The gateway posted the client's offer with the key, the tools and a
+		// locked client channel.
+		if d := live.Request.Session.Delegation; d == nil || d.Responses == nil || len(d.Responses.Tools.Names()) != 1 {
+			t.Fatalf("delegation = %+v, want the lookup tool", d)
+		}
+		if c := live.Request.Session.Client; c == nil || c.DataChannel.AllowedClientEvents == nil || len(c.DataChannel.AllowedClientEvents) != 0 {
+			t.Fatalf("client channel = %+v, want locked", c)
+		}
+		expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+		select {
+		case <-live.Connected():
+		case <-ctx.Done():
+			t.Fatal("the client's media did not reach the provider")
+		}
+		client.writeMicAudio(ctx, t, 10)
+		if live.MicrophonePackets() == 0 {
+			t.Fatal("no microphone RTP reached the provider")
+		}
+		live.Speak(500 * time.Millisecond)
+		select {
+		case <-client.remoteAudioEnergy:
+		case err := <-client.mediaErrs:
+			t.Fatal(err)
+		case <-ctx.Done():
+			t.Fatal("no provider audio")
+		}
+		if got := live.DataChannels(); len(got) != 1 || got[0] != "oai-events" {
+			t.Fatalf("data channels = %v", got)
+		}
+
+		// Playback reports drive the assistant's speech, and turn.cancel mutes it.
+		report := voicev3.PeerPlayback{Kind: voicev3.MessageKindPeerPlayback, PlanID: plan.ID, Audible: true}
+		play := func(level float64, n int) {
+			for range n {
+				report.TotalSamplesDuration += 0.1
+				report.TotalAudioEnergy += level * level * 0.1
+				report.TotalSamplesReceived += 4800
+				report.JitterBufferEmittedCount += 4800
+				writeMessage(t, ctx, conn, report)
+			}
+		}
+		play(0, 1)
+		play(0.3, 2)
+		expectKind(t, ctx, conn, voicev3.MessageKindSpeechStarted)
+		writeMessage(t, ctx, conn, voicev3.TurnCancel{Kind: voicev3.MessageKindTurnCancel})
+		var output voicev3.PeerOutput
+		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerOutput), &output); err != nil || !output.Muted || output.PlanID != plan.ID {
+			t.Fatalf("peer.output = %+v (%v), want muted", output, err)
+		}
+		expectKind(t, ctx, conn, voicev3.MessageKindSpeechEnded)
+		expectKind(t, ctx, conn, voicev3.MessageKindInterrupted)
+		report.Audible = false
+		play(0, 10)
+		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerOutput), &output); err != nil || output.Muted {
+			t.Fatalf("peer.output = %+v (%v), want unmuted", output, err)
+		}
+
+		// The sideband carries transcripts, tool calls and usage.
+		if err := live.Send(ctx, `{"type":"session.output_transcript.delta","event_id":"t1","delta":"Hello.","start_ms":0,"end_ms":500}`); err != nil {
+			t.Fatal(err)
+		}
+		expectKind(t, ctx, conn, voicev3.MessageKindTranscriptDelta)
+		expectKind(t, ctx, conn, voicev3.MessageKindAssistantTextDelta)
+		// The backend's response completes its batch of calls.
+		for _, ev := range []string{
+			`{"type":"response.event","event_id":"r1","delegation_id":"d1","event":{"type":"response.output_item.done","output_index":0,"item":{"id":"fc","type":"function_call","status":"completed","call_id":"c1","name":"lookup","arguments":"{}"}}}`,
+			`{"type":"response.event","event_id":"r2","delegation_id":"d1","event":{"type":"response.completed","response":{"id":"resp_1","output":[]}}}`,
+		} {
+			if err := live.Send(ctx, ev); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var call voicev3.ToolCall
+		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindToolCall), &call); err != nil || call.Name != "lookup" {
+			t.Fatalf("tool.call = %+v (%v)", call, err)
+		}
+		writeMessage(t, ctx, conn, voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: []byte(`{"fact":1}`)})
+		for _, want := range []string{"response.item.create", "response.create"} {
+			b, err := live.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ev struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(b, &ev); err != nil || ev.Type != want {
+				t.Fatalf("sideband event %s, want %s", b, want)
+			}
+		}
+		if err := live.Send(ctx, `{"type":"session.usage.updated","event_id":"u1","usage":{"seconds":3}}`); err != nil {
+			t.Fatal(err)
+		}
+		var usage voicev3.SessionUsage
+		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindSessionUsage), &usage); err != nil || usage.Totals.SessionSeconds == nil || *usage.Totals.SessionSeconds != 3 {
+			t.Fatalf("session.usage = %+v (%v), want 3 s", usage, err)
+		}
+
+		// session.close ends the provider session and reports its last usage.
+		live.SetSeconds(5)
+		writeMessage(t, ctx, conn, voicev3.SessionClose{Kind: voicev3.MessageKindSessionClose})
+		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindSessionUsage), &usage); err != nil || usage.Totals.SessionSeconds == nil || *usage.Totals.SessionSeconds != 5 {
+			t.Fatalf("final session.usage = %+v (%v), want 5 s", usage, err)
+		}
+		select {
+		case <-live.Closed():
+		case <-ctx.Done():
+			t.Fatal("the provider session did not close")
+		}
+		if _, _, err := conn.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+			t.Fatalf("read after close = %v, want a normal close", err)
+		}
+	})
 	t.Run("webrtc holds a turn the backend starts before session.ready", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -414,4 +582,74 @@ type eagerToolSession struct{ *fakeBackendSession }
 func (s eagerToolSession) acceptClientMessage(ctx context.Context, _ []byte) error {
 	s.sink.backendReady(ctx)
 	return s.sink.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.ToolCall{Kind: voicev3.MessageKindToolCall, ID: "call", Name: "lookup"}))
+}
+
+// newProviderMediaSession opens a control session on a provider-media choice
+// whose provider is a fake GPT-Live endpoint, and sends session.setup with one
+// tool. It returns the control URL for resume.
+func newProviderMediaSession(ctx context.Context, t *testing.T) (fake *gptlivetest.Server, url string, conn *websocket.Conn) {
+	fake, err := gptlivetest.New(testlog.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(fake.Close)
+	endpoint, err := neturl.Parse(fake.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &realtimeFixtureBackend{
+		log: testlog.New(t), provider: "openai", apiKey: "test-key", model: "gpt-live-1.2", peerMedia: true,
+		endpoint: endpoint,
+	}
+	bridge := newTestBridge(ctx, t, backend)
+	if ch := bridge.VoiceChoices().Choices[0]; ch.Media != voicev3.PeerRemoteProvider {
+		t.Fatalf("choice media = %q", ch.Media)
+	}
+	url = controlServer(t, bridge, voicegateway.SessionStart{Transport: voicev3.VoiceTransportWebRTC})
+	conn = dialControl(ctx, t, url)
+	writeMessage(t, ctx, conn, voicev3.SessionSetup{
+		Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: "en-US"},
+		Tools: []voicev3.ToolDeclaration{{Name: "lookup", Description: "Looks up a fact.", Parameters: []byte(`{"type":"object"}`)}},
+	})
+	return fake, url, conn
+}
+
+// readProviderPlan reads the provider plan, which lists the oai-events
+// channel.
+func readProviderPlan(ctx context.Context, t *testing.T, conn *websocket.Conn) voicev3.PeerPlan {
+	var plan voicev3.PeerPlan
+	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerPlan), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Remote != voicev3.PeerRemoteProvider || len(plan.DataChannels) != 1 || plan.DataChannels[0].Label != "oai-events" {
+		t.Fatalf("peer.plan = %+v, want the provider with its oai-events channel", plan)
+	}
+	return plan
+}
+
+// answerProviderPlan opens the plan's client peer with its data channels,
+// offers it, applies the answer, and returns the peer and the provider
+// session the offer created.
+func answerProviderPlan(ctx context.Context, t *testing.T, fake *gptlivetest.Server, conn *websocket.Conn, plan *voicev3.PeerPlan) (*voiceRTCTestSession, *gptlivetest.Session) {
+	client := newControlPeerClient(t)
+	for _, ch := range plan.DataChannels {
+		if _, err := client.pc.CreateDataChannel(ch.Label, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeMessage(t, ctx, conn, voicev3.PeerOffer{Kind: voicev3.MessageKindPeerOffer, PlanID: plan.ID, SDP: gatheredOffer(ctx, t, client.pc)})
+	var answer voicev3.PeerAnswer
+	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerAnswer), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case live := <-fake.Sessions():
+		return client, live
+	case <-ctx.Done():
+		t.Fatal("no provider session")
+		return nil, nil
+	}
 }

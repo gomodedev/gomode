@@ -462,6 +462,36 @@ describe("voice choices", () => {
     }
   });
 
+  it("offers provider media and ignores webrtc media this client does not support", async () => {
+    const session = createVoiceSession();
+    try {
+      globalThis.fetch = async () =>
+        new Response(
+          JSON.stringify({
+            ...independent,
+            choices: [
+              ...independent.choices.map((choice) => (choice.id === "bundle" ? { ...choice, media: "relay" } : choice)),
+              { id: "direct", label: "Direct", transports: ["webrtc"], media: "provider" },
+              { id: "relayed", label: "Relayed", transports: ["webrtc"], media: "relay" },
+            ],
+          }),
+        );
+      await session.loadVoiceChoices();
+      expect(session.state.choicesStatus).toBe("ready");
+      expect(session.state.choices.map((choice) => choice.id)).toEqual([
+        "first",
+        "second",
+        "bundle",
+        "native",
+        "direct",
+      ]);
+      expect(session.state.choices.find((choice) => choice.id === "bundle")?.transports).toEqual(["text"]);
+      expect(session.state.defaultChoiceIDs).toEqual({ text: "first", webrtc: null });
+    } finally {
+      session.disconnect();
+    }
+  });
+
   it("rejects malformed and duplicate stage catalogs", async () => {
     const session = createVoiceSession();
     try {

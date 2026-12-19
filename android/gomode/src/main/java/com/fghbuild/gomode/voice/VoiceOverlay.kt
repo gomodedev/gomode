@@ -279,7 +279,7 @@ private fun UsagePanel(usage: VoiceUsage?) {
             .filter(String::isNotBlank)
             .joinToString(" · ")
     val totals = usage?.totals
-    val reported =
+    val tokensReported =
         totals != null &&
             listOfNotNull(
                 totals.inputTokens,
@@ -287,6 +287,7 @@ private fun UsagePanel(usage: VoiceUsage?) {
                 totals.cachedTokens,
                 totals.reasoningTokens,
             ).isNotEmpty()
+    val reported = tokensReported || totals?.sessionSeconds != null
     Box(
         Modifier
             .fillMaxWidth()
@@ -313,7 +314,11 @@ private fun UsagePanel(usage: VoiceUsage?) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth(),
             metrics = {
-                if (reported) TokenMetrics(totals)
+                if (tokensReported) TokenMetrics(totals)
+                totals?.sessionSeconds?.let {
+                    val time = formatSessionTime(it)
+                    UsageMetric("Session time: $time", time, R.drawable.ic_schedule)
+                }
                 if (usage?.latest?.contextTokens != null || usage?.latest?.contextWindow != null) {
                     val context =
                         "${formatUsageCount(
@@ -324,6 +329,12 @@ private fun UsagePanel(usage: VoiceUsage?) {
             },
         )
     }
+}
+
+// Billed session time as minutes and seconds, such as 1:05.
+internal fun formatSessionTime(seconds: Double): String {
+    val whole = seconds.toLong().coerceAtLeast(0)
+    return "%d:%02d".format(java.util.Locale.ROOT, whole / 60, whole % 60)
 }
 
 private fun formatUsageCount(value: Long?): String =

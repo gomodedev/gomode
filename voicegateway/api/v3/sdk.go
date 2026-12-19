@@ -31,6 +31,8 @@ var SDKAPI = apispec.Config[voiceapi.ErrorCode]{
 		reflect.TypeFor[PeerPlan](),
 		reflect.TypeFor[PeerOffer](),
 		reflect.TypeFor[PeerAnswer](),
+		reflect.TypeFor[PeerPlayback](),
+		reflect.TypeFor[PeerOutput](),
 		reflect.TypeFor[SessionReady](),
 		reflect.TypeFor[SessionStatus](),
 		reflect.TypeFor[SessionUsage](),

@@ -96,13 +96,15 @@ class VoicePanelTest {
         val counts =
             com.fghbuild.voicegateway.sdk.v3
                 .TokenUsage(inputTokens = 1234, outputTokens = 64, cachedTokens = 128, reasoningTokens = 8)
+        // Only session totals carry the billed session time.
+        val totals = counts.copy(sessionSeconds = 1834.0)
         val report =
             com.fghbuild.voicegateway.sdk.v3.SessionUsage(
                 com.fghbuild.voicegateway.sdk.v3.MessageKind.SessionUsage,
                 "fixture",
                 "llamacpp",
                 "LFM3-audio",
-                counts,
+                totals,
                 lastResponse =
                     counts.copy(
                         inputTokens = 234,
@@ -126,7 +128,7 @@ class VoicePanelTest {
                         Box(if (narrow.value) Modifier.width(320.dp) else Modifier.fillMaxWidth()) {
                             VoicePanel(
                                 VoiceState(
-                                    usage = VoiceUsage(counts, report, responses = emptyMap()),
+                                    usage = VoiceUsage(totals, report, responses = emptyMap()),
                                     transcript =
                                         listOf(
                                             TranscriptEntry(
@@ -213,6 +215,7 @@ class VoicePanelTest {
         composeRule.runOnIdle { showStats.value = true }
         assertFullWidth()
         composeRule.onNodeWithContentDescription("Input tokens: 1,234").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Session time: 30:34").assertIsDisplayed()
         val cached =
             composeRule
                 .onNode(

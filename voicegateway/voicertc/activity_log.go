@@ -87,6 +87,10 @@ func (l *activityLog) record(source activitydata.Source, data []byte) error {
 	case voicev3.MessageKindPeerPlan, voicev3.MessageKindPeerOffer, voicev3.MessageKindPeerAnswer:
 		// Transport negotiation, which carries network addresses but no conversation.
 		return nil
+	case voicev3.MessageKindPeerPlayback:
+		// Transport statistics, ten a second; the speech events derived from
+		// them are recorded.
+		return nil
 	case voicev3.MessageKind(voicev2.MessageKindRTCOffer), voicev3.MessageKind(voicev2.MessageKindRTCAnswer):
 		// TODO(2026-12-22): delete this case with voiceapi.ProtocolV2; see its
 		// removal condition. v2 renegotiation, which carries network addresses

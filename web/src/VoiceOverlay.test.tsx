@@ -1272,6 +1272,25 @@ it("discloses reported usage after disconnect with zero distinct from unavailabl
   voiceSession.issues.resolve("connection");
   voiceSession.setState((state) => ({ ...state, usage: null, connected: true }));
   expect(within(screen.getByRole("region", { name: "Usage" })).getByText("Not reported")).toBeVisible();
+  // A provider that bills by time reports session seconds without token counts.
+  const seconds = "30:34";
+  voiceSession.setState((state) => ({
+    ...state,
+    usage: {
+      totals: { sessionSeconds: 1834.6 },
+      latest: {
+        kind: "session.usage",
+        sessionID: "two",
+        provider: "test",
+        model: "model",
+        totals: { sessionSeconds: 1834.6 },
+      },
+    },
+  }));
+  const usage = screen.getByRole("region", { name: "Usage" });
+  expect(within(usage).getByRole("img", { name: `Session time: ${seconds}` })).toHaveTextContent(seconds);
+  expect(within(usage).queryByText("Not reported")).toBeNull();
+  expect(within(usage).queryByRole("img", { name: /^Input tokens/ })).toBeNull();
 });
 
 it("observes transcript reflow when the first response arrives after connecting", async () => {

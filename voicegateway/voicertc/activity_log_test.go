@@ -1,4 +1,4 @@
-// Tests that voice gateway activity logs keep each session message except drafts and transport negotiation.
+// Tests that voice gateway activity logs keep each session message except drafts, transport negotiation and playback reports.
 
 package voicertc
 
@@ -52,6 +52,8 @@ func TestActivityLog(t *testing.T) {
 				{activitydata.SourceGateway, `{"kind":"interrupted","source":"user","message":"barge-in"}`},
 				{activitydata.SourceGateway, `{"kind":"error","message":"llm: upstream refused the request","recoverable":true}`},
 				{activitydata.SourceGateway, `{"kind":"speech.ended","speaker":"assistant"}`},
+				{activitydata.SourceClient, `{"kind":"peer.playback","planID":"p","totalSamplesReceived":480,"audible":true}`},
+				{activitydata.SourceGateway, `{"kind":"peer.output","planID":"p","muted":true}`},
 				{activitydata.SourceGateway, `{"kind":"turn.status","state":"idle"}`},
 				{activitydata.SourceClient, `{"kind":"context.update","context":{"text":"Handoff"}}`},
 			} {
@@ -110,7 +112,7 @@ func TestActivityLog(t *testing.T) {
 			}
 			wantKinds := []string{
 				"session.setup", "session.ready", "transcript.delta", "reasoning.delta", "tool.call", "tool.result",
-				"interrupted", "error", "speech.ended", "turn.status", "context.update",
+				"interrupted", "error", "speech.ended", "peer.output", "turn.status", "context.update",
 			}
 			if !slices.Equal(kinds, wantKinds) {
 				t.Fatalf("record kinds = %v, want %v", kinds, wantKinds)
@@ -121,8 +123,8 @@ func TestActivityLog(t *testing.T) {
 			if !bytes.Contains(records[0].Message, []byte(`"extension":{"future":[true,null,42]}`)) {
 				t.Fatalf("opaque extension lost: %s", records[0].Message)
 			}
-			if records[5].Source != activitydata.SourceClient || records[10].Source != activitydata.SourceClient {
-				t.Fatalf("client records = %+v and %+v, want client sources", records[5], records[10])
+			if records[5].Source != activitydata.SourceClient || records[11].Source != activitydata.SourceClient {
+				t.Fatalf("client records = %+v and %+v, want client sources", records[5], records[11])
 			}
 			if !bytes.Contains(records[7].Message, []byte("upstream refused")) {
 				t.Fatalf("error record = %+v, want the failure persisted", records[7])

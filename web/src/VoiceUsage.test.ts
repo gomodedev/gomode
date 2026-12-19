@@ -38,3 +38,17 @@ it("replaces connection snapshots and carries reported totals across reconnects"
   expect(mergeVoiceUsage(recovered, recovered.latest)).toEqual(recovered);
   expect(mergeVoiceUsage(null, { ...first, totals: {} }).totals.inputTokens).toBeUndefined();
 });
+
+it("carries session seconds, a session total, across reconnects", () => {
+  const first: SessionUsage = {
+    kind: MessageKindSessionUsage,
+    sessionID: "one",
+    provider: "test",
+    model: "model",
+    totals: { sessionSeconds: 3 },
+  };
+  const updated = mergeVoiceUsage(mergeVoiceUsage(null, first), { ...first, totals: { sessionSeconds: 5 } });
+  expect(updated.totals.sessionSeconds).toBe(5);
+  const recovered = mergeVoiceUsage(updated, { ...first, sessionID: "two", totals: { sessionSeconds: 2 } });
+  expect(recovered.totals.sessionSeconds).toBe(7);
+});

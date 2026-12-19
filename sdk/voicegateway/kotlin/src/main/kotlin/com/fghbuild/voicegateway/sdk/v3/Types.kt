@@ -176,6 +176,10 @@ sealed interface MessageKind {
         override val value = "peer.offer"
     }
     @Serializable
+    data object PeerPlayback : MessageKind {
+        override val value = "peer.playback"
+    }
+    @Serializable
     data object SessionReady : MessageKind {
         override val value = "session.ready"
     }
@@ -198,6 +202,10 @@ sealed interface MessageKind {
     @Serializable
     data object PeerAnswer : MessageKind {
         override val value = "peer.answer"
+    }
+    @Serializable
+    data object PeerOutput : MessageKind {
+        override val value = "peer.output"
     }
     @Serializable
     data object TranscriptDelta : MessageKind {
@@ -265,12 +273,14 @@ object MessageKindSerializer : KSerializer<MessageKind> {
             "session.close" -> MessageKind.SessionClose
             "session.resume" -> MessageKind.SessionResume
             "peer.offer" -> MessageKind.PeerOffer
+            "peer.playback" -> MessageKind.PeerPlayback
             "session.ready" -> MessageKind.SessionReady
             "session.status" -> MessageKind.SessionStatus
             "session.resumed" -> MessageKind.SessionResumed
             "session.usage" -> MessageKind.SessionUsage
             "peer.plan" -> MessageKind.PeerPlan
             "peer.answer" -> MessageKind.PeerAnswer
+            "peer.output" -> MessageKind.PeerOutput
             "transcript.delta" -> MessageKind.TranscriptDelta
             "transcript.draft" -> MessageKind.TranscriptDraft
             "assistant.text.delta" -> MessageKind.AssistantTextDelta
@@ -296,6 +306,10 @@ sealed interface PeerRemote {
         override val value = "gateway"
     }
     @Serializable
+    data object Provider : PeerRemote {
+        override val value = "provider"
+    }
+    @Serializable
     data class Other(override val value: String) : PeerRemote
 }
 
@@ -306,6 +320,7 @@ object PeerRemoteSerializer : KSerializer<PeerRemote> {
         val v = decoder.decodeString()
         return when (v) {
             "gateway" -> PeerRemote.Gateway
+            "provider" -> PeerRemote.Provider
             else -> PeerRemote.Other(v)
         }
     }
@@ -495,6 +510,13 @@ data class VoiceChoice(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val speechModes: List<SpeechConfig>? = null,
     /** Composable allows independent recognition and synthesis model selections. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val composable: Boolean? = null,
+    /**
+     * Media is the remote end of the media peer of the webrtc transport:
+     * gateway or provider. Omitted when the choice does not offer webrtc.
+     * Clients ignore a choice whose media they do not support, as they ignore
+     * an unknown transport.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val media: PeerRemote? = null,
 )
 
 /**
@@ -818,21 +840,41 @@ data class ICEServer(
 )
 
 /**
+ * PeerDataChannel is one data channel the client creates on a media peer
+ * connection, with default parameters: ordered, reliable and negotiated
+ * in-band. The client neither reads nor writes it.
+ */
+@Serializable
+data class PeerDataChannel(
+    /** Label is the channel label. */
+    val label: String,
+)
+
+/**
  * PeerPlan is a gateway message that asks the client to open a media peer
  * connection.
  *
- * The gateway sends one after session.setup for a WebRTC session. The client
- * creates an RTCPeerConnection with ICEServers, adds its microphone track
- * disabled when the session recognizes speech on the gateway, otherwise a
- * receive-only audio transceiver, creates an offer, waits until ICE gathering
- * completes, and sends peer.offer. The gateway answers with peer.answer.
- * session.ready follows once the gateway's model is ready and the peer
- * connection is connected; the client enables its microphone track then.
+ * The gateway sends one for a WebRTC session: after session.setup when the
+ * remote is the gateway, and once the provider session is prepared when the
+ * remote is the provider. The client creates an RTCPeerConnection with
+ * ICEServers, adds its microphone track disabled when the session recognizes
+ * speech on the gateway or the remote is the provider, otherwise a
+ * receive-only audio transceiver, creates each of DataChannels, creates an
+ * offer, waits until ICE gathering completes, and sends peer.offer. The
+ * gateway answers with peer.answer. session.ready follows once the gateway's
+ * model is ready and, when the remote is the gateway, the peer connection is
+ * connected; the client enables its microphone track then.
+ *
+ * When the remote is the provider, the client plays the peer's remote audio
+ * track, reports its playback with peer.playback, and applies peer.output. The
+ * gateway does not see the audio, so it derives speech.started and
+ * speech.ended from those reports.
  *
  * The gateway sends a new plan with a new ID to replace the peer connection,
  * such as after its ICE connection fails. The client closes the previous peer
  * connection and answers the new plan as the first one; the session and its
- * conversation continue.
+ * conversation continue. A provider that cannot renegotiate media gets no new
+ * plan: when its peer connection fails, the provider ends the session.
  */
 @Serializable
 data class PeerPlan(
@@ -850,6 +892,11 @@ data class PeerPlan(
      * the client gathers host candidates only.
      */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val iceServers: List<ICEServer>? = null,
+    /**
+     * DataChannels lists the data channels the client creates before its
+     * offer. Empty means none.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val dataChannels: List<PeerDataChannel>? = null,
 )
 
 /**
@@ -874,12 +921,81 @@ data class PeerAnswer(
     /** PlanID is the peer.plan ID of the offer. */
     @SerialName("planID") val planID: String,
     /**
-     * SDP is the gateway's answer, to apply as the remote description. When
-     * the session's model takes microphone audio below 48 kHz, its Opus fmtp
-     * requests that rate as RFC 7587 maxplaybackrate, which caps the client's
-     * encoder from the first packet.
+     * SDP is the remote end's answer, to apply as the remote description.
+     * When the remote is the gateway and the session's model takes microphone
+     * audio below 48 kHz, its Opus fmtp requests that rate as RFC 7587
+     * maxplaybackrate, which caps the client's encoder from the first packet.
      */
     val sdp: String,
+)
+
+/**
+ * PeerPlayback is a client message that reports the playback of the remote
+ * audio track of a peer.plan whose remote is the provider.
+ *
+ * The client sends one every 100 ms while the peer connection has inbound
+ * audio statistics and a control WebSocket carries the session; otherwise it
+ * drops the report. Reports are outside the resume sequence: the client
+ * neither counts nor stores them for replay, and session.resumed's received
+ * excludes them. The counters are the
+ * cumulative values of the track's RTCInboundRtpStreamStats, as
+ * RTCRtpReceiver.getStats() reports them
+ * (https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe
+ * the audio the provider sent, whether or not the client plays it.
+ */
+@Serializable
+data class PeerPlayback(
+    /** Kind must be "peer.playback". */
+    val kind: MessageKind,
+    /** PlanID is the peer.plan ID of the peer connection. */
+    @SerialName("planID") val planID: String,
+    /** JitterBufferEmittedCount counts the samples the jitter buffer emitted. */
+    val jitterBufferEmittedCount: Long,
+    /**
+     * RemovedSamplesForAcceleration counts the samples playout removed to
+     * catch up.
+     */
+    val removedSamplesForAcceleration: Long,
+    /**
+     * InsertedSamplesForDeceleration counts the samples playout inserted to
+     * slow down.
+     */
+    val insertedSamplesForDeceleration: Long,
+    /** ConcealedSamples counts the samples concealed for lost or late packets. */
+    val concealedSamples: Long,
+    /** TotalSamplesReceived counts the samples decoded from received packets. */
+    val totalSamplesReceived: Long,
+    /**
+     * TotalAudioEnergy sums, over the played samples, the square of their
+     * audio level, a linear value from 0 to 1, times their duration.
+     */
+    val totalAudioEnergy: Double,
+    /** TotalSamplesDuration is the duration of the played samples in seconds. */
+    val totalSamplesDuration: Double,
+    /**
+     * Audible reports that the client plays the audio to an output: false
+     * while peer.output mutes it.
+     */
+    val audible: Boolean,
+)
+
+/**
+ * PeerOutput is a gateway message that mutes or unmutes the playback of the
+ * remote audio track of a peer.plan whose remote is the provider. Playback
+ * starts unmuted.
+ *
+ * The gateway mutes the assistant's speech when the client sends turn.cancel
+ * while it plays, since the provider may not stop it, and unmutes once the
+ * provider's audio turns quiet.
+ */
+@Serializable
+data class PeerOutput(
+    /** Kind is "peer.output". */
+    val kind: MessageKind,
+    /** PlanID is the peer.plan ID of the peer connection. */
+    @SerialName("planID") val planID: String,
+    /** Muted silences the remote audio while true. */
+    val muted: Boolean,
 )
 
 /**
@@ -929,6 +1045,12 @@ data class TokenUsage(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val cachedTokens: Long? = null,
     /** ReasoningTokens is the reported reasoning breakdown. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val reasoningTokens: Long? = null,
+    /**
+     * SessionSeconds is the billed session duration in seconds, reported by a
+     * provider that bills realtime sessions by time. It is a session total,
+     * absent from LastResponse and ResponseUsage.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val sessionSeconds: Double? = null,
 )
 
 /**

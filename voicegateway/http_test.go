@@ -705,6 +705,36 @@ func TestVoiceChoices(t *testing.T) {
 			})
 		}
 	})
+	t.Run("v2 omits provider media", func(t *testing.T) {
+		t.Parallel()
+		catalog := voicev3.VoiceChoicesResp{
+			Choices: []voicev3.VoiceChoice{
+				{ID: "direct", Label: "Direct", Transports: []voicev3.VoiceTransport{voicev3.VoiceTransportWebRTC}, Media: voicev3.PeerRemoteProvider},
+				{ID: "relayed", Label: "Relayed", Transports: []voicev3.VoiceTransport{voicev3.VoiceTransportWebRTC}, Media: voicev3.PeerRemoteGateway},
+			},
+			Defaults: []voicev3.VoiceChoiceDefault{{Transport: voicev3.VoiceTransportWebRTC, ID: "direct"}},
+		}
+		b := &choiceBridge{choices: &catalog}
+		h := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return b }, nil, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v3/voice/choices", http.NoBody))
+		var v3 voicev3.VoiceChoicesResp
+		if err := json.Unmarshal(w.Body.Bytes(), &v3); err != nil {
+			t.Fatal(err)
+		}
+		if len(v3.Choices) != 2 || v3.Choices[0].Media != voicev3.PeerRemoteProvider || v3.DefaultChoiceID(voicev3.VoiceTransportWebRTC) != "direct" {
+			t.Fatalf("v3 choices = %s", w.Body.Bytes())
+		}
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v2/voice/choices", http.NoBody))
+		var v2 voicev2.VoiceChoicesResp
+		if err := json.Unmarshal(w.Body.Bytes(), &v2); err != nil {
+			t.Fatal(err)
+		}
+		if len(v2.Choices) != 1 || v2.Choices[0].ID != "relayed" || v2.DefaultChoiceID(voicev2.VoiceTransportWebRTC) != "relayed" {
+			t.Fatalf("v2 choices = %s, want the gateway media choice alone", w.Body.Bytes())
+		}
+	})
 	t.Run("preserves pipeline order", func(t *testing.T) {
 		t.Parallel()
 		catalog := voicev3.VoiceChoicesResp{

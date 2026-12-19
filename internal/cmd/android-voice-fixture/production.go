@@ -34,10 +34,11 @@ const productionReply = "Production gateway reply."
 // main listener stays in control of scripted media and failures; this one
 // proves production behavior.
 type productionGateway struct {
-	log    *slog.Logger
-	bridge *voicertc.Bridge
-	model  *http.Server
-	logDir string
+	log      *slog.Logger
+	bridge   *voicertc.Bridge
+	model    *http.Server
+	logDir   string
+	provider *providerRelay
 }
 
 func newProductionGateway(ctx context.Context, f *fixture) (*productionGateway, error) {
@@ -57,38 +58,63 @@ func newProductionGateway(ctx context.Context, f *fixture) (*productionGateway, 
 			ID: "production-tts", Label: "Fixture speech", Engine: voicegateway.TTSEngineGenAI,
 			Provider: "llamacpp", Server: voicegateway.ModelServer(origin), Model: "fixture/tts",
 		}},
+		Realtime: []voicegateway.RealtimeConfig{providerChoice()},
+	}
+	provider, err := newProviderRelay(f)
+	if err != nil {
+		return nil, errors.Join(err, model.Close())
 	}
 	resolved, err := cfg.Resolve()
 	if err != nil {
-		return nil, errors.Join(err, model.Close())
+		return nil, errors.Join(err, model.Close(), provider.close())
 	}
 	logDir, err := os.MkdirTemp("", "android-voice-fixture-activity-")
 	if err != nil {
-		return nil, errors.Join(err, model.Close())
+		return nil, errors.Join(err, model.Close(), provider.close())
 	}
 	// Host candidates only: the emulator's user-mode network reaches the host's
 	// interface addresses, and the gateway learns the client's from its checks.
 	// The emulator needs no router mapping, so startup skips the SSDP search.
 	bridge, err := voicertc.NewBridge(ctx, f.log, &resolved, configdata.WebRTC{DisableUPnP: true}, logDir)
 	if err != nil {
-		return nil, errors.Join(err, model.Close(), os.RemoveAll(logDir))
+		return nil, errors.Join(err, model.Close(), provider.close(), os.RemoveAll(logDir))
 	}
-	return &productionGateway{log: f.log, bridge: bridge, model: model, logDir: logDir}, nil
+	g := &productionGateway{log: f.log, bridge: bridge, model: model, logDir: logDir, provider: provider}
+	if err := provider.serveInner(ctx, g.gateway()); err != nil {
+		return nil, errors.Join(err, g.close(ctx))
+	}
+	f.mu.Lock()
+	f.provider = provider
+	f.mu.Unlock()
+	return g, nil
+}
+
+// gateway serves the production gateway API.
+func (g *productionGateway) gateway() http.Handler {
+	return voicegateway.NewEmbeddedHandler(g.log, func() voicegateway.MediaBridge { return g.bridge }, g.bridge, g.bridge)
 }
 
 // routes serves the production gateway API and the fixture's service routes, so
 // the app discovers this listener as a complete service with the same page,
-// settings and MCP endpoint.
+// settings and MCP endpoint. Provider-media sessions cross the relay.
 func (g *productionGateway) routes(service http.Handler) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/api/voicegateway/", voicegateway.NewEmbeddedHandler(g.log, func() voicegateway.MediaBridge { return g.bridge }, g.bridge, g.bridge))
+	gateway := g.gateway()
+	mux.Handle("/api/voicegateway/", gateway)
+	mux.HandleFunc("GET /api/voicegateway/v3/voice/session", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("choiceID") == providerChoiceID {
+			g.provider.relay(w, r)
+			return
+		}
+		gateway.ServeHTTP(w, r)
+	})
 	mux.Handle("/", service)
 	return mux
 }
 
 func (g *productionGateway) close(ctx context.Context) error {
 	g.bridge.CloseAll(ctx)
-	return errors.Join(g.model.Close(), os.RemoveAll(g.logDir))
+	return errors.Join(g.model.Close(), g.provider.close(), os.RemoveAll(g.logDir))
 }
 
 // productionTone is 300 ms of a quiet 440 Hz tone at 24 kHz, enough RTP for the
