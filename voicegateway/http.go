@@ -3,10 +3,12 @@
 package voicegateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
+	"io"
 	"iter"
 	"log/slog"
 	"net/http"
@@ -321,14 +323,35 @@ func speechModesForTransport(modes []voicev3.SpeechConfig, transport voicev3.Voi
 	})
 }
 
-func (h *handler) handleChoices(w http.ResponseWriter, _ *http.Request) {
+func (h *handler) handleChoices(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if !h.negotiateJSON(w, r, nil) {
+		return
+	}
 	voiceapi.WriteJSON(h.log, w, http.StatusOK, h.voiceChoices())
 }
 
-func (h *handler) handleInfo(w http.ResponseWriter, _ *http.Request) {
+func (h *handler) handleInfo(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if !h.negotiateJSON(w, r, nil) {
+		return
+	}
 	voiceapi.WriteJSON(h.log, w, http.StatusOK, voicev3.VoiceGatewayInfoResp{Version: buildVersion()})
+}
+
+func (h *handler) negotiateJSON(w http.ResponseWriter, r *http.Request, requestTypes []string) bool {
+	_, _, status := apidto.Negotiate(w.Header(), r, requestTypes, []string{apidto.MediaTypeJSON})
+	var message string
+	switch status {
+	case http.StatusUnsupportedMediaType:
+		message = "request body must use application/json"
+	case http.StatusNotAcceptable:
+		message = "no acceptable response media type; this route serves application/json"
+	default:
+		return true
+	}
+	voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: status, Code: voiceapi.CodeBadRequest, Message: message})
+	return false
 }
 
 // buildVersion is the version of the Go Mode module in this binary: the main
@@ -472,19 +495,36 @@ func (h *handler) handleClose(w http.ResponseWriter, r *http.Request) {
 // handleTextTicket keeps browser WebSocket credentials out of URLs. The JSON
 // request uses the same standalone service authorization as a WebRTC offer.
 func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
-	var req voicev3.VoiceTextTicketReq
-	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 64<<10), &req); err != nil {
-		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "invalid request body"})
+	w.Header().Set("Cache-Control", "no-store")
+	jsonTypes := []string{apidto.MediaTypeJSON}
+	// The standalone gateway authenticates credentials carried in this bounded
+	// JSON body. Retain it for negotiation after the service and origin checks.
+	// Embedded hosts authenticate before dispatch, so they can negotiate first.
+	if !h.requireServiceAuth && !h.negotiateJSON(w, r, jsonTypes) {
 		return
 	}
-	if _, ok := h.authorizeService(w, r, req.Service); !ok {
+	var payload bytes.Buffer
+	var body io.Reader = http.MaxBytesReader(w, r.Body, 64<<10)
+	if h.requireServiceAuth {
+		body = io.TeeReader(body, &payload)
+	}
+	var req voicev3.VoiceTextTicketReq
+	if err := json.UnmarshalRead(body, &req); err != nil {
+		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "invalid request body"})
 		return
 	}
 	origin := r.Header.Get("Origin")
 	if h.requireServiceAuth {
+		if _, ok := h.authorizeService(w, r, req.Service); !ok {
+			return
+		}
 		u, err := url.Parse(req.Service.BaseURL)
 		if err != nil || (origin != "" && origin != u.Scheme+"://"+u.Host) {
 			voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusForbidden, Code: voiceapi.CodeForbidden, Message: "voice origin does not match service"})
+			return
+		}
+		r.Body = io.NopCloser(&payload)
+		if !h.negotiateJSON(w, r, jsonTypes) {
 			return
 		}
 	}
@@ -516,7 +556,6 @@ func (h *handler) handleTextTicket(w http.ResponseWriter, r *http.Request) {
 	ticket := rand.Text()
 	h.textTickets[ticket] = textTicket{origin: origin, choiceID: choiceID, expires: now.Add(30 * time.Second)}
 	h.textTicketMu.Unlock()
-	w.Header().Set("Cache-Control", "no-store")
 	voiceapi.WriteJSON(h.log, w, http.StatusOK, voicev3.VoiceTextTicketResp{Ticket: ticket})
 }
 

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -56,18 +57,34 @@ func TestTextSessionTickets(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		issue := func(requestOrigin, body string) *httptest.ResponseRecorder {
-			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/text/ticket", strings.NewReader(body))
+		issue := func(requestOrigin, body, contentType, accept string) *httptest.ResponseRecorder {
+			// An unknown-length body still carries credentials and media metadata.
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/text/ticket", bytes.NewBufferString(body))
+			r.ContentLength = -1
 			r.Header.Set("Origin", requestOrigin)
+			if contentType != "" {
+				r.Header.Set("Content-Type", contentType)
+			}
+			if accept != "" {
+				r.Header.Set("Accept", accept)
+			}
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, r)
 			return w
 		}
-		if got := issue(origin, `{}`).Code; got != http.StatusBadRequest {
+		if got := issue(origin, `{}`, "text/plain", "text/plain").Code; got != http.StatusBadRequest {
 			t.Fatalf("missing auth status = %d", got)
 		}
-		assertErrorResponse(t, issue("https://wrong-origin.example", `{"service":`+serviceJSON+`}`), http.StatusForbidden, voiceapi.CodeForbidden, "voice origin does not match service")
-		w := issue(origin, `{"service":`+serviceJSON+`}`)
+		body := `{"service":` + serviceJSON + `}`
+		assertErrorResponse(t, issue("https://wrong-origin.example", body, "text/plain", "text/plain"), http.StatusForbidden, voiceapi.CodeForbidden, "voice origin does not match service")
+		w := issue(origin, body, "text/plain", "application/json")
+		assertErrorResponse(t, w, http.StatusUnsupportedMediaType, voiceapi.CodeBadRequest, "request body must use application/json")
+		if got := w.Header().Values("Vary"); !slices.Equal(got, []string{"Origin", "Accept"}) {
+			t.Fatalf("Vary = %v, want Origin and Accept", got)
+		}
+		w = issue(origin, body, "application/json; charset=utf-8", "application/json;q=0, */*;q=1")
+		assertErrorResponse(t, w, http.StatusNotAcceptable, voiceapi.CodeBadRequest, "no acceptable response media type; this route serves application/json")
+		w = issue(origin, body, "application/json; charset=utf-8", "*/*")
 		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("ticket response = %d %s", w.Code, w.Body.String())
 		}
@@ -93,14 +110,14 @@ func TestTextSessionTickets(t *testing.T) {
 		if got := redeem(origin, protocols); got != http.StatusUnauthorized {
 			t.Fatalf("replay status = %d", got)
 		}
-		w = issue(origin, `{"service":`+serviceJSON+`}`)
+		w = issue(origin, body, "", "")
 		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
 			t.Fatal(err)
 		}
 		if got := redeem("https://attacker.example", "gomode.text.v3, gomode.ticket."+response.Ticket); got != http.StatusUnauthorized {
 			t.Fatalf("origin mismatch status = %d", got)
 		}
-		w = issue(origin, `{"service":`+serviceJSON+`}`)
+		w = issue(origin, body, "", "")
 		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
 			t.Fatal(err)
 		}
@@ -243,17 +260,26 @@ func TestTextSessionTickets(t *testing.T) {
 	t.Run("a full ticket table rejects until the earliest ticket expires", func(t *testing.T) {
 		t.Parallel()
 		h := NewEmbeddedHandler(testlog.New(t), nil, textSessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request) error { return nil }))
-		issue := func() *httptest.ResponseRecorder {
+		issue := func(body, contentType, accept string) *httptest.ResponseRecorder {
 			w := httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/text/ticket", strings.NewReader(`{}`)))
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/text/ticket", strings.NewReader(body))
+			if contentType != "" {
+				r.Header.Set("Content-Type", contentType)
+			}
+			if accept != "" {
+				r.Header.Set("Accept", accept)
+			}
+			h.ServeHTTP(w, r)
 			return w
 		}
+		assertErrorResponse(t, issue("not JSON", "text/plain", "application/json"), http.StatusUnsupportedMediaType, voiceapi.CodeBadRequest, "request body must use application/json")
+		assertErrorResponse(t, issue(`{}`, "application/json", "text/plain"), http.StatusNotAcceptable, voiceapi.CodeBadRequest, "no acceptable response media type; this route serves application/json")
 		for range 1024 {
-			if w := issue(); w.Code != http.StatusOK {
+			if w := issue(`{}`, "", ""); w.Code != http.StatusOK {
 				t.Fatalf("ticket status = %d %s", w.Code, w.Body)
 			}
 		}
-		w := issue()
+		w := issue(`{}`, "", "")
 		assertErrorResponse(t, w, http.StatusTooManyRequests, voiceapi.CodeRateLimited, "too many pending voice tickets")
 		// Tickets live 30 s, so the earliest one frees its slot within that.
 		if s, err := strconv.Atoi(w.Header().Get("Retry-After")); err != nil || s < 1 || s > 30 {

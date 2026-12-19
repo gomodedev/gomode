@@ -504,6 +504,9 @@ func assertErrorResponse(t *testing.T, w *httptest.ResponseRecorder, status int,
 	if w.Code != status {
 		t.Fatalf("status = %d, want %d", w.Code, status)
 	}
+	if got := w.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("Content-Type = %q, want application/json", got)
+	}
 	var resp voiceapi.ErrorResponse
 	if err := json.UnmarshalRead(w.Body, &resp); err != nil {
 		t.Fatal(err)
@@ -930,6 +933,30 @@ func TestVoiceGatewayInfo(t *testing.T) {
 				t.Fatalf("Cache-Control = %q, want no-store", cc)
 			}
 		})
+	}
+}
+
+func TestVoiceMetadataNegotiation(t *testing.T) {
+	t.Parallel()
+	h := NewEmbeddedHandler(testlog.New(t), nil, nil)
+	for _, version := range voiceapi.ProtocolVersions() {
+		for _, route := range []string{"choices", "info"} {
+			path := "/api/voicegateway/" + version.String() + "/voice/" + route
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, http.NoBody)
+			r.Header.Set("Accept", "text/plain")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			assertErrorResponse(t, w, http.StatusNotAcceptable, voiceapi.CodeBadRequest, "no acceptable response media type; this route serves application/json")
+			if got := w.Header().Get("Vary"); got != "Accept" {
+				t.Errorf("%s Vary = %q, want Accept", path, got)
+			}
+			r.Header.Set("Accept", "application/*")
+			w = httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusOK || w.Header().Get("Vary") != "Accept" {
+				t.Errorf("%s status = %d and Vary = %q, want 200 and Accept", path, w.Code, w.Header().Get("Vary"))
+			}
+		}
 	}
 }
 

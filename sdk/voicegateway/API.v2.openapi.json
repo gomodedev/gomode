@@ -36,6 +36,16 @@
           "404": {
             "$ref": "#/components/responses/error404"
           },
+          "406": {
+            "description": "No offered success media type is acceptable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "429": {
             "$ref": "#/components/responses/error429"
           },
@@ -77,6 +87,16 @@
           },
           "404": {
             "$ref": "#/components/responses/error404"
+          },
+          "406": {
+            "description": "No offered success media type is acceptable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/error429"
@@ -295,6 +315,26 @@
           },
           "404": {
             "$ref": "#/components/responses/error404"
+          },
+          "406": {
+            "description": "No offered success media type is acceptable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request body media type is unsupported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/error429"

@@ -15,17 +15,18 @@ import (
 //
 // Immutable.
 var Routes = []apispec.Route{
-	{Name: "voiceGatewayInfo", Doc: "Describes the gateway server, such as its build version.", Method: "GET", Path: "/api/voicegateway/v2/voice/info", Resp: reflect.TypeFor[VoiceGatewayInfoResp](), Category: "Voice", HeadersArg: true},
-	{Name: "voiceChoices", Doc: "Lists available voice choices and their supported transports.", Method: "GET", Path: "/api/voicegateway/v2/voice/choices", Resp: reflect.TypeFor[VoiceChoicesResp](), Category: "Voice", HeadersArg: true},
+	{Name: "voiceGatewayInfo", Doc: "Describes the gateway server, such as its build version.", Method: "GET", Path: "/api/voicegateway/v2/voice/info", Resp: reflect.TypeFor[VoiceGatewayInfoResp](), Category: "Voice", HeadersArg: true, NegotiateContent: true},
+	{Name: "voiceChoices", Doc: "Lists available voice choices and their supported transports.", Method: "GET", Path: "/api/voicegateway/v2/voice/choices", Resp: reflect.TypeFor[VoiceChoicesResp](), Category: "Voice", HeadersArg: true, NegotiateContent: true},
 	{
-		Category:   "Voice",
-		HeadersArg: true,
-		Name:       "voiceTextTicket",
-		Doc:        "Authorizes a browser text-session upgrade with a short-lived, single-use ticket.",
-		Method:     "POST",
-		Path:       "/api/voicegateway/v2/voice/text/ticket",
-		Req:        reflect.TypeFor[VoiceTextTicketReq](),
-		Resp:       reflect.TypeFor[VoiceTextTicketResp](),
+		Category:         "Voice",
+		HeadersArg:       true,
+		Name:             "voiceTextTicket",
+		Doc:              "Authorizes a browser text-session upgrade with a short-lived, single-use ticket.",
+		Method:           "POST",
+		Path:             "/api/voicegateway/v2/voice/text/ticket",
+		Req:              reflect.TypeFor[VoiceTextTicketReq](),
+		Resp:             reflect.TypeFor[VoiceTextTicketResp](),
+		NegotiateContent: true,
 	},
 	{
 		Category:   "Voice",

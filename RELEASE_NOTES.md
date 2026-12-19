@@ -155,6 +155,15 @@
   clock and the widget centre together there, which holds one short item, such as an icon and a count.
 
 ## Upgrading
+
+- Building Go Mode now requires Go 1.27.5 or later. Upgrade the Go toolchain on hosts that disable automatic toolchain downloads.
+- Voice gateway v2 and v3 negotiate JSON on `GET /voice/info`, `GET /voice/choices`, and
+  `POST /voice/text/ticket` under their versioned prefixes. Custom HTTP clients should send
+  `Accept: application/json` or allow JSON with a wildcard. Send ticket bodies as JSON with
+  `Content-Type: application/json`. Missing headers default to JSON. The gateway returns JSON
+  errors with HTTP 406 for an unacceptable response type and 415 for an unsupported ticket
+  body media type. On standalone gateways, the ticket body must first authenticate the
+  service and match the request origin. Existing SDK defaults work with these routes.
 - Android Go Mode requires each host to sign its page in with cookies, which `gomodeAuth`'s `authChanged`
   reports as a settled identity. A `bearerToken` still supplements it for MCP and voice requests, but a host
   that signs in with a bearer alone is not supported: Android may release a hidden server's page and rebuild
