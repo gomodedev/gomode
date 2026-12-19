@@ -1222,55 +1222,17 @@ class ServerVoiceSwitchTest {
                         .apply { if (bearer) setHeadersDelay(250, TimeUnit.MILLISECONDS) }
                 }
 
-                "/api/voicegateway/v3/voice/text" -> {
-                    MockResponse().withWebSocketUpgrade(
-                        object : WebSocketListener() {
-                            override fun onOpen(
-                                webSocket: WebSocket,
-                                response: okhttp3.Response,
-                            ) {
-                                connections += webSocket
-                            }
-
-                            override fun onClosed(
-                                webSocket: WebSocket,
-                                code: Int,
-                                reason: String,
-                            ) {
-                                connections -= webSocket
-                            }
-
-                            override fun onFailure(
-                                webSocket: WebSocket,
-                                t: Throwable,
-                                response: okhttp3.Response?,
-                            ) {
-                                connections -= webSocket
-                            }
-
-                            override fun onClosing(
-                                webSocket: WebSocket,
-                                code: Int,
-                                reason: String,
-                            ) {
-                                webSocket.close(code, reason)
-                            }
-
-                            override fun onMessage(
-                                webSocket: WebSocket,
-                                text: String,
-                            ) {
-                                receive(text, webSocket::send)
-                            }
-                        },
-                    )
-                }
-
-                "/api/voicegateway/v3/voice/rtc/offer" -> {
-                    val gateway =
-                        rtcGateway ?: ControlledRtcGateway(replaceableRtc) { text, send -> receive(text, send) }
-                            .also { rtcGateway = it }
-                    jsonResponse(gateway.answer(JSONObject(request.body.readUtf8()).getString("sdp")))
+                "/api/voicegateway/v3/voice/session" -> {
+                    val session =
+                        if (request.requestUrl?.queryParameter("transport") == "webrtc") {
+                            val gateway =
+                                rtcGateway ?: ControlledRtcGateway(replaceableRtc) { text, send -> receive(text, send) }
+                                    .also { rtcGateway = it }
+                            gateway.session()
+                        } else {
+                            textSession()
+                        }
+                    MockResponse().withWebSocketUpgrade(tracked(session))
                 }
 
                 "/retry-identity" -> {
@@ -1371,6 +1333,66 @@ class ServerVoiceSwitchTest {
 
         @Volatile
         var completeToolTurns = true
+
+        // Serves a text session: the fixture answers every message in [receive].
+        private fun textSession() =
+            object : WebSocketListener() {
+                override fun onClosing(
+                    webSocket: WebSocket,
+                    code: Int,
+                    reason: String,
+                ) {
+                    webSocket.close(code, reason)
+                }
+
+                override fun onMessage(
+                    webSocket: WebSocket,
+                    text: String,
+                ) {
+                    receive(text, webSocket::send)
+                }
+            }
+
+        // Records the control WebSocket of [session] in [connections] while it is open.
+        private fun tracked(session: WebSocketListener) =
+            object : WebSocketListener() {
+                override fun onOpen(
+                    webSocket: WebSocket,
+                    response: okhttp3.Response,
+                ) {
+                    connections += webSocket
+                    session.onOpen(webSocket, response)
+                }
+
+                override fun onMessage(
+                    webSocket: WebSocket,
+                    text: String,
+                ) = session.onMessage(webSocket, text)
+
+                override fun onClosing(
+                    webSocket: WebSocket,
+                    code: Int,
+                    reason: String,
+                ) = session.onClosing(webSocket, code, reason)
+
+                override fun onClosed(
+                    webSocket: WebSocket,
+                    code: Int,
+                    reason: String,
+                ) {
+                    connections -= webSocket
+                    session.onClosed(webSocket, code, reason)
+                }
+
+                override fun onFailure(
+                    webSocket: WebSocket,
+                    t: Throwable,
+                    response: okhttp3.Response?,
+                ) {
+                    connections -= webSocket
+                    session.onFailure(webSocket, t, response)
+                }
+            }
 
         private fun receive(
             text: String,

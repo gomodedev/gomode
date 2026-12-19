@@ -53,10 +53,7 @@ import java.net.SocketTimeoutException
 import java.util.Locale
 
 // Keep these messages aligned with gatewayHTTPError in web/src/VoiceSession.ts.
-internal fun gatewayHTTPError(
-    status: Int,
-    path: String,
-): String? =
+internal fun gatewayHTTPError(status: Int): String? =
     when (status) {
         401 -> {
             "Voice authorization failed (HTTP 401)."
@@ -67,11 +64,7 @@ internal fun gatewayHTTPError(
         }
 
         404 -> {
-            if (path.startsWith("/api/voicegateway/v3/voice/rtc/") && !path.endsWith("/rtc/offer")) {
-                "Voice session not found (HTTP 404)."
-            } else {
-                "Voice gateway not found (HTTP 404)."
-            }
+            "Voice gateway not found (HTTP 404)."
         }
 
         408, 504 -> {
@@ -121,7 +114,7 @@ internal val voiceGatewayHTTPClient =
                 } catch (error: IOException) {
                     throw gatewayNetworkError(error)
                 }
-            val message = gatewayHTTPError(response.code, response.request.url.encodedPath)
+            val message = gatewayHTTPError(response.code)
             if (message != null) {
                 response.close()
                 throw GatewayConnectionException(message, isTransientHTTPStatus(response.code))

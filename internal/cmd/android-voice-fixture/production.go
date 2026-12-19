@@ -29,8 +29,8 @@ const productionReply = "Production gateway reply."
 // llama.cpp and OpenAI-compatible model server, so an emulator session crosses
 // the production WebRTC bridge, session protocol and synthesis path without
 // model weights. Its recognizer resolves against the same server, which serves
-// no transcription session: gateway recognition connects and renegotiates the
-// microphone rate, but recognizing speech fails. The synthetic gateway on the
+// no transcription session: gateway recognition connects and caps the
+// microphone rate in its peer.answer, but recognizing speech fails. The synthetic gateway on the
 // main listener stays in control of scripted media and failures; this one
 // proves production behavior.
 type productionGateway struct {
@@ -103,8 +103,8 @@ func productionTone() []int16 {
 }
 
 // productionRecorder forwards records to its handler and keeps the cause of
-// each voicertc session cleanup and the count of renegotiations, which tests
-// read from /fixture/stats. Recording does not depend on the handler's level.
+// each voicertc session cleanup and the microphone rate of each peer answer,
+// which tests read from /fixture/stats. Recording does not depend on the handler's level.
 type productionRecorder struct {
 	slog.Handler
 
@@ -116,10 +116,15 @@ func (h productionRecorder) Enabled(ctx context.Context, level slog.Level) bool 
 }
 
 func (h productionRecorder) Handle(ctx context.Context, r slog.Record) error { //nolint:gocritic // slog.Handler passes the record by value.
-	if r.Message == "voicertc: microphone rate renegotiated" {
-		h.fixture.mu.Lock()
-		h.fixture.stats.ProductionRenegotiations++
-		h.fixture.mu.Unlock()
+	if r.Message == "voicertc: peer answered" {
+		r.Attrs(func(a slog.Attr) bool {
+			if a.Key == "maxPlaybackRate" {
+				h.fixture.mu.Lock()
+				h.fixture.stats.ProductionMicrophoneRates = append(h.fixture.stats.ProductionMicrophoneRates, int(a.Value.Int64()))
+				h.fixture.mu.Unlock()
+			}
+			return true
+		})
 	}
 	if r.Message == "voicertc: session cleaned up" {
 		r.Attrs(func(a slog.Attr) bool {

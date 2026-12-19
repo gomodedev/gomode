@@ -8,8 +8,6 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -51,20 +49,7 @@ func TestSmokeCodexSubscriptionTextSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { bridge.CloseAll(t.Context()) })
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := bridge.ServeTextSession(r.Context(), w, r); err != nil {
-			t.Error(err)
-		}
-	}))
-	t.Cleanup(server.Close)
-	conn, response, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), &websocket.DialOptions{Subprotocols: []string{"gomode.text.v3"}})
-	if response != nil && response.Body != nil {
-		_ = response.Body.Close()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.CloseNow() })
+	conn := dialControl(ctx, t, controlServer(t, bridge, voicegateway.SessionStart{Transport: voicev3.VoiceTransportText}))
 	writeMessage(t, ctx, conn, voicev3.SessionSetup{
 		Kind:    voicev3.MessageKindSessionSetup,
 		Voice:   voicev3.VoiceConfig{Language: "en-US"},

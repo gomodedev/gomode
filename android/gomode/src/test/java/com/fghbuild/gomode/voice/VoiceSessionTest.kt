@@ -12,11 +12,6 @@ import com.fghbuild.mcp.sdk.v1.ToolAnnotations
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
 import com.fghbuild.voicegateway.sdk.v3.ApiClient
 import com.fghbuild.voicegateway.sdk.v3.SessionSetup
-import com.fghbuild.voicegateway.sdk.v3.VoiceRTCConnectivityIssue
-import com.fghbuild.voicegateway.sdk.v3.VoiceRTCConnectivitySide
-import com.fghbuild.voicegateway.sdk.v3.VoiceRTCDiagnosticsResp
-import com.fghbuild.voicegateway.sdk.v3.VoiceRTCOfferReq
-import com.fghbuild.voicegateway.sdk.v3.VoiceRTCServerDiagnostics
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -60,10 +55,7 @@ class VoiceSessionTest {
 
                 assertTrue(
                     runCatching {
-                        client.voiceRTCOffer(
-                            VoiceRTCOfferReq(sdp = "offer"),
-                            headers = mapOf("Cookie" to "session=secret"),
-                        )
+                        client.voiceChoices(headers = mapOf("Cookie" to "session=secret"))
                     }.isFailure,
                 )
 
@@ -229,21 +221,6 @@ class VoiceSessionTest {
         assertFalse(listOf("speech", "recognitionModelID", "synthesisModelID").any(textPayload::containsKey))
     }
 
-    // Only a WebRTC session carries media the gateway can renegotiate.
-    @Test
-    fun onlyWebRtcSessionSetupAnswersRenegotiation() {
-        assertEquals(
-            true,
-            gatewaySessionSetup(emptyList(), "", "", "en-US", "conversation", voice = selection()).renegotiation,
-        )
-        val text =
-            Json.encodeToString(
-                SessionSetup.serializer(),
-                gatewaySessionSetup(emptyList(), "", "", "en-US", "conversation"),
-            )
-        assertFalse(Json.parseToJsonElement(text).jsonObject.containsKey("renegotiation"))
-    }
-
     private fun selection(
         recognition: SpeechStageLocation = GATEWAY,
         speech: SpeechStageLocation = GATEWAY,
@@ -296,45 +273,6 @@ class VoiceSessionTest {
             "udp srflx ipv6 usable=false",
             describeICECandidate("candidate:4 1 udp 1686052607 2001:db8::1 9 typ srflx raddr :: rport 0"),
         )
-    }
-
-    @Test
-    fun summarizeSDPCandidatesReportsCandidateHostPortAndType() {
-        val sdp =
-            "v=0\r\n" +
-                "a=candidate:1 1 udp 2130706431 70.51.33.231 42602 typ srflx " +
-                "raddr 192.168.1.123 rport 42602\r\n" +
-                "a=candidate:2 1 udp 2130706431 192.168.1.123 42602 typ host\r\n"
-
-        assertEquals(
-            "70.51.33.231:42602 srflx, 192.168.1.123:42602 host",
-            summarizeSDPCandidates(sdp),
-        )
-    }
-
-    @Test
-    fun summarizeSDPCandidatesReportsNoneWithoutCandidates() {
-        assertEquals("none", summarizeSDPCandidates("v=0\r\n"))
-    }
-
-    @Test
-    fun formatVoiceRTCDiagnosticsSurfacesUDPMappingError() {
-        val message =
-            formatVoiceRTCDiagnostics(
-                VoiceRTCDiagnosticsResp(
-                    sessionID = "voice-session",
-                    issue = VoiceRTCConnectivityIssue.UDPUnreachable,
-                    side = VoiceRTCConnectivitySide.Network,
-                    message = "server is waiting for a WebRTC data channel",
-                    server =
-                        VoiceRTCServerDiagnostics(
-                            sessionFound = true,
-                            udpMappingError = "refresh UPnP UDP mapping 40000 -> 3478: timeout",
-                        ),
-                ),
-            )
-
-        assertTrue(message.contains("UDP mapping: refresh UPnP UDP mapping 40000 -> 3478: timeout"))
     }
 
     @Test

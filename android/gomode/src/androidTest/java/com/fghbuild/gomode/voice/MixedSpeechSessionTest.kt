@@ -201,16 +201,21 @@ class MixedSpeechSessionTest {
             )
         }
 
-    // The production recognizer takes 16 kHz audio, so the gateway renegotiates the microphone's Opus
-    // encoder down to that rate, and Android's WebRTC stack answers.
+    // The production recognizer takes 16 kHz audio, so the gateway's answer caps the microphone's Opus
+    // encoder at that rate, and Android's WebRTC stack accepts it.
     @Test
-    fun productionGatewayRenegotiatesTheMicrophoneRate() =
+    fun productionGatewayCapsTheMicrophoneRate() =
         withSession(
             SpeechStageLocation.GATEWAY,
             SpeechStageLocation.GATEWAY,
             service = productionBaseUrl,
         ) { session, _ ->
-            awaitFixture { it.getInt("productionRenegotiations") > 0 }
+            awaitFixture { stats ->
+                stats.getJSONArray("productionMicrophoneRates").let { rates ->
+                    (0 until rates.length()).any { rates.getInt(it) == 16_000 }
+                }
+            }
+            awaitState(session) { it.connected }
             assertNull(session.state.value.failure)
         }
 

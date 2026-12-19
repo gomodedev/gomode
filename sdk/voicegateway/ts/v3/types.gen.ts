@@ -4,9 +4,7 @@ export type ErrorCode =
   | "BAD_REQUEST"
   | "VOICE_BRIDGE_UNAVAILABLE"
   | "UNAUTHORIZED"
-  | "VOICE_OFFER_FAILED"
   | "RATE_LIMITED"
-  | "NOT_FOUND"
   | "FORBIDDEN"
   | (string & {});
 /**
@@ -15,9 +13,7 @@ export type ErrorCode =
 export const ErrorCodeBadRequest = "BAD_REQUEST";
 export const ErrorCodeVoiceBridgeUnavailable = "VOICE_BRIDGE_UNAVAILABLE";
 export const ErrorCodeUnauthorized = "UNAUTHORIZED";
-export const ErrorCodeVoiceOfferFailed = "VOICE_OFFER_FAILED";
 export const ErrorCodeRateLimited = "RATE_LIMITED";
-export const ErrorCodeNotFound = "NOT_FOUND";
 export const ErrorCodeForbidden = "FORBIDDEN";
 
 export type MessageKind =
@@ -29,14 +25,12 @@ export type MessageKind =
   | "session.close"
   | "session.resume"
   | "peer.offer"
-  | "rtc.answer"
   | "session.ready"
   | "session.status"
   | "session.resumed"
   | "session.usage"
   | "peer.plan"
   | "peer.answer"
-  | "rtc.offer"
   | "transcript.delta"
   | "transcript.draft"
   | "assistant.text.delta"
@@ -60,14 +54,12 @@ export const MessageKindTurnCancel = "turn.cancel";
 export const MessageKindSessionClose = "session.close";
 export const MessageKindSessionResume = "session.resume";
 export const MessageKindPeerOffer = "peer.offer";
-export const MessageKindRTCAnswer = "rtc.answer";
 export const MessageKindSessionReady = "session.ready";
 export const MessageKindSessionStatus = "session.status";
 export const MessageKindSessionResumed = "session.resumed";
 export const MessageKindSessionUsage = "session.usage";
 export const MessageKindPeerPlan = "peer.plan";
 export const MessageKindPeerAnswer = "peer.answer";
-export const MessageKindRTCOffer = "rtc.offer";
 export const MessageKindTranscriptDelta = "transcript.delta";
 export const MessageKindTranscriptDraft = "transcript.draft";
 export const MessageKindAssistantTextDelta = "assistant.text.delta";
@@ -116,123 +108,6 @@ export type TurnState =
 export const TurnStateIdle = "idle";
 export const TurnStateThinking = "thinking";
 export const TurnStateTranscribing = "transcribing";
-
-export type VoiceRTCConnectionState =
-  | "new"
-  | "connecting"
-  | "connected"
-  | "disconnected"
-  | "failed"
-  | "closed";
-/**
- * Supported values.
- */
-export const VoiceRTCConnectionStateNew = "new";
-export const VoiceRTCConnectionStateConnecting = "connecting";
-export const VoiceRTCConnectionStateConnected = "connected";
-export const VoiceRTCConnectionStateDisconnected = "disconnected";
-export const VoiceRTCConnectionStateFailed = "failed";
-export const VoiceRTCConnectionStateClosed = "closed";
-
-export type VoiceRTCConnectivityIssue =
-  | "none"
-  | "voice_bridge_unavailable"
-  | "server_session_missing"
-  | "server_ice_failed"
-  | "udp_unreachable"
-  | "data_channel_not_open"
-  | "voice_backend_connecting"
-  | "session_ready_not_delivered"
-  | "unknown_timeout";
-/**
- * Supported values.
- */
-export const VoiceRTCConnectivityIssueNone = "none";
-export const VoiceRTCConnectivityIssueVoiceBridgeUnavailable = "voice_bridge_unavailable";
-export const VoiceRTCConnectivityIssueServerSessionMissing = "server_session_missing";
-export const VoiceRTCConnectivityIssueServerICEFailed = "server_ice_failed";
-export const VoiceRTCConnectivityIssueUDPUnreachable = "udp_unreachable";
-export const VoiceRTCConnectivityIssueDataChannelNotOpen = "data_channel_not_open";
-export const VoiceRTCConnectivityIssueVoiceBackendConnecting = "voice_backend_connecting";
-export const VoiceRTCConnectivityIssueSessionReadyNotDelivered = "session_ready_not_delivered";
-export const VoiceRTCConnectivityIssueUnknownTimeout = "unknown_timeout";
-
-export type VoiceRTCConnectivitySide =
-  | "none"
-  | "server"
-  | "client"
-  | "network"
-  | "unknown";
-/**
- * Supported values.
- */
-export const VoiceRTCConnectivitySideNone = "none";
-export const VoiceRTCConnectivitySideServer = "server";
-export const VoiceRTCConnectivitySideClient = "client";
-export const VoiceRTCConnectivitySideNetwork = "network";
-export const VoiceRTCConnectivitySideUnknown = "unknown";
-
-export type VoiceRTCDataChannelState =
-  | "new"
-  | "connecting"
-  | "open"
-  | "closing"
-  | "closed";
-/**
- * Supported values.
- */
-export const VoiceRTCDataChannelStateNew = "new";
-export const VoiceRTCDataChannelStateConnecting = "connecting";
-export const VoiceRTCDataChannelStateOpen = "open";
-export const VoiceRTCDataChannelStateClosing = "closing";
-export const VoiceRTCDataChannelStateClosed = "closed";
-
-export type VoiceRTCICEConnectionState =
-  | "new"
-  | "checking"
-  | "connected"
-  | "completed"
-  | "disconnected"
-  | "failed"
-  | "closed";
-/**
- * Supported values.
- */
-export const VoiceRTCICEConnectionStateNew = "new";
-export const VoiceRTCICEConnectionStateChecking = "checking";
-export const VoiceRTCICEConnectionStateConnected = "connected";
-export const VoiceRTCICEConnectionStateCompleted = "completed";
-export const VoiceRTCICEConnectionStateDisconnected = "disconnected";
-export const VoiceRTCICEConnectionStateFailed = "failed";
-export const VoiceRTCICEConnectionStateClosed = "closed";
-
-export type VoiceRTCICEGatheringState =
-  | "new"
-  | "gathering"
-  | "complete";
-/**
- * Supported values.
- */
-export const VoiceRTCICEGatheringStateNew = "new";
-export const VoiceRTCICEGatheringStateGathering = "gathering";
-export const VoiceRTCICEGatheringStateComplete = "complete";
-
-export type VoiceRTCSignalingState =
-  | "stable"
-  | "have-local-offer"
-  | "have-remote-offer"
-  | "have-local-pranswer"
-  | "have-remote-pranswer"
-  | "closed";
-/**
- * Supported values.
- */
-export const VoiceRTCSignalingStateStable = "stable";
-export const VoiceRTCSignalingStateHaveLocalOffer = "have-local-offer";
-export const VoiceRTCSignalingStateHaveRemoteOffer = "have-remote-offer";
-export const VoiceRTCSignalingStateHaveLocalPranswer = "have-local-pranswer";
-export const VoiceRTCSignalingStateHaveRemotePranswer = "have-remote-pranswer";
-export const VoiceRTCSignalingStateClosed = "closed";
 
 export type VoiceTransport =
   | "text"
@@ -366,12 +241,6 @@ export interface VoiceChoicesResp {
   recognitionModels?: RecognitionModel[];
   /** SynthesisModels lists gateway synthesis stages in preference order. */
   synthesisModels?: SynthesisModel[];
-  /**
-   * STUNServers lists the stun: or stuns: URLs a WebRTC client configures as
-   * its ICE servers. Omitted means none: the client gathers host candidates
-   * only and contacts no STUN server.
-   */
-  stunServers?: string[];
 }
 
 /** ServiceAuthorization identifies the host and carries its scoped gateway token. */
@@ -406,108 +275,6 @@ export interface VoiceSessionTicketReq {
  */
 export interface VoiceSessionTicketResp {
   ticket: string;
-}
-
-/**
- * VoiceRTCOfferReq is the request body for POST /api/voicegateway/v3/voice/rtc/offer,
- * which only Android uses until it opens sessions on the control WebSocket.
- */
-export interface VoiceRTCOfferReq {
-  /** ChoiceID selects a gateway choice; empty uses the advertised default. */
-  choiceID?: string;
-  /** SDP is the browser/client WebRTC offer session description from RTCSessionDescription.sdp after createOffer and setLocalDescription. */
-  sdp: string;
-  /** Service authorizes a session on a standalone gateway. Embedded gateways use host authentication. */
-  service?: ServiceAuthorization;
-}
-
-/**
- * VoiceRTCAnswerResp is the response for POST /api/voicegateway/v3/voice/rtc/offer,
- * which only Android uses.
- */
-export interface VoiceRTCAnswerResp {
-  /** SDP is the gateway WebRTC answer session description to pass to setRemoteDescription with type "answer". */
-  sdp: string;
-  /** SessionID identifies the voice RTC session for diagnostics and close calls. */
-  sessionID: string;
-}
-
-/** VoiceRTCClientDiagnostics reports client-observed WebRTC state for diagnosis. */
-export interface VoiceRTCClientDiagnostics {
-  /** ICEConnectionState is the client's RTCPeerConnection.iceConnectionState. */
-  iceConnectionState?: VoiceRTCICEConnectionState;
-  /** ICEGatheringState is the client's RTCPeerConnection.iceGatheringState. */
-  iceGatheringState?: VoiceRTCICEGatheringState;
-  /** ConnectionState is the client's RTCPeerConnection.connectionState. */
-  connectionState?: VoiceRTCConnectionState;
-  /** SignalingState is the client's RTCPeerConnection.signalingState. */
-  signalingState?: VoiceRTCSignalingState;
-  /** DataChannelState is the client's voice-gateway RTCDataChannel.readyState. */
-  dataChannelState?: VoiceRTCDataChannelState;
-}
-
-/** VoiceRTCDiagnosticsReq is the request body for POST /api/voicegateway/v3/voice/rtc/{sessionID}/diagnostics. */
-export interface VoiceRTCDiagnosticsReq {
-  /** Client contains the browser/client WebRTC state observed by the caller. */
-  client?: VoiceRTCClientDiagnostics;
-}
-
-/** VoiceRTCUDPEndpoint reports one server UDP candidate for diagnosis. */
-export interface VoiceRTCUDPEndpoint {
-  /** Host is an IP address advertised in the gateway SDP answer. */
-  host: string;
-  /** Port is the UDP port paired with host in the gateway SDP answer. */
-  port: number /* int */;
-}
-
-/** VoiceRTCServerDiagnostics reports server-observed WebRTC state for diagnosis. */
-export interface VoiceRTCServerDiagnostics {
-  /** SessionFound reports whether the gateway still has the requested session. */
-  sessionFound: boolean;
-  /** UDPEndpoints are the LAN/Tailscale and optional UPnP public UDP candidates advertised to the client. */
-  udpEndpoints?: VoiceRTCUDPEndpoint[];
-  /** UDPMappingError is the last UPnP mapping or refresh error, if any. */
-  udpMappingError?: string;
-  /** ICEConnectionState is the gateway PeerConnection ICE connection state. */
-  iceConnectionState?: VoiceRTCICEConnectionState;
-  /** ICEGatheringState is the gateway PeerConnection ICE gathering state. */
-  iceGatheringState?: VoiceRTCICEGatheringState;
-  /** ConnectionState is the gateway PeerConnection aggregate connection state. */
-  connectionState?: VoiceRTCConnectionState;
-  /** SignalingState is the gateway PeerConnection signaling state. */
-  signalingState?: VoiceRTCSignalingState;
-  /** DataChannelState is the gateway-observed voice data channel state. */
-  dataChannelState?: VoiceRTCDataChannelState;
-  /** DataChannelOpened reports whether the voice data channel reached open. */
-  dataChannelOpened?: boolean;
-  /** AudioTrackReceived reports whether the gateway received the client's microphone track. */
-  audioTrackReceived?: boolean;
-  /** BackendConnected reports whether the gateway connected to the configured voice backend. */
-  backendConnected?: boolean;
-  /** SessionReadySent reports whether the gateway sent session.ready to the client. */
-  sessionReadySent?: boolean;
-}
-
-/** VoiceRTCDiagnosticsResp reports structured WebRTC connectivity diagnostics. */
-export interface VoiceRTCDiagnosticsResp {
-  /** SessionID is the diagnosed voice RTC session ID. */
-  sessionID: string;
-  /** Issue is the machine-readable connectivity diagnosis. */
-  issue: VoiceRTCConnectivityIssue;
-  /** Side identifies where the issue appears to be. */
-  side: VoiceRTCConnectivitySide;
-  /** Message is a human-readable explanation of the diagnosis. */
-  message: string;
-  /** Server contains gateway-observed WebRTC state. */
-  server: VoiceRTCServerDiagnostics;
-  /** Client echoes the client diagnostics included in the request. */
-  client?: VoiceRTCClientDiagnostics;
-}
-
-/** StatusResp is a common response for mutation endpoints. */
-export interface StatusResp {
-  /** Status is a short human-readable result such as "closed". */
-  status: string;
 }
 
 /**
@@ -608,15 +375,6 @@ export interface SessionSetup {
    * It must be omitted for client-owned synthesis and indivisible choices.
    */
   synthesisModelID?: string;
-  /**
-   * Renegotiation declares that the client answers rtc.offer. The gateway then
-   * sends one after session.ready when the session takes microphone audio
-   * below 48 kHz, capping the client's Opus encoder with RFC 7587
-   * maxplaybackrate so it stops spending uplink bits on audio the backend
-   * discards. It applies only to Android's data channel sessions; on the
-   * control WebSocket, peer.answer carries the cap.
-   */
-  renegotiation?: boolean;
   /**
    * ConversationID is a client-generated identity, stable across the gateway
    * sessions of one conversation: transport recovery and model-session
@@ -783,34 +541,12 @@ export interface PeerAnswer {
   kind: MessageKind;
   /** PlanID is the peer.plan ID of the offer. */
   planID: string;
-  /** SDP is the gateway's answer, to apply as the remote description. */
-  sdp: string;
-}
-
-/**
- * RTCOffer is a gateway message that renegotiates the WebRTC media session of
- * an Android data channel session.
- *
- * The gateway sends at most one, after session.ready, and only to a client
- * whose session.setup set renegotiation. The client applies it as the remote
- * description and replies with rtc.answer; until then the session keeps its
- * current media parameters.
- */
-export interface RTCOffer {
-  /** Kind is "rtc.offer". */
-  kind: MessageKind;
-  /** SDP is the gateway's SDP offer. */
-  sdp: string;
-}
-
-/**
- * RTCAnswer is a client message that answers rtc.offer on an Android data
- * channel session.
- */
-export interface RTCAnswer {
-  /** Kind must be "rtc.answer". */
-  kind: MessageKind;
-  /** SDP is the client's SDP answer. */
+  /**
+   * SDP is the gateway's answer, to apply as the remote description. When
+   * the session's model takes microphone audio below 48 kHz, its Opus fmtp
+   * requests that rate as RFC 7587 maxplaybackrate, which caps the client's
+   * encoder from the first packet.
+   */
   sdp: string;
 }
 

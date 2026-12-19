@@ -27,15 +27,14 @@ const (
 	textWriteTimeout = 10 * time.Second
 )
 
-// serveTextSession upgrades r to a WebSocket and runs one text session. The
+// serveTextSession upgrades r to a WebSocket and runs one v2 text session. The
 // voice gateway handler has matched r's text subprotocol to the route version.
+// Bridge.ServeSession serves v3 text sessions on the control WebSocket.
 //
-// TODO: Delete serveTextSession and textSink once Android opens text sessions
-// on the control WebSocket and v2 is deleted. Only Android's /voice/text route
-// and the v2 text routes reach it; Bridge.ServeSession serves browser text
-// sessions.
+// TODO(2026-12-22): delete serveTextSession and textSink with
+// voiceapi.ProtocolV2; see its removal condition.
 //
-// The WebSocket carries the same JSON messages as the RTC voice-gateway data
+// The WebSocket carries the same JSON messages as the v2 voice-gateway data
 // channel. websocket.Accept writes its own HTTP error response when the upgrade
 // fails, so a returned error is for logging only.
 func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWriter, r *http.Request, sessionID, activityLogDir string, backend *localStackBackend) error {

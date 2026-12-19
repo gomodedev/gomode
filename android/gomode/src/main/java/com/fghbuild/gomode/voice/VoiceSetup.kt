@@ -49,8 +49,7 @@ internal data class VoiceSetup(
     val service: ServiceAuthorization?,
     /** The gateway voice setup; null when an on-device engine runs the language model. */
     val voice: GatewayVoiceSelection? = null,
-    /** The gateway's advertised STUN URLs; WebRTC contacts no other STUN server. */
-    val stunServers: List<String> = emptyList(),
+    /** The service's voice token endpoint for an external gateway; null when the service embeds the gateway. */
     val tokenEndpointURL: String?,
     val gatewayHeaders: Map<String, String>,
     val tools: List<ToolDescriptor>,
@@ -136,7 +135,6 @@ internal suspend fun prepareVoiceSetup(
         serverID = settings.activeServiceId,
         gatewayEndpointURL = gatewayEndpointURL,
         voice = selection,
-        stunServers = choices?.catalog?.stunServers.orEmpty(),
         service = service,
         tokenEndpointURL = tokenEndpointURL,
         gatewayHeaders = gatewayHeaders,

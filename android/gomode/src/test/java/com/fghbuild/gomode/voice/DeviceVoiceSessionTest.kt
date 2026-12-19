@@ -1728,7 +1728,7 @@ class DeviceVoiceSessionTest {
                     assertFalse(session.state.value.connected)
                     assertNull(session.state.value.failure)
                     if (reconnects) {
-                        assertEquals("Voice gateway restarting; reconnecting…", session.state.value.connectStatus)
+                        assertEquals("Network connection lost; reconnecting…", session.state.value.connectStatus)
                         // The first retry waits one second.
                         advanceTimeBy(1_000)
                         runCurrent()
@@ -1742,6 +1742,51 @@ class DeviceVoiceSessionTest {
                 } finally {
                     session.close()
                 }
+            }
+        }
+
+    @Test
+    fun `a connection dropped after ready resumes the session and a network change moves it`() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val sockets = mutableListOf<FakeWebSocket>()
+            val listeners = mutableListOf<WebSocketListener>()
+            val session =
+                createSession(FakeSpeech()) { _, captured ->
+                    listeners += captured
+                    FakeWebSocket().also { sockets += it }
+                }
+            try {
+                connectGateway(session)
+                listeners[0].onOpen(sockets[0], upgradeResponse())
+                listeners[0].onMessage(sockets[0], """{"kind":"session.ready","resumeToken":"t1"}""")
+                runCurrent()
+                assertTrue(session.state.value.connected)
+
+                listeners[0].onFailure(sockets[0], IOException("reset"), null)
+                runCurrent()
+                // The conversation stays on its gateway session while the channel resumes it.
+                assertTrue(session.state.value.connected)
+                assertEquals("Network connection lost; resuming…", session.state.value.connectStatus)
+                assertEquals(2, sockets.size)
+                listeners[1].onOpen(sockets[1], upgradeResponse())
+                runCurrent()
+                assertEquals("""{"kind":"session.resume","resumeToken":"t1","received":1}""", sockets[1].sent.single())
+                listeners[1].onMessage(sockets[1], """{"kind":"session.resumed","resumeToken":"t2","received":1}""")
+                runCurrent()
+                assertNull(session.state.value.connectStatus)
+
+                val connectivity =
+                    shadowOf(RuntimeEnvironment.getApplication().getSystemService(ConnectivityManager::class.java))
+                val callback = connectivity.networkCallbacks.single()
+                callback.onBlockedStatusChanged(ShadowNetwork.newInstance(7), false)
+                runCurrent()
+                // A network change resumes on a new connection; the old one closes without ending the session.
+                assertEquals(4000, sockets[1].closeCode)
+                assertEquals(3, sockets.size)
+                assertTrue(session.state.value.connected)
+            } finally {
+                session.close()
             }
         }
 
@@ -2461,18 +2506,6 @@ class DeviceVoiceSessionTest {
             assertFalse(session.state.value.connected)
             assertEquals(VOICE_CALL_PREEMPTED_ERROR, session.state.value.failure)
         }
-
-    @Test
-    fun `textSessionWebSocketURL maps gateway schemes and path`() {
-        assertEquals(
-            "wss://gateway.example.com/api/voicegateway/v3/voice/text",
-            textSessionWebSocketURL("https://gateway.example.com", choiceID = null),
-        )
-        assertEquals(
-            "ws://127.0.0.1:3479/api/voicegateway/v3/voice/text",
-            textSessionWebSocketURL("http://127.0.0.1:3479/", choiceID = null),
-        )
-    }
 
     @Test
     fun `text handshake pins selected choice and preserves authentication headers`() =

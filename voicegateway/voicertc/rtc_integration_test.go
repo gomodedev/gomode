@@ -9,12 +9,12 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/pion/webrtc/v4"
 
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
@@ -175,7 +175,7 @@ func TestIntegrationVoiceRTCGeminiMute(t *testing.T) {
 		<-ctx.Done()
 	})
 	br := newTestBridge(ctx, t, b)
-	s := connectVoiceRTCClient(ctx, t, br.HandleOffer, &voicev3.SessionSetup{
+	s := connectVoiceRTCClient(ctx, t, controlDialer(controlServer(t, br, webrtcStart)), &voicev3.SessionSetup{
 		Kind:  voicev3.MessageKindSessionSetup,
 		Voice: voicev3.VoiceConfig{Language: "en"},
 		Tools: []voicev3.ToolDeclaration{{Name: "mute", Parameters: jsontext.Value(`{"type":"object"}`)}},
@@ -207,22 +207,6 @@ func TestIntegrationVoiceRTCGeminiMute(t *testing.T) {
 	}
 }
 
-func TestIntegrationVoiceRTCClientClose(t *testing.T) {
-	t.Parallel()
-	b := &sessionContextConnector{ctx: make(chan context.Context, 1)}
-	bridge := newTestBridge(t.Context(), t, b)
-	client := dialVoiceRTCClient(t.Context(), t, bridge.HandleOffer)
-	client.send(t.Context(), t, &voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Name: "local", Language: "en"}})
-	ctx := <-b.ctx
-	if err := client.pc.Close(); err != nil {
-		t.Fatal(err)
-	}
-	<-ctx.Done()
-	if got := context.Cause(ctx); got == nil || got.Error() != "client closed the WebRTC connection" {
-		t.Fatalf("cause = %v, want the client close", got)
-	}
-}
-
 func TestIntegrationStagedLanguageReachesClient(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -243,7 +227,7 @@ func TestIntegrationStagedLanguageReachesClient(t *testing.T) {
 		t.Fatal(errors.Join(err, b.Close()))
 	}
 	t.Cleanup(func() { br.CloseAll(ctx) })
-	s := dialVoiceRTCClient(ctx, t, br.HandleOffer)
+	s := dialVoiceRTCClient(ctx, t, controlDialer(controlServer(t, br, webrtcStart)))
 	s.send(ctx, t, &voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: "fr-FR"}})
 	for {
 		select {
@@ -270,18 +254,6 @@ func TestIntegrationStagedLanguageReachesClient(t *testing.T) {
 	}
 }
 
-// sessionContextConnector exposes the session context each connection receives.
-type sessionContextConnector struct {
-	fakeBackendConnector
-
-	ctx chan context.Context
-}
-
-func (b *sessionContextConnector) connect(ctx context.Context, id string, sink backendSink) (backendSession, error) {
-	b.ctx <- ctx
-	return b.fakeBackendConnector.connect(ctx, id, sink)
-}
-
 func testBridgeChoiceRuntime(t *testing.T) {
 	t.Parallel()
 	first := &fakeBackendConnector{}
@@ -292,10 +264,9 @@ func testBridgeChoiceRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var firstID, secondID string
 	t.Cleanup(func() {
 		b.CloseAll(ctx)
-		if first.session == nil || second.session == nil || first.session.id != firstID || second.session.id != secondID {
+		if first.session == nil || second.session == nil {
 			t.Error("sessions were not routed to their selected backends")
 		}
 		if !first.closed || !second.closed {
@@ -304,118 +275,16 @@ func testBridgeChoiceRuntime(t *testing.T) {
 	})
 	b.backends["second"] = second
 	b.choices.Choices = append(b.choices.Choices, voicev3.VoiceChoice{ID: "second", Label: "Second", Transports: []voicev3.VoiceTransport{voicev3.VoiceTransportWebRTC}})
-	if _, _, err := b.HandleChoiceOffer(ctx, "", "missing"); err == nil {
-		t.Fatal("unknown choice accepted")
+	rec := httptest.NewRecorder()
+	missing := voicegateway.SessionStart{ChoiceID: "missing", Transport: voicev3.VoiceTransportWebRTC}
+	if err := controlServe(b, missing)(ctx, rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/", http.NoBody)); err == nil || rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown choice = %d, %v; want a rejection", rec.Code, err)
 	}
-	one := connectVoiceRTCClient(ctx, t, b.HandleOffer, &voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
-	two := connectVoiceRTCClient(ctx, t, func(ctx context.Context, sdp string) (string, string, error) {
-		return b.HandleChoiceOffer(ctx, sdp, "second")
-	}, &voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
-	firstID, secondID = one.sessionID, two.sessionID
-	b.Close(one.sessionID)
-	diagnostics := b.DiagnoseVoiceRTC(ctx, two.sessionID, &voicev3.VoiceRTCClientDiagnostics{})
-	if !diagnostics.Server.SessionFound {
-		t.Fatal("closing first choice closed second session")
+	for _, choice := range []string{"", "second"} {
+		start := voicegateway.SessionStart{ChoiceID: choice, Transport: voicev3.VoiceTransportWebRTC}
+		connectVoiceRTCClient(ctx, t, controlDialer(controlServer(t, b, start)), &voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
 	}
 }
 
-func TestIntegrationVoiceRTCRenegotiation(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	t.Cleanup(cancel)
-	backend := &kindRecordingConnector{kinds: make(chan voicev3.MessageKind, 8)}
-	b := newTestBridge(ctx, t, backend)
-	client := connectVoiceRTCClient(ctx, t, b.HandleOffer, &voicev3.SessionSetup{
-		Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Name: "local", Language: "en"}, Renegotiation: true,
-	})
-	var offer voicev3.RTCOffer
-	if err := json.Unmarshal(client.waitMessage(ctx, t, voicev3.MessageKindRTCOffer), &offer); err != nil {
-		t.Fatal(err)
-	}
-	// The fake backend takes 16 kHz microphone audio.
-	if got, ok := opusFmtp(offer.SDP); !ok || got != "useinbandfec=1;usedtx=1;maxplaybackrate=16000" {
-		t.Fatalf("rtc.offer opus fmtp = %q", got)
-	}
-	if err := client.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer.SDP}); err != nil {
-		t.Fatal(err)
-	}
-	answer, err := client.pc.CreateAnswer(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := client.pc.SetLocalDescription(answer); err != nil {
-		t.Fatal(err)
-	}
-	client.send(ctx, t, &voicev3.RTCAnswer{Kind: voicev3.MessageKindRTCAnswer, SDP: client.pc.LocalDescription().SDP})
-	// The data channel delivers in order, so the gateway has applied the
-	// answer once the backend sees the next message.
-	client.send(ctx, t, &voicev3.ContextUpdate{Kind: voicev3.MessageKindContextUpdate})
-	for _, want := range []voicev3.MessageKind{voicev3.MessageKindSessionSetup, voicev3.MessageKindContextUpdate} {
-		select {
-		case got := <-backend.kinds:
-			if got != want {
-				t.Fatalf("backend received %s, want %s", got, want)
-			}
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
-	}
-	// Pion updates the cached diagnostics through an asynchronous callback.
-	ticker := time.NewTicker(time.Millisecond)
-	t.Cleanup(ticker.Stop)
-	for {
-		got := b.DiagnoseVoiceRTC(ctx, client.sessionID, nil).Server.SignalingState
-		if got == voicev3.VoiceRTCSignalingState(webrtc.SignalingStateStable.String()) {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("gateway signaling state %q after rtc.answer", got)
-		case <-ticker.C:
-		}
-	}
-	// The fake backend echoes microphone PCM, so audio survives renegotiation.
-	client.writeMicAudio(ctx, t, 25)
-	select {
-	case <-client.remoteAudioEnergy:
-	case err := <-client.mediaErrs:
-		t.Fatal(err)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-}
-
-// kindRecordingConnector reports the kind of each client message its sessions
-// receive.
-type kindRecordingConnector struct {
-	fakeBackendConnector
-
-	kinds chan voicev3.MessageKind
-}
-
-func (b *kindRecordingConnector) connect(ctx context.Context, id string, sink backendSink) (backendSession, error) {
-	s, err := b.fakeBackendConnector.connect(ctx, id, sink)
-	if err != nil {
-		return nil, err
-	}
-	fs, ok := s.(*fakeBackendSession)
-	if !ok {
-		return nil, errors.Join(fmt.Errorf("session is %T", s), s.close())
-	}
-	return &kindRecordingSession{fakeBackendSession: fs, kinds: b.kinds}, nil
-}
-
-type kindRecordingSession struct {
-	*fakeBackendSession
-
-	kinds chan voicev3.MessageKind
-}
-
-func (s *kindRecordingSession) acceptClientMessage(ctx context.Context, data []byte) error {
-	var env voicev3.MessageEnvelope
-	if err := json.Unmarshal(data, &env); err != nil {
-		return err
-	}
-	s.kinds <- env.Kind
-	return s.fakeBackendSession.acceptClientMessage(ctx, data)
-}
+// webrtcStart starts a WebRTC session with the default choice.
+var webrtcStart = voicegateway.SessionStart{Transport: voicev3.VoiceTransportWebRTC}

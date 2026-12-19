@@ -155,7 +155,7 @@ func assertUnauthorized(t *testing.T, w *httptest.ResponseRecorder) {
 
 func offerWithService(t *testing.T, handler http.Handler, service string) *httptest.ResponseRecorder {
 	body := `{"sdp":"offer","service":` + service + `}`
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/rtc/offer", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/offer", strings.NewReader(body))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	return w

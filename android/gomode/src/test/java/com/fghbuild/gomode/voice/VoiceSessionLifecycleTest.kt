@@ -20,12 +20,12 @@ import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
+import com.fghbuild.gomode.testing.upgradeResponse
 import com.fghbuild.gomode.ui.observeVoiceStartup
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellRegistry
 import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.completeFrontendPreparation
-import com.fghbuild.voicegateway.sdk.v3.ApiClient
 import com.fghbuild.voicegateway.sdk.v3.MessageKind
 import com.fghbuild.voicegateway.sdk.v3.ToolCall
 import com.fghbuild.voicegateway.sdk.v3.UserMessage
@@ -51,10 +51,15 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okio.ByteString
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,7 +76,6 @@ import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
-import org.webrtc.DataChannel
 import org.webrtc.MediaConstraints
 import org.webrtc.NativePeerConnectionFactory
 import org.webrtc.PeerConnection
@@ -164,12 +168,10 @@ class VoiceSessionLifecycleTest {
                     .getDeclaredMethod(
                         "createPeerConnectionObserver",
                         Long::class.javaPrimitiveType,
-                        ApiClient::class.java,
-                        Map::class.java,
+                        String::class.java,
                     ).run {
                         isAccessible = true
-                        invoke(session, 0L, ApiClient("https://gateway.example"), emptyMap<String, String>())
-                            as PeerConnection.Observer
+                        invoke(session, 0L, "plan") as PeerConnection.Observer
                     }
             val connectivity = shadowOf(context.getSystemService(ConnectivityManager::class.java))
             val callback = connectivity.networkCallbacks.single()
@@ -271,13 +273,13 @@ class VoiceSessionLifecycleTest {
     @Test
     fun toolResultDeliveryFailureStopsTheAttemptWithoutRepeatingTheAction() =
         runTest {
-            for (failure in listOf("closed", "rejected", "exception")) {
+            for (failure in listOf("closed", "rejected")) {
                 val settings = settingsRepository()
                 val first = settings.addService("First", "https://first.example")
                 val second = settings.addService("Second", "https://second.example")
                 settings.settings.first { it.activeServiceId == second }
                 val session = createCloudSession(settings)
-                val channel = RecordingDataChannel()
+                val channel = RecordingControl()
                 attachAuthorizedChannel(session, channel)
                 ConversationVoiceSession::class.java.getDeclaredField("voiceState").apply {
                     isAccessible = true
@@ -286,9 +288,8 @@ class VoiceSessionLifecycleTest {
                     state.value = VoiceState(connected = true)
                 }
                 when (failure) {
-                    "closed" -> channel.channelState = DataChannel.State.CLOSED
+                    "closed" -> channel.close()
                     "rejected" -> channel.accepted = false
-                    "exception" -> channel.sendFailure = IllegalStateException("private result")
                 }
                 try {
                     invokeHandleServerMessage(
@@ -333,7 +334,7 @@ class VoiceSessionLifecycleTest {
             val id = settings.addService("Home", "https://home.example")
             settings.settings.first { it.activeServiceId == id }
             val session = createCloudSession(settings)
-            val channel = RecordingDataChannel()
+            val channel = RecordingControl()
             attachAuthorizedChannel(session, channel)
             ConversationVoiceSession::class.java.getDeclaredField("voiceState").apply {
                 isAccessible = true
@@ -363,7 +364,7 @@ class VoiceSessionLifecycleTest {
             val second = settings.addService("Second", "https://second.example")
             settings.settings.first { it.activeServiceId == second }
             val session = createCloudSession(settings)
-            val channel = RecordingDataChannel()
+            val channel = RecordingControl()
             attachAuthorizedChannel(session, channel)
             val entered = CompletableDeferred<Unit>()
             var canceled = false
@@ -464,28 +465,33 @@ class VoiceSessionLifecycleTest {
             }
         }
 
-    // The gateway's rtc.offer caps the Opus encoder; a renegotiation failure keeps the session.
+    // peer.answer applies to the current plan's peer connection only; one it cannot apply ends the session.
     @Test
-    fun rtcOfferIsAnsweredAndItsFailureKeepsTheSession() =
+    fun peerAnswerAppliesToTheCurrentPlanOnly() =
         runTest {
-            for (remoteFailure in listOf(null, "bad offer")) {
+            for (remoteFailure in listOf(null, "bad answer")) {
                 val settings = settingsRepository()
                 val service = settings.addService("Service", "https://service.example")
                 settings.settings.first { it.activeServiceId == service }
                 val session = createCloudSession(settings)
-                val channel = RecordingDataChannel()
+                val channel = RecordingControl()
                 val peer = RecordingPeerConnection().also { it.remoteFailure = remoteFailure }
                 attachAuthorizedChannel(session, channel)
-                VoiceSession::class.java.getDeclaredField("peerConnection").apply {
-                    isAccessible = true
-                    set(session, peer)
-                }
+                attachWaitingPeer(session, peer)
                 try {
-                    invokeHandleServerMessage(session, """{"kind":"rtc.offer","sdp":"gateway-offer"}""", channel)
-                    assertEquals(listOf("OFFER:gateway-offer"), peer.remoteDescriptions)
-                    val sent = if (remoteFailure == null) listOf(RENEGOTIATED_ANSWER) else emptyList()
-                    assertEquals(sent, channel.sent)
-                    assertNull(session.state.value.failure)
+                    invokeHandleServerMessage(
+                        session,
+                        """{"kind":"peer.answer","planID":"old","sdp":"stale"}""",
+                        channel,
+                    )
+                    assertEquals(emptyList<String>(), peer.remoteDescriptions)
+                    invokeHandleServerMessage(
+                        session,
+                        """{"kind":"peer.answer","planID":"plan","sdp":"answer"}""",
+                        channel,
+                    )
+                    assertEquals(listOf("ANSWER:answer"), peer.remoteDescriptions)
+                    assertEquals(remoteFailure?.let { "Set remote answer failed: $it" }, session.state.value.failure)
                 } finally {
                     session.close()
                 }
@@ -551,18 +557,15 @@ class VoiceSessionLifecycleTest {
                         VoiceSession::class.java
                             .getDeclaredMethod(
                                 "startSetupTimeout",
-                                PeerConnection::class.java,
-                                ApiClient::class.java,
-                                Map::class.java,
+                                ControlChannel::class.java,
                                 VoiceStartupTiming::class.java,
                             ).apply { isAccessible = true }
-                    timeout.invoke(
-                        session,
-                        peer,
-                        ApiClient("https://unused.invalid"),
-                        emptyMap<String, String>(),
-                        timing,
-                    )
+                    val control = RecordingControl()
+                    VoiceSession::class.java.getDeclaredField("channel").apply {
+                        isAccessible = true
+                        set(session, control.channel)
+                    }
+                    timeout.invoke(session, control.channel, timing)
                     observeVoiceStartup(backgroundScope, session, timing)
                     runCurrent()
                     advanceTimeBy(14_999)
@@ -991,7 +994,7 @@ class VoiceSessionLifecycleTest {
             val id = settings.addService("Home", "https://home.example")
             settings.settings.first { it.activeServiceId == id }
             val session = createCloudSession(settings)
-            val channel = RecordingDataChannel()
+            val channel = RecordingControl()
             val speech = DeviceVoiceSessionTest.FakeSpeech()
             attachAuthorizedChannel(session, channel)
             VoiceSession::class.java.getDeclaredField("deviceSpeech").apply {
@@ -1052,7 +1055,7 @@ class VoiceSessionLifecycleTest {
             val id = settings.addService("Home", "https://home.example")
             settings.settings.first { it.activeServiceId == id }
             val session = createCloudSession(settings)
-            val channel = RecordingDataChannel()
+            val channel = RecordingControl()
             attachAuthorizedChannel(session, channel)
             try {
                 invokeHandleServerMessage(session, """{"kind":"transcript.draft","id":"a","text":"Pear"}""", channel)
@@ -1105,7 +1108,7 @@ class VoiceSessionLifecycleTest {
             val id = settings.addService("Home", "https://home.example")
             settings.settings.first { it.activeServiceId == id }
             val session = createCloudSession(settings)
-            val channel = RecordingDataChannel()
+            val channel = RecordingControl()
             attachAuthorizedChannel(session, channel)
             try {
                 invokeHandleServerMessage(
@@ -1150,13 +1153,13 @@ class VoiceSessionLifecycleTest {
         }
 
     @Test
-    fun nativeServerToolsRejectNonObjectArgumentsOnTheDataChannel() =
+    fun nativeServerToolsRejectNonObjectArgumentsOnTheControlChannel() =
         runTest {
             val settings = settingsRepository()
             val id = settings.addService("Home", "https://home.example")
             settings.settings.first { it.activeServiceId == id }
             val session = createCloudSession(settings)
-            val channel = RecordingDataChannel()
+            val channel = RecordingControl()
             attachAuthorizedChannel(session, channel)
             try {
                 for (payload in listOf("[]", "42", "null")) {
@@ -1187,7 +1190,7 @@ class VoiceSessionLifecycleTest {
             val second = settings.addService("Second", "https://second.example")
             settings.settings.first { it.activeServiceId == second }
             val session = createCloudSession(settings)
-            val channel = RecordingDataChannel()
+            val channel = RecordingControl()
             attachAuthorizedChannel(session, channel)
             try {
                 invokeHandleToolCall(
@@ -1230,7 +1233,7 @@ class VoiceSessionLifecycleTest {
             val second = settings.addService("Second", "https://idle-second.example")
             settings.settings.first { it.activeServiceId == second }
             val session = createCloudSession(settings)
-            val channel = RecordingDataChannel()
+            val channel = RecordingControl()
             attachAuthorizedChannel(session, channel)
             ConversationVoiceSession::class.java.getDeclaredField("voiceState").apply {
                 isAccessible = true
@@ -1280,12 +1283,17 @@ class VoiceSessionLifecycleTest {
             val id = settings.addService("Home", "https://home.example")
             settings.settings.first { it.activeServiceId == id }
             val session = createCloudSession(settings)
-            val channel = RecordingDataChannel()
+            val channel = RecordingControl()
             val track = RecordingAudioTrack()
             attachAuthorizedChannel(session, channel)
             val trackField = VoiceSession::class.java.getDeclaredField("localAudioTrack").apply { isAccessible = true }
             trackField.set(session, track)
             try {
+                // The microphone transmits nothing until session.ready.
+                session.setMicrophoneMode(MicrophoneMode.LISTENING)
+                assertFalse(track.microphoneEnabled)
+                invokeHandleServerMessage(session, """{"kind":"session.ready"}""", channel)
+                assertTrue(track.microphoneEnabled)
                 invokeHandleServerMessage(session, """{"kind":"speech.started"}""", channel)
                 assertTrue(track.microphoneEnabled)
                 session.setMicrophoneMode(MicrophoneMode.MUTE_ONCE)
@@ -1342,7 +1350,7 @@ class VoiceSessionLifecycleTest {
             val id = settings.addService("Home", "https://home.example")
             settings.settings.first { it.activeServiceId == id }
             val session = createCloudSession(settings)
-            val channel = RecordingDataChannel()
+            val channel = RecordingControl()
             attachAuthorizedChannel(session, channel)
             val track = RecordingAudioTrack()
             val trackField = VoiceSession::class.java.getDeclaredField("remoteAudioTrack").apply { isAccessible = true }
@@ -1446,6 +1454,10 @@ class VoiceSessionLifecycleTest {
             isAccessible = true
             set(session, peer)
         }
+        VoiceSession::class.java.getDeclaredField("planID").apply {
+            isAccessible = true
+            set(session, "plan")
+        }
         ConversationVoiceSession::class.java.getDeclaredField("voiceState").apply {
             isAccessible = true
             @Suppress("UNCHECKED_CAST") // Keep the controller's exposed state flow.
@@ -1486,7 +1498,7 @@ class VoiceSessionLifecycleTest {
 
     private fun attachAuthorizedChannel(
         session: VoiceSession,
-        channel: RecordingDataChannel,
+        channel: RecordingControl,
     ) {
         ConversationVoiceSession::class.java.getDeclaredField("conversation").apply {
             isAccessible = true
@@ -1496,16 +1508,16 @@ class VoiceSessionLifecycleTest {
             isAccessible = true
             invoke(session)
         }
-        VoiceSession::class.java.getDeclaredField("dataChannel").apply {
+        VoiceSession::class.java.getDeclaredField("channel").apply {
             isAccessible = true
-            set(session, channel)
+            set(session, channel.channel)
         }
     }
 
     private suspend fun invokeHandleServerMessage(
         session: VoiceSession,
         text: String,
-        channel: DataChannel,
+        channel: RecordingControl,
     ): Unit =
         suspendCoroutine { continuation ->
             val method =
@@ -1514,11 +1526,11 @@ class VoiceSessionLifecycleTest {
                         "handleServerMessage",
                         String::class.java,
                         Long::class.javaPrimitiveType,
-                        DataChannel::class.java,
+                        ControlChannel::class.java,
                         Continuation::class.java,
                     ).apply { isAccessible = true }
             try {
-                val result = method.invoke(session, text, 0L, channel, continuation)
+                val result = method.invoke(session, text, 0L, channel.channel, continuation)
                 if (result !== COROUTINE_SUSPENDED) continuation.resume(Unit)
             } catch (e: InvocationTargetException) {
                 continuation.resumeWithException(e.targetException)
@@ -1578,7 +1590,7 @@ class VoiceSessionLifecycleTest {
     private suspend fun invokeHandleToolCall(
         session: VoiceSession,
         toolCall: ToolCall,
-        channel: DataChannel,
+        channel: RecordingControl,
     ): Unit =
         suspendCoroutine { continuation ->
             val method =
@@ -1587,39 +1599,79 @@ class VoiceSessionLifecycleTest {
                         "handleToolCall",
                         ToolCall::class.java,
                         Long::class.javaPrimitiveType,
-                        DataChannel::class.java,
+                        ControlChannel::class.java,
                         Continuation::class.java,
                     ).apply { isAccessible = true }
             try {
-                val result = method.invoke(session, toolCall, 0L, channel, continuation)
+                val result = method.invoke(session, toolCall, 0L, channel.channel, continuation)
                 if (result !== COROUTINE_SUSPENDED) continuation.resume(Unit)
             } catch (e: InvocationTargetException) {
                 continuation.resumeWithException(e.targetException)
             }
         }
 
-    private class RecordingDataChannel : DataChannel(1L) {
+    // A control channel on an open connection that records what the session sends.
+    private class RecordingControl {
         val sent = mutableListOf<String>()
-        var channelState = State.OPEN
         var accepted = true
-        var sendFailure: RuntimeException? = null
         var sendAttempts = 0
+        val channel: ControlChannel
 
-        override fun state(): State = channelState
+        init {
+            val socket =
+                object : WebSocket {
+                    override fun request(): Request = Request.Builder().url("https://gateway.example").build()
 
-        override fun send(buffer: Buffer): Boolean {
-            sendAttempts++
-            sendFailure?.let { throw it }
-            if (!accepted) return false
-            val bytes = ByteArray(buffer.data.remaining())
-            buffer.data.get(bytes)
-            sent += bytes.toString(Charsets.UTF_8)
-            return true
+                    override fun queueSize(): Long = 0
+
+                    override fun send(text: String): Boolean {
+                        sendAttempts++
+                        if (!accepted) return false
+                        sent += text
+                        return true
+                    }
+
+                    override fun send(bytes: ByteString): Boolean = false
+
+                    override fun close(
+                        code: Int,
+                        reason: String?,
+                    ): Boolean = true
+
+                    override fun cancel() = Unit
+                }
+            var listener: WebSocketListener? = null
+            channel =
+                ControlChannel(CoroutineScope(Dispatchers.Main), {
+                    listener = it
+                    socket
+                }, IgnoredControlEvents)
+            channel.start()
+            requireNotNull(listener).onOpen(socket, upgradeResponse())
         }
 
-        override fun close() = Unit
+        fun close() = channel.close()
+    }
 
-        override fun dispose() = Unit
+    private object IgnoredControlEvents : ControlEvents {
+        override fun open(control: ControlChannel) = Unit
+
+        override suspend fun message(
+            control: ControlChannel,
+            text: String,
+        ) = Unit
+
+        override fun resuming(control: ControlChannel) = Unit
+
+        override fun resumed(control: ControlChannel) = Unit
+
+        override fun ended(
+            control: ControlChannel,
+            end: ControlEnd,
+            code: Int,
+            failure: Throwable?,
+            response: Response?,
+        ) = Unit
     }
 
     private fun delayedSettings(
@@ -1638,7 +1690,6 @@ class VoiceSessionLifecycleTest {
         }
 
     private companion object {
-        const val RENEGOTIATED_ANSWER = """{"kind":"rtc.answer","sdp":"renegotiated-answer"}"""
         const val SETTINGS_JSON = """
             {
               "service": "test-service",

@@ -37,6 +37,7 @@ import (
 	"github.com/gomodedev/gomode/internal/testlog"
 	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 
+	"github.com/coder/websocket"
 	"github.com/maruel/apisdkgen/apidto"
 	"github.com/maruel/genai"
 	"github.com/maruel/genaipy/providers/kittentts"
@@ -47,6 +48,7 @@ import (
 
 	"github.com/gomodedev/gomode"
 	"github.com/gomodedev/gomode/voicegateway"
+	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
@@ -349,12 +351,25 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 		t.Fatalf("health status = %q, want ok", health.Status)
 	}
 
-	offer := func(ctx context.Context, sdp string) (string, string, error) {
-		var resp voicev3.VoiceRTCAnswerResp
-		err := smokeGatewayCall(ctx, http.MethodPost, api+"/rtc/offer", "", voicev3.VoiceRTCOfferReq{SDP: sdp, Service: &service}, &resp)
-		return resp.SDP, resp.SessionID, err
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+service.Token)
+	header.Set("X-Service-Kind", service.Kind)
+	header.Set("X-Service-Instance", service.InstanceID)
+	header.Set("X-Service-Origin", service.BaseURL)
+	var conn *websocket.Conn
+	dial := func(ctx context.Context) (*websocket.Conn, error) {
+		var resp *http.Response
+		var err error
+		conn, resp, err = websocket.Dial(ctx, "ws"+strings.TrimPrefix(api, "http")+"/session?transport=webrtc", &websocket.DialOptions{
+			HTTPHeader:   header,
+			Subprotocols: []string{voiceapi.ProtocolV3.SessionSubprotocol()},
+		})
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return conn, err
 	}
-	s := connectVoiceRTCClient(ctx, t, offer, &voicev3.SessionSetup{
+	s := connectVoiceRTCClient(ctx, t, dial, &voicev3.SessionSetup{
 		Kind:  voicev3.MessageKindSessionSetup,
 		Voice: voicev3.VoiceConfig{Name: "local", Language: "en"},
 		Tools: []voicev3.ToolDeclaration{{
@@ -426,13 +441,11 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 
 	waitForSmokeTurnState(ctx, t, s, voicev3.TurnStateIdle)
 
-	var closed voicev3.StatusResp
-	if err := smokeGatewayCall(ctx, http.MethodPost, api+"/rtc/"+s.sessionID, service.Token, nil, &closed); err != nil {
+	closed := sessionClosed(bridge)
+	if err := conn.Close(websocket.StatusNormalClosure, ""); err != nil {
 		t.Fatal(err)
 	}
-	if closed.Status != "closed" || bridge.HasSession(s.sessionID) {
-		t.Fatalf("close status = %q, bridge has session = %t; want closed and removed", closed.Status, bridge.HasSession(s.sessionID))
-	}
+	waitClosed(ctx, t, closed)
 }
 
 // waitForSmokeTurnState requires the next turn.status message to report want.

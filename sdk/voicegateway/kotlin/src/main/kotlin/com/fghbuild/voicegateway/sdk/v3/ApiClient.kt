@@ -112,12 +112,6 @@ class ApiClient(
     suspend fun voiceChoices(headers: Map<String, String> = emptyMap()): VoiceChoicesResp = request("GET", "/api/voicegateway/v3/voice/choices", headers = headers)
     /** Authorizes a browser control WebSocket upgrade with a short-lived, single-use ticket. */
     suspend fun voiceSessionTicket(req: VoiceSessionTicketReq, headers: Map<String, String> = emptyMap()): VoiceSessionTicketResp = request("POST", "/api/voicegateway/v3/voice/session/ticket", json.encodeToString(req), headers = headers)
-    /** Exchanges a WebRTC SDP offer for an answer, opening an Android data channel session. */
-    suspend fun voiceRTCOffer(req: VoiceRTCOfferReq, headers: Map<String, String> = emptyMap()): VoiceRTCAnswerResp = request("POST", "/api/voicegateway/v3/voice/rtc/offer", json.encodeToString(req), headers = headers)
-    /** Returns structured WebRTC connectivity diagnostics for a voice bridge session. */
-    suspend fun diagnoseVoiceRTC(sessionID: String, req: VoiceRTCDiagnosticsReq, headers: Map<String, String> = emptyMap()): VoiceRTCDiagnosticsResp = request("POST", "/api/voicegateway/v3/voice/rtc/$sessionID/diagnostics", json.encodeToString(req), headers = headers)
-    /** Closes a WebRTC voice bridge session. */
-    suspend fun closeVoiceRTC(sessionID: String, headers: Map<String, String> = emptyMap()): StatusResp = request("POST", "/api/voicegateway/v3/voice/rtc/$sessionID", headers = headers)
 
     // SSE endpoints
 

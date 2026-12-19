@@ -26,14 +26,16 @@ import (
 	"github.com/gomodedev/gomode/httpserver/ratelimit"
 	"github.com/gomodedev/gomode/oauth/oauthverify"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
+	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
-// MediaBridge is the WebRTC media transport used by the voice gateway API.
-//
-// The handler binds each route's wire version to the context that opens a
-// session, here and in [TextSessionServer]; [voiceapi.ProtocolVersionFromContext]
-// returns it.
+// TODO(2026-12-22): delete HandleOffer, Close and [DiagnosticMediaBridge] with
+// [voiceapi.ProtocolV2]; see its removal condition.
+
+// MediaBridge is the WebRTC media transport of the v2 offer routes, whose
+// sessions carry the session protocol on a data channel. Its choices also
+// advertise the WebRTC transport that [SessionServer] serves.
 type MediaBridge interface {
 	HandleOffer(ctx context.Context, sdp string) (sdpAnswer, sessionID string, err error)
 	Close(sessionID string)
@@ -42,8 +44,14 @@ type MediaBridge interface {
 // MediaBridgeProvider returns the current WebRTC media transport.
 type MediaBridgeProvider func() MediaBridge
 
-// TextSessionServer serves bidirectional text voice sessions where the client
-// performs speech recognition and synthesis.
+// TODO(2026-12-22): delete ServeTextSession and ServeTextChoice with
+// [voiceapi.ProtocolV2]; see its removal condition.
+
+// TextSessionServer serves the v2 text routes, bidirectional text voice
+// sessions where the client performs speech recognition and synthesis. Its
+// choices also advertise the text transport that [SessionServer] serves. The
+// handler binds the route's wire version to the request context;
+// [voiceapi.ProtocolVersionFromContext] returns it.
 type TextSessionServer interface {
 	// ServeTextSession runs one text session on the HTTP response. It owns the
 	// response and writes its own error response, so the caller only logs a
@@ -52,15 +60,28 @@ type TextSessionServer interface {
 	ServeTextSession(ctx context.Context, w http.ResponseWriter, r *http.Request) error
 }
 
-// DiagnosticMediaBridge returns structured WebRTC connectivity diagnostics.
+// DiagnosticMediaBridge returns structured WebRTC connectivity diagnostics of
+// a v2 data channel session.
 type DiagnosticMediaBridge interface {
-	DiagnoseVoiceRTC(ctx context.Context, sessionID string, client *voicev3.VoiceRTCClientDiagnostics) voicev3.VoiceRTCDiagnosticsResp
+	DiagnoseVoiceRTC(ctx context.Context, sessionID string, client *voicev2.VoiceRTCClientDiagnostics) voicev2.VoiceRTCDiagnosticsResp
 }
 
 // VoiceChoiceProvider advertises the choices available through a transport.
 type VoiceChoiceProvider interface {
 	VoiceChoices() voicev3.VoiceChoicesResp
 }
+
+// TODO(2026-12-22): delete STUNServerProvider with [voiceapi.ProtocolV2]; see
+// its removal condition.
+
+// STUNServerProvider is a [MediaBridge] whose v2 choices advertise the stun:
+// or stuns: URLs a v2 WebRTC client configures as its ICE servers.
+type STUNServerProvider interface {
+	STUNServers() []string
+}
+
+// TODO(2026-12-22): delete HandleChoiceOffer with [voiceapi.ProtocolV2]; see its
+// removal condition.
 
 // ChoiceMediaBridge advertises and selects named voice backends.
 // The [MediaBridge] methods continue to operate on the default choice.
@@ -69,7 +90,7 @@ type ChoiceMediaBridge interface {
 	HandleChoiceOffer(ctx context.Context, sdp, choiceID string) (sdpAnswer, sessionID string, err error)
 }
 
-// ChoiceTextSessionServer selects a named backend for a text session.
+// ChoiceTextSessionServer selects a named backend for a v2 text session.
 type ChoiceTextSessionServer interface {
 	VoiceChoiceProvider
 	ServeTextChoice(ctx context.Context, w http.ResponseWriter, r *http.Request, choiceID string) error
@@ -80,7 +101,8 @@ type ChoiceTextSessionServer interface {
 // The v3 /voice/session routes reply 503 when the handler has none.
 type SessionServer interface {
 	// ServeSession upgrades r, whose authorization the handler verified, to a
-	// control WebSocket. Its first message either starts a session for start
+	// control WebSocket with the [voiceapi.ProtocolVersion.SessionSubprotocol]
+	// of the context's version. Its first message either starts a session for start
 	// or resumes one that start.Owner owns. It owns the response like
 	// [TextSessionServer.ServeTextSession] and returns once the WebSocket
 	// closes; a resumable session can outlive it.
@@ -101,9 +123,9 @@ type SessionStart struct {
 
 // NewHandler validates standalone issuer policy and returns authenticated voice
 // gateway routes. sessions serves the control WebSocket of every transport;
-// textSessions serves the Android and v2 text routes and advertises the text
-// choices. Either may be nil, and its routes then reply 503. log receives
-// request failures.
+// bridge serves the v2 offer routes and advertises the WebRTC choices;
+// textSessions serves the v2 text routes and advertises the text choices. Any
+// may be nil, and its routes then reply 503. log receives request failures.
 func NewHandler(
 	log *slog.Logger,
 	issuers []TrustedIssuerConfig,
@@ -126,7 +148,8 @@ func NewHandler(
 // Hosts may exempt only the browser ticket redemption GETs, the
 // [Route.TicketAuth] routes of [EmbeddedRoutes], from their authentication
 // middleware: those handlers authenticate their single-use ticket.
-// Ticket issuance and native WebSocket handshakes require host authentication.
+// Ticket issuance and native WebSocket handshakes, such as GET
+// /api/voicegateway/v3/voice/session, require host authentication.
 func NewEmbeddedHandler(log *slog.Logger, bridge MediaBridgeProvider, sessions SessionServer, textSessions TextSessionServer) http.Handler {
 	return newHandler(log, nil, bridge, sessions, textSessions, false, false, nil)
 }
@@ -237,15 +260,15 @@ var gatewayRoutes = []gatewayRoute{
 	{method: http.MethodGet, path: "/health", standalone: true, handle: (*handler).handleHealth},
 	{method: http.MethodGet, path: "/info", handle: (*handler).handleInfo},
 	{method: http.MethodGet, path: "/choices", handle: (*handler).handleChoices},
-	// TODO: the /rtc routes and v3's /text serve only Android. Delete them, with
-	// [MediaBridge.HandleOffer], once Android opens sessions on the control
-	// WebSocket; v2 keeps /text until v2 is deleted.
-	{method: http.MethodPost, path: "/rtc/offer", handle: (*handler).handleOffer},
-	{method: http.MethodPost, path: "/rtc/{sessionID}/diagnostics", handle: (*handler).handleDiagnostics},
-	{method: http.MethodPost, path: "/rtc/{sessionID}", handle: (*handler).handleClose},
-	{method: http.MethodGet, path: "/text", handle: (*handler).handleTextSession},
+	// TODO(2026-12-22): delete the v2 routes with voiceapi.ProtocolV2; see its
+	// removal condition.
+	{method: http.MethodPost, path: "/rtc/offer", only: &protocolV2, handle: (*handler).handleOffer},
+	{method: http.MethodPost, path: "/rtc/{sessionID}/diagnostics", only: &protocolV2, handle: (*handler).handleDiagnostics},
+	{method: http.MethodPost, path: "/rtc/{sessionID}", only: &protocolV2, handle: (*handler).handleClose},
+	{method: http.MethodGet, path: "/text", only: &protocolV2, handle: (*handler).handleTextSession},
 	{method: http.MethodGet, path: "/text/browser", ticketAuth: true, only: &protocolV2, handle: (*handler).handleBrowserTextSession},
 	{method: http.MethodPost, path: "/text/ticket", only: &protocolV2, handle: (*handler).handleTextTicket},
+	{method: http.MethodGet, path: "/session", only: &protocolV3, handle: (*handler).handleNativeSession},
 	{method: http.MethodGet, path: "/session/browser", ticketAuth: true, only: &protocolV3, handle: (*handler).handleBrowserSession},
 	{method: http.MethodPost, path: "/session/ticket", only: &protocolV3, handle: (*handler).handleSessionTicket},
 }
@@ -322,7 +345,7 @@ func (h *handler) voiceChoices() voicev3.VoiceChoicesResp {
 		text.Choices = []voicev3.VoiceChoice{{ID: id, Label: "Default", Transports: []voicev3.VoiceTransport{voicev3.VoiceTransportText}}}
 		text.Defaults = []voicev3.VoiceChoiceDefault{{Transport: voicev3.VoiceTransportText, ID: id}}
 	}
-	choices := voicev3.VoiceChoicesResp{Choices: []voicev3.VoiceChoice{}, RecognitionModels: slices.Clone(media.RecognitionModels), SynthesisModels: slices.Clone(media.SynthesisModels), STUNServers: slices.Clone(media.STUNServers)}
+	choices := voicev3.VoiceChoicesResp{Choices: []voicev3.VoiceChoice{}, RecognitionModels: slices.Clone(media.RecognitionModels), SynthesisModels: slices.Clone(media.SynthesisModels)}
 	for _, ch := range media.Choices {
 		if slices.Contains(ch.Transports, voicev3.VoiceTransportWebRTC) {
 			ch.Transports = []voicev3.VoiceTransport{voicev3.VoiceTransportWebRTC}
@@ -375,7 +398,32 @@ func (h *handler) handleChoices(w http.ResponseWriter, r *http.Request) {
 	if !h.negotiateJSON(w, r, nil) {
 		return
 	}
+	if voiceapi.ProtocolVersionFromContext(r.Context()) == voiceapi.ProtocolV2 {
+		h.handleChoicesV2(w, r)
+		return
+	}
 	voiceapi.WriteJSON(h.log, w, http.StatusOK, h.voiceChoices())
+}
+
+// TODO(2026-12-22): delete handleChoicesV2 with [voiceapi.ProtocolV2]; see its
+// removal condition.
+
+// handleChoicesV2 serves the v3 catalog as v2, whose clients also configure
+// the media bridge's STUN servers as their ICE servers.
+func (h *handler) handleChoicesV2(w http.ResponseWriter, r *http.Request) {
+	data, err := json.Marshal(h.voiceChoices())
+	var choices voicev2.VoiceChoicesResp
+	if err == nil {
+		err = json.Unmarshal(data, &choices)
+	}
+	if err != nil {
+		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusInternalServerError, Code: voiceapi.CodeInternalError, Message: "voice choices unavailable", Cause: err})
+		return
+	}
+	if provider, ok := h.mediaBridge().(STUNServerProvider); ok {
+		choices.STUNServers = provider.STUNServers()
+	}
+	voiceapi.WriteJSON(h.log, w, http.StatusOK, choices)
 }
 
 func (h *handler) handleInfo(w http.ResponseWriter, r *http.Request) {
@@ -455,7 +503,7 @@ func (h *handler) selectChoice(w http.ResponseWriter, r *http.Request, id string
 }
 
 func (h *handler) handleOffer(w http.ResponseWriter, r *http.Request) {
-	var req voicev3.VoiceRTCOfferReq
+	var req voicev2.VoiceRTCOfferReq
 	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "invalid request body"})
 		return
@@ -464,7 +512,7 @@ func (h *handler) handleOffer(w http.ResponseWriter, r *http.Request) {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "sdp is required"})
 		return
 	}
-	identity, ok := h.authorizeService(w, r, req.Service)
+	identity, ok := h.authorizeService(w, r, (*voicev3.ServiceAuthorization)(req.Service))
 	if !ok {
 		return
 	}
@@ -506,7 +554,7 @@ func (h *handler) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	if !h.authorizeSession(w, r, sessionID) {
 		return
 	}
-	var req voicev3.VoiceRTCDiagnosticsReq
+	var req voicev2.VoiceRTCDiagnosticsReq
 	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "invalid request body"})
 		return
@@ -641,6 +689,55 @@ func (h *handler) handleBrowserTextSession(w http.ResponseWriter, r *http.Reques
 	}
 }
 
+// handleNativeSession serves a native client's control WebSocket. The upgrade
+// carries what a browser binds to its ticket: the transport and choice in the
+// query, and on a standalone gateway the service authorization in headers.
+// Every connection is authorized, including one that resumes a session.
+func (h *handler) handleNativeSession(w http.ResponseWriter, r *http.Request) {
+	subprotocol := voiceapi.ProtocolVersionFromContext(r.Context()).SessionSubprotocol()
+	if !offersSubprotocol(r, subprotocol) {
+		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "the " + subprotocol + " subprotocol is required"})
+		return
+	}
+	var identity serviceSessionIdentity
+	if h.requireServiceAuth {
+		auth, err := serviceAuthorizationFromHeaders(r)
+		if err != nil {
+			voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: err.Error()})
+			return
+		}
+		var ok bool
+		if identity, ok = h.authorizeService(w, r, &auth); !ok {
+			return
+		}
+	}
+	transport := voicev3.VoiceTransport(r.URL.Query().Get("transport"))
+	if transport == "" {
+		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "transport is required"})
+		return
+	}
+	if !h.servesTransport(w, r, true) {
+		return
+	}
+	choiceID, ok := h.selectChoice(w, r, r.URL.Query().Get("choiceID"), transport)
+	if ok {
+		h.serveSession(w, r, SessionStart{ChoiceID: choiceID, Transport: transport, Owner: identity.owner()})
+	}
+}
+
+// offersSubprotocol reports whether the WebSocket handshake r offers
+// subprotocol.
+func offersSubprotocol(r *http.Request, subprotocol string) bool {
+	for _, header := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for p := range strings.SplitSeq(header, ",") {
+			if strings.TrimSpace(p) == subprotocol {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // handleBrowserSession serves a browser control WebSocket for a ticket.
 func (h *handler) handleBrowserSession(w http.ResponseWriter, r *http.Request) {
 	entry, r, ok := h.redeemTicket(w, r, voiceapi.ProtocolVersionFromContext(r.Context()).SessionSubprotocol(), "")
@@ -689,6 +786,7 @@ func (h *handler) redeemTicket(w http.ResponseWriter, r *http.Request, subprotoc
 	return entry, r, true
 }
 
+// handleTextSession serves a v2 native text session.
 func (h *handler) handleTextSession(w http.ResponseWriter, r *http.Request) {
 	if !voiceapi.ProtocolVersionFromContext(r.Context()).AcceptsTextSubprotocol(r.Header.Values("Sec-WebSocket-Protocol")) {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "text subprotocol does not match route version"})
@@ -712,9 +810,8 @@ func (h *handler) handleTextSession(w http.ResponseWriter, r *http.Request) {
 }
 
 // serveSession runs a control WebSocket that the server owns, like
-// serveTextSession.
+// serveTextSession. The caller checked h.sessionServer.
 func (h *handler) serveSession(w http.ResponseWriter, r *http.Request, start SessionStart) {
-	// The ticket route checked h.sessionServer when it authorized start.
 	err := h.sessionServer.ServeSession(r.Context(), w, r, start)
 	if e, ok := errors.AsType[*voiceapi.Error](err); ok && e.Status >= http.StatusInternalServerError {
 		return
@@ -826,13 +923,13 @@ func (h *handler) authorizeSession(w http.ResponseWriter, r *http.Request, sessi
 	return true
 }
 
-func unavailableVoiceRTCDiagnostics(sessionID string, client *voicev3.VoiceRTCClientDiagnostics) voicev3.VoiceRTCDiagnosticsResp {
-	return voicev3.VoiceRTCDiagnosticsResp{
+func unavailableVoiceRTCDiagnostics(sessionID string, client *voicev2.VoiceRTCClientDiagnostics) voicev2.VoiceRTCDiagnosticsResp {
+	return voicev2.VoiceRTCDiagnosticsResp{
 		SessionID: sessionID,
-		Issue:     voicev3.VoiceRTCConnectivityIssueVoiceBridgeUnavailable,
-		Side:      voicev3.VoiceRTCConnectivitySideServer,
+		Issue:     voicev2.VoiceRTCConnectivityIssueVoiceBridgeUnavailable,
+		Side:      voicev2.VoiceRTCConnectivitySideServer,
 		Message:   "voice bridge is unavailable on this server",
-		Server: voicev3.VoiceRTCServerDiagnostics{
+		Server: voicev2.VoiceRTCServerDiagnostics{
 			SessionFound: false,
 		},
 		Client: *client,

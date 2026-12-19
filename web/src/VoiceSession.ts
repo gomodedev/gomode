@@ -1452,8 +1452,7 @@ export class VoiceSession {
     this._applySetup(next, true);
   }
 
-  // Resolves the session's choice and the gateway's STUN servers; the gateway
-  // owns STUN, so the client contacts none it does not advertise.
+  // Resolves the session's choice.
   private async _resolveSessionChoice(attempt: VoiceConnection): Promise<{ choiceID: string } | null> {
     const snapshot = attempt.gateway;
     const metadata = validateVoiceChoices(await snapshot.api.voiceChoices());

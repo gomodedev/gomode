@@ -9,13 +9,16 @@ import (
 )
 
 // Routes lists the voice gateway JSON API endpoints used by the SDK generator.
-// It excludes the WebSocket routes, which carry no JSON request or response
-// body: GET /api/voicegateway/v3/voice/session/browser, which redeems a session
-// ticket, and GET /api/voicegateway/v3/voice/text, Android's text sessions.
-// Each speaks the messages of [MessageKind].
+// It excludes the control WebSocket routes, which carry no JSON request or
+// response body and speak the messages of [MessageKind]:
 //
-// The /rtc routes serve only Android, which still opens WebRTC sessions with an
-// HTTP offer.
+//   - GET /api/voicegateway/v3/voice/session/browser redeems a session ticket.
+//   - GET /api/voicegateway/v3/voice/session serves native clients. It takes
+//     the session's transport and optional choiceID as query parameters and
+//     the gomode.session.v3 subprotocol. A standalone gateway authorizes the
+//     upgrade with the Authorization bearer token and the X-Service-Kind,
+//     X-Service-Instance and X-Service-Origin headers that carry the other
+//     [ServiceAuthorization] fields; an embedding host authenticates it.
 //
 // Immutable.
 var Routes = []apispec.Route{
@@ -30,37 +33,5 @@ var Routes = []apispec.Route{
 		Path:       "/api/voicegateway/v3/voice/session/ticket",
 		Req:        reflect.TypeFor[VoiceSessionTicketReq](),
 		Resp:       reflect.TypeFor[VoiceSessionTicketResp](),
-	},
-	{
-		Category:               "Voice",
-		HeadersArg:             true,
-		Name:                   "voiceRTCOffer",
-		Doc:                    "Exchanges a WebRTC SDP offer for an answer, opening an Android data channel session.",
-		Method:                 "POST",
-		Path:                   "/api/voicegateway/v3/voice/rtc/offer",
-		Req:                    reflect.TypeFor[VoiceRTCOfferReq](),
-		Resp:                   reflect.TypeFor[VoiceRTCAnswerResp](),
-		SkipContentNegotiation: true,
-	},
-	{
-		Category:               "Voice",
-		HeadersArg:             true,
-		Name:                   "diagnoseVoiceRTC",
-		Doc:                    "Returns structured WebRTC connectivity diagnostics for a voice bridge session.",
-		Method:                 "POST",
-		Path:                   "/api/voicegateway/v3/voice/rtc/{sessionID}/diagnostics",
-		Req:                    reflect.TypeFor[VoiceRTCDiagnosticsReq](),
-		Resp:                   reflect.TypeFor[VoiceRTCDiagnosticsResp](),
-		SkipContentNegotiation: true,
-	},
-	{
-		Category:               "Voice",
-		HeadersArg:             true,
-		Name:                   "closeVoiceRTC",
-		Doc:                    "Closes a WebRTC voice bridge session.",
-		Method:                 "POST",
-		Path:                   "/api/voicegateway/v3/voice/rtc/{sessionID}",
-		Resp:                   reflect.TypeFor[StatusResp](),
-		SkipContentNegotiation: true,
 	},
 }

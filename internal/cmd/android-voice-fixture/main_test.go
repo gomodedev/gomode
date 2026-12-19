@@ -26,6 +26,7 @@ import (
 	"github.com/gomodedev/gomode"
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/mcp"
+	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
@@ -299,7 +300,8 @@ func TestFixtureTextSession(t *testing.T) {
 	t.Parallel()
 	srv := newFixture(t)
 	ctx := t.Context()
-	conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/voicegateway/v3/voice/text", nil)
+	conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/voicegateway/v3/voice/session?transport=text",
+		&websocket.DialOptions{Subprotocols: []string{voiceapi.ProtocolV3.SessionSubprotocol()}})
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
@@ -367,17 +369,69 @@ func TestFixtureTextSession(t *testing.T) {
 	}
 }
 
-func TestFixtureRejectsInvalidOffer(t *testing.T) {
+func TestFixtureWebRTCSession(t *testing.T) {
 	t.Parallel()
 	srv := newFixture(t)
-	resp, err := httpPost(t, srv.URL+"/api/voicegateway/v3/voice/rtc/offer", bytes.NewReader([]byte(`{"sdp":"v=0"}`)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusBadRequest)
-	}
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/voicegateway/v3/voice/session?transport=webrtc"
+	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		conn, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{Subprotocols: []string{voiceapi.ProtocolV3.SessionSubprotocol()}})
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		write := func(msg any) {
+			data, err := json.Marshal(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan voicev3.PeerPlan
+		if err := json.Unmarshal(data, &plan); err != nil {
+			t.Fatal(err)
+		}
+		if plan.Kind != voicev3.MessageKindPeerPlan || plan.ID == "" || plan.Remote != voicev3.PeerRemoteGateway {
+			t.Fatalf("plan = %s", data)
+		}
+		// An offer pion cannot parse ends the session with an error, as the gateway's media failure does.
+		write(voicev3.PeerOffer{Kind: voicev3.MessageKindPeerOffer, PlanID: plan.ID, SDP: "v=0"})
+		if _, data, err = conn.Read(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var failure voicev3.Error
+		if err := json.Unmarshal(data, &failure); err != nil {
+			t.Fatal(err)
+		}
+		if failure.Kind != voicev3.MessageKindError || failure.Recoverable {
+			t.Fatalf("after an invalid offer: %s", data)
+		}
+		if _, _, err := conn.Read(ctx); err == nil {
+			t.Fatal("the session outlived its failed offer")
+		}
+	})
+	t.Run("requires the session subprotocol", func(t *testing.T) {
+		t.Parallel()
+		resp, err := httpGet(t, srv.URL+"/api/voicegateway/v3/voice/session?transport=webrtc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusBadRequest)
+		}
+	})
 }
 
 func TestFixtureSettingsGate(t *testing.T) {
@@ -534,11 +588,11 @@ func TestProductionRecorder(t *testing.T) {
 	log := slog.New(productionRecorder{Handler: testlog.New(t).Handler(), fixture: f}).With("component", "test")
 	log.Info("voicertc: session cleaned up", "session", "s1", "cause", errors.New("client closed the WebRTC connection"))
 	log.Info("voicertc: data channel closed", "session", "s1")
-	log.Info("voicertc: microphone rate renegotiated", "session", "s1")
+	log.Info("voicertc: peer answered", "session", "s1", "plan", "p1", "maxPlaybackRate", 16000)
 	if got := f.stats.ProductionCleanups; len(got) != 1 || got[0] != "client closed the WebRTC connection" {
 		t.Fatalf("cleanups = %q", got)
 	}
-	if got := f.stats.ProductionRenegotiations; got != 1 {
-		t.Fatalf("renegotiations = %d", got)
+	if got := f.stats.ProductionMicrophoneRates; len(got) != 1 || got[0] != 16000 {
+		t.Fatalf("microphone rates = %v", got)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
@@ -66,24 +67,28 @@ type fixtureStats struct {
 	// ProductionCleanups lists the cause of each production gateway session
 	// cleanup, in order.
 	ProductionCleanups []string `json:"productionCleanups"`
-	// ProductionRenegotiations counts the production gateway's applied
-	// rtc.answer messages.
-	ProductionRenegotiations int `json:"productionRenegotiations"`
+	// ProductionMicrophoneRates lists the maxplaybackrate of each production
+	// gateway peer.answer, in order; 0 leaves the client's Opus rate uncapped.
+	ProductionMicrophoneRates []int `json:"productionMicrophoneRates"`
 }
 
+// mediaPeer is the WebRTC media of one control session; its messages travel on
+// the control WebSocket.
 type mediaPeer struct {
-	fixture     *fixture
-	id          string
-	pc          *webrtc.PeerConnection
-	ctx         context.Context
-	cancel      context.CancelFunc
-	closed      sync.Once
-	dataChannel *webrtc.DataChannel
-	mu          sync.Mutex
-	closing     bool
-	workers     sync.WaitGroup
-	lifecycle   sync.WaitGroup
-	done        chan struct{}
+	fixture   *fixture
+	id        string
+	pc        *webrtc.PeerConnection
+	control   *websocket.Conn
+	ctx       context.Context
+	cancel    context.CancelFunc
+	closed    sync.Once
+	mu        sync.Mutex
+	closing   bool
+	workers   sync.WaitGroup
+	lifecycle sync.WaitGroup
+	done      chan struct{}
+	// connected closes when the peer connection first connects.
+	connected chan struct{}
 	// speech holds the stage owners session.setup selected; nil before setup.
 	speech *voicev3.SpeechConfig
 	// held is true while a "hold" reply waits for turn.cancel.
@@ -106,86 +111,84 @@ func (p *mediaPeer) requestClose() {
 	p.closed.Do(p.cancel)
 }
 
-// handleMessages answers the data channel. A session without client stages
-// gets a canned greeting: a user transcript and an assistant transcript. With a
-// client stage, gateway recognition produces that user transcript and a reply,
-// while client recognition waits for user.message. Replies stream
-// assistant.text.delta for client speech and transcripts between
-// speech.started and speech.ended for gateway speech. The user text "hold"
-// starts a reply that only turn.cancel ends, with an interrupted message.
-func (p *mediaPeer) handleMessages(dc *webrtc.DataChannel) {
-	p.fixture.mu.Lock()
-	p.dataChannel = dc
-	p.fixture.mu.Unlock()
-	dc.OnClose(p.requestClose)
-	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
-		var env voicev3.MessageEnvelope
-		if err := json.Unmarshal(msg.Data, &env); err != nil {
-			p.fixture.log.Warn("decode RTC message", "err", err)
-			return
-		}
-		switch env.Kind {
-		case voicev3.MessageKindToolResult:
-			p.fixture.recordToolResult(msg.Data)
-		case voicev3.MessageKindSessionSetup:
-			p.handleSetup(dc, msg.Data)
-		case voicev3.MessageKindUserMessage:
-			var user voicev3.UserMessage
-			if err := json.Unmarshal(msg.Data, &user); err != nil {
-				p.fixture.log.Warn("decode user message", "err", err)
-				return
-			}
-			p.fixture.mu.Lock()
-			p.fixture.stats.RTCUserMessages = append(p.fixture.stats.RTCUserMessages, user.Text)
-			speech := p.speech
-			p.held = user.Text == "hold"
-			p.fixture.mu.Unlock()
-			if speech == nil {
-				return
-			}
-			if user.Text == "hold" {
-				p.send(dc, p.replyStart(speech, "Holding the reply.")...)
-				return
-			}
-			p.send(dc, p.reply(speech, "Your service is ready.")...)
-		case voicev3.MessageKindTurnCancel:
-			p.fixture.mu.Lock()
-			p.fixture.stats.RTCTurnCancels++
-			held := p.held
-			p.held = false
-			p.fixture.mu.Unlock()
-			if held {
-				p.send(dc, voicev3.Interrupted{Kind: voicev3.MessageKindInterrupted})
-			}
-		default:
-		}
-	})
+// spawn runs fn as a worker unless the peer is closing.
+func (p *mediaPeer) spawn(fn func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.closing {
+		p.workers.Go(fn)
+	}
 }
 
-func (p *mediaPeer) handleSetup(dc *webrtc.DataChannel, data []byte) {
-	var setup voicev3.SessionSetup
-	if err := json.Unmarshal(data, &setup); err != nil {
-		p.fixture.log.Warn("decode session setup", "err", err)
-		return
+// handleMessage answers a client message after peer.answer. A session without
+// client stages gets a canned greeting once media connects: a user transcript
+// and an assistant transcript. With a client stage, gateway recognition
+// produces that user transcript and a reply, while client recognition waits
+// for user.message. Replies stream assistant.text.delta for client speech and
+// transcripts between speech.started and speech.ended for gateway speech. The
+// user text "hold" starts a reply that only turn.cancel ends, with an
+// interrupted message.
+func (p *mediaPeer) handleMessage(kind voicev3.MessageKind, data []byte) {
+	switch kind {
+	case voicev3.MessageKindToolResult:
+		p.fixture.recordToolResult(data)
+	case voicev3.MessageKindUserMessage:
+		var user voicev3.UserMessage
+		if err := json.Unmarshal(data, &user); err != nil {
+			p.fixture.log.Warn("decode user message", "err", err)
+			return
+		}
+		p.fixture.mu.Lock()
+		p.fixture.stats.RTCUserMessages = append(p.fixture.stats.RTCUserMessages, user.Text)
+		speech := p.speech
+		p.held = user.Text == "hold"
+		p.fixture.mu.Unlock()
+		if speech == nil {
+			return
+		}
+		if user.Text == "hold" {
+			p.send(p.replyStart(speech, "Holding the reply.")...)
+			return
+		}
+		p.send(p.reply(speech, "Your service is ready.")...)
+	case voicev3.MessageKindTurnCancel:
+		p.fixture.mu.Lock()
+		p.fixture.stats.RTCTurnCancels++
+		held := p.held
+		p.held = false
+		p.fixture.mu.Unlock()
+		if held {
+			p.send(voicev3.Interrupted{Kind: voicev3.MessageKindInterrupted})
+		}
+	default:
 	}
+}
+
+// start applies session.setup and, once media connects, sends session.ready
+// and the session's greeting, as the gateway sends session.ready only after
+// its media connects.
+func (p *mediaPeer) start(setup *voicev3.SessionSetup) {
 	speech := setup.Speech
 	if speech != nil && speech.Input == voicev3.SpeechLocationGateway && speech.Output == voicev3.SpeechLocationGateway {
 		speech = nil
 	}
 	p.clientOutput.Store(speech != nil && speech.Output == voicev3.SpeechLocationClient)
 	p.fixture.mu.Lock()
-	p.fixture.stats.RTCSetups++
-	p.fixture.stats.RTCSetup = append(jsontext.Value(nil), data...)
 	p.speech = speech
 	p.held = false
 	p.fixture.mu.Unlock()
+	select {
+	case <-p.connected:
+	case <-p.ctx.Done():
+		return
+	}
 	userTranscript := voicev3.TranscriptDelta{
 		Kind: voicev3.MessageKindTranscriptDelta, Speaker: voicev3.SpeakerUser,
 		Text: "How is the service doing?",
 	}
 	switch {
 	case speech == nil:
-		p.send(dc,
+		p.send(
 			voicev3.SessionReady{Kind: voicev3.MessageKindSessionReady},
 			userTranscript,
 			voicev3.TranscriptDelta{
@@ -194,10 +197,10 @@ func (p *mediaPeer) handleSetup(dc *webrtc.DataChannel, data []byte) {
 			},
 		)
 	case speech.Input == voicev3.SpeechLocationGateway:
-		p.send(dc, append([]any{voicev3.SessionReady{Kind: voicev3.MessageKindSessionReady}, userTranscript},
+		p.send(append([]any{voicev3.SessionReady{Kind: voicev3.MessageKindSessionReady}, userTranscript},
 			p.reply(speech, "Your service is ready.")...)...)
 	default:
-		p.send(dc, voicev3.SessionReady{Kind: voicev3.MessageKindSessionReady})
+		p.send(voicev3.SessionReady{Kind: voicev3.MessageKindSessionReady})
 	}
 }
 
@@ -223,15 +226,9 @@ func (p *mediaPeer) reply(speech *voicev3.SpeechConfig, text string) []any {
 	return append(messages, voicev3.TurnStatus{Kind: voicev3.MessageKindTurnStatus, State: voicev3.TurnStateIdle})
 }
 
-func (p *mediaPeer) send(dc *webrtc.DataChannel, messages ...any) {
+func (p *mediaPeer) send(messages ...any) {
 	for _, message := range messages {
-		data, err := json.Marshal(message)
-		if err != nil {
-			p.fixture.log.Error("encode RTC message", "err", err)
-			return
-		}
-		if err := dc.SendText(string(data)); err != nil {
-			p.fixture.log.Warn("send RTC message", "err", err)
+		if !writeMessage(p.ctx, p.fixture.log, p.control, message) {
 			return
 		}
 	}

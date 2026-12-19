@@ -15,7 +15,7 @@ import (
 var SDKAPI = apispec.Config[voiceapi.ErrorCode]{
 	Routes: Routes,
 	SDKPackagePaths: []string{
-		reflect.TypeFor[StatusResp]().PkgPath(),
+		reflect.TypeFor[VoiceChoicesResp]().PkgPath(),
 		reflect.TypeFor[voiceapi.ErrorCode]().PkgPath(),
 	},
 	ExtraSeeds: []reflect.Type{
@@ -31,8 +31,6 @@ var SDKAPI = apispec.Config[voiceapi.ErrorCode]{
 		reflect.TypeFor[PeerPlan](),
 		reflect.TypeFor[PeerOffer](),
 		reflect.TypeFor[PeerAnswer](),
-		reflect.TypeFor[RTCOffer](),
-		reflect.TypeFor[RTCAnswer](),
 		reflect.TypeFor[SessionReady](),
 		reflect.TypeFor[SessionStatus](),
 		reflect.TypeFor[SessionUsage](),
@@ -57,9 +55,7 @@ var SDKAPI = apispec.Config[voiceapi.ErrorCode]{
 		{Code: voiceapi.CodeBadRequest, Status: 400},
 		{Code: voiceapi.CodeVoiceBridgeUnavailable, Status: 503},
 		{Code: voiceapi.CodeUnauthorized, Status: 401},
-		{Code: voiceapi.CodeVoiceOfferFailed, Status: 500},
 		{Code: voiceapi.CodeRateLimited, Status: 429},
-		{Code: voiceapi.CodeNotFound, Status: 404},
 		{Code: voiceapi.CodeForbidden, Status: 403},
 	},
 }

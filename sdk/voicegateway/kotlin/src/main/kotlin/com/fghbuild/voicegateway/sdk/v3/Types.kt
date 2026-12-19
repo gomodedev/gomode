@@ -113,16 +113,8 @@ sealed interface ErrorCode {
         override val value = "UNAUTHORIZED"
     }
     @Serializable
-    data object VoiceOfferFailed : ErrorCode {
-        override val value = "VOICE_OFFER_FAILED"
-    }
-    @Serializable
     data object RateLimited : ErrorCode {
         override val value = "RATE_LIMITED"
-    }
-    @Serializable
-    data object NotFound : ErrorCode {
-        override val value = "NOT_FOUND"
     }
     @Serializable
     data object Forbidden : ErrorCode {
@@ -141,9 +133,7 @@ object ErrorCodeSerializer : KSerializer<ErrorCode> {
             "BAD_REQUEST" -> ErrorCode.BadRequest
             "VOICE_BRIDGE_UNAVAILABLE" -> ErrorCode.VoiceBridgeUnavailable
             "UNAUTHORIZED" -> ErrorCode.Unauthorized
-            "VOICE_OFFER_FAILED" -> ErrorCode.VoiceOfferFailed
             "RATE_LIMITED" -> ErrorCode.RateLimited
-            "NOT_FOUND" -> ErrorCode.NotFound
             "FORBIDDEN" -> ErrorCode.Forbidden
             else -> ErrorCode.Other(v)
         }
@@ -186,10 +176,6 @@ sealed interface MessageKind {
         override val value = "peer.offer"
     }
     @Serializable
-    data object RTCAnswer : MessageKind {
-        override val value = "rtc.answer"
-    }
-    @Serializable
     data object SessionReady : MessageKind {
         override val value = "session.ready"
     }
@@ -212,10 +198,6 @@ sealed interface MessageKind {
     @Serializable
     data object PeerAnswer : MessageKind {
         override val value = "peer.answer"
-    }
-    @Serializable
-    data object RTCOffer : MessageKind {
-        override val value = "rtc.offer"
     }
     @Serializable
     data object TranscriptDelta : MessageKind {
@@ -283,14 +265,12 @@ object MessageKindSerializer : KSerializer<MessageKind> {
             "session.close" -> MessageKind.SessionClose
             "session.resume" -> MessageKind.SessionResume
             "peer.offer" -> MessageKind.PeerOffer
-            "rtc.answer" -> MessageKind.RTCAnswer
             "session.ready" -> MessageKind.SessionReady
             "session.status" -> MessageKind.SessionStatus
             "session.resumed" -> MessageKind.SessionResumed
             "session.usage" -> MessageKind.SessionUsage
             "peer.plan" -> MessageKind.PeerPlan
             "peer.answer" -> MessageKind.PeerAnswer
-            "rtc.offer" -> MessageKind.RTCOffer
             "transcript.delta" -> MessageKind.TranscriptDelta
             "transcript.draft" -> MessageKind.TranscriptDraft
             "assistant.text.delta" -> MessageKind.AssistantTextDelta
@@ -416,337 +396,6 @@ object TurnStateSerializer : KSerializer<TurnState> {
             "thinking" -> TurnState.Thinking
             "transcribing" -> TurnState.Transcribing
             else -> TurnState.Other(v)
-        }
-    }
-}
-
-@Serializable(with = VoiceRTCConnectionStateSerializer::class)
-sealed interface VoiceRTCConnectionState {
-    val value: String
-    @Serializable
-    data object New : VoiceRTCConnectionState {
-        override val value = "new"
-    }
-    @Serializable
-    data object Connecting : VoiceRTCConnectionState {
-        override val value = "connecting"
-    }
-    @Serializable
-    data object Connected : VoiceRTCConnectionState {
-        override val value = "connected"
-    }
-    @Serializable
-    data object Disconnected : VoiceRTCConnectionState {
-        override val value = "disconnected"
-    }
-    @Serializable
-    data object Failed : VoiceRTCConnectionState {
-        override val value = "failed"
-    }
-    @Serializable
-    data object Closed : VoiceRTCConnectionState {
-        override val value = "closed"
-    }
-    @Serializable
-    data class Other(override val value: String) : VoiceRTCConnectionState
-}
-
-object VoiceRTCConnectionStateSerializer : KSerializer<VoiceRTCConnectionState> {
-    override val descriptor = PrimitiveSerialDescriptor("VoiceRTCConnectionState", PrimitiveKind.STRING)
-    override fun serialize(encoder: Encoder, value: VoiceRTCConnectionState) = encoder.encodeString(value.value)
-    override fun deserialize(decoder: Decoder): VoiceRTCConnectionState {
-        val v = decoder.decodeString()
-        return when (v) {
-            "new" -> VoiceRTCConnectionState.New
-            "connecting" -> VoiceRTCConnectionState.Connecting
-            "connected" -> VoiceRTCConnectionState.Connected
-            "disconnected" -> VoiceRTCConnectionState.Disconnected
-            "failed" -> VoiceRTCConnectionState.Failed
-            "closed" -> VoiceRTCConnectionState.Closed
-            else -> VoiceRTCConnectionState.Other(v)
-        }
-    }
-}
-
-@Serializable(with = VoiceRTCConnectivityIssueSerializer::class)
-sealed interface VoiceRTCConnectivityIssue {
-    val value: String
-    @Serializable
-    data object None : VoiceRTCConnectivityIssue {
-        override val value = "none"
-    }
-    @Serializable
-    data object VoiceBridgeUnavailable : VoiceRTCConnectivityIssue {
-        override val value = "voice_bridge_unavailable"
-    }
-    @Serializable
-    data object ServerSessionMissing : VoiceRTCConnectivityIssue {
-        override val value = "server_session_missing"
-    }
-    @Serializable
-    data object ServerICEFailed : VoiceRTCConnectivityIssue {
-        override val value = "server_ice_failed"
-    }
-    @Serializable
-    data object UDPUnreachable : VoiceRTCConnectivityIssue {
-        override val value = "udp_unreachable"
-    }
-    @Serializable
-    data object DataChannelNotOpen : VoiceRTCConnectivityIssue {
-        override val value = "data_channel_not_open"
-    }
-    @Serializable
-    data object VoiceBackendConnecting : VoiceRTCConnectivityIssue {
-        override val value = "voice_backend_connecting"
-    }
-    @Serializable
-    data object SessionReadyNotDelivered : VoiceRTCConnectivityIssue {
-        override val value = "session_ready_not_delivered"
-    }
-    @Serializable
-    data object UnknownTimeout : VoiceRTCConnectivityIssue {
-        override val value = "unknown_timeout"
-    }
-    @Serializable
-    data class Other(override val value: String) : VoiceRTCConnectivityIssue
-}
-
-object VoiceRTCConnectivityIssueSerializer : KSerializer<VoiceRTCConnectivityIssue> {
-    override val descriptor = PrimitiveSerialDescriptor("VoiceRTCConnectivityIssue", PrimitiveKind.STRING)
-    override fun serialize(encoder: Encoder, value: VoiceRTCConnectivityIssue) = encoder.encodeString(value.value)
-    override fun deserialize(decoder: Decoder): VoiceRTCConnectivityIssue {
-        val v = decoder.decodeString()
-        return when (v) {
-            "none" -> VoiceRTCConnectivityIssue.None
-            "voice_bridge_unavailable" -> VoiceRTCConnectivityIssue.VoiceBridgeUnavailable
-            "server_session_missing" -> VoiceRTCConnectivityIssue.ServerSessionMissing
-            "server_ice_failed" -> VoiceRTCConnectivityIssue.ServerICEFailed
-            "udp_unreachable" -> VoiceRTCConnectivityIssue.UDPUnreachable
-            "data_channel_not_open" -> VoiceRTCConnectivityIssue.DataChannelNotOpen
-            "voice_backend_connecting" -> VoiceRTCConnectivityIssue.VoiceBackendConnecting
-            "session_ready_not_delivered" -> VoiceRTCConnectivityIssue.SessionReadyNotDelivered
-            "unknown_timeout" -> VoiceRTCConnectivityIssue.UnknownTimeout
-            else -> VoiceRTCConnectivityIssue.Other(v)
-        }
-    }
-}
-
-@Serializable(with = VoiceRTCConnectivitySideSerializer::class)
-sealed interface VoiceRTCConnectivitySide {
-    val value: String
-    @Serializable
-    data object None : VoiceRTCConnectivitySide {
-        override val value = "none"
-    }
-    @Serializable
-    data object Server : VoiceRTCConnectivitySide {
-        override val value = "server"
-    }
-    @Serializable
-    data object Client : VoiceRTCConnectivitySide {
-        override val value = "client"
-    }
-    @Serializable
-    data object Network : VoiceRTCConnectivitySide {
-        override val value = "network"
-    }
-    @Serializable
-    data object Unknown : VoiceRTCConnectivitySide {
-        override val value = "unknown"
-    }
-    @Serializable
-    data class Other(override val value: String) : VoiceRTCConnectivitySide
-}
-
-object VoiceRTCConnectivitySideSerializer : KSerializer<VoiceRTCConnectivitySide> {
-    override val descriptor = PrimitiveSerialDescriptor("VoiceRTCConnectivitySide", PrimitiveKind.STRING)
-    override fun serialize(encoder: Encoder, value: VoiceRTCConnectivitySide) = encoder.encodeString(value.value)
-    override fun deserialize(decoder: Decoder): VoiceRTCConnectivitySide {
-        val v = decoder.decodeString()
-        return when (v) {
-            "none" -> VoiceRTCConnectivitySide.None
-            "server" -> VoiceRTCConnectivitySide.Server
-            "client" -> VoiceRTCConnectivitySide.Client
-            "network" -> VoiceRTCConnectivitySide.Network
-            "unknown" -> VoiceRTCConnectivitySide.Unknown
-            else -> VoiceRTCConnectivitySide.Other(v)
-        }
-    }
-}
-
-@Serializable(with = VoiceRTCDataChannelStateSerializer::class)
-sealed interface VoiceRTCDataChannelState {
-    val value: String
-    @Serializable
-    data object New : VoiceRTCDataChannelState {
-        override val value = "new"
-    }
-    @Serializable
-    data object Connecting : VoiceRTCDataChannelState {
-        override val value = "connecting"
-    }
-    @Serializable
-    data object Open : VoiceRTCDataChannelState {
-        override val value = "open"
-    }
-    @Serializable
-    data object Closing : VoiceRTCDataChannelState {
-        override val value = "closing"
-    }
-    @Serializable
-    data object Closed : VoiceRTCDataChannelState {
-        override val value = "closed"
-    }
-    @Serializable
-    data class Other(override val value: String) : VoiceRTCDataChannelState
-}
-
-object VoiceRTCDataChannelStateSerializer : KSerializer<VoiceRTCDataChannelState> {
-    override val descriptor = PrimitiveSerialDescriptor("VoiceRTCDataChannelState", PrimitiveKind.STRING)
-    override fun serialize(encoder: Encoder, value: VoiceRTCDataChannelState) = encoder.encodeString(value.value)
-    override fun deserialize(decoder: Decoder): VoiceRTCDataChannelState {
-        val v = decoder.decodeString()
-        return when (v) {
-            "new" -> VoiceRTCDataChannelState.New
-            "connecting" -> VoiceRTCDataChannelState.Connecting
-            "open" -> VoiceRTCDataChannelState.Open
-            "closing" -> VoiceRTCDataChannelState.Closing
-            "closed" -> VoiceRTCDataChannelState.Closed
-            else -> VoiceRTCDataChannelState.Other(v)
-        }
-    }
-}
-
-@Serializable(with = VoiceRTCICEConnectionStateSerializer::class)
-sealed interface VoiceRTCICEConnectionState {
-    val value: String
-    @Serializable
-    data object New : VoiceRTCICEConnectionState {
-        override val value = "new"
-    }
-    @Serializable
-    data object Checking : VoiceRTCICEConnectionState {
-        override val value = "checking"
-    }
-    @Serializable
-    data object Connected : VoiceRTCICEConnectionState {
-        override val value = "connected"
-    }
-    @Serializable
-    data object Completed : VoiceRTCICEConnectionState {
-        override val value = "completed"
-    }
-    @Serializable
-    data object Disconnected : VoiceRTCICEConnectionState {
-        override val value = "disconnected"
-    }
-    @Serializable
-    data object Failed : VoiceRTCICEConnectionState {
-        override val value = "failed"
-    }
-    @Serializable
-    data object Closed : VoiceRTCICEConnectionState {
-        override val value = "closed"
-    }
-    @Serializable
-    data class Other(override val value: String) : VoiceRTCICEConnectionState
-}
-
-object VoiceRTCICEConnectionStateSerializer : KSerializer<VoiceRTCICEConnectionState> {
-    override val descriptor = PrimitiveSerialDescriptor("VoiceRTCICEConnectionState", PrimitiveKind.STRING)
-    override fun serialize(encoder: Encoder, value: VoiceRTCICEConnectionState) = encoder.encodeString(value.value)
-    override fun deserialize(decoder: Decoder): VoiceRTCICEConnectionState {
-        val v = decoder.decodeString()
-        return when (v) {
-            "new" -> VoiceRTCICEConnectionState.New
-            "checking" -> VoiceRTCICEConnectionState.Checking
-            "connected" -> VoiceRTCICEConnectionState.Connected
-            "completed" -> VoiceRTCICEConnectionState.Completed
-            "disconnected" -> VoiceRTCICEConnectionState.Disconnected
-            "failed" -> VoiceRTCICEConnectionState.Failed
-            "closed" -> VoiceRTCICEConnectionState.Closed
-            else -> VoiceRTCICEConnectionState.Other(v)
-        }
-    }
-}
-
-@Serializable(with = VoiceRTCICEGatheringStateSerializer::class)
-sealed interface VoiceRTCICEGatheringState {
-    val value: String
-    @Serializable
-    data object New : VoiceRTCICEGatheringState {
-        override val value = "new"
-    }
-    @Serializable
-    data object Gathering : VoiceRTCICEGatheringState {
-        override val value = "gathering"
-    }
-    @Serializable
-    data object Complete : VoiceRTCICEGatheringState {
-        override val value = "complete"
-    }
-    @Serializable
-    data class Other(override val value: String) : VoiceRTCICEGatheringState
-}
-
-object VoiceRTCICEGatheringStateSerializer : KSerializer<VoiceRTCICEGatheringState> {
-    override val descriptor = PrimitiveSerialDescriptor("VoiceRTCICEGatheringState", PrimitiveKind.STRING)
-    override fun serialize(encoder: Encoder, value: VoiceRTCICEGatheringState) = encoder.encodeString(value.value)
-    override fun deserialize(decoder: Decoder): VoiceRTCICEGatheringState {
-        val v = decoder.decodeString()
-        return when (v) {
-            "new" -> VoiceRTCICEGatheringState.New
-            "gathering" -> VoiceRTCICEGatheringState.Gathering
-            "complete" -> VoiceRTCICEGatheringState.Complete
-            else -> VoiceRTCICEGatheringState.Other(v)
-        }
-    }
-}
-
-@Serializable(with = VoiceRTCSignalingStateSerializer::class)
-sealed interface VoiceRTCSignalingState {
-    val value: String
-    @Serializable
-    data object Stable : VoiceRTCSignalingState {
-        override val value = "stable"
-    }
-    @Serializable
-    data object HaveLocalOffer : VoiceRTCSignalingState {
-        override val value = "have-local-offer"
-    }
-    @Serializable
-    data object HaveRemoteOffer : VoiceRTCSignalingState {
-        override val value = "have-remote-offer"
-    }
-    @Serializable
-    data object HaveLocalPranswer : VoiceRTCSignalingState {
-        override val value = "have-local-pranswer"
-    }
-    @Serializable
-    data object HaveRemotePranswer : VoiceRTCSignalingState {
-        override val value = "have-remote-pranswer"
-    }
-    @Serializable
-    data object Closed : VoiceRTCSignalingState {
-        override val value = "closed"
-    }
-    @Serializable
-    data class Other(override val value: String) : VoiceRTCSignalingState
-}
-
-object VoiceRTCSignalingStateSerializer : KSerializer<VoiceRTCSignalingState> {
-    override val descriptor = PrimitiveSerialDescriptor("VoiceRTCSignalingState", PrimitiveKind.STRING)
-    override fun serialize(encoder: Encoder, value: VoiceRTCSignalingState) = encoder.encodeString(value.value)
-    override fun deserialize(decoder: Decoder): VoiceRTCSignalingState {
-        val v = decoder.decodeString()
-        return when (v) {
-            "stable" -> VoiceRTCSignalingState.Stable
-            "have-local-offer" -> VoiceRTCSignalingState.HaveLocalOffer
-            "have-remote-offer" -> VoiceRTCSignalingState.HaveRemoteOffer
-            "have-local-pranswer" -> VoiceRTCSignalingState.HaveLocalPranswer
-            "have-remote-pranswer" -> VoiceRTCSignalingState.HaveRemotePranswer
-            "closed" -> VoiceRTCSignalingState.Closed
-            else -> VoiceRTCSignalingState.Other(v)
         }
     }
 }
@@ -907,12 +556,6 @@ data class VoiceChoicesResp(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val recognitionModels: List<RecognitionModel>? = null,
     /** SynthesisModels lists gateway synthesis stages in preference order. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val synthesisModels: List<SynthesisModel>? = null,
-    /**
-     * STUNServers lists the stun: or stuns: URLs a WebRTC client configures as
-     * its ICE servers. Omitted means none: the client gathers host candidates
-     * only and contacts no STUN server.
-     */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val stunServers: List<String>? = null,
 )
 
 /** ServiceAuthorization identifies the host and carries its scoped gateway token. */
@@ -949,116 +592,6 @@ data class VoiceSessionTicketReq(
  */
 @Serializable
 data class VoiceSessionTicketResp(val ticket: String)
-
-/**
- * VoiceRTCOfferReq is the request body for POST /api/voicegateway/v3/voice/rtc/offer,
- * which only Android uses until it opens sessions on the control WebSocket.
- */
-@Serializable
-data class VoiceRTCOfferReq(
-    /** ChoiceID selects a gateway choice; empty uses the advertised default. */
-    @SerialName("choiceID") @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val choiceID: String? = null,
-    /** SDP is the browser/client WebRTC offer session description from RTCSessionDescription.sdp after createOffer and setLocalDescription. */
-    val sdp: String,
-    /** Service authorizes a session on a standalone gateway. Embedded gateways use host authentication. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val service: ServiceAuthorization? = null,
-)
-
-/**
- * VoiceRTCAnswerResp is the response for POST /api/voicegateway/v3/voice/rtc/offer,
- * which only Android uses.
- */
-@Serializable
-data class VoiceRTCAnswerResp(
-    /** SDP is the gateway WebRTC answer session description to pass to setRemoteDescription with type "answer". */
-    val sdp: String,
-    /** SessionID identifies the voice RTC session for diagnostics and close calls. */
-    @SerialName("sessionID") val sessionID: String,
-)
-
-/** VoiceRTCClientDiagnostics reports client-observed WebRTC state for diagnosis. */
-@Serializable
-data class VoiceRTCClientDiagnostics(
-    /** ICEConnectionState is the client's RTCPeerConnection.iceConnectionState. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val iceConnectionState: VoiceRTCICEConnectionState? = null,
-    /** ICEGatheringState is the client's RTCPeerConnection.iceGatheringState. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val iceGatheringState: VoiceRTCICEGatheringState? = null,
-    /** ConnectionState is the client's RTCPeerConnection.connectionState. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val connectionState: VoiceRTCConnectionState? = null,
-    /** SignalingState is the client's RTCPeerConnection.signalingState. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val signalingState: VoiceRTCSignalingState? = null,
-    /** DataChannelState is the client's voice-gateway RTCDataChannel.readyState. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val dataChannelState: VoiceRTCDataChannelState? = null,
-)
-
-/** VoiceRTCDiagnosticsReq is the request body for POST /api/voicegateway/v3/voice/rtc/{sessionID}/diagnostics. */
-@Serializable
-data class VoiceRTCDiagnosticsReq(
-    /** Client contains the browser/client WebRTC state observed by the caller. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val client: VoiceRTCClientDiagnostics? = null,
-)
-
-/** VoiceRTCUDPEndpoint reports one server UDP candidate for diagnosis. */
-@Serializable
-data class VoiceRTCUDPEndpoint(
-    /** Host is an IP address advertised in the gateway SDP answer. */
-    val host: String,
-    /** Port is the UDP port paired with host in the gateway SDP answer. */
-    val port: Int,
-)
-
-/** VoiceRTCServerDiagnostics reports server-observed WebRTC state for diagnosis. */
-@Serializable
-data class VoiceRTCServerDiagnostics(
-    /** SessionFound reports whether the gateway still has the requested session. */
-    val sessionFound: Boolean,
-    /** UDPEndpoints are the LAN/Tailscale and optional UPnP public UDP candidates advertised to the client. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val udpEndpoints: List<VoiceRTCUDPEndpoint>? = null,
-    /** UDPMappingError is the last UPnP mapping or refresh error, if any. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val udpMappingError: String? = null,
-    /** ICEConnectionState is the gateway PeerConnection ICE connection state. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val iceConnectionState: VoiceRTCICEConnectionState? = null,
-    /** ICEGatheringState is the gateway PeerConnection ICE gathering state. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val iceGatheringState: VoiceRTCICEGatheringState? = null,
-    /** ConnectionState is the gateway PeerConnection aggregate connection state. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val connectionState: VoiceRTCConnectionState? = null,
-    /** SignalingState is the gateway PeerConnection signaling state. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val signalingState: VoiceRTCSignalingState? = null,
-    /** DataChannelState is the gateway-observed voice data channel state. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val dataChannelState: VoiceRTCDataChannelState? = null,
-    /** DataChannelOpened reports whether the voice data channel reached open. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val dataChannelOpened: Boolean? = null,
-    /** AudioTrackReceived reports whether the gateway received the client's microphone track. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val audioTrackReceived: Boolean? = null,
-    /** BackendConnected reports whether the gateway connected to the configured voice backend. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val backendConnected: Boolean? = null,
-    /** SessionReadySent reports whether the gateway sent session.ready to the client. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val sessionReadySent: Boolean? = null,
-)
-
-/** VoiceRTCDiagnosticsResp reports structured WebRTC connectivity diagnostics. */
-@Serializable
-data class VoiceRTCDiagnosticsResp(
-    /** SessionID is the diagnosed voice RTC session ID. */
-    @SerialName("sessionID") val sessionID: String,
-    /** Issue is the machine-readable connectivity diagnosis. */
-    val issue: VoiceRTCConnectivityIssue,
-    /** Side identifies where the issue appears to be. */
-    val side: VoiceRTCConnectivitySide,
-    /** Message is a human-readable explanation of the diagnosis. */
-    val message: String,
-    /** Server contains gateway-observed WebRTC state. */
-    val server: VoiceRTCServerDiagnostics,
-    /** Client echoes the client diagnostics included in the request. */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val client: VoiceRTCClientDiagnostics? = null,
-)
-
-/** StatusResp is a common response for mutation endpoints. */
-@Serializable
-data class StatusResp(
-    /** Status is a short human-readable result such as "closed". */
-    val status: String,
-)
 
 /**
  * MessageEnvelope carries the kind used to dispatch session messages.
@@ -1163,15 +696,6 @@ data class SessionSetup(
      * It must be omitted for client-owned synthesis and indivisible choices.
      */
     @SerialName("synthesisModelID") @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val synthesisModelID: String? = null,
-    /**
-     * Renegotiation declares that the client answers rtc.offer. The gateway then
-     * sends one after session.ready when the session takes microphone audio
-     * below 48 kHz, capping the client's Opus encoder with RFC 7587
-     * maxplaybackrate so it stops spending uplink bits on audio the backend
-     * discards. It applies only to Android's data channel sessions; on the
-     * control WebSocket, peer.answer carries the cap.
-     */
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val renegotiation: Boolean? = null,
     /**
      * ConversationID is a client-generated identity, stable across the gateway
      * sessions of one conversation: transport recovery and model-session
@@ -1349,36 +873,12 @@ data class PeerAnswer(
     val kind: MessageKind,
     /** PlanID is the peer.plan ID of the offer. */
     @SerialName("planID") val planID: String,
-    /** SDP is the gateway's answer, to apply as the remote description. */
-    val sdp: String,
-)
-
-/**
- * RTCOffer is a gateway message that renegotiates the WebRTC media session of
- * an Android data channel session.
- *
- * The gateway sends at most one, after session.ready, and only to a client
- * whose session.setup set renegotiation. The client applies it as the remote
- * description and replies with rtc.answer; until then the session keeps its
- * current media parameters.
- */
-@Serializable
-data class RTCOffer(
-    /** Kind is "rtc.offer". */
-    val kind: MessageKind,
-    /** SDP is the gateway's SDP offer. */
-    val sdp: String,
-)
-
-/**
- * RTCAnswer is a client message that answers rtc.offer on an Android data
- * channel session.
- */
-@Serializable
-data class RTCAnswer(
-    /** Kind must be "rtc.answer". */
-    val kind: MessageKind,
-    /** SDP is the client's SDP answer. */
+    /**
+     * SDP is the gateway's answer, to apply as the remote description. When
+     * the session's model takes microphone audio below 48 kHz, its Opus fmtp
+     * requests that rate as RFC 7587 maxplaybackrate, which caps the client's
+     * encoder from the first packet.
+     */
     val sdp: String,
 )
 

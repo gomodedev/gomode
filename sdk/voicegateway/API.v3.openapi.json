@@ -33,9 +33,6 @@
           "403": {
             "$ref": "#/components/responses/error403"
           },
-          "404": {
-            "$ref": "#/components/responses/error404"
-          },
           "406": {
             "description": "No offered success media type is acceptable.",
             "content": {
@@ -48,9 +45,6 @@
           },
           "429": {
             "$ref": "#/components/responses/error429"
-          },
-          "500": {
-            "$ref": "#/components/responses/error500"
           },
           "503": {
             "$ref": "#/components/responses/error503"
@@ -85,9 +79,6 @@
           "403": {
             "$ref": "#/components/responses/error403"
           },
-          "404": {
-            "$ref": "#/components/responses/error404"
-          },
           "406": {
             "description": "No offered success media type is acceptable.",
             "content": {
@@ -100,175 +91,6 @@
           },
           "429": {
             "$ref": "#/components/responses/error429"
-          },
-          "500": {
-            "$ref": "#/components/responses/error500"
-          },
-          "503": {
-            "$ref": "#/components/responses/error503"
-          }
-        }
-      }
-    },
-    "/api/voicegateway/v3/voice/rtc/offer": {
-      "post": {
-        "operationId": "voiceRTCOffer",
-        "tags": [
-          "Voice"
-        ],
-        "description": "Exchanges a WebRTC SDP offer for an answer, opening an Android data channel session.",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VoiceRTCOfferReq"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VoiceRTCAnswerResp"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/error400"
-          },
-          "401": {
-            "$ref": "#/components/responses/error401"
-          },
-          "403": {
-            "$ref": "#/components/responses/error403"
-          },
-          "404": {
-            "$ref": "#/components/responses/error404"
-          },
-          "429": {
-            "$ref": "#/components/responses/error429"
-          },
-          "500": {
-            "$ref": "#/components/responses/error500"
-          },
-          "503": {
-            "$ref": "#/components/responses/error503"
-          }
-        }
-      }
-    },
-    "/api/voicegateway/v3/voice/rtc/{sessionID}": {
-      "post": {
-        "operationId": "closeVoiceRTC",
-        "tags": [
-          "Voice"
-        ],
-        "description": "Closes a WebRTC voice bridge session.",
-        "parameters": [
-          {
-            "name": "sessionID",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StatusResp"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/error400"
-          },
-          "401": {
-            "$ref": "#/components/responses/error401"
-          },
-          "403": {
-            "$ref": "#/components/responses/error403"
-          },
-          "404": {
-            "$ref": "#/components/responses/error404"
-          },
-          "429": {
-            "$ref": "#/components/responses/error429"
-          },
-          "500": {
-            "$ref": "#/components/responses/error500"
-          },
-          "503": {
-            "$ref": "#/components/responses/error503"
-          }
-        }
-      }
-    },
-    "/api/voicegateway/v3/voice/rtc/{sessionID}/diagnostics": {
-      "post": {
-        "operationId": "diagnoseVoiceRTC",
-        "tags": [
-          "Voice"
-        ],
-        "description": "Returns structured WebRTC connectivity diagnostics for a voice bridge session.",
-        "parameters": [
-          {
-            "name": "sessionID",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VoiceRTCDiagnosticsReq"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VoiceRTCDiagnosticsResp"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/error400"
-          },
-          "401": {
-            "$ref": "#/components/responses/error401"
-          },
-          "403": {
-            "$ref": "#/components/responses/error403"
-          },
-          "404": {
-            "$ref": "#/components/responses/error404"
-          },
-          "429": {
-            "$ref": "#/components/responses/error429"
-          },
-          "500": {
-            "$ref": "#/components/responses/error500"
           },
           "503": {
             "$ref": "#/components/responses/error503"
@@ -313,9 +135,6 @@
           "403": {
             "$ref": "#/components/responses/error403"
           },
-          "404": {
-            "$ref": "#/components/responses/error404"
-          },
           "406": {
             "description": "No offered success media type is acceptable.",
             "content": {
@@ -338,9 +157,6 @@
           },
           "429": {
             "$ref": "#/components/responses/error429"
-          },
-          "500": {
-            "$ref": "#/components/responses/error500"
           },
           "503": {
             "$ref": "#/components/responses/error503"
@@ -438,9 +254,7 @@
           "BAD_REQUEST",
           "VOICE_BRIDGE_UNAVAILABLE",
           "UNAUTHORIZED",
-          "VOICE_OFFER_FAILED",
           "RATE_LIMITED",
-          "NOT_FOUND",
           "FORBIDDEN"
         ],
         "description": "ErrorCode is a machine-readable API error identifier."
@@ -544,14 +358,12 @@
           "session.close",
           "session.resume",
           "peer.offer",
-          "rtc.answer",
           "session.ready",
           "session.status",
           "session.resumed",
           "session.usage",
           "peer.plan",
           "peer.answer",
-          "rtc.offer",
           "transcript.delta",
           "transcript.draft",
           "assistant.text.delta",
@@ -565,7 +377,7 @@
           "interrupted",
           "error"
         ],
-        "description": "MessageKind identifies a voice gateway session message.\n\nA session's messages travel over one control WebSocket, the /voice/session\nroutes, for every transport. Media is a separate WebRTC peer connection that\nthe peer.plan, peer.offer and peer.answer messages negotiate.\n\n- `session.setup`: MessageKindSessionSetup starts a provider-neutral voice session.\n- `context.update`: MessageKindContextUpdate sends provider-neutral text context to the session.\n- `user.message`: MessageKindUserMessage appends completed user text and asks the assistant to respond.\n- `tool.result`: MessageKindToolResult returns the result of a tool call.\n- `turn.cancel`: MessageKindTurnCancel asks the gateway to cancel the current turn.\n- `session.close`: MessageKindSessionClose asks the gateway to close the session.\n- `session.resume`: MessageKindSessionResume reattaches a session to a new control WebSocket.\n- `peer.offer`: MessageKindPeerOffer carries the client's SDP offer for a peer.plan.\n- `rtc.answer`: MessageKindRTCAnswer answers the gateway's rtc.offer on Android's data channel sessions.\n- `session.ready`: MessageKindSessionReady reports that the gateway session is ready.\n- `session.status`: MessageKindSessionStatus reports startup progress before session.ready.\n- `session.resumed`: MessageKindSessionResumed accepts a session.resume.\n- `session.usage`: MessageKindSessionUsage reports cumulative provider usage for this connection.\n- `peer.plan`: MessageKindPeerPlan asks the client to open a media peer connection.\n- `peer.answer`: MessageKindPeerAnswer carries the SDP answer to a peer.offer.\n- `rtc.offer`: MessageKindRTCOffer renegotiates the WebRTC media of Android's data channel sessions.\n- `transcript.delta`: MessageKindTranscriptDelta streams transcript text.\n- `transcript.draft`: MessageKindTranscriptDraft replaces provisional user text, without committing it.\n- `assistant.text.delta`: MessageKindAssistantTextDelta streams assistant text.\n- `reasoning.delta`: MessageKindReasoningDelta streams provider reasoning text.\n- `speech.started`: MessageKindSpeechStarted reports that speech output started.\n- `speech.ended`: MessageKindSpeechEnded reports that speech output ended.\n- `user.speech.started`: MessageKindUserSpeechStarted reports that the gateway detected the start of user speech.\n- `tool.call`: MessageKindToolCall asks the client to execute a tool.\n- `tool.cancel`: MessageKindToolCancel asks the client to stop executing a tool call.\n- `turn.status`: MessageKindTurnStatus reports gateway work on the current turn.\n- `interrupted`: MessageKindInterrupted reports an interruption.\n- `error`: MessageKindError reports a gateway error."
+        "description": "MessageKind identifies a voice gateway session message.\n\nA session's messages travel over one control WebSocket for every transport:\n/voice/session/browser for browsers, which redeem a ticket, and /voice/session\nfor native clients, which authorize the upgrade with headers. Media is a\nseparate WebRTC peer connection that the peer.plan, peer.offer and peer.answer\nmessages negotiate.\n\n- `session.setup`: MessageKindSessionSetup starts a provider-neutral voice session.\n- `context.update`: MessageKindContextUpdate sends provider-neutral text context to the session.\n- `user.message`: MessageKindUserMessage appends completed user text and asks the assistant to respond.\n- `tool.result`: MessageKindToolResult returns the result of a tool call.\n- `turn.cancel`: MessageKindTurnCancel asks the gateway to cancel the current turn.\n- `session.close`: MessageKindSessionClose asks the gateway to close the session.\n- `session.resume`: MessageKindSessionResume reattaches a session to a new control WebSocket.\n- `peer.offer`: MessageKindPeerOffer carries the client's SDP offer for a peer.plan.\n- `session.ready`: MessageKindSessionReady reports that the gateway session is ready.\n- `session.status`: MessageKindSessionStatus reports startup progress before session.ready.\n- `session.resumed`: MessageKindSessionResumed accepts a session.resume.\n- `session.usage`: MessageKindSessionUsage reports cumulative provider usage for this connection.\n- `peer.plan`: MessageKindPeerPlan asks the client to open a media peer connection.\n- `peer.answer`: MessageKindPeerAnswer carries the SDP answer to a peer.offer.\n- `transcript.delta`: MessageKindTranscriptDelta streams transcript text.\n- `transcript.draft`: MessageKindTranscriptDraft replaces provisional user text, without committing it.\n- `assistant.text.delta`: MessageKindAssistantTextDelta streams assistant text.\n- `reasoning.delta`: MessageKindReasoningDelta streams provider reasoning text.\n- `speech.started`: MessageKindSpeechStarted reports that speech output started.\n- `speech.ended`: MessageKindSpeechEnded reports that speech output ended.\n- `user.speech.started`: MessageKindUserSpeechStarted reports that the gateway detected the start of user speech.\n- `tool.call`: MessageKindToolCall asks the client to execute a tool.\n- `tool.cancel`: MessageKindToolCancel asks the client to stop executing a tool call.\n- `turn.status`: MessageKindTurnStatus reports gateway work on the current turn.\n- `interrupted`: MessageKindInterrupted reports an interruption.\n- `error`: MessageKindError reports a gateway error."
       },
       "PeerAnswer": {
         "type": "object",
@@ -581,7 +393,7 @@
           },
           "sdp": {
             "type": "string",
-            "description": "SDP is the gateway's answer, to apply as the remote description."
+            "description": "SDP is the gateway's answer, to apply as the remote description. When\nthe session's model takes microphone audio below 48 kHz, its Opus fmtp\nrequests that rate as RFC 7587 maxplaybackrate, which caps the client's\nencoder from the first packet."
           }
         },
         "required": [
@@ -649,42 +461,6 @@
           "gateway"
         ],
         "description": "PeerRemote identifies the remote end of a media peer connection.\n\n- `gateway`: PeerRemoteGateway is the gateway's own WebRTC endpoint: it receives the microphone and sends the assistant's speech."
-      },
-      "RTCAnswer": {
-        "type": "object",
-        "description": "RTCAnswer is a client message that answers rtc.offer on an Android data\nchannel session.",
-        "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/MessageKind",
-            "description": "Kind must be \"rtc.answer\"."
-          },
-          "sdp": {
-            "type": "string",
-            "description": "SDP is the client's SDP answer."
-          }
-        },
-        "required": [
-          "kind",
-          "sdp"
-        ]
-      },
-      "RTCOffer": {
-        "type": "object",
-        "description": "RTCOffer is a gateway message that renegotiates the WebRTC media session of\nan Android data channel session.\n\nThe gateway sends at most one, after session.ready, and only to a client\nwhose session.setup set renegotiation. The client applies it as the remote\ndescription and replies with rtc.answer; until then the session keeps its\ncurrent media parameters.",
-        "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/MessageKind",
-            "description": "Kind is \"rtc.offer\"."
-          },
-          "sdp": {
-            "type": "string",
-            "description": "SDP is the gateway's SDP offer."
-          }
-        },
-        "required": [
-          "kind",
-          "sdp"
-        ]
       },
       "ReasoningDelta": {
         "type": "object",
@@ -855,10 +631,6 @@
             "type": "string",
             "description": "RecognitionModelID selects a recognitionModels entry for a composable LLM.\nOmitted uses the first available entry when input is gateway-owned.\nIt must be omitted for client-owned recognition and indivisible choices."
           },
-          "renegotiation": {
-            "type": "boolean",
-            "description": "Renegotiation declares that the client answers rtc.offer. The gateway then\nsends one after session.ready when the session takes microphone audio\nbelow 48 kHz, capping the client's Opus encoder with RFC 7587\nmaxplaybackrate so it stops spending uplink bits on audio the backend\ndiscards. It applies only to Android's data channel sessions; on the\ncontrol WebSocket, peer.answer carries the cap."
-          },
           "speech": {
             "$ref": "#/components/schemas/SpeechConfig",
             "description": "Speech selects the owner of recognition and synthesis for this session."
@@ -1021,19 +793,6 @@
         "required": [
           "kind",
           "speaker"
-        ]
-      },
-      "StatusResp": {
-        "type": "object",
-        "description": "StatusResp is a common response for mutation endpoints.",
-        "properties": {
-          "status": {
-            "type": "string",
-            "description": "Status is a short human-readable result such as \"closed\"."
-          }
-        },
-        "required": [
-          "status"
         ]
       },
       "SynthesisModel": {
@@ -1438,13 +1197,6 @@
               "$ref": "#/components/schemas/RecognitionModel"
             }
           },
-          "stunServers": {
-            "type": "array",
-            "description": "STUNServers lists the stun: or stuns: URLs a WebRTC client configures as\nits ICE servers. Omitted means none: the client gathers host candidates\nonly and contacts no STUN server.",
-            "items": {
-              "type": "string"
-            }
-          },
           "synthesisModels": {
             "type": "array",
             "description": "SynthesisModels lists gateway synthesis stages in preference order.",
@@ -1484,280 +1236,6 @@
             "description": "Version is the build identity of the Go Mode module the gateway runs: a\nrelease such as v0.7.1, a pseudo-version, or (devel). Clients display it\nverbatim and must not parse it. Omitted when the build has no metadata."
           }
         }
-      },
-      "VoiceRTCAnswerResp": {
-        "type": "object",
-        "description": "VoiceRTCAnswerResp is the response for POST /api/voicegateway/v3/voice/rtc/offer,\nwhich only Android uses.",
-        "properties": {
-          "sdp": {
-            "type": "string",
-            "description": "SDP is the gateway WebRTC answer session description to pass to setRemoteDescription with type \"answer\"."
-          },
-          "sessionID": {
-            "type": "string",
-            "description": "SessionID identifies the voice RTC session for diagnostics and close calls."
-          }
-        },
-        "required": [
-          "sdp",
-          "sessionID"
-        ]
-      },
-      "VoiceRTCClientDiagnostics": {
-        "type": "object",
-        "description": "VoiceRTCClientDiagnostics reports client-observed WebRTC state for diagnosis.",
-        "properties": {
-          "connectionState": {
-            "$ref": "#/components/schemas/VoiceRTCConnectionState",
-            "description": "ConnectionState is the client's RTCPeerConnection.connectionState."
-          },
-          "dataChannelState": {
-            "$ref": "#/components/schemas/VoiceRTCDataChannelState",
-            "description": "DataChannelState is the client's voice-gateway RTCDataChannel.readyState."
-          },
-          "iceConnectionState": {
-            "$ref": "#/components/schemas/VoiceRTCICEConnectionState",
-            "description": "ICEConnectionState is the client's RTCPeerConnection.iceConnectionState."
-          },
-          "iceGatheringState": {
-            "$ref": "#/components/schemas/VoiceRTCICEGatheringState",
-            "description": "ICEGatheringState is the client's RTCPeerConnection.iceGatheringState."
-          },
-          "signalingState": {
-            "$ref": "#/components/schemas/VoiceRTCSignalingState",
-            "description": "SignalingState is the client's RTCPeerConnection.signalingState."
-          }
-        }
-      },
-      "VoiceRTCConnectionState": {
-        "type": "string",
-        "enum": [
-          "new",
-          "connecting",
-          "connected",
-          "disconnected",
-          "failed",
-          "closed"
-        ],
-        "description": "VoiceRTCConnectionState is a WebRTC peer connection state."
-      },
-      "VoiceRTCConnectivityIssue": {
-        "type": "string",
-        "enum": [
-          "none",
-          "voice_bridge_unavailable",
-          "server_session_missing",
-          "server_ice_failed",
-          "udp_unreachable",
-          "data_channel_not_open",
-          "voice_backend_connecting",
-          "session_ready_not_delivered",
-          "unknown_timeout"
-        ],
-        "description": "VoiceRTCConnectivityIssue identifies a structured voice RTC connectivity issue."
-      },
-      "VoiceRTCConnectivitySide": {
-        "type": "string",
-        "enum": [
-          "none",
-          "server",
-          "client",
-          "network",
-          "unknown"
-        ],
-        "description": "VoiceRTCConnectivitySide identifies where a voice RTC failure appears to be."
-      },
-      "VoiceRTCDataChannelState": {
-        "type": "string",
-        "enum": [
-          "new",
-          "connecting",
-          "open",
-          "closing",
-          "closed"
-        ],
-        "description": "VoiceRTCDataChannelState is a WebRTC data channel state."
-      },
-      "VoiceRTCDiagnosticsReq": {
-        "type": "object",
-        "description": "VoiceRTCDiagnosticsReq is the request body for POST /api/voicegateway/v3/voice/rtc/{sessionID}/diagnostics.",
-        "properties": {
-          "client": {
-            "$ref": "#/components/schemas/VoiceRTCClientDiagnostics",
-            "description": "Client contains the browser/client WebRTC state observed by the caller."
-          }
-        }
-      },
-      "VoiceRTCDiagnosticsResp": {
-        "type": "object",
-        "description": "VoiceRTCDiagnosticsResp reports structured WebRTC connectivity diagnostics.",
-        "properties": {
-          "client": {
-            "$ref": "#/components/schemas/VoiceRTCClientDiagnostics",
-            "description": "Client echoes the client diagnostics included in the request."
-          },
-          "issue": {
-            "$ref": "#/components/schemas/VoiceRTCConnectivityIssue",
-            "description": "Issue is the machine-readable connectivity diagnosis."
-          },
-          "message": {
-            "type": "string",
-            "description": "Message is a human-readable explanation of the diagnosis."
-          },
-          "server": {
-            "$ref": "#/components/schemas/VoiceRTCServerDiagnostics",
-            "description": "Server contains gateway-observed WebRTC state."
-          },
-          "sessionID": {
-            "type": "string",
-            "description": "SessionID is the diagnosed voice RTC session ID."
-          },
-          "side": {
-            "$ref": "#/components/schemas/VoiceRTCConnectivitySide",
-            "description": "Side identifies where the issue appears to be."
-          }
-        },
-        "required": [
-          "sessionID",
-          "issue",
-          "side",
-          "message",
-          "server"
-        ]
-      },
-      "VoiceRTCICEConnectionState": {
-        "type": "string",
-        "enum": [
-          "new",
-          "checking",
-          "connected",
-          "completed",
-          "disconnected",
-          "failed",
-          "closed"
-        ],
-        "description": "VoiceRTCICEConnectionState is a WebRTC ICE transport connection state."
-      },
-      "VoiceRTCICEGatheringState": {
-        "type": "string",
-        "enum": [
-          "new",
-          "gathering",
-          "complete"
-        ],
-        "description": "VoiceRTCICEGatheringState is a WebRTC ICE candidate gathering state."
-      },
-      "VoiceRTCOfferReq": {
-        "type": "object",
-        "description": "VoiceRTCOfferReq is the request body for POST /api/voicegateway/v3/voice/rtc/offer,\nwhich only Android uses until it opens sessions on the control WebSocket.",
-        "properties": {
-          "choiceID": {
-            "type": "string",
-            "description": "ChoiceID selects a gateway choice; empty uses the advertised default."
-          },
-          "sdp": {
-            "type": "string",
-            "description": "SDP is the browser/client WebRTC offer session description from RTCSessionDescription.sdp after createOffer and setLocalDescription."
-          },
-          "service": {
-            "$ref": "#/components/schemas/ServiceAuthorization",
-            "description": "Service authorizes a session on a standalone gateway. Embedded gateways use host authentication."
-          }
-        },
-        "required": [
-          "sdp"
-        ]
-      },
-      "VoiceRTCServerDiagnostics": {
-        "type": "object",
-        "description": "VoiceRTCServerDiagnostics reports server-observed WebRTC state for diagnosis.",
-        "properties": {
-          "audioTrackReceived": {
-            "type": "boolean",
-            "description": "AudioTrackReceived reports whether the gateway received the client's microphone track."
-          },
-          "backendConnected": {
-            "type": "boolean",
-            "description": "BackendConnected reports whether the gateway connected to the configured voice backend."
-          },
-          "connectionState": {
-            "$ref": "#/components/schemas/VoiceRTCConnectionState",
-            "description": "ConnectionState is the gateway PeerConnection aggregate connection state."
-          },
-          "dataChannelOpened": {
-            "type": "boolean",
-            "description": "DataChannelOpened reports whether the voice data channel reached open."
-          },
-          "dataChannelState": {
-            "$ref": "#/components/schemas/VoiceRTCDataChannelState",
-            "description": "DataChannelState is the gateway-observed voice data channel state."
-          },
-          "iceConnectionState": {
-            "$ref": "#/components/schemas/VoiceRTCICEConnectionState",
-            "description": "ICEConnectionState is the gateway PeerConnection ICE connection state."
-          },
-          "iceGatheringState": {
-            "$ref": "#/components/schemas/VoiceRTCICEGatheringState",
-            "description": "ICEGatheringState is the gateway PeerConnection ICE gathering state."
-          },
-          "sessionFound": {
-            "type": "boolean",
-            "description": "SessionFound reports whether the gateway still has the requested session."
-          },
-          "sessionReadySent": {
-            "type": "boolean",
-            "description": "SessionReadySent reports whether the gateway sent session.ready to the client."
-          },
-          "signalingState": {
-            "$ref": "#/components/schemas/VoiceRTCSignalingState",
-            "description": "SignalingState is the gateway PeerConnection signaling state."
-          },
-          "udpEndpoints": {
-            "type": "array",
-            "description": "UDPEndpoints are the LAN/Tailscale and optional UPnP public UDP candidates advertised to the client.",
-            "items": {
-              "$ref": "#/components/schemas/VoiceRTCUDPEndpoint"
-            }
-          },
-          "udpMappingError": {
-            "type": "string",
-            "description": "UDPMappingError is the last UPnP mapping or refresh error, if any."
-          }
-        },
-        "required": [
-          "sessionFound"
-        ]
-      },
-      "VoiceRTCSignalingState": {
-        "type": "string",
-        "enum": [
-          "stable",
-          "have-local-offer",
-          "have-remote-offer",
-          "have-local-pranswer",
-          "have-remote-pranswer",
-          "closed"
-        ],
-        "description": "VoiceRTCSignalingState is a WebRTC peer connection signaling state."
-      },
-      "VoiceRTCUDPEndpoint": {
-        "type": "object",
-        "description": "VoiceRTCUDPEndpoint reports one server UDP candidate for diagnosis.",
-        "properties": {
-          "host": {
-            "type": "string",
-            "description": "Host is an IP address advertised in the gateway SDP answer."
-          },
-          "port": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Port is the UDP port paired with host in the gateway SDP answer."
-          }
-        },
-        "required": [
-          "host",
-          "port"
-        ]
       },
       "VoiceSessionTicketReq": {
         "type": "object",
@@ -1832,28 +1310,8 @@
           }
         }
       },
-      "error404": {
-        "description": "Error codes: `NOT_FOUND`.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
-            }
-          }
-        }
-      },
       "error429": {
         "description": "Error codes: `RATE_LIMITED`.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
-            }
-          }
-        }
-      },
-      "error500": {
-        "description": "Error codes: `VOICE_OFFER_FAILED`.",
         "content": {
           "application/json": {
             "schema": {

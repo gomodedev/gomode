@@ -214,7 +214,9 @@ func TestNewHandler(t *testing.T) {
 			}
 		}
 		w := httptest.NewRecorder()
-		api.ServeHTTP(w, request("POST", "/api/voicegateway/v3/voice/rtc/offer", `{"sdp":"test","service":{"kind":"test","instanceID":"local","baseURL":"http://localhost:3480","token":"invalid"}}`))
+		r := request("GET", "/api/voicegateway/v3/voice/session?transport=webrtc", "")
+		r.Header.Set("Sec-WebSocket-Protocol", "gomode.session.v3")
+		api.ServeHTTP(w, r)
 		if w.Code != 401 {
 			t.Fatalf("unauthenticated API status=%d", w.Code)
 		}
@@ -474,11 +476,16 @@ func TestProxyFrontend(t *testing.T) {
 			t.Errorf("%s origin %s: status = %d, body = %s", tc.path, tc.origin, w.Code, w.Body.String())
 		}
 	}
-	r := httptest.NewRequestWithContext(t.Context(), "POST", "https://voice.example/api/voicegateway/v3/voice/rtc/offer", strings.NewReader(`{"sdp":"test","service":{"kind":"test","instanceID":"local","baseURL":"https://voice.example","token":"invalid"}}`))
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "https://voice.example/api/voicegateway/v3/voice/session?transport=webrtc", http.NoBody)
 	r.RemoteAddr = "127.0.0.1:123"
+	r.Header.Set("Sec-WebSocket-Protocol", "gomode.session.v3")
+	r.Header.Set("Authorization", "Bearer invalid")
+	r.Header.Set("X-Service-Kind", "test")
+	r.Header.Set("X-Service-Instance", "local")
+	r.Header.Set("X-Service-Origin", "https://voice.example")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusUnauthorized {
-		t.Errorf("standalone offer status = %d", w.Code)
+		t.Errorf("standalone native session status = %d", w.Code)
 	}
 }

@@ -62,7 +62,7 @@ private val PAIR =
         G2Arm(G2Side.RIGHT, "00:00:5E:00:53:09", "Even G2_7_R_005309"),
     )
 private const val TIMEOUT_MS = 30_000L
-private const val RTC_OFFER = "/api/voicegateway/v3/voice/rtc/offer"
+private const val VOICE_SESSION = "/api/voicegateway/v3/voice/session"
 
 // The microphone stays as the suite left it: granted by the cases that need it, revoked for the
 // microphone prompt by the denied-microphone suite.
@@ -151,7 +151,7 @@ class GlassesGestureNoticeTest {
             context.packageName,
             Manifest.permission.RECORD_AUDIO,
         )
-        withGoMode(failOffer = true) { firmware, _ ->
+        withGoMode(failSession = true) { firmware, _ ->
             firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
             awaitPhoneErrorOnGlasses(firmware)
         }
@@ -163,7 +163,7 @@ class GlassesGestureNoticeTest {
             context.packageName,
             Manifest.permission.RECORD_AUDIO,
         )
-        withGoMode(failOffer = true) { firmware, _ ->
+        withGoMode(failSession = true) { firmware, _ ->
             composeRule.onNode(hasTestTag("gomode-voice-connect") and isEnabled()).performClick()
             awaitPhoneErrorOnGlasses(firmware)
         }
@@ -203,11 +203,11 @@ class GlassesGestureNoticeTest {
     }
 
     // Connects fake Even G2 glasses on firmware that reports [revision], shows Go Mode with one hosted
-    // service unless [service] is false, waits until it can start voice, and runs [body]. [failOffer]
+    // service unless [service] is false, waits until it can start voice, and runs [body]. [failSession]
     // makes the gateway reject the call.
     private fun withGoMode(
         service: Boolean = true,
-        failOffer: Boolean = false,
+        failSession: Boolean = false,
         revision: String? = null,
         body: (FakeG2Firmware, ServerVoiceSwitchTest.HostedVoiceFixture) -> Unit,
     ) = runBlocking {
@@ -219,7 +219,7 @@ class GlassesGestureNoticeTest {
             server.dispatcher =
                 object : Dispatcher() {
                     override fun dispatch(request: RecordedRequest): MockResponse =
-                        if (failOffer && request.path == RTC_OFFER) {
+                        if (failSession && request.requestUrl?.encodedPath == VOICE_SESSION) {
                             MockResponse().setResponseCode(503)
                         } else {
                             fixture.dispatch(request)

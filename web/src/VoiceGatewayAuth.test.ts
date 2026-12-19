@@ -36,7 +36,7 @@ describe("voice gateway bearer authentication", () => {
       new Response(JSON.stringify({ error: { code: "BAD_REQUEST", message: "unknown voice choice" } }), {
         status: 400,
       });
-    await expect(voiceGatewayApi.voiceRTCOffer({ sdp: "offer" })).rejects.toThrow("unknown voice choice");
+    await expect(voiceGatewayApi.voiceSessionTicket({ transport: "webrtc" })).rejects.toThrow("unknown voice choice");
   });
 
   it("explains gateway configuration, rate limits, and upstream timeouts", async () => {

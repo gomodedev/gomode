@@ -5,13 +5,21 @@
 // recognition sends user.message from SpeechRecognizer and offers no microphone track, because the
 // gateway rejects microphone audio for client recognition. Gateway speech plays the remote RTP
 // track; device speech mutes it and speaks assistant.text.delta through DeviceSpeechOutput, with
-// thinking music while the gateway thinks. Gateway recognition below 48 kHz receives one rtc.offer
-// after session.ready; applying it caps the Opus encoder at that rate, and a failure keeps the
-// negotiated media. With either device stage, a client turn is idle once the gateway reports idle
+// thinking music while the gateway thinks. Gateway recognition below 48 kHz gets a peer.answer whose
+// Opus maxplaybackrate caps the encoder at that rate from the first packet. With either device
+// stage, a client turn is idle once the gateway reports idle
 // and device playback drained; device recognition listens only while the assistant speaks or the
 // turn is idle. A recognized hypothesis during assistant output sends turn.cancel; output of the
 // cancelled turn is dropped until the gateway acknowledges with interrupted and the next user turn
 // starts thinking. Tool calls still receive results. Device speech survives WebRTC recovery.
+//
+// The session runs on a control WebSocket (ControlChannel.kt). The gateway answers session.setup
+// with peer.plan; each plan replaces the peer connection, whose offer goes in peer.offer once ICE
+// gathered a usable candidate, and whose answer comes in peer.answer. session.ready follows once
+// media connects, and only then does the microphone track transmit. A network change resumes the
+// control WebSocket and keeps the conversation. A peer whose ICE fails after session.ready waits
+// PEER_RECOVERY_MS for the gateway's next plan, then starts a new session; before session.ready, it
+// starts one at once.
 //
 // A session whose setup has speech off (VoiceSetupPreference.speechOff) pins it when it starts, so
 // a later settings change waits for the next session. It owns speech as device speech does, so the
@@ -50,16 +58,17 @@ import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.service.DefaultNetworkMonitor
-import com.fghbuild.gomode.service.VoiceTokenClient
+import com.fghbuild.gomode.service.isTransientHTTPStatus
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
-import com.fghbuild.voicegateway.sdk.v3.ApiClient
 import com.fghbuild.voicegateway.sdk.v3.AssistantTextDelta
 import com.fghbuild.voicegateway.sdk.v3.ContextUpdate
 import com.fghbuild.voicegateway.sdk.v3.Error
 import com.fghbuild.voicegateway.sdk.v3.MessageEnvelope
 import com.fghbuild.voicegateway.sdk.v3.MessageKind
-import com.fghbuild.voicegateway.sdk.v3.RTCAnswer
-import com.fghbuild.voicegateway.sdk.v3.RTCOffer
+import com.fghbuild.voicegateway.sdk.v3.PeerAnswer
+import com.fghbuild.voicegateway.sdk.v3.PeerOffer
+import com.fghbuild.voicegateway.sdk.v3.PeerPlan
+import com.fghbuild.voicegateway.sdk.v3.PeerRemote
 import com.fghbuild.voicegateway.sdk.v3.ReasoningDelta
 import com.fghbuild.voicegateway.sdk.v3.SessionSetup
 import com.fghbuild.voicegateway.sdk.v3.SessionStatus
@@ -78,21 +87,12 @@ import com.fghbuild.voicegateway.sdk.v3.TurnState
 import com.fghbuild.voicegateway.sdk.v3.TurnStatus
 import com.fghbuild.voicegateway.sdk.v3.UserMessage
 import com.fghbuild.voicegateway.sdk.v3.VoiceConfig
-import com.fghbuild.voicegateway.sdk.v3.VoiceRTCClientDiagnostics
-import com.fghbuild.voicegateway.sdk.v3.VoiceRTCDataChannelState
-import com.fghbuild.voicegateway.sdk.v3.VoiceRTCDiagnosticsReq
-import com.fghbuild.voicegateway.sdk.v3.VoiceRTCDiagnosticsResp
-import com.fghbuild.voicegateway.sdk.v3.VoiceRTCICEConnectionState
-import com.fghbuild.voicegateway.sdk.v3.VoiceRTCICEGatheringState
-import com.fghbuild.voicegateway.sdk.v3.VoiceRTCOfferReq
-import com.fghbuild.voicegateway.sdk.v3.VoiceRTCSignalingState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
@@ -104,13 +104,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import org.webrtc.DataChannel
+import okhttp3.Response
 import org.webrtc.IceCandidate
 import org.webrtc.Logging
 import org.webrtc.MediaConstraints
@@ -125,8 +124,6 @@ import org.webrtc.SessionDescription
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.Inet6Address
-import java.nio.ByteBuffer
-import java.nio.charset.StandardCharsets
 import java.util.UUID
 import kotlin.math.pow
 
@@ -134,8 +131,10 @@ private const val TAG = "GoModeVoiceSession"
 private const val MIC_LEVEL_POLL_MS = 100L
 private const val SETUP_TIMEOUT_MS = 15_000L
 private const val ICE_GATHERING_TIMEOUT_MS = 10_000L
-private const val RENEGOTIATION_FAILED = "Could not apply the voice gateway's media renegotiation"
 private const val ICE_DISCONNECTED_GRACE_MS = 5_000L
+
+// How long a ready session's failed peer waits for the gateway's next peer.plan before starting over.
+private const val PEER_RECOVERY_MS = 20_000L
 
 // A Wi-Fi to cellular handover can take minutes. DNS, sockets, ICE gathering, and gateway answers
 // fail repeatedly until the new route settles, so recovery is bounded by time, not attempts.
@@ -319,15 +318,14 @@ internal class VoiceSession(
             encodeDefaults = true
             ignoreUnknownKeys = true
         }
-    private val voiceTokenClient = VoiceTokenClient()
 
     private var peerConnection: PeerConnection? = null
-    private var dataChannel: DataChannel? = null
-    private var rtcSessionID: String? = null
-    private var voiceTokenEndpointURL: String? = null
+    private var channel: ControlChannel? = null
+
+    // The current peer.plan; peerConnection belongs to it.
+    private var planID: String? = null
+    private var peerRecoveryJob: Job? = null
     private var pinnedVoice: GatewayVoiceSelection? = null
-    private var lastOfferSDP = ""
-    private var lastAnswerSDP = ""
     private var pcFactory: PeerConnectionFactory? = null
     private var rtcAudioSource: org.webrtc.AudioSource? = null
     private var localAudioTrack: org.webrtc.AudioTrack? = null
@@ -340,7 +338,6 @@ internal class VoiceSession(
 
     // Recovery keeps its captured request instead of acquiring a newer UI owner.
     private var startupTimingOwner: VoiceStartupTiming? = null
-    private var signalingJob: Job? = null
     private var awaitingGatewayTurn = false
     private val recoveryPolicy = VoiceRecoveryPolicy()
     private val voiceModeChime =
@@ -369,9 +366,7 @@ internal class VoiceSession(
     /** True while the model is speaking — injected text is queued and sent after the turn ends. */
     private var speakerActive = false
 
-    private var lastIceConnectionState: String? = null
     private var lastIceGatheringState: String? = null
-    private var lastSignalingState: String? = null
 
     // Device speech stages of the pinned setup. A fresh conversation creates them; recovery keeps them.
     private var deviceSpeech: DeviceSpeech? = null
@@ -429,10 +424,7 @@ internal class VoiceSession(
         usableICECandidateWaiter?.cancel()
         usableICECandidateWaiter = null
         releaseTransport()
-        closePeerConnection()
         releaseDeviceSpeech()
-        rtcSessionID = null
-        voiceTokenEndpointURL = null
         sessionTools = emptyList()
         if (!deferAudioRelease) finishDisconnectAudio(attempt)
         callController.endLocal { voiceModeChime.ended(::finishPendingDisconnectAudio) }
@@ -450,12 +442,10 @@ internal class VoiceSession(
         ignoreNextRecognizedUtterance = false
         connectJob?.cancel()
         connectJob = null
-        signalingJob?.cancel()
-        signalingJob = null
         return attempt
     }
 
-    /** Connect via WebRTC data channel through the configured service voice gateway; the UI shows every failure. */
+    /** Connect through the configured service voice gateway's control WebSocket; the UI shows every failure. */
     override fun connect(
         preserveTranscript: Boolean,
         conversationID: String?,
@@ -475,15 +465,8 @@ internal class VoiceSession(
         releaseTransport()
         clearCommunicationDevice()
         abandonAudioFocus()
-        closePeerConnection()
-        rtcSessionID = null
-        voiceTokenEndpointURL = null
         sessionTools = emptyList()
-        lastIceConnectionState = "new"
         lastIceGatheringState = "new"
-        lastSignalingState = "new"
-        lastOfferSDP = ""
-        lastAnswerSDP = ""
         resetClientTurn()
         if (!preserveTranscript) {
             releaseDeviceSpeech()
@@ -538,13 +521,6 @@ internal class VoiceSession(
                     pinnedVoice = voice
                     if (!prepareDeviceSpeech(attempt)) return@launch
                     sessionTools = setup.tools
-                    voiceTokenEndpointURL = setup.tokenEndpointURL
-                    val systemInstruction = setup.systemInstruction
-                    val serviceContextText = setup.serviceContextText
-                    val voiceGatewayEndpointURL = setup.gatewayEndpointURL
-                    val serviceAuth = setup.service
-                    val voiceGatewayClient = ApiClient(voiceGatewayEndpointURL, httpClient = voiceGatewayHTTPClient)
-                    val voiceGatewayHeaders = setup.gatewayHeaders
                     // Recovery keeps the Telecom call; only a fresh connect starts one.
                     if (!telecomCallActive &&
                         callController.isSupported() &&
@@ -581,210 +557,7 @@ internal class VoiceSession(
                                 .setAudioProcessingFactory(RtcMicrophoneProcessing.acquire(state))
                                 .createPeerConnectionFactory()
                     }
-                    val factory =
-                        pcFactory ?: run {
-                            setError("WebRTC factory init failed")
-                            return@launch
-                        }
-
-                    val rtcConfig = PeerConnection.RTCConfiguration(rtcIceServers(setup.stunServers))
-
-                    val pc =
-                        factory.createPeerConnection(
-                            rtcConfig,
-                            createPeerConnectionObserver(attempt, voiceGatewayClient, voiceGatewayHeaders),
-                        ) ?: run {
-                            setError("Failed to create PeerConnection")
-                            return@launch
-                        }
-                    if (!ownsAttempt(attempt)) {
-                        pc.close()
-                        pc.dispose()
-                        return@launch
-                    }
-                    peerConnection = pc
-
-                    // The backend bridge requires an m=audio line in the SDP offer. Device
-                    // recognition only receives; gateway recognition sends the microphone over RTP.
-                    if (clientRecognition) {
-                        pc.addTransceiver(
-                            MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
-                            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),
-                        )
-                    } else {
-                        addMicrophoneTrack(factory, pc, attempt)
-                    }
-
-                    val dcInit = DataChannel.Init().apply { ordered = true }
-                    val dc =
-                        pc.createDataChannel("voice-gateway", dcInit) ?: run {
-                            setError("Failed to create data channel")
-                            return@launch
-                        }
-                    dataChannel = dc
-
-                    dc.registerObserver(
-                        object : DataChannel.Observer {
-                            override fun onBufferedAmountChange(amount: Long) = Unit
-
-                            override fun onStateChange() {
-                                scope.launch {
-                                    if (!ownsAttempt(attempt)) return@launch
-                                    Log.d(TAG, "DC state: ${dc.state()}")
-                                    if (dc.state() == DataChannel.State.OPEN) {
-                                        setStatus("Waiting for server…")
-                                        sendSetupMessage(systemInstruction, serviceContextText, voice)
-                                    }
-                                }
-                            }
-
-                            override fun onMessage(buffer: DataChannel.Buffer) {
-                                if (!ownsAttempt(attempt)) return
-                                val data = ByteArray(buffer.data.remaining())
-                                buffer.data.get(data)
-                                val text = String(data, StandardCharsets.UTF_8)
-                                scope.launch {
-                                    if (ownsAttempt(attempt) && dataChannel === dc) {
-                                        handleServerMessage(text, attempt, dc)
-                                    }
-                                }
-                            }
-                        },
-                    )
-
-                    // SDP offer/answer exchange.
-                    setStatus("Signaling…")
-                    pc.createOffer(
-                        object : SdpObserver {
-                            override fun onCreateSuccess(desc: SessionDescription) {
-                                if (!ownsAttempt(attempt)) return
-                                signalingJob =
-                                    scope.launch {
-                                        try {
-                                            if (!ownsAttempt(attempt)) return@launch
-                                            setLocalDescriptionAndWaitForICE(pc, desc, timing)
-                                            if (!ownsAttempt(attempt)) return@launch
-                                            val offerSDP =
-                                                pc.localDescription?.description
-                                                    ?: error("WebRTC local offer SDP unavailable after ICE gathering")
-                                            lastOfferSDP = offerSDP
-                                            if (!ownsAttempt(attempt)) return@launch
-                                            if (!preserveTranscript &&
-                                                !conversation.frontendReadyForConnection()
-                                            ) {
-                                                setError(FRONTEND_NOT_READY)
-                                                return@launch
-                                            }
-                                            val resp =
-                                                voiceGatewayClient.voiceRTCOffer(
-                                                    VoiceRTCOfferReq(
-                                                        sdp = offerSDP,
-                                                        service = serviceAuth,
-                                                        choiceID = voice.choiceID,
-                                                    ),
-                                                    headers = voiceGatewayHeaders,
-                                                )
-                                            if (!ownsAttempt(attempt)) {
-                                                withContext(NonCancellable) {
-                                                    runCatching {
-                                                        voiceGatewayClient.closeVoiceRTC(
-                                                            resp.sessionID,
-                                                            headers =
-                                                                voiceGatewayHeaders +
-                                                                    (
-                                                                        serviceAuth?.token?.let {
-                                                                            mapOf("Authorization" to "Bearer $it")
-                                                                        } ?: emptyMap()
-                                                                    ),
-                                                        )
-                                                    }.onFailure {
-                                                        Log.w(
-                                                            TAG,
-                                                            "Could not close stale voice session",
-                                                            it,
-                                                        )
-                                                    }
-                                                }
-                                                return@launch
-                                            }
-                                            rtcSessionID = resp.sessionID
-                                            lastAnswerSDP = resp.sdp
-                                            val answer = SessionDescription(SessionDescription.Type.ANSWER, resp.sdp)
-                                            pc.setRemoteDescription(noOpSdpObserver(), answer)
-                                            startSetupTimeout(pc, voiceGatewayClient, voiceGatewayHeaders, timing)
-                                            Log.i(TAG, "WebRTC signaling complete, session=${resp.sessionID}")
-                                        } catch (e: TimeoutCancellationException) {
-                                            // ICE gathering on a route that is still settling.
-                                            if (ownsAttempt(attempt)) {
-                                                Log.w(
-                                                    TAG,
-                                                    "No usable ICE candidate: $lastIceGatheringState (${activeNetworkSummary()})",
-                                                    e,
-                                                )
-                                                retryRecovery("Network connection failed")
-                                            }
-                                            throw e
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (e: NoUsableICECandidateException) {
-                                            // A fresh start retries too, bounded by recovery.
-                                            // On the stock API 35 emulator, init.ranchu.rc runs
-                                            // `/vendor/bin/dhcpclient -i wlan0 --no-gateway`,
-                                            // which leaves 10.0.2.x/24 on wlan0 without an IPv4
-                                            // default route when NetworkStack DhcpClient stalls;
-                                            // libwebrtc then gathers a UDP host candidate at
-                                            // 0.0.0.x on wlan0 and discards it at
-                                            // basic_port_allocator.cc:1017 ("Discarding candidate
-                                            // because it doesn't match filter"), leaving only
-                                            // IPv6 host candidates (seen in CI run 45672104557).
-                                            // TODO: Investigate why real-device users also
-                                            // reported "voice fails, restarting works". The
-                                            // real-device cause is still unconfirmed (a transient
-                                            // missing IPv4 route during gathering is only a
-                                            // hypothesis). Keep this bounded retry and inspect
-                                            // libwebrtc candidate/network logs when reproduced.
-                                            if (ownsAttempt(attempt)) {
-                                                Log.w(
-                                                    TAG,
-                                                    "No usable ICE candidate after gathering (${activeNetworkSummary()})",
-                                                    e,
-                                                )
-                                                retryRecovery("Network connection failed")
-                                            }
-                                        } catch (e: GatewayConnectionException) {
-                                            if (ownsAttempt(attempt)) {
-                                                if (preserveTranscript && e.transient) {
-                                                    retryRecovery("Network connection failed")
-                                                } else {
-                                                    timing?.finishFailure(e)
-                                                    setError(requireNotNull(e.message))
-                                                }
-                                            }
-                                        } catch (e: Exception) {
-                                            if (ownsAttempt(attempt)) {
-                                                if (preserveTranscript) {
-                                                    retryRecovery("Network connection failed")
-                                                } else {
-                                                    timing?.finishFailure(e)
-                                                    setError("SDP exchange failed: ${e.message}")
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-
-                            override fun onCreateFailure(error: String) {
-                                scope.launch {
-                                    if (ownsAttempt(attempt)) setError("Create offer failed: $error")
-                                }
-                            }
-
-                            override fun onSetSuccess() = Unit
-
-                            override fun onSetFailure(p0: String) = Unit
-                        },
-                        MediaConstraints(),
-                    )
+                    openControl(attempt, setup, voice, timing, preserveTranscript)
                 } catch (e: VoiceMcpAuthChangedException) {
                     if (ownsAttempt(attempt)) {
                         Log.i(TAG, "Service authentication changed during voice setup", e)
@@ -810,6 +583,160 @@ internal class VoiceSession(
             }
     }
 
+    // Opens the session's control WebSocket and sends session.setup once it opens.
+    private fun openControl(
+        attempt: Long,
+        setup: VoiceSetup,
+        voice: GatewayVoiceSelection,
+        timing: VoiceStartupTiming?,
+        preserveTranscript: Boolean,
+    ) {
+        val request = controlSessionRequest(setup.gatewayEndpointURL, "webrtc", voice.choiceID, setup.controlHeaders())
+        val events =
+            object : ControlEvents {
+                override fun open(control: ControlChannel) {
+                    if (!ownsAttempt(attempt) || channel !== control) return
+                    if (!preserveTranscript && !conversation.frontendReadyForConnection()) {
+                        setError(FRONTEND_NOT_READY)
+                        return
+                    }
+                    setStatus("Waiting for server…")
+                    sendSetupMessage(setup.systemInstruction, setup.serviceContextText, voice)
+                }
+
+                override suspend fun message(
+                    control: ControlChannel,
+                    text: String,
+                ) {
+                    if (ownsAttempt(attempt) && channel === control) handleServerMessage(text, attempt, control)
+                }
+
+                override fun resuming(control: ControlChannel) {
+                    if (ownsAttempt(attempt) && channel === control) setStatus("Network connection lost; resuming…")
+                }
+
+                override fun resumed(control: ControlChannel) {
+                    if (!ownsAttempt(attempt) || channel !== control || !voiceState.value.connected) return
+                    voiceState.update { it.copy(connectStatus = null) }
+                }
+
+                override fun ended(
+                    control: ControlChannel,
+                    end: ControlEnd,
+                    code: Int,
+                    failure: Throwable?,
+                    response: Response?,
+                ) {
+                    if (!ownsAttempt(attempt) || channel !== control) return
+                    channel = null
+                    if (end == ControlEnd.CLOSED) {
+                        disconnect("gateway closed the session")
+                        return
+                    }
+                    val retryable = response?.let { isTransientHTTPStatus(it.code) } ?: (code in RETRYABLE_CLOSE_CODES)
+                    if (retryable && (voiceState.value.connected || recoveryPolicy.recovering)) {
+                        retryRecovery("Network connection lost")
+                        return
+                    }
+                    failure?.let { timing?.finishFailure(it) }
+                    setError(controlEndError(code, failure, response))
+                }
+            }
+        val control =
+            ControlChannel(scope, { listener -> controlWebSocketClient.newWebSocket(request, listener) }, events)
+        channel = control
+        startSetupTimeout(control, timing)
+        control.start()
+    }
+
+    // Builds the peer connection that a peer.plan describes and offers it once ICE gathered a usable
+    // candidate. A later plan replaces the peer connection.
+    private suspend fun applyPeerPlan(
+        plan: PeerPlan,
+        attempt: Long,
+        origin: ControlChannel,
+    ) {
+        if (plan.remote != PeerRemote.Gateway) {
+            setError("Unsupported voice media plan: ${plan.remote}")
+            return
+        }
+        // connect() creates the factory before it opens the control channel; only close() clears it.
+        val factory = checkNotNull(pcFactory)
+        releasePeer()
+        planID = plan.id
+        lastIceGatheringState = "new"
+        val iceServers = plan.iceServers.orEmpty().map { PeerConnection.IceServer.builder(it.urls).createIceServer() }
+        val pc =
+            factory.createPeerConnection(
+                PeerConnection.RTCConfiguration(iceServers),
+                createPeerConnectionObserver(attempt, plan.id),
+            ) ?: run {
+                setError("Failed to create PeerConnection")
+                return
+            }
+        peerConnection = pc
+        // The gateway requires an m=audio line in the SDP offer. Device recognition only receives;
+        // gateway recognition sends the microphone over RTP.
+        if (clientRecognition) {
+            pc.addTransceiver(
+                MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
+                RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),
+            )
+        } else {
+            addMicrophoneTrack(factory, pc, attempt)
+        }
+        try {
+            val offer = checkNotNull(awaitSdp("Create offer") { pc.createOffer(it, MediaConstraints()) })
+            setLocalDescriptionAndWaitForICE(pc, offer, startupTimingOwner)
+        } catch (e: TimeoutCancellationException) {
+            // ICE gathering on a route that is still settling.
+            if (ownsAttempt(attempt) && peerConnection === pc) {
+                Log.w(TAG, "No usable ICE candidate: $lastIceGatheringState (${activeNetworkSummary()})", e)
+                retryRecovery("Network connection failed")
+            }
+            return
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: NoUsableICECandidateException) {
+            // A fresh start retries too, bounded by recovery.
+            // On the stock API 35 emulator, init.ranchu.rc runs
+            // `/vendor/bin/dhcpclient -i wlan0 --no-gateway`, which leaves 10.0.2.x/24 on wlan0
+            // without an IPv4 default route when NetworkStack DhcpClient stalls; libwebrtc then
+            // gathers a UDP host candidate at 0.0.0.x on wlan0 and discards it at
+            // basic_port_allocator.cc:1017 ("Discarding candidate because it doesn't match filter"),
+            // leaving only IPv6 host candidates (seen in CI run 45672104557).
+            // TODO: Investigate why real-device users also reported "voice fails, restarting works".
+            // The real-device cause is still unconfirmed (a transient missing IPv4 route during
+            // gathering is only a hypothesis). Keep this bounded retry and inspect libwebrtc
+            // candidate/network logs when reproduced.
+            if (ownsAttempt(attempt) && peerConnection === pc) {
+                Log.w(TAG, "No usable ICE candidate after gathering (${activeNetworkSummary()})", e)
+                retryRecovery("Network connection failed")
+            }
+            return
+        } catch (e: IllegalStateException) {
+            if (ownsAttempt(attempt) && peerConnection === pc) setError("WebRTC offer failed: ${e.message}")
+            return
+        }
+        if (!ownsAttempt(attempt) || channel !== origin || peerConnection !== pc) return
+        val sdp = pc.localDescription?.description ?: error("WebRTC local offer SDP unavailable after ICE gathering")
+        sendOn(
+            origin,
+            json.encodeToString(PeerOffer.serializer(), PeerOffer(MessageKind.PeerOffer, plan.id, sdp)),
+            VOICE_MESSAGE_DELIVERY_ERROR,
+        )
+    }
+
+    // Applies the gateway's answer to the current plan's offer; an answer to a replaced plan has no
+    // peer connection left.
+    private suspend fun acceptPeerAnswer(answer: PeerAnswer) {
+        val pc = peerConnection ?: return
+        if (answer.planID != planID) return
+        awaitSdp("Set remote answer") {
+            pc.setRemoteDescription(it, SessionDescription(SessionDescription.Type.ANSWER, answer.sdp))
+        }
+    }
+
     private fun addMicrophoneTrack(
         factory: PeerConnectionFactory,
         pc: PeerConnection,
@@ -824,17 +751,20 @@ internal class VoiceSession(
         val audioSrc = factory.createAudioSource(audioConstraints)
         rtcAudioSource = audioSrc
         val micTrack = factory.createAudioTrack("mic-audio", audioSrc)
-        micTrack.setEnabled(!voiceState.value.muted)
+        micTrack.setEnabled(microphoneOpen())
         localAudioTrack = micTrack
         pc.addTrack(micTrack)
         updateStreamCapture()
         startMicLevelMonitoring(attempt)
     }
 
-    // An enabled microphone track transmits the selected stream, and stops reading it while muted.
+    // The microphone transmits once the session is ready, and while not muted.
+    private fun microphoneOpen(): Boolean = voiceState.value.connected && !voiceState.value.muted
+
+    // An enabled microphone track transmits the selected stream, and stops reading it while closed.
     private fun updateStreamCapture() {
         val previous = streamCaptureJob
-        if (localAudioTrack == null || voiceState.value.muted) {
+        if (localAudioTrack == null || !microphoneOpen()) {
             previous?.cancel()
             return
         }
@@ -865,13 +795,14 @@ internal class VoiceSession(
 
     private fun createPeerConnectionObserver(
         attempt: Long,
-        gatewayClient: ApiClient,
-        headers: Map<String, String>,
+        plan: String,
     ) = object : PeerConnection.Observer {
         private val network = networkMonitor.network.value
 
+        private fun current() = ownsAttempt(attempt) && planID == plan
+
         override fun onIceCandidate(candidate: IceCandidate) {
-            if (!ownsAttempt(attempt)) return
+            if (!current()) return
             Log.i(TAG, "ICE candidate: ${describeICECandidate(candidate.sdp)}")
             if (isUsableICECandidate(candidate.sdp)) {
                 usableICECandidateWaiter?.complete(Unit)
@@ -880,17 +811,31 @@ internal class VoiceSession(
 
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
             scope.launch {
-                if (!ownsAttempt(attempt)) return@launch
-                lastIceConnectionState = state.name.lowercase()
+                if (!current()) return@launch
                 Log.d(TAG, "ICE state: $state")
                 when (state) {
                     PeerConnection.IceConnectionState.FAILED,
                     PeerConnection.IceConnectionState.DISCONNECTED,
                     -> {
-                        scheduleReconnect("WebRTC ICE $state", recoveryDelayMs(state))
+                        if (!voiceState.value.connected) {
+                            // Before session.ready no conversation is at stake: start over.
+                            scheduleReconnect("WebRTC ICE $state", recoveryDelayMs(state))
+                        } else if (peerRecoveryJob == null) {
+                            // The gateway sends a new plan when its end of the peer fails; without one, start over.
+                            peerRecoveryJob =
+                                scope.launch {
+                                    delay(PEER_RECOVERY_MS)
+                                    peerRecoveryJob = null
+                                    if (current()) scheduleReconnect("WebRTC ICE $state", 0L)
+                                }
+                        }
                     }
 
-                    PeerConnection.IceConnectionState.CONNECTED -> {
+                    PeerConnection.IceConnectionState.CONNECTED,
+                    PeerConnection.IceConnectionState.COMPLETED,
+                    -> {
+                        peerRecoveryJob?.cancel()
+                        peerRecoveryJob = null
                         if (network != null && networkMonitor.network.value == network) {
                             recoveryPolicy.cancelPending()
                             reconnectJob?.cancel()
@@ -898,29 +843,17 @@ internal class VoiceSession(
                         }
                     }
 
-                    PeerConnection.IceConnectionState.CLOSED -> {
-                        setDiagnosticError(
-                            pc = peerConnection ?: return@launch,
-                            gatewayClient = gatewayClient,
-                            headers = headers,
-                            fallback = "WebRTC ICE $state",
-                        )
-                    }
-
                     else -> {}
                 }
             }
         }
 
-        override fun onSignalingChange(state: PeerConnection.SignalingState) {
-            if (!ownsAttempt(attempt)) return
-            lastSignalingState = state.name.lowercase().replace('_', '-')
-        }
+        override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
 
         override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
 
         override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
-            if (!ownsAttempt(attempt)) return
+            if (!current()) return
             Log.i(TAG, "ICE gathering: $state")
             lastIceGatheringState = state.name.lowercase()
             // Candidates arrive on this thread before COMPLETE, so an open waiter has no usable one.
@@ -935,7 +868,7 @@ internal class VoiceSession(
 
         override fun onRemoveStream(stream: MediaStream) = Unit
 
-        override fun onDataChannel(dc: DataChannel) = Unit
+        override fun onDataChannel(dc: org.webrtc.DataChannel) = Unit
 
         override fun onRenegotiationNeeded() = Unit
 
@@ -944,7 +877,7 @@ internal class VoiceSession(
             streams: Array<out MediaStream>,
         ) {
             scope.launch {
-                if (!ownsAttempt(attempt)) return@launch
+                if (!current()) return@launch
                 val track = receiver.track()
                 if (track is org.webrtc.AudioTrack) {
                     remoteAudioTrack = track
@@ -995,6 +928,9 @@ internal class VoiceSession(
                 networkMonitor.network.collect { network ->
                     if (network != previous) {
                         previous = network
+                        // A ready session moves to a new control WebSocket and keeps its conversation; the
+                        // gateway replans media that the change broke.
+                        if (network != null && channel?.reconnect() == true) return@collect
                         scheduleReconnect(
                             if (network == null) "Waiting for network" else "Network changed",
                             if (network == null) ICE_DISCONNECTED_GRACE_MS else 0L,
@@ -1032,7 +968,6 @@ internal class VoiceSession(
                 setupTimeoutJob?.cancel()
                 setupTimeoutJob = null
                 releaseTransport()
-                closePeerConnection()
                 resetClientTurn()
                 voiceState.update {
                     it.copy(connected = false, listening = false, speaking = false, activeTool = null, micLevel = 0f)
@@ -1058,9 +993,7 @@ internal class VoiceSession(
     }
 
     private fun startSetupTimeout(
-        pc: PeerConnection,
-        gatewayClient: ApiClient,
-        headers: Map<String, String>,
+        control: ControlChannel,
         timing: VoiceStartupTiming?,
     ) {
         setupTimeoutJob?.cancel()
@@ -1077,81 +1010,14 @@ internal class VoiceSession(
                     SETUP_TIMEOUT_MS
                 )
                 val latest = voiceState.value
-                if (peerConnection !== pc || latest.connected || latest.failure != null) return@launch
+                if (channel !== control || latest.connected || latest.failure != null) return@launch
                 if (recoveryPolicy.recovering) {
                     retryRecovery("Voice gateway did not respond")
                     return@launch
                 }
-                setDiagnosticError(
-                    pc = pc,
-                    gatewayClient = gatewayClient,
-                    headers = headers,
-                    fallback = "Connection timed out — server did not respond",
-                    onFailure = { timing?.finish(VoiceStartupOutcome.TIMED_OUT) },
-                )
+                timing?.finish(VoiceStartupOutcome.TIMED_OUT)
+                setError("Connection timed out — server did not respond")
             }
-    }
-
-    private fun clientDiagnostics() =
-        VoiceRTCClientDiagnostics(
-            iceConnectionState = lastIceConnectionState?.let { VoiceRTCICEConnectionState.Other(it) },
-            iceGatheringState = lastIceGatheringState?.let { VoiceRTCICEGatheringState.Other(it) },
-            signalingState = lastSignalingState?.let { VoiceRTCSignalingState.Other(it) },
-            dataChannelState =
-                dataChannel
-                    ?.state()
-                    ?.name
-                    ?.lowercase()
-                    ?.let { VoiceRTCDataChannelState.Other(it) },
-        )
-
-    private fun setDiagnosticError(
-        pc: PeerConnection,
-        gatewayClient: ApiClient,
-        headers: Map<String, String>,
-        fallback: String,
-        onFailure: () -> Unit = {},
-    ) {
-        scope.launch {
-            val message = diagnosticErrorMessage(gatewayClient, headers, fallback)
-            if (peerConnection === pc && !voiceState.value.connected && voiceState.value.failure == null) {
-                onFailure()
-                setError(message)
-            }
-        }
-    }
-
-    private suspend fun diagnosticErrorMessage(
-        gatewayClient: ApiClient,
-        headers: Map<String, String>,
-        fallback: String,
-    ): String {
-        val sessionID = rtcSessionID ?: return fallback
-        return try {
-            val authHeaders =
-                voiceTokenEndpointURL?.let { endpoint ->
-                    val service =
-                        voiceTokenClient.fetch(
-                            endpoint,
-                            cookieFor(endpoint),
-                            conversation.tokenFor(endpoint),
-                        )
-                    headers + ("Authorization" to "Bearer ${service.token}")
-                } ?: headers
-            val diagnostics =
-                gatewayClient.diagnoseVoiceRTC(
-                    sessionID,
-                    VoiceRTCDiagnosticsReq(client = clientDiagnostics()),
-                    headers = authHeaders,
-                )
-            logVoiceRTCDiagnostics(diagnostics)
-            formatVoiceRTCDiagnostics(diagnostics)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Voice RTC diagnostics failed", e)
-            fallback
-        }
     }
 
     private suspend fun setLocalDescriptionAndWaitForICE(
@@ -1210,41 +1076,6 @@ internal class VoiceSession(
         return withTimeout(ICE_GATHERING_TIMEOUT_MS) { result.await() }.getOrThrow()
     }
 
-    // answerRTCOffer applies the gateway's renegotiation, which caps the Opus encoder at the
-    // session's microphone rate. A failure keeps the negotiated media, so it is logged instead of
-    // ending the session.
-    private suspend fun answerRTCOffer(
-        offer: RTCOffer,
-        attempt: Long,
-        originChannel: DataChannel,
-    ) {
-        val pc = peerConnection ?: return
-        val sdp =
-            try {
-                awaitSdp("Set remote offer") {
-                    pc.setRemoteDescription(it, SessionDescription(SessionDescription.Type.OFFER, offer.sdp))
-                }
-                val answer =
-                    checkNotNull(awaitSdp("Create answer") { pc.createAnswer(it, MediaConstraints()) })
-                setLocalDescription(pc, answer)
-                checkNotNull(pc.localDescription?.description) { "WebRTC local answer SDP unavailable" }
-            } catch (e: TimeoutCancellationException) {
-                Log.w(TAG, RENEGOTIATION_FAILED, e)
-                return
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: IllegalStateException) {
-                Log.w(TAG, RENEGOTIATION_FAILED, e)
-                return
-            }
-        if (!ownsAttempt(attempt) || dataChannel !== originChannel || peerConnection !== pc) return
-        sendOnChannel(
-            originChannel,
-            json.encodeToString(RTCAnswer.serializer(), RTCAnswer(kind = MessageKind.RTCAnswer, sdp = sdp)),
-            VOICE_MESSAGE_DELIVERY_ERROR,
-        )
-    }
-
     // waitForUsableICECandidate does not wait for every configured STUN server.
     // A slow or unreachable STUN request must not delay LAN or Tailscale signaling.
     private suspend fun waitForUsableICECandidate(
@@ -1260,31 +1091,6 @@ internal class VoiceSession(
         }
     }
 
-    private fun logVoiceRTCDiagnostics(diagnostics: VoiceRTCDiagnosticsResp) {
-        Log.w(
-            TAG,
-            "Voice RTC diagnostics: issue=${diagnostics.issue.value} side=${diagnostics.side.value} " +
-                "server=${diagnostics.server} client=${diagnostics.client} " +
-                "clientOfferCandidates=${summarizeSDPCandidates(lastOfferSDP)} " +
-                "serverAnswerCandidates=${summarizeSDPCandidates(lastAnswerSDP)}",
-        )
-    }
-
-    private fun noOpSdpObserver() =
-        object : SdpObserver {
-            override fun onCreateSuccess(p0: SessionDescription) = Unit
-
-            override fun onSetSuccess() = Unit
-
-            override fun onCreateFailure(p0: String) {
-                Log.w(TAG, "SDP failure: $p0")
-            }
-
-            override fun onSetFailure(p0: String) {
-                Log.w(TAG, "SDP failure: $p0")
-            }
-        }
-
     override fun setMicrophoneMode(mode: MicrophoneMode) {
         voiceState.update { it.copy(microphoneMode = mode) }
         applyMicrophoneMode()
@@ -1292,7 +1098,7 @@ internal class VoiceSession(
 
     private fun applyMicrophoneMode() {
         val muted = voiceState.value.muted
-        localAudioTrack?.setEnabled(!muted)
+        localAudioTrack?.setEnabled(microphoneOpen())
         updateStreamCapture()
         if (muted) voiceState.update { it.copy(micLevel = 0f) }
         if (!clientRecognition) return
@@ -1307,15 +1113,24 @@ internal class VoiceSession(
         }
     }
 
+    // Ends the gateway session: the control WebSocket closes with status 1000.
     private fun releaseTransport() {
-        remoteAudioTrack = null
         gatewaySpeaking = false
-        stopMicLevelMonitoring()
         unregisterDeviceCallback()
         unregisterScoReceiver()
-        dataChannel?.close()
-        dataChannel?.dispose()
-        dataChannel = null
+        val current = channel
+        channel = null
+        current?.close()
+        releasePeer()
+    }
+
+    private fun releasePeer() {
+        peerRecoveryJob?.cancel()
+        peerRecoveryJob = null
+        planID = null
+        remoteAudioTrack = null
+        stopMicLevelMonitoring()
+        closePeerConnection()
         localAudioTrack?.dispose()
         localAudioTrack = null
         updateStreamCapture()
@@ -1350,9 +1165,6 @@ internal class VoiceSession(
         callController.endLocal { voiceModeChime.ended(::finishPendingDisconnectAudio) }
         telecomCallActive = false
         foreground.stop()
-        closePeerConnection()
-        rtcSessionID = null
-        voiceTokenEndpointURL = null
         sessionTools = emptyList()
     }
 
@@ -1388,31 +1200,23 @@ internal class VoiceSession(
         RtcMicrophoneProcessing.release(state)
     }
 
-    /** Send a message via the WebRTC data channel. */
+    /** Send a message on the control WebSocket. */
     private fun send(text: String) {
-        val channel = dataChannel
-        if (channel != null) {
-            sendOnChannel(channel, text, VOICE_MESSAGE_DELIVERY_ERROR)
+        val current = channel
+        if (current != null) {
+            sendOn(current, text, VOICE_MESSAGE_DELIVERY_ERROR)
         }
     }
 
-    // Transport boundary: terminate visibly without replaying a failed send.
-    private fun sendOnChannel(
-        dc: DataChannel,
+    // Transport boundary: terminate visibly when the gateway cannot be reached.
+    private fun sendOn(
+        origin: ControlChannel,
         text: String,
         failureMessage: String,
     ) {
-        if (dataChannel !== dc) return
-        val bytes = text.toByteArray(StandardCharsets.UTF_8)
-        val accepted =
-            try {
-                dc.state() == DataChannel.State.OPEN && dc.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), false))
-            } catch (e: RuntimeException) {
-                Log.w(TAG, "Data channel send failed: ${e.javaClass.simpleName}")
-                false
-            }
-        if (!accepted) {
-            Log.w(TAG, "Voice message delivery failed: bytes=${bytes.size}")
+        if (channel !== origin) return
+        if (!origin.send(text)) {
+            Log.w(TAG, "Voice message delivery failed: bytes=${text.toByteArray(Charsets.UTF_8).size}")
             setError(failureMessage)
         }
     }
@@ -1494,9 +1298,9 @@ internal class VoiceSession(
     private suspend fun handleServerMessage(
         text: String,
         attempt: Long,
-        originChannel: DataChannel,
+        originChannel: ControlChannel,
     ) {
-        if (!ownsAttempt(attempt) || dataChannel !== originChannel) return
+        if (!ownsAttempt(attempt) || channel !== originChannel) return
         try {
             val env = json.decodeFromString(MessageEnvelope.serializer(), text)
             if (clientCancellation != ClientCancellation.NONE && dropCancelledTurnMessage(env.kind, text, attempt)) {
@@ -1530,6 +1334,8 @@ internal class VoiceSession(
                         )
                     }
                     issues.resolve(VoiceIssueKey.CONNECTION, VoiceIssueKey.GATEWAY)
+                    localAudioTrack?.setEnabled(microphoneOpen())
+                    updateStreamCapture()
                     // The chime waits for the active call's route; played at once, it went unheard.
                     callController.activate { if (ownsAttempt(attempt)) voiceModeChime.connected() }
                     val context = joinedConversation?.withSwitchContext(recoveryContext) ?: recoveryContext
@@ -1539,11 +1345,15 @@ internal class VoiceSession(
                     }
                     clientTurnIdle = true
                     flushPendingNotifications()
-                    if (clientStages && ownsAttempt(attempt) && dataChannel === originChannel) drainClientTurn()
+                    if (clientStages && ownsAttempt(attempt) && channel === originChannel) drainClientTurn()
                 }
 
-                MessageKind.RTCOffer -> {
-                    answerRTCOffer(json.decodeFromString(RTCOffer.serializer(), text), attempt, originChannel)
+                MessageKind.PeerPlan -> {
+                    applyPeerPlan(json.decodeFromString(PeerPlan.serializer(), text), attempt, originChannel)
+                }
+
+                MessageKind.PeerAnswer -> {
+                    acceptPeerAnswer(json.decodeFromString(PeerAnswer.serializer(), text))
                 }
 
                 MessageKind.SessionUsage -> {
@@ -1677,7 +1487,7 @@ internal class VoiceSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (ownsAttempt(attempt) && dataChannel === originChannel) {
+            if (ownsAttempt(attempt) && channel === originChannel) {
                 setError(e.message ?: "Failed to process server message")
             }
         }
@@ -1949,7 +1759,7 @@ internal class VoiceSession(
     private suspend fun handleToolCall(
         msg: ToolCall,
         attempt: Long,
-        originChannel: DataChannel,
+        originChannel: ControlChannel,
     ) = runGatewayTool(attempt, msg.id, { cancelled ->
         // A cancelled call starts no reply, so a turn that already ended no longer awaits one.
         if (cancelled && voiceState.value.turnState == TurnState.Idle && !gatewayToolPending(attempt)) {
@@ -1964,12 +1774,12 @@ internal class VoiceSession(
     private suspend fun dispatchToolCall(
         msg: ToolCall,
         attempt: Long,
-        originChannel: DataChannel,
+        originChannel: ControlChannel,
     ) {
         val id = msg.id
         val name = msg.name
         val result =
-            when (val outcome = runTool(msg) { ownsAttempt(attempt) && dataChannel === originChannel }) {
+            when (val outcome = runTool(msg) { ownsAttempt(attempt) && channel === originChannel }) {
                 is ToolOutcome.Result -> {
                     gatewayToolResult(
                         id,
@@ -2001,10 +1811,10 @@ internal class VoiceSession(
     private fun sendToolResult(
         result: ToolResult,
         attempt: Long,
-        originChannel: DataChannel,
+        originChannel: ControlChannel,
     ) {
-        if (!ownsAttempt(attempt) || dataChannel !== originChannel) return
-        sendOnChannel(
+        if (!ownsAttempt(attempt) || channel !== originChannel) return
+        sendOn(
             originChannel,
             json.encodeToString(ToolResult.serializer(), result),
             VOICE_TOOL_RESULT_DELIVERY_ERROR,
@@ -2160,30 +1970,6 @@ internal class VoiceSession(
             com.fghbuild.gomode.service
                 .resolveServiceURL(baseURL, advertisedURL)
     }
-}
-
-internal fun summarizeSDPCandidates(sdp: String): String {
-    val candidates =
-        sdp
-            .lineSequence()
-            .mapNotNull { line ->
-                val body = line.trim()
-                if (!body.startsWith("a=candidate:")) return@mapNotNull null
-                val fields = body.split(sdpWhitespaceRegex)
-                if (fields.size < 8) return@mapNotNull null
-                "${fields[4]}:${fields[5]} ${fields[7]}"
-            }.toList()
-    return candidates.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "none"
-}
-
-internal fun formatVoiceRTCDiagnostics(diagnostics: VoiceRTCDiagnosticsResp): String {
-    val side = if (diagnostics.side.value == "none") "unknown" else diagnostics.side.value
-    val mappingError =
-        diagnostics.server.udpMappingError
-            ?.takeIf { it.isNotBlank() }
-            ?.let { " — UDP mapping: $it" }
-            .orEmpty()
-    return "$side: ${diagnostics.issue.value} — ${diagnostics.message}$mappingError"
 }
 
 enum class TranscriptSpeaker { USER, ASSISTANT }
@@ -2370,8 +2156,7 @@ internal fun buildNetworkRecoveryContext(transcript: List<TranscriptEntry>): Str
 }
 
 /**
- * Builds session.setup; a WebRTC session names its pinned [voice] setup and answers rtc.offer, a text
- * session sends none. [conversationID] is the client-owned conversation identity that every gateway
+ * Builds session.setup; a WebRTC session names its pinned [voice] setup, a text session sends none. [conversationID] is the client-owned conversation identity that every gateway
  * session of one conversation sends, so the gateway's activity logs of those sessions can be joined.
  */
 internal fun gatewaySessionSetup(
@@ -2385,7 +2170,6 @@ internal fun gatewaySessionSetup(
 ) = SessionSetup(
     kind = MessageKind.SessionSetup,
     includeReasoning = includeReasoning.takeIf { it },
-    renegotiation = true.takeIf { voice != null },
     voice =
         VoiceConfig(
             name = voice?.voiceName?.takeIf { it.isNotEmpty() },
@@ -2567,10 +2351,6 @@ internal fun VoiceState.withToolCall(name: String): VoiceState =
                     ToolInvocation((toolHistory.lastOrNull()?.sequence ?: 0) + 1, name)
             ).takeLast(32),
     )
-
-/** The gateway owns STUN: an empty list gathers host candidates only and contacts no STUN server. */
-internal fun rtcIceServers(stunServers: List<String>): List<PeerConnection.IceServer> =
-    if (stunServers.isEmpty()) emptyList() else listOf(PeerConnection.IceServer.builder(stunServers).createIceServer())
 
 /** Summarize active link address families and default-route presence without logging user IPs. */
 internal fun formatLinkPropertiesSummary(link: LinkProperties?): String {

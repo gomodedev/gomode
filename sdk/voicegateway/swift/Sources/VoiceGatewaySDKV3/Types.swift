@@ -70,9 +70,7 @@ public struct ErrorCode: Codable, Equatable, Hashable {
     public static let BadRequest = ErrorCode("BAD_REQUEST")
     public static let VoiceBridgeUnavailable = ErrorCode("VOICE_BRIDGE_UNAVAILABLE")
     public static let Unauthorized = ErrorCode("UNAUTHORIZED")
-    public static let VoiceOfferFailed = ErrorCode("VOICE_OFFER_FAILED")
     public static let RateLimited = ErrorCode("RATE_LIMITED")
-    public static let NotFound = ErrorCode("NOT_FOUND")
     public static let Forbidden = ErrorCode("FORBIDDEN")
 
     public static func other(_ value: String) -> ErrorCode { ErrorCode(value) }
@@ -101,14 +99,12 @@ public struct MessageKind: Codable, Equatable, Hashable {
     public static let SessionClose = MessageKind("session.close")
     public static let SessionResume = MessageKind("session.resume")
     public static let PeerOffer = MessageKind("peer.offer")
-    public static let RTCAnswer = MessageKind("rtc.answer")
     public static let SessionReady = MessageKind("session.ready")
     public static let SessionStatus = MessageKind("session.status")
     public static let SessionResumed = MessageKind("session.resumed")
     public static let SessionUsage = MessageKind("session.usage")
     public static let PeerPlan = MessageKind("peer.plan")
     public static let PeerAnswer = MessageKind("peer.answer")
-    public static let RTCOffer = MessageKind("rtc.offer")
     public static let TranscriptDelta = MessageKind("transcript.delta")
     public static let TranscriptDraft = MessageKind("transcript.draft")
     public static let AssistantTextDelta = MessageKind("assistant.text.delta")
@@ -207,180 +203,6 @@ public struct TurnState: Codable, Equatable, Hashable {
     public static let Transcribing = TurnState("transcribing")
 
     public static func other(_ value: String) -> TurnState { TurnState(value) }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        value = try c.decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(value)
-    }
-}
-
-public struct VoiceRTCConnectionState: Codable, Equatable, Hashable {
-    public let value: String
-
-    public init(_ value: String) { self.value = value }
-
-    public static let New = VoiceRTCConnectionState("new")
-    public static let Connecting = VoiceRTCConnectionState("connecting")
-    public static let Connected = VoiceRTCConnectionState("connected")
-    public static let Disconnected = VoiceRTCConnectionState("disconnected")
-    public static let Failed = VoiceRTCConnectionState("failed")
-    public static let Closed = VoiceRTCConnectionState("closed")
-
-    public static func other(_ value: String) -> VoiceRTCConnectionState { VoiceRTCConnectionState(value) }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        value = try c.decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(value)
-    }
-}
-
-public struct VoiceRTCConnectivityIssue: Codable, Equatable, Hashable {
-    public let value: String
-
-    public init(_ value: String) { self.value = value }
-
-    public static let None = VoiceRTCConnectivityIssue("none")
-    public static let VoiceBridgeUnavailable = VoiceRTCConnectivityIssue("voice_bridge_unavailable")
-    public static let ServerSessionMissing = VoiceRTCConnectivityIssue("server_session_missing")
-    public static let ServerICEFailed = VoiceRTCConnectivityIssue("server_ice_failed")
-    public static let UDPUnreachable = VoiceRTCConnectivityIssue("udp_unreachable")
-    public static let DataChannelNotOpen = VoiceRTCConnectivityIssue("data_channel_not_open")
-    public static let VoiceBackendConnecting = VoiceRTCConnectivityIssue("voice_backend_connecting")
-    public static let SessionReadyNotDelivered = VoiceRTCConnectivityIssue("session_ready_not_delivered")
-    public static let UnknownTimeout = VoiceRTCConnectivityIssue("unknown_timeout")
-
-    public static func other(_ value: String) -> VoiceRTCConnectivityIssue { VoiceRTCConnectivityIssue(value) }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        value = try c.decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(value)
-    }
-}
-
-public struct VoiceRTCConnectivitySide: Codable, Equatable, Hashable {
-    public let value: String
-
-    public init(_ value: String) { self.value = value }
-
-    public static let None = VoiceRTCConnectivitySide("none")
-    public static let Server = VoiceRTCConnectivitySide("server")
-    public static let Client = VoiceRTCConnectivitySide("client")
-    public static let Network = VoiceRTCConnectivitySide("network")
-    public static let Unknown = VoiceRTCConnectivitySide("unknown")
-
-    public static func other(_ value: String) -> VoiceRTCConnectivitySide { VoiceRTCConnectivitySide(value) }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        value = try c.decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(value)
-    }
-}
-
-public struct VoiceRTCDataChannelState: Codable, Equatable, Hashable {
-    public let value: String
-
-    public init(_ value: String) { self.value = value }
-
-    public static let New = VoiceRTCDataChannelState("new")
-    public static let Connecting = VoiceRTCDataChannelState("connecting")
-    public static let Open = VoiceRTCDataChannelState("open")
-    public static let Closing = VoiceRTCDataChannelState("closing")
-    public static let Closed = VoiceRTCDataChannelState("closed")
-
-    public static func other(_ value: String) -> VoiceRTCDataChannelState { VoiceRTCDataChannelState(value) }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        value = try c.decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(value)
-    }
-}
-
-public struct VoiceRTCICEConnectionState: Codable, Equatable, Hashable {
-    public let value: String
-
-    public init(_ value: String) { self.value = value }
-
-    public static let New = VoiceRTCICEConnectionState("new")
-    public static let Checking = VoiceRTCICEConnectionState("checking")
-    public static let Connected = VoiceRTCICEConnectionState("connected")
-    public static let Completed = VoiceRTCICEConnectionState("completed")
-    public static let Disconnected = VoiceRTCICEConnectionState("disconnected")
-    public static let Failed = VoiceRTCICEConnectionState("failed")
-    public static let Closed = VoiceRTCICEConnectionState("closed")
-
-    public static func other(_ value: String) -> VoiceRTCICEConnectionState { VoiceRTCICEConnectionState(value) }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        value = try c.decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(value)
-    }
-}
-
-public struct VoiceRTCICEGatheringState: Codable, Equatable, Hashable {
-    public let value: String
-
-    public init(_ value: String) { self.value = value }
-
-    public static let New = VoiceRTCICEGatheringState("new")
-    public static let Gathering = VoiceRTCICEGatheringState("gathering")
-    public static let Complete = VoiceRTCICEGatheringState("complete")
-
-    public static func other(_ value: String) -> VoiceRTCICEGatheringState { VoiceRTCICEGatheringState(value) }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        value = try c.decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(value)
-    }
-}
-
-public struct VoiceRTCSignalingState: Codable, Equatable, Hashable {
-    public let value: String
-
-    public init(_ value: String) { self.value = value }
-
-    public static let Stable = VoiceRTCSignalingState("stable")
-    public static let HaveLocalOffer = VoiceRTCSignalingState("have-local-offer")
-    public static let HaveRemoteOffer = VoiceRTCSignalingState("have-remote-offer")
-    public static let HaveLocalPranswer = VoiceRTCSignalingState("have-local-pranswer")
-    public static let HaveRemotePranswer = VoiceRTCSignalingState("have-remote-pranswer")
-    public static let Closed = VoiceRTCSignalingState("closed")
-
-    public static func other(_ value: String) -> VoiceRTCSignalingState { VoiceRTCSignalingState(value) }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
@@ -547,17 +369,12 @@ public struct VoiceChoicesResp: Codable {
     public let recognitionModels: [RecognitionModel]?
     /// SynthesisModels lists gateway synthesis stages in preference order.
     public let synthesisModels: [SynthesisModel]?
-    /// STUNServers lists the stun: or stuns: URLs a WebRTC client configures as
-    /// its ICE servers. Omitted means none: the client gathers host candidates
-    /// only and contacts no STUN server.
-    public let stunServers: [String]?
 
-    public init(choices: [VoiceChoice], defaults: [VoiceChoiceDefault], recognitionModels: [RecognitionModel]? = nil, synthesisModels: [SynthesisModel]? = nil, stunServers: [String]? = nil) {
+    public init(choices: [VoiceChoice], defaults: [VoiceChoiceDefault], recognitionModels: [RecognitionModel]? = nil, synthesisModels: [SynthesisModel]? = nil) {
         self.choices = choices
         self.defaults = defaults
         self.recognitionModels = recognitionModels
         self.synthesisModels = synthesisModels
-        self.stunServers = stunServers
     }
 }
 
@@ -603,160 +420,6 @@ public struct VoiceSessionTicketResp: Codable {
 
     public init(ticket: String) {
         self.ticket = ticket
-    }
-}
-
-/// VoiceRTCOfferReq is the request body for POST /api/voicegateway/v3/voice/rtc/offer,
-/// which only Android uses until it opens sessions on the control WebSocket.
-public struct VoiceRTCOfferReq: Codable {
-    /// ChoiceID selects a gateway choice; empty uses the advertised default.
-    public let choiceID: String?
-    /// SDP is the browser/client WebRTC offer session description from RTCSessionDescription.sdp after createOffer and setLocalDescription.
-    public let sdp: String
-    /// Service authorizes a session on a standalone gateway. Embedded gateways use host authentication.
-    public let service: ServiceAuthorization?
-
-    public init(choiceID: String? = nil, sdp: String, service: ServiceAuthorization? = nil) {
-        self.choiceID = choiceID
-        self.sdp = sdp
-        self.service = service
-    }
-}
-
-/// VoiceRTCAnswerResp is the response for POST /api/voicegateway/v3/voice/rtc/offer,
-/// which only Android uses.
-public struct VoiceRTCAnswerResp: Codable {
-    /// SDP is the gateway WebRTC answer session description to pass to setRemoteDescription with type "answer".
-    public let sdp: String
-    /// SessionID identifies the voice RTC session for diagnostics and close calls.
-    public let sessionID: String
-
-    public init(sdp: String, sessionID: String) {
-        self.sdp = sdp
-        self.sessionID = sessionID
-    }
-}
-
-/// VoiceRTCClientDiagnostics reports client-observed WebRTC state for diagnosis.
-public struct VoiceRTCClientDiagnostics: Codable {
-    /// ICEConnectionState is the client's RTCPeerConnection.iceConnectionState.
-    public let iceConnectionState: VoiceRTCICEConnectionState?
-    /// ICEGatheringState is the client's RTCPeerConnection.iceGatheringState.
-    public let iceGatheringState: VoiceRTCICEGatheringState?
-    /// ConnectionState is the client's RTCPeerConnection.connectionState.
-    public let connectionState: VoiceRTCConnectionState?
-    /// SignalingState is the client's RTCPeerConnection.signalingState.
-    public let signalingState: VoiceRTCSignalingState?
-    /// DataChannelState is the client's voice-gateway RTCDataChannel.readyState.
-    public let dataChannelState: VoiceRTCDataChannelState?
-
-    public init(iceConnectionState: VoiceRTCICEConnectionState? = nil, iceGatheringState: VoiceRTCICEGatheringState? = nil, connectionState: VoiceRTCConnectionState? = nil, signalingState: VoiceRTCSignalingState? = nil, dataChannelState: VoiceRTCDataChannelState? = nil) {
-        self.iceConnectionState = iceConnectionState
-        self.iceGatheringState = iceGatheringState
-        self.connectionState = connectionState
-        self.signalingState = signalingState
-        self.dataChannelState = dataChannelState
-    }
-}
-
-/// VoiceRTCDiagnosticsReq is the request body for POST /api/voicegateway/v3/voice/rtc/{sessionID}/diagnostics.
-public struct VoiceRTCDiagnosticsReq: Codable {
-    /// Client contains the browser/client WebRTC state observed by the caller.
-    public let client: VoiceRTCClientDiagnostics?
-
-    public init(client: VoiceRTCClientDiagnostics? = nil) {
-        self.client = client
-    }
-}
-
-/// VoiceRTCUDPEndpoint reports one server UDP candidate for diagnosis.
-public struct VoiceRTCUDPEndpoint: Codable {
-    /// Host is an IP address advertised in the gateway SDP answer.
-    public let host: String
-    /// Port is the UDP port paired with host in the gateway SDP answer.
-    public let port: Int
-
-    public init(host: String, port: Int) {
-        self.host = host
-        self.port = port
-    }
-}
-
-/// VoiceRTCServerDiagnostics reports server-observed WebRTC state for diagnosis.
-public struct VoiceRTCServerDiagnostics: Codable {
-    /// SessionFound reports whether the gateway still has the requested session.
-    public let sessionFound: Bool
-    /// UDPEndpoints are the LAN/Tailscale and optional UPnP public UDP candidates advertised to the client.
-    public let udpEndpoints: [VoiceRTCUDPEndpoint]?
-    /// UDPMappingError is the last UPnP mapping or refresh error, if any.
-    public let udpMappingError: String?
-    /// ICEConnectionState is the gateway PeerConnection ICE connection state.
-    public let iceConnectionState: VoiceRTCICEConnectionState?
-    /// ICEGatheringState is the gateway PeerConnection ICE gathering state.
-    public let iceGatheringState: VoiceRTCICEGatheringState?
-    /// ConnectionState is the gateway PeerConnection aggregate connection state.
-    public let connectionState: VoiceRTCConnectionState?
-    /// SignalingState is the gateway PeerConnection signaling state.
-    public let signalingState: VoiceRTCSignalingState?
-    /// DataChannelState is the gateway-observed voice data channel state.
-    public let dataChannelState: VoiceRTCDataChannelState?
-    /// DataChannelOpened reports whether the voice data channel reached open.
-    public let dataChannelOpened: Bool?
-    /// AudioTrackReceived reports whether the gateway received the client's microphone track.
-    public let audioTrackReceived: Bool?
-    /// BackendConnected reports whether the gateway connected to the configured voice backend.
-    public let backendConnected: Bool?
-    /// SessionReadySent reports whether the gateway sent session.ready to the client.
-    public let sessionReadySent: Bool?
-
-    public init(sessionFound: Bool, udpEndpoints: [VoiceRTCUDPEndpoint]? = nil, udpMappingError: String? = nil, iceConnectionState: VoiceRTCICEConnectionState? = nil, iceGatheringState: VoiceRTCICEGatheringState? = nil, connectionState: VoiceRTCConnectionState? = nil, signalingState: VoiceRTCSignalingState? = nil, dataChannelState: VoiceRTCDataChannelState? = nil, dataChannelOpened: Bool? = nil, audioTrackReceived: Bool? = nil, backendConnected: Bool? = nil, sessionReadySent: Bool? = nil) {
-        self.sessionFound = sessionFound
-        self.udpEndpoints = udpEndpoints
-        self.udpMappingError = udpMappingError
-        self.iceConnectionState = iceConnectionState
-        self.iceGatheringState = iceGatheringState
-        self.connectionState = connectionState
-        self.signalingState = signalingState
-        self.dataChannelState = dataChannelState
-        self.dataChannelOpened = dataChannelOpened
-        self.audioTrackReceived = audioTrackReceived
-        self.backendConnected = backendConnected
-        self.sessionReadySent = sessionReadySent
-    }
-}
-
-/// VoiceRTCDiagnosticsResp reports structured WebRTC connectivity diagnostics.
-public struct VoiceRTCDiagnosticsResp: Codable {
-    /// SessionID is the diagnosed voice RTC session ID.
-    public let sessionID: String
-    /// Issue is the machine-readable connectivity diagnosis.
-    public let issue: VoiceRTCConnectivityIssue
-    /// Side identifies where the issue appears to be.
-    public let side: VoiceRTCConnectivitySide
-    /// Message is a human-readable explanation of the diagnosis.
-    public let message: String
-    /// Server contains gateway-observed WebRTC state.
-    public let server: VoiceRTCServerDiagnostics
-    /// Client echoes the client diagnostics included in the request.
-    public let client: VoiceRTCClientDiagnostics?
-
-    public init(sessionID: String, issue: VoiceRTCConnectivityIssue, side: VoiceRTCConnectivitySide, message: String, server: VoiceRTCServerDiagnostics, client: VoiceRTCClientDiagnostics? = nil) {
-        self.sessionID = sessionID
-        self.issue = issue
-        self.side = side
-        self.message = message
-        self.server = server
-        self.client = client
-    }
-}
-
-/// StatusResp is a common response for mutation endpoints.
-public struct StatusResp: Codable {
-    /// Status is a short human-readable result such as "closed".
-    public let status: String
-
-    public init(status: String) {
-        self.status = status
     }
 }
 
@@ -888,20 +551,13 @@ public struct SessionSetup: Codable {
     /// Omitted uses the first available entry when output is gateway-owned.
     /// It must be omitted for client-owned synthesis and indivisible choices.
     public let synthesisModelID: String?
-    /// Renegotiation declares that the client answers rtc.offer. The gateway then
-    /// sends one after session.ready when the session takes microphone audio
-    /// below 48 kHz, capping the client's Opus encoder with RFC 7587
-    /// maxplaybackrate so it stops spending uplink bits on audio the backend
-    /// discards. It applies only to Android's data channel sessions; on the
-    /// control WebSocket, peer.answer carries the cap.
-    public let renegotiation: Bool?
     /// ConversationID is a client-generated identity, stable across the gateway
     /// sessions of one conversation: transport recovery and model-session
     /// restarts. The gateway treats it as opaque and records it in the activity
     /// log, so the logs of one conversation's sessions can be joined.
     public let conversationID: String?
 
-    public init(kind: MessageKind, voice: VoiceConfig, tools: [ToolDeclaration], context: Context, includeReasoning: Bool? = nil, speech: SpeechConfig? = nil, recognitionModelID: String? = nil, synthesisModelID: String? = nil, renegotiation: Bool? = nil, conversationID: String? = nil) {
+    public init(kind: MessageKind, voice: VoiceConfig, tools: [ToolDeclaration], context: Context, includeReasoning: Bool? = nil, speech: SpeechConfig? = nil, recognitionModelID: String? = nil, synthesisModelID: String? = nil, conversationID: String? = nil) {
         self.kind = kind
         self.voice = voice
         self.tools = tools
@@ -910,7 +566,6 @@ public struct SessionSetup: Codable {
         self.speech = speech
         self.recognitionModelID = recognitionModelID
         self.synthesisModelID = synthesisModelID
-        self.renegotiation = renegotiation
         self.conversationID = conversationID
     }
 }
@@ -1140,45 +795,15 @@ public struct PeerAnswer: Codable {
     public let kind: MessageKind
     /// PlanID is the peer.plan ID of the offer.
     public let planID: String
-    /// SDP is the gateway's answer, to apply as the remote description.
+    /// SDP is the gateway's answer, to apply as the remote description. When
+    /// the session's model takes microphone audio below 48 kHz, its Opus fmtp
+    /// requests that rate as RFC 7587 maxplaybackrate, which caps the client's
+    /// encoder from the first packet.
     public let sdp: String
 
     public init(kind: MessageKind, planID: String, sdp: String) {
         self.kind = kind
         self.planID = planID
-        self.sdp = sdp
-    }
-}
-
-/// RTCOffer is a gateway message that renegotiates the WebRTC media session of
-/// an Android data channel session.
-///
-/// The gateway sends at most one, after session.ready, and only to a client
-/// whose session.setup set renegotiation. The client applies it as the remote
-/// description and replies with rtc.answer; until then the session keeps its
-/// current media parameters.
-public struct RTCOffer: Codable {
-    /// Kind is "rtc.offer".
-    public let kind: MessageKind
-    /// SDP is the gateway's SDP offer.
-    public let sdp: String
-
-    public init(kind: MessageKind, sdp: String) {
-        self.kind = kind
-        self.sdp = sdp
-    }
-}
-
-/// RTCAnswer is a client message that answers rtc.offer on an Android data
-/// channel session.
-public struct RTCAnswer: Codable {
-    /// Kind must be "rtc.answer".
-    public let kind: MessageKind
-    /// SDP is the client's SDP answer.
-    public let sdp: String
-
-    public init(kind: MessageKind, sdp: String) {
-        self.kind = kind
         self.sdp = sdp
     }
 }

@@ -483,10 +483,10 @@ func TestServeTextSession(t *testing.T) {
 				h := voicegateway.NewEmbeddedHandler(testlog.New(t), func() voicegateway.MediaBridge { return bridge }, bridge, bridge)
 				server := httptest.NewServer(h)
 				t.Cleanup(server.Close)
-				// Browsers open the control WebSocket; Android opens the text route.
+				// Browsers redeem a ticket; native clients name the session in the query.
 				prefix := server.URL + "/api/voicegateway/v3/voice/session"
-				address := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/voicegateway/v3/voice/text"
-				var options *websocket.DialOptions
+				address := "ws" + strings.TrimPrefix(prefix, "http") + "?transport=text"
+				options := &websocket.DialOptions{Subprotocols: []string{"gomode.session.v3"}}
 				if transport == "browser" {
 					request, err := http.NewRequestWithContext(ctx, http.MethodPost, prefix+"/ticket", strings.NewReader(`{"transport":"text"}`))
 					if err != nil {
@@ -513,7 +513,7 @@ func TestServeTextSession(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = conn.CloseNow() })
-				if transport == "browser" && conn.Subprotocol() != "gomode.session.v3" {
+				if conn.Subprotocol() != "gomode.session.v3" {
 					t.Fatalf("negotiated %q", conn.Subprotocol())
 				}
 				writeMessage(t, ctx, conn, map[string]any{"kind": "session.setup", "voice": map[string]any{"name": "", "language": "en-US"}, "includeReasoning": true, "conversationID": "conversation-1"})

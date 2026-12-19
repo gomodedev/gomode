@@ -368,7 +368,7 @@ func TestTextSessionRoute(t *testing.T) {
 		t.Parallel()
 		handler := NewEmbeddedHandler(testlog.New(t), nil, nil, nil)
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/text", http.NoBody))
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text", http.NoBody))
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
 		}
@@ -384,7 +384,7 @@ func TestTextSessionRoute(t *testing.T) {
 			t.Fatal(err)
 		}
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/text", http.NoBody))
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text", http.NoBody))
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
 		}
@@ -400,7 +400,7 @@ func TestTextSessionRoute(t *testing.T) {
 		})
 		handler := NewEmbeddedHandler(testlog.New(t), nil, nil, server)
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/text", http.NoBody))
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text", http.NoBody))
 		if !called {
 			t.Fatal("text session server was not called")
 		}
@@ -431,7 +431,7 @@ func TestTextSessionRoute(t *testing.T) {
 				handler := NewEmbeddedHandler(log, nil, nil, textSessionServerFunc(func(_ context.Context, w http.ResponseWriter, r *http.Request) error {
 					return tc.serve(log, w, r)
 				}))
-				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/text", http.NoBody)
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text", http.NoBody)
 				req.Header.Set("X-Request-ID", "client-id-2")
 				handler.ServeHTTP(httptest.NewRecorder(), req)
 				lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
@@ -465,7 +465,7 @@ func TestTextSessionRoute(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/text", http.NoBody)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text", http.NoBody)
 		req.Header.Set("Authorization", "Bearer "+auth.Token)
 		req.Header.Set("X-Service-Kind", auth.Kind)
 		req.Header.Set("X-Service-Instance", auth.InstanceID)
@@ -495,7 +495,7 @@ func TestTextSessionRoute(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/text", http.NoBody)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text", http.NoBody)
 		req.Header.Set("Authorization", "Bearer bogus")
 		req.Header.Set("X-Service-Kind", auth.Kind)
 		req.Header.Set("X-Service-Instance", auth.InstanceID)

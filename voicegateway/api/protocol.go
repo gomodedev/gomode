@@ -17,7 +17,8 @@ const (
 
 	// TODO(2026-12-22): delete v2 once this date has passed and two release tags contain v3.
 	// Count them with `git tag --contains` on the commit that added api/v3. Delete ProtocolV2,
-	// api/v2, voicertc/compat.go and voicertc/compat_test.go, the v2 SDK in sdk/voicegateway
+	// api/v2, voicertc/compat.go and voicertc/compat_test.go, every other TODO(2026-12-22)
+	// marker under voicegateway, such as in voicertc/activity_log.go, the v2 SDK in sdk/voicegateway
 	// with its package.json export, the v2-only routes in voicegateway/http.go, and the v2 tests.
 	// Every client in this repository speaks v3.
 

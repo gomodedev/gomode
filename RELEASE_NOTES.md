@@ -117,17 +117,22 @@
   the gateway sends `tool.cancel` as before. v3 is served at `/api/voicegateway/v3/voice/`. The SDKs add
   `@gomodedev/gomode/sdk/voicegateway/v3/*`, Kotlin `com.fghbuild.voicegateway.sdk.v3`, and Swift
   `VoiceGatewaySDKV3`.
-- Voice gateway v3 runs each browser session, text or gateway media, on one control WebSocket. A client takes
+- Voice gateway v3 runs each session, text or gateway media, on one control WebSocket. A browser takes
   a single-use ticket from `POST /api/voicegateway/v3/voice/session/ticket` with the `transport` and, on a
   standalone gateway, the service authorization, then opens `GET /api/voicegateway/v3/voice/session/browser`
-  with the subprotocols `gomode.session.v3` and `gomode.ticket.<ticket>`. For gateway media,
+  with the subprotocols `gomode.session.v3` and `gomode.ticket.<ticket>`. A native client opens
+  `GET /api/voicegateway/v3/voice/session?transport=webrtc|text&choiceID=…` with the subprotocol
+  `gomode.session.v3`; a standalone gateway takes its service authorization from the headers
+  `Authorization: Bearer <token>`, `X-Service-Kind`, `X-Service-Instance`, and `X-Service-Origin`, and only
+  the same service subject resumes its session. Android uses this route for every session. For gateway media,
   the gateway answers `session.setup` with `peer.plan`: the plan's `id`, `remote` `gateway`, and the ICE
   servers. The client adds its microphone track, offers once ICE gathering completes with `peer.offer`, and
   applies the gateway's `peer.answer`, which already requests the model's microphone rate as Opus
   `maxplaybackrate`. `session.ready` follows once the model is ready and media connects; the browser keeps its
   microphone off until then. When the gateway's end of the media fails, it sends a new `peer.plan`, and the
-  client replaces its peer connection. These messages replace `POST /voice/rtc/offer`, the data channel,
-  `rtc.offer`, `rtc.answer`, and the diagnostics and close routes for web clients.
+  client replaces its peer connection. The gateway holds any model message, such as a `tool.call`, until
+  `session.ready`. These messages replace `POST /voice/rtc/offer`, the data channel, `rtc.offer`,
+  `rtc.answer`, `SessionSetup.renegotiation`, and the diagnostics and close routes.
 - A v3 control WebSocket survives a network change. `session.ready` carries a secret `resumeToken`. When the
   connection drops after it, the gateway keeps the session, its model connection, and its media peer for 30
   seconds. The client takes a new ticket, opens a new control WebSocket, and sends `session.resume` with the
@@ -135,7 +140,9 @@
   and the count of client messages it received, sends again the messages the client missed, and the client
   sends again the ones the gateway missed. The browser resumes a dropped control WebSocket, and moves to a new
   one on a network change, without restarting the conversation; when resume fails, it starts a new session as
-  before. A client's close with status 1000 or 1001 ends the session at once. The gateway closes with 1000
+  before. Android does the same, and moves to a new control WebSocket when its default network changes. Android
+  keeps the microphone off until `session.ready`; when gateway media fails after it, Android waits 20 seconds
+  for the gateway's new `peer.plan` before it starts a new session. A client's close with status 1000 or 1001 ends the session at once. The gateway closes with 1000
   when the session ends, and with 1001 when it shuts down, after which the browser starts a new session.
 - Web voice ignores a transport it does not know in the gateway's choices, instead of rejecting the catalog.
 - Web and Android voice speak gateway v3. They declare an MCP tool `readOnly` and `async` when its annotations
@@ -222,9 +229,15 @@
   their own middleware add `/api/voicegateway/v3/voice/session/browser` and `/session/ticket`, and pass
   WebSocket upgrades on the first. `voicegateway.EmbeddedRoutes` lists them. `voicegateway.NewHandler` and
   `voicegateway.NewEmbeddedHandler` take a `voicegateway.SessionServer` before the text session server; pass
-  the `voicertc.Bridge` in both. A nil session server makes the control WebSocket routes reply 503. Until Android moves to the control WebSocket, v3 keeps `POST /voice/rtc/offer`, the data channel,
-  `rtc.offer`, `rtc.answer`, the RTC diagnostics and close routes, and `/voice/text` for Android only.
-- Go hosts that implement `voicegateway.DiagnosticMediaBridge` or `voicegateway.VoiceChoiceProvider` import
+  the `voicertc.Bridge` in both. A nil session server makes the control WebSocket routes reply 503.
+- v3 drops `POST /voice/rtc/offer`, `POST /voice/rtc/{sessionID}/diagnostics`, `POST /voice/rtc/{sessionID}`,
+  `GET /voice/text`, the WebRTC data channel, `rtc.offer`, `rtc.answer`, `SessionSetup.renegotiation`, and the
+  `VoiceRTCOfferReq`, `VoiceRTCAnswerResp`, and diagnostics types; v2 keeps them. v3 `/voice/choices` drops
+  `stunServers`; WebRTC clients take their ICE servers from `peer.plan`. v2 `/voice/choices` still lists them
+  when the media bridge implements the new `voicegateway.STUNServerProvider`, as `voicertc.Bridge` does. Native clients open
+  `GET /api/voicegateway/v3/voice/session`. Hosts that list gateway routes in their own middleware add it,
+  pass WebSocket upgrades on it, and drop the removed v3 routes; `voicegateway.EmbeddedRoutes` lists it.
+- Go hosts that implement `voicegateway.VoiceChoiceProvider` import
   `voicegateway/api/v3` instead of `voicegateway/api/v2`. The handler binds each route's version to the
   session's context; a host bridge reads it with `api.ProtocolVersionFromContext`. Hosts that list gateway
   routes in their own middleware add the `/api/voicegateway/v3/voice/` routes beside the v2 ones.
@@ -331,7 +344,9 @@
   `POST /api/voicegateway/v3/voice/session/ticket` with the session's `transport`, and state that
   `/api/voicegateway/v3/voice/session/browser` takes the `gomode.session.v3` subprotocol and carries every
   session, with gateway media negotiated by `peer.plan`, `peer.offer`, and `peer.answer`, and that a dropped
-  connection resumes with `session.resume` within 30 seconds.
+  connection resumes with `session.resume` within 30 seconds. Add that native clients open
+  `GET /api/voicegateway/v3/voice/session?transport=…&choiceID=…` with the `gomode.session.v3` subprotocol and
+  the service authorization in `Authorization`, `X-Service-Kind`, `X-Service-Instance`, and `X-Service-Origin`.
 - In `docs.gomode.dev/guide/voice.md`, add **Tool calls** after **Audio and text modes**: a `ToolDeclaration`
   takes two hints, both false by default. `readOnly` states that the tool does not change state. `async` asks
   that the call not hold the reply: the model may keep speaking and end its turn, and the late `tool.result`

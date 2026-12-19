@@ -15,7 +15,6 @@ import com.fghbuild.gomode.data.VoiceSetupPreference
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.VoiceGatewaySettings
 import com.fghbuild.gomode.sdk.v1.WebShellSettings
-import com.fghbuild.voicegateway.sdk.v3.ApiClient
 import com.fghbuild.voicegateway.sdk.v3.RecognitionModel
 import com.fghbuild.voicegateway.sdk.v3.SpeechConfig
 import com.fghbuild.voicegateway.sdk.v3.SpeechLocation
@@ -24,7 +23,6 @@ import com.fghbuild.voicegateway.sdk.v3.Voice
 import com.fghbuild.voicegateway.sdk.v3.VoiceChoice
 import com.fghbuild.voicegateway.sdk.v3.VoiceChoiceDefault
 import com.fghbuild.voicegateway.sdk.v3.VoiceChoicesResp
-import com.fghbuild.voicegateway.sdk.v3.VoiceRTCDiagnosticsReq
 import com.fghbuild.voicegateway.sdk.v3.VoiceTransport
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.SerializationException
@@ -139,31 +137,6 @@ class VoiceChoicesTest {
             )
         assertNull(voiceGatewayURL("https://service.example/", serviceSettings))
     }
-
-    @Test
-    fun `missing diagnostics session is distinct from a missing gateway`() =
-        runTest {
-            MockWebServer().use { server ->
-                server.start()
-                server.enqueue(
-                    MockResponse().setResponseCode(404).setBody(
-                        """{"error":{"code":"NOT_FOUND","message":"voice session not found"}}""",
-                    ),
-                )
-                val client = ApiClient(server.url("/").toString().trimEnd('/'), httpClient = voiceGatewayHTTPClient)
-                val error =
-                    try {
-                        client.diagnoseVoiceRTC("expired", VoiceRTCDiagnosticsReq())
-                        throw AssertionError("Expected expired session")
-                    } catch (error: java.io.IOException) {
-                        error
-                    }
-                assertEquals(
-                    "Voice session not found (HTTP 404).",
-                    error.message,
-                )
-            }
-        }
 
     private val gateway = "https://gateway.example"
     private val choices =
@@ -736,14 +709,6 @@ class VoiceChoicesTest {
                 assertNull(external.getHeader("Cookie"))
             }
         }
-
-    @Test
-    fun `text choice query is escaped and cannot inject another parameter`() {
-        assertEquals(
-            "wss://gateway.example/api/voicegateway/v3/voice/text?choiceID=local%26other%3Dvalue",
-            textSessionWebSocketURL(gateway, "local&other=value"),
-        )
-    }
 
     companion object {
         private val DEVICE = SpeechStageLocation.DEVICE

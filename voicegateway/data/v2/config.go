@@ -42,8 +42,8 @@ type WebRTC struct {
 	// UDPPort is the ICE UDP mux port; 0 selects an ephemeral port.
 	UDPPort int `toml:"webrtc_udp_port"`
 	// STUNServers lists the stun: or stuns: URLs WebRTC clients use to learn
-	// their public address. The gateway advertises them in its voice choices
-	// and runs no STUN itself. Empty means clients gather host candidates only,
+	// their public address. The gateway sends them as the ICE servers of each
+	// WebRTC peer.plan and runs no STUN itself. Empty means clients gather host candidates only,
 	// which suffices when clients can reach the gateway's advertised UDP
 	// endpoint: the gateway learns each client's address from its checks.
 	STUNServers []string `toml:"stun_servers"`

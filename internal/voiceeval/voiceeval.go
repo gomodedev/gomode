@@ -80,16 +80,17 @@ type Dialer interface {
 	Dial(ctx context.Context) (Conn, error)
 }
 
-// TextDialer opens sessions on a gateway's text route.
+// TextDialer opens text sessions on a gateway's native control WebSocket.
 type TextDialer struct {
-	// URL is the gateway's text route.
+	// URL is the gateway's /api/voicegateway/v3/voice/session route with
+	// transport=text and the choiceID query parameters.
 	URL string
 }
 
 // Dial opens a text session at d.URL.
 func (d *TextDialer) Dial(ctx context.Context) (Conn, error) {
 	conn, resp, err := websocket.Dial(ctx, d.URL, &websocket.DialOptions{
-		Subprotocols: []string{voiceapi.ProtocolV3.TextSubprotocol()},
+		Subprotocols: []string{voiceapi.ProtocolV3.SessionSubprotocol()},
 	})
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()

@@ -201,7 +201,7 @@ class FakeControlSocket {
           kind: MessageKindPeerPlan,
           id: `plan-${++FakeControlSocket.plans}`,
           remote: "gateway",
-          ...(advertisedSTUN === null ? {} : { iceServers: [{ urls: advertisedSTUN }] }),
+          ...(planICEServers === null ? {} : { iceServers: [{ urls: planICEServers }] }),
         }),
       );
     if (msg.kind === MessageKindPeerOffer)
@@ -248,7 +248,7 @@ let ticketRequests: TicketRequest[] = [];
 /** Holds the next ticket response, so tests can end the session while it is pending. */
 let ticketResponse: Promise<void> | null = null;
 let offeredVoices: string[] | null = null;
-let advertisedSTUN: string[] | null = null;
+let planICEServers: string[] | null = null;
 let mixedSpeech = false;
 let independentSpeech = false;
 
@@ -272,7 +272,7 @@ beforeEach(() => {
   ticketRequests = [];
   ticketResponse = null;
   offeredVoices = null;
-  advertisedSTUN = null;
+  planICEServers = null;
   mixedSpeech = false;
   independentSpeech = false;
   globalThis.fetch = async (input, init) => {
@@ -300,7 +300,6 @@ beforeEach(() => {
                 : {}),
             },
           ],
-          ...(advertisedSTUN === null ? {} : { stunServers: advertisedSTUN }),
           ...(independentSpeech
             ? {
                 recognitionModels: [
@@ -1131,12 +1130,12 @@ describe("VoiceSession", () => {
     }
   });
 
-  it("configures only the STUN servers the gateway advertises", async () => {
+  it("configures only the ICE servers the gateway's peer.plan names", async () => {
     for (const [advertised, want] of [
       [null, []],
       [["stun:stun.example:3478", "stuns:stun.example"], [{ urls: ["stun:stun.example:3478", "stuns:stun.example"] }]],
     ] as const) {
-      advertisedSTUN = advertised === null ? null : [...advertised];
+      planICEServers = advertised === null ? null : [...advertised];
       const session = createVoiceSession();
       try {
         await session.connect();

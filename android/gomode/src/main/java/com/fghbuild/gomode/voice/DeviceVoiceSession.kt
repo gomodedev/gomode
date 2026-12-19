@@ -1,7 +1,7 @@
 // Owns device speech and routes text turns to the selected local engine or voice gateway.
 //
 // SpeechRecognizer transcribes and TextToSpeech speaks. With the Remote LLM engine the session
-// opens a WebSocket to the gateway text route, sends session.setup and user.message, synthesizes
+// opens a control WebSocket for a text session (ControlChannel.kt), sends session.setup and user.message, synthesizes
 // assistant.text.delta, and executes tool.call through the service catalog; the gateway sends no
 // audio. The wire contract is voicegateway/api/v3/protocol.go. MicrophoneAudioSource owns capture
 // and keeps recognizing during assistant playback, so recognized speech interrupts the reply. Mode
@@ -56,47 +56,16 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "GoModeDeviceVoice"
-private const val TEXT_SESSION_PATH = "/api/voicegateway/v3/voice/text"
 private const val RECOVERY_READINESS_TIMEOUT_MS = 15_000L
-
-private val deviceWebSocketClient: OkHttpClient by lazy {
-    OkHttpClient
-        .Builder()
-        .readTimeout(0, TimeUnit.MILLISECONDS)
-        .pingInterval(30, TimeUnit.SECONDS)
-        .build()
-}
-
-/** textSessionWebSocketURL maps a gateway base URL to the text session WebSocket URL. */
-internal fun textSessionWebSocketURL(
-    gatewayEndpointURL: String,
-    choiceID: String?,
-): String {
-    val httpURL =
-        (gatewayEndpointURL.trimEnd('/') + TEXT_SESSION_PATH)
-            .toHttpUrl()
-            .newBuilder()
-            .apply { choiceID?.let { addQueryParameter("choiceID", it) } }
-            .build()
-            .toString()
-    return when {
-        httpURL.startsWith("https://") -> "wss://" + httpURL.removePrefix("https://")
-        httpURL.startsWith("http://") -> "ws://" + httpURL.removePrefix("http://")
-        else -> error("Unsupported voice gateway URL: $gatewayEndpointURL")
-    }
-}
 
 /**
  * DeviceVoiceSession owns Android speech recognition, synthesis, and turn orchestration.
@@ -134,7 +103,7 @@ internal class DeviceVoiceSession(
     // for frames that real threads deliver; then delete the RuntimeException catch in sendOn, which only the
     // throwing fakes reach, since OkHttp's WebSocket.send returns false instead of throwing.
     private val webSocketFactory: (Request, WebSocketListener) -> WebSocket = { request, listener ->
-        deviceWebSocketClient.newWebSocket(request, listener)
+        controlWebSocketClient.newWebSocket(request, listener)
     },
 ) : ConversationVoiceSession(
         settingsRepository,
@@ -198,7 +167,7 @@ internal class DeviceVoiceSession(
 
     // Recovery keeps its captured request instead of acquiring a newer UI owner.
     private var startupTimingOwner: VoiceStartupTiming? = null
-    private var webSocket: WebSocket? = null
+    private var channel: ControlChannel? = null
     private var preparedLocalModel: PreparedLocalModel? = null
     private var gatewaySetup: VoiceSetup? = null
     private val setup: VoiceSetup?
@@ -278,7 +247,7 @@ internal class DeviceVoiceSession(
         connectJob = null
         languageJob?.cancel()
         languageJob = null
-        closeWebSocket()
+        closeChannel()
         releaseEngine()
         speech.stopListening()
         turnIdle = false
@@ -366,7 +335,7 @@ internal class DeviceVoiceSession(
                         pinnedVoice = setup.voice
                         startNetworkMonitoring()
                         if (preserveTranscript) startReadinessTimeout(attempt)
-                        openWebSocket(attempt, setup, timing)
+                        openControl(attempt, setup, timing)
                     } else {
                         openLocalEngine(attempt, checkNotNull(preparedLocalModel).engine)
                     }
@@ -419,125 +388,77 @@ internal class DeviceVoiceSession(
         maybeStartListening()
     }
 
-    private fun openWebSocket(
+    private fun openControl(
         attempt: Long,
         setup: VoiceSetup,
         timing: VoiceStartupTiming?,
     ) {
         val request =
-            Request
-                .Builder()
-                .url(textSessionWebSocketURL(setup.gatewayEndpointURL, setup.voice?.choiceID))
-                .apply { webSocketHeaders(setup).forEach { (name, value) -> header(name, value) } }
-                .build()
-        val listener =
-            object : WebSocketListener() {
-                override fun onOpen(
-                    webSocket: WebSocket,
-                    response: Response,
-                ) {
-                    scope.launch {
-                        if (!ownsAttempt(attempt)) {
-                            webSocket.close(1000, null)
-                            return@launch
-                        }
-                        this@DeviceVoiceSession.webSocket = webSocket
-                        setStatus("Waiting for server…")
-                        sendOn(
-                            webSocket,
-                            Json.encodeToString(
-                                SessionSetup.serializer(),
-                                gatewaySessionSetup(
-                                    voiceToolDeclarations(sessionTools),
-                                    setup.systemInstruction,
-                                    setup.serviceContextText,
-                                    languageTag,
-                                    this@DeviceVoiceSession.conversationID,
-                                    includeReasoning = settingsRepository.settings.value.showReasoning,
-                                ),
+            controlSessionRequest(setup.gatewayEndpointURL, "text", setup.voice?.choiceID, setup.controlHeaders())
+        val events =
+            object : ControlEvents {
+                override fun open(control: ControlChannel) {
+                    if (!ownsAttempt(attempt) || channel !== control) return
+                    setStatus("Waiting for server…")
+                    sendOn(
+                        control,
+                        Json.encodeToString(
+                            SessionSetup.serializer(),
+                            gatewaySessionSetup(
+                                voiceToolDeclarations(sessionTools),
+                                setup.systemInstruction,
+                                setup.serviceContextText,
+                                languageTag,
+                                this@DeviceVoiceSession.conversationID,
+                                includeReasoning = settingsRepository.settings.value.showReasoning,
                             ),
-                            VOICE_MESSAGE_DELIVERY_ERROR,
-                        )
-                    }
+                        ),
+                        VOICE_MESSAGE_DELIVERY_ERROR,
+                    )
                 }
 
-                override fun onMessage(
-                    webSocket: WebSocket,
+                override suspend fun message(
+                    control: ControlChannel,
                     text: String,
                 ) {
-                    scope.launch {
-                        if (ownsAttempt(attempt) && this@DeviceVoiceSession.webSocket === webSocket) {
-                            handleServerMessage(text, attempt, webSocket)
-                        }
-                    }
+                    if (ownsAttempt(attempt) && channel === control) handleServerMessage(text, attempt, control)
                 }
 
-                override fun onFailure(
-                    webSocket: WebSocket,
-                    t: Throwable,
+                override fun resuming(control: ControlChannel) {
+                    if (ownsAttempt(attempt) && channel === control) setStatus("Network connection lost; resuming…")
+                }
+
+                override fun resumed(control: ControlChannel) {
+                    if (!ownsAttempt(attempt) || channel !== control || !voiceState.value.connected) return
+                    voiceState.update { it.copy(connectStatus = null) }
+                }
+
+                override fun ended(
+                    control: ControlChannel,
+                    end: ControlEnd,
+                    code: Int,
+                    failure: Throwable?,
                     response: Response?,
                 ) {
-                    scope.launch {
-                        // A pre-open failure arrives before onOpen assigned the socket,
-                        // so accept any socket while this attempt owns none.
-                        val current = this@DeviceVoiceSession.webSocket
-                        if (ownsAttempt(attempt) && (current == null || current === webSocket)) {
-                            val transient =
-                                if (response == null) t is IOException else isTransientHTTPStatus(response.code)
-                            if (transient && (voiceState.value.connected || recoveryPolicy.recovering)) {
-                                scheduleReconnect("Network connection lost")
-                                return@launch
-                            }
-                            timing?.finishFailure(t)
-                            val message =
-                                response?.let { gatewayHTTPError(it.code, it.request.url.encodedPath) }
-                                    ?: if (t is java.io.IOException) gatewayNetworkError(t).message else t.message
-                            setError(message ?: "Voice connection failed")
-                        }
+                    if (!ownsAttempt(attempt) || channel !== control) return
+                    channel = null
+                    if (end == ControlEnd.CLOSED) {
+                        disconnect("gateway closed the session")
+                        return
                     }
-                }
-
-                // OkHttp delivers the gateway's close frame only to onClosing; it calls onClosed once both
-                // sides sent one, which for a gateway close needs this answer. The session's own close and
-                // cancel drop the socket first, so their callbacks fail the identity check and onClosed
-                // has nothing left to handle.
-                override fun onClosing(
-                    webSocket: WebSocket,
-                    code: Int,
-                    reason: String,
-                ) {
-                    webSocket.close(1000, null)
-                    scope.launch {
-                        if (ownsAttempt(attempt) && this@DeviceVoiceSession.webSocket === webSocket) {
-                            // Answered above: a cancel from the reconnect would cut the answer off.
-                            this@DeviceVoiceSession.webSocket = null
-                            if (code in setOf(1001, 1011, 1012, 1013, 1014) &&
-                                (voiceState.value.connected || recoveryPolicy.recovering)
-                            ) {
-                                scheduleReconnect("Voice gateway restarting")
-                            } else {
-                                disconnect("gateway closed the WebSocket: $code $reason")
-                            }
-                        }
+                    val retryable = response?.let { isTransientHTTPStatus(it.code) } ?: (code in RETRYABLE_CLOSE_CODES)
+                    if (retryable && (voiceState.value.connected || recoveryPolicy.recovering)) {
+                        scheduleReconnect("Network connection lost")
+                        return
                     }
+                    failure?.let { timing?.finishFailure(it) }
+                    setError(controlEndError(code, failure, response))
                 }
             }
-        val socket = webSocketFactory(request, listener)
-        if (ownsAttempt(attempt)) {
-            webSocket = socket
-        }
+        val control = ControlChannel(scope, { listener -> webSocketFactory(request, listener) }, events)
+        channel = control
+        control.start()
     }
-
-    private fun webSocketHeaders(setup: VoiceSetup): Map<String, String> =
-        buildMap {
-            putAll(setup.gatewayHeaders)
-            setup.service?.let { service ->
-                put("X-Service-Kind", service.kind)
-                put("X-Service-Instance", service.instanceID)
-                put("X-Service-Origin", service.baseURL)
-                put("Authorization", "Bearer ${service.token}")
-            }
-        }
 
     private fun startNetworkMonitoring() {
         if (networkJob != null) return
@@ -548,6 +469,8 @@ internal class DeviceVoiceSession(
                 networkMonitor.network.collect { network ->
                     if (network != previous) {
                         previous = network
+                        // A ready session moves to a new control WebSocket and keeps its conversation.
+                        if (network != null && channel?.reconnect() == true) return@collect
                         scheduleReconnect(if (network == null) "Waiting for network" else "Network changed")
                     }
                 }
@@ -573,9 +496,9 @@ internal class DeviceVoiceSession(
         cancelReadinessTimeout()
         connectJob?.cancel()
         connectJob = null
-        val abandoned = webSocket
-        webSocket = null
-        abandoned?.cancel()
+        val abandoned = channel
+        channel = null
+        abandoned?.close()
         speech.stopListening()
         thinkingEarcon.setThinking(false)
         voiceState.update {
@@ -625,9 +548,9 @@ internal class DeviceVoiceSession(
     private suspend fun handleServerMessage(
         text: String,
         attempt: Long,
-        origin: WebSocket,
+        origin: ControlChannel,
     ) {
-        if (!ownsAttempt(attempt) || webSocket !== origin) return
+        if (!ownsAttempt(attempt) || channel !== origin) return
         try {
             val env = json.decodeFromString(MessageEnvelope.serializer(), text)
             when (env.kind) {
@@ -660,7 +583,7 @@ internal class DeviceVoiceSession(
                     }
                     val announcing = pendingNotifications.announces()
                     flushPendingNotifications()
-                    if (!ownsAttempt(attempt) || webSocket !== origin) return
+                    if (!ownsAttempt(attempt) || channel !== origin) return
                     if (!announcing) turnIdle = true
                     maybeStartListening()
                 }
@@ -693,7 +616,7 @@ internal class DeviceVoiceSession(
                     if (msg.state == TurnState.Idle && !awaitingReply && pendingCancellations == 0) {
                         if (!gatewayToolPending(attempt)) awaitingModelTurn = false
                         flushPendingNotifications()
-                        if (!ownsAttempt(attempt) || webSocket !== origin) return
+                        if (!ownsAttempt(attempt) || channel !== origin) return
                         finalizeAssistantReply()
                         if (!suppressReply) output.finish()
                         remoteTurnActive = false
@@ -728,7 +651,7 @@ internal class DeviceVoiceSession(
                     stopPlayback()
                     turnIdle = !remoteTurnActive
                     flushAfterRemoteInterruption()
-                    if (!ownsAttempt(attempt) || webSocket !== origin) return
+                    if (!ownsAttempt(attempt) || channel !== origin) return
                     voiceState.update {
                         it.copy(
                             speaking = false,
@@ -756,7 +679,7 @@ internal class DeviceVoiceSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (ownsAttempt(attempt) && webSocket === origin) {
+            if (ownsAttempt(attempt) && channel === origin) {
                 setError(e.message ?: "Failed to process server message")
             }
         }
@@ -1061,14 +984,14 @@ internal class DeviceVoiceSession(
     private suspend fun handleToolCall(
         msg: ToolCall,
         attempt: Long,
-        origin: WebSocket,
+        origin: ControlChannel,
     ) = runGatewayTool(attempt, msg.id, { cancelled ->
         // A cancelled call starts no reply, so a turn that already ended no longer awaits one.
         if (cancelled && turnIdle && !gatewayToolPending()) awaitingModelTurn = false
         flushAfterRemoteInterruption()
     }) {
         awaitingModelTurn = true
-        when (val outcome = runTool(msg) { ownsAttempt(attempt) && webSocket === origin }) {
+        when (val outcome = runTool(msg) { ownsAttempt(attempt) && channel === origin }) {
             is ToolOutcome.Result -> sendToolResult(msg.id, msg.name, outcome.result)
             is ToolOutcome.Failed -> sendToolResult(msg.id, msg.name, errorJson(outcome.message))
             ToolOutcome.Stale, ToolOutcome.Ended -> Unit
@@ -1086,7 +1009,7 @@ internal class DeviceVoiceSession(
         invalidateAttempt()
         connectJob?.cancel()
         connectJob = null
-        closeWebSocket()
+        closeChannel()
         releaseEngine()
         speech.stopListening()
         pendingNotifications.clear()
@@ -1108,7 +1031,7 @@ internal class DeviceVoiceSession(
         invalidateAttempt()
         connectJob?.cancel()
         connectJob = null
-        closeWebSocket()
+        closeChannel()
         releaseEngine()
         speech.stopListening()
         suppressReply = true
@@ -1249,22 +1172,22 @@ internal class DeviceVoiceSession(
     }
 
     private fun send(text: String) {
-        val socket = webSocket
-        if (socket != null) {
-            sendOn(socket, text, VOICE_MESSAGE_DELIVERY_ERROR)
+        val current = channel
+        if (current != null) {
+            sendOn(current, text, VOICE_MESSAGE_DELIVERY_ERROR)
         }
     }
 
     // Transport boundary: terminate visibly without replaying a failed send.
     private fun sendOn(
-        webSocket: WebSocket,
+        origin: ControlChannel,
         text: String,
         failureMessage: String,
     ) {
-        if (this.webSocket !== webSocket) return
+        if (channel !== origin) return
         val accepted =
             try {
-                webSocket.send(text)
+                origin.send(text)
             } catch (e: RuntimeException) {
                 Log.w(TAG, "WebSocket send failed: ${e.javaClass.simpleName}")
                 false
@@ -1300,9 +1223,9 @@ internal class DeviceVoiceSession(
         name: String,
         result: JsonElement,
     ) {
-        val socket = webSocket ?: return
+        val current = channel ?: return
         sendOn(
-            socket,
+            current,
             json.encodeToString(ToolResult.serializer(), gatewayToolResult(id, name, result)),
             VOICE_TOOL_RESULT_DELIVERY_ERROR,
         )
@@ -1313,10 +1236,10 @@ internal class DeviceVoiceSession(
         preparedLocalModel = null
     }
 
-    private fun closeWebSocket() {
-        val current = webSocket
-        webSocket = null
-        current?.close(1000, null)
+    private fun closeChannel() {
+        val current = channel
+        channel = null
+        current?.close()
     }
 
     private fun invalidateAttempt(): Long {

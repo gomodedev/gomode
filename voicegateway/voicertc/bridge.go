@@ -37,6 +37,7 @@ import (
 
 	"github.com/gomodedev/gomode/voicegateway"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
+	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
@@ -131,9 +132,11 @@ func answerPeerOffer(ctx context.Context, pc *webrtc.PeerConnection, maxPlayback
 
 // Bridge manages voice choices and sessions on one shared WebRTC transport.
 type Bridge struct {
-	log            *slog.Logger
-	backends       map[string]backendConnector
-	choices        voicev3.VoiceChoicesResp
+	log      *slog.Logger
+	backends map[string]backendConnector
+	choices  voicev3.VoiceChoicesResp
+	// stunServers are the ICE servers each peer.plan offers WebRTC clients.
+	stunServers    []string
 	activityLogDir string
 	udpMux         ice.UDPMux
 	voiceNet       *ipv4Net
@@ -190,7 +193,7 @@ func NewBridge(ctx context.Context, log *slog.Logger, cfg *voicegateway.Resolved
 	pool := newLocalStackPool(log, cfg.Runtime)
 	pool.recognition, pool.synthesis = slices.Clone(cfg.Recognition), slices.Clone(cfg.Synthesis)
 	backends := make(map[string]backendConnector, count)
-	advertised := voicev3.VoiceChoicesResp{Choices: make([]voicev3.VoiceChoice, 0, count), STUNServers: slices.Clone(rtc.STUNServers)}
+	advertised := voicev3.VoiceChoicesResp{Choices: make([]voicev3.VoiceChoice, 0, count)}
 	for _, a := range cfg.Recognition {
 		advertised.RecognitionModels = append(advertised.RecognitionModels, voicev3.RecognitionModel{ID: a.ID, Label: cmp.Or(a.Label, a.Model, string(a.Engine))})
 	}
@@ -293,6 +296,7 @@ func newBridgeWithBackend(ctx context.Context, log *slog.Logger, backend backend
 		log:                 log,
 		backends:            map[string]backendConnector{"default": backend},
 		choices:             choices,
+		stunServers:         slices.Clone(rtc.STUNServers),
 		activityLogDir:      activityLogDir,
 		udpMux:              mux,
 		voiceNet:            voiceNet,
@@ -304,15 +308,6 @@ func newBridgeWithBackend(ctx context.Context, log *slog.Logger, backend backend
 		textCtx:             textCtx,
 		textCancel:          textCancel,
 	}, nil
-}
-
-// HandleOffer processes a WebRTC SDP offer and returns the SDP answer.
-func (b *Bridge) HandleOffer(ctx context.Context, sdpOffer string) (sdpAnswer, sessionID string, err error) {
-	// TODO: only Android opens sessions this way, carrying the session protocol
-	// on the "voice-gateway" data channel. Delete HandleOffer and
-	// HandleChoiceOffer, with the data channel control, once Android uses the
-	// control WebSocket.
-	return b.HandleChoiceOffer(ctx, sdpOffer, "")
 }
 
 // VoiceChoices returns the choices available on this bridge.
@@ -331,12 +326,145 @@ func (b *Bridge) VoiceChoices() voicev3.VoiceChoicesResp {
 		out.SynthesisModels[i].Voices = slices.Clone(out.SynthesisModels[i].Voices)
 	}
 	out.Defaults = slices.Clone(b.choices.Defaults)
-	out.STUNServers = slices.Clone(b.choices.STUNServers)
 	return out
 }
 
-// HandleChoiceOffer opens a session bound to the selected backend.
+// STUNServers returns the STUN URLs that v2 choices advertise; see
+// [voicegateway.STUNServerProvider].
+func (b *Bridge) STUNServers() []string {
+	return slices.Clone(b.stunServers)
+}
+
+// ServeSession serves a control WebSocket; see [voicegateway.SessionServer].
+// Its first message, session.setup or session.resume, decides whether it
+// starts a session or resumes one. It returns once the WebSocket closes or
+// another one resumes the session.
+func (b *Bridge) ServeSession(ctx context.Context, w http.ResponseWriter, r *http.Request, start voicegateway.SessionStart) error {
+	connector, err := b.choiceBackend(start.ChoiceID, start.Transport)
+	if err == nil && !slices.Contains(backendTransports(connector), start.Transport) {
+		err = fmt.Errorf("voice choice does not offer the %s transport", start.Transport)
+	}
+	if err != nil {
+		voiceapi.WriteError(b.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: err.Error()})
+		return err
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{voiceapi.ProtocolVersionFromContext(ctx).SessionSubprotocol()}})
+	if err != nil {
+		return fmt.Errorf("accept control WebSocket: %w", err)
+	}
+	conn.SetReadLimit(textReadLimit)
+	readCtx, cancel := context.WithTimeout(ctx, controlFirstMessageTimeout)
+	kind, data, err := conn.Read(readCtx)
+	cancel()
+	if err != nil {
+		_ = conn.CloseNow()
+		return nil //nolint:nilerr // A client that leaves before its first message started no session.
+	}
+	var env voicev3.MessageEnvelope
+	if kind == websocket.MessageText && json.Unmarshal(data, &env) == nil && env.Kind == voicev3.MessageKindSessionResume {
+		b.resumeSession(ctx, conn, data, start.Owner)
+		return nil
+	}
+	connect := connector.connect
+	// backendTransports offers text only for a local stack.
+	if local, ok := connector.(*localStackBackend); ok && start.Transport == voicev3.VoiceTransportText {
+		connect = func(ctx context.Context, sessionID string, sink backendSink) (backendSession, error) {
+			return local.newTextSession(ctx, sessionID, sink), nil
+		}
+	}
+	return b.startSession(ctx, conn, data, start, connect)
+}
+
+// SetOnSessionClosed registers a callback for every session removed from this
+// bridge. The callback runs outside the session lock after resources close.
+func (b *Bridge) SetOnSessionClosed(callback func(string)) {
+	b.sessionsMu.Lock()
+	b.onSessionClosed = callback
+	b.sessionsMu.Unlock()
+}
+
+// HasSession reports whether the bridge still owns the session ID.
+func (b *Bridge) HasSession(sessionID string) bool {
+	b.sessionsMu.Lock()
+	sess := b.sessions[sessionID]
+	ok := sess != nil && !sess.stopping
+	b.sessionsMu.Unlock()
+	return ok
+}
+
+// CloseAll tears down all sessions and the UDP mux. Called on server shutdown.
+func (b *Bridge) CloseAll(ctx context.Context) {
+	b.sessionsMu.Lock()
+	b.closing = true
+	sessions := make([]*session, 0, len(b.sessions))
+	for _, s := range b.sessions {
+		sessions = append(sessions, s)
+		s.stopping = true
+		s.cancel(errGatewayShutdown)
+	}
+	b.sessionsMu.Unlock()
+	waitCtx, waitCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	for _, s := range sessions {
+		if !s.waitCleanup(waitCtx) {
+			b.log.WarnContext(ctx, "voicertc: session cleanup did not stop before shutdown")
+			break
+		}
+	}
+	waitCancel()
+
+	// Stop audit maintenance and cancel text sessions before closing their backend. Holding textMu
+	// prevents a new session from registering after cancellation.
+	b.textMu.Lock()
+	b.textCancel()
+	waited := b.textDone
+	b.textMu.Unlock()
+	b.auditMaintenance.Wait()
+	waitCtx, waitCancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	if waited != nil {
+		select {
+		case <-waited:
+		case <-waitCtx.Done():
+			b.log.WarnContext(ctx, "voicertc: text sessions did not stop before shutdown")
+		}
+	}
+	waitCancel()
+
+	b.setupMu.Lock()
+	upnpMapping := b.upnpMapping
+	b.upnpMapping = nil
+	b.api = nil
+	b.advertisedEndpoints = nil
+	b.udpMappingError = ""
+	b.setupMu.Unlock()
+	if b.udpMux != nil {
+		_ = b.udpMux.Close()
+	}
+	if upnpMapping != nil {
+		if err := upnpMapping.close(ctx); err != nil {
+			b.log.WarnContext(ctx, "voicertc: delete UPnP mapping", "err", err)
+		}
+	}
+	for _, backend := range b.backends {
+		if err := backend.Close(); err != nil {
+			b.log.Warn("voicertc: close backend", "err", err)
+		}
+	}
+}
+
+// TODO(2026-12-22): delete the v2 Bridge methods from HandleOffer through
+// udpDiagnostics with voiceapi.ProtocolV2; see its removal condition.
+
+// HandleOffer opens a v2 data channel session on the default choice from a
+// WebRTC SDP offer and returns the SDP answer.
+func (b *Bridge) HandleOffer(ctx context.Context, sdpOffer string) (sdpAnswer, sessionID string, err error) {
+	return b.HandleChoiceOffer(ctx, sdpOffer, "")
+}
+
+// HandleChoiceOffer opens a v2 data channel session bound to the selected
+// backend. The client's "voice-gateway" data channel carries the v2 session
+// protocol; the session ends when it closes or ICE disconnects.
 func (b *Bridge) HandleChoiceOffer(ctx context.Context, sdpOffer, choiceID string) (sdpAnswer, sessionID string, err error) {
+	ctx = voiceapi.WithProtocolVersion(ctx, voiceapi.ProtocolV2)
 	connector, err := b.choiceBackend(choiceID, voicev3.VoiceTransportWebRTC)
 	if err != nil {
 		return "", "", err
@@ -369,10 +497,11 @@ func (b *Bridge) HandleChoiceOffer(ctx context.Context, sdpOffer, choiceID strin
 	}
 	cancel := sess.cancel
 	sess.pc = pc
-	sess.iceConnectionState = voicev3.VoiceRTCICEConnectionState(pc.ICEConnectionState().String())
-	sess.iceGatheringState = voicev3.VoiceRTCICEGatheringState(pc.ICEGatheringState().String())
-	sess.signalingState = voicev3.VoiceRTCSignalingState(pc.SignalingState().String())
-	sess.peerConnectionState = voicev3.VoiceRTCConnectionState(pc.ConnectionState().String())
+	sess.dataChannelState = voicev2.VoiceRTCDataChannelStateNew
+	sess.iceConnectionState = voicev2.VoiceRTCICEConnectionState(pc.ICEConnectionState().String())
+	sess.iceGatheringState = voicev2.VoiceRTCICEGatheringState(pc.ICEGatheringState().String())
+	sess.signalingState = voicev2.VoiceRTCSignalingState(pc.SignalingState().String())
+	sess.peerConnectionState = voicev2.VoiceRTCConnectionState(pc.ConnectionState().String())
 	registered := false
 	defer func() {
 		if !registered {
@@ -422,7 +551,7 @@ func (b *Bridge) HandleChoiceOffer(ctx context.Context, sdpOffer, choiceID strin
 		b.log.InfoContext(sessionCtx, "voicertc: data channel opened", "label", dc.Label(), "session", sess.id)
 		sess.mu.Lock()
 		sess.dc = dc
-		sess.dataChannelState = voicev3.VoiceRTCDataChannelState(dc.ReadyState().String())
+		sess.dataChannelState = voicev2.VoiceRTCDataChannelState(dc.ReadyState().String())
 		sess.mu.Unlock()
 
 		dc.OnOpen(func() {
@@ -474,10 +603,7 @@ func (b *Bridge) HandleChoiceOffer(ctx context.Context, sdpOffer, choiceID strin
 					sess.sendGatewayError(sessionCtx, "activity log: "+logErr.Error())
 					return
 				}
-				var data []byte
-				if data, err = clientProtocolMessage(sess.activityLog.protocol, msg.Data); err == nil {
-					err = sess.acceptClientMessage(sessionCtx, backendSession, data)
-				}
+				err = sess.acceptDataChannelMessage(sessionCtx, backendSession, msg.Data)
 			}
 			if err != nil {
 				if errors.Is(err, errSessionClosed) {
@@ -545,65 +671,8 @@ func (b *Bridge) HandleChoiceOffer(ctx context.Context, sdpOffer, choiceID strin
 	return b.rewriteMappedCandidatePort(sdp), sess.id, nil
 }
 
-// ServeSession serves a control WebSocket; see [voicegateway.SessionServer].
-// Its first message, session.setup or session.resume, decides whether it
-// starts a session or resumes one. It returns once the WebSocket closes or
-// another one resumes the session.
-func (b *Bridge) ServeSession(ctx context.Context, w http.ResponseWriter, r *http.Request, start voicegateway.SessionStart) error {
-	connector, err := b.choiceBackend(start.ChoiceID, start.Transport)
-	if err == nil && !slices.Contains(backendTransports(connector), start.Transport) {
-		err = fmt.Errorf("voice choice does not offer the %s transport", start.Transport)
-	}
-	if err != nil {
-		voiceapi.WriteError(b.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: err.Error()})
-		return err
-	}
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{voiceapi.ProtocolVersionFromContext(ctx).SessionSubprotocol()}})
-	if err != nil {
-		return fmt.Errorf("accept control WebSocket: %w", err)
-	}
-	conn.SetReadLimit(textReadLimit)
-	readCtx, cancel := context.WithTimeout(ctx, controlFirstMessageTimeout)
-	kind, data, err := conn.Read(readCtx)
-	cancel()
-	if err != nil {
-		_ = conn.CloseNow()
-		return nil //nolint:nilerr // A client that leaves before its first message started no session.
-	}
-	var env voicev3.MessageEnvelope
-	if kind == websocket.MessageText && json.Unmarshal(data, &env) == nil && env.Kind == voicev3.MessageKindSessionResume {
-		b.resumeSession(ctx, conn, data, start.Owner)
-		return nil
-	}
-	connect := connector.connect
-	// backendTransports offers text only for a local stack.
-	if local, ok := connector.(*localStackBackend); ok && start.Transport == voicev3.VoiceTransportText {
-		connect = func(ctx context.Context, sessionID string, sink backendSink) (backendSession, error) {
-			return local.newTextSession(ctx, sessionID, sink), nil
-		}
-	}
-	return b.startSession(ctx, conn, data, start, connect)
-}
-
-// SetOnSessionClosed registers a callback for every session removed from this
-// bridge. The callback runs outside the session lock after resources close.
-func (b *Bridge) SetOnSessionClosed(callback func(string)) {
-	b.sessionsMu.Lock()
-	b.onSessionClosed = callback
-	b.sessionsMu.Unlock()
-}
-
-// HasSession reports whether the bridge still owns the session ID.
-func (b *Bridge) HasSession(sessionID string) bool {
-	b.sessionsMu.Lock()
-	sess := b.sessions[sessionID]
-	ok := sess != nil && !sess.stopping
-	b.sessionsMu.Unlock()
-	return ok
-}
-
 // DiagnoseVoiceRTC returns structured connectivity diagnostics for a session.
-func (b *Bridge) DiagnoseVoiceRTC(_ context.Context, sessionID string, client *voicev3.VoiceRTCClientDiagnostics) voicev3.VoiceRTCDiagnosticsResp {
+func (b *Bridge) DiagnoseVoiceRTC(_ context.Context, sessionID string, client *voicev2.VoiceRTCClientDiagnostics) voicev2.VoiceRTCDiagnosticsResp {
 	udpEndpoints, udpMappingError := b.udpDiagnostics()
 	b.sessionsMu.Lock()
 	sess := b.sessions[sessionID]
@@ -612,7 +681,7 @@ func (b *Bridge) DiagnoseVoiceRTC(_ context.Context, sessionID string, client *v
 	}
 	b.sessionsMu.Unlock()
 	if sess == nil {
-		server := voicev3.VoiceRTCServerDiagnostics{
+		server := voicev2.VoiceRTCServerDiagnostics{
 			SessionFound:    false,
 			UDPEndpoints:    udpEndpoints,
 			UDPMappingError: udpMappingError,
@@ -645,73 +714,14 @@ func (b *Bridge) Close(sessionID string) {
 	}
 }
 
-// CloseAll tears down all sessions and the UDP mux. Called on server shutdown.
-func (b *Bridge) CloseAll(ctx context.Context) {
-	b.sessionsMu.Lock()
-	b.closing = true
-	sessions := make([]*session, 0, len(b.sessions))
-	for _, s := range b.sessions {
-		sessions = append(sessions, s)
-		s.stopping = true
-		s.cancel(errGatewayShutdown)
-	}
-	b.sessionsMu.Unlock()
-	waitCtx, waitCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	for _, s := range sessions {
-		if !s.waitCleanup(waitCtx) {
-			b.log.WarnContext(ctx, "voicertc: session cleanup did not stop before shutdown")
-			break
-		}
-	}
-	waitCancel()
-
-	// Stop audit maintenance and cancel text sessions before closing their backend. Holding textMu
-	// prevents a new session from registering after cancellation.
-	b.textMu.Lock()
-	b.textCancel()
-	waited := b.textDone
-	b.textMu.Unlock()
-	b.auditMaintenance.Wait()
-	waitCtx, waitCancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	if waited != nil {
-		select {
-		case <-waited:
-		case <-waitCtx.Done():
-			b.log.WarnContext(ctx, "voicertc: text sessions did not stop before shutdown")
-		}
-	}
-	waitCancel()
-
-	b.setupMu.Lock()
-	upnpMapping := b.upnpMapping
-	b.upnpMapping = nil
-	b.api = nil
-	b.advertisedEndpoints = nil
-	b.udpMappingError = ""
-	b.setupMu.Unlock()
-	if b.udpMux != nil {
-		_ = b.udpMux.Close()
-	}
-	if upnpMapping != nil {
-		if err := upnpMapping.close(ctx); err != nil {
-			b.log.WarnContext(ctx, "voicertc: delete UPnP mapping", "err", err)
-		}
-	}
-	for _, backend := range b.backends {
-		if err := backend.Close(); err != nil {
-			b.log.Warn("voicertc: close backend", "err", err)
-		}
-	}
-}
-
-// ServeTextSession upgrades the HTTP request to a client-speech text session
+// ServeTextSession upgrades the HTTP request to a v2 client-speech text session
 // that shares the bridge's language model. When the configured backend has no
 // language model, it writes a 503 response and returns the error.
 func (b *Bridge) ServeTextSession(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
 	return b.ServeTextChoice(ctx, w, r, "")
 }
 
-// ServeTextChoice runs a text session bound to the selected backend. Serve it
+// ServeTextChoice runs a v2 text session bound to the selected backend. Serve it
 // through the voice gateway handler, which matches the text subprotocol to the
 // route version before it calls this method.
 func (b *Bridge) ServeTextChoice(ctx context.Context, w http.ResponseWriter, r *http.Request, choiceID string) error {
@@ -755,6 +765,21 @@ func (b *Bridge) ServeTextChoice(ctx context.Context, w http.ResponseWriter, r *
 	return serveTextSession(sessionCtx, b.log, w, r, generateSessionID(), b.activityLogDir, backend)
 }
 
+func (b *Bridge) udpDiagnostics() (endpoints []voicev2.VoiceRTCUDPEndpoint, mappingError string) {
+	b.setupMu.Lock()
+	mapping := b.upnpMapping
+	endpoints = voiceRTCUDPEndpoints(b.advertisedEndpoints)
+	mappingError = b.udpMappingError
+	b.setupMu.Unlock()
+	if mappingError != "" {
+		return endpoints, mappingError
+	}
+	if mapping == nil {
+		return endpoints, ""
+	}
+	return endpoints, mapping.refreshError()
+}
+
 // newSession creates a session and its activity log in the wire version of
 // ctx. The session context, which the session's cancel ends, outlives ctx.
 func (b *Bridge) newSession(ctx context.Context) (*session, context.Context, error) {
@@ -764,11 +789,10 @@ func (b *Bridge) newSession(ctx context.Context) (*session, context.Context, err
 	sessionCtx, cancel := context.WithCancelCause(lifetimeCtx)
 	context.AfterFunc(sessionCtx, stopLifetime)
 	sess := &session{
-		log:              b.log,
-		id:               generateSessionID(),
-		bridge:           b,
-		dataChannelState: voicev3.VoiceRTCDataChannelStateNew,
-		cancel:           cancel,
+		log:    b.log,
+		id:     generateSessionID(),
+		bridge: b,
+		cancel: cancel,
 	}
 	activityLog, err := openActivityLog(b.activityLogDir, sess.id, voiceapi.ProtocolVersionFromContext(ctx))
 	if err != nil {
@@ -793,7 +817,7 @@ func (b *Bridge) startSession(ctx context.Context, conn *websocket.Conn, first [
 	sess.incoming = make(chan []byte, 1)
 	sess.link = newControlLink(b.log, sess.id, conn, sess.cancel)
 	if start.Transport == voicev3.VoiceTransportWebRTC {
-		for _, u := range b.choices.STUNServers {
+		for _, u := range b.stunServers {
 			sess.iceServers = append(sess.iceServers, voicev3.ICEServer{URLs: []string{u}})
 		}
 		sess.audioTrack, err = webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus}, "audio", "assistant-voice")
@@ -867,7 +891,11 @@ func (b *Bridge) newControlPeer(ctx context.Context, sess *session) (*webrtc.Pee
 	if err != nil {
 		return nil, err
 	}
-	// See HandleChoiceOffer for the shared UDP mux and its candidates.
+	// Create PeerConnection using the shared UDP mux. The gateway publishes a
+	// host candidate rewritten to the UPnP external address when available;
+	// clients use the ICE servers of peer.plan for their side. Server-side STUN
+	// would re-enter Pion's default interface discovery and fail on hosts
+	// without IPv6 netlink support.
 	pc, err := api.NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
 		return nil, fmt.Errorf("create peer connection: %w", err)
@@ -881,7 +909,6 @@ func (b *Bridge) newControlPeer(ctx context.Context, sess *session) (*webrtc.Pee
 			return
 		}
 		b.log.InfoContext(ctx, "voicertc: audio track received", "session", sess.id, "codec", track.Codec().MimeType)
-		sess.markAudioTrackReceived()
 		sess.mu.Lock()
 		switch {
 		case sess.pc != pc:
@@ -897,21 +924,12 @@ func (b *Bridge) newControlPeer(ctx context.Context, sess *session) (*webrtc.Pee
 	})
 	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
 		b.log.DebugContext(ctx, "voicertc: ICE state", "session", sess.id, "state", state.String())
-		if !sess.setPeerState(pc, func() { sess.iceConnectionState = voicev3.VoiceRTCICEConnectionState(state.String()) }) {
-			return
-		}
-		if state == webrtc.ICEConnectionStateFailed {
+		if state == webrtc.ICEConnectionStateFailed && sess.isCurrentPeer(pc) {
 			sess.startWorker(func() { sess.replacePeer(ctx, pc) })
 		}
 	})
-	pc.OnICEGatheringStateChange(func(state webrtc.ICEGatheringState) {
-		sess.setPeerState(pc, func() { sess.iceGatheringState = voicev3.VoiceRTCICEGatheringState(state.String()) })
-	})
-	pc.OnSignalingStateChange(func(state webrtc.SignalingState) {
-		sess.setPeerState(pc, func() { sess.signalingState = voicev3.VoiceRTCSignalingState(state.String()) })
-	})
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
-		if sess.setPeerState(pc, func() { sess.peerConnectionState = voicev3.VoiceRTCConnectionState(state.String()) }) && state == webrtc.PeerConnectionStateConnected {
+		if state == webrtc.PeerConnectionStateConnected && sess.isCurrentPeer(pc) {
 			sess.startWorker(func() { sess.peerConnected(ctx, pc) })
 		}
 	})
@@ -1038,21 +1056,6 @@ func (b *Bridge) ensureWebRTCAPI(ctx context.Context) (*webrtc.API, error) {
 	return b.api, nil
 }
 
-func (b *Bridge) udpDiagnostics() (endpoints []voicev3.VoiceRTCUDPEndpoint, mappingError string) {
-	b.setupMu.Lock()
-	mapping := b.upnpMapping
-	endpoints = voiceRTCUDPEndpoints(b.advertisedEndpoints)
-	mappingError = b.udpMappingError
-	b.setupMu.Unlock()
-	if mappingError != "" {
-		return endpoints, mappingError
-	}
-	if mapping == nil {
-		return endpoints, ""
-	}
-	return endpoints, mapping.refreshError()
-}
-
 func (b *Bridge) rewriteMappedCandidatePort(sdp string) string {
 	b.setupMu.Lock()
 	mapping := b.upnpMapping
@@ -1132,8 +1135,8 @@ func backendForConfig(log *slog.Logger, cfg voicegateway.Choice, pool *localStac
 //
 // A control WebSocket session has a link and runs for its first connection's
 // transport: a text session has no audio track; a WebRTC session negotiates a
-// peer connection per peer.plan, all sending the same audio track. An Android
-// data channel session has no link: its control channel is dc and its one peer
+// peer connection per peer.plan, all sending the same audio track. A v2 data
+// channel session has no link: its control channel is dc and its one peer
 // connection comes from HandleChoiceOffer.
 type session struct {
 	log    *slog.Logger
@@ -1156,10 +1159,14 @@ type session struct {
 	owner      string
 	incoming   chan []byte
 	iceServers []voicev3.ICEServer
+	// readyMu orders session.ready before the turn messages held for it in
+	// held. session.ready of a WebRTC session waits for media, and the
+	// backend may start a turn before media connects.
+	readyMu sync.Mutex
+	held    [][]byte
 
 	mu                   sync.Mutex
 	pc                   *webrtc.PeerConnection
-	dc                   *webrtc.DataChannel
 	audioTrack           *webrtc.TrackLocalStaticSample
 	backend              backendSession
 	pendingTrack         *webrtc.TrackRemote // set by OnTrack, consumed after backend setupComplete
@@ -1167,16 +1174,21 @@ type session struct {
 	backendSetupComplete bool
 	audioOutputStarted   bool
 	cancel               context.CancelCauseFunc
-	iceConnectionState   voicev3.VoiceRTCICEConnectionState
-	iceGatheringState    voicev3.VoiceRTCICEGatheringState
-	peerConnectionState  voicev3.VoiceRTCConnectionState
-	signalingState       voicev3.VoiceRTCSignalingState
-	dataChannelState     voicev3.VoiceRTCDataChannelState
-	dataChannelOpened    bool
-	audioTrackReceived   bool
 	backendConnected     bool
 	sessionReadySent     bool
-	renegotiation        bool // the client's session.setup accepts rtc.offer
+	// TODO(2026-12-22): delete the v2 data channel session fields with
+	// voiceapi.ProtocolV2; see its removal condition. The states are
+	// diagnostics; renegotiation reports that the client's session.setup
+	// accepts rtc.offer.
+	dc                  *webrtc.DataChannel
+	iceConnectionState  voicev2.VoiceRTCICEConnectionState
+	iceGatheringState   voicev2.VoiceRTCICEGatheringState
+	peerConnectionState voicev2.VoiceRTCConnectionState
+	signalingState      voicev2.VoiceRTCSignalingState
+	dataChannelState    voicev2.VoiceRTCDataChannelState
+	dataChannelOpened   bool
+	audioTrackReceived  bool
+	renegotiation       bool
 	// planID is the current peer.plan; pc stays nil until its offer arrives.
 	// peerAnswered claims its answer. mediaConnected reports that a peer
 	// connection connected, which session.ready waits for.
@@ -1235,64 +1247,6 @@ func (s *session) startWorker(f func()) {
 	})
 }
 
-func (s *session) setICEConnectionState(state string) {
-	s.mu.Lock()
-	s.iceConnectionState = voicev3.VoiceRTCICEConnectionState(state)
-	s.mu.Unlock()
-}
-
-func (s *session) setICEGatheringState(state string) {
-	s.mu.Lock()
-	s.iceGatheringState = voicev3.VoiceRTCICEGatheringState(state)
-	s.mu.Unlock()
-}
-
-func (s *session) setPeerConnectionState(state string) {
-	s.mu.Lock()
-	s.peerConnectionState = voicev3.VoiceRTCConnectionState(state)
-	s.mu.Unlock()
-}
-
-func (s *session) setSignalingState(state string) {
-	s.mu.Lock()
-	s.signalingState = voicev3.VoiceRTCSignalingState(state)
-	s.mu.Unlock()
-}
-
-func (s *session) setDataChannelState(state string) {
-	s.mu.Lock()
-	s.dataChannelState = voicev3.VoiceRTCDataChannelState(state)
-	if strings.EqualFold(state, "open") {
-		s.dataChannelOpened = true
-	}
-	s.mu.Unlock()
-}
-
-func (s *session) markAudioTrackReceived() {
-	s.mu.Lock()
-	s.audioTrackReceived = true
-	s.mu.Unlock()
-}
-
-func (s *session) diagnostics(endpoints []voicev3.VoiceRTCUDPEndpoint, mappingError string) voicev3.VoiceRTCServerDiagnostics {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return voicev3.VoiceRTCServerDiagnostics{
-		SessionFound:       true,
-		UDPEndpoints:       endpoints,
-		UDPMappingError:    mappingError,
-		ICEConnectionState: s.iceConnectionState,
-		ICEGatheringState:  s.iceGatheringState,
-		ConnectionState:    s.peerConnectionState,
-		SignalingState:     s.signalingState,
-		DataChannelState:   s.dataChannelState,
-		DataChannelOpened:  s.dataChannelOpened,
-		AudioTrackReceived: s.audioTrackReceived,
-		BackendConnected:   s.backendConnected,
-		SessionReadySent:   s.sessionReadySent,
-	}
-}
-
 func (s *session) backendReady(ctx context.Context) {
 	s.mu.Lock()
 	if s.backendSetupComplete {
@@ -1329,8 +1283,10 @@ func (s *session) backendReady(ctx context.Context) {
 
 // sendSessionReady sends session.ready once. On a control WebSocket it first
 // makes the session resumable and delivers the resume token, which the
-// activity log never records.
+// activity log never records, then sends the messages held for it.
 func (s *session) sendSessionReady(ctx context.Context) {
+	s.readyMu.Lock()
+	defer s.readyMu.Unlock()
 	s.mu.Lock()
 	sent := s.sessionReadySent
 	s.sessionReadySent = true
@@ -1351,6 +1307,15 @@ func (s *session) sendSessionReady(ctx context.Context) {
 	}
 	if err := s.link.sendReady(ctx, data); err != nil {
 		s.log.WarnContext(ctx, "voicertc: session.ready send failed", "session", s.id, "err", err)
+		return
+	}
+	held := s.held
+	s.held = nil
+	for _, msg := range held {
+		if err := s.recordGatewayMessage(ctx, msg); err != nil {
+			s.log.WarnContext(ctx, "voicertc: held message send failed", "session", s.id, "err", err)
+			return
+		}
 	}
 }
 
@@ -1365,16 +1330,11 @@ func (s *session) readyIfConnected(ctx context.Context) {
 	}
 }
 
-// setPeerState applies a state change of pc with set and reports whether pc
-// is the session's current peer connection.
-func (s *session) setPeerState(pc *webrtc.PeerConnection, set func()) bool {
+// isCurrentPeer reports whether pc is the session's current peer connection.
+func (s *session) isCurrentPeer(pc *webrtc.PeerConnection) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.pc != pc {
-		return false
-	}
-	set()
-	return true
+	return s.pc == pc
 }
 
 // readControl reads conn, the session's control WebSocket, into the session's
@@ -1529,10 +1489,6 @@ func (s *session) acceptPeerOffer(ctx context.Context, data []byte) error {
 		return nil
 	}
 	s.pc = pc
-	s.iceConnectionState = voicev3.VoiceRTCICEConnectionState(pc.ICEConnectionState().String())
-	s.iceGatheringState = voicev3.VoiceRTCICEGatheringState(pc.ICEGatheringState().String())
-	s.signalingState = voicev3.VoiceRTCSignalingState(pc.SignalingState().String())
-	s.peerConnectionState = voicev3.VoiceRTCConnectionState(pc.ConnectionState().String())
 	s.mu.Unlock()
 	s.maybeAnswerPeer(ctx)
 	return nil
@@ -1625,32 +1581,9 @@ func (s *session) acceptClientMessage(ctx context.Context, backend backendSessio
 			return errors.New("peer.offer outside a WebRTC control WebSocket session")
 		}
 		return s.acceptPeerOffer(ctx, data)
-	case voicev3.MessageKindRTCAnswer:
-		if s.link != nil {
-			return errors.New("rtc.answer on a control WebSocket session")
-		}
-		var answer voicev3.RTCAnswer
-		if err := json.Unmarshal(data, &answer); err != nil {
-			return err
-		}
-		if state := s.pc.SignalingState(); state != webrtc.SignalingStateHaveLocalOffer {
-			return fmt.Errorf("rtc.answer in signaling state %s", state)
-		}
-		if err := s.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}); err != nil {
-			return fmt.Errorf("rtc.answer: %w", err)
-		}
-		s.log.InfoContext(ctx, "voicertc: microphone rate renegotiated", "session", s.id)
-		return nil
 	case voicev3.MessageKindSessionSetup:
-		var setup voicev3.SessionSetup
-		if err := json.Unmarshal(data, &setup); err != nil {
-			return err
-		}
 		s.mu.Lock()
 		planned := s.planID != ""
-		if s.link == nil {
-			s.renegotiation = setup.Renegotiation
-		}
 		s.mu.Unlock()
 		// The plan goes out before the backend handles setup, which can wait
 		// on a cold start, so the client gathers ICE candidates meanwhile.
@@ -1672,50 +1605,46 @@ func (s *session) acceptClientMessage(ctx context.Context, backend backendSessio
 	return backend.acceptClientMessage(ctx, data)
 }
 
-// offerMicrophoneRate renegotiates to cap the client's Opus encoder at the
-// backend's microphone rate. A failure leaves the negotiated 48 kHz in place.
-func (s *session) offerMicrophoneRate(ctx context.Context) {
-	s.mu.Lock()
-	backend := s.backend
-	s.mu.Unlock()
-	rate := backend.inputSampleRate()
-	if rate == 0 || rate >= opusRTPClockRate {
-		return
-	}
-	offer, err := s.microphoneRateOffer(rate)
-	if err != nil {
-		s.log.WarnContext(ctx, "voicertc: microphone rate renegotiation failed", "session", s.id, "rate", rate, "err", err)
-		return
-	}
-	if err := s.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.RTCOffer{Kind: voicev3.MessageKindRTCOffer, SDP: offer})); err != nil {
-		s.log.WarnContext(ctx, "voicertc: rtc.offer send failed", "session", s.id, "err", err)
-	}
-}
-
-// microphoneRateOffer sets and returns a local offer whose Opus receive
-// preferences carry maxplaybackrate=rate. ICE gathering completed before the
-// first answer, so the offer already lists the gateway's candidates.
-func (s *session) microphoneRateOffer(rate int) (string, error) {
-	if err := setOpusReceivePreferences(s.pc, rate); err != nil {
-		return "", err
-	}
-	offer, err := s.pc.CreateOffer(nil)
-	if err != nil {
-		return "", fmt.Errorf("create offer: %w", err)
-	}
-	if err := s.pc.SetLocalDescription(offer); err != nil {
-		return "", fmt.Errorf("set local description: %w", err)
-	}
-	return s.pc.LocalDescription().SDP, nil
-}
-
 // sendGatewayMessage records and delivers data, a v3 message, in the session's
-// wire version.
+// wire version. A WebRTC control session holds the messages that may not
+// precede session.ready until it sends session.ready.
 func (s *session) sendGatewayMessage(ctx context.Context, data []byte) error {
 	data, err := serverProtocolMessage(s.activityLog.protocol, data)
 	if err != nil {
 		return err
 	}
+	if s.link != nil && s.audioTrack != nil && !precedesReady(data) {
+		s.readyMu.Lock()
+		s.mu.Lock()
+		sent := s.sessionReadySent
+		s.mu.Unlock()
+		if !sent {
+			s.held = append(s.held, data)
+			s.readyMu.Unlock()
+			return nil
+		}
+		s.readyMu.Unlock()
+	}
+	return s.recordGatewayMessage(ctx, data)
+}
+
+// precedesReady reports whether data, a gateway message, may reach the client
+// before session.ready: the media negotiation and startup reports.
+func precedesReady(data []byte) bool {
+	var env voicev3.MessageEnvelope
+	if json.Unmarshal(data, &env) != nil {
+		return true
+	}
+	switch env.Kind {
+	case voicev3.MessageKindError, voicev3.MessageKindPeerAnswer, voicev3.MessageKindPeerPlan, voicev3.MessageKindSessionStatus:
+		return true
+	default:
+		return false
+	}
+}
+
+// recordGatewayMessage records and delivers data in the session's wire version.
+func (s *session) recordGatewayMessage(ctx context.Context, data []byte) error {
 	if err := s.activityLog.record(activitydata.SourceGateway, data); err != nil {
 		s.reportUnrecordedError(ctx, fmt.Sprintf("activity log: %v", err))
 		return err
@@ -1928,21 +1857,6 @@ func (s *session) reportUnrecordedError(ctx context.Context, message string) {
 	s.cancel(errors.New(message))
 }
 
-func buildVoiceRTCDiagnostics(sessionID string, server *voicev3.VoiceRTCServerDiagnostics, client *voicev3.VoiceRTCClientDiagnostics) voicev3.VoiceRTCDiagnosticsResp {
-	if client == nil {
-		client = &voicev3.VoiceRTCClientDiagnostics{}
-	}
-	issue, side, message := classifyVoiceRTCConnectivity(server, client)
-	return voicev3.VoiceRTCDiagnosticsResp{
-		SessionID: sessionID,
-		Issue:     issue,
-		Side:      side,
-		Message:   message,
-		Server:    *server,
-		Client:    *client,
-	}
-}
-
 func rewriteSDPMappedCandidates(sdp, externalHost string, externalPort int) string {
 	lines := strings.Split(sdp, "\n")
 	externalPortString := strconv.Itoa(externalPort)
@@ -1991,17 +1905,6 @@ func appendUniqueUDPCandidate(candidates []udpCandidate, c udpCandidate) []udpCa
 	return append(candidates, udpCandidate{host: append(net.IP(nil), v4...), port: c.port})
 }
 
-func voiceRTCUDPEndpoints(candidates []udpCandidate) []voicev3.VoiceRTCUDPEndpoint {
-	if len(candidates) == 0 {
-		return nil
-	}
-	endpoints := make([]voicev3.VoiceRTCUDPEndpoint, 0, len(candidates))
-	for _, c := range candidates {
-		endpoints = append(endpoints, voicev3.VoiceRTCUDPEndpoint{Host: c.host.String(), Port: c.port})
-	}
-	return endpoints
-}
-
 func udpEndpointStrings(candidates []udpCandidate) []string {
 	if len(candidates) == 0 {
 		return nil
@@ -2011,61 +1914,6 @@ func udpEndpointStrings(candidates []udpCandidate) []string {
 		endpoints = append(endpoints, net.JoinHostPort(c.host.String(), strconv.Itoa(c.port)))
 	}
 	return endpoints
-}
-
-func formatUDPServerCandidates(server *voicev3.VoiceRTCServerDiagnostics) string {
-	if len(server.UDPEndpoints) == 0 {
-		return "unknown"
-	}
-	candidates := make([]string, 0, len(server.UDPEndpoints))
-	for _, e := range server.UDPEndpoints {
-		candidates = append(candidates, net.JoinHostPort(e.Host, strconv.Itoa(e.Port)))
-	}
-	return strings.Join(candidates, ", ")
-}
-
-func classifyVoiceRTCConnectivity(server *voicev3.VoiceRTCServerDiagnostics, client *voicev3.VoiceRTCClientDiagnostics) (voicev3.VoiceRTCConnectivityIssue, voicev3.VoiceRTCConnectivitySide, string) {
-	if !server.SessionFound {
-		return voicev3.VoiceRTCConnectivityIssueServerSessionMissing,
-			voicev3.VoiceRTCConnectivitySideServer,
-			"session missing"
-	}
-	serverICE := strings.ToLower(string(server.ICEConnectionState))
-	clientICE := strings.ToLower(string(client.ICEConnectionState))
-	clientConn := strings.ToLower(string(client.ConnectionState))
-	if serverICE == "failed" || serverICE == "disconnected" || serverICE == "closed" {
-		return voicev3.VoiceRTCConnectivityIssueServerICEFailed,
-			voicev3.VoiceRTCConnectivitySideNetwork,
-			"server ICE failed; UDP is not flowing"
-	}
-	if !server.DataChannelOpened {
-		if clientICE == "failed" || clientICE == "disconnected" || clientICE == "closed" || clientConn == "failed" || clientConn == "closed" {
-			return voicev3.VoiceRTCConnectivityIssueUDPUnreachable,
-				voicev3.VoiceRTCConnectivitySideNetwork,
-				"no ICE with UDP candidates " + formatUDPServerCandidates(server)
-		}
-		if clientICE == "connected" || clientICE == "completed" || clientConn == "connected" {
-			return voicev3.VoiceRTCConnectivityIssueDataChannelNotOpen,
-				voicev3.VoiceRTCConnectivitySideClient,
-				"ICE connected, data channel closed"
-		}
-		return voicev3.VoiceRTCConnectivityIssueUDPUnreachable,
-			voicev3.VoiceRTCConnectivitySideNetwork,
-			"no data channel on UDP candidates " + formatUDPServerCandidates(server)
-	}
-	if !server.BackendConnected {
-		return voicev3.VoiceRTCConnectivityIssueVoiceBackendConnecting,
-			voicev3.VoiceRTCConnectivitySideServer,
-			"backend not connected"
-	}
-	if !server.SessionReadySent {
-		return voicev3.VoiceRTCConnectivityIssueVoiceBackendConnecting,
-			voicev3.VoiceRTCConnectivitySideServer,
-			"backend connected, no session.ready"
-	}
-	return voicev3.VoiceRTCConnectivityIssueSessionReadyNotDelivered,
-		voicev3.VoiceRTCConnectivitySideClient,
-		"session.ready not received"
 }
 
 func assistantPCMDuration(bytes int) time.Duration {
@@ -2229,6 +2077,144 @@ func (s *session) audioRxLoop(ctx context.Context, track *webrtc.TrackRemote, pc
 			return
 		}
 	}
+}
+
+// TODO(2026-12-22): delete the v2 data channel session methods from
+// setICEConnectionState through microphoneRateOffer with voiceapi.ProtocolV2;
+// see its removal condition.
+
+func (s *session) setICEConnectionState(state string) {
+	s.mu.Lock()
+	s.iceConnectionState = voicev2.VoiceRTCICEConnectionState(state)
+	s.mu.Unlock()
+}
+
+func (s *session) setICEGatheringState(state string) {
+	s.mu.Lock()
+	s.iceGatheringState = voicev2.VoiceRTCICEGatheringState(state)
+	s.mu.Unlock()
+}
+
+func (s *session) setPeerConnectionState(state string) {
+	s.mu.Lock()
+	s.peerConnectionState = voicev2.VoiceRTCConnectionState(state)
+	s.mu.Unlock()
+}
+
+func (s *session) setSignalingState(state string) {
+	s.mu.Lock()
+	s.signalingState = voicev2.VoiceRTCSignalingState(state)
+	s.mu.Unlock()
+}
+
+func (s *session) setDataChannelState(state string) {
+	s.mu.Lock()
+	s.dataChannelState = voicev2.VoiceRTCDataChannelState(state)
+	if strings.EqualFold(state, "open") {
+		s.dataChannelOpened = true
+	}
+	s.mu.Unlock()
+}
+
+func (s *session) markAudioTrackReceived() {
+	s.mu.Lock()
+	s.audioTrackReceived = true
+	s.mu.Unlock()
+}
+
+func (s *session) diagnostics(endpoints []voicev2.VoiceRTCUDPEndpoint, mappingError string) voicev2.VoiceRTCServerDiagnostics {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return voicev2.VoiceRTCServerDiagnostics{
+		SessionFound:       true,
+		UDPEndpoints:       endpoints,
+		UDPMappingError:    mappingError,
+		ICEConnectionState: s.iceConnectionState,
+		ICEGatheringState:  s.iceGatheringState,
+		ConnectionState:    s.peerConnectionState,
+		SignalingState:     s.signalingState,
+		DataChannelState:   s.dataChannelState,
+		DataChannelOpened:  s.dataChannelOpened,
+		AudioTrackReceived: s.audioTrackReceived,
+		BackendConnected:   s.backendConnected,
+		SessionReadySent:   s.sessionReadySent,
+	}
+}
+
+// acceptDataChannelMessage handles the v2 renegotiation, rtc.answer and
+// session.setup's renegotiation, and passes every message as v3 to
+// acceptClientMessage.
+func (s *session) acceptDataChannelMessage(ctx context.Context, backend backendSession, data []byte) error {
+	var env voicev2.MessageEnvelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		return err
+	}
+	switch env.Kind {
+	case voicev2.MessageKindRTCAnswer:
+		var answer voicev2.RTCAnswer
+		if err := json.Unmarshal(data, &answer); err != nil {
+			return err
+		}
+		if state := s.pc.SignalingState(); state != webrtc.SignalingStateHaveLocalOffer {
+			return fmt.Errorf("rtc.answer in signaling state %s", state)
+		}
+		if err := s.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}); err != nil {
+			return fmt.Errorf("rtc.answer: %w", err)
+		}
+		s.log.InfoContext(ctx, "voicertc: microphone rate renegotiated", "session", s.id)
+		return nil
+	case voicev2.MessageKindSessionSetup:
+		var setup voicev2.SessionSetup
+		if err := json.Unmarshal(data, &setup); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		s.renegotiation = setup.Renegotiation
+		s.mu.Unlock()
+	default:
+	}
+	v3, err := clientProtocolMessage(voiceapi.ProtocolV2, data)
+	if err != nil {
+		return err
+	}
+	return s.acceptClientMessage(ctx, backend, v3)
+}
+
+// offerMicrophoneRate renegotiates to cap the client's Opus encoder at the
+// backend's microphone rate. A failure leaves the negotiated 48 kHz in place.
+func (s *session) offerMicrophoneRate(ctx context.Context) {
+	s.mu.Lock()
+	backend := s.backend
+	s.mu.Unlock()
+	rate := backend.inputSampleRate()
+	if rate == 0 || rate >= opusRTPClockRate {
+		return
+	}
+	offer, err := s.microphoneRateOffer(rate)
+	if err != nil {
+		s.log.WarnContext(ctx, "voicertc: microphone rate renegotiation failed", "session", s.id, "rate", rate, "err", err)
+		return
+	}
+	if err := s.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev2.RTCOffer{Kind: voicev2.MessageKindRTCOffer, SDP: offer})); err != nil {
+		s.log.WarnContext(ctx, "voicertc: rtc.offer send failed", "session", s.id, "err", err)
+	}
+}
+
+// microphoneRateOffer sets and returns a local offer whose Opus receive
+// preferences carry maxplaybackrate=rate. ICE gathering completed before the
+// first answer, so the offer already lists the gateway's candidates.
+func (s *session) microphoneRateOffer(rate int) (string, error) {
+	if err := setOpusReceivePreferences(s.pc, rate); err != nil {
+		return "", err
+	}
+	offer, err := s.pc.CreateOffer(nil)
+	if err != nil {
+		return "", fmt.Errorf("create offer: %w", err)
+	}
+	if err := s.pc.SetLocalDescription(offer); err != nil {
+		return "", fmt.Errorf("set local description: %w", err)
+	}
+	return s.pc.LocalDescription().SDP, nil
 }
 
 // generateSessionID creates a short random session identifier.

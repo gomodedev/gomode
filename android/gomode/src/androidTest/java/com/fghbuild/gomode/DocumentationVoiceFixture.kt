@@ -43,9 +43,9 @@ internal class DocumentationVoiceFixture(
                 )
             }
 
-            "/api/voicegateway/v3/voice/rtc/offer" -> {
+            "/api/voicegateway/v3/voice/session" -> {
                 val answerer = gateway ?: ControlledRtcGateway(onMessage = ::receive).also { gateway = it }
-                jsonResponse(answerer.answer(JSONObject(request.body.readUtf8()).getString("sdp")))
+                MockResponse().withWebSocketUpgrade(answerer.session())
             }
 
             else -> {

@@ -13,9 +13,6 @@ Type notation: `JSONValue` means any valid JSON value.
 | GET | `/api/voicegateway/v3/voice/info` | Describes the gateway server, such as its build version. |  | `VoiceGatewayInfoResp` |
 | GET | `/api/voicegateway/v3/voice/choices` | Lists available voice choices and their supported transports. |  | `VoiceChoicesResp` |
 | POST | `/api/voicegateway/v3/voice/session/ticket` | Authorizes a browser control WebSocket upgrade with a short-lived, single-use ticket. | `VoiceSessionTicketReq` | `VoiceSessionTicketResp` |
-| POST | `/api/voicegateway/v3/voice/rtc/offer` | Exchanges a WebRTC SDP offer for an answer, opening an Android data channel session. | `VoiceRTCOfferReq` | `VoiceRTCAnswerResp` |
-| POST | `/api/voicegateway/v3/voice/rtc/{sessionID}/diagnostics` | Returns structured WebRTC connectivity diagnostics for a voice bridge session. | `VoiceRTCDiagnosticsReq` | `VoiceRTCDiagnosticsResp` |
-| POST | `/api/voicegateway/v3/voice/rtc/{sessionID}` | Closes a WebRTC voice bridge session. |  | `StatusResp` |
 
 ## Errors
 
@@ -33,9 +30,7 @@ All errors return:
 | 400 | `BAD_REQUEST` |
 | 503 | `VOICE_BRIDGE_UNAVAILABLE` |
 | 401 | `UNAUTHORIZED` |
-| 500 | `VOICE_OFFER_FAILED` |
 | 429 | `RATE_LIMITED` |
-| 404 | `NOT_FOUND` |
 | 403 | `FORBIDDEN` |
 
 ## Types
@@ -49,18 +44,18 @@ ErrorCode is a machine-readable API error identifier.
 | `BAD_REQUEST` |  |
 | `VOICE_BRIDGE_UNAVAILABLE` |  |
 | `UNAUTHORIZED` |  |
-| `VOICE_OFFER_FAILED` |  |
 | `RATE_LIMITED` |  |
-| `NOT_FOUND` |  |
 | `FORBIDDEN` |  |
 
 ### MessageKind
 
 MessageKind identifies a voice gateway session message.
 
-A session's messages travel over one control WebSocket, the /voice/session
-routes, for every transport. Media is a separate WebRTC peer connection that
-the peer.plan, peer.offer and peer.answer messages negotiate.
+A session's messages travel over one control WebSocket for every transport:
+/voice/session/browser for browsers, which redeem a ticket, and /voice/session
+for native clients, which authorize the upgrade with headers. Media is a
+separate WebRTC peer connection that the peer.plan, peer.offer and peer.answer
+messages negotiate.
 
 | Value | Description |
 |-------|-------------|
@@ -72,14 +67,12 @@ the peer.plan, peer.offer and peer.answer messages negotiate.
 | `session.close` | MessageKindSessionClose asks the gateway to close the session. |
 | `session.resume` | MessageKindSessionResume reattaches a session to a new control WebSocket. |
 | `peer.offer` | MessageKindPeerOffer carries the client's SDP offer for a peer.plan. |
-| `rtc.answer` | MessageKindRTCAnswer answers the gateway's rtc.offer on Android's data channel sessions. |
 | `session.ready` | MessageKindSessionReady reports that the gateway session is ready. |
 | `session.status` | MessageKindSessionStatus reports startup progress before session.ready. |
 | `session.resumed` | MessageKindSessionResumed accepts a session.resume. |
 | `session.usage` | MessageKindSessionUsage reports cumulative provider usage for this connection. |
 | `peer.plan` | MessageKindPeerPlan asks the client to open a media peer connection. |
 | `peer.answer` | MessageKindPeerAnswer carries the SDP answer to a peer.offer. |
-| `rtc.offer` | MessageKindRTCOffer renegotiates the WebRTC media of Android's data channel sessions. |
 | `transcript.delta` | MessageKindTranscriptDelta streams transcript text. |
 | `transcript.draft` | MessageKindTranscriptDraft replaces provisional user text, without committing it. |
 | `assistant.text.delta` | MessageKindAssistantTextDelta streams assistant text. |
@@ -128,96 +121,6 @@ TurnState identifies the gateway work that precedes assistant output.
 | `idle` | TurnStateIdle means the gateway has no turn in progress. |
 | `thinking` | TurnStateThinking means the assistant is generating a response. |
 | `transcribing` | TurnStateTranscribing means the gateway is converting user speech to text. |
-
-### VoiceRTCConnectionState
-
-VoiceRTCConnectionState is a WebRTC peer connection state.
-
-| Value | Description |
-|-------|-------------|
-| `new` |  |
-| `connecting` |  |
-| `connected` |  |
-| `disconnected` |  |
-| `failed` |  |
-| `closed` |  |
-
-### VoiceRTCConnectivityIssue
-
-VoiceRTCConnectivityIssue identifies a structured voice RTC connectivity issue.
-
-| Value | Description |
-|-------|-------------|
-| `none` |  |
-| `voice_bridge_unavailable` |  |
-| `server_session_missing` |  |
-| `server_ice_failed` |  |
-| `udp_unreachable` |  |
-| `data_channel_not_open` |  |
-| `voice_backend_connecting` |  |
-| `session_ready_not_delivered` |  |
-| `unknown_timeout` |  |
-
-### VoiceRTCConnectivitySide
-
-VoiceRTCConnectivitySide identifies where a voice RTC failure appears to be.
-
-| Value | Description |
-|-------|-------------|
-| `none` |  |
-| `server` |  |
-| `client` |  |
-| `network` |  |
-| `unknown` |  |
-
-### VoiceRTCDataChannelState
-
-VoiceRTCDataChannelState is a WebRTC data channel state.
-
-| Value | Description |
-|-------|-------------|
-| `new` |  |
-| `connecting` |  |
-| `open` |  |
-| `closing` |  |
-| `closed` |  |
-
-### VoiceRTCICEConnectionState
-
-VoiceRTCICEConnectionState is a WebRTC ICE transport connection state.
-
-| Value | Description |
-|-------|-------------|
-| `new` |  |
-| `checking` |  |
-| `connected` |  |
-| `completed` |  |
-| `disconnected` |  |
-| `failed` |  |
-| `closed` |  |
-
-### VoiceRTCICEGatheringState
-
-VoiceRTCICEGatheringState is a WebRTC ICE candidate gathering state.
-
-| Value | Description |
-|-------|-------------|
-| `new` |  |
-| `gathering` |  |
-| `complete` |  |
-
-### VoiceRTCSignalingState
-
-VoiceRTCSignalingState is a WebRTC peer connection signaling state.
-
-| Value | Description |
-|-------|-------------|
-| `stable` |  |
-| `have-local-offer` |  |
-| `have-remote-offer` |  |
-| `have-local-pranswer` |  |
-| `have-remote-pranswer` |  |
-| `closed` |  |
 
 ### VoiceTransport
 
@@ -314,7 +217,6 @@ offered family.
 | `defaults` | `VoiceChoiceDefault[]` | Defaults holds one entry per offered transport, ordered by transport name. | yes |
 | `recognitionModels` | `RecognitionModel[]` | RecognitionModels lists gateway recognition stages in preference order. |  |
 | `synthesisModels` | `SynthesisModel[]` | SynthesisModels lists gateway synthesis stages in preference order. |  |
-| `stunServers` | `string[]` | STUNServers lists the stun: or stuns: URLs a WebRTC client configures as its ICE servers. Omitted means none: the client gathers host candidates only and contacts no STUN server. |  |
 
 ### ServiceAuthorization
 
@@ -348,96 +250,6 @@ Never put it in a URL or store it persistently.
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `ticket` | `string` |  | yes |
-
-### VoiceRTCOfferReq
-
-VoiceRTCOfferReq is the request body for POST /api/voicegateway/v3/voice/rtc/offer,
-which only Android uses until it opens sessions on the control WebSocket.
-
-| Field | Type | Description | Required |
-|-------|------|-------------|----------|
-| `choiceID` | `string` | ChoiceID selects a gateway choice; empty uses the advertised default. |  |
-| `sdp` | `string` | SDP is the browser/client WebRTC offer session description from RTCSessionDescription.sdp after createOffer and setLocalDescription. | yes |
-| `service` | `ServiceAuthorization` | Service authorizes a session on a standalone gateway. Embedded gateways use host authentication. |  |
-
-### VoiceRTCAnswerResp
-
-VoiceRTCAnswerResp is the response for POST /api/voicegateway/v3/voice/rtc/offer,
-which only Android uses.
-
-| Field | Type | Description | Required |
-|-------|------|-------------|----------|
-| `sdp` | `string` | SDP is the gateway WebRTC answer session description to pass to setRemoteDescription with type "answer". | yes |
-| `sessionID` | `string` | SessionID identifies the voice RTC session for diagnostics and close calls. | yes |
-
-### VoiceRTCClientDiagnostics
-
-VoiceRTCClientDiagnostics reports client-observed WebRTC state for diagnosis.
-
-| Field | Type | Description | Required |
-|-------|------|-------------|----------|
-| `iceConnectionState` | `VoiceRTCICEConnectionState` | ICEConnectionState is the client's RTCPeerConnection.iceConnectionState. |  |
-| `iceGatheringState` | `VoiceRTCICEGatheringState` | ICEGatheringState is the client's RTCPeerConnection.iceGatheringState. |  |
-| `connectionState` | `VoiceRTCConnectionState` | ConnectionState is the client's RTCPeerConnection.connectionState. |  |
-| `signalingState` | `VoiceRTCSignalingState` | SignalingState is the client's RTCPeerConnection.signalingState. |  |
-| `dataChannelState` | `VoiceRTCDataChannelState` | DataChannelState is the client's voice-gateway RTCDataChannel.readyState. |  |
-
-### VoiceRTCDiagnosticsReq
-
-VoiceRTCDiagnosticsReq is the request body for POST /api/voicegateway/v3/voice/rtc/{sessionID}/diagnostics.
-
-| Field | Type | Description | Required |
-|-------|------|-------------|----------|
-| `client` | `VoiceRTCClientDiagnostics` | Client contains the browser/client WebRTC state observed by the caller. |  |
-
-### VoiceRTCUDPEndpoint
-
-VoiceRTCUDPEndpoint reports one server UDP candidate for diagnosis.
-
-| Field | Type | Description | Required |
-|-------|------|-------------|----------|
-| `host` | `string` | Host is an IP address advertised in the gateway SDP answer. | yes |
-| `port` | `int` | Port is the UDP port paired with host in the gateway SDP answer. | yes |
-
-### VoiceRTCServerDiagnostics
-
-VoiceRTCServerDiagnostics reports server-observed WebRTC state for diagnosis.
-
-| Field | Type | Description | Required |
-|-------|------|-------------|----------|
-| `sessionFound` | `boolean` | SessionFound reports whether the gateway still has the requested session. | yes |
-| `udpEndpoints` | `VoiceRTCUDPEndpoint[]` | UDPEndpoints are the LAN/Tailscale and optional UPnP public UDP candidates advertised to the client. |  |
-| `udpMappingError` | `string` | UDPMappingError is the last UPnP mapping or refresh error, if any. |  |
-| `iceConnectionState` | `VoiceRTCICEConnectionState` | ICEConnectionState is the gateway PeerConnection ICE connection state. |  |
-| `iceGatheringState` | `VoiceRTCICEGatheringState` | ICEGatheringState is the gateway PeerConnection ICE gathering state. |  |
-| `connectionState` | `VoiceRTCConnectionState` | ConnectionState is the gateway PeerConnection aggregate connection state. |  |
-| `signalingState` | `VoiceRTCSignalingState` | SignalingState is the gateway PeerConnection signaling state. |  |
-| `dataChannelState` | `VoiceRTCDataChannelState` | DataChannelState is the gateway-observed voice data channel state. |  |
-| `dataChannelOpened` | `boolean` | DataChannelOpened reports whether the voice data channel reached open. |  |
-| `audioTrackReceived` | `boolean` | AudioTrackReceived reports whether the gateway received the client's microphone track. |  |
-| `backendConnected` | `boolean` | BackendConnected reports whether the gateway connected to the configured voice backend. |  |
-| `sessionReadySent` | `boolean` | SessionReadySent reports whether the gateway sent session.ready to the client. |  |
-
-### VoiceRTCDiagnosticsResp
-
-VoiceRTCDiagnosticsResp reports structured WebRTC connectivity diagnostics.
-
-| Field | Type | Description | Required |
-|-------|------|-------------|----------|
-| `sessionID` | `string` | SessionID is the diagnosed voice RTC session ID. | yes |
-| `issue` | `VoiceRTCConnectivityIssue` | Issue is the machine-readable connectivity diagnosis. | yes |
-| `side` | `VoiceRTCConnectivitySide` | Side identifies where the issue appears to be. | yes |
-| `message` | `string` | Message is a human-readable explanation of the diagnosis. | yes |
-| `server` | `VoiceRTCServerDiagnostics` | Server contains gateway-observed WebRTC state. | yes |
-| `client` | `VoiceRTCClientDiagnostics` | Client echoes the client diagnostics included in the request. |  |
-
-### StatusResp
-
-StatusResp is a common response for mutation endpoints.
-
-| Field | Type | Description | Required |
-|-------|------|-------------|----------|
-| `status` | `string` | Status is a short human-readable result such as "closed". | yes |
 
 ### MessageEnvelope
 
@@ -494,7 +306,6 @@ SessionSetup is the client message that initializes a voice session.
 | `speech` | `SpeechConfig` | Speech selects the owner of recognition and synthesis for this session. |  |
 | `recognitionModelID` | `string` | RecognitionModelID selects a recognitionModels entry for a composable LLM. Omitted uses the first available entry when input is gateway-owned. It must be omitted for client-owned recognition and indivisible choices. |  |
 | `synthesisModelID` | `string` | SynthesisModelID selects a synthesisModels entry for a composable LLM. Omitted uses the first available entry when output is gateway-owned. It must be omitted for client-owned synthesis and indivisible choices. |  |
-| `renegotiation` | `boolean` | Renegotiation declares that the client answers rtc.offer. The gateway then sends one after session.ready when the session takes microphone audio below 48 kHz, capping the client's Opus encoder with RFC 7587 maxplaybackrate so it stops spending uplink bits on audio the backend discards. It applies only to Android's data channel sessions; on the control WebSocket, peer.answer carries the cap. |  |
 | `conversationID` | `string` | ConversationID is a client-generated identity, stable across the gateway sessions of one conversation: transport recovery and model-session restarts. The gateway treats it as opaque and records it in the activity log, so the logs of one conversation's sessions can be joined. |  |
 
 ### ContextUpdate
@@ -637,32 +448,7 @@ PeerAnswer is a gateway message that answers a peer.offer.
 |-------|------|-------------|----------|
 | `kind` | `MessageKind` | Kind is "peer.answer". | yes |
 | `planID` | `string` | PlanID is the peer.plan ID of the offer. | yes |
-| `sdp` | `string` | SDP is the gateway's answer, to apply as the remote description. | yes |
-
-### RTCOffer
-
-RTCOffer is a gateway message that renegotiates the WebRTC media session of
-an Android data channel session.
-
-The gateway sends at most one, after session.ready, and only to a client
-whose session.setup set renegotiation. The client applies it as the remote
-description and replies with rtc.answer; until then the session keeps its
-current media parameters.
-
-| Field | Type | Description | Required |
-|-------|------|-------------|----------|
-| `kind` | `MessageKind` | Kind is "rtc.offer". | yes |
-| `sdp` | `string` | SDP is the gateway's SDP offer. | yes |
-
-### RTCAnswer
-
-RTCAnswer is a client message that answers rtc.offer on an Android data
-channel session.
-
-| Field | Type | Description | Required |
-|-------|------|-------------|----------|
-| `kind` | `MessageKind` | Kind must be "rtc.answer". | yes |
-| `sdp` | `string` | SDP is the client's SDP answer. | yes |
+| `sdp` | `string` | SDP is the gateway's answer, to apply as the remote description. When the session's model takes microphone audio below 48 kHz, its Opus fmtp requests that rate as RFC 7587 maxplaybackrate, which caps the client's encoder from the first packet. | yes |
 
 ### SessionReady
 
