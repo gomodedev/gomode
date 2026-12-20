@@ -244,17 +244,25 @@
   `VoiceTextTicketResp` became `VoiceSessionTicketReq`, which adds the required `transport`, and
   `VoiceSessionTicketResp`. Browser clients use the control WebSocket routes. Hosts that list gateway routes in
   their own middleware add `/api/voicegateway/v3/voice/session/browser` and `/session/ticket`, and pass
-  WebSocket upgrades on the first. `voicegateway.EmbeddedRoutes` lists them. `voicegateway.NewHandler` and
-  `voicegateway.NewEmbeddedHandler` take a `voicegateway.SessionServer` before the text session server; pass
-  the `voicertc.Bridge` in both. A nil session server makes the control WebSocket routes reply 503.
+  WebSocket upgrades on the first. `voicegateway.EmbeddedRoutes` lists them.
+- `voicegateway.NewHandler(log, issuers, server)` and `voicegateway.NewEmbeddedHandler(log, server)` take one
+  `voicegateway.Server` in place of the media bridge, session server, and text session server; pass the
+  `voicertc.Bridge`. `Server.VoiceChoices` is the v3 `/voice/choices` response as is: the handler no longer
+  merges per-transport catalogs or invents a "Default" choice. `MediaBridgeProvider`, `SessionServer`,
+  `ChoiceMediaBridge`, `ChoiceTextSessionServer`, and `VoiceChoiceProvider` are gone. The v2 routes use the v2
+  method sets the server also implements. `MediaBridge` holds `HandleChoiceOffer` and `Close`, and
+  `TextSessionServer` holds `ServeTextChoice`; without one, its routes reply 503. Without
+  `DiagnosticMediaBridge`, the diagnostics route replies 200 with the structured "voice bridge unavailable"
+  diagnostics. Without `STUNServerProvider`, v2 `/voice/choices` lists no STUN servers. `voicertc.Bridge` drops
+  `HandleOffer` and `ServeTextSession`; call `HandleChoiceOffer` or `ServeTextChoice` with an empty choice ID.
 - v3 drops `POST /voice/rtc/offer`, `POST /voice/rtc/{sessionID}/diagnostics`, `POST /voice/rtc/{sessionID}`,
   `GET /voice/text`, the WebRTC data channel, `rtc.offer`, `rtc.answer`, `SessionSetup.renegotiation`, and the
   `VoiceRTCOfferReq`, `VoiceRTCAnswerResp`, and diagnostics types; v2 keeps them. v3 `/voice/choices` drops
   `stunServers`; WebRTC clients take their ICE servers from `peer.plan`. v2 `/voice/choices` still lists them
-  when the media bridge implements the new `voicegateway.STUNServerProvider`, as `voicertc.Bridge` does. Native clients open
+  when the server implements the new `voicegateway.STUNServerProvider`, as `voicertc.Bridge` does. Native clients open
   `GET /api/voicegateway/v3/voice/session`. Hosts that list gateway routes in their own middleware add it,
   pass WebSocket upgrades on it, and drop the removed v3 routes; `voicegateway.EmbeddedRoutes` lists it.
-- Go hosts that implement `voicegateway.VoiceChoiceProvider` import
+- Go hosts that implement `voicegateway.Server` import
   `voicegateway/api/v3` instead of `voicegateway/api/v2`. The handler binds each route's version to the
   session's context; a host bridge reads it with `api.ProtocolVersionFromContext`. Hosts that list gateway
   routes in their own middleware add the `/api/voicegateway/v3/voice/` routes beside the v2 ones.

@@ -25,34 +25,31 @@ import (
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
-type textSessionServerFunc func(context.Context, http.ResponseWriter, *http.Request) error
-
-func (f textSessionServerFunc) ServeTextSession(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
-	return f(ctx, w, r)
-}
-
-// sessionServerFunc serves both the control WebSocket and the Android text
-// route.
+// sessionServerFunc serves the control WebSocket and the v2 text routes with
+// f. Its one choice offers both transports.
 type sessionServerFunc func(context.Context, http.ResponseWriter, *http.Request, SessionStart) error
-
-func (f sessionServerFunc) ServeTextSession(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
-	return f(ctx, w, r, SessionStart{})
-}
 
 func (f sessionServerFunc) ServeSession(ctx context.Context, w http.ResponseWriter, r *http.Request, start SessionStart) error {
 	return f(ctx, w, r, start)
 }
 
-// standaloneSessions returns a standalone handler whose session and text
-// servers are s.
-func standaloneSessions(t *testing.T, issuers []TrustedIssuerConfig, s sessionServerFunc) (http.Handler, error) {
-	return NewHandler(testlog.New(t), issuers, nil, s, s)
+func (f sessionServerFunc) VoiceChoices() voicev3.VoiceChoicesResp {
+	choices := []voicev3.VoiceChoice{{ID: "default", Label: "Default", Transports: []voicev3.VoiceTransport{voicev3.VoiceTransportText, voicev3.VoiceTransportWebRTC}}}
+	return voicev3.VoiceChoicesResp{Choices: choices, Defaults: voicev3.DefaultChoices(choices, nil)}
 }
 
-// embeddedSessions returns an embedded handler whose session and text servers
-// are s.
+func (f sessionServerFunc) ServeTextChoice(ctx context.Context, w http.ResponseWriter, r *http.Request, choiceID string) error {
+	return f(ctx, w, r, SessionStart{ChoiceID: choiceID, Transport: voicev3.VoiceTransportText})
+}
+
+// standaloneSessions returns a standalone handler served by s.
+func standaloneSessions(t *testing.T, issuers []TrustedIssuerConfig, s sessionServerFunc) (http.Handler, error) {
+	return NewHandler(testlog.New(t), issuers, s)
+}
+
+// embeddedSessions returns an embedded handler served by s.
 func embeddedSessions(t *testing.T, s sessionServerFunc) http.Handler {
-	return NewEmbeddedHandler(testlog.New(t), nil, s, s)
+	return NewEmbeddedHandler(testlog.New(t), s)
 }
 
 func TestSessionTickets(t *testing.T) {
@@ -337,7 +334,7 @@ func TestSessionTickets(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return nil
 		})
-		h := NewEmbeddedHandler(testlog.New(t), func() MediaBridge { return &fakeMediaBridge{} }, server, server)
+		h := embeddedSessions(t, server)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/session/ticket", strings.NewReader(`{"transport":"webrtc"}`)))
 		var ticket voicev3.VoiceSessionTicketResp
@@ -352,7 +349,7 @@ func TestSessionTickets(t *testing.T) {
 	})
 	t.Run("unavailable backend does not issue tickets", func(t *testing.T) {
 		t.Parallel()
-		h := NewEmbeddedHandler(testlog.New(t), nil, nil, nil)
+		h := NewEmbeddedHandler(testlog.New(t), &fakeServer{choices: &voicev3.VoiceChoicesResp{}})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/session/ticket", strings.NewReader(`{"transport":"text"}`)))
 		if w.Code != http.StatusServiceUnavailable {
@@ -366,17 +363,15 @@ func TestTextSessionRoute(t *testing.T) {
 
 	t.Run("unavailable without a text server", func(t *testing.T) {
 		t.Parallel()
-		handler := NewEmbeddedHandler(testlog.New(t), nil, nil, nil)
+		handler := NewEmbeddedHandler(testlog.New(t), &fakeServer{})
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text", http.NoBody))
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
-		}
+		assertErrorResponse(t, rec, http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "text voice sessions unavailable")
 	})
 
 	t.Run("requires service authorization", func(t *testing.T) {
 		t.Parallel()
-		handler, err := NewHandler(testlog.New(t), nil, nil, nil, textSessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request) error {
+		handler, err := NewHandler(testlog.New(t), nil, sessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request, SessionStart) error {
 			t.Error("text session server was called without authorization")
 			return nil
 		}))
@@ -393,12 +388,12 @@ func TestTextSessionRoute(t *testing.T) {
 	t.Run("embedded delegates", func(t *testing.T) {
 		t.Parallel()
 		called := false
-		server := textSessionServerFunc(func(_ context.Context, w http.ResponseWriter, _ *http.Request) error {
+		server := sessionServerFunc(func(_ context.Context, w http.ResponseWriter, _ *http.Request, _ SessionStart) error {
 			called = true
 			w.WriteHeader(http.StatusNoContent)
 			return nil
 		})
-		handler := NewEmbeddedHandler(testlog.New(t), nil, nil, server)
+		handler := embeddedSessions(t, server)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text", http.NoBody))
 		if !called {
@@ -428,7 +423,7 @@ func TestTextSessionRoute(t *testing.T) {
 				t.Parallel()
 				var logs bytes.Buffer
 				log := slog.New(slog.NewJSONHandler(&logs, nil))
-				handler := NewEmbeddedHandler(log, nil, nil, textSessionServerFunc(func(_ context.Context, w http.ResponseWriter, r *http.Request) error {
+				handler := NewEmbeddedHandler(log, sessionServerFunc(func(_ context.Context, w http.ResponseWriter, r *http.Request, _ SessionStart) error {
 					return tc.serve(log, w, r)
 				}))
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text", http.NoBody)
@@ -457,7 +452,7 @@ func TestTextSessionRoute(t *testing.T) {
 			t.Fatal(err)
 		}
 		called := false
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil, textSessionServerFunc(func(_ context.Context, w http.ResponseWriter, _ *http.Request) error {
+		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, sessionServerFunc(func(_ context.Context, w http.ResponseWriter, _ *http.Request, _ SessionStart) error {
 			called = true
 			w.WriteHeader(http.StatusNoContent)
 			return nil
@@ -488,7 +483,7 @@ func TestTextSessionRoute(t *testing.T) {
 			t.Fatal(err)
 		}
 		called := false
-		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, nil, nil, textSessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request) error {
+		handler, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, sessionServerFunc(func(context.Context, http.ResponseWriter, *http.Request, SessionStart) error {
 			called = true
 			return nil
 		}))

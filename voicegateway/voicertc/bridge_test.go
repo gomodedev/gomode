@@ -457,8 +457,8 @@ func newControlPeerClient(t *testing.T) *voiceRTCTestSession {
 }
 
 // newDataChannelTestSession opens a v2 data channel session on b through
-// HandleOffer, sends setup, and returns once the gateway reports session.ready,
-// with the gateway session ID.
+// HandleChoiceOffer, sends setup, and returns once the gateway reports
+// session.ready, with the gateway session ID.
 func newDataChannelTestSession(ctx context.Context, t *testing.T, b *Bridge, setup *voicev2.SessionSetup) (client *voiceRTCTestSession, sessionID string) {
 	s := newControlPeerClient(t)
 	s.messages = make(chan voiceRTCMessage, 16)
@@ -482,7 +482,7 @@ func newDataChannelTestSession(ctx context.Context, t *testing.T, b *Bridge, set
 		}
 	})
 	s.write = func(_ context.Context, data []byte) error { return dc.Send(data) }
-	answer, id, err := b.HandleOffer(ctx, gatheredOffer(ctx, t, s.pc))
+	answer, id, err := b.HandleChoiceOffer(ctx, gatheredOffer(ctx, t, s.pc), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -887,7 +887,7 @@ func TestBridge(t *testing.T) {
 		})
 	})
 
-	t.Run("ServeTextSession", func(t *testing.T) {
+	t.Run("ServeTextChoice", func(t *testing.T) {
 		t.Parallel()
 		t.Run("delivers generation failures over WebSocket", func(t *testing.T) {
 			t.Parallel()
@@ -1124,9 +1124,9 @@ func TestBridge(t *testing.T) {
 			}
 			bridge := &Bridge{log: testlog.New(t), backends: map[string]backendConnector{"default": textlessBackend{}}, choices: choices}
 			rec := httptest.NewRecorder()
-			err := bridge.ServeTextSession(t.Context(), rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody))
+			err := bridge.ServeTextChoice(t.Context(), rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody), "")
 			if err == nil {
-				t.Fatal("ServeTextSession() error = nil, want error")
+				t.Fatal("ServeTextChoice() error = nil, want error")
 			}
 			if rec.Code != http.StatusServiceUnavailable {
 				t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
@@ -1144,8 +1144,8 @@ func TestBridge(t *testing.T) {
 			t.Parallel()
 			bridge := newTestTextBridge(t, fixedConversationLLM{conv: &fakeConversation{}})
 			rec := httptest.NewRecorder()
-			if err := bridge.ServeTextSession(t.Context(), rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)); err == nil {
-				t.Fatal("ServeTextSession() error = nil, want upgrade failure")
+			if err := bridge.ServeTextChoice(t.Context(), rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody), ""); err == nil {
+				t.Fatal("ServeTextChoice() error = nil, want upgrade failure")
 			}
 			matches, err := os.ReadDir(bridge.activityLogDir)
 			if err != nil {

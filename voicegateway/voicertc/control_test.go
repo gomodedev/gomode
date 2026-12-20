@@ -90,7 +90,7 @@ func TestControlSession(t *testing.T) {
 		}
 		const origin = "https://service.example.com"
 		bridge := newTestTextBridge(t, fixedConversationLLM{conv: &fakeConversation{}})
-		h, err := voicegateway.NewHandler(testlog.New(t), []voicegateway.TrustedIssuerConfig{{Service: "example", Issuer: origin, PublicKey: encodedPublicKey}}, bridge, bridge, bridge)
+		h, err := voicegateway.NewHandler(testlog.New(t), []voicegateway.TrustedIssuerConfig{{Service: "example", Issuer: origin, PublicKey: encodedPublicKey}}, bridge)
 		if err != nil {
 			t.Fatal(err)
 		}

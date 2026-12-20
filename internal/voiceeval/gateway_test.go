@@ -87,7 +87,7 @@ func playProductionGateway(t *testing.T, s *voicetest.Scenario, rec voicetest.Re
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway := httptest.NewServer(voicegateway.NewEmbeddedHandler(log, func() voicegateway.MediaBridge { return bridge }, bridge, bridge))
+	gateway := httptest.NewServer(voicegateway.NewEmbeddedHandler(log, bridge))
 	t.Cleanup(gateway.Close)
 	recorded := map[string]string{}
 	servers := make([]Server, 0, len(s.Services))

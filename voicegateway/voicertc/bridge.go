@@ -336,7 +336,7 @@ func (b *Bridge) STUNServers() []string {
 	return slices.Clone(b.stunServers)
 }
 
-// ServeSession serves a control WebSocket; see [voicegateway.SessionServer].
+// ServeSession serves a control WebSocket; see [voicegateway.Server].
 // Its first message, session.setup or session.resume, decides whether it
 // starts a session or resumes one. It returns once the WebSocket closes or
 // another one resumes the session.
@@ -452,14 +452,8 @@ func (b *Bridge) CloseAll(ctx context.Context) {
 	}
 }
 
-// TODO(2026-12-22): delete the v2 Bridge methods from HandleOffer through
+// TODO(2026-12-22): delete the v2 Bridge methods from HandleChoiceOffer through
 // udpDiagnostics with voiceapi.ProtocolV2; see its removal condition.
-
-// HandleOffer opens a v2 data channel session on the default choice from a
-// WebRTC SDP offer and returns the SDP answer.
-func (b *Bridge) HandleOffer(ctx context.Context, sdpOffer string) (sdpAnswer, sessionID string, err error) {
-	return b.HandleChoiceOffer(ctx, sdpOffer, "")
-}
 
 // HandleChoiceOffer opens a v2 data channel session bound to the selected
 // backend. The client's "voice-gateway" data channel carries the v2 session
@@ -716,13 +710,6 @@ func (b *Bridge) Close(sessionID string) {
 			b.log.Warn("voicertc: session cleanup did not stop before close", "session", sessionID)
 		}
 	}
-}
-
-// ServeTextSession upgrades the HTTP request to a v2 client-speech text session
-// that shares the bridge's language model. When the configured backend has no
-// language model, it writes a 503 response and returns the error.
-func (b *Bridge) ServeTextSession(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
-	return b.ServeTextChoice(ctx, w, r, "")
 }
 
 // ServeTextChoice runs a v2 text session bound to the selected backend. Serve it

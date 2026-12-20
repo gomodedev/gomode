@@ -246,7 +246,7 @@ func TestIntegrationBrowserControlSession(t *testing.T) {
 // newBrowserGateway serves an empty page beside the embedded gateway handler
 // for bridge, so the page's requests are same-origin.
 func newBrowserGateway(t *testing.T, bridge *Bridge) *httptest.Server {
-	h := voicegateway.NewEmbeddedHandler(testlog.New(t), func() voicegateway.MediaBridge { return bridge }, bridge, bridge)
+	h := voicegateway.NewEmbeddedHandler(testlog.New(t), bridge)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			h.ServeHTTP(w, r)

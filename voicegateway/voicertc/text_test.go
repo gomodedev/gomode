@@ -186,7 +186,7 @@ func (protocolConversation) user(context.Context, string) (llmStep, error) {
 	}), finish: func() (llmReply, error) { return llmReply{text: "Ready"}, nil }}, nil
 }
 
-func TestServeTextSession(t *testing.T) {
+func TestServeTextChoice(t *testing.T) {
 	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
 		t.Parallel()
@@ -331,7 +331,7 @@ func TestServeTextSession(t *testing.T) {
 				bridge.log = slog.New(slog.NewTextHandler(&logs, nil))
 				done := make(chan error, 1)
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					done <- bridge.ServeTextSession(r.Context(), w, r)
+					done <- bridge.ServeTextChoice(r.Context(), w, r, "")
 				}))
 				t.Cleanup(server.Close)
 				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -480,7 +480,7 @@ func TestServeTextSession(t *testing.T) {
 				t.Cleanup(cancel)
 				llm := protocolLLMSpy{reasoning: make(chan bool, 1)}
 				bridge := newTestTextBridge(t, llm)
-				h := voicegateway.NewEmbeddedHandler(testlog.New(t), func() voicegateway.MediaBridge { return bridge }, bridge, bridge)
+				h := voicegateway.NewEmbeddedHandler(testlog.New(t), bridge)
 				server := httptest.NewServer(h)
 				t.Cleanup(server.Close)
 				// Browsers redeem a ticket; native clients name the session in the query.
@@ -620,8 +620,8 @@ func recordedSetup(t *testing.T, dir string) activitydata.Record {
 func dialTextSession(t *testing.T, bridge *Bridge) *websocket.Conn {
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := voiceapi.WithProtocolVersion(r.Context(), voiceapi.ProtocolV3)
-		if err := bridge.ServeTextSession(ctx, w, r.WithContext(ctx)); err != nil {
-			t.Errorf("ServeTextSession() error = %v", err)
+		if err := bridge.ServeTextChoice(ctx, w, r.WithContext(ctx), ""); err != nil {
+			t.Errorf("ServeTextChoice() error = %v", err)
 		}
 	}))
 	t.Cleanup(httpServer.Close)
@@ -631,7 +631,10 @@ func dialTextSession(t *testing.T, bridge *Bridge) *websocket.Conn {
 // dialTextSessionInMemory serves one text session on server and dials it over
 // client.
 func dialTextSessionInMemory(t *testing.T, bridge *Bridge, client, server net.Conn) *websocket.Conn {
-	return dialInMemory(t, bridge.ServeTextSession, client, server, nil)
+	serve := func(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
+		return bridge.ServeTextChoice(ctx, w, r, "")
+	}
+	return dialInMemory(t, serve, client, server, nil)
 }
 
 // dialInMemory serves one WebSocket with serve on server and dials it over
