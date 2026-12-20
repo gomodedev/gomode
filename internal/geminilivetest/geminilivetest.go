@@ -184,6 +184,36 @@ func (in *Interaction) Legs() <-chan *Leg { return in.legs }
 // Speak plays the tone for d on the current leg, then silence again.
 func (in *Interaction) Speak(d time.Duration) { in.voice.Speak(d) }
 
+// DropClientEvents closes the client's events channel on the current leg,
+// leaving the leg's own channel open, and returns once it closed. Gemini
+// closes the channels as it moves the media, so the client holds what it
+// would write until the next leg.
+func (in *Interaction) DropClientEvents(ctx context.Context) error {
+	in.mu.Lock()
+	leg := in.current
+	in.mu.Unlock()
+	if leg == nil {
+		return errors.New("geminilivetest: no leg")
+	}
+	leg.mu.Lock()
+	d := leg.clientEvents
+	leg.mu.Unlock()
+	if d == nil {
+		return errors.New("geminilivetest: the client opened no events channel")
+	}
+	closed := make(chan struct{})
+	d.OnClose(func() { close(closed) })
+	if err := d.Close(); err != nil {
+		return err
+	}
+	select {
+	case <-closed:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // Send writes one server event on the current leg's events channel once it
 // opens.
 func (in *Interaction) Send(ctx context.Context, event string) error {
@@ -251,6 +281,9 @@ func (in *Interaction) attach(api *webrtc.API, offer string) (string, error) {
 	pc.OnDataChannel(func(d *webrtc.DataChannel) {
 		leg.mu.Lock()
 		leg.channels = append(leg.channels, d.Label())
+		if d.Label() == eventsLabel {
+			leg.clientEvents = d
+		}
 		leg.mu.Unlock()
 		if d.Label() == eventsLabel {
 			d.OnMessage(func(m webrtc.DataChannelMessage) { in.receive(leg, m) })
@@ -328,6 +361,8 @@ type Leg struct {
 
 	mu       sync.Mutex
 	channels []string
+	// clientEvents is the client's events channel.
+	clientEvents *webrtc.DataChannel
 }
 
 // Connected is closed once the client's peer connection connects.

@@ -563,7 +563,8 @@ func TestProductionGateway(t *testing.T) {
 		for i := range catalog.Choices {
 			ids[i] = catalog.Choices[i].ID
 		}
-		if !slices.Equal(ids, []string{providerChoiceID, "production"}) || catalog.Choices[0].Media != voicev3.PeerRemoteProvider ||
+		if !slices.Equal(ids, []string{providerChoiceID, duplexChoiceID, "production"}) ||
+			catalog.Choices[0].Media != voicev3.PeerRemoteProvider || catalog.Choices[1].Media != voicev3.PeerRemoteProvider ||
 			catalog.DefaultChoiceID(voicev3.VoiceTransportText) != "production" {
 			t.Fatalf("production catalog = %+v", catalog)
 		}

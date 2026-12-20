@@ -19,7 +19,8 @@
 // media connects, and only then does the microphone track transmit. A network change resumes the
 // control WebSocket and keeps the conversation. A peer whose ICE fails after session.ready waits
 // PEER_RECOVERY_MS for the gateway's next plan, then starts a new session; before session.ready, or
-// when the plan's remote is the provider, which cannot renegotiate, it starts one at once.
+// when the plan's remote is the provider, whose connection the gateway does not see, it starts one
+// at once.
 //
 // A session whose setup has speech off (VoiceSetupPreference.speechOff) pins it when it starts, so
 // a later settings change waits for the next session. It owns speech as device speech does, so the
@@ -66,6 +67,7 @@ import com.fghbuild.voicegateway.sdk.v3.Error
 import com.fghbuild.voicegateway.sdk.v3.MessageEnvelope
 import com.fghbuild.voicegateway.sdk.v3.MessageKind
 import com.fghbuild.voicegateway.sdk.v3.PeerAnswer
+import com.fghbuild.voicegateway.sdk.v3.PeerData
 import com.fghbuild.voicegateway.sdk.v3.PeerOffer
 import com.fghbuild.voicegateway.sdk.v3.PeerOutput
 import com.fghbuild.voicegateway.sdk.v3.PeerPlan
@@ -128,6 +130,8 @@ import org.webrtc.audio.JavaAudioDeviceModule
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.Inet6Address
+import java.nio.ByteBuffer
+import java.util.Base64
 import java.util.UUID
 import kotlin.math.pow
 
@@ -329,8 +333,13 @@ internal class VoiceSession(
     // The current peer.plan; peerConnection belongs to it.
     private var planID: String? = null
 
-    // The data channels a provider plan lists, and its playback reports and peer.output state.
+    // The data channels a provider plan lists or its remote opens, and its playback reports and peer.output state.
     private val planDataChannels = mutableListOf<org.webrtc.DataChannel>()
+
+    // The current plan's open relayed channels that the client created, by label, and the gateway's peer.data held
+    // while no channel with its label is open, in order; held messages outlive a replacement plan.
+    private val relayChannels = mutableMapOf<String, org.webrtc.DataChannel>()
+    private val heldPeerData = mutableListOf<PeerData>()
     private var playbackJob: Job? = null
     private var outputMuted = false
 
@@ -689,10 +698,20 @@ internal class VoiceSession(
         providerPlan = plan.remote == PeerRemote.Provider
         lastIceGatheringState = "new"
         val iceServers = plan.iceServers.orEmpty().map { PeerConnection.IceServer.builder(it.urls).createIceServer() }
+        val relay =
+            PlanRelay(
+                attempt,
+                plan.id,
+                origin,
+                plan.dataChannels
+                    .orEmpty()
+                    .filter { it.relay == true }
+                    .map { it.label },
+            )
         val pc =
             factory.createPeerConnection(
                 PeerConnection.RTCConfiguration(iceServers),
-                createPeerConnectionObserver(attempt, plan.id, providerPlan),
+                createPeerConnectionObserver(attempt, plan.id, providerPlan, relay),
             ) ?: run {
                 setError("Failed to create PeerConnection")
                 return
@@ -708,9 +727,12 @@ internal class VoiceSession(
         } else {
             addMicrophoneTrack(factory, pc, attempt)
         }
-        // A provider plan lists the channels its offer must carry; the gateway owns what they say.
+        // A provider plan lists the channels its offer must carry; the client relays those it marks relayed, and the
+        // remote end owns the others.
         for (planned in plan.dataChannels.orEmpty()) {
-            planDataChannels += checkNotNull(pc.createDataChannel(planned.label, org.webrtc.DataChannel.Init()))
+            val dc = checkNotNull(pc.createDataChannel(planned.label, org.webrtc.DataChannel.Init()))
+            planDataChannels += dc
+            if (planned.label in relay.labels) dc.registerObserver(relayObserver(relay, dc, own = true))
         }
         if (providerPlan) startPlaybackReports(attempt, pc, plan.id)
         try {
@@ -753,6 +775,70 @@ internal class VoiceSession(
             json.encodeToString(PeerOffer.serializer(), PeerOffer(MessageKind.PeerOffer, plan.id, sdp)),
             VOICE_MESSAGE_DELIVERY_ERROR,
         )
+    }
+
+    // The relayed channels of one plan, which send what they receive to the gateway over origin.
+    private class PlanRelay(
+        val attempt: Long,
+        val plan: String,
+        val origin: ControlChannel,
+        val labels: List<String>,
+    )
+
+    // Relays what dc, a channel of relay's plan, receives as peer.data while the plan is current. The client's own
+    // channel also flushes the held peer.data for its label once it opens. Callbacks run on WebRTC's signaling
+    // thread, so they copy what they need and hand it to the session's scope, which keeps their order.
+    private fun relayObserver(
+        relay: PlanRelay,
+        dc: org.webrtc.DataChannel,
+        own: Boolean,
+    ) = object : org.webrtc.DataChannel.Observer {
+        override fun onBufferedAmountChange(previousAmount: Long) = Unit
+
+        override fun onStateChange() {
+            if (!own) return
+            scope.launch {
+                if (!ownsAttempt(relay.attempt) || planID != relay.plan) return@launch
+                if (dc.state() != org.webrtc.DataChannel.State.OPEN) return@launch
+                val label = dc.label()
+                relayChannels[label] = dc
+                val held = heldPeerData.filter { it.label == label }
+                heldPeerData.removeAll { it.label == label }
+                held.forEach { writeText(dc, it.data) }
+            }
+        }
+
+        override fun onMessage(buffer: org.webrtc.DataChannel.Buffer) {
+            val bytes = ByteArray(buffer.data.remaining())
+            buffer.data.get(bytes)
+            val binary = buffer.binary
+            scope.launch {
+                if (!ownsAttempt(relay.attempt) || planID != relay.plan) return@launch
+                val msg =
+                    if (binary) {
+                        PeerData(MessageKind.PeerData, dc.label(), Base64.getEncoder().encodeToString(bytes), true)
+                    } else {
+                        PeerData(MessageKind.PeerData, dc.label(), bytes.toString(Charsets.UTF_8))
+                    }
+                sendOn(relay.origin, json.encodeToString(PeerData.serializer(), msg), VOICE_MESSAGE_DELIVERY_ERROR)
+            }
+        }
+    }
+
+    // Writes the gateway's peer.data on the current plan's open channel with its label, or holds it until one opens:
+    // a provider that moves the media closes the channel before the replacement plan arrives.
+    private fun writePeerData(msg: PeerData) {
+        val dc = relayChannels[msg.label]
+        if (dc?.state() == org.webrtc.DataChannel.State.OPEN) writeText(dc, msg.data) else heldPeerData += msg
+    }
+
+    private fun writeText(
+        dc: org.webrtc.DataChannel,
+        text: String,
+    ) {
+        if (!dc.send(org.webrtc.DataChannel.Buffer(ByteBuffer.wrap(text.toByteArray(Charsets.UTF_8)), false))) {
+            Log.w(TAG, "Relayed message on ${dc.label()} not sent")
+        }
     }
 
     // Applies the gateway's answer to the current plan's offer; an answer to a replaced plan has no
@@ -825,6 +911,7 @@ internal class VoiceSession(
         attempt: Long,
         plan: String,
         provider: Boolean,
+        relay: PlanRelay,
     ) = object : PeerConnection.Observer {
         private val network = networkMonitor.network.value
 
@@ -847,8 +934,8 @@ internal class VoiceSession(
                     PeerConnection.IceConnectionState.DISCONNECTED,
                     -> {
                         if (!voiceState.value.connected || provider) {
-                            // Before session.ready no conversation is at stake, and a provider cannot
-                            // renegotiate, so the gateway sends no new plan: start over.
+                            // Before session.ready no conversation is at stake, and the gateway does not see a
+                            // provider remote's connection, so it sends no new plan when it fails: start over.
                             scheduleReconnect("WebRTC ICE $state", recoveryDelayMs(state))
                         } else if (peerRecoveryJob == null) {
                             // The gateway sends a new plan when its end of the peer fails; without one, start over.
@@ -898,7 +985,15 @@ internal class VoiceSession(
 
         override fun onRemoveStream(stream: MediaStream) = Unit
 
-        override fun onDataChannel(dc: org.webrtc.DataChannel) = Unit
+        // The remote end may open its own channel with a relayed label, as Gemini does for its events. The observer
+        // registers at once, so no message arrives before it.
+        override fun onDataChannel(dc: org.webrtc.DataChannel) {
+            val relayed = dc.label() in relay.labels
+            if (relayed) dc.registerObserver(relayObserver(relay, dc, own = false))
+            scope.launch {
+                if (current()) planDataChannels += dc else dc.dispose()
+            }
+        }
 
         override fun onRenegotiationNeeded() = Unit
 
@@ -1197,6 +1292,7 @@ internal class VoiceSession(
         channel = null
         current?.close()
         releasePeer()
+        heldPeerData.clear()
     }
 
     private fun releasePeer() {
@@ -1211,6 +1307,7 @@ internal class VoiceSession(
         playbackJob = null
         stopMicLevelMonitoring()
         closePeerConnection()
+        relayChannels.clear()
         planDataChannels.forEach { it.dispose() }
         planDataChannels.clear()
         localAudioTrack?.dispose()
@@ -1442,6 +1539,10 @@ internal class VoiceSession(
 
                 MessageKind.PeerOutput -> {
                     applyPeerOutput(json.decodeFromString(PeerOutput.serializer(), text))
+                }
+
+                MessageKind.PeerData -> {
+                    writePeerData(json.decodeFromString(PeerData.serializer(), text))
                 }
 
                 MessageKind.SessionUsage -> {

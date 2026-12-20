@@ -1,7 +1,8 @@
-// A provider-media choice streams Android's WebRTC peer to fake or opted-in real GPT-Live: playback, muting, tools.
+// Android provider media to fake or opted-in GPT-Live and Gemini: playback, muting, tools, relay, renegotiation.
 package com.fghbuild.gomode.voice
 
 import android.Manifest
+import android.os.SystemClock
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,6 +17,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import androidx.test.uiautomator.UiDevice
+import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.MainActivity
 import com.fghbuild.gomode.ModelAcceptance
 import com.fghbuild.gomode.data.SettingsRepository
@@ -32,6 +34,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,10 +47,12 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
-// The fixture's production gateway offers "production-live", whose media peer reaches a fake GPT-Live endpoint
-// directly, or OpenAI with the fixture's -live-provider; the fixture relays the control WebSocket to record the
-// playback reports and the speech events.
+// The fixture's production gateway offers "production-live" and "production-duplex", whose media peers reach fake
+// GPT-Live and Gemini Live Interactions endpoints directly, or the provider the fixture's -live-provider names; the
+// fixture relays the control WebSocket to record the playback reports and the speech events.
 @RunWith(AndroidJUnit4::class)
 class ProviderMediaSessionTest {
     @get:Rule
@@ -110,19 +115,81 @@ class ProviderMediaSessionTest {
             assertFalse("Muted output must not be audible: $unmuted", unmuted.getBoolean("audible"))
         }
 
+    // Gemini marks its events channel relayed: the provider calls a tool on the channel it opens, reads the result on
+    // the app's, then asks for a new connection to the same interaction, over which it speaks.
+    @Test
+    fun relayedEventsCarryAToolCallAcrossARenegotiation() =
+        withProviderSession(DUPLEX_CHOICE) { session ->
+            awaitFixture { it.getInt("providerConnections") == 1 && it.getLong("providerMicrophonePackets") > 0 }
+            assertEquals(listOf("events"), strings(fixtureStats().getJSONArray("providerDataChannels")))
+            val call =
+                JSONObject()
+                    .put("event_type", "function_call")
+                    .put("call_id", "c1")
+                    .put("name", DISPATCH_TOOL)
+                    .put(
+                        "arguments",
+                        JSONObject().put("kind", "mcp").put("tool", SECRET_WORD_TOOL).put("arguments", JSONObject()),
+                    )
+            fixtureRequest("/fixture/provider-event", "POST", call.toString())
+            awaitFixture { "function_result" in strings(it.getJSONArray("providerEvents")) }
+            assertTrue(SECRET_WORD_TOOL in strings(fixtureStats().getJSONArray("mcpToolCalls")))
+
+            fixtureRequest("/fixture/provider-event", "POST", """{"event_type":"interaction.requires_reconnection"}""")
+            awaitFixture { it.getInt("providerConnections") == 2 && it.getLong("providerMicrophonePackets") > 0 }
+            // The replacement plan's playback reports drive the speech events.
+            val before = speechKinds(fixtureStats()).size
+            fixtureRequest("/fixture/provider-speak", "POST", """{"milliseconds":1500}""")
+            awaitState(session) { it.speaking }
+            awaitState(session) { !it.speaking }
+            assertEquals(listOf("speech.started", "speech.ended"), speechKinds(fixtureStats()).drop(before))
+        }
+
+    // Gemini closes the events channels as it moves the media, before the gateway's replacement plan reaches the app: a
+    // tool result the gateway relays in between waits for the next connection's channel.
+    @Test
+    fun relayHoldsGatewayDataWhileTheChannelIsClosed() =
+        withProviderSession(DUPLEX_CHOICE) { _ ->
+            awaitFixture {
+                it.getInt("providerConnections") == 1 &&
+                    "events" in strings(it.getJSONArray("providerDataChannels"))
+            }
+            fixtureRequest("/fixture/provider-drop-events", "POST")
+            val data = fixtureStats().getInt("providerGatewayData")
+            val call =
+                JSONObject()
+                    .put("event_type", "function_call")
+                    .put("call_id", "c1")
+                    .put("name", DISPATCH_TOOL)
+                    .put(
+                        "arguments",
+                        JSONObject().put("kind", "mcp").put("tool", SECRET_WORD_TOOL).put("arguments", JSONObject()),
+                    )
+            fixtureRequest("/fixture/provider-event", "POST", call.toString())
+            // The gateway sends the replacement plan after the result on the same WebSocket, so the app handles the
+            // result first.
+            awaitFixture { it.getInt("providerGatewayData") > data }
+            fixtureRequest("/fixture/provider-event", "POST", """{"event_type":"interaction.requires_reconnection"}""")
+            awaitFixture {
+                it.getInt("providerConnections") == 2 &&
+                    "function_result" in strings(it.getJSONArray("providerEvents"))
+            }
+        }
+
     // Bills OpenAI for under a minute of GPT-Live. Start the fixture with real provider media and forward its port:
-    //   go run ./internal/cmd/android-voice-fixture -live-provider -rtc-ip 10.0.2.2 -production-addr 127.0.0.1:18731
+    //   go run ./internal/cmd/android-voice-fixture -live-provider openai -rtc-ip 10.0.2.2 \
+    //     -production-addr 127.0.0.1:18731
     //   adb reverse tcp:18731 tcp:18731
     // then run this method with the instrumentation arguments productionGatewayBaseUrl=http://localhost:18731 and
-    // gomodeLiveProvider=true. The fixture relays a typed user.message, since the app sends none with gateway speech
+    // gomodeLiveProvider=openai. The fixture relays a typed user.message, since the app sends none with gateway speech
     // input; the model calls the fixture's secret-word tool through the service catalog and says the word. The
     // panel's screenshot lands in the app's external files directory, which connectedDebugAndroidTest removes when
     // it uninstalls the app; to keep it, install the debug and androidTest APKs and run `adb shell am instrument -w
-    // -e class <this method> -e productionGatewayBaseUrl ... -e gomodeLiveProvider true <GoModeTestRunner>`.
+    // -e class <this method> -e productionGatewayBaseUrl ... -e gomodeLiveProvider openai <GoModeTestRunner>`.
     @ModelAcceptance
     @Test
     fun liveProviderSpeaksCallsAToolAndReportsSessionTime() {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("gomodeLiveProvider") == "true")
+        assumeTrue(InstrumentationRegistry.getArguments().getString("gomodeLiveProvider") == "openai")
         withProviderSession { session ->
             val before = speechKinds(fixtureStats()).size
             val request =
@@ -152,6 +219,39 @@ class ProviderMediaSessionTest {
             assertTrue("No catalog dispatch: ${state.toolHistory}", state.toolHistory.any { it.name == DISPATCH_TOOL })
             assertTrue("No MCP call: $calls", (0 until calls.length()).any { calls.getString(it) == SECRET_WORD_TOOL })
             capturePanel(session, "provider-media-live.png")
+        }
+    }
+
+    // Bills Gemini for under a minute of Gemini Live Duplex. Start the fixture as for the GPT-Live case above with
+    // `-live-provider gemini` and GEMINI_API_KEY, and run this method with gomodeLiveProvider=gemini. The model takes
+    // speech only: the app hears a spoken request for an access code through its stream input, and both transcripts
+    // cross the relayed events channel. The app does not play the reply while it hears a stream, so no speech events
+    // follow.
+    @ModelAcceptance
+    @Test
+    fun liveDuplexHearsSpeechAndAnswers() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("gomodeLiveProvider") == "gemini")
+        val input =
+            (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as GoModeApplication)
+                .voiceAudioInput
+        withProviderSession(DUPLEX_CHOICE) { session ->
+            input.offer(PcmStream(fixtureBytes("/fixture/provider-speech")))
+            try {
+                val state =
+                    withTimeout(LIVE_TIMEOUT_MS) {
+                        session.state.first {
+                            check(it.failure == null) { "Voice session failed: ${it.failure}" }
+                            TranscriptSpeaker.USER in it.transcript.map { entry -> entry.speaker } &&
+                                it.transcript.any { entry ->
+                                    entry.speaker == TranscriptSpeaker.ASSISTANT && entry.text.isNotBlank()
+                                }
+                        }
+                    }
+                Log.i("ProviderMediaSessionTest", "transcript: ${state.transcript}")
+                Log.i("ProviderMediaSessionTest", "tools: ${state.toolHistory}")
+            } finally {
+                input.offer(null)
+            }
         }
     }
 
@@ -195,55 +295,56 @@ class ProviderMediaSessionTest {
     }
 
     // Connects a session to the production gateway's provider-media choice, runs body, and closes it.
-    private fun withProviderSession(body: suspend (VoiceSession) -> Unit) =
-        runBlocking {
-            val context = InstrumentationRegistry.getInstrumentation().targetContext
-            val repository = SettingsRepository(MemoryPreferences())
-            repository.addService("fixture", productionBaseUrl)
-            repository.updateVoiceChoice(productionBaseUrl, PROVIDER_CHOICE) {
-                it.copy(preference = it.preference.copy(mode = VoiceSetupMode.ALL_IN_ONE))
-            }
-            repository.settings.first { it.activeServiceURL == productionBaseUrl }
-            val activity = ActivityScenario.launch(MainActivity::class.java)
-            val pages = ServiceShellOwner(context, repository, glassesExtensions = { null })
-            val conversation =
-                VoiceConversation(repository, ServiceSettingsClient(), pages.catalog, PhoneNotifications()) {
-                    pages.entries
-                }
-            val session =
-                VoiceSession(
-                    context,
-                    repository,
-                    conversation,
-                    "en-US",
-                    VoiceIssues(),
-                    thinkingEarcon =
-                        object : ThinkingEarcon {
-                            override fun setThinking(active: Boolean) = Unit
-                        },
-                )
-            try {
-                withTimeout(TIMEOUT_MS) {
-                    withContext(Dispatchers.Main) { pages.prepareCall(repository.settings.value) {} }
-                }
-                activity.onActivity { session.connect() }
-                val ready = awaitState(session) { it.connected || it.failure != null }
-                assertNull(ready.failure)
-                body(session)
-                assertNull(session.state.value.failure)
-            } finally {
-                withContext(Dispatchers.Main) {
-                    session.close()
-                    pages.close()
-                }
-                activity.close()
-            }
+    private fun withProviderSession(
+        choice: String = PROVIDER_CHOICE,
+        body: suspend (VoiceSession) -> Unit,
+    ) = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val repository = SettingsRepository(MemoryPreferences())
+        repository.addService("fixture", productionBaseUrl)
+        repository.updateVoiceChoice(productionBaseUrl, choice) {
+            it.copy(preference = it.preference.copy(mode = VoiceSetupMode.ALL_IN_ONE))
         }
-
-    private fun speechKinds(stats: JSONObject): List<String> {
-        val kinds = stats.getJSONArray("providerSpeech")
-        return (0 until kinds.length()).map { kinds.getString(it) }
+        repository.settings.first { it.activeServiceURL == productionBaseUrl }
+        val activity = ActivityScenario.launch(MainActivity::class.java)
+        val pages = ServiceShellOwner(context, repository, glassesExtensions = { null })
+        val conversation =
+            VoiceConversation(repository, ServiceSettingsClient(), pages.catalog, PhoneNotifications()) {
+                pages.entries
+            }
+        val session =
+            VoiceSession(
+                context,
+                repository,
+                conversation,
+                "en-US",
+                VoiceIssues(),
+                thinkingEarcon =
+                    object : ThinkingEarcon {
+                        override fun setThinking(active: Boolean) = Unit
+                    },
+            )
+        try {
+            withTimeout(TIMEOUT_MS) {
+                withContext(Dispatchers.Main) { pages.prepareCall(repository.settings.value) {} }
+            }
+            activity.onActivity { session.connect() }
+            val ready = awaitState(session) { it.connected || it.failure != null }
+            assertNull(ready.failure)
+            body(session)
+            assertNull(session.state.value.failure)
+        } finally {
+            withContext(Dispatchers.Main) {
+                session.close()
+                pages.close()
+            }
+            activity.close()
+        }
     }
+
+    private fun speechKinds(stats: JSONObject): List<String> = strings(stats.getJSONArray("providerSpeech"))
+
+    private fun strings(array: JSONArray): List<String> = (0 until array.length()).map { array.getString(it) }
 
     private suspend fun awaitState(
         session: VoiceSession,
@@ -262,6 +363,19 @@ class ProviderMediaSessionTest {
         }
 
     private suspend fun fixtureStats(): JSONObject = JSONObject(fixtureRequest("/fixture/stats", "GET"))
+
+    private suspend fun fixtureBytes(path: String): ByteArray =
+        withContext(Dispatchers.IO) {
+            val connection = URL(productionBaseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = TIMEOUT_MS.toInt()
+                connection.readTimeout = TIMEOUT_MS.toInt()
+                check(connection.responseCode == HttpURLConnection.HTTP_OK) { "$path: HTTP ${connection.responseCode}" }
+                connection.inputStream.use { it.readBytes() }
+            } finally {
+                connection.disconnect()
+            }
+        }
 
     private suspend fun fixtureRequest(
         path: String,
@@ -300,6 +414,7 @@ class ProviderMediaSessionTest {
         const val LIVE_TIMEOUT_MS = 45_000L
         const val SECRET_WORD_TOOL = "fixture_secret_word"
         const val PROVIDER_CHOICE = "production-live"
+        const val DUPLEX_CHOICE = "production-duplex"
         val RECEIVER_COUNTERS =
             listOf(
                 "jitterBufferEmittedCount",
@@ -308,5 +423,38 @@ class ProviderMediaSessionTest {
                 "concealedSamples",
                 "totalSamplesReceived",
             )
+    }
+}
+
+// Plays pcm, 16 kHz mono 16-bit little-endian, in real-time 10 ms frames as a microphone does, then silence until
+// closed.
+private class PcmStream(
+    private val pcm: ByteArray,
+) : VoiceAudioSource.Stream {
+    override fun open(
+        sink: PcmSink,
+        onEnd: () -> Unit,
+    ): AutoCloseable {
+        val running = AtomicBoolean(true)
+        val frames =
+            thread(name = "pcm-stream") {
+                val frame = ByteArray(VOICE_AUDIO_RATE_HZ / 100 * 2)
+                var offset = 0
+                var deadline = SystemClock.elapsedRealtime()
+                while (running.get()) {
+                    frame.fill(0)
+                    val n = minOf(frame.size, pcm.size - offset)
+                    if (n > 0) pcm.copyInto(frame, 0, offset, offset + n)
+                    offset += n
+                    sink.write(frame, frame.size)
+                    deadline += 10
+                    val wait = deadline - SystemClock.elapsedRealtime()
+                    if (wait > 0) Thread.sleep(wait)
+                }
+            }
+        return AutoCloseable {
+            running.set(false)
+            frames.join()
+        }
     }
 }

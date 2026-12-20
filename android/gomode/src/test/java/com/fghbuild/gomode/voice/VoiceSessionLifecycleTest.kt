@@ -163,17 +163,7 @@ class VoiceSessionLifecycleTest {
                 invoke(session)
             }
             runCurrent()
-            val observer =
-                VoiceSession::class.java
-                    .getDeclaredMethod(
-                        "createPeerConnectionObserver",
-                        Long::class.javaPrimitiveType,
-                        String::class.java,
-                        Boolean::class.javaPrimitiveType,
-                    ).run {
-                        isAccessible = true
-                        invoke(session, 0L, "plan", false) as PeerConnection.Observer
-                    }
+            val observer = peerObserver(session, provider = false)
             val connectivity = shadowOf(context.getSystemService(ConnectivityManager::class.java))
             val callback = connectivity.networkCallbacks.single()
             val wifi = ShadowNetwork.newInstance(41)
@@ -203,8 +193,8 @@ class VoiceSessionLifecycleTest {
             session.close()
         }
 
-    // A ready session's gateway peer waits for the gateway's next plan; a provider cannot renegotiate, so its peer's
-    // failure starts a new session at once.
+    // A ready session's gateway peer waits for the gateway's next plan; the gateway does not see a provider peer's
+    // connection, so its failure starts a new session at once.
     @Test
     fun aFailedProviderPeerStartsOverAtOnce() =
         runTest {
@@ -218,17 +208,7 @@ class VoiceSessionLifecycleTest {
                     val state = get(session) as MutableStateFlow<VoiceState>
                     state.value = VoiceState(connected = true)
                 }
-                val observer =
-                    VoiceSession::class.java
-                        .getDeclaredMethod(
-                            "createPeerConnectionObserver",
-                            Long::class.javaPrimitiveType,
-                            String::class.java,
-                            Boolean::class.javaPrimitiveType,
-                        ).run {
-                            isAccessible = true
-                            invoke(session, 0L, "plan", provider) as PeerConnection.Observer
-                        }
+                val observer = peerObserver(session, provider)
                 observer.onIceConnectionChange(PeerConnection.IceConnectionState.FAILED)
                 runCurrent()
                 assertEquals(
@@ -1483,6 +1463,32 @@ class VoiceSessionLifecycleTest {
         override fun dispose() {
             disposed = true
         }
+    }
+
+    // The observer of the waiting peer's plan, "plan" of attempt 0, which relays no channel; its control channel is
+    // never dialed.
+    private fun peerObserver(
+        session: VoiceSession,
+        provider: Boolean,
+    ): PeerConnection.Observer {
+        val relayClass = Class.forName(VoiceSession::class.java.name + "\$PlanRelay")
+        val origin = ControlChannel(CoroutineScope(Dispatchers.Main), { error("not dialed") }, IgnoredControlEvents)
+        val relay =
+            relayClass.declaredConstructors.single().run {
+                isAccessible = true
+                newInstance(0L, "plan", origin, emptyList<String>())
+            }
+        return VoiceSession::class.java
+            .getDeclaredMethod(
+                "createPeerConnectionObserver",
+                Long::class.javaPrimitiveType,
+                String::class.java,
+                Boolean::class.javaPrimitiveType,
+                relayClass,
+            ).run {
+                isAccessible = true
+                invoke(session, 0L, "plan", provider, relay) as PeerConnection.Observer
+            }
     }
 
     private fun attachWaitingPeer(

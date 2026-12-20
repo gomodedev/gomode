@@ -72,10 +72,18 @@ type fixtureStats struct {
 	ProductionMicrophoneRates []int `json:"productionMicrophoneRates"`
 
 	// ProviderDataChannels lists the labels of the data channels the client
-	// opened on the latest fake provider session, and
+	// opened on its latest peer connection to a fake provider, and
 	// ProviderMicrophonePackets counts its microphone RTP packets.
 	ProviderDataChannels      []string `json:"providerDataChannels"`
 	ProviderMicrophonePackets int64    `json:"providerMicrophonePackets"`
+	// ProviderConnections counts the offers the latest fake Gemini
+	// interaction answered, and ProviderEvents lists the event_type of each
+	// event the client wrote to it, in order.
+	ProviderConnections int      `json:"providerConnections"`
+	ProviderEvents      []string `json:"providerEvents"`
+	// ProviderGatewayData counts the peer.data messages the gateway sent to
+	// the client on provider-media sessions.
+	ProviderGatewayData int `json:"providerGatewayData"`
 	// ProviderPlaybackReports counts the peer.playback messages of
 	// provider-media sessions; ProviderPlayback is the latest one.
 	ProviderPlaybackReports int            `json:"providerPlaybackReports"`

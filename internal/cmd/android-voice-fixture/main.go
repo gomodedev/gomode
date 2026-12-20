@@ -56,9 +56,10 @@ type fixture struct {
 	rtc     bool
 	// provider relays the production gateway's provider-media choice.
 	provider *providerRelay
-	// liveProvider sends the provider-media choice to OpenAI instead of the
-	// fake; ProviderMediaSessionTest's @ModelAcceptance case needs it.
-	liveProvider bool
+	// liveProvider, "openai" or "gemini", sends that provider's provider-media
+	// choice to it instead of the fake; ProviderMediaSessionTest's
+	// @ModelAcceptance cases need it.
+	liveProvider string
 }
 
 // waitLocked returns with f.mu held, reporting false when the client abandons
@@ -144,6 +145,9 @@ binding.then(document => {
 	mux.HandleFunc("POST /fixture/provider-speak", f.withProvider((*providerRelay).handleSpeak))
 	mux.HandleFunc("POST /fixture/provider-cancel", f.withProvider((*providerRelay).handleCancel))
 	mux.HandleFunc("POST /fixture/provider-message", f.withProvider((*providerRelay).handleMessage))
+	mux.HandleFunc("POST /fixture/provider-event", f.withProvider((*providerRelay).handleEvent))
+	mux.HandleFunc("GET /fixture/provider-speech", f.withProvider((*providerRelay).handleSpeech))
+	mux.HandleFunc("POST /fixture/provider-drop-events", f.withProvider((*providerRelay).handleDropEvents))
 	mux.HandleFunc("GET /fixture/frontend", f.handleFrontend)
 	mux.HandleFunc("POST /fixture/frontend-published", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
@@ -605,11 +609,9 @@ func (f *fixture) handleStats(w http.ResponseWriter, _ *http.Request) {
 	provider := f.provider
 	f.mu.Unlock()
 	stats.ProviderDataChannels = []string{}
+	stats.ProviderEvents = []string{}
 	if provider != nil {
-		if s := provider.latest(); s != nil {
-			stats.ProviderDataChannels = s.DataChannels()
-			stats.ProviderMicrophonePackets = s.MicrophonePackets()
-		}
+		provider.record(&stats)
 	}
 	f.writeJSON(w, stats)
 }
@@ -908,7 +910,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:0", "listen address")
 	productionAddr := flag.String("production-addr", "127.0.0.1:0", "production gateway listen address")
 	rtcIP := flag.String("rtc-ip", "", "host candidate address visible from the emulator (10.0.2.2)")
-	liveProvider := flag.Bool("live-provider", false, "send the provider-media choice to OpenAI with OPENAI_API_KEY, billing it")
+	liveProvider := flag.String("live-provider", "", "send this provider's provider-media choice to it, billing it: openai with OPENAI_API_KEY or gemini with GEMINI_API_KEY")
 	flag.Parse()
 	f := &fixture{rtcIP: *rtcIP, liveProvider: *liveProvider}
 	// The recorder exposes the bridge's session cleanup causes to tests. genai and

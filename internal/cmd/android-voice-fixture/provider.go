@@ -1,4 +1,4 @@
-// Fakes or reaches GPT-Live for the production gateway's provider-media choice and records what its Android clients send.
+// Fakes or reaches GPT-Live and Gemini for the production gateway's provider-media choices; records what clients send.
 
 // Copyright 2026 Marc-Antoine Ruel. All Rights Reserved. Use of this
 // source code is governed by the GNU Affero General Public License v3 that
@@ -11,6 +11,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -20,78 +21,201 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/maruel/genai/base"
+	"github.com/maruel/genai/scoreboard"
+	"github.com/maruel/genai/smoke"
 
+	"github.com/gomodedev/gomode/internal/geminilivetest"
 	"github.com/gomodedev/gomode/internal/gptlivetest"
 	"github.com/gomodedev/gomode/voicegateway"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
-// providerChoiceID is the production gateway's realtime choice whose media
-// peer connects the app straight to the provider.
-const providerChoiceID = "production-live"
+// The production gateway's realtime choices whose media peer connects the app
+// straight to the provider: GPT-Live, and Gemini Live Duplex, whose events
+// channel the app relays.
+const (
+	providerChoiceID = "production-live"
+	duplexChoiceID   = "production-duplex"
+)
 
-// providerChoice is the realtime choice that streams media to GPT-Live
+// providerChoices are the realtime choices that stream media to the provider
 // instead of through the gateway.
-func providerChoice() voicegateway.RealtimeConfig {
-	return voicegateway.RealtimeConfig{
-		ID: providerChoiceID, Label: "Fixture live",
-		Provider: "openai", Model: "gpt-live-1.2",
-		Media: voicegateway.RealtimeMediaProvider,
+func providerChoices() []voicegateway.RealtimeConfig {
+	return []voicegateway.RealtimeConfig{
+		{
+			ID: providerChoiceID, Label: "Fixture live",
+			Provider: "openai", Model: "gpt-live-1.2",
+			Media: voicegateway.RealtimeMediaProvider,
+		},
+		{
+			ID: duplexChoiceID, Label: "Fixture duplex",
+			Provider: "gemini", Model: "gemini-live-duplex-1",
+			Media: voicegateway.RealtimeMediaProvider,
+		},
 	}
+}
+
+// providerMedia is the fake provider's end of the app's latest provider peer
+// connection.
+type providerMedia interface {
+	DataChannels() []string
+	MicrophonePackets() int64
+}
+
+// providerSpeaker is the latest fake provider session or interaction, which
+// plays its tone on request.
+type providerSpeaker interface {
+	Speak(d time.Duration)
 }
 
 // providerRelay relays the control WebSocket of provider-media sessions, so
 // tests read the peer.playback reports the app sends and the speech events the
 // gateway derives from them, and inject client messages. It runs the fake
-// GPT-Live endpoint unless the fixture reaches OpenAI.
+// GPT-Live and Gemini Live Interactions endpoints, except for the provider the
+// fixture reaches.
 type providerRelay struct {
 	fixture *fixture
 	// live is the fake GPT-Live endpoint, nil when genai reaches OpenAI.
 	live *gptlivetest.Server
+	// gemini is the fake Live Interactions endpoint, nil when genai reaches
+	// Gemini.
+	gemini *geminilivetest.Server
 	// inner serves the production gateway API for the relay to dial.
 	inner *http.Server
 	url   string
 
-	// wg owns the session collector and the inner server's goroutine.
-	wg sync.WaitGroup
+	// cancel stops the collectors, which wg owns with the inner server's
+	// goroutine.
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
 
 	mu      sync.Mutex
-	session *gptlivetest.Session
+	media   providerMedia
+	speaker providerSpeaker
+	// interaction is the latest fake Gemini interaction; connections counts
+	// the offers it answered and events lists the event_type of each event
+	// the app wrote to it, in order.
+	interaction *geminilivetest.Interaction
+	connections int
+	events      []string
 	// gateway is the relay's connection to the production gateway for the
 	// latest provider-media session.
 	gateway *websocket.Conn
 }
 
-// newProviderRelay starts the fake provider and sends genai's requests for
-// api.openai.com to it, with a fixture key. With f.liveProvider, genai reaches
-// OpenAI with the environment's OPENAI_API_KEY instead, billing it.
-func newProviderRelay(f *fixture) (*providerRelay, error) {
-	if f.liveProvider {
-		if os.Getenv("OPENAI_API_KEY") == "" {
-			return nil, errors.New("-live-provider requires OPENAI_API_KEY")
-		}
-		return &providerRelay{fixture: f}, nil
+// newProviderRelay starts the fake providers and sends genai's requests for
+// api.openai.com and generativelanguage.googleapis.com to them, with fixture
+// keys. With f.liveProvider set to "openai" or "gemini", genai reaches that
+// provider with the environment's OPENAI_API_KEY or GEMINI_API_KEY instead,
+// billing it.
+func newProviderRelay(ctx context.Context, f *fixture) (*providerRelay, error) {
+	if f.liveProvider != "" && f.liveProvider != "openai" && f.liveProvider != "gemini" {
+		return nil, fmt.Errorf("-live-provider %q: want openai or gemini", f.liveProvider)
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	p := &providerRelay{fixture: f, cancel: cancel}
+	redirect := &hostRedirect{hosts: map[string]http.RoundTripper{}, other: base.DefaultTransport}
+	for _, provider := range []struct {
+		name, env, host string
+		start           func() (http.RoundTripper, error)
+	}{
+		{"openai", "OPENAI_API_KEY", "api.openai.com", func() (http.RoundTripper, error) { return p.startLive(f) }},
+		{"gemini", "GEMINI_API_KEY", "generativelanguage.googleapis.com", func() (http.RoundTripper, error) { return p.startGemini(ctx, f) }},
+	} {
+		if f.liveProvider == provider.name {
+			if os.Getenv(provider.env) == "" {
+				return nil, errors.Join(fmt.Errorf("-live-provider %s requires %s", provider.name, provider.env), p.close())
+			}
+			continue
+		}
+		t, err := provider.start()
+		if err == nil {
+			err = os.Setenv(provider.env, "fixture-key")
+		}
+		if err != nil {
+			return nil, errors.Join(err, p.close())
+		}
+		redirect.hosts[provider.host] = t
+	}
+	base.DefaultTransport = redirect
+	return p, nil
+}
+
+// startLive starts the fake GPT-Live endpoint and collects its sessions.
+func (p *providerRelay) startLive(f *fixture) (http.RoundTripper, error) {
 	live, err := gptlivetest.New(f.log)
 	if err != nil {
 		return nil, err
 	}
-	base.DefaultTransport = &openAIRedirect{openai: live.Transport(), other: base.DefaultTransport}
-	if err := os.Setenv("OPENAI_API_KEY", "fixture-key"); err != nil {
-		live.Close()
-		return nil, err
-	}
-	p := &providerRelay{fixture: f, live: live}
+	p.live = live
 	// live.Close closes Sessions, which ends the collector.
 	p.wg.Go(func() {
 		for s := range live.Sessions() {
 			p.mu.Lock()
-			p.session = s
+			p.media, p.speaker = s, s
 			p.mu.Unlock()
 		}
 	})
-	return p, nil
+	return live.Transport(), nil
+}
+
+// startGemini starts the fake Live Interactions endpoint and collects its
+// interactions, their peer connections and the events the app writes.
+func (p *providerRelay) startGemini(ctx context.Context, f *fixture) (http.RoundTripper, error) {
+	g, err := geminilivetest.New(f.log)
+	if err != nil {
+		return nil, err
+	}
+	p.gemini = g
+	// g.Close closes Interactions, which ends the collector; ctx ends the
+	// collectors of each interaction.
+	p.wg.Go(func() {
+		for in := range g.Interactions() {
+			p.mu.Lock()
+			p.interaction, p.speaker, p.connections, p.events = in, in, 0, nil
+			p.mu.Unlock()
+			p.wg.Go(func() { p.collectLegs(ctx, in) })
+			p.wg.Go(func() { p.collectEvents(ctx, in) })
+		}
+	})
+	return g.Transport(), nil
+}
+
+func (p *providerRelay) collectLegs(ctx context.Context, in *geminilivetest.Interaction) {
+	for {
+		select {
+		case leg := <-in.Legs():
+			p.mu.Lock()
+			if p.interaction == in {
+				p.media = leg
+				p.connections++
+			}
+			p.mu.Unlock()
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (p *providerRelay) collectEvents(ctx context.Context, in *geminilivetest.Interaction) {
+	for {
+		b, err := in.Read(ctx)
+		if err != nil {
+			return
+		}
+		var ev struct {
+			EventType string `json:"event_type"`
+		}
+		if json.Unmarshal(b, &ev) != nil {
+			continue
+		}
+		p.mu.Lock()
+		if p.interaction == in {
+			p.events = append(p.events, ev.EventType)
+		}
+		p.mu.Unlock()
+	}
 }
 
 // serveInner serves gateway, the production gateway API, on a loopback port
@@ -115,6 +239,10 @@ func (p *providerRelay) close() error {
 	if p.live != nil {
 		p.live.Close()
 	}
+	if p.gemini != nil {
+		p.gemini.Close()
+	}
+	p.cancel()
 	var err error
 	if p.inner != nil {
 		err = p.inner.Close()
@@ -123,15 +251,22 @@ func (p *providerRelay) close() error {
 	return err
 }
 
-// latest returns the most recent fake provider session, or nil.
-func (p *providerRelay) latest() *gptlivetest.Session {
+// record adds the fake providers' view of the latest provider peer connection
+// to stats.
+func (p *providerRelay) record(stats *fixtureStats) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.session
+	stats.ProviderDataChannels = []string{}
+	if p.media != nil {
+		stats.ProviderDataChannels = p.media.DataChannels()
+		stats.ProviderMicrophonePackets = p.media.MicrophonePackets()
+	}
+	stats.ProviderConnections = p.connections
+	stats.ProviderEvents = append([]string{}, p.events...)
 }
 
-// handleSpeak makes the latest provider session play its tone for the
-// request's milliseconds.
+// handleSpeak makes the latest fake provider session or interaction play its
+// tone for the request's milliseconds.
 func (p *providerRelay) handleSpeak(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Milliseconds int `json:"milliseconds"`
@@ -140,12 +275,75 @@ func (p *providerRelay) handleSpeak(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "milliseconds required", http.StatusBadRequest)
 		return
 	}
-	s := p.latest()
-	if s == nil {
+	p.mu.Lock()
+	speaker := p.speaker
+	p.mu.Unlock()
+	if speaker == nil {
 		http.Error(w, "no provider session", http.StatusConflict)
 		return
 	}
-	s.Speak(time.Duration(req.Milliseconds) * time.Millisecond)
+	speaker.Speak(time.Duration(req.Milliseconds) * time.Millisecond)
+	p.fixture.writeJSON(w, map[string]bool{"ok": true})
+}
+
+// handleDropEvents closes the app's events channel on the latest fake Gemini
+// interaction's connection, as Gemini does when it moves the media, and
+// returns once it closed.
+func (p *providerRelay) handleDropEvents(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	in := p.interaction
+	p.mu.Unlock()
+	if in == nil {
+		http.Error(w, "no Gemini interaction", http.StatusConflict)
+		return
+	}
+	if err := in.DropClientEvents(r.Context()); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	p.fixture.writeJSON(w, map[string]bool{"ok": true})
+}
+
+// handleSpeech serves a spoken request for an access code as 16 kHz mono
+// 16-bit little-endian PCM, the app's stream format, for live providers that
+// take speech only.
+func (p *providerRelay) handleSpeech(w http.ResponseWriter, _ *http.Request) {
+	raw, err := scoreboard.TestdataFiles.ReadFile("testdata/speech/code-24000.flac")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	pcm, rate, err := smoke.DecodePCM16FLAC(raw)
+	if err == nil {
+		pcm, err = smoke.ResamplePCM16(pcm, rate, 16000)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	_, _ = w.Write(pcm)
+}
+
+// handleEvent sends the request body, one Live Interactions server event, to
+// the app on the latest fake Gemini interaction's events channel.
+func (p *providerRelay) handleEvent(w http.ResponseWriter, r *http.Request) {
+	var event jsontext.Value
+	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 4096), &event); err != nil || event.Kind() != '{' {
+		http.Error(w, "a JSON event object is required", http.StatusBadRequest)
+		return
+	}
+	p.mu.Lock()
+	in := p.interaction
+	p.mu.Unlock()
+	if in == nil {
+		http.Error(w, "no Gemini interaction", http.StatusConflict)
+		return
+	}
+	if err := in.Send(r.Context(), string(event)); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
 	p.fixture.writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -276,6 +474,13 @@ func (p *providerRelay) recordClient(kind voicev3.MessageKind, b []byte) {
 }
 
 func (p *providerRelay) recordGateway(kind voicev3.MessageKind, b []byte) {
+	f := p.fixture
+	if kind == voicev3.MessageKindPeerData {
+		f.mu.Lock()
+		f.stats.ProviderGatewayData++
+		f.mu.Unlock()
+		return
+	}
 	event := string(kind)
 	switch kind {
 	case voicev3.MessageKindSpeechStarted, voicev3.MessageKindSpeechEnded:
@@ -288,7 +493,6 @@ func (p *providerRelay) recordGateway(kind voicev3.MessageKind, b []byte) {
 	default:
 		return
 	}
-	f := p.fixture
 	f.mu.Lock()
 	f.stats.ProviderSpeech = append(f.stats.ProviderSpeech, event)
 	if kind == voicev3.MessageKindPeerOutput {
@@ -297,15 +501,16 @@ func (p *providerRelay) recordGateway(kind voicev3.MessageKind, b []byte) {
 	f.mu.Unlock()
 }
 
-// openAIRedirect sends OpenAI's requests to the fake provider and the rest,
-// such as the fixture's fake local models, to other.
-type openAIRedirect struct {
-	openai, other http.RoundTripper
+// hostRedirect sends the requests for each host in hosts to its fake provider
+// and the rest, such as the fixture's fake local models, to other.
+type hostRedirect struct {
+	hosts map[string]http.RoundTripper
+	other http.RoundTripper
 }
 
-func (t *openAIRedirect) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Hostname() == "api.openai.com" {
-		return t.openai.RoundTrip(req)
+func (t *hostRedirect) RoundTrip(req *http.Request) (*http.Response, error) {
+	if fake := t.hosts[req.URL.Hostname()]; fake != nil {
+		return fake.RoundTrip(req)
 	}
 	return t.other.RoundTrip(req)
 }

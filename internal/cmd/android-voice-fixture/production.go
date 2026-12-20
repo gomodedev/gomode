@@ -58,9 +58,9 @@ func newProductionGateway(ctx context.Context, f *fixture) (*productionGateway, 
 			ID: "production-tts", Label: "Fixture speech", Engine: voicegateway.TTSEngineGenAI,
 			Provider: "llamacpp", Server: voicegateway.ModelServer(origin), Model: "fixture/tts",
 		}},
-		Realtime: []voicegateway.RealtimeConfig{providerChoice()},
+		Realtime: providerChoices(),
 	}
-	provider, err := newProviderRelay(f)
+	provider, err := newProviderRelay(ctx, f)
 	if err != nil {
 		return nil, errors.Join(err, model.Close())
 	}
@@ -102,7 +102,7 @@ func (g *productionGateway) routes(service http.Handler) http.Handler {
 	gateway := g.gateway()
 	mux.Handle("/api/voicegateway/", gateway)
 	mux.HandleFunc("GET /api/voicegateway/v3/voice/session", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("choiceID") == providerChoiceID {
+		if id := r.URL.Query().Get("choiceID"); id == providerChoiceID || id == duplexChoiceID {
 			g.provider.relay(w, r)
 			return
 		}
