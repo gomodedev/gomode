@@ -358,6 +358,7 @@
           "session.close",
           "session.resume",
           "peer.offer",
+          "peer.data",
           "peer.playback",
           "session.ready",
           "session.status",
@@ -379,7 +380,7 @@
           "interrupted",
           "error"
         ],
-        "description": "MessageKind identifies a voice gateway session message.\n\nA session's messages travel over one control WebSocket for every transport:\n/voice/session/browser for browsers, which redeem a ticket, and /voice/session\nfor native clients, which authorize the upgrade with headers. Media is a\nseparate WebRTC peer connection that the peer.plan, peer.offer and peer.answer\nmessages negotiate.\n\n- `session.setup`: MessageKindSessionSetup starts a provider-neutral voice session.\n- `context.update`: MessageKindContextUpdate sends provider-neutral text context to the session.\n- `user.message`: MessageKindUserMessage appends completed user text and asks the assistant to respond.\n- `tool.result`: MessageKindToolResult returns the result of a tool call.\n- `turn.cancel`: MessageKindTurnCancel asks the gateway to cancel the current turn.\n- `session.close`: MessageKindSessionClose asks the gateway to close the session.\n- `session.resume`: MessageKindSessionResume reattaches a session to a new control WebSocket.\n- `peer.offer`: MessageKindPeerOffer carries the client's SDP offer for a peer.plan.\n- `peer.playback`: MessageKindPeerPlayback reports the playback of a provider peer's audio.\n- `session.ready`: MessageKindSessionReady reports that the gateway session is ready.\n- `session.status`: MessageKindSessionStatus reports startup progress before session.ready.\n- `session.resumed`: MessageKindSessionResumed accepts a session.resume.\n- `session.usage`: MessageKindSessionUsage reports cumulative provider usage for this connection.\n- `peer.plan`: MessageKindPeerPlan asks the client to open a media peer connection.\n- `peer.answer`: MessageKindPeerAnswer carries the SDP answer to a peer.offer.\n- `peer.output`: MessageKindPeerOutput mutes or unmutes the playback of a provider peer's audio.\n- `transcript.delta`: MessageKindTranscriptDelta streams transcript text.\n- `transcript.draft`: MessageKindTranscriptDraft replaces provisional user text, without committing it.\n- `assistant.text.delta`: MessageKindAssistantTextDelta streams assistant text.\n- `reasoning.delta`: MessageKindReasoningDelta streams provider reasoning text.\n- `speech.started`: MessageKindSpeechStarted reports that speech output started.\n- `speech.ended`: MessageKindSpeechEnded reports that speech output ended.\n- `user.speech.started`: MessageKindUserSpeechStarted reports that the gateway detected the start of user speech.\n- `tool.call`: MessageKindToolCall asks the client to execute a tool.\n- `tool.cancel`: MessageKindToolCancel asks the client to stop executing a tool call.\n- `turn.status`: MessageKindTurnStatus reports gateway work on the current turn.\n- `interrupted`: MessageKindInterrupted reports an interruption.\n- `error`: MessageKindError reports a gateway error."
+        "description": "MessageKind identifies a voice gateway session message.\n\nA session's messages travel over one control WebSocket for every transport:\n/voice/session/browser for browsers, which redeem a ticket, and /voice/session\nfor native clients, which authorize the upgrade with headers. Media is a\nseparate WebRTC peer connection that the peer.plan, peer.offer and peer.answer\nmessages negotiate.\n\n- `session.setup`: MessageKindSessionSetup starts a provider-neutral voice session.\n- `context.update`: MessageKindContextUpdate sends provider-neutral text context to the session.\n- `user.message`: MessageKindUserMessage appends completed user text and asks the assistant to respond.\n- `tool.result`: MessageKindToolResult returns the result of a tool call.\n- `turn.cancel`: MessageKindTurnCancel asks the gateway to cancel the current turn.\n- `session.close`: MessageKindSessionClose asks the gateway to close the session.\n- `session.resume`: MessageKindSessionResume reattaches a session to a new control WebSocket.\n- `peer.offer`: MessageKindPeerOffer carries the client's SDP offer for a peer.plan.\n- `peer.data`: MessageKindPeerData carries one message of a relayed data channel, in either direction.\n- `peer.playback`: MessageKindPeerPlayback reports the playback of a provider peer's audio.\n- `session.ready`: MessageKindSessionReady reports that the gateway session is ready.\n- `session.status`: MessageKindSessionStatus reports startup progress before session.ready.\n- `session.resumed`: MessageKindSessionResumed accepts a session.resume.\n- `session.usage`: MessageKindSessionUsage reports cumulative provider usage for this connection.\n- `peer.plan`: MessageKindPeerPlan asks the client to open a media peer connection.\n- `peer.answer`: MessageKindPeerAnswer carries the SDP answer to a peer.offer.\n- `peer.output`: MessageKindPeerOutput mutes or unmutes the playback of a provider peer's audio.\n- `transcript.delta`: MessageKindTranscriptDelta streams transcript text.\n- `transcript.draft`: MessageKindTranscriptDraft replaces provisional user text, without committing it.\n- `assistant.text.delta`: MessageKindAssistantTextDelta streams assistant text.\n- `reasoning.delta`: MessageKindReasoningDelta streams provider reasoning text.\n- `speech.started`: MessageKindSpeechStarted reports that speech output started.\n- `speech.ended`: MessageKindSpeechEnded reports that speech output ended.\n- `user.speech.started`: MessageKindUserSpeechStarted reports that the gateway detected the start of user speech.\n- `tool.call`: MessageKindToolCall asks the client to execute a tool.\n- `tool.cancel`: MessageKindToolCancel asks the client to stop executing a tool call.\n- `turn.status`: MessageKindTurnStatus reports gateway work on the current turn.\n- `interrupted`: MessageKindInterrupted reports an interruption.\n- `error`: MessageKindError reports a gateway error."
       },
       "PeerAnswer": {
         "type": "object",
@@ -404,13 +405,44 @@
           "sdp"
         ]
       },
+      "PeerData": {
+        "type": "object",
+        "description": "PeerData carries one message of a data channel that a peer.plan marks\nrelayed, in either direction. The client relays it unread.\n\nThe client sends a peer.data for each message it receives on the channel,\nfrom the time the channel opens, before session.ready too. It writes each\npeer.data the gateway sends as a text message on the channel it created. It\nholds those that arrive while no channel with their label is open, such as\nduring a replacement plan, and writes them in order once the next one\nopens. peer.data counts in the resume sequence, so a resumed control\nWebSocket loses none. The gateway treats relayed messages as the\nauthenticated user's own: they drive the provider conversation, and the\nusage they report is informational.",
+        "properties": {
+          "binary": {
+            "type": "boolean",
+            "description": "Binary marks a binary message. The gateway sends text messages only."
+          },
+          "data": {
+            "type": "string",
+            "description": "Data is the message: its text, or the standard base64 encoding of a\nbinary message when Binary is set."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MessageKind",
+            "description": "Kind is \"peer.data\"."
+          },
+          "label": {
+            "type": "string",
+            "description": "Label is the label of the channel that carries the message."
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "data"
+        ]
+      },
       "PeerDataChannel": {
         "type": "object",
-        "description": "PeerDataChannel is one data channel the client creates on a media peer\nconnection, with default parameters: ordered, reliable and negotiated\nin-band. The client neither reads nor writes it.",
+        "description": "PeerDataChannel is one data channel the client creates on a media peer\nconnection, with default parameters: ordered, reliable and negotiated\nin-band.",
         "properties": {
           "label": {
             "type": "string",
             "description": "Label is the channel label."
+          },
+          "relay": {
+            "type": "boolean",
+            "description": "Relay makes the client relay the channel through the control WebSocket\nwith peer.data: it sends each message it receives on a channel with this\nlabel, including one the remote end opens with the same label, and\nwrites each peer.data the gateway sends for the label on the channel it\ncreated. Without it, the client neither reads nor writes the channel."
           }
         },
         "required": [
@@ -465,7 +497,7 @@
       },
       "PeerPlan": {
         "type": "object",
-        "description": "PeerPlan is a gateway message that asks the client to open a media peer\nconnection.\n\nThe gateway sends one for a WebRTC session: after session.setup when the\nremote is the gateway, and once the provider session is prepared when the\nremote is the provider. The client creates an RTCPeerConnection with\nICEServers, adds its microphone track disabled when the session recognizes\nspeech on the gateway or the remote is the provider, otherwise a\nreceive-only audio transceiver, creates each of DataChannels, creates an\noffer, waits until ICE gathering completes, and sends peer.offer. The\ngateway answers with peer.answer. session.ready follows once the gateway's\nmodel is ready and, when the remote is the gateway, the peer connection is\nconnected; the client enables its microphone track then.\n\nWhen the remote is the provider, the client plays the peer's remote audio\ntrack, reports its playback with peer.playback, and applies peer.output. The\ngateway does not see the audio, so it derives speech.started and\nspeech.ended from those reports.\n\nThe gateway sends a new plan with a new ID to replace the peer connection,\nsuch as after its ICE connection fails. The client closes the previous peer\nconnection and answers the new plan as the first one; the session and its\nconversation continue. A provider that cannot renegotiate media gets no new\nplan: when its peer connection fails, the provider ends the session.",
+        "description": "PeerPlan is a gateway message that asks the client to open a media peer\nconnection.\n\nThe gateway sends one for a WebRTC session: after session.setup when the\nremote is the gateway, and once the provider session is prepared when the\nremote is the provider. The client creates an RTCPeerConnection with\nICEServers, adds its microphone track disabled when the session recognizes\nspeech on the gateway or the remote is the provider, otherwise a\nreceive-only audio transceiver, creates each of DataChannels, creates an\noffer, waits until ICE gathering completes, and sends peer.offer. The\ngateway answers with peer.answer. session.ready follows once the gateway's\nmodel is ready and, when the remote is the gateway, the peer connection is\nconnected; the client enables its microphone track then.\n\nWhen the remote is the provider, the client plays the peer's remote audio\ntrack, reports its playback with peer.playback, and applies peer.output. The\ngateway does not see the audio, so it derives speech.started and\nspeech.ended from those reports.\n\nThe gateway sends a new plan with a new ID to replace the peer connection:\nafter its ICE connection fails when the remote is the gateway, and when the\nprovider moves the media to a new connection when the remote is the\nprovider. The client closes the previous peer connection and answers the new\nplan as the first one; the session, its conversation and its relayed\nchannels continue. A provider that cannot renegotiate media gets no new\nplan: when its peer connection fails, the provider ends the session.",
         "properties": {
           "dataChannels": {
             "type": "array",
@@ -502,7 +534,7 @@
       },
       "PeerPlayback": {
         "type": "object",
-        "description": "PeerPlayback is a client message that reports the playback of the remote\naudio track of a peer.plan whose remote is the provider.\n\nThe client sends one every 100 ms while the peer connection has inbound\naudio statistics and a control WebSocket carries the session; otherwise it\ndrops the report. Reports are outside the resume sequence: the client\nneither counts nor stores them for replay, and session.resumed's received\nexcludes them. The counters are the\ncumulative values of the track's RTCInboundRtpStreamStats, as\nRTCRtpReceiver.getStats() reports them\n(https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe\nthe audio the provider sent, whether or not the client plays it.",
+        "description": "PeerPlayback is a client message that reports the playback of the remote\naudio track of a peer.plan whose remote is the provider.\n\nThe client sends one every 100 ms while the peer connection has inbound\naudio statistics and a control WebSocket carries the session; otherwise it\ndrops the report. Reports are outside the resume sequence: the client\nneither counts nor stores them for replay, and session.resumed's received\nexcludes them. The counters are the\ncumulative values of the track's RTCInboundRtpStreamStats, as\nRTCRtpReceiver.getStats() reports them\n(https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe\nthe audio the provider sent, whether or not the client plays it. The gateway\nignores a report for a plan it has replaced.",
         "properties": {
           "audible": {
             "type": "boolean",

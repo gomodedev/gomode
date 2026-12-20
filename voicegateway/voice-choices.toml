@@ -40,7 +40,8 @@
 # - "provider": over WebRTC between the client and the provider, while the
 #   gateway keeps the API key, posts the client's offer, and runs tools and
 #   context. The gateway refuses to start when the provider does not accept
-#   WebRTC peers for the model; OpenAI accepts them for gpt-live-* models.
+#   WebRTC peers for the model; OpenAI accepts them for gpt-live-* models,
+#   and Gemini for gemini-live-duplex-* models.
 #
 # Prices checked 2026-11-05: USD, uncached input and output.
 
@@ -81,6 +82,16 @@ id = "gemini-live-1"
 label = "Gemini Live 1"
 provider = "gemini"
 model = "gemini-live-1"
+
+[[realtime]]
+id = "gemini-live-duplex"
+# https://aistudio.google.com/docs/live-api/duplex
+# Full duplex over Live Interactions: the model decides when to speak, and
+# takes speech only, no typed text. A session without conversation bills 15 s.
+label = "Gemini Live Duplex"
+provider = "gemini"
+model = "gemini-live-duplex-1"
+media = "provider"
 
 [[realtime]]
 id = "gpt-realtime-mini"

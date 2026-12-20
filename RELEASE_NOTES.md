@@ -151,8 +151,19 @@
   `provider`, and v2 `/choices` omits it. The gateway answers `session.setup` with a `peer.plan` whose
   `remote` is `provider` and whose `dataChannels` lists the channels the client creates before its offer;
   the client adds its microphone, plays the remote audio, and offers once. The gateway posts the offer to
-  OpenAI and returns its answer in `peer.answer`. The provider cannot renegotiate, so a failed provider peer
+  OpenAI and returns its answer in `peer.answer`. OpenAI cannot renegotiate, so a failed provider peer
   ends the session. Web and Android open these choices and ignore a choice whose `media` they do not know.
+- Voice gateways stream a Gemini Live Duplex choice's audio straight between the client and Google: the
+  `gemini-live-duplex` realtime choice runs `gemini-live-duplex-1` with `media = "provider"`. A copied
+  `voice-choices.toml` adds the `[[realtime]]` entry to offer it. The model takes speech only, no typed text.
+  Google has no server control connection, so the client relays the provider's data channel through the
+  control WebSocket: a `peer.plan` data channel with `relay: true` makes the client send each message it
+  receives on a channel with that label, including the one Google opens itself, as `peer.data` with `label`,
+  `data`, and `binary` for a binary message whose `data` is base64; it writes each `peer.data` from the
+  gateway as text on its channel, holding those that arrive while no channel is open. `peer.data` counts in
+  the resume sequence and may precede `session.ready`. When Google moves the media, the gateway sends a new
+  `peer.plan` and the conversation continues on the client's new peer connection. The gateway's startup
+  check of a provider-media choice no longer creates a provider session.
 - During provider media, web and Android send `peer.playback` every 100 ms while the control WebSocket is
   open: the receiver's five jitter buffer counters, its audio energy and duration, and whether output is
   audible. Reports stay outside the resume sequence: neither side counts them, and a resume replays none.
@@ -389,8 +400,10 @@
   `interrupted.source`, which v3 removes.
 - In `docs.gomode.dev/guide/voice.md`, change the closing line to the generated v3 API reference.
 - In `docs.gomode.dev/guide/voice.md`, under the configuration of realtime choices, document `media = "provider"`
-  for `gpt-live-*` choices: audio flows between the client and OpenAI, the key stays in the gateway, clients
-  report playback with `peer.playback`, and the usage shows the billed session time.
+  for `gpt-live-*` and `gemini-live-duplex-*` choices: audio flows between the client and the provider, the
+  key stays in the gateway, clients report playback with `peer.playback`, and the usage shows the billed
+  session time. Gemini Live Duplex takes speech only, and its clients relay Google's data channel with
+  `peer.data`.
 - In `docs.gomode.dev/guide/voice.md`, **Audio and text modes**, in the paragraph on common voice instructions:
   the instructions end with the session language named in English, as the user's language and the reply
   language, after the MCP server instructions. Realtime models that have their own language settings also

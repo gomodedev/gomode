@@ -25,6 +25,7 @@ export type MessageKind =
   | "session.close"
   | "session.resume"
   | "peer.offer"
+  | "peer.data"
   | "peer.playback"
   | "session.ready"
   | "session.status"
@@ -56,6 +57,7 @@ export const MessageKindTurnCancel = "turn.cancel";
 export const MessageKindSessionClose = "session.close";
 export const MessageKindSessionResume = "session.resume";
 export const MessageKindPeerOffer = "peer.offer";
+export const MessageKindPeerData = "peer.data";
 export const MessageKindPeerPlayback = "peer.playback";
 export const MessageKindSessionReady = "session.ready";
 export const MessageKindSessionStatus = "session.status";
@@ -504,11 +506,19 @@ export interface ICEServer {
 /**
  * PeerDataChannel is one data channel the client creates on a media peer
  * connection, with default parameters: ordered, reliable and negotiated
- * in-band. The client neither reads nor writes it.
+ * in-band.
  */
 export interface PeerDataChannel {
   /** Label is the channel label. */
   label: string;
+  /**
+   * Relay makes the client relay the channel through the control WebSocket
+   * with peer.data: it sends each message it receives on a channel with this
+   * label, including one the remote end opens with the same label, and
+   * writes each peer.data the gateway sends for the label on the channel it
+   * created. Without it, the client neither reads nor writes the channel.
+   */
+  relay?: boolean;
 }
 
 /**
@@ -531,10 +541,12 @@ export interface PeerDataChannel {
  * gateway does not see the audio, so it derives speech.started and
  * speech.ended from those reports.
  *
- * The gateway sends a new plan with a new ID to replace the peer connection,
- * such as after its ICE connection fails. The client closes the previous peer
- * connection and answers the new plan as the first one; the session and its
- * conversation continue. A provider that cannot renegotiate media gets no new
+ * The gateway sends a new plan with a new ID to replace the peer connection:
+ * after its ICE connection fails when the remote is the gateway, and when the
+ * provider moves the media to a new connection when the remote is the
+ * provider. The client closes the previous peer connection and answers the new
+ * plan as the first one; the session, its conversation and its relayed
+ * channels continue. A provider that cannot renegotiate media gets no new
  * plan: when its peer connection fails, the provider ends the session.
  */
 export interface PeerPlan {
@@ -572,6 +584,34 @@ export interface PeerOffer {
   sdp: string;
 }
 
+/**
+ * PeerData carries one message of a data channel that a peer.plan marks
+ * relayed, in either direction. The client relays it unread.
+ *
+ * The client sends a peer.data for each message it receives on the channel,
+ * from the time the channel opens, before session.ready too. It writes each
+ * peer.data the gateway sends as a text message on the channel it created. It
+ * holds those that arrive while no channel with their label is open, such as
+ * during a replacement plan, and writes them in order once the next one
+ * opens. peer.data counts in the resume sequence, so a resumed control
+ * WebSocket loses none. The gateway treats relayed messages as the
+ * authenticated user's own: they drive the provider conversation, and the
+ * usage they report is informational.
+ */
+export interface PeerData {
+  /** Kind is "peer.data". */
+  kind: MessageKind;
+  /** Label is the label of the channel that carries the message. */
+  label: string;
+  /**
+   * Data is the message: its text, or the standard base64 encoding of a
+   * binary message when Binary is set.
+   */
+  data: string;
+  /** Binary marks a binary message. The gateway sends text messages only. */
+  binary?: boolean;
+}
+
 /** PeerAnswer is a gateway message that answers a peer.offer. */
 export interface PeerAnswer {
   /** Kind is "peer.answer". */
@@ -599,7 +639,8 @@ export interface PeerAnswer {
  * cumulative values of the track's RTCInboundRtpStreamStats, as
  * RTCRtpReceiver.getStats() reports them
  * (https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe
- * the audio the provider sent, whether or not the client plays it.
+ * the audio the provider sent, whether or not the client plays it. The gateway
+ * ignores a report for a plan it has replaced.
  */
 export interface PeerPlayback {
   /** Kind must be "peer.playback". */

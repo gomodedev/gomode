@@ -99,6 +99,7 @@ public struct MessageKind: Codable, Equatable, Hashable {
     public static let SessionClose = MessageKind("session.close")
     public static let SessionResume = MessageKind("session.resume")
     public static let PeerOffer = MessageKind("peer.offer")
+    public static let PeerData = MessageKind("peer.data")
     public static let PeerPlayback = MessageKind("peer.playback")
     public static let SessionReady = MessageKind("session.ready")
     public static let SessionStatus = MessageKind("session.status")
@@ -748,13 +749,20 @@ public struct ICEServer: Codable {
 
 /// PeerDataChannel is one data channel the client creates on a media peer
 /// connection, with default parameters: ordered, reliable and negotiated
-/// in-band. The client neither reads nor writes it.
+/// in-band.
 public struct PeerDataChannel: Codable {
     /// Label is the channel label.
     public let label: String
+    /// Relay makes the client relay the channel through the control WebSocket
+    /// with peer.data: it sends each message it receives on a channel with this
+    /// label, including one the remote end opens with the same label, and
+    /// writes each peer.data the gateway sends for the label on the channel it
+    /// created. Without it, the client neither reads nor writes the channel.
+    public let relay: Bool?
 
-    public init(label: String) {
+    public init(label: String, relay: Bool? = nil) {
         self.label = label
+        self.relay = relay
     }
 }
 
@@ -777,10 +785,12 @@ public struct PeerDataChannel: Codable {
 /// gateway does not see the audio, so it derives speech.started and
 /// speech.ended from those reports.
 ///
-/// The gateway sends a new plan with a new ID to replace the peer connection,
-/// such as after its ICE connection fails. The client closes the previous peer
-/// connection and answers the new plan as the first one; the session and its
-/// conversation continue. A provider that cannot renegotiate media gets no new
+/// The gateway sends a new plan with a new ID to replace the peer connection:
+/// after its ICE connection fails when the remote is the gateway, and when the
+/// provider moves the media to a new connection when the remote is the
+/// provider. The client closes the previous peer connection and answers the new
+/// plan as the first one; the session, its conversation and its relayed
+/// channels continue. A provider that cannot renegotiate media gets no new
 /// plan: when its peer connection fails, the provider ends the session.
 public struct PeerPlan: Codable {
     /// Kind is "peer.plan".
@@ -823,6 +833,37 @@ public struct PeerOffer: Codable {
     }
 }
 
+/// PeerData carries one message of a data channel that a peer.plan marks
+/// relayed, in either direction. The client relays it unread.
+///
+/// The client sends a peer.data for each message it receives on the channel,
+/// from the time the channel opens, before session.ready too. It writes each
+/// peer.data the gateway sends as a text message on the channel it created. It
+/// holds those that arrive while no channel with their label is open, such as
+/// during a replacement plan, and writes them in order once the next one
+/// opens. peer.data counts in the resume sequence, so a resumed control
+/// WebSocket loses none. The gateway treats relayed messages as the
+/// authenticated user's own: they drive the provider conversation, and the
+/// usage they report is informational.
+public struct PeerData: Codable {
+    /// Kind is "peer.data".
+    public let kind: MessageKind
+    /// Label is the label of the channel that carries the message.
+    public let label: String
+    /// Data is the message: its text, or the standard base64 encoding of a
+    /// binary message when Binary is set.
+    public let data: String
+    /// Binary marks a binary message. The gateway sends text messages only.
+    public let binary: Bool?
+
+    public init(kind: MessageKind, label: String, data: String, binary: Bool? = nil) {
+        self.kind = kind
+        self.label = label
+        self.data = data
+        self.binary = binary
+    }
+}
+
 /// PeerAnswer is a gateway message that answers a peer.offer.
 public struct PeerAnswer: Codable {
     /// Kind is "peer.answer".
@@ -853,7 +894,8 @@ public struct PeerAnswer: Codable {
 /// cumulative values of the track's RTCInboundRtpStreamStats, as
 /// RTCRtpReceiver.getStats() reports them
 /// (https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe
-/// the audio the provider sent, whether or not the client plays it.
+/// the audio the provider sent, whether or not the client plays it. The gateway
+/// ignores a report for a plan it has replaced.
 public struct PeerPlayback: Codable {
     /// Kind must be "peer.playback".
     public let kind: MessageKind

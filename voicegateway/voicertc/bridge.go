@@ -1175,10 +1175,14 @@ type session struct {
 	incoming   chan []byte
 	iceServers []voicev3.ICEServer
 	// providerMedia reports that the provider is the media peer's remote.
-	// Immutable. serveControl owns playback, which derives the assistant's
-	// speech events from the client's peer.playback reports.
+	// Immutable.
 	providerMedia bool
-	playback      providerPlayback
+	// playbackMu orders each peer.plan of a provider remote with the messages
+	// that playback derives, from the client's peer.playback reports, for the
+	// plan it replaces: serveControl sends both, and the backend's receive
+	// worker sends the plans that replace the first.
+	playbackMu sync.Mutex
+	playback   providerPlayback
 	// readyMu orders session.ready before the turn messages held for it in
 	// held. session.ready of a WebRTC session waits for media, and the
 	// backend may start a turn before media connects.
@@ -1410,7 +1414,10 @@ func (s *session) readControl(ctx context.Context, conn *websocket.Conn) {
 			s.link.admitMu.Unlock()
 			return
 		}
-		if ready {
+		// Relayed data channel messages arrive at the provider's pace from the
+		// time its channel opens, before session.ready too; the backend's relay
+		// applies backpressure to them instead of the startup bound.
+		if ready || env.Kind == voicev3.MessageKindPeerData {
 			select {
 			case s.incoming <- data:
 			case <-ctx.Done():
@@ -1628,19 +1635,25 @@ func (s *session) acceptClientMessage(ctx context.Context, backend backendSessio
 		if err := decodeGatewayMessage(data, env.Kind, &msg); err != nil {
 			return err
 		}
-		msgs, err := s.playback.report(&msg)
-		if err != nil {
-			return err
-		}
+		s.playbackMu.Lock()
+		defer s.playbackMu.Unlock()
+		msgs := s.playback.report(&msg)
 		if s.playback.interval > 0 {
 			s.log.DebugContext(ctx, "voicertc: provider playback", "session", s.id, "level", s.playback.level, "duration", s.playback.interval, "loud", s.playback.loud, "audible", msg.Audible)
 		}
 		return s.sendPlaybackMessages(ctx, msgs)
 	case voicev3.MessageKindTurnCancel:
 		if s.providerMedia {
-			if err := s.sendPlaybackMessages(ctx, s.playback.cancel()); err != nil {
+			s.playbackMu.Lock()
+			err := s.sendPlaybackMessages(ctx, s.playback.cancel())
+			s.playbackMu.Unlock()
+			if err != nil {
 				return err
 			}
+		}
+	case voicev3.MessageKindPeerData:
+		if !s.providerMedia {
+			return errors.New("peer.data outside a provider media session")
 		}
 	case voicev3.MessageKindSessionSetup:
 		s.mu.Lock()
@@ -1667,24 +1680,33 @@ func (s *session) acceptClientMessage(ctx context.Context, backend backendSessio
 }
 
 // planProviderPeer implements providerPeerSink. The backend calls it while
-// serveControl handles session.setup.
+// serveControl handles session.setup, and from its receive worker to replace
+// the peer connection. A replacement keeps the playback state of the speech
+// that continues on the new connection.
 func (s *session) planProviderPeer(ctx context.Context, channels []voicev3.PeerDataChannel) error {
 	id := generateSessionID()
+	s.playbackMu.Lock()
+	defer s.playbackMu.Unlock()
 	s.mu.Lock()
 	s.planID = id
+	s.peerAnswered = false
 	s.mu.Unlock()
-	s.playback = providerPlayback{planID: id}
-	return s.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.PeerPlan{
+	msgs := s.playback.replan(id)
+	err := s.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.PeerPlan{
 		Kind:         voicev3.MessageKindPeerPlan,
 		ID:           id,
 		Remote:       voicev3.PeerRemoteProvider,
 		ICEServers:   s.iceServers,
 		DataChannels: channels,
 	}))
+	if err != nil {
+		return err
+	}
+	return s.sendPlaybackMessages(ctx, msgs)
 }
 
 // acceptProviderOffer has the backend exchange the client's offer for the
-// provider's answer, once per plan.
+// provider's answer, once per plan, ignoring an offer for a replaced plan.
 func (s *session) acceptProviderOffer(ctx context.Context, backend backendSession, data []byte) error {
 	var offer voicev3.PeerOffer
 	if err := decodeGatewayMessage(data, voicev3.MessageKindPeerOffer, &offer); err != nil {
@@ -1700,7 +1722,8 @@ func (s *session) acceptProviderOffer(ctx context.Context, backend backendSessio
 	}
 	s.mu.Unlock()
 	if offer.PlanID != current {
-		return fmt.Errorf("peer.offer for plan %q, want %q", offer.PlanID, current)
+		s.log.InfoContext(ctx, "voicertc: ignoring peer.offer for a replaced plan", "session", s.id, "plan", offer.PlanID)
+		return nil
 	}
 	if answered {
 		return errors.New("peer.offer repeats an offered plan")

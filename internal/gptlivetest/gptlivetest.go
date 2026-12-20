@@ -16,31 +16,17 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/gomodedev/gomode/internal/rtctest"
 	"github.com/maruel/genai/providers/openairesponses"
-	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
-	"github.com/pion/webrtc/v4/pkg/media"
-	"github.com/tphakala/go-opus/opus"
-)
-
-// Media constants: 20 ms Opus frames of 48 kHz mono, and a 440 Hz tone at a
-// third of full scale.
-const (
-	opusRate      = 48000
-	frameDuration = 20 * time.Millisecond
-	frameSamples  = opusRate / 50
-	toneHz        = 440
-	toneAmplitude = 10000
 )
 
 // Server is a fake GPT-Live endpoint.
@@ -64,19 +50,13 @@ func New(log *slog.Logger) (*Server, error) {
 	if log == nil {
 		return nil, errors.New("gptlivetest: logger is required")
 	}
-	m := &webrtc.MediaEngine{}
-	if err := m.RegisterCodec(webrtc.RTPCodecParameters{
-		MimeType: webrtc.MimeTypeOpus, ClockRate: opusRate, Channels: 2, SDPFmtpLine: "minptime=10;useinbandfec=1",
-		PayloadType: 111,
-	}, webrtc.RTPCodecTypeAudio); err != nil {
+	api, err := rtctest.NewAPI()
+	if err != nil {
 		return nil, err
 	}
-	se := webrtc.SettingEngine{}
-	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
-	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	s := &Server{
 		log:      log,
-		api:      webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithSettingEngine(se)),
+		api:      api,
 		sessions: make(chan *Session, 16),
 		byID:     make(map[string]*Session),
 	}
@@ -112,11 +92,11 @@ func (s *Server) Sessions() <-chan *Session {
 // Transport returns a round tripper that sends every request, and every
 // WebSocket upgrade, to the server, whatever its URL's host.
 func (s *Server) Transport() http.RoundTripper {
-	u, err := url.Parse(s.URL)
+	t, err := rtctest.Redirect(s.URL)
 	if err != nil {
 		panic(err)
 	}
-	return &redirect{base: http.DefaultTransport, host: u.Host}
+	return t
 }
 
 // create answers a session creation request with a new peer connection.
@@ -150,11 +130,12 @@ func (s *Server) newSession(req *openairesponses.LiveCreateRequest) (*Session, s
 	if err != nil {
 		return nil, "", err
 	}
-	track, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus}, "audio", "gpt-live")
+	voice, err := rtctest.NewVoice(s.log, "gpt-live")
 	if err != nil {
 		return nil, "", errors.Join(err, pc.Close())
 	}
-	if _, err := pc.AddTrack(track); err != nil {
+	if _, err := pc.AddTrack(voice.Track); err != nil {
+		voice.Close()
 		return nil, "", errors.Join(err, pc.Close())
 	}
 	sess := &Session{
@@ -162,12 +143,11 @@ func (s *Server) newSession(req *openairesponses.LiveCreateRequest) (*Session, s
 		Request:   *req,
 		log:       s.log,
 		pc:        pc,
-		track:     track,
+		voice:     voice,
 		connected: make(chan struct{}),
 		attached:  make(chan struct{}),
 		closed:    make(chan struct{}),
 		frames:    make(chan []byte, 64),
-		done:      make(chan struct{}),
 	}
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		if state == webrtc.PeerConnectionStateConnected {
@@ -189,27 +169,15 @@ func (s *Server) newSession(req *openairesponses.LiveCreateRequest) (*Session, s
 		sess.channels = append(sess.channels, dc.Label())
 		sess.mu.Unlock()
 	})
-	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: req.Transport.SDP}); err != nil {
-		return nil, "", errors.Join(err, pc.Close())
-	}
-	answer, err := pc.CreateAnswer(nil)
+	answer, err := rtctest.Answer(pc, req.Transport.SDP)
 	if err != nil {
+		voice.Close()
 		return nil, "", errors.Join(err, pc.Close())
 	}
-	gathered := webrtc.GatheringCompletePromise(pc)
-	if err := pc.SetLocalDescription(answer); err != nil {
-		return nil, "", errors.Join(err, pc.Close())
-	}
-	<-gathered
-	enc, err := opus.NewEncoder(opus.EncoderConfig{SampleRate: opusRate, Channels: 1, Bitrate: 32000})
-	if err != nil {
-		return nil, "", errors.Join(err, pc.Close())
-	}
-	sess.wg.Go(func() { sess.stream(enc) })
 	s.mu.Lock()
 	s.byID[sess.ID] = sess
 	s.mu.Unlock()
-	return sess, pc.LocalDescription().SDP, nil
+	return sess, answer, nil
 }
 
 // attach serves a session's sideband.
@@ -233,21 +201,6 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 	sess.serve(r.Context(), ws)
 }
 
-type redirect struct {
-	base http.RoundTripper
-	host string
-}
-
-func (r *redirect) RoundTrip(req *http.Request) (*http.Response, error) {
-	clone := req.Clone(req.Context())
-	u := *req.URL
-	u.Scheme = "http"
-	u.Host = r.host
-	clone.URL = &u
-	clone.Host = r.host
-	return r.base.RoundTrip(clone)
-}
-
 // Session is one fake GPT-Live session.
 type Session struct {
 	// ID is the session ID.
@@ -257,7 +210,7 @@ type Session struct {
 
 	log         *slog.Logger
 	pc          *webrtc.PeerConnection
-	track       *webrtc.TrackLocalStaticSample
+	voice       *rtctest.Voice
 	connected   chan struct{}
 	connectOnce sync.Once
 	attached    chan struct{}
@@ -265,12 +218,9 @@ type Session struct {
 	closed      chan struct{}
 	closeOnce   sync.Once
 	frames      chan []byte
-	done        chan struct{}
 	stopOnce    sync.Once
 	wg          sync.WaitGroup
 	mic         atomic.Int64
-	// speech is the tone left to play, in frames.
-	speech atomic.Int64
 	// seconds is the usage session.closed reports.
 	seconds atomic.Int64
 
@@ -301,7 +251,7 @@ func (s *Session) DataChannels() []string {
 
 // Speak plays the tone for d, then silence again.
 func (s *Session) Speak(d time.Duration) {
-	s.speech.Store(int64(d / frameDuration))
+	s.voice.Speak(d)
 }
 
 // SetSeconds sets the session total that session.closed reports.
@@ -372,55 +322,10 @@ func (s *Session) serve(ctx context.Context, ws *websocket.Conn) {
 	}
 }
 
-// stream sends a 20 ms frame of tone or silence until the session stops.
-func (s *Session) stream(enc *opus.Encoder) {
-	t := time.NewTicker(frameDuration)
-	defer t.Stop()
-	pcm := make([]int16, frameSamples)
-	buf := make([]byte, 4000)
-	var phase int
-	for {
-		select {
-		case <-s.done:
-			return
-		case <-t.C:
-		}
-		tone := s.takeSpeechFrame()
-		for i := range pcm {
-			pcm[i] = 0
-			if tone {
-				pcm[i] = int16(toneAmplitude * math.Sin(2*math.Pi*toneHz*float64(phase+i)/opusRate))
-			}
-		}
-		phase += frameSamples
-		n, err := enc.Encode(pcm, buf)
-		if err != nil {
-			s.log.Warn("gptlivetest: encode", "err", err)
-			return
-		}
-		if err := s.track.WriteSample(media.Sample{Data: append([]byte(nil), buf[:n]...), Duration: frameDuration}); err != nil {
-			return
-		}
-	}
-}
-
-// takeSpeechFrame reports whether the next frame plays the tone, and counts it.
-func (s *Session) takeSpeechFrame() bool {
-	for {
-		n := s.speech.Load()
-		if n <= 0 {
-			return false
-		}
-		if s.speech.CompareAndSwap(n, n-1) {
-			return true
-		}
-	}
-}
-
 // stop ends the session's media and sideband.
 func (s *Session) stop() {
 	s.stopOnce.Do(func() {
-		close(s.done)
+		s.voice.Close()
 		_ = s.pc.Close()
 		s.mu.Lock()
 		ws := s.ws

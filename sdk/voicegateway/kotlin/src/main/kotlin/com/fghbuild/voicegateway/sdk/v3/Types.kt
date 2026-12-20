@@ -176,6 +176,10 @@ sealed interface MessageKind {
         override val value = "peer.offer"
     }
     @Serializable
+    data object PeerData : MessageKind {
+        override val value = "peer.data"
+    }
+    @Serializable
     data object PeerPlayback : MessageKind {
         override val value = "peer.playback"
     }
@@ -273,6 +277,7 @@ object MessageKindSerializer : KSerializer<MessageKind> {
             "session.close" -> MessageKind.SessionClose
             "session.resume" -> MessageKind.SessionResume
             "peer.offer" -> MessageKind.PeerOffer
+            "peer.data" -> MessageKind.PeerData
             "peer.playback" -> MessageKind.PeerPlayback
             "session.ready" -> MessageKind.SessionReady
             "session.status" -> MessageKind.SessionStatus
@@ -842,12 +847,20 @@ data class ICEServer(
 /**
  * PeerDataChannel is one data channel the client creates on a media peer
  * connection, with default parameters: ordered, reliable and negotiated
- * in-band. The client neither reads nor writes it.
+ * in-band.
  */
 @Serializable
 data class PeerDataChannel(
     /** Label is the channel label. */
     val label: String,
+    /**
+     * Relay makes the client relay the channel through the control WebSocket
+     * with peer.data: it sends each message it receives on a channel with this
+     * label, including one the remote end opens with the same label, and
+     * writes each peer.data the gateway sends for the label on the channel it
+     * created. Without it, the client neither reads nor writes the channel.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val relay: Boolean? = null,
 )
 
 /**
@@ -870,10 +883,12 @@ data class PeerDataChannel(
  * gateway does not see the audio, so it derives speech.started and
  * speech.ended from those reports.
  *
- * The gateway sends a new plan with a new ID to replace the peer connection,
- * such as after its ICE connection fails. The client closes the previous peer
- * connection and answers the new plan as the first one; the session and its
- * conversation continue. A provider that cannot renegotiate media gets no new
+ * The gateway sends a new plan with a new ID to replace the peer connection:
+ * after its ICE connection fails when the remote is the gateway, and when the
+ * provider moves the media to a new connection when the remote is the
+ * provider. The client closes the previous peer connection and answers the new
+ * plan as the first one; the session, its conversation and its relayed
+ * channels continue. A provider that cannot renegotiate media gets no new
  * plan: when its peer connection fails, the provider ends the session.
  */
 @Serializable
@@ -913,6 +928,35 @@ data class PeerOffer(
     val sdp: String,
 )
 
+/**
+ * PeerData carries one message of a data channel that a peer.plan marks
+ * relayed, in either direction. The client relays it unread.
+ *
+ * The client sends a peer.data for each message it receives on the channel,
+ * from the time the channel opens, before session.ready too. It writes each
+ * peer.data the gateway sends as a text message on the channel it created. It
+ * holds those that arrive while no channel with their label is open, such as
+ * during a replacement plan, and writes them in order once the next one
+ * opens. peer.data counts in the resume sequence, so a resumed control
+ * WebSocket loses none. The gateway treats relayed messages as the
+ * authenticated user's own: they drive the provider conversation, and the
+ * usage they report is informational.
+ */
+@Serializable
+data class PeerData(
+    /** Kind is "peer.data". */
+    val kind: MessageKind,
+    /** Label is the label of the channel that carries the message. */
+    val label: String,
+    /**
+     * Data is the message: its text, or the standard base64 encoding of a
+     * binary message when Binary is set.
+     */
+    val data: String,
+    /** Binary marks a binary message. The gateway sends text messages only. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val binary: Boolean? = null,
+)
+
 /** PeerAnswer is a gateway message that answers a peer.offer. */
 @Serializable
 data class PeerAnswer(
@@ -941,7 +985,8 @@ data class PeerAnswer(
  * cumulative values of the track's RTCInboundRtpStreamStats, as
  * RTCRtpReceiver.getStats() reports them
  * (https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe
- * the audio the provider sent, whether or not the client plays it.
+ * the audio the provider sent, whether or not the client plays it. The gateway
+ * ignores a report for a plan it has replaced.
  */
 @Serializable
 data class PeerPlayback(

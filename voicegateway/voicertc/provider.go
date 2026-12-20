@@ -4,6 +4,7 @@ package voicertc
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/gomodedev/gomode/voicegateway"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
@@ -45,8 +47,10 @@ func (b *realtimeBridgeBackend) mediaRemote() voicev3.PeerRemote {
 	return voicev3.PeerRemoteGateway
 }
 
-// checkPeer reports whether the provider accepts WebRTC peers for the model
-// and plans no relayed data channel, which clients do not carry yet.
+// checkPeer reports whether the provider accepts WebRTC peers for the model.
+// It prepares a peer and closes it unanswered, which genai's
+// [genai.Provider.PrepareRealtimePeer] guarantees leaves no provider session
+// behind.
 func (b *realtimeBridgeBackend) checkPeer(ctx context.Context) error {
 	p, err := b.newProvider(ctx)
 	if err != nil {
@@ -58,9 +62,6 @@ func (b *realtimeBridgeBackend) checkPeer(ctx context.Context) error {
 	peer, err := p.PrepareRealtimePeer(ctx)
 	if err != nil {
 		return errors.Join(fmt.Errorf("%s does not accept WebRTC peers for %s: %w", b.policy().name, b.model, err), p.Close())
-	}
-	if slices.ContainsFunc(peer.Plan().DataChannels, func(d genai.RealtimeDataChannel) bool { return d.Relay }) {
-		return errors.Join(fmt.Errorf("%s relays data channels for %s, which clients do not support yet", b.policy().name, b.model), peer.Close(), p.Close())
 	}
 	return errors.Join(peer.Close(), p.Close())
 }
@@ -234,8 +235,13 @@ type realtimeBridgeSession struct {
 	mu        sync.Mutex
 	realtime  genai.RealtimeSession
 	// peer is the provider peer of a provider-media session once setup
-	// prepared it; close releases it.
+	// prepared it; close releases it. relay carries its relayed data channels,
+	// nil when it plans none; both are immutable once set. attaching reports
+	// that the first answer started attaching the peer's control session;
+	// later answers renegotiate its media.
 	peer        genai.RealtimePeer
+	relay       *peerRelay
+	attaching   bool
 	configuring bool
 	closed      bool
 	// swapping holds sends until the receive worker publishes a replacement
@@ -340,6 +346,11 @@ func (s *realtimeBridgeSession) acceptClientMessage(ctx context.Context, data []
 		}
 		return s.setup(&setup)
 	}
+	if env.Kind == voicev3.MessageKindPeerData {
+		// Relayed messages flow from the time the provider opens its channel,
+		// before the control session attaches.
+		return s.acceptPeerData(ctx, data)
+	}
 	s.mu.Lock()
 	rt := s.realtime
 	closed := s.closed
@@ -378,6 +389,32 @@ func (s *realtimeBridgeSession) acceptClientMessage(ctx context.Context, data []
 		return fmt.Errorf("unsupported gateway message kind %q", env.Kind)
 	}
 	return s.send(ctx, input)
+}
+
+// acceptPeerData hands a client's peer.data to the provider session through
+// the relay. The control WebSocket's read limit bounds its size.
+func (s *realtimeBridgeSession) acceptPeerData(ctx context.Context, data []byte) error {
+	var msg voicev3.PeerData
+	if err := decodeGatewayMessage(data, voicev3.MessageKindPeerData, &msg); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	relay, peer := s.relay, s.peer
+	s.mu.Unlock()
+	if relay == nil {
+		return errors.New("peer.data without a relayed data channel")
+	}
+	if !slices.ContainsFunc(peer.Plan().DataChannels, func(d genai.RealtimeDataChannel) bool { return d.Relay && d.Label == msg.Label }) {
+		return fmt.Errorf("peer.data for %q, which the plan does not relay", msg.Label)
+	}
+	payload := []byte(msg.Data)
+	if msg.Binary {
+		var err error
+		if payload, err = base64.StdEncoding.DecodeString(msg.Data); err != nil {
+			return fmt.Errorf("peer.data binary payload: %w", err)
+		}
+	}
+	return relay.deliver(ctx, genai.RealtimeRelayMessage{Label: msg.Label, Data: payload})
 }
 
 // TODO: No test runs current clients against an older gateway. Gateways built before
@@ -460,7 +497,9 @@ retry:
 			audio.InputLanguage = ""
 		case slices.Contains(s.setupOpts, genai.RealtimeOption(genai.RealtimeTurnServer)) && rejectsOption(err, "RealtimeTurnDetection"):
 			s.setupOpts = slices.DeleteFunc(s.setupOpts, func(o genai.RealtimeOption) bool { return o == genai.RealtimeTurnServer })
-		case s.policyOptions != nil && rejectsOption(err, "RealtimeOption.Truncation"):
+		case s.policyOptions != nil && (rejectsOption(err, "RealtimeOption.Truncation") || rejectsOption(err, "RealtimeOption.SessionResumption")):
+			// GPT-Live rejects OpenAI Realtime's truncation, and a Gemini peer
+			// renegotiates its media instead of resuming.
 			s.policyOptions = nil
 		default:
 			break retry
@@ -479,6 +518,9 @@ retry:
 			return errors.Join(errSessionClosed, peer.Close())
 		}
 		s.peer = peer
+		if slices.ContainsFunc(peer.Plan().DataChannels, func(d genai.RealtimeDataChannel) bool { return d.Relay }) {
+			s.relay = &peerRelay{sink: s.sink, in: make(chan genai.RealtimeRelayMessage, peerRelayBuffer)}
+		}
 		s.mu.Unlock()
 		return s.planPeer(peer)
 	}
@@ -521,7 +563,9 @@ func (s *realtimeBridgeSession) prepare() (genai.RealtimePeer, error) {
 	return s.provider.PrepareRealtimePeer(s.ctx, s.options("", nil)...)
 }
 
-// planPeer asks the client to open its media peer to the provider.
+// planPeer asks the client to open a media peer to the provider: once setup
+// prepared the peer, and again each time the provider moves the media to a
+// new connection.
 func (s *realtimeBridgeSession) planPeer(peer genai.RealtimePeer) error {
 	sink, ok := s.sink.(providerPeerSink)
 	if !ok {
@@ -530,15 +574,16 @@ func (s *realtimeBridgeSession) planPeer(peer genai.RealtimePeer) error {
 	plan := peer.Plan()
 	channels := make([]voicev3.PeerDataChannel, len(plan.DataChannels))
 	for i, ch := range plan.DataChannels {
-		channels[i] = voicev3.PeerDataChannel{Label: ch.Label}
+		channels[i] = voicev3.PeerDataChannel{Label: ch.Label, Relay: ch.Relay}
 	}
 	return sink.planProviderPeer(s.ctx, channels)
 }
 
 // answerPeer implements providerPeerSession. It exchanges the client's offer
-// for the provider's answer, then attaches the control session in a worker so
-// the answer reaches the client meanwhile: GPT-Live replays only the 3 s
-// before the attach.
+// for the provider's answer. The first answer attaches the control session
+// in a worker so the answer reaches the client meanwhile: GPT-Live replays
+// only the 3 s before the attach. A later answer renegotiates the media of
+// the attached session.
 func (s *realtimeBridgeSession) answerPeer(ctx context.Context, offer string) (string, error) {
 	s.mu.Lock()
 	peer := s.peer
@@ -555,8 +600,11 @@ func (s *realtimeBridgeSession) answerPeer(ctx context.Context, offer string) (s
 	if s.closed {
 		return "", errSessionClosed
 	}
-	// Add while holding the state lock so close cannot start Wait before it.
-	s.workers.Go(func() { s.attach(peer) })
+	if !s.attaching {
+		s.attaching = true
+		// Add while holding the state lock so close cannot start Wait before it.
+		s.workers.Go(func() { s.attach(peer) })
+	}
 	return answer, nil
 }
 
@@ -564,8 +612,12 @@ func (s *realtimeBridgeSession) answerPeer(ctx context.Context, offer string) (s
 // reports the backend ready and delivers its events.
 func (s *realtimeBridgeSession) attach(peer genai.RealtimePeer) {
 	scope := s.backend.policy().scope
-	// checkPeer admits only plans without relayed data channels.
-	rt, err := peer.Session(s.ctx, nil)
+	// A nil *peerRelay must reach genai as a nil interface.
+	var relay genai.RealtimeRelay
+	if s.relay != nil {
+		relay = s.relay
+	}
+	rt, err := peer.Session(s.ctx, relay)
 	if err != nil {
 		if s.ctx.Err() == nil {
 			s.backend.log.WarnContext(s.ctx, "voicertc: provider peer session failed", "session", s.id, "provider", scope, "err", err)
@@ -917,7 +969,22 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 			return err
 		}
 		out = append(out, calls...)
+	case genai.RealtimeEventPeerRenegotiate:
+		s.mu.Lock()
+		peer := s.peer
+		s.mu.Unlock()
+		s.backend.log.InfoContext(s.ctx, "voicertc: provider moves the media; sending a new plan", "session", s.id, "provider", s.backend.policy().scope)
+		if err := s.planPeer(peer); err != nil {
+			return err
+		}
 	case genai.RealtimeEventTurnDone:
+		s.mu.Lock()
+		peer := s.peer
+		s.mu.Unlock()
+		if peer != nil {
+			// The client's playback reports frame the speech it hears.
+			break
+		}
 		// TODO: For Gemini, schedule speech.ended after queued PCM drains through
 		// RTP. TurnComplete only marks provider completion. Cover queued audio,
 		// interruption races, and audible playback with mute-once.
@@ -942,6 +1009,48 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 		}
 	}
 	return nil
+}
+
+// peerRelayBuffer bounds the relayed client messages that wait for the
+// provider session to read them, as while it attaches.
+const peerRelayBuffer = 64
+
+// peerRelay implements [genai.RealtimeRelay] over the session's control
+// WebSocket with peer.data: Send writes to the client, and Read returns what
+// the client's peer.data delivered. Delivery waits while the buffer is full,
+// which holds back the control worker and, through it, the client.
+type peerRelay struct {
+	sink backendSink
+	in   chan genai.RealtimeRelayMessage
+}
+
+// Send implements [genai.RealtimeRelay]. The client writes msg as text, so
+// it must be UTF-8.
+func (r *peerRelay) Send(ctx context.Context, msg genai.RealtimeRelayMessage) error {
+	if !utf8.Valid(msg.Data) {
+		return fmt.Errorf("relayed message on %q is not UTF-8 text", msg.Label)
+	}
+	return r.sink.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.PeerData{Kind: voicev3.MessageKindPeerData, Label: msg.Label, Data: string(msg.Data)}))
+}
+
+// Read implements [genai.RealtimeRelay].
+func (r *peerRelay) Read(ctx context.Context) (genai.RealtimeRelayMessage, error) {
+	select {
+	case msg := <-r.in:
+		return msg, nil
+	case <-ctx.Done():
+		return genai.RealtimeRelayMessage{}, ctx.Err()
+	}
+}
+
+// deliver queues msg, a message the client relayed, for Read.
+func (r *peerRelay) deliver(ctx context.Context, msg genai.RealtimeRelayMessage) error {
+	select {
+	case r.in <- msg:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // appendToolCancels appends a tool.cancel for each call in ids.

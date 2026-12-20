@@ -90,7 +90,10 @@ func TestProviderPlayback(t *testing.T) {
 		report voicev3.PeerPlayback
 	}
 	newPlayback := func() *playback {
-		pb := &playback{p: providerPlayback{planID: "p1"}}
+		pb := &playback{}
+		if msgs := pb.p.replan("p1"); len(msgs) != 0 {
+			t.Fatalf("first plan: %v", kinds(msgs))
+		}
 		pb.report = voicev3.PeerPlayback{Kind: voicev3.MessageKindPeerPlayback, PlanID: "p1", Audible: true}
 		return pb
 	}
@@ -100,11 +103,7 @@ func TestProviderPlayback(t *testing.T) {
 			pb.report.TotalSamplesDuration += 0.1
 			pb.report.TotalAudioEnergy += level * level * 0.1
 			pb.report.TotalSamplesReceived += 4800
-			msgs, err := pb.p.report(&pb.report)
-			if err != nil {
-				t.Fatal(err)
-			}
-			out = append(out, kinds(msgs)...)
+			out = append(out, kinds(pb.p.report(&pb.report))...)
 		}
 		return out
 	}
@@ -143,13 +142,19 @@ func TestProviderPlayback(t *testing.T) {
 				t.Fatalf("audible: %v", got)
 			}
 		})
-		t.Run("another plan is an error", func(t *testing.T) {
+		t.Run("another plan is ignored", func(t *testing.T) {
 			t.Parallel()
 			pb := newPlayback()
+			feed(pb, 0, 1)
 			other := pb.report
 			other.PlanID = "p0"
-			if _, err := pb.p.report(&other); err == nil {
-				t.Fatal("a report for another plan was accepted")
+			other.TotalSamplesDuration += 0.1
+			other.TotalAudioEnergy += 0.2 * 0.2 * 0.1
+			if msgs := pb.p.report(&other); len(msgs) != 0 {
+				t.Fatalf("another plan: %v", kinds(msgs))
+			}
+			if got := feed(pb, 0, 1); len(got) != 0 {
+				t.Fatalf("after another plan: %v", got)
 			}
 		})
 		t.Run("counter resets set no speech", func(t *testing.T) {
@@ -158,11 +163,49 @@ func TestProviderPlayback(t *testing.T) {
 			feed(pb, 0, 1)
 			pb.report.TotalSamplesDuration = 0
 			pb.report.TotalAudioEnergy = 0
-			if msgs, err := pb.p.report(&pb.report); err != nil || len(msgs) != 0 {
-				t.Fatalf("reset counters: %v, %v", msgs, err)
+			if msgs := pb.p.report(&pb.report); len(msgs) != 0 {
+				t.Fatalf("reset counters: %v", kinds(msgs))
 			}
 			if got := feed(pb, 0.2, 1); !slices.Equal(got, []string{"speech.started"}) {
 				t.Fatalf("after reset: %v", got)
+			}
+		})
+	})
+	t.Run("replan", func(t *testing.T) {
+		t.Parallel()
+		t.Run("speech continues on the new connection", func(t *testing.T) {
+			t.Parallel()
+			pb := newPlayback()
+			feed(pb, 0, 1)
+			if got := feed(pb, 0.2, 2); !slices.Equal(got, []string{"speech.started"}) {
+				t.Fatalf("speech: %v", got)
+			}
+			if msgs := pb.p.replan("p2"); len(msgs) != 0 {
+				t.Fatalf("replan: %v", kinds(msgs))
+			}
+			// The new connection's counters start over.
+			pb.report = voicev3.PeerPlayback{Kind: voicev3.MessageKindPeerPlayback, PlanID: "p2", Audible: true}
+			if got := feed(pb, 0.2, 3); len(got) != 0 {
+				t.Fatalf("continued speech: %v", got)
+			}
+			if got := feed(pb, 0, 11); !slices.Equal(got, []string{"speech.ended"}) {
+				t.Fatalf("tail: %v", got)
+			}
+		})
+		t.Run("muted speech stays muted", func(t *testing.T) {
+			t.Parallel()
+			pb := newPlayback()
+			feed(pb, 0, 1)
+			feed(pb, 0.2, 2)
+			pb.p.cancel()
+			if got := kinds(pb.p.replan("p2")); !slices.Equal(got, []string{"peer.output muted"}) {
+				t.Fatalf("replan: %v", got)
+			}
+			pb.report = voicev3.PeerPlayback{Kind: voicev3.MessageKindPeerPlayback, PlanID: "p2"}
+			feed(pb, 0.2, 2)
+			// Eleven reports: ten 0.1 s intervals from zero sum below 1.
+			if got := feed(pb, 0, 11); !slices.Equal(got, []string{"peer.output unmuted"}) {
+				t.Fatalf("speech end: %v", got)
 			}
 		})
 	})

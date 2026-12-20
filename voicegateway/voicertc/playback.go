@@ -3,7 +3,6 @@
 package voicertc
 
 import (
-	"fmt"
 	"math"
 
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
@@ -101,10 +100,11 @@ const (
 // The provider's audio is speech while the audio level of the reported
 // intervals exceeds playbackSpeechLevel, and for playbackSpeechTail of audio
 // after it. The client hears speech while it is speech, audible and not
-// muted; speech.started and speech.ended mark that. The session's control
-// worker owns it.
+// muted; speech.started and speech.ended mark that. A replacement plan
+// carries the state over to its new peer connection. session.playbackMu
+// guards it.
 type providerPlayback struct {
-	// planID is the session's one provider plan.
+	// planID is the session's current provider plan.
 	planID string
 	// last is the previous report of planID, valid when have is set.
 	last voicev3.PeerPlayback
@@ -124,10 +124,11 @@ type providerPlayback struct {
 }
 
 // report folds r into the state and returns the gateway messages it causes,
-// in order. A report for another plan is a client error.
-func (p *providerPlayback) report(r *voicev3.PeerPlayback) ([]any, error) {
+// in order. It ignores a report for another plan: one in flight when a
+// replacement plan reached the client.
+func (p *providerPlayback) report(r *voicev3.PeerPlayback) []any {
 	if r.PlanID != p.planID {
-		return nil, fmt.Errorf("peer.playback for plan %q, want %q", r.PlanID, p.planID)
+		return nil
 	}
 	prev, have := p.last, p.have
 	p.last = *r
@@ -153,7 +154,21 @@ func (p *providerPlayback) report(r *voicev3.PeerPlayback) ([]any, error) {
 		p.muted = false
 		out = append(out, &voicev3.PeerOutput{Kind: voicev3.MessageKindPeerOutput, PlanID: p.planID, Muted: false})
 	}
-	return p.update(out, r.Audible), nil
+	return p.update(out, r.Audible)
+}
+
+// replan moves the state to plan id, whose new peer connection replaces the
+// previous one; speech, if any, continues on it. The new connection's
+// counters start over, so its first report sets a new baseline. It returns
+// the peer.output that keeps muted speech muted on the new connection, whose
+// playback starts unmuted.
+func (p *providerPlayback) replan(id string) []any {
+	p.planID = id
+	p.have = false
+	if !p.muted {
+		return nil
+	}
+	return []any{&voicev3.PeerOutput{Kind: voicev3.MessageKindPeerOutput, PlanID: id, Muted: true}}
 }
 
 // cancel mutes the provider's speech, if any, until it ends, and returns the

@@ -121,6 +121,24 @@ billed Android session; its comment lists the fixture flag and instrumentation
 arguments. Run key-gated tests under `env -u OPENAI_API_KEY` unless a billed
 run is intended.
 
+## Gemini Live Interactions provider media
+
+`gemini-live-duplex-*` choices with `media = "provider"` stream the client's
+media to Google through genai's `LivePeer` (`providers/gemini/live_peer.go`,
+facts in its `docs/WEBRTC.md`). Google sends its events on a channel it opens,
+so the plan marks `events` relayed and the session runs over `peer.data`.
+`interaction.requires_reconnection` arrives as
+`genai.RealtimeEventPeerRenegotiate`, after which the gateway sends a new
+`peer.plan` for the same interaction. The model takes speech only.
+
+Test it against `internal/geminilivetest`, which fakes interaction creation
+and each connection's signaling with Pion peers. `GEMINI_API_KEY=... go test
+-v -tags smoke -run TestSmokeGeminiProviderMedia ./voicegateway/voicertc/`
+runs a billed session over the relay, with a second connection; run it from a
+phone's mobile data hotspot to cover carrier NAT. `ProviderMediaSessionTest`'s
+`liveDuplexHearsSpeechAndAnswersAloud` runs a billed Android session. Run
+key-gated tests under `env -u GEMINI_API_KEY` unless a billed run is intended.
+
 ## MOSS-Live Protocol
 
 The `moss` backend uses `providers/moss` through the shared `RealtimeSession`

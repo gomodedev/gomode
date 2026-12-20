@@ -87,6 +87,10 @@ func (l *activityLog) record(source activitydata.Source, data []byte) error {
 	case voicev3.MessageKindPeerPlan, voicev3.MessageKindPeerOffer, voicev3.MessageKindPeerAnswer:
 		// Transport negotiation, which carries network addresses but no conversation.
 		return nil
+	case voicev3.MessageKindPeerData:
+		// Provider wire events, relayed unread; the gateway messages derived
+		// from them are recorded.
+		return nil
 	case voicev3.MessageKindPeerPlayback:
 		// Transport statistics, ten a second; the speech events derived from
 		// them are recorded.
