@@ -21,6 +21,7 @@ import {
   type UserMessage,
   type MessageEnvelope,
   type PeerAnswer,
+  type PeerData,
   type PeerOffer,
   type PeerPlan,
   type SessionSetup,
@@ -43,6 +44,7 @@ import {
   MessageKindError,
   MessageKindInterrupted,
   MessageKindPeerAnswer,
+  MessageKindPeerData,
   MessageKindPeerOffer,
   MessageKindPeerOutput,
   MessageKindPeerPlan,
@@ -867,6 +869,10 @@ class VoiceConnection {
   playbackTimer: ReturnType<typeof setInterval> | null = null;
   /** Whether peer.output muted the current plan's remote audio. */
   outputMuted = false;
+  /** The current plan's open relayed data channels that the client created, by label. */
+  readonly relayChannels = new Map<string, RTCDataChannel>();
+  /** The gateway's peer.data for labels without an open channel, in order, until one opens. */
+  heldPeerData: PeerData[] = [];
   /** Falls back to a new session when a failed peer connection gets no new plan. */
   peerRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
   /** Commits the first microphone route once a peer connection sends it. */
@@ -929,7 +935,16 @@ class VoiceConnection {
     this.reconnectTimer = null;
     this.planID = null;
     this.inputInstalled = null;
+    this.relayChannels.clear();
+    this.heldPeerData = [];
   }
+}
+
+/** Encodes bytes as standard base64, in chunks that stay within the engine's argument limit. */
+function base64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
 }
 
 export class VoiceSession {
@@ -2178,6 +2193,7 @@ export class VoiceSession {
     attempt.stopPlaybackReports();
     attempt.outputMuted = false;
     attempt.pc?.close();
+    attempt.relayChannels.clear();
     attempt.speaker?.pause();
     if (attempt.speaker !== null) attempt.speaker.srcObject = null;
     attempt.speaker = null;
@@ -2193,8 +2209,24 @@ export class VoiceSession {
     } else {
       pc.addTransceiver("audio", { direction: "recvonly" });
     }
-    // The remote end owns these channels; the client only negotiates them.
-    for (const channelSpec of plan.dataChannels ?? []) pc.createDataChannel(channelSpec.label);
+    // The remote end owns the channels the plan does not relay; the client only negotiates them.
+    const relayed = new Set((plan.dataChannels ?? []).filter((spec) => spec.relay === true).map((spec) => spec.label));
+    for (const channelSpec of plan.dataChannels ?? []) {
+      const dc = pc.createDataChannel(channelSpec.label);
+      if (!relayed.has(dc.label)) continue;
+      this._relayFrom(attempt, channel, pc, dc);
+      dc.onopen = () => {
+        if (!this._ownsChannel(attempt, channel) || attempt.pc !== pc) return;
+        attempt.relayChannels.set(dc.label, dc);
+        const held = attempt.heldPeerData;
+        attempt.heldPeerData = held.filter((msg) => msg.label !== dc.label);
+        for (const msg of held) if (msg.label === dc.label) dc.send(msg.data);
+      };
+    }
+    // The remote end may open its own channel with a relayed label, as Gemini does for its events.
+    pc.ondatachannel = (evt) => {
+      if (relayed.has(evt.channel.label)) this._relayFrom(attempt, channel, pc, evt.channel);
+    };
     const inputInstalled = attempt.inputInstalled;
     attempt.inputInstalled = null;
     if (inputInstalled !== null) {
@@ -2227,8 +2259,9 @@ export class VoiceSession {
           if (state === "failed") attempt.clearSetupTimer();
           this._scheduleReconnect(attempt, `WebRTC ICE ${state}`, state === "failed" ? 0 : ICE_DISCONNECTED_GRACE_MS);
         } else if (attempt.peerRecoveryTimer === null) {
-          // The gateway sends a new plan when its end of the peer fails; without one, start over. A
-          // provider remote cannot renegotiate, so only a disconnected peer gets time to recover.
+          // The gateway sends a new plan when its end of the peer fails; without one, start over. The
+          // gateway does not see a provider remote's connection and sends no plan when it fails, so only
+          // a disconnected peer gets time to recover.
           const wait = !provider ? PEER_RECOVERY_MS : state === "failed" ? 0 : ICE_DISCONNECTED_GRACE_MS;
           attempt.peerRecoveryTimer = setTimeout(() => {
             attempt.peerRecoveryTimer = null;
@@ -2244,6 +2277,31 @@ export class VoiceSession {
     const offer: PeerOffer = { kind: MessageKindPeerOffer, planID: plan.id, sdp: offerSDP };
     this._sendOn(channel, JSON.stringify(offer), VOICE_MESSAGE_DELIVERY_ERROR);
     if (provider) this._reportPlayback(attempt, channel, pc, plan.id);
+  }
+
+  /** Sends each message dc receives to the gateway as peer.data while pc stays the current peer. */
+  private _relayFrom(
+    attempt: VoiceConnection,
+    channel: ControlChannel,
+    pc: RTCPeerConnection,
+    dc: RTCDataChannel,
+  ): void {
+    dc.binaryType = "arraybuffer";
+    dc.onmessage = (evt: MessageEvent<string | ArrayBuffer>) => {
+      if (!this._ownsChannel(attempt, channel) || attempt.pc !== pc) return;
+      const msg: PeerData =
+        typeof evt.data === "string"
+          ? { kind: MessageKindPeerData, label: dc.label, data: evt.data }
+          : { kind: MessageKindPeerData, label: dc.label, data: base64(new Uint8Array(evt.data)), binary: true };
+      this._sendOn(channel, JSON.stringify(msg), VOICE_MESSAGE_DELIVERY_ERROR);
+    };
+  }
+
+  /** Writes the gateway's peer.data on its relayed channel, or holds it until that channel opens. */
+  private _writePeerData(attempt: VoiceConnection, msg: PeerData): void {
+    const dc = attempt.relayChannels.get(msg.label);
+    if (dc !== undefined && dc.readyState === "open") dc.send(msg.data);
+    else attempt.heldPeerData.push(msg);
   }
 
   /**
@@ -2930,6 +2988,10 @@ export class VoiceSession {
     }
     if (env.kind === MessageKindPeerOutput) {
       this._applyPeerOutput(attempt, JSON.parse(text) as PeerOutput);
+      return;
+    }
+    if (env.kind === MessageKindPeerData) {
+      this._writePeerData(attempt, JSON.parse(text) as PeerData);
       return;
     }
     if (env.kind === MessageKindSessionUsage) {

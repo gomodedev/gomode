@@ -44,6 +44,26 @@ import {
   type SessionSetup,
 } from "../../sdk/voicegateway/ts/v3/types.gen";
 
+/** A data channel whose test opens it and delivers its messages. */
+class FakeDataChannel {
+  binaryType: BinaryType = "blob";
+  readyState: RTCDataChannelState = "connecting";
+  onopen: (() => void) | null = null;
+  onmessage: ((evt: MessageEvent<string | ArrayBuffer>) => void) | null = null;
+  readonly send = vi.fn((_data: string) => {});
+
+  constructor(readonly label: string) {}
+
+  open(): void {
+    this.readyState = "open";
+    this.onopen?.();
+  }
+
+  message(data: string | ArrayBuffer): void {
+    this.onmessage?.(new MessageEvent("message", { data }));
+  }
+}
+
 class FakePeerConnection extends EventTarget {
   readonly sender = { track: { kind: "audio" }, replaceTrack: vi.fn(async (_track: MediaStreamTrack) => {}) };
   readonly addedTracks: MediaStreamTrack[] = [];
@@ -63,6 +83,7 @@ class FakePeerConnection extends EventTarget {
   readonly remoteDescriptions: RTCSessionDescriptionInit[] = [];
   oniceconnectionstatechange: ((this: RTCPeerConnection, ev: Event) => unknown) | null = null;
   ontrack: ((this: RTCPeerConnection, ev: RTCTrackEvent) => unknown) | null = null;
+  ondatachannel: ((ev: RTCDataChannelEvent) => unknown) | null = null;
 
   constructor(readonly configuration?: RTCConfiguration) {
     super();
@@ -72,12 +93,22 @@ class FakePeerConnection extends EventTarget {
 
   readonly addTransceiver = vi.fn();
   readonly dataChannels: string[] = [];
+  readonly channels: FakeDataChannel[] = [];
   /** The inbound-rtp audio statistics the receiver reports, null before any arrive. */
   inbound: Record<string, unknown> | null = null;
 
   createDataChannel(label: string): RTCDataChannel {
     this.dataChannels.push(label);
-    return {} as RTCDataChannel;
+    const dc = new FakeDataChannel(label);
+    this.channels.push(dc);
+    return dc as unknown as RTCDataChannel;
+  }
+
+  /** The remote end opens a channel. */
+  remoteChannel(label: string): FakeDataChannel {
+    const dc = new FakeDataChannel(label);
+    this.ondatachannel?.({ channel: dc } as unknown as RTCDataChannelEvent);
+    return dc;
   }
 
   getReceivers() {
@@ -217,7 +248,9 @@ class FakeControlSocket {
         this.receive({
           kind: MessageKindPeerPlan,
           id: `plan-${++FakeControlSocket.plans}`,
-          ...(providerMedia ? { remote: "provider", dataChannels: [{ label: "events" }] } : { remote: "gateway" }),
+          ...(providerMedia
+            ? { remote: "provider", dataChannels: [{ label: "events", relay: true }] }
+            : { remote: "gateway" }),
           ...(planICEServers === null ? {} : { iceServers: [{ urls: planICEServers }] }),
         }),
       );
@@ -3695,6 +3728,62 @@ describe("VoiceSession", () => {
     }
   });
 
+  it("relays a provider's data channels with peer.data across a replacement plan", async () => {
+    providerMedia = true;
+    const session = createVoiceSession();
+    try {
+      await session.connect();
+      const channel = await negotiated();
+      const relayed = () => channel.sentMessages().filter((msg) => msg.kind === "peer.data");
+      const first = FakePeerConnection.last;
+      ok(first);
+      const own = first.channels[0];
+      ok(own);
+      // The gateway's messages wait for the channel to open, then go out in order.
+      channel.receive({ kind: "peer.data", label: "events", data: '{"n":1}' });
+      channel.receive({ kind: "peer.data", label: "events", data: '{"n":2}' });
+      expect(own.send).not.toHaveBeenCalled();
+      own.open();
+      expect(own.send.mock.calls).toEqual([['{"n":1}'], ['{"n":2}']]);
+      channel.receive({ kind: "peer.data", label: "events", data: '{"n":3}' });
+      expect(own.send.mock.calls.at(-1)).toEqual(['{"n":3}']);
+      // Messages on either channel with the label reach the gateway, binary ones as base64.
+      own.message('{"t":1}');
+      const remote = first.remoteChannel("events");
+      expect(remote.binaryType).toBe("arraybuffer");
+      remote.message(new TextEncoder().encode("{}").buffer);
+      first.remoteChannel("other").message("ignored");
+      expect(relayed()).toEqual([
+        { kind: "peer.data", label: "events", data: '{"t":1}' },
+        { kind: "peer.data", label: "events", data: "e30=", binary: true },
+      ]);
+
+      // A replacement plan holds the gateway's messages until its own channel opens, and the
+      // replaced connection's channels no longer relay.
+      channel.receive({
+        kind: MessageKindPeerPlan,
+        id: "plan-2",
+        remote: "provider",
+        dataChannels: [{ label: "events", relay: true }],
+      });
+      await vi.waitFor(() => expect(FakePeerConnection.last).not.toBe(first));
+      const second = FakePeerConnection.last;
+      ok(second);
+      const next = second.channels[0];
+      ok(next);
+      channel.receive({ kind: "peer.data", label: "events", data: '{"n":4}' });
+      expect(own.send.mock.calls).toHaveLength(3);
+      expect(next.send).not.toHaveBeenCalled();
+      remote.message("late");
+      expect(relayed()).toHaveLength(2);
+      next.open();
+      expect(next.send.mock.calls).toEqual([['{"n":4}']]);
+      expect(session.issues.message("connection")).toBeNull();
+    } finally {
+      session.disconnect();
+    }
+  });
+
   it("starts over at once when a provider remote's media fails", async () => {
     providerMedia = true;
     vi.useFakeTimers();
@@ -3704,7 +3793,7 @@ describe("VoiceSession", () => {
       const channel = await negotiated();
       channel.receive({ kind: MessageKindSessionReady });
       const tickets = ticketRequests.length;
-      // A provider cannot renegotiate, so no new plan arrives.
+      // The gateway does not see a provider peer's connection, so no new plan arrives.
       triggerIceState("failed");
       // Settle the new session's requests without letting PEER_RECOVERY_MS pass; waitFor would advance the clock.
       for (let i = 0; i < 20 && ticketRequests.length === tickets; i++) await vi.advanceTimersByTimeAsync(0);

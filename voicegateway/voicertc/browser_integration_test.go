@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/gomodedev/gomode/internal/geminilivetest"
 	"github.com/gomodedev/gomode/internal/gptlivetest"
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
@@ -241,6 +243,120 @@ func TestIntegrationBrowserControlSession(t *testing.T) {
 			t.Errorf("last report = %v, want received audio with energy", v.Last)
 		}
 	})
+	t.Run("provider relay", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+		t.Cleanup(cancel)
+		fake, err := geminilivetest.New(testlog.New(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(fake.Close)
+		endpoint, err := url.Parse(fake.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		backend := &realtimeFixtureBackend{
+			log: testlog.New(t), provider: "gemini", apiKey: "test-key", model: "gemini-live-duplex-1", peerMedia: true,
+			endpoint: endpoint,
+		}
+		srv := newBrowserGateway(t, newTestBridge(ctx, t, backend))
+		// Google calls the tool over Chromium's first connection, reads the
+		// result, moves the media, and speaks over the second connection.
+		var wg sync.WaitGroup
+		t.Cleanup(wg.Wait)
+		results := make(chan string, 1)
+		wg.Go(func() {
+			var in *geminilivetest.Interaction
+			select {
+			case in = <-fake.Interactions():
+			case <-ctx.Done():
+			}
+			connected := func() bool {
+				select {
+				case leg := <-in.Legs():
+					select {
+					case <-leg.Connected():
+						return true
+					case <-ctx.Done():
+					}
+				case <-ctx.Done():
+				}
+				return false
+			}
+			if in == nil || !connected() {
+				return
+			}
+			if err := in.Send(ctx, `{"event_type":"function_call","call_id":"c1","name":"lookup","arguments":{}}`); err != nil {
+				t.Error(err)
+				return
+			}
+			b, err := in.Read(ctx)
+			if err != nil {
+				return
+			}
+			results <- string(b)
+			if err := in.Send(ctx, `{"event_type":"interaction.requires_reconnection"}`); err != nil {
+				t.Error(err)
+				return
+			}
+			if !connected() {
+				return
+			}
+			if err := in.Send(ctx, `{"event_type":"output.transcript.delta","text":"Forty-two","transcript_id":"t1","transcription_type":"final"}`); err != nil {
+				t.Error(err)
+			}
+		})
+		c := newDTXBrowser(ctx, t)
+		c.navigate(srv.URL)
+		var res struct {
+			Result struct {
+				Value struct {
+					Plans []struct {
+						ID           string                    `json:"id"`
+						DataChannels []voicev3.PeerDataChannel `json:"dataChannels"`
+					} `json:"plans"`
+					Call       string `json:"call"`
+					Transcript string `json:"transcript"`
+				} `json:"value"`
+			} `json:"result"`
+			ExceptionDetails jsontext.Value `json:"exceptionDetails"`
+		}
+		c.call("Runtime.evaluate", map[string]any{
+			"expression": browserGatewayClient + browserProviderRelay, "awaitPromise": true, "returnByValue": true,
+		}, c.session, &res)
+		v := res.Result.Value
+		if len(res.ExceptionDetails) != 0 {
+			t.Fatalf("browser session failed: %s", res.ExceptionDetails)
+		}
+		if len(v.Plans) != 2 || v.Plans[0].ID == v.Plans[1].ID {
+			t.Fatalf("plans = %+v, want a replacement", v.Plans)
+		}
+		if want := []voicev3.PeerDataChannel{{Label: "events", Relay: true}}; !slices.Equal(v.Plans[0].DataChannels, want) {
+			t.Errorf("plan channels = %+v, want %+v", v.Plans[0].DataChannels, want)
+		}
+		if v.Call != "lookup" || v.Transcript != "Forty-two" {
+			t.Errorf("call %q, transcript %q", v.Call, v.Transcript)
+		}
+		select {
+		case r := <-results:
+			var ev struct {
+				EventType string `json:"event_type"`
+				CallID    string `json:"call_id"`
+				Result    struct {
+					Answer int `json:"answer"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(r), &ev); err != nil {
+				t.Fatalf("relayed tool result %s: %v", r, err)
+			}
+			if ev.EventType != "function_result" || ev.CallID != "c1" || ev.Result.Answer != 42 {
+				t.Errorf("relayed tool result = %s", r)
+			}
+		default:
+			t.Error("the provider got no tool result")
+		}
+	})
 }
 
 // newBrowserGateway serves an empty page beside the embedded gateway handler
@@ -262,7 +378,8 @@ func newBrowserGateway(t *testing.T, bridge *Bridge) *httptest.Server {
 }
 
 // browserGatewayClient defines gw, a minimal browser client of the control
-// WebSocket that counts messages for resume.
+// WebSocket that counts messages for resume and relays the data channels a
+// peer.plan marks relayed.
 const browserGatewayClient = `const gw = {
   sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
   // open attaches a new control WebSocket to session s.
@@ -276,12 +393,17 @@ const browserGatewayClient = `const gw = {
       if (s.ws !== ws) return;
       const msg = JSON.parse(ev.data);
       if (msg.kind !== 'session.resumed') s.received++;
+      if (msg.kind === 'peer.data') {
+        const dc = s.relay.get(msg.label);
+        if (dc && dc.readyState === 'open') dc.send(msg.data); else s.held.push(msg);
+        return;
+      }
       s.queue.push(msg);
     };
     await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('control WebSocket failed')); });
   },
   async session(transport) {
-    const s = {transport, received: 0, sent: 0, queue: [], ws: null};
+    const s = {transport, received: 0, sent: 0, queue: [], ws: null, pc: null, relay: new Map(), held: []};
     await gw.open(s);
     return s;
   },
@@ -306,14 +428,41 @@ const browserGatewayClient = `const gw = {
     return gw.next(s, 'session.resumed');
   },
   // media answers the next peer.plan, whose remote must be remote, with
-  // track and the plan's data channels, plays the remote audio, and returns
-  // the peer, the plan, the labels of the channels it created and the answer.
+  // track and the plan's data channels, replacing s's previous peer, plays
+  // the remote audio, and returns the peer, the plan, the labels of the
+  // channels it created and the answer.
   async media(s, track, {remote = 'gateway', rewrite = sdp => sdp} = {}) {
     const plan = await gw.next(s, 'peer.plan');
     if (plan.remote !== remote) throw new Error('unexpected remote ' + plan.remote);
+    if (s.pc) s.pc.close();
+    s.relay.clear();
     const pc = new RTCPeerConnection({iceServers: plan.iceServers || []});
+    s.pc = pc;
     pc.addTrack(track);
-    const channels = (plan.dataChannels || []).map(c => pc.createDataChannel(c.label).label);
+    const relayed = new Set((plan.dataChannels || []).filter(c => c.relay).map(c => c.label));
+    const forward = dc => {
+      dc.binaryType = 'arraybuffer';
+      dc.onmessage = ev => {
+        if (s.pc !== pc) return;
+        const binary = typeof ev.data !== 'string';
+        const data = binary ? btoa(String.fromCharCode(...new Uint8Array(ev.data))) : ev.data;
+        gw.send(s, {kind: 'peer.data', label: dc.label, data, ...(binary ? {binary} : {})});
+      };
+    };
+    const channels = (plan.dataChannels || []).map(c => {
+      const dc = pc.createDataChannel(c.label);
+      if (relayed.has(c.label)) {
+        forward(dc);
+        dc.onopen = () => {
+          if (s.pc !== pc) return;
+          s.relay.set(dc.label, dc);
+          for (const msg of s.held.filter(m => m.label === dc.label)) dc.send(msg.data);
+          s.held = s.held.filter(m => m.label !== dc.label);
+        };
+      }
+      return dc.label;
+    });
+    pc.ondatachannel = ev => { if (relayed.has(ev.channel.label)) forward(ev.channel); };
     const audio = new Audio();
     pc.ontrack = ev => { audio.srcObject = new MediaStream([ev.track]); audio.play(); };
     await pc.setLocalDescription(await pc.createOffer());
@@ -437,6 +586,36 @@ const browserProviderPlayback = `(async () => {
     await ac.close();
   }
   return {channels, events, reports, last};
+})()`
+
+// browserProviderRelay opens a provider media plan whose channel the page
+// relays, answers the tool call the provider makes through it, answers the
+// replacement plan the provider's reconnection causes, and returns once the
+// provider's transcript arrives over the new connection.
+const browserProviderRelay = `(async () => {
+  const ac = new AudioContext({sampleRate: 48000});
+  const track = ac.createMediaStreamDestination().stream.getAudioTracks()[0];
+  track.enabled = false;
+  const s = await gw.session('webrtc');
+  gw.send(s, {kind: 'session.setup', voice: {name: '', language: 'en-US'}, tools: [{
+    name: 'lookup', description: 'Looks up a fact.', parameters: {type: 'object'},
+  }]});
+  const plans = [];
+  try {
+    const first = await gw.media(s, track, {remote: 'provider'});
+    plans.push(first.plan);
+    await gw.next(s, 'session.ready');
+    track.enabled = true;
+    const call = await gw.next(s, 'tool.call');
+    gw.send(s, {kind: 'tool.result', id: call.id, name: call.name, result: {answer: 42}});
+    plans.push((await gw.media(s, track, {remote: 'provider'})).plan);
+    const delta = await gw.next(s, 'transcript.delta');
+    return {plans, call: call.name, transcript: delta.text};
+  } finally {
+    s.ws.close(1000);
+    if (s.pc) s.pc.close();
+    await ac.close();
+  }
 })()`
 
 // browserMaxPlaybackRateMeasurement sends white noise, which needs every bit the
