@@ -26,14 +26,15 @@ var requestMetaSwift string
 var SDKAPI = apispec.Config[string]{
 	Routes: []apispec.Route{
 		{
-			Name:       "mcp",
-			Doc:        "Sends a raw MCP JSON-RPC request to the client base URL. The caller supplies required MCP transport headers.",
-			Method:     "POST",
-			Path:       "",
-			Category:   "MCP",
-			Req:        reflect.TypeFor[JSONRPCRequest](),
-			Resp:       reflect.TypeFor[JSONRPCResponse](),
-			HeadersArg: true,
+			Name:                   "mcp",
+			Doc:                    "Sends a raw MCP JSON-RPC request to the client base URL. The caller supplies required MCP transport headers.",
+			Method:                 "POST",
+			Path:                   "",
+			Category:               "MCP",
+			Req:                    reflect.TypeFor[JSONRPCRequest](),
+			Resp:                   reflect.TypeFor[JSONRPCResponse](),
+			HeadersArg:             true,
+			SkipContentNegotiation: true,
 		},
 	},
 	SDKPackagePaths: []string{

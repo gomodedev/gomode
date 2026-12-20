@@ -16,12 +16,13 @@ import (
 var SDKAPI = apispec.Config[string]{
 	Routes: []apispec.Route{
 		{
-			Name:     "getSettings",
-			Doc:      "Returns Go Mode service compatibility settings.",
-			Method:   "GET",
-			Path:     settingsPath,
-			Category: "Settings",
-			Resp:     reflect.TypeFor[Settings](),
+			Name:                   "getSettings",
+			Doc:                    "Returns Go Mode service compatibility settings.",
+			Method:                 "GET",
+			Path:                   settingsPath,
+			Category:               "Settings",
+			Resp:                   reflect.TypeFor[Settings](),
+			SkipContentNegotiation: true,
 		},
 	},
 	SDKPackagePaths: []string{
