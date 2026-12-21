@@ -11,7 +11,7 @@ require (
 	github.com/joho/godotenv v1.5.1
 	github.com/klauspost/compress v1.21.0
 	github.com/lmittmann/tint v1.2.1
-	github.com/maruel/apisdkgen v0.5.2-0.20261221163039-f6944d4a66e7
+	github.com/maruel/apisdkgen v0.5.2
 	github.com/maruel/genai v0.12.2-0.20261221174109-d005cac5cdd4
 	github.com/maruel/genaipy v0.3.0
 	github.com/maruel/roundtrippers v0.7.0
