@@ -50,12 +50,17 @@ type providerPeerSink interface {
 	// planProviderPeer sends a peer.plan whose remote is the provider and whose
 	// client creates channels.
 	planProviderPeer(ctx context.Context, channels []voicev3.PeerDataChannel) error
+	// answerProviderPeer sends a peer.answer with the provider's SDP answer to
+	// the client's offer for plan planID.
+	answerProviderPeer(ctx context.Context, planID, sdp string) error
 }
 
 // providerPeerSession is a backendSession whose media a provider peer carries.
 // It reports ready once the provider session that the answer starts is
 // attached.
 type providerPeerSession interface {
-	// answerPeer exchanges the client's SDP offer for the provider's answer.
-	answerPeer(ctx context.Context, offer string) (string, error)
+	// answerPeer exchanges the client's SDP offer for plan planID for the
+	// provider's answer and sends it through the [providerPeerSink]. It reports
+	// the backend ready only after that.
+	answerPeer(ctx context.Context, planID, offer string) error
 }

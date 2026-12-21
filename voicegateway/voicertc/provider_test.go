@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -255,6 +256,40 @@ func TestGatewayRealtimeTools(t *testing.T) {
 		})
 	})
 }
+
+// attachedPeer is a provider peer that answers and attaches at once.
+type attachedPeer struct{ session genai.RealtimeSession }
+
+func (attachedPeer) Close() error                 { return nil }
+func (attachedPeer) Plan() genai.RealtimePeerPlan { return genai.RealtimePeerPlan{} }
+func (attachedPeer) Answer(context.Context, string) (string, error) {
+	return "answer", nil
+}
+
+func (p attachedPeer) Session(context.Context, genai.RealtimeRelay) (genai.RealtimeSession, error) {
+	return p.session, nil
+}
+
+// peerSink records, in order, the readiness and the answers a provider-media
+// session sends. Each answer takes until every other goroutine blocks, as a
+// slow client's would.
+type peerSink struct {
+	captureSink
+
+	calls []string
+}
+
+func (s *peerSink) backendReady(context.Context) { s.calls = append(s.calls, "ready") }
+
+func (*peerSink) planProviderPeer(context.Context, []voicev3.PeerDataChannel) error { return nil }
+
+func (s *peerSink) answerProviderPeer(_ context.Context, planID, _ string) error {
+	synctest.Wait()
+	s.calls = append(s.calls, "answer "+planID)
+	return nil
+}
+
+var _ providerPeerSink = (*peerSink)(nil)
 
 // realtimeEventSink notifies its single assertion reader about readiness, gateway
 // messages and cancellation. Notifications coalesce; the reader checks captured state.
@@ -1320,6 +1355,27 @@ func TestRealtimeBridgeSession(t *testing.T) {
 			if usages[2].Totals.InputTokens == nil || *usages[2].Totals.InputTokens != 33 || usages[2].Totals.OutputTokens == nil || *usages[2].Totals.OutputTokens != 7 {
 				t.Fatalf("connection totals=%+v", usages[2].Totals)
 			}
+		})
+
+		t.Run("reports ready after the provider peer's answer", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				sink := &peerSink{}
+				ctx, cancel := context.WithCancel(t.Context())
+				s := &realtimeBridgeSession{
+					ctx: ctx, cancel: cancel, sink: sink, peer: attachedPeer{newRealtimePeer()}, peerSink: sink,
+					backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "openai"},
+				}
+				if err := s.answerPeer(ctx, "p1", "offer"); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if want := []string{"answer p1", "ready"}; !slices.Equal(sink.calls, want) {
+					t.Errorf("sink calls %q, want %q", sink.calls, want)
+				}
+				cancel()
+				s.workers.Wait()
+			})
 		})
 
 		t.Run("reports provider errors as recoverable", func(t *testing.T) {

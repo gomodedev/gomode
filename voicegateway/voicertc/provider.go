@@ -235,11 +235,12 @@ type realtimeBridgeSession struct {
 	mu        sync.Mutex
 	realtime  genai.RealtimeSession
 	// peer is the provider peer of a provider-media session once setup
-	// prepared it; close releases it. relay carries its relayed data channels,
-	// nil when it plans none; both are immutable once set. attaching reports
-	// that the first answer started attaching the peer's control session;
-	// later answers renegotiate its media.
+	// prepared it; close releases it. peerSink is sink then. relay carries its
+	// relayed data channels, nil when it plans none; all three are immutable
+	// once set. attaching reports that the first answer started attaching the
+	// peer's control session; later answers renegotiate its media.
 	peer        genai.RealtimePeer
+	peerSink    providerPeerSink
 	relay       *peerRelay
 	attaching   bool
 	configuring bool
@@ -479,6 +480,10 @@ func (s *realtimeBridgeSession) setup(msg *voicev3.SessionSetup) error {
 	// truncation.
 	var rt genai.RealtimeSession
 	var peer genai.RealtimePeer
+	peerSink, ok := s.sink.(providerPeerSink)
+	if s.backend.peerMedia && !ok {
+		return errors.New("provider media requires a WebRTC control session")
+	}
 	open := func() (err error) {
 		if s.backend.peerMedia {
 			peer, err = s.prepare()
@@ -517,7 +522,7 @@ retry:
 			s.mu.Unlock()
 			return errors.Join(errSessionClosed, peer.Close())
 		}
-		s.peer = peer
+		s.peer, s.peerSink = peer, peerSink
 		if slices.ContainsFunc(peer.Plan().DataChannels, func(d genai.RealtimeDataChannel) bool { return d.Relay }) {
 			s.relay = &peerRelay{sink: s.sink, in: make(chan genai.RealtimeRelayMessage, peerRelayBuffer)}
 		}
@@ -567,50 +572,49 @@ func (s *realtimeBridgeSession) prepare() (genai.RealtimePeer, error) {
 // prepared the peer, and again each time the provider moves the media to a
 // new connection.
 func (s *realtimeBridgeSession) planPeer(peer genai.RealtimePeer) error {
-	sink, ok := s.sink.(providerPeerSink)
-	if !ok {
-		return errors.New("provider media requires a WebRTC control session")
-	}
 	plan := peer.Plan()
 	channels := make([]voicev3.PeerDataChannel, len(plan.DataChannels))
 	for i, ch := range plan.DataChannels {
 		channels[i] = voicev3.PeerDataChannel{Label: ch.Label, Relay: ch.Relay}
 	}
-	return sink.planProviderPeer(s.ctx, channels)
+	return s.peerSink.planProviderPeer(s.ctx, channels)
 }
 
 // answerPeer implements providerPeerSession. It exchanges the client's offer
 // for the provider's answer. The first answer attaches the control session
 // in a worker so the answer reaches the client meanwhile: GPT-Live replays
-// only the 3 s before the attach. A later answer renegotiates the media of
-// the attached session.
-func (s *realtimeBridgeSession) answerPeer(ctx context.Context, offer string) (string, error) {
+// only the 3 s before the attach. session.ready follows the answer. A later
+// answer renegotiates the media of the attached session.
+func (s *realtimeBridgeSession) answerPeer(ctx context.Context, planID, offer string) error {
 	s.mu.Lock()
-	peer := s.peer
+	peer, sink := s.peer, s.peerSink
 	s.mu.Unlock()
 	if peer == nil {
-		return "", errors.New("peer.offer before the provider peer is prepared")
+		return errors.New("peer.offer before the provider peer is prepared")
 	}
 	answer, err := peer.Answer(ctx, offer)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", s.backend.policy().name, err)
+		return fmt.Errorf("%s: %w", s.backend.policy().name, err)
 	}
+	sent := make(chan struct{})
+	defer close(sent)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
-		return "", errSessionClosed
+		s.mu.Unlock()
+		return errSessionClosed
 	}
 	if !s.attaching {
 		s.attaching = true
 		// Add while holding the state lock so close cannot start Wait before it.
-		s.workers.Go(func() { s.attach(peer) })
+		s.workers.Go(func() { s.attach(peer, sent) })
 	}
-	return answer, nil
+	s.mu.Unlock()
+	return sink.answerProviderPeer(ctx, planID, answer)
 }
 
-// attach opens the provider's control session of an answered peer, then
-// reports the backend ready and delivers its events.
-func (s *realtimeBridgeSession) attach(peer genai.RealtimePeer) {
+// attach opens the provider's control session of an answered peer, then, once
+// sent closes, reports the backend ready and delivers its events.
+func (s *realtimeBridgeSession) attach(peer genai.RealtimePeer, sent <-chan struct{}) {
 	scope := s.backend.policy().scope
 	// A nil *peerRelay must reach genai as a nil interface.
 	var relay genai.RealtimeRelay
@@ -625,6 +629,10 @@ func (s *realtimeBridgeSession) attach(peer genai.RealtimePeer) {
 			s.sink.cancelSession()
 		}
 		return
+	}
+	select {
+	case <-sent:
+	case <-s.ctx.Done():
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

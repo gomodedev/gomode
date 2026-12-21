@@ -1732,12 +1732,16 @@ func (s *session) acceptProviderOffer(ctx context.Context, backend backendSessio
 	if !ok {
 		return errors.New("the backend has no provider peer")
 	}
-	sdp, err := peer.answerPeer(ctx, offer.SDP)
-	if err != nil {
+	if err := peer.answerPeer(ctx, offer.PlanID, offer.SDP); err != nil {
 		return fmt.Errorf("media: %w", err)
 	}
-	s.log.InfoContext(ctx, "voicertc: provider peer answered", "session", s.id, "plan", offer.PlanID)
-	return s.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.PeerAnswer{Kind: voicev3.MessageKindPeerAnswer, PlanID: offer.PlanID, SDP: sdp}))
+	return nil
+}
+
+// answerProviderPeer implements providerPeerSink.
+func (s *session) answerProviderPeer(ctx context.Context, planID, sdp string) error {
+	s.log.InfoContext(ctx, "voicertc: provider peer answered", "session", s.id, "plan", planID)
+	return s.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.PeerAnswer{Kind: voicev3.MessageKindPeerAnswer, PlanID: planID, SDP: sdp}))
 }
 
 // sendPlaybackMessages sends msgs, the messages that playback derived.
