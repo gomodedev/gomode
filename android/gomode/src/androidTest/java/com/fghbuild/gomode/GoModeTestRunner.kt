@@ -13,11 +13,17 @@ import android.os.Handler
 import android.os.Looper
 import androidx.test.runner.AndroidJUnitRunner
 import org.junit.runner.Description
+import org.junit.runner.notification.Failure
 import org.junit.runner.notification.RunListener
 
 class GoModeTestRunner : AndroidJUnitRunner() {
     override fun onCreate(arguments: Bundle) {
-        val listeners = listOfNotNull(arguments.getString("listener"), ModelAcceptanceListener::class.java.name)
+        val listeners =
+            listOfNotNull(
+                arguments.getString("listener"),
+                ModelAcceptanceListener::class.java.name,
+                FailureDiagnosticsListener::class.java.name,
+            )
         arguments.putString("listener", listeners.joinToString(","))
         super.onCreate(arguments)
     }
@@ -57,5 +63,27 @@ class ModelAcceptanceListener : RunListener() {
         @Volatile
         var running = false
             private set
+    }
+}
+
+// Captures a screenshot and window hierarchy dump whenever any instrumented test fails,
+// unless an inner FailureDiagnosticsRule already captured while the Activity was still open.
+class FailureDiagnosticsListener : RunListener() {
+    override fun testStarted(description: Description) {
+        captured = null
+    }
+
+    override fun testFailure(failure: Failure) {
+        if (failure.description == captured) return
+        captureFailureDiagnostics(failureDiagnosticsLabel(failure.description))
+    }
+
+    companion object {
+        @Volatile
+        private var captured: Description? = null
+
+        internal fun markCaptured(description: Description) {
+            captured = description
+        }
     }
 }

@@ -130,12 +130,19 @@ internal fun captureFailureDiagnostics(label: String) {
     }
 }
 
+internal fun failureDiagnosticsLabel(description: Description): String {
+    val owner = description.testClass?.simpleName ?: description.className
+    val method = description.methodName ?: "failure"
+    return "${owner}_$method"
+}
+
 internal class FailureDiagnosticsRule : TestWatcher() {
     override fun failed(
         e: Throwable,
         description: Description,
     ) {
-        captureFailureDiagnostics("${description.testClass.simpleName}_${description.methodName}")
+        FailureDiagnosticsListener.markCaptured(description)
+        captureFailureDiagnostics(failureDiagnosticsLabel(description))
     }
 }
 
