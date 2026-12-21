@@ -56,7 +56,7 @@ type fixture struct {
 	rtc     bool
 	// provider relays the production gateway's provider-media choice.
 	provider *providerRelay
-	// liveProvider, "openai" or "gemini", sends that provider's provider-media
+	// liveProvider, "gemini", "moss" or "openai", sends that provider's provider-media
 	// choice to it instead of the fake; ProviderMediaSessionTest's
 	// @ModelAcceptance cases need it.
 	liveProvider string
@@ -910,7 +910,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:0", "listen address")
 	productionAddr := flag.String("production-addr", "127.0.0.1:0", "production gateway listen address")
 	rtcIP := flag.String("rtc-ip", "", "host candidate address visible from the emulator (10.0.2.2)")
-	liveProvider := flag.String("live-provider", "", "send this provider's provider-media choice to it, billing it: openai with OPENAI_API_KEY or gemini with GEMINI_API_KEY")
+	liveProvider := flag.String("live-provider", "", "send this provider's provider-media choice to it, billing it: gemini with GEMINI_API_KEY, moss with MOSS_API_KEY or openai with OPENAI_API_KEY")
 	flag.Parse()
 	f := &fixture{rtcIP: *rtcIP, liveProvider: *liveProvider}
 	// The recorder exposes the bridge's session cleanup causes to tests. genai and

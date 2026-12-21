@@ -484,6 +484,28 @@ class VoiceSessionLifecycleTest {
             }
         }
 
+    @Test
+    fun undecodableMessageFailsTheSessionWithoutQuotingItsCredentials() =
+        runTest {
+            val syntaxError = """{"kind":"peer.plan","iceServers":[{"credential":"secret"}],}"""
+            val typeError = """{"kind":"peer.plan","id":"p","remote":[],"iceServers":[{"credential":"secret"}]}"""
+            for (message in listOf(syntaxError, typeError)) {
+                val settings = settingsRepository()
+                val service = settings.addService("Service", "https://service.example")
+                settings.settings.first { it.activeServiceId == service }
+                val session = createCloudSession(settings)
+                val channel = RecordingControl()
+                attachAuthorizedChannel(session, channel)
+                try {
+                    invokeHandleServerMessage(session, message, channel)
+                    assertEquals("Invalid voice gateway message", session.state.value.failure)
+                    assertFalse(ShadowLog.getLogs().any { "secret" in it.msg.orEmpty() })
+                } finally {
+                    session.close()
+                }
+            }
+        }
+
     // peer.answer applies to the current plan's peer connection only; one it cannot apply ends the session.
     @Test
     fun peerAnswerAppliesToTheCurrentPlanOnly() =

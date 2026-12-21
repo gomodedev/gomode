@@ -52,7 +52,10 @@ class FakeDataChannel {
   onmessage: ((evt: MessageEvent<string | ArrayBuffer>) => void) | null = null;
   readonly send = vi.fn((_data: string) => {});
 
-  constructor(readonly label: string) {}
+  constructor(
+    readonly label: string,
+    readonly init?: RTCDataChannelInit,
+  ) {}
 
   open(): void {
     this.readyState = "open";
@@ -97,9 +100,9 @@ class FakePeerConnection extends EventTarget {
   /** The inbound-rtp audio statistics the receiver reports, null before any arrive. */
   inbound: Record<string, unknown> | null = null;
 
-  createDataChannel(label: string): RTCDataChannel {
+  createDataChannel(label: string, init?: RTCDataChannelInit): RTCDataChannel {
     this.dataChannels.push(label);
-    const dc = new FakeDataChannel(label);
+    const dc = new FakeDataChannel(label, init);
     this.channels.push(dc);
     return dc as unknown as RTCDataChannel;
   }
@@ -3632,6 +3635,41 @@ describe("VoiceSession", () => {
       channel.receive({ kind: MessageKindPeerAnswer, planID: "plan-2", sdp: "second-answer" });
       await vi.waitFor(() => expect(second.remoteDescriptions).toEqual([{ type: "answer", sdp: "second-answer" }]));
       expect(session.issues.message("connection")).toBeNull();
+    } finally {
+      session.disconnect();
+    }
+  });
+
+  it("applies a plan's TURN credentials, relay-only policy and data channel options", async () => {
+    const session = createVoiceSession();
+    try {
+      await session.connect();
+      const channel = await negotiated();
+      expect(FakePeerConnection.last?.configuration).toEqual({ iceServers: [] });
+      const iceServers = [
+        { urls: ["turn:turn.example?transport=udp", "turns:turn.example"], username: "user", credential: "secret" },
+      ];
+      channel.receive({
+        kind: MessageKindPeerPlan,
+        id: "plan-2",
+        remote: "provider",
+        iceServers,
+        relayOnly: true,
+        dataChannels: [
+          { label: "first", negotiatedID: 0, relay: true },
+          { label: "lossy", negotiatedID: 2, unordered: true, maxRetransmits: 0, relay: true },
+          { label: "in-band", relay: true },
+        ],
+      });
+      await vi.waitFor(() => expect(FakePeerConnection.last?.channels).toHaveLength(3));
+      const pc = FakePeerConnection.last;
+      ok(pc);
+      expect(pc.configuration).toEqual({ iceServers, iceTransportPolicy: "relay", bundlePolicy: "max-bundle" });
+      expect(pc.channels.map((dc) => dc.init)).toEqual([
+        { negotiated: true, id: 0, ordered: true, maxRetransmits: undefined },
+        { negotiated: true, id: 2, ordered: false, maxRetransmits: 0 },
+        { negotiated: false, id: undefined, ordered: true, maxRetransmits: undefined },
+      ]);
     } finally {
       session.disconnect();
     }

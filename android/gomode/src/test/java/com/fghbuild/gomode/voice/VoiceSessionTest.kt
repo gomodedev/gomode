@@ -11,6 +11,11 @@ import com.fghbuild.gomode.service.serviceCatalogTools
 import com.fghbuild.mcp.sdk.v1.ToolAnnotations
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
 import com.fghbuild.voicegateway.sdk.v3.ApiClient
+import com.fghbuild.voicegateway.sdk.v3.ICEServer
+import com.fghbuild.voicegateway.sdk.v3.MessageKind
+import com.fghbuild.voicegateway.sdk.v3.PeerDataChannel
+import com.fghbuild.voicegateway.sdk.v3.PeerPlan
+import com.fghbuild.voicegateway.sdk.v3.PeerRemote
 import com.fghbuild.voicegateway.sdk.v3.SessionSetup
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -23,8 +28,47 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.webrtc.PeerConnection.BundlePolicy
+import org.webrtc.PeerConnection.IceTransportsType
 
 class VoiceSessionTest {
+    @Test
+    fun `rtcConfiguration applies TURN credentials and the relay-only policy`() {
+        val plan =
+            PeerPlan(
+                kind = MessageKind.PeerPlan,
+                id = "p1",
+                remote = PeerRemote.Provider,
+                iceServers = listOf(ICEServer(listOf("turn:a?transport=udp", "turns:a"), "user", "secret")),
+                relayOnly = true,
+            )
+        val relayed = rtcConfiguration(plan)
+        val server = relayed.iceServers.single()
+        assertEquals(listOf("turn:a?transport=udp", "turns:a"), server.urls)
+        assertEquals("user" to "secret", server.username to server.password)
+        assertEquals(IceTransportsType.RELAY, relayed.iceTransportsType)
+        assertEquals(BundlePolicy.MAXBUNDLE, relayed.bundlePolicy)
+
+        val host = rtcConfiguration(PeerPlan(MessageKind.PeerPlan, "p2", PeerRemote.Gateway))
+        assertEquals(0, host.iceServers.size)
+        assertEquals(IceTransportsType.ALL, host.iceTransportsType)
+        assertEquals(BundlePolicy.BALANCED, host.bundlePolicy)
+    }
+
+    @Test
+    fun `dataChannelInit applies the planned negotiation and delivery`() {
+        val lossy = dataChannelInit(PeerDataChannel("lossy", negotiatedID = 0, unordered = true, maxRetransmits = 0))
+        assertTrue(lossy.negotiated)
+        assertEquals(0, lossy.id)
+        assertFalse(lossy.ordered)
+        assertEquals(0, lossy.maxRetransmits)
+
+        val inBand = dataChannelInit(PeerDataChannel("events"))
+        assertFalse(inBand.negotiated)
+        assertTrue(inBand.ordered)
+        assertEquals(-1, inBand.maxRetransmits)
+    }
+
     @Test
     fun endingAClientTurnFinalizesItsTextAndKeepsOnlyADeviceRecognitionDraftRevisable() {
         val transcript =

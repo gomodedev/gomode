@@ -1,4 +1,4 @@
-// Android provider media to fake or opted-in GPT-Live and Gemini: playback, muting, tools, relay, renegotiation.
+// Android provider media to fake or opted-in GPT-Live, Gemini and MOSS-Live: playback, muting, tools, relay, TURN.
 package com.fghbuild.gomode.voice
 
 import android.Manifest
@@ -50,9 +50,10 @@ import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
-// The fixture's production gateway offers "production-live" and "production-duplex", whose media peers reach fake
-// GPT-Live and Gemini Live Interactions endpoints directly, or the provider the fixture's -live-provider names; the
-// fixture relays the control WebSocket to record the playback reports and the speech events.
+// The fixture's production gateway offers "production-live", "production-duplex" and "production-turn", whose media
+// peers reach fake GPT-Live, Gemini Live Interactions and MOSS-Live endpoints directly, the last one through TURN, or
+// the provider the fixture's -live-provider names; the fixture relays the control WebSocket to record the playback
+// reports and the speech events.
 @RunWith(AndroidJUnit4::class)
 class ProviderMediaSessionTest {
     @get:Rule
@@ -113,6 +114,9 @@ class ProviderMediaSessionTest {
             val energy = unmuted.getDouble("totalAudioEnergy") - muted.getDouble("totalAudioEnergy")
             assertTrue("Muted output reported $energy energy: $muted then $unmuted", energy > 0.1)
             assertFalse("Muted output must not be audible: $unmuted", unmuted.getBoolean("audible"))
+            // Providers that pace their speech by the reports need the playout to advance while muted.
+            val emitted = unmuted.getLong("jitterBufferEmittedCount") - muted.getLong("jitterBufferEmittedCount")
+            assertTrue("Muted output played $emitted samples: $muted then $unmuted", emitted > 48_000)
         }
 
     // Gemini marks its events channel relayed: the provider calls a tool on the channel it opens, reads the result on
@@ -174,6 +178,22 @@ class ProviderMediaSessionTest {
                 it.getInt("providerConnections") == 2 &&
                     "function_result" in strings(it.getJSONArray("providerEvents"))
             }
+        }
+
+    // The fake MOSS-Live endpoint takes TURN relay candidates only and never opens a channel in-band. Its session gets
+    // ready once the app relayed the settings and their confirmation on "control"; a reply announced on "rtc-ctl"
+    // makes the gateway send positions, which the app writes on the lossy "telemetry".
+    @Test
+    fun turnOnlyPeerRelaysNegotiatedChannels() =
+        withProviderSession(TURN_CHOICE) { session ->
+            awaitFixture { it.getLong("providerMicrophonePackets") > 0 }
+            assertFalse("telemetry" in strings(fixtureStats().getJSONArray("providerDataChannels")))
+            val before = speechKinds(fixtureStats()).size
+            fixtureRequest("/fixture/provider-speak", "POST", """{"milliseconds":1500}""")
+            awaitState(session) { it.speaking }
+            awaitState(session) { !it.speaking }
+            assertEquals(listOf("speech.started", "speech.ended"), speechKinds(fixtureStats()).drop(before))
+            awaitFixture { "telemetry" in strings(it.getJSONArray("providerDataChannels")) }
         }
 
     // Bills OpenAI for under a minute of GPT-Live. Start the fixture with real provider media and forward its port:
@@ -252,6 +272,57 @@ class ProviderMediaSessionTest {
             } finally {
                 input.offer(null)
             }
+        }
+    }
+
+    // Bills MOSS for about two minutes. Start the fixture as for the GPT-Live case above with `-live-provider moss`
+    // and MOSS_API_KEY, and run this method with gomodeLiveProvider=moss. MOSS ends a reply 15 s after the playback
+    // reports stop, so a reply of 20 s proves them; speech through the app's stream input then interrupts the next.
+    @ModelAcceptance
+    @Test
+    fun liveTurnOnlyProviderPlaysALongReplyAndYieldsToSpeech() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("gomodeLiveProvider") == "moss")
+        val input =
+            (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as GoModeApplication)
+                .voiceAudioInput
+        val request =
+            JSONObject().put(
+                "text",
+                "This is an audio test: count out loud from one to sixty in words, without stopping.",
+            )
+        withProviderSession(TURN_CHOICE) { session ->
+            fixtureRequest("/fixture/provider-message", "POST", request.toString())
+            awaitState(session) { it.speaking }
+            val start = SystemClock.elapsedRealtime()
+            withTimeout(LONG_REPLY_TIMEOUT_MS) {
+                session.state.first {
+                    check(it.failure == null) { "Voice session failed: ${it.failure}" }
+                    !it.speaking
+                }
+            }
+            val seconds = (SystemClock.elapsedRealtime() - start) / 1000
+            val report = fixtureStats().getJSONObject("providerPlayback")
+            Log.i("ProviderMediaSessionTest", "long reply: $seconds s; playback: $report")
+            Log.i("ProviderMediaSessionTest", "transcript: ${session.state.value.transcript}")
+            assertTrue("The reply lasted $seconds s", seconds >= 20)
+
+            fixtureRequest("/fixture/provider-message", "POST", request.toString())
+            awaitState(session) { it.speaking }
+            delay(5_000)
+            val spoken = fixtureBytes("/fixture/provider-speech")
+            val interrupted = fixtureStats().getInt("providerInterruptions")
+            input.offer(PcmStream(spoken))
+            try {
+                val spoke = SystemClock.elapsedRealtime()
+                awaitFixture { it.getInt("providerInterruptions") > interrupted }
+                Log.i("ProviderMediaSessionTest", "interrupted after ${SystemClock.elapsedRealtime() - spoke} ms")
+                awaitState(session) { state ->
+                    state.transcript.any { it.speaker == TranscriptSpeaker.USER && "code" in it.text.lowercase() }
+                }
+            } finally {
+                input.offer(null)
+            }
+            Log.i("ProviderMediaSessionTest", "transcript: ${session.state.value.transcript}")
         }
     }
 
@@ -412,9 +483,13 @@ class ProviderMediaSessionTest {
 
         // Bounds the billed exchange: GPT-Live answers a typed request with a tool call and speech within seconds.
         const val LIVE_TIMEOUT_MS = 45_000L
+
+        // Bounds the count to sixty, which takes about 40 s to speak.
+        const val LONG_REPLY_TIMEOUT_MS = 90_000L
         const val SECRET_WORD_TOOL = "fixture_secret_word"
         const val PROVIDER_CHOICE = "production-live"
         const val DUPLEX_CHOICE = "production-duplex"
+        const val TURN_CHOICE = "production-turn"
         val RECEIVER_COUNTERS =
             listOf(
                 "jitterBufferEmittedCount",

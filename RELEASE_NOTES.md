@@ -173,10 +173,11 @@
   the provider's data channel, but cannot change the gateway's instructions or tools. The model may still obey
   a user who asks it to ignore its instructions, so do not rely on them to withhold anything.
 - Voice gateways can stream **MOSS-Live** audio straight between the client and MOSI, over MOSI's TURN servers.
-  Uncomment `media = "provider"` on the `moss-live` entry of a copied `voice-choices.toml`. The web and Android
-  clients do not support it yet. MOSI cuts its speech by what the client played, so the gateway passes it the
-  `peer.playback` reports, and counts speech that the client muted as heard. The
-  gateway's limit of 30 minutes per session ends it before MOSI's limit of 60 minutes per connection. When the account has too many
+  Uncomment `media = "provider"` on the `moss-live` entry of a copied `voice-choices.toml`; the web and Android
+  clients of this release support it. On Android it needs a network that lets UDP through: the app does not trust
+  the certificate of MOSI's TURN over TLS. MOSI cuts its speech by what the client played, so the gateway passes it the
+  `peer.playback` reports, and counts speech that the client muted as heard. The gateway's limit of 30 minutes per
+  session ends it before MOSI's limit of 60 minutes per connection. When the account has too many
   concurrent MOSS connections, the session fails at once with an error that says so.
 - The gateway closes a session once its provider ended it, or once a provider-media session lost its provider,
   after the error that says so. It stayed open until the client closed it.
@@ -427,11 +428,13 @@
   `interrupted.source`, which v3 removes.
 - In `docs.gomode.dev/guide/voice.md`, change the closing line to the generated v3 API reference.
 - In `docs.gomode.dev/guide/voice.md`, under the configuration of realtime choices, document `media = "provider"`
-  for `gpt-live-*`, `gpt-realtime-*`, `gemini-live-duplex-*` and `qwen-audio-3.1-live` choices: audio flows between the client and the provider, the
-  key stays in the gateway, clients report playback with `peer.playback`, and the usage shows the billed
+  for `gpt-live-*`, `gpt-realtime-*`, `gemini-live-duplex-*`, `qwen-audio-3.1-live` and `moss-live-*` choices:
+  audio flows between the client and the provider, the key stays in the gateway, clients report playback with
+  `peer.playback`, and the usage shows the billed
   session time, or tokens for `gpt-realtime-*`. Qwen-Audio-Live may answer context updates and ignore typed
   text. Gemini Live Duplex takes speech only, and its clients relay Google's data channel with
-  `peer.data`.
+  `peer.data`. MOSS-Live runs over MOSI's TURN servers, and its clients relay MOSI's three data channels the
+  same way; the Android app needs a network that lets UDP through.
 - In `docs.gomode.dev/guide/voice.md`, **Audio and text modes**, in the paragraph on common voice instructions:
   the instructions end with the session language named in English, as the user's language and the reply
   language, after the MCP server instructions. Realtime models that have their own language settings also

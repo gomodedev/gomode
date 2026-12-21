@@ -245,7 +245,7 @@ type mossPeerSession struct {
 
 // newMOSSPeerSession opens the session and sends session.setup with one tool.
 func newMOSSPeerSession(ctx context.Context, t *testing.T) *mossPeerSession {
-	fake, err := mosslivetest.New(ctx, testlog.New(t))
+	fake, err := mosslivetest.New(ctx, testlog.New(t), "127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}

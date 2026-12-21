@@ -1,4 +1,4 @@
-// Fakes or reaches GPT-Live and Gemini for the production gateway's provider-media choices; records what clients send.
+// Fakes or reaches GPT-Live, Gemini and MOSS-Live for the production gateway's provider-media choices; records what clients send.
 
 // Copyright 2026 Marc-Antoine Ruel. All Rights Reserved. Use of this
 // source code is governed by the GNU Affero General Public License v3 that
@@ -7,6 +7,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -15,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,17 +28,20 @@ import (
 
 	"github.com/gomodedev/gomode/internal/geminilivetest"
 	"github.com/gomodedev/gomode/internal/gptlivetest"
+	"github.com/gomodedev/gomode/internal/mosslivetest"
 	"github.com/gomodedev/gomode/voicegateway"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // The production gateway's realtime choices whose media peer connects the app
-// straight to the provider: GPT-Live, and Gemini Live Duplex, whose events
-// channel the app relays.
+// straight to the provider: GPT-Live, Gemini Live Duplex, whose events channel
+// the app relays, and MOSS-Live, which it reaches through TURN only and whose
+// negotiated channels it relays.
 const (
 	providerChoiceID = "production-live"
 	duplexChoiceID   = "production-duplex"
+	turnChoiceID     = "production-turn"
 )
 
 // providerChoices are the realtime choices that stream media to the provider
@@ -51,6 +56,11 @@ func providerChoices() []voicegateway.RealtimeConfig {
 		{
 			ID: duplexChoiceID, Label: "Fixture duplex",
 			Provider: "gemini", Model: "gemini-live-duplex-1",
+			Media: voicegateway.RealtimeMediaProvider,
+		},
+		{
+			ID: turnChoiceID, Label: "Fixture TURN",
+			Provider: "moss", Model: "moss-live-1.1",
 			Media: voicegateway.RealtimeMediaProvider,
 		},
 	}
@@ -72,8 +82,8 @@ type providerSpeaker interface {
 // providerRelay relays the control WebSocket of provider-media sessions, so
 // tests read the peer.playback reports the app sends and the speech events the
 // gateway derives from them, and inject client messages. It runs the fake
-// GPT-Live and Gemini Live Interactions endpoints, except for the provider the
-// fixture reaches.
+// GPT-Live, Gemini Live Interactions and MOSS-Live endpoints, except for the
+// provider the fixture reaches.
 type providerRelay struct {
 	fixture *fixture
 	// live is the fake GPT-Live endpoint, nil when genai reaches OpenAI.
@@ -81,6 +91,8 @@ type providerRelay struct {
 	// gemini is the fake Live Interactions endpoint, nil when genai reaches
 	// Gemini.
 	gemini *geminilivetest.Server
+	// moss is the fake MOSS-Live endpoint, nil when genai reaches MOSS.
+	moss *mosslivetest.Server
 	// inner serves the production gateway API for the relay to dial.
 	inner *http.Server
 	url   string
@@ -105,13 +117,13 @@ type providerRelay struct {
 }
 
 // newProviderRelay starts the fake providers and sends genai's requests for
-// api.openai.com and generativelanguage.googleapis.com to them, with fixture
-// keys. With f.liveProvider set to "openai" or "gemini", genai reaches that
-// provider with the environment's OPENAI_API_KEY or GEMINI_API_KEY instead,
+// api.openai.com, generativelanguage.googleapis.com and api.mosi.cn to them,
+// with fixture keys. With f.liveProvider set, genai reaches that provider with
+// the environment's OPENAI_API_KEY, GEMINI_API_KEY or MOSS_API_KEY instead,
 // billing it.
 func newProviderRelay(ctx context.Context, f *fixture) (*providerRelay, error) {
-	if f.liveProvider != "" && f.liveProvider != "openai" && f.liveProvider != "gemini" {
-		return nil, fmt.Errorf("-live-provider %q: want openai or gemini", f.liveProvider)
+	if !slices.Contains([]string{"", "gemini", "moss", "openai"}, f.liveProvider) {
+		return nil, fmt.Errorf("-live-provider %q: want gemini, moss or openai", f.liveProvider)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	p := &providerRelay{fixture: f, cancel: cancel}
@@ -122,6 +134,7 @@ func newProviderRelay(ctx context.Context, f *fixture) (*providerRelay, error) {
 	}{
 		{"openai", "OPENAI_API_KEY", "api.openai.com", func() (http.RoundTripper, error) { return p.startLive(f) }},
 		{"gemini", "GEMINI_API_KEY", "generativelanguage.googleapis.com", func() (http.RoundTripper, error) { return p.startGemini(ctx, f) }},
+		{"moss", "MOSS_API_KEY", "api.mosi.cn", func() (http.RoundTripper, error) { return p.startMOSS(ctx, f) }},
 	} {
 		if f.liveProvider == provider.name {
 			if os.Getenv(provider.env) == "" {
@@ -180,6 +193,25 @@ func (p *providerRelay) startGemini(ctx context.Context, f *fixture) (http.Round
 		}
 	})
 	return g.Transport(), nil
+}
+
+// startMOSS starts the fake MOSS-Live endpoint and collects its sessions. The
+// emulator reaches the endpoint's TURN server at f.rtcIP.
+func (p *providerRelay) startMOSS(ctx context.Context, f *fixture) (http.RoundTripper, error) {
+	m, err := mosslivetest.New(ctx, f.log, cmp.Or(f.rtcIP, "127.0.0.1"))
+	if err != nil {
+		return nil, err
+	}
+	p.moss = m
+	// m.Close closes Sessions, which ends the collector.
+	p.wg.Go(func() {
+		for s := range m.Sessions() {
+			p.mu.Lock()
+			p.media, p.speaker = s, s
+			p.mu.Unlock()
+		}
+	})
+	return m.Transport(), nil
 }
 
 func (p *providerRelay) collectLegs(ctx context.Context, in *geminilivetest.Interaction) {
@@ -241,6 +273,9 @@ func (p *providerRelay) close() error {
 	}
 	if p.gemini != nil {
 		p.gemini.Close()
+	}
+	if p.moss != nil {
+		p.moss.Close()
 	}
 	p.cancel()
 	var err error
@@ -478,6 +513,12 @@ func (p *providerRelay) recordGateway(kind voicev3.MessageKind, b []byte) {
 	if kind == voicev3.MessageKindPeerData {
 		f.mu.Lock()
 		f.stats.ProviderGatewayData++
+		f.mu.Unlock()
+		return
+	}
+	if kind == voicev3.MessageKindInterrupted {
+		f.mu.Lock()
+		f.stats.ProviderInterruptions++
 		f.mu.Unlock()
 		return
 	}

@@ -2197,8 +2197,13 @@ export class VoiceSession {
     attempt.speaker?.pause();
     if (attempt.speaker !== null) attempt.speaker.srcObject = null;
     attempt.speaker = null;
-    const iceServers = (plan.iceServers ?? []).map((server) => ({ urls: server.urls }));
-    const pc = new RTCPeerConnection({ iceServers });
+    // The servers' TURN credentials are secret: they go to the peer connection only. A relay-only
+    // peer bundles audio and data on one transport: otherwise each allocates its own relay, and
+    // the offer may leave before the second one is allocated.
+    const pc = new RTCPeerConnection({
+      iceServers: plan.iceServers ?? [],
+      ...(plan.relayOnly === true ? { iceTransportPolicy: "relay", bundlePolicy: "max-bundle" } : {}),
+    });
     attempt.pc = pc;
     attempt.planID = plan.id;
     attempt.offerSDP = "";
@@ -2212,7 +2217,13 @@ export class VoiceSession {
     // The remote end owns the channels the plan does not relay; the client only negotiates them.
     const relayed = new Set((plan.dataChannels ?? []).filter((spec) => spec.relay === true).map((spec) => spec.label));
     for (const channelSpec of plan.dataChannels ?? []) {
-      const dc = pc.createDataChannel(channelSpec.label);
+      // A negotiated channel opens with the connection, without a message from the remote end.
+      const dc = pc.createDataChannel(channelSpec.label, {
+        negotiated: channelSpec.negotiatedID !== undefined,
+        id: channelSpec.negotiatedID,
+        ordered: channelSpec.unordered !== true,
+        maxRetransmits: channelSpec.maxRetransmits,
+      });
       if (!relayed.has(dc.label)) continue;
       this._relayFrom(attempt, channel, pc, dc);
       dc.onopen = () => {

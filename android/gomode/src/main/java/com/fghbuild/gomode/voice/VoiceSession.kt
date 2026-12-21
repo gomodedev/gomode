@@ -68,6 +68,7 @@ import com.fghbuild.voicegateway.sdk.v3.MessageEnvelope
 import com.fghbuild.voicegateway.sdk.v3.MessageKind
 import com.fghbuild.voicegateway.sdk.v3.PeerAnswer
 import com.fghbuild.voicegateway.sdk.v3.PeerData
+import com.fghbuild.voicegateway.sdk.v3.PeerDataChannel
 import com.fghbuild.voicegateway.sdk.v3.PeerOffer
 import com.fghbuild.voicegateway.sdk.v3.PeerOutput
 import com.fghbuild.voicegateway.sdk.v3.PeerPlan
@@ -109,6 +110,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -222,6 +224,42 @@ internal fun describeICECandidate(candidate: String): String {
         }
     return "${fields[2]} ${fields[7]} $family usable=${isUsableICECandidate(candidate)}"
 }
+
+/** Returns the configuration that [plan] asks for. Its TURN credentials are secret: do not log it. */
+internal fun rtcConfiguration(plan: PeerPlan): PeerConnection.RTCConfiguration {
+    // TODO: Verify turns: servers against Android's trust store, through the SSLCertificateVerifier of
+    // PeerConnectionDependencies. libwebrtc trusts only its bundled roots, which lack Certum's (stream-webrtc-android
+    // 1.3.10), so TURN over TLS to a server under that root fails its handshake, and a relay-only plan has no path on
+    // a network that blocks UDP. The verifier gets the leaf certificate alone: its intermediates must come from
+    // elsewhere.
+    val servers =
+        plan.iceServers.orEmpty().map {
+            PeerConnection.IceServer
+                .builder(it.urls)
+                .setUsername(it.username.orEmpty())
+                .setPassword(it.credential.orEmpty())
+                .createIceServer()
+        }
+    return PeerConnection.RTCConfiguration(servers).apply {
+        if (plan.relayOnly == true) {
+            iceTransportsType = PeerConnection.IceTransportsType.RELAY
+            // One transport carries audio and data: otherwise each allocates its own relay, and an offer sent on the
+            // first relay candidate lacks the other's.
+            bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+        }
+    }
+}
+
+/** Returns how to create [planned]; a negotiated channel opens with the connection, without a remote message. */
+internal fun dataChannelInit(planned: PeerDataChannel): org.webrtc.DataChannel.Init =
+    org.webrtc.DataChannel.Init().apply {
+        planned.negotiatedID?.let {
+            negotiated = true
+            id = it
+        }
+        ordered = planned.unordered != true
+        planned.maxRetransmits?.let { maxRetransmits = it }
+    }
 
 private fun isUsableIPv4(address: String): Boolean {
     if (address.startsWith("169.254.")) return false
@@ -697,7 +735,6 @@ internal class VoiceSession(
         planID = plan.id
         providerPlan = plan.remote == PeerRemote.Provider
         lastIceGatheringState = "new"
-        val iceServers = plan.iceServers.orEmpty().map { PeerConnection.IceServer.builder(it.urls).createIceServer() }
         val relay =
             PlanRelay(
                 attempt,
@@ -710,7 +747,7 @@ internal class VoiceSession(
             )
         val pc =
             factory.createPeerConnection(
-                PeerConnection.RTCConfiguration(iceServers),
+                rtcConfiguration(plan),
                 createPeerConnectionObserver(attempt, plan.id, providerPlan, relay),
             ) ?: run {
                 setError("Failed to create PeerConnection")
@@ -730,7 +767,7 @@ internal class VoiceSession(
         // A provider plan lists the channels its offer must carry; the client relays those it marks relayed, and the
         // remote end owns the others.
         for (planned in plan.dataChannels.orEmpty()) {
-            val dc = checkNotNull(pc.createDataChannel(planned.label, org.webrtc.DataChannel.Init()))
+            val dc = checkNotNull(pc.createDataChannel(planned.label, dataChannelInit(planned)))
             planDataChannels += dc
             if (planned.label in relay.labels) dc.registerObserver(relayObserver(relay, dc, own = true))
         }
@@ -1675,6 +1712,9 @@ internal class VoiceSession(
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (_: SerializationException) {
+            // The exception quotes the message, whose TURN credentials must not reach the log or UI.
+            if (ownsAttempt(attempt) && channel === originChannel) setError("Invalid voice gateway message")
         } catch (e: Exception) {
             if (ownsAttempt(attempt) && channel === originChannel) {
                 setError(e.message ?: "Failed to process server message")

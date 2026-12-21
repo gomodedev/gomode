@@ -18,10 +18,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/gomodedev/gomode/internal/rtctest"
 	"github.com/maruel/genai/providers/moss"
@@ -58,8 +60,9 @@ type Server struct {
 }
 
 // New starts a fake MOSS-Live endpoint and its TURN server on loopback ports.
-// Close it after use.
-func New(ctx context.Context, log *slog.Logger) (*Server, error) {
+// Its grants name the TURN server at turnIP, the address by which clients reach
+// the host's loopback. Close it after use.
+func New(ctx context.Context, log *slog.Logger, turnIP string) (*Server, error) {
 	if log == nil {
 		return nil, errors.New("mosslivetest: logger is required")
 	}
@@ -76,9 +79,14 @@ func New(ctx context.Context, log *slog.Logger) (*Server, error) {
 		voice.Close()
 		return nil, err
 	}
+	_, port, err := net.SplitHostPort(conn.LocalAddr().String())
+	if err != nil {
+		voice.Close()
+		return nil, errors.Join(err, conn.Close())
+	}
 	s := &Server{
 		log:      log,
-		turnURL:  "turn:" + conn.LocalAddr().String() + "?transport=udp",
+		turnURL:  "turn:" + net.JoinHostPort(turnIP, port) + "?transport=udp",
 		api:      api,
 		voice:    voice,
 		sessions: make(chan *Session, 16),
@@ -125,6 +133,16 @@ func (s *Server) Close() {
 
 // Sessions delivers each session the server creates, in order, until Close.
 func (s *Server) Sessions() <-chan *Session { return s.sessions }
+
+// Transport returns a round tripper that sends every request to the server,
+// whatever its URL's host.
+func (s *Server) Transport() http.RoundTripper {
+	t, err := rtctest.Redirect(s.URL)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
 
 // grant authorizes one connection for the owner of an API key.
 func (s *Server) grant(w http.ResponseWriter, r *http.Request) {
@@ -176,12 +194,12 @@ func (s *Server) offer(w http.ResponseWriter, r *http.Request) {
 	n := strconv.FormatInt(s.next.Add(1), 10)
 	session := &Session{
 		id: "rtc-" + n, log: s.log, closed: make(chan struct{}), messages: map[string]chan []byte{},
-		control: SecretPrefix + "control-" + n, dcs: map[string]*webrtc.DataChannel{},
+		control: SecretPrefix + "control-" + n, voice: s.voice, dcs: map[string]*webrtc.DataChannel{},
 	}
 	for _, c := range channels {
 		session.messages[c.label] = make(chan []byte, 256)
 	}
-	sdp, err := session.connect(s.api, s.voice, req.SDP)
+	sdp, err := session.connect(s.api, req.SDP)
 	if err != nil {
 		s.log.WarnContext(r.Context(), "mosslivetest: answer failed", "err", err)
 		s.refuse(w, http.StatusBadRequest, "invalid_offer", err.Error())
@@ -245,8 +263,13 @@ type Session struct {
 	// control is the control credential. connect sets peer and dcs, which are
 	// immutable once the server delivers the session.
 	control string
+	voice   *rtctest.Voice
 	peer    *rtctest.Peer
 	dcs     map[string]*webrtc.DataChannel
+
+	mu sync.Mutex
+	// written lists the labels of the channels the client wrote on, in order.
+	written []string
 }
 
 // Closed is closed once the session's owner ended it.
@@ -255,6 +278,26 @@ func (s *Session) Closed() <-chan struct{} { return s.closed }
 // Send writes one message on a data channel.
 func (s *Session) Send(label, message string) error {
 	return s.dcs[label].SendText(message)
+}
+
+// Speak starts the session's only reply, which plays the tone for d. MOSS then
+// takes the client's playback positions on the telemetry channel.
+func (s *Session) Speak(d time.Duration) {
+	if err := s.Send("rtc-ctl", `{"action":"rtc.scope_start","data":{"run_id":"run-1","turn_id":"1","start_sample":0}}`); err != nil {
+		s.log.Warn("mosslivetest: start reply", "err", err)
+	}
+	s.voice.Speak(d)
+}
+
+// MicrophonePackets counts the RTP packets of the client's microphone.
+func (s *Session) MicrophonePackets() int64 { return s.peer.MicrophonePackets() }
+
+// DataChannels lists the labels of the channels the client wrote on, in order
+// of the first message.
+func (s *Session) DataChannels() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string{}, s.written...)
 }
 
 // Read returns the next message that the client wrote on the channel labelled
@@ -269,8 +312,8 @@ func (s *Session) Read(ctx context.Context, label string) ([]byte, error) {
 }
 
 // connect answers the client's offer.
-func (s *Session) connect(api *webrtc.API, voice *rtctest.Voice, offer string) (string, error) {
-	peer, err := rtctest.NewPeer(api, voice)
+func (s *Session) connect(api *webrtc.API, offer string) (string, error) {
+	peer, err := rtctest.NewPeer(api, s.voice)
 	if err != nil {
 		return "", err
 	}
@@ -301,6 +344,11 @@ func (s *Session) receive(dc *webrtc.DataChannel, data []byte) {
 		s.log.Warn("mosslivetest: invalid client message", "channel", dc.Label(), "err", err)
 		return
 	}
+	s.mu.Lock()
+	if !slices.Contains(s.written, dc.Label()) {
+		s.written = append(s.written, dc.Label())
+	}
+	s.mu.Unlock()
 	reply := ""
 	switch {
 	case m.Action == moss.ClientAttachSession && m.SessionID == s.id:

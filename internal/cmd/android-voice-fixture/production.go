@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
@@ -102,7 +103,7 @@ func (g *productionGateway) routes(service http.Handler) http.Handler {
 	gateway := g.gateway()
 	mux.Handle("/api/voicegateway/", gateway)
 	mux.HandleFunc("GET /api/voicegateway/v3/voice/session", func(w http.ResponseWriter, r *http.Request) {
-		if id := r.URL.Query().Get("choiceID"); id == providerChoiceID || id == duplexChoiceID {
+		if slices.Contains([]string{providerChoiceID, duplexChoiceID, turnChoiceID}, r.URL.Query().Get("choiceID")) {
 			g.provider.relay(w, r)
 			return
 		}

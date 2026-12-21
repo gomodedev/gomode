@@ -136,9 +136,8 @@ id = "moss-live"
 label = "MOSS-Live"
 provider = "moss"
 model = "moss-live-1.1"
-# Streams audio straight to MOSI's TURN servers instead of through the gateway.
-# It needs a client that applies a relay-only peer.plan with negotiated data
-# channels. The web and Android clients do not yet.
+# Uncomment to stream audio straight to MOSI, over its TURN servers, instead of
+# through the gateway.
 #media = "provider"
 
 # Alibaba's full-duplex Qwen-Audio-Live, over WebRTC only. Uncomment to offer it.

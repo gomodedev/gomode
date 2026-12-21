@@ -156,7 +156,9 @@ key-gated tests under `env -u GEMINI_API_KEY` unless a billed run is intended.
 before MOSS's limit of 60 minutes for one connection. Test it against
 `internal/mosslivetest`. `MOSS_API_KEY=... go test -v -tags 'integration smoke'
 -run TestSmokeMOSSBrowserProviderMedia ./voicegateway/voicertc/` runs three billed
-sessions in Chromium.
+sessions in Chromium. `ProviderMediaSessionTest`'s
+`liveTurnOnlyProviderPlaysALongReplyAndYieldsToSpeech` runs a billed Android
+session.
 
 ## MOSS-Live Protocol
 

@@ -84,6 +84,9 @@ type fixtureStats struct {
 	// ProviderGatewayData counts the peer.data messages the gateway sent to
 	// the client on provider-media sessions.
 	ProviderGatewayData int `json:"providerGatewayData"`
+	// ProviderInterruptions counts the interrupted messages of provider-media
+	// sessions.
+	ProviderInterruptions int `json:"providerInterruptions"`
 	// ProviderPlaybackReports counts the peer.playback messages of
 	// provider-media sessions; ProviderPlayback is the latest one.
 	ProviderPlaybackReports int            `json:"providerPlaybackReports"`
