@@ -1,10 +1,12 @@
 // The browser end of a voice gateway control WebSocket: counts messages and resumes a dropped connection.
 
 import {
+  MessageKindSessionClose,
   MessageKindSessionReady,
   MessageKindSessionResume,
   MessageKindSessionResumed,
   type MessageEnvelope,
+  type SessionClose,
   type SessionReady,
   type SessionResume,
   type SessionResumed,
@@ -18,6 +20,8 @@ export const CONTROL_RESUME_WINDOW_MS = 25_000;
 /** The wait before the next resume attempt, and the bound on one attempt's upgrade and answer. */
 const CONTROL_RESUME_RETRY_MS = 1000;
 const CONTROL_RESUME_ATTEMPT_MS = 5000;
+/** How long the gateway may take to report the final usage and close an ended session. */
+const CONTROL_END_TIMEOUT_MS = 5000;
 /** Client messages kept to send again on resume. A resume that needs older ones fails. */
 const CONTROL_OUTBOX_LIMIT = 256;
 
@@ -45,7 +49,7 @@ export interface ControlEvents {
  * ends the channel. After session.ready, a drop starts resume: the channel opens new connections
  * through dial until one answers session.resume with session.resumed, then sends again the
  * messages the gateway missed. Messages sent meanwhile wait for it. Resume gives up after
- * CONTROL_RESUME_WINDOW_MS, or when the gateway rejects it.
+ * CONTROL_RESUME_WINDOW_MS, or when the gateway rejects it. After end(), a drop ends the channel.
  */
 export class ControlChannel {
   private socket: WebSocket | null = null;
@@ -57,7 +61,9 @@ export class ControlChannel {
   private outbox: string[] = [];
   /** When resume gives up, or null while a connection carries the session. */
   private resumeDeadline: number | null = null;
+  /** Runs the next resume attempt, or bounds the current one or the wait of end(). */
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private ending = false;
   private done = false;
 
   constructor(
@@ -117,7 +123,7 @@ export class ControlChannel {
   /** Replaces a connection that may no longer work, such as after a network change. Returns whether it resumes. */
   reconnect(): boolean {
     // Before session.ready there is no token, and a drop ends the channel.
-    if (this.token === null || this.done || this.resumeDeadline !== null) return false;
+    if (this.token === null || this.done || this.ending || this.resumeDeadline !== null) return false;
     const socket = this.socket;
     this.socket = null;
     // Any status but 1000 and 1001 keeps the session for resume.
@@ -126,7 +132,22 @@ export class ControlChannel {
     return true;
   }
 
-  /** Ends the session: status 1000 tells the gateway to close it. */
+  /**
+   * Asks the gateway to end the session. The channel then carries its last messages until the
+   * gateway closes it, for up to CONTROL_END_TIMEOUT_MS. Returns false when no connection carries a
+   * ready session: the caller closes the channel instead.
+   */
+  end(): boolean {
+    if (this.token === null || this.done || this.ending || this.resumeDeadline !== null) return false;
+    const msg: SessionClose = { kind: MessageKindSessionClose };
+    if (this.socket?.readyState !== WebSocket.OPEN || !this.send(JSON.stringify(msg))) return false;
+    this.ending = true;
+    this.clearTimer();
+    this.timer = setTimeout(() => this.finish("lost", 1006), CONTROL_END_TIMEOUT_MS);
+    return true;
+  }
+
+  /** Ends the session at once: status 1000 tells the gateway to close it, without its final usage. */
   close(): void {
     if (this.done) return;
     this.done = true;
@@ -203,7 +224,7 @@ export class ControlChannel {
       return;
     }
     // 1001: the gateway shuts down and its sessions with it.
-    if (code === 1000 || code === 1001 || this.token === null) {
+    if (code === 1000 || code === 1001 || this.token === null || this.ending) {
       this.finish(code === 1000 ? "closed" : "lost", code);
       return;
     }

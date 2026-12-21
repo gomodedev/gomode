@@ -196,6 +196,17 @@ class ProviderMediaSessionTest {
             awaitFixture { "telemetry" in strings(it.getJSONArray("providerDataChannels")) }
         }
 
+    // The gateway reads the billed time from the event the provider sends last, over the channel the app relays.
+    @Test
+    fun disconnectReportsTheFinalSessionTime() {
+        for ((choice, seconds) in listOf(DUPLEX_CHOICE to 1.0, TURN_CHOICE to 1.5)) {
+            withProviderSession(choice) { session ->
+                awaitFixture { it.getLong("providerMicrophonePackets") > 0 }
+                assertEquals(choice, seconds, awaitFinalSessionTime(session), 0.0)
+            }
+        }
+    }
+
     // Bills OpenAI for under a minute of GPT-Live. Start the fixture with real provider media and forward its port:
     //   go run ./internal/cmd/android-voice-fixture -live-provider openai -rtc-ip 10.0.2.2 \
     //     -production-addr 127.0.0.1:18731
@@ -272,6 +283,7 @@ class ProviderMediaSessionTest {
             } finally {
                 input.offer(null)
             }
+            assertTrue(awaitFinalSessionTime(session) > 0)
         }
     }
 
@@ -323,7 +335,22 @@ class ProviderMediaSessionTest {
                 input.offer(null)
             }
             Log.i("ProviderMediaSessionTest", "transcript: ${session.state.value.transcript}")
+            assertTrue(awaitFinalSessionTime(session) > 0)
         }
+    }
+
+    // Disconnects the session and returns the billed seconds it reports at its end, its first ones.
+    private suspend fun awaitFinalSessionTime(session: VoiceSession): Double {
+        assertNull(
+            session.state.value.usage
+                ?.totals
+                ?.sessionSeconds,
+        )
+        withContext(Dispatchers.Main) { session.disconnect("test") }
+        assertFalse(session.state.value.connected)
+        val seconds = awaitState(session) { it.usage?.totals?.sessionSeconds != null }.usage?.totals?.sessionSeconds
+        Log.i("ProviderMediaSessionTest", "final session time: $seconds s")
+        return requireNotNull(seconds)
     }
 
     // Shows the session's voice panel with usage stats and saves a screenshot to the app's external files directory.

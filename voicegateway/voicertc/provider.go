@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gomodedev/gomode/voicegateway"
@@ -25,6 +26,9 @@ import (
 	"github.com/maruel/genai/providers/openairesponses"
 	"github.com/maruel/genai/scoreboard"
 )
+
+// providerEndTimeout bounds the request that ends a provider session.
+const providerEndTimeout = 5 * time.Second
 
 // realtimeBridgeBackend retains gateway policy; genai owns provider transport.
 type realtimeBridgeBackend struct {
@@ -187,12 +191,13 @@ func (b *realtimeBridgeBackend) connect(ctx context.Context, sessionID string, s
 	if err != nil {
 		return nil, fmt.Errorf("create %s provider: %w", b.policy().name, err)
 	}
-	life, cancel := context.WithCancel(ctx)
-	return &realtimeBridgeSession{id: sessionID, backend: b, provider: provider, sink: sink, ctx: life, cancel: cancel, swapped: make(chan struct{}), policyOptions: b.policy().options}, nil
+	// close ends the provider session after ctx is done.
+	life, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	return &realtimeBridgeSession{id: sessionID, backend: b, provider: provider, sink: sink, ctx: ctx, providerCtx: life, cancel: cancel, swapped: make(chan struct{}), policyOptions: b.policy().options}, nil
 }
 
 // realtimeBridgeSession defers connection until session.setup supplies policy.
-// The session context owns setup and receive I/O; each caller owns its Send.
+// Each caller owns its Send.
 //
 // Gemini Live ends each connection after about 10 minutes and warns with
 // GoAway first. The receive worker moves the conversation to a new connection
@@ -214,8 +219,12 @@ type realtimeBridgeSession struct {
 	backend  *realtimeBridgeBackend
 	provider genai.Provider
 	sink     backendSink
-	ctx      context.Context
-	cancel   context.CancelFunc
+	// ctx is the gateway session's: it bounds delivery to the client.
+	ctx context.Context
+	// providerCtx bounds the provider's connections, which outlive ctx so that
+	// close can end the provider session over them; cancel ends it.
+	providerCtx context.Context
+	cancel      context.CancelFunc
 	// setupOpts and setupMsg are immutable once setup publishes realtime.
 	setupOpts []genai.RealtimeOption
 	setupMsg  *voicev3.SessionSetup
@@ -338,7 +347,7 @@ func (s *realtimeBridgeSession) acceptClientMessage(ctx context.Context, data []
 		return s.cancelTurn(ctx)
 	}
 	if env.Kind == voicev3.MessageKindSessionClose {
-		s.end()
+		s.end() //nolint:contextcheck // The session context owns work that outlives this call.
 		return errSessionClosed
 	}
 	if env.Kind == voicev3.MessageKindSessionSetup {
@@ -346,7 +355,7 @@ func (s *realtimeBridgeSession) acceptClientMessage(ctx context.Context, data []
 		if err := decodeGatewayMessage(data, env.Kind, &setup); err != nil {
 			return err
 		}
-		return s.setup(&setup)
+		return s.setup(&setup) //nolint:contextcheck // The provider session outlives the gateway session's context.
 	}
 	if env.Kind == voicev3.MessageKindPeerData {
 		// Relayed messages flow from the time the provider opens its channel,
@@ -542,7 +551,7 @@ retry:
 	}
 	if s.closed {
 		s.mu.Unlock()
-		return errors.Join(errSessionClosed, rt.Close())
+		return errors.Join(errSessionClosed, s.endRealtime(rt))
 	}
 	info := rt.Info()
 	s.duplex = info.TurnDetection == genai.RealtimeTurnDuplex
@@ -550,7 +559,7 @@ retry:
 		playback, ok := s.sink.(backendSpeechSink)
 		if !ok {
 			s.mu.Unlock()
-			return errors.Join(errors.New("a session without turn events requires paced speech playback"), rt.Close())
+			return errors.Join(errors.New("a session without turn events requires paced speech playback"), s.endRealtime(rt))
 		}
 		s.speech = &assistantSpeechGate{sink: playback}
 	}
@@ -558,7 +567,7 @@ retry:
 	s.audioGate = newRealtimeAudioGate(info.InputFormat.SampleRate, s.microphoneAudioMode())
 	// Ready precedes receive delivery and cannot be emitted after close wins.
 	s.sink.backendReady(s.ctx)
-	s.workers.Go(func() { s.rxLoop(rt) })
+	s.workers.Go(func() { s.rxLoop(s.providerCtx, rt) })
 	s.mu.Unlock()
 	return nil
 }
@@ -576,7 +585,7 @@ func (s *realtimeBridgeSession) options(handle string, resumed []genai.ToolCall)
 // prepare prepares the provider peer of a provider-media session with the
 // setup policy.
 func (s *realtimeBridgeSession) prepare() (genai.RealtimePeer, error) {
-	return s.provider.PrepareRealtimePeer(s.ctx, s.options("", nil)...)
+	return s.provider.PrepareRealtimePeer(s.providerCtx, s.options("", nil)...)
 }
 
 // planPeer asks the client to open a media peer to the provider: once setup
@@ -657,7 +666,7 @@ func (s *realtimeBridgeSession) answerPeer(ctx context.Context, planID, offer st
 	if !s.attaching {
 		s.attaching = true
 		// Add while holding the state lock so close cannot start Wait before it.
-		s.workers.Go(func() { s.attach(peer, sent) })
+		s.workers.Go(func() { s.attach(peer, sent) }) //nolint:contextcheck // The provider session outlives the gateway session's context.
 	}
 	s.mu.Unlock()
 	return sink.answerProviderPeer(ctx, planID, answer)
@@ -669,10 +678,13 @@ func (s *realtimeBridgeSession) attach(peer genai.RealtimePeer, sent <-chan stru
 	scope := s.backend.policy().scope
 	// A nil *peerRelay must reach genai as a nil interface.
 	var relay genai.RealtimeRelay
+	ctx := s.providerCtx
 	if s.relay != nil {
 		relay = s.relay
+		// The client carries this session's connection, which ends with it.
+		ctx = s.ctx
 	}
-	rt, err := peer.Session(s.ctx, relay)
+	rt, err := peer.Session(ctx, relay)
 	if err != nil {
 		if s.ctx.Err() == nil {
 			s.backend.log.WarnContext(s.ctx, "voicertc: provider peer session failed", "session", s.id, "provider", scope, "err", err)
@@ -696,13 +708,13 @@ func (s *realtimeBridgeSession) attach(peer genai.RealtimePeer, sent <-chan stru
 	s.duplex = rt.Info().TurnDetection == genai.RealtimeTurnDuplex
 	s.realtime = rt
 	s.sink.backendReady(s.ctx)
-	s.workers.Go(func() { s.rxLoop(rt) })
+	s.workers.Go(func() { s.rxLoop(ctx, rt) })
 }
 
 // dial connects to the provider with the setup policy, resuming handle when
 // nonempty.
 func (s *realtimeBridgeSession) dial(handle string, resumed []genai.ToolCall) (genai.RealtimeSession, error) {
-	rt, err := s.provider.ConnectRealtime(s.ctx, s.options(handle, resumed)...)
+	rt, err := s.provider.ConnectRealtime(s.providerCtx, s.options(handle, resumed)...)
 	if err != nil {
 		return nil, err
 	}
@@ -743,36 +755,62 @@ func (s *realtimeBridgeSession) acceptMicPCM(ctx context.Context, pcm []byte) er
 	return nil
 }
 
-// end closes the provider session while the gateway session still delivers,
-// so the usage the provider reports on close reaches the client.
+// end ends the provider session while the gateway session still delivers, so
+// the usage the provider reports last reaches the client.
 func (s *realtimeBridgeSession) end() {
-	s.mu.Lock()
-	s.closed = true
-	rt := s.realtime
-	s.realtime = nil
-	s.mu.Unlock()
-	if rt == nil {
-		return
-	}
-	if err := rt.Close(); err != nil {
+	if err := s.finish(); err != nil {
 		s.backend.log.InfoContext(s.ctx, "voicertc: provider close failed", "session", s.id, "provider", s.backend.policy().scope, "err", err)
 	}
 }
 
-// close closes the provider session before it cancels the receive worker:
-// genai's GPT-Live session sends session.close, and reads its answer, only
-// while its Receive runs.
+// finish ends the published provider session.
+func (s *realtimeBridgeSession) finish() error {
+	s.mu.Lock()
+	s.closed = true
+	rt := s.realtime
+	s.realtime = nil
+	swapping := s.swapping
+	s.mu.Unlock()
+	if rt == nil {
+		return nil
+	}
+	if swapping {
+		// resume ends the replacement it is opening, the only way to end an
+		// interaction whose connection was lost.
+		stopped := make(chan struct{})
+		go func() {
+			s.workers.Wait()
+			close(stopped)
+		}()
+		select {
+		case <-stopped:
+		case <-time.After(providerEndTimeout):
+		}
+	}
+	return s.endRealtime(rt)
+}
+
+// endRealtime ends the provider session rt for good. While the receive worker
+// runs, genai waits for it to deliver the final usage.
+func (s *realtimeBridgeSession) endRealtime(rt genai.RealtimeSession) error {
+	if g, ok := rt.(*gemini.LiveInteractionSession); ok {
+		// Close only detaches from a resumable interaction.
+		ctx, cancel := context.WithTimeout(s.providerCtx, providerEndTimeout)
+		defer cancel()
+		// Best effort: the connection may have failed, and an interaction
+		// detached that way ends once Google times it out.
+		_ = g.Complete(ctx)
+	}
+	return rt.Close()
+}
+
+// close ends the provider session, then its connections and workers.
 func (s *realtimeBridgeSession) close() error {
 	s.closeOnce.Do(func() {
+		s.closeErr = s.finish()
 		s.mu.Lock()
-		s.closed = true
-		rt := s.realtime
-		s.realtime = nil
 		peer := s.peer
 		s.mu.Unlock()
-		if rt != nil {
-			s.closeErr = rt.Close()
-		}
 		s.cancel()
 		s.workers.Wait()
 		if peer != nil {
@@ -790,17 +828,18 @@ func (s *realtimeBridgeSession) isClosed() bool {
 	return s.closed
 }
 
-func (s *realtimeBridgeSession) rxLoop(rt genai.RealtimeSession) {
+// rxLoop receives from rt and its replacements. ctx bounds rt's connection.
+func (s *realtimeBridgeSession) rxLoop(ctx context.Context, rt genai.RealtimeSession) {
 	for rt != nil {
-		rt = s.receive(rt)
+		rt = s.receive(ctx, rt)
 	}
 }
 
 // receive delivers one connection's events and returns its replacement, or
 // nil when the session ends.
-func (s *realtimeBridgeSession) receive(rt genai.RealtimeSession) genai.RealtimeSession {
+func (s *realtimeBridgeSession) receive(ctx context.Context, rt genai.RealtimeSession) genai.RealtimeSession {
 	scope := s.backend.policy().scope
-	for event, err := range rt.Receive(s.ctx) {
+	for event, err := range rt.Receive(ctx) { //nolint:contextcheck // The provider session outlives the gateway session's context.
 		if err != nil {
 			if s.ctx.Err() != nil || s.isClosed() {
 				return nil
@@ -827,7 +866,7 @@ func (s *realtimeBridgeSession) receive(rt genai.RealtimeSession) genai.Realtime
 			return s.resume(rt)
 		}
 		if err := s.handleEvent(&event); err != nil {
-			if s.isClosed() {
+			if s.ctx.Err() != nil || s.isClosed() {
 				return nil
 			}
 			s.backend.log.WarnContext(s.ctx, "voicertc: gateway delivery failed", "session", s.id, "provider", scope, "err", err)
@@ -874,10 +913,15 @@ func (s *realtimeBridgeSession) resume(old genai.RealtimeSession) genai.Realtime
 		return nil
 	}
 	if !s.publish(rt) {
-		// close owns only the published connection.
-		_ = rt.Close()
+		// finish owns only the published connection.
+		_ = s.endRealtime(rt)
 		return nil
 	}
+	// TODO: Report the usage since the old connection's last update. Google
+	// sends it after the interaction.disconnect that Close writes, but genai
+	// drops the connection without reading it: up to 15 s of
+	// gemini-live-duplex-1 per resume. Make genai's Close wait for it too, once
+	// a probe shows how the server ends a disconnected WebSocket.
 	if err := old.Close(); err != nil {
 		s.backend.log.InfoContext(s.ctx, "voicertc: replaced provider connection close failed", "session", s.id, "provider", scope, "err", err)
 	}

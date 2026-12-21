@@ -9,6 +9,7 @@ package com.fghbuild.gomode.voice
 import android.util.Log
 import com.fghbuild.voicegateway.sdk.v3.MessageEnvelope
 import com.fghbuild.voicegateway.sdk.v3.MessageKind
+import com.fghbuild.voicegateway.sdk.v3.SessionClose
 import com.fghbuild.voicegateway.sdk.v3.SessionReady
 import com.fghbuild.voicegateway.sdk.v3.SessionResume
 import com.fghbuild.voicegateway.sdk.v3.SessionResumed
@@ -39,6 +40,9 @@ internal const val CONTROL_RESUME_WINDOW_MS = 25_000L
 // The wait before the next resume attempt, and the bound on one attempt's upgrade and answer.
 private const val CONTROL_RESUME_RETRY_MS = 1_000L
 private const val CONTROL_RESUME_ATTEMPT_MS = 5_000L
+
+// How long the gateway may take to report the final usage and close an ended session.
+internal const val CONTROL_END_TIMEOUT_MS = 5_000L
 
 // Client messages kept to send again on resume. A resume that needs older ones fails.
 private const val CONTROL_OUTBOX_LIMIT = 256
@@ -147,7 +151,7 @@ internal interface ControlEvents {
  * 1001, ends the channel. After session.ready, a drop starts resume: the channel opens new
  * connections through [dial] until one answers session.resume with session.resumed, then sends again
  * the messages the gateway missed. Messages sent meanwhile wait for it. Resume gives up after
- * [CONTROL_RESUME_WINDOW_MS], or when the gateway rejects it.
+ * [CONTROL_RESUME_WINDOW_MS], or when the gateway rejects it. After [end], a drop ends the channel.
  *
  * [dial] opens a connection that reports to the listener. The channel's state and [events] run on
  * [scope], whose dispatcher must be single-threaded.
@@ -170,7 +174,10 @@ internal class ControlChannel(
 
     // Ends resume, or null while a connection carries the session.
     private var resumeDeadline: Job? = null
+
+    // Runs the next resume attempt, or bounds the current one or the wait of end().
     private var timer: Job? = null
+    private var ending = false
     private var done = false
 
     /** Opens the first connection. */
@@ -211,7 +218,7 @@ internal class ControlChannel(
     /** Replaces a connection that may no longer work, such as after a network change. Returns whether it resumes. */
     fun reconnect(): Boolean {
         // Before session.ready there is no token, and a drop ends the channel.
-        if (token == null || done || resumeDeadline != null) return false
+        if (token == null || done || ending || resumeDeadline != null) return false
         val current = socket
         socket = null
         current?.close(RESUMABLE_CLOSURE, "network changed")
@@ -219,7 +226,26 @@ internal class ControlChannel(
         return true
     }
 
-    /** Ends the session: status 1000 tells the gateway to close it. */
+    /**
+     * Asks the gateway to end the session. The channel then carries its last messages until the gateway
+     * closes it, for up to [CONTROL_END_TIMEOUT_MS]. Returns false when no connection carries a ready
+     * session: the caller closes the channel instead.
+     */
+    fun end(): Boolean {
+        if (token == null || ending || resumeDeadline != null) return false
+        val msg = controlJson.encodeToString(SessionClose.serializer(), SessionClose(MessageKind.SessionClose))
+        if (!send(msg)) return false
+        ending = true
+        timer =
+            scope.launch {
+                delay(CONTROL_END_TIMEOUT_MS)
+                timer = null
+                finish(ControlEnd.LOST, ABNORMAL_CLOSURE)
+            }
+        return true
+    }
+
+    /** Ends the session at once: status 1000 tells the gateway to close it, without its final usage. */
     fun close() {
         if (done) return
         done = true
@@ -344,7 +370,7 @@ internal class ControlChannel(
             return
         }
         // 1001: the gateway shuts down and its sessions with it.
-        if (code == 1000 || code == 1001 || token == null) {
+        if (code == 1000 || code == 1001 || token == null || ending) {
             finish(if (code == 1000) ControlEnd.CLOSED else ControlEnd.LOST, code, failure, response)
             return
         }

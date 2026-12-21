@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -136,5 +137,28 @@ func TestSmokeMOSSBridgeSession(t *testing.T) {
 	send(&voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"location":"harbor depot"}`)})
 	await("the late async result", func(kind voicev3.MessageKind, _ []byte) bool {
 		return kind == voicev3.MessageKindSpeechEnded && strings.Contains(strings.ToLower(sink.assistantText()[before:]), "harbor")
+	})
+
+	// session.close reports the billed time before it returns.
+	data, err := json.Marshal(&voicev3.SessionClose{Kind: voicev3.MessageKindSessionClose})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.acceptClientMessage(ctx, data); !errors.Is(err, errSessionClosed) {
+		t.Fatalf("session.close = %v, want %v", err, errSessionClosed)
+	}
+	await("the final usage", func(kind voicev3.MessageKind, data []byte) bool {
+		if kind != voicev3.MessageKindSessionUsage {
+			return false
+		}
+		var usage voicev3.SessionUsage
+		if err := json.Unmarshal(data, &usage); err != nil {
+			t.Fatal(err)
+		}
+		if s := usage.Totals.SessionSeconds; s != nil {
+			t.Logf("final usage: %g s billed", *s)
+			return *s > 0
+		}
+		return false
 	})
 }

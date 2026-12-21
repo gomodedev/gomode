@@ -194,9 +194,13 @@
   once the audio goes quiet; the clients mute and unmute the remote audio accordingly. For gpt-realtime it
   cancels the reply at OpenAI instead, which drops the audio not yet played, and sends no `peer.output`. When
   the provider reports an interruption, `speech.ended` and one `interrupted` follow at once.
-- Session usage carries `sessionSeconds`, the billed session time of providers that bill by time; GPT-Live
-  reports it, and `session.close` waits for its last report. Web and Android voice usage panels show it as
+- Session usage carries `sessionSeconds`, the billed session time of providers that bill by time: GPT-Live,
+  Gemini Live Duplex, MOSS-Live and Qwen-Audio-Live. Web and Android voice usage panels show it as
   **Session time** in minutes and seconds, such as `30:34`.
+- `session.close` ends a v3 session with its final usage: the gateway ends the provider session, sends the last
+  `session.usage`, then closes the control WebSocket with status 1000. A client keeps its peer connection and
+  relays `peer.data` until then; one that closes the WebSocket itself loses the final usage. Web and Android
+  voice stop the microphone and playback at once when a session ends, then wait up to 5 seconds for it.
 - Web and Android voice speak gateway v3. They declare an MCP tool `readOnly` and `async` when its annotations
   set `readOnlyHint: true`; every other tool, including native and frontend tools, stays sync. Android gateway
   voice in **Discover on demand** adds `query_service_tool`, declared `readOnly` and `async`: it calls only an
@@ -431,7 +435,8 @@
   for `gpt-live-*`, `gpt-realtime-*`, `gemini-live-duplex-*`, `qwen-audio-3.1-live` and `moss-live-*` choices:
   audio flows between the client and the provider, the key stays in the gateway, clients report playback with
   `peer.playback`, and the usage shows the billed
-  session time, or tokens for `gpt-realtime-*`. Qwen-Audio-Live may answer context updates and ignore typed
+  session time, or tokens for `gpt-realtime-*`. A client ends a session with `session.close` and relays
+  `peer.data` until the gateway closes the WebSocket, or the last usage is lost. Qwen-Audio-Live may answer context updates and ignore typed
   text. Gemini Live Duplex takes speech only, and its clients relay Google's data channel with
   `peer.data`. MOSS-Live runs over MOSI's TURN servers, and its clients relay MOSI's three data channels the
   same way; the Android app needs a network that lets UDP through.

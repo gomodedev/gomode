@@ -3822,6 +3822,66 @@ describe("VoiceSession", () => {
     }
   });
 
+  it("reports the final usage of an ended session, which a provider remote may relay", async () => {
+    providerMedia = true;
+    const session = createVoiceSession();
+    try {
+      await session.connect();
+      const channel = await negotiated();
+      channel.receive({ kind: MessageKindSessionReady, resumeToken: "t1" });
+      await vi.waitFor(() => expect(session.state.connected).toBe(true));
+      const pc = FakePeerConnection.last;
+      ok(pc);
+      const closePeer = vi.spyOn(pc, "close");
+      const events = pc.channels[0];
+      ok(events);
+      events.open();
+      channel.receive({ kind: "session.usage", sessionID: "s1", totals: { sessionSeconds: 10 } });
+
+      session.disconnect();
+      // A second request to end does not cut the first one short.
+      session.disconnect();
+      expect(session.state.connected).toBe(false);
+      expect(channel.sentMessages().at(-1)?.kind).toBe("session.close");
+      expect(outgoingMicrophoneTrack()?.stop).toHaveBeenCalled();
+      expect(channel.close).not.toHaveBeenCalled();
+      // The gateway ends the provider session through the client, which returns the answer.
+      channel.receive({ kind: "peer.data", label: "events", data: '{"end":1}' });
+      expect(events.send.mock.calls.at(-1)).toEqual(['{"end":1}']);
+      events.message('{"ended":1}');
+      expect(channel.sentMessages().at(-1)).toEqual({ kind: "peer.data", label: "events", data: '{"ended":1}' });
+      // Nothing else of the session reaches the page.
+      channel.receive({ kind: "error", message: "late" });
+      channel.receive({ kind: "session.usage", sessionID: "s1", totals: { sessionSeconds: 12.5 } });
+      expect(session.state.usage?.totals.sessionSeconds).toBe(12.5);
+      expect(closePeer).not.toHaveBeenCalled();
+      channel.drop(1000);
+      expect(closePeer).toHaveBeenCalled();
+      expect(session.issues.message("connection")).toBeNull();
+    } finally {
+      session.disconnect();
+    }
+  });
+
+  it("drops the final usage of an ended session once the next one starts", async () => {
+    const session = createVoiceSession();
+    try {
+      await session.connect();
+      const channel = await negotiated();
+      channel.receive({ kind: MessageKindSessionReady, resumeToken: "t1" });
+      await vi.waitFor(() => expect(session.state.connected).toBe(true));
+      session.disconnect();
+      expect(channel.close).not.toHaveBeenCalled();
+      const next = session.connect();
+      expect(channel.close).toHaveBeenCalledWith(1000);
+      channel.receive({ kind: "session.usage", sessionID: "s1", totals: { sessionSeconds: 12.5 } });
+      expect(session.state.usage).toBeNull();
+      await next;
+    } finally {
+      session.disconnect();
+    }
+  });
+
   it("starts over at once when a provider remote's media fails", async () => {
     providerMedia = true;
     vi.useFakeTimers();

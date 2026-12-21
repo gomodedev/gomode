@@ -309,7 +309,16 @@ func (in *Interaction) receive(leg *Leg, m webrtc.DataChannelMessage) {
 		if err := leg.dc.Send([]byte(`{"usage":{"total_audio_seconds":1},"event_type":"interaction.completed"}`)); err != nil {
 			in.log.Warn("geminilivetest: send", "err", err)
 		}
-		in.wg.Go(in.stop)
+		// Close waits for the group once it stopped the interaction.
+		in.mu.Lock()
+		defer in.mu.Unlock()
+		if in.stopped {
+			return
+		}
+		in.wg.Go(func() {
+			rtctest.Flush(leg.dc)
+			in.stop()
+		})
 	}
 }
 

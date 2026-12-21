@@ -356,7 +356,12 @@ TurnCancel is a client message that cancels the current turn.
 
 ### SessionClose
 
-SessionClose is a client message that closes the voice session.
+SessionClose is a client message that closes the voice session. The gateway
+ends the provider session, reports its final billed usage as session.usage,
+then closes the control WebSocket with status 1000. The final usage of a
+provider peer whose data channels the client relays arrives through them, so
+the client keeps its peer connection and relays peer.data until that close. A
+client that closes the WebSocket itself loses the final usage.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|

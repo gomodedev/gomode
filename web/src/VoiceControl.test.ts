@@ -227,6 +227,46 @@ describe("ControlChannel", () => {
     expect(h.channel.reconnect()).toBe(false);
   });
 
+  it("ends a session after the gateway's last messages", async () => {
+    const h = harness();
+    const socket = await ready(h);
+    expect(h.channel.end()).toBe(true);
+    expect(socket.kinds().at(-1)).toBe("session.close");
+    socket.receive({ kind: "session.usage" });
+    expect(h.messages.at(-1)).toBe("session.usage");
+    // The session accepts relayed messages meanwhile, but no new connection.
+    expect(h.channel.send("{}")).toBe(true);
+    expect(h.channel.reconnect()).toBe(false);
+    expect(socket.closed).toBeNull();
+    socket.drop(1000);
+    expect(h.ended).toEqual([{ end: "closed", code: 1000 }]);
+  });
+
+  it("gives up on a gateway that does not end the session", async () => {
+    for (const end of ["silent", "dropped"]) {
+      const h = harness();
+      const socket = await ready(h);
+      expect(h.channel.end()).toBe(true);
+      if (end === "dropped") socket.drop(1006);
+      else await vi.advanceTimersByTimeAsync(5000);
+      expect(h.ended).toEqual([{ end: "lost", code: 1006 }]);
+      await vi.advanceTimersByTimeAsync(CONTROL_RESUME_WINDOW_MS);
+      expect(h.sockets).toHaveLength(1);
+    }
+  });
+
+  it("cannot end a session that is not ready or resumes", async () => {
+    const h = harness();
+    await h.channel.start();
+    h.sockets[0]!.open();
+    expect(h.channel.end()).toBe(false);
+    h.sockets[0]!.receive({ kind: "session.ready", resumeToken: "t1" });
+    h.sockets[0]!.drop(1006);
+    expect(h.channel.end()).toBe(false);
+    h.channel.close();
+    expect(h.ended).toEqual([]);
+  });
+
   it("closes the session with status 1000", async () => {
     const h = harness();
     const socket = await ready(h);

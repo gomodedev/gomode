@@ -4,7 +4,8 @@
 // with a Pion peer connection, and closes sessions. As MOSS does, it issues new
 // TURN credentials with each grant, takes TURN relay candidates only and creates
 // its end of the three data channels itself. It resumes no session. A session
-// attaches and confirms its settings by itself. Tests script the conversation
+// attaches and confirms its settings by itself, and reports 1.5 s of usage in
+// session.closed when its owner ends it. Tests script the conversation
 // through [Session]. Protocol shapes follow genai's providers/moss
 // DTOs and its docs/WEBRTC.md.
 package mosslivetest
@@ -228,7 +229,7 @@ func (s *Server) end(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, http.StatusUnauthorized, "invalid_control_credential", "invalid_control_credential")
 		return
 	}
-	session.stop()
+	session.end()
 	s.write(w, map[string]string{"state": "closed"})
 }
 
@@ -265,7 +266,8 @@ type Session struct {
 	// closed is closed once the owner ended the session.
 	closed   chan struct{}
 	messages map[string]chan []byte
-	stopOnce sync.Once
+	endOnce  sync.Once
+	wg       sync.WaitGroup
 
 	// control is the control credential. connect sets peer and dcs, which are
 	// immutable once the server delivers the session.
@@ -381,12 +383,24 @@ func (s *Session) receive(dc *webrtc.DataChannel, data []byte) {
 	}
 }
 
+// end reports the usage of the session, then stops it.
+func (s *Session) end() {
+	s.endOnce.Do(func() {
+		close(s.closed)
+		if err := s.Send("control", `{"action":"session.closed","data":{"usage":{"audio_duration_ms":1500,"video_duration_ms":0,"web_search_count":0}}}`); err != nil {
+			s.log.Warn("mosslivetest: report usage", "err", err)
+		}
+		s.wg.Go(func() {
+			rtctest.Flush(s.dcs["control"])
+			_ = s.peer.Close()
+		})
+	})
+}
+
 // stop ends the session's media.
 func (s *Session) stop() {
-	s.stopOnce.Do(func() {
-		close(s.closed)
-		_ = s.peer.Close()
-	})
+	_ = s.peer.Close()
+	s.wg.Wait()
 }
 
 func turnCredential(user string) string { return user + "-credential" }

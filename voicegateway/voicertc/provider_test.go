@@ -1410,7 +1410,7 @@ func TestRealtimeBridgeSession(t *testing.T) {
 				sink := &peerSink{}
 				ctx, cancel := context.WithCancel(t.Context())
 				s := &realtimeBridgeSession{
-					ctx: ctx, cancel: cancel, sink: sink, peer: attachedPeer{newRealtimePeer()}, peerSink: sink,
+					ctx: ctx, providerCtx: ctx, cancel: cancel, sink: sink, peer: attachedPeer{newRealtimePeer()}, peerSink: sink,
 					backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "openai"},
 				}
 				if err := s.answerPeer(ctx, "p1", "offer"); err != nil {
@@ -1613,6 +1613,122 @@ func TestRealtimeBridgeSession(t *testing.T) {
 			}
 		})
 
+		t.Run("ends a resumable interaction", func(t *testing.T) {
+			t.Parallel()
+			// The gateway resumes the interaction on a new connection, but a
+			// session that ends must not leave it detached.
+			ended := make(chan any, 1)
+			backend := newGeminiFixtureBackend(t, func(ctx context.Context, ws *websocket.Conn) {
+				readRealtimeFixture(t, ctx, ws)
+				writeRealtimeFixture(t, ctx, ws, `{"event_type":"interaction.created","interaction_id":"v1_test"}`)
+				writeRealtimeFixture(t, ctx, ws, `{"event_type":"interaction.status_update","status":"idle","usage":{"total_audio_seconds":1}}`)
+				for {
+					m := readRealtimeFixture(t, ctx, ws)
+					if m == nil {
+						return
+					}
+					if m["event_type"] != "input.audio.append" {
+						ended <- m["event_type"]
+						break
+					}
+				}
+				writeRealtimeFixture(t, ctx, ws, `{"event_type":"interaction.completed","usage":{"total_audio_seconds":3}}`)
+				_, _, _ = ws.Read(ctx)
+			})
+			backend.model = "gemini-live-duplex-1"
+			sink := &realtimeEventSink{events: make(chan struct{}, 1)}
+			session, err := backend.connect(t.Context(), "gateway-fixture", sink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := session.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","context":{"systemInstruction":"test"}}`)); err != nil {
+				t.Fatal(err)
+			}
+			sink.waitForKind(t, voicev3.MessageKindSessionUsage, 1)
+			if err := session.acceptClientMessage(t.Context(), []byte(`{"kind":"session.close"}`)); !errors.Is(err, errSessionClosed) {
+				t.Fatalf("session.close = %v", err)
+			}
+			if got := <-ended; got != "interaction.complete" {
+				t.Fatalf("the gateway sent %v", got)
+			}
+			if n := len(sink.kinds()); n != 2 {
+				t.Fatalf("no final usage in %v", sink.kinds())
+			}
+			if err := session.close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+		t.Run("completes the interaction after the gateway session ended", func(t *testing.T) {
+			t.Parallel()
+			for _, lost := range []bool{false, true} {
+				t.Run(fmt.Sprintf("while resuming=%t", lost), func(t *testing.T) {
+					t.Parallel()
+					ended := make(chan any, 2)
+					resuming := make(chan struct{})
+					release := make(chan struct{})
+					var conns atomic.Int32
+					backend := newGeminiFixtureBackend(t, func(ctx context.Context, ws *websocket.Conn) {
+						m := readRealtimeFixture(t, ctx, ws)
+						if conns.Add(1) == 1 {
+							writeRealtimeFixture(t, ctx, ws, `{"event_type":"interaction.created","interaction_id":"v1_test"}`)
+							if lost {
+								_ = ws.CloseNow()
+								return
+							}
+						} else {
+							if m["event_type"] != "interaction.connect" {
+								t.Errorf("resumed with %v", m)
+							}
+							close(resuming)
+							<-release
+							writeRealtimeFixture(t, ctx, ws, `{"event_type":"interaction.connected"}`)
+						}
+						for {
+							_, data, err := ws.Read(ctx)
+							if err != nil {
+								ended <- err
+								return
+							}
+							if bytes.Contains(data, []byte(`"interaction.complete"`)) {
+								break
+							}
+						}
+						ended <- "interaction.complete"
+						writeRealtimeFixture(t, ctx, ws, `{"event_type":"interaction.completed"}`)
+						_, _, _ = ws.Read(ctx)
+					})
+					backend.model = "gemini-live-duplex-1"
+					ctx, cancel := context.WithCancel(t.Context())
+					t.Cleanup(cancel)
+					session, err := backend.connect(ctx, "gateway-fixture", &realtimeEventSink{events: make(chan struct{}, 1)})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := session.acceptClientMessage(ctx, []byte(`{"kind":"session.setup","context":{"systemInstruction":"test"}}`)); err != nil {
+						t.Fatal(err)
+					}
+					if lost {
+						<-resuming
+					}
+					// The bridge cancels its session, then closes the backend.
+					cancel()
+					closed := make(chan error, 1)
+					go func() { closed <- session.close() }()
+					rs := as[*realtimeBridgeSession](t, session)
+					for !rs.isClosed() {
+						runtime.Gosched()
+					}
+					close(release)
+					if got := <-ended; got != "interaction.complete" {
+						t.Fatalf("the interaction ended with %v", got)
+					}
+					// The lost connection's own close may fail.
+					if err := <-closed; err != nil && !lost {
+						t.Fatal(err)
+					}
+				})
+			}
+		})
 		t.Run("lost connection cancels unresumable work", func(t *testing.T) {
 			t.Parallel()
 			setups := make(chan map[string]any, 2)

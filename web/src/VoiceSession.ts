@@ -907,7 +907,8 @@ class VoiceConnection {
     this.playbackTimer = null;
   }
 
-  dispose(): void {
+  /** Stops the media, tools and timers. The control channel and the peer connection stay open. */
+  private release(): void {
     this.lifetime.abort();
     this.stopPlaybackReports();
     this.stopObservingNetwork?.();
@@ -920,21 +921,37 @@ class VoiceConnection {
     if (this.speaker !== null) this.speaker.srcObject = null;
     this.speechBuffer.clear();
     this.speech?.close();
-    this.channel?.close();
-    this.pc?.close();
     this.outgoing?.close();
     this.microphone?.getTracks().forEach((track) => track.stop());
-    this.channel = null;
-    this.pc = null;
     this.speech = null;
     this.speaker = null;
     this.outgoing = null;
     this.microphone = null;
+    this.reconnectTimer = null;
+    this.inputInstalled = null;
+  }
+
+  /**
+   * Ends the session. Returns whether the connection still carries its last messages; dispose() then
+   * follows the end of the channel. Media and tools stop at once either way.
+   */
+  end(): boolean {
+    // Ask first: closing the channel tells the gateway to drop the session.
+    const ending = this.channel?.end() === true;
+    if (ending) this.release();
+    else this.dispose();
+    return ending;
+  }
+
+  dispose(): void {
+    this.release();
+    this.channel?.close();
+    this.pc?.close();
+    this.channel = null;
+    this.pc = null;
     this.offerSDP = "";
     this.answerSDP = "";
-    this.reconnectTimer = null;
     this.planID = null;
-    this.inputInstalled = null;
     this.relayChannels.clear();
     this.heldPeerData = [];
   }
@@ -954,6 +971,8 @@ export class VoiceSession {
   readonly setState: (fn: (s: VoiceState) => VoiceState) => void;
 
   private _connection: VoiceConnection | null = null;
+  /** The last connection of an ended conversation, while the gateway reports its final usage. */
+  private _ending: VoiceConnection | null = null;
   // User-gesture audio activation also exists while no transport is connected.
   private _audioAccess = new AbortController();
   private _choicesVersion = -1;
@@ -2155,6 +2174,10 @@ export class VoiceSession {
         sendSetup();
       },
       message: (text) => {
+        if (attempt === this._ending) {
+          this._handleLastMessage(text, attempt);
+          return;
+        }
         void this._handleMessage(text, attempt, channel).catch((error: unknown) => {
           if (this._ownsChannel(attempt, channel))
             this._setError(error instanceof Error ? error.message : "Voice message failed");
@@ -2171,6 +2194,11 @@ export class VoiceSession {
         });
       },
       ended: (end, code) => {
+        if (attempt === this._ending) {
+          this._ending = null;
+          attempt.dispose();
+          return;
+        }
         if (!this._ownsChannel(attempt, channel)) return;
         if (end === "closed") this.disconnect();
         // A policy or protocol rejection (1008, 1002) is terminal; network and server failures retry.
@@ -2299,12 +2327,14 @@ export class VoiceSession {
   ): void {
     dc.binaryType = "arraybuffer";
     dc.onmessage = (evt: MessageEvent<string | ArrayBuffer>) => {
-      if (!this._ownsChannel(attempt, channel) || attempt.pc !== pc) return;
+      const ending = attempt === this._ending;
+      if ((!ending && !this._ownsChannel(attempt, channel)) || attempt.pc !== pc) return;
       const msg: PeerData =
         typeof evt.data === "string"
           ? { kind: MessageKindPeerData, label: dc.label, data: evt.data }
           : { kind: MessageKindPeerData, label: dc.label, data: base64(new Uint8Array(evt.data)), binary: true };
-      this._sendOn(channel, JSON.stringify(msg), VOICE_MESSAGE_DELIVERY_ERROR);
+      if (ending) channel.send(JSON.stringify(msg));
+      else this._sendOn(channel, JSON.stringify(msg), VOICE_MESSAGE_DELIVERY_ERROR);
     };
   }
 
@@ -2653,7 +2683,12 @@ export class VoiceSession {
       const previous = this._connection;
       this._connection = next;
       this._audioRoutes.reset();
-      previous?.dispose();
+      if (next !== null) {
+        // The last usage of an ended conversation must not reach the next one.
+        this._ending?.dispose();
+        this._ending = null;
+        previous?.dispose();
+      } else if (previous?.end() === true) this._ending = previous;
       if (this._connection !== next) return;
       if (next !== null) {
         next.stopObservingNetwork = observeNetworkChanges(() => {
@@ -2845,7 +2880,7 @@ export class VoiceSession {
     return !this.state.speechOff && (this.state.speechOutput !== "client" || !browserSpeechAvoidsChimes());
   }
 
-  // Ends the connection; closing the control WebSocket closes the gateway session.
+  // Ends the connection. The gateway session may outlive it shortly; see _ending.
   private _closeConnection(): void {
     this._replaceConnection(null, false);
     this._modeChime.ended();
@@ -2980,6 +3015,31 @@ export class VoiceSession {
     return this._ownsConnection(attempt) && channel === attempt.channel;
   }
 
+  private _applyUsage(report: SessionUsage): void {
+    this._update((s) => {
+      s.usage = mergeVoiceUsage(s.usage, report);
+      if (report.responseID && report.responseUsage) {
+        s.transcript = s.transcript.map((entry) =>
+          entry.speaker === "assistant" && entry.kind === "transcript" && entry.responseID === report.responseID
+            ? { ...entry, responseUsage: report.responseUsage }
+            : entry,
+        );
+      }
+    });
+  }
+
+  /** Handles a message of an ended session: its final usage, which may need the relayed channels. */
+  private _handleLastMessage(text: string, attempt: VoiceConnection): void {
+    let env: MessageEnvelope;
+    try {
+      env = JSON.parse(text) as MessageEnvelope;
+    } catch {
+      return;
+    }
+    if (env.kind === MessageKindSessionUsage) this._applyUsage(JSON.parse(text) as SessionUsage);
+    else if (env.kind === MessageKindPeerData) this._writePeerData(attempt, JSON.parse(text) as PeerData);
+  }
+
   private async _handleMessage(text: string, attempt: VoiceConnection, channel: ControlChannel): Promise<void> {
     if (!this._ownsChannel(attempt, channel)) return;
     let env: MessageEnvelope;
@@ -3006,17 +3066,7 @@ export class VoiceSession {
       return;
     }
     if (env.kind === MessageKindSessionUsage) {
-      const report = JSON.parse(text) as SessionUsage;
-      this._update((s) => {
-        s.usage = mergeVoiceUsage(s.usage, report);
-        if (report.responseID && report.responseUsage) {
-          s.transcript = s.transcript.map((entry) =>
-            entry.speaker === "assistant" && entry.kind === "transcript" && entry.responseID === report.responseID
-              ? { ...entry, responseUsage: report.responseUsage }
-              : entry,
-          );
-        }
-      });
+      this._applyUsage(JSON.parse(text) as SessionUsage);
       return;
     }
 

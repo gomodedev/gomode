@@ -606,7 +606,7 @@ func (b *Bridge) HandleChoiceOffer(ctx context.Context, sdpOffer, choiceID strin
 			}
 			if err != nil {
 				if errors.Is(err, errSessionClosed) {
-					cancel(err)
+					cancel(errClientEnded)
 					return
 				}
 				if sessionCtx.Err() != nil {
@@ -1389,7 +1389,7 @@ func (s *session) readControl(ctx context.Context, conn *websocket.Conn) {
 			env.Kind = ""
 		}
 		if !ready && env.Kind == voicev3.MessageKindSessionClose {
-			s.cancel(errSessionClosed)
+			s.cancel(errClientEnded)
 			return
 		}
 		if env.Kind == voicev3.MessageKindPeerPlayback {
@@ -1473,7 +1473,7 @@ func (s *session) handleControlMessage(ctx context.Context, data []byte) bool {
 	case err == nil:
 		return true
 	case errors.Is(err, errSessionClosed):
-		s.cancel(err)
+		s.cancel(errClientEnded)
 	case ctx.Err() == nil:
 		s.log.WarnContext(ctx, "voicertc: control session message failed", "session", s.id, "err", err)
 		s.sendGatewayError(ctx, "session: "+err.Error())

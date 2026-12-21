@@ -196,7 +196,7 @@ class MixedSpeechSessionTest {
             withContext(Dispatchers.Main) { session.disconnect("test hang-up") }
             awaitFixture { it.getJSONArray("productionCleanups").length() > cleanups }
             assertEquals(
-                "client closed the WebRTC connection",
+                "client ended the session",
                 fixtureStats().getJSONArray("productionCleanups").getString(cleanups),
             )
         }

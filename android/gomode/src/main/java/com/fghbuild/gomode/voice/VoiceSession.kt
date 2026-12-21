@@ -368,6 +368,10 @@ internal class VoiceSession(
     private var peerConnection: PeerConnection? = null
     private var channel: ControlChannel? = null
 
+    // The control channel of the ended conversation while the gateway reports its final usage. planID,
+    // peerConnection and the relayed channels then belong to it.
+    private var endingChannel: ControlChannel? = null
+
     // The current peer.plan; peerConnection belongs to it.
     private var planID: String? = null
 
@@ -488,7 +492,7 @@ internal class VoiceSession(
         setupTimeoutJob = null
         usableICECandidateWaiter?.cancel()
         usableICECandidateWaiter = null
-        releaseTransport()
+        endTransport()
         releaseDeviceSpeech()
         sessionTools = emptyList()
         if (!deferAudioRelease) finishDisconnectAudio(attempt)
@@ -677,7 +681,11 @@ internal class VoiceSession(
                     control: ControlChannel,
                     text: String,
                 ) {
-                    if (ownsAttempt(attempt) && channel === control) handleServerMessage(text, attempt, control)
+                    if (control === endingChannel) {
+                        handleLastMessage(text)
+                    } else if (ownsAttempt(attempt) && channel === control) {
+                        handleServerMessage(text, attempt, control)
+                    }
                 }
 
                 override fun resuming(control: ControlChannel) {
@@ -696,6 +704,10 @@ internal class VoiceSession(
                     failure: Throwable?,
                     response: Response?,
                 ) {
+                    if (control === endingChannel) {
+                        releaseTransport()
+                        return
+                    }
                     if (!ownsAttempt(attempt) || channel !== control) return
                     channel = null
                     if (end == ControlEnd.CLOSED) {
@@ -850,14 +862,19 @@ internal class VoiceSession(
             buffer.data.get(bytes)
             val binary = buffer.binary
             scope.launch {
-                if (!ownsAttempt(relay.attempt) || planID != relay.plan) return@launch
+                if (planID != relay.plan) return@launch
                 val msg =
                     if (binary) {
                         PeerData(MessageKind.PeerData, dc.label(), Base64.getEncoder().encodeToString(bytes), true)
                     } else {
                         PeerData(MessageKind.PeerData, dc.label(), bytes.toString(Charsets.UTF_8))
                     }
-                sendOn(relay.origin, json.encodeToString(PeerData.serializer(), msg), VOICE_MESSAGE_DELIVERY_ERROR)
+                val text = json.encodeToString(PeerData.serializer(), msg)
+                if (relay.origin === endingChannel) {
+                    relay.origin.send(text)
+                } else {
+                    sendOn(relay.origin, text, VOICE_MESSAGE_DELIVERY_ERROR)
+                }
             }
         }
     }
@@ -1320,16 +1337,45 @@ internal class VoiceSession(
         }
     }
 
-    // Ends the gateway session: the control WebSocket closes with status 1000.
+    // Ends the gateway session. Media stops at once. The control channel, and the peer connection whose data
+    // channels a provider may answer on, stay until the gateway reported the final usage and closed the session.
+    private fun endTransport() {
+        if (endingChannel != null) return
+        val current = channel
+        if (current == null || !current.end()) {
+            releaseTransport()
+            return
+        }
+        channel = null
+        endingChannel = current
+        releaseSessionAudio()
+        peerRecoveryJob?.cancel()
+        peerRecoveryJob = null
+        playbackJob?.cancel()
+        playbackJob = null
+        remoteAudioTrack?.setEnabled(false)
+        // A later change of audio source must not play it again.
+        remoteAudioTrack = null
+        // libwebrtc records while a connection sends a track, even a disabled one.
+        peerConnection?.senders?.forEach { it.setTrack(null, true) }
+        releaseMicrophoneTrack()
+    }
+
+    // Drops the gateway session, and its final usage: the control WebSocket closes with status 1000.
     private fun releaseTransport() {
+        releaseSessionAudio()
+        channel?.close()
+        channel = null
+        endingChannel?.close()
+        endingChannel = null
+        releasePeer()
+        heldPeerData.clear()
+    }
+
+    private fun releaseSessionAudio() {
         gatewaySpeaking = false
         unregisterDeviceCallback()
         unregisterScoReceiver()
-        val current = channel
-        channel = null
-        current?.close()
-        releasePeer()
-        heldPeerData.clear()
     }
 
     private fun releasePeer() {
@@ -1342,11 +1388,15 @@ internal class VoiceSession(
         outputMuted = false
         playbackJob?.cancel()
         playbackJob = null
-        stopMicLevelMonitoring()
         closePeerConnection()
         relayChannels.clear()
         planDataChannels.forEach { it.dispose() }
         planDataChannels.clear()
+        releaseMicrophoneTrack()
+    }
+
+    private fun releaseMicrophoneTrack() {
+        stopMicLevelMonitoring()
         localAudioTrack?.dispose()
         localAudioTrack = null
         updateStreamCapture()
@@ -1375,7 +1425,7 @@ internal class VoiceSession(
         usableICECandidateWaiter = null
         setupTimeoutJob?.cancel()
         setupTimeoutJob = null
-        releaseTransport()
+        endTransport()
         releaseDeviceSpeech()
         if (!deferAudioRelease) finishDisconnectAudio(attempt)
         callController.endLocal { voiceModeChime.ended(::finishPendingDisconnectAudio) }
@@ -1409,6 +1459,7 @@ internal class VoiceSession(
 
     override fun close() {
         disconnect("session closed")
+        releaseTransport()
         // close is terminal: no caller reconnects a closed session.
         scope.cancel()
         pcFactory?.dispose()
@@ -1510,6 +1561,26 @@ internal class VoiceSession(
         Log.i(TAG, "sending setup message")
         // Omit default-null fields such as an unselected voice.
         send(Json.encodeToString(SessionSetup.serializer(), setup))
+    }
+
+    // Handles a message of the ended session: its final usage, which may need the relayed channels.
+    private fun handleLastMessage(text: String) {
+        try {
+            when (json.decodeFromString(MessageEnvelope.serializer(), text).kind) {
+                MessageKind.SessionUsage -> {
+                    val report = json.decodeFromString(SessionUsage.serializer(), text)
+                    voiceState.update { it.withUsageReport(report) }
+                }
+
+                MessageKind.PeerData -> {
+                    writePeerData(json.decodeFromString(PeerData.serializer(), text))
+                }
+
+                else -> {}
+            }
+        } catch (e: SerializationException) {
+            Log.w(TAG, "Invalid voice gateway message after the end of the session", e)
+        }
     }
 
     // Error boundary: malformed messages must not crash.

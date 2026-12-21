@@ -1414,12 +1414,14 @@ class VoiceSessionLifecycleTest {
                     listOf(true to true, false to false, true to true, false to false, false to false, false to true),
                     heard,
                 )
-                // A call that ends mid-reply leaves nothing to resume.
+                // A call that ends mid-reply leaves nothing to resume, even while the gateway ends the session.
                 invokeHandleServerMessage(session, """{"kind":"speech.started"}""", channel)
+                channel.ready()
                 session.disconnect("test")
+                assertEquals("""{"kind":"session.close"}""", channel.sent.last())
                 hear { input.offer(stream) }
                 hear { input.offer(null) }
-                assertEquals(false, heard.last().first)
+                assertEquals(false to false, heard.last())
             } finally {
                 input.offer(null)
                 trackField.set(session, null)
@@ -1683,9 +1685,11 @@ class VoiceSessionLifecycleTest {
         var accepted = true
         var sendAttempts = 0
         val channel: ControlChannel
+        private val socket: WebSocket
+        private lateinit var listener: WebSocketListener
 
         init {
-            val socket =
+            socket =
                 object : WebSocket {
                     override fun request(): Request = Request.Builder().url("https://gateway.example").build()
 
@@ -1707,14 +1711,19 @@ class VoiceSessionLifecycleTest {
 
                     override fun cancel() = Unit
                 }
-            var listener: WebSocketListener? = null
             channel =
                 ControlChannel(CoroutineScope(Dispatchers.Main), {
                     listener = it
                     socket
                 }, IgnoredControlEvents)
             channel.start()
-            requireNotNull(listener).onOpen(socket, upgradeResponse())
+            listener.onOpen(socket, upgradeResponse())
+        }
+
+        // Lets the channel end its session with session.close.
+        fun ready() {
+            listener.onMessage(socket, """{"kind":"session.ready","resumeToken":"t1"}""")
+            shadowOf(Looper.getMainLooper()).idle()
         }
 
         fun close() = channel.close()

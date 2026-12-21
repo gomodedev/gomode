@@ -695,7 +695,7 @@
       },
       "SessionClose": {
         "type": "object",
-        "description": "SessionClose is a client message that closes the voice session.",
+        "description": "SessionClose is a client message that closes the voice session. The gateway\nends the provider session, reports its final billed usage as session.usage,\nthen closes the control WebSocket with status 1000. The final usage of a\nprovider peer whose data channels the client relays arrives through them, so\nthe client keeps its peer connection and relays peer.data until that close. A\nclient that closes the WebSocket itself loses the final usage.",
         "properties": {
           "kind": {
             "$ref": "#/components/schemas/MessageKind",

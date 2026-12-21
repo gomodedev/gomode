@@ -21,6 +21,10 @@ import (
 
 var errSessionClosed = errors.New("session closed")
 
+// errClientEnded is the cleanup cause of a session that the client ended with
+// session.close.
+var errClientEnded = errors.New("client ended the session")
+
 // errClientClosed ends a WebRTC session whose client closed its data channel
 // or peer connection. The gateway closes neither before canceling the session,
 // and the first cause wins.

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/pion/webrtc/v4"
 )
@@ -93,6 +94,14 @@ func (p *Peer) Close() error {
 	err := p.PC.Close()
 	p.wg.Wait()
 	return err
+}
+
+// Flush waits until the remote end acknowledged what dc sent, for up to 2
+// seconds. Closing the peer connection drops the rest.
+func Flush(dc *webrtc.DataChannel) {
+	for deadline := time.Now().Add(2 * time.Second); dc.BufferedAmount() != 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func (p *Peer) logState(kind, state string, warn bool) {

@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/maruel/genai/scoreboard"
 	"github.com/maruel/genai/smoke"
 	"github.com/pion/webrtc/v4"
@@ -167,19 +166,23 @@ func TestSmokeGeminiProviderMedia(t *testing.T) {
 		}
 	}
 	t.Logf("%s: second connection transcript %q", smokeElapsed(start), transcript.String())
+	// Google bills whole seconds: the connection lasts long enough for some.
+	select {
+	case <-time.After(2 * time.Second):
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 	stopReports()
 	reports.Wait()
 
 	// session.close completes the interaction over the second connection's
-	// relayed channel.
+	// relayed channel, which then reports the seconds since the last update.
+	before := c.billed()
 	c.write(ctx, voicev3.SessionClose{Kind: voicev3.MessageKindSessionClose})
-	select {
-	case <-c.done:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	if websocket.CloseStatus(c.err) != websocket.StatusNormalClosure {
-		t.Fatalf("control connection ended with %v", c.err)
+	total := c.awaitFinalUsage(ctx)
+	t.Logf("%s: %g s billed, %g s before session.close", smokeElapsed(start), total, before)
+	if total <= before {
+		t.Error("session.close reported no usage")
 	}
 }
 

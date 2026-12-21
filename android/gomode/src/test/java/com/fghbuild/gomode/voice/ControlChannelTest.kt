@@ -184,6 +184,64 @@ class ControlChannelTest {
             assertEquals(listOf("resuming"), h.events)
         }
 
+    @Test
+    fun `end carries the last messages until the gateway closes the session`() =
+        runTest {
+            val h = Harness(this)
+            h.channel.start()
+            val first = h.open()
+            h.receive(first, """{"kind":"session.ready","resumeToken":"t1"}""")
+            assertTrue(h.channel.end())
+            assertEquals("""{"kind":"session.close"}""", first.sent.last())
+            assertFalse(h.channel.end())
+            // A network change does not move an ending session.
+            assertFalse(h.channel.reconnect())
+            h.receive(first, """{"kind":"session.usage"}""")
+            assertEquals("""{"kind":"session.usage"}""", h.messages.last())
+            assertNull(first.closeCode)
+            h.listeners.last().onClosing(first, 1000, "")
+            runCurrent()
+            assertEquals(listOf("ended CLOSED 1000"), h.events)
+            advanceTimeBy(CONTROL_END_TIMEOUT_MS * 2)
+            assertEquals(1, h.events.size)
+        }
+
+    @Test
+    fun `an ending session neither resumes nor outlives its timeout`() =
+        runTest {
+            for (drop in listOf(true, false)) {
+                val h = Harness(this)
+                h.channel.start()
+                val first = h.open()
+                h.receive(first, """{"kind":"session.ready","resumeToken":"t1"}""")
+                assertTrue(h.channel.end())
+                if (drop) {
+                    h.fail(first)
+                } else {
+                    advanceTimeBy(CONTROL_END_TIMEOUT_MS)
+                    assertEquals(emptyList<String>(), h.events)
+                    runCurrent()
+                    assertTrue(first.closeCode != null)
+                }
+                assertEquals(listOf("ended LOST 1006"), h.events)
+                assertEquals(1, h.sockets.size)
+            }
+        }
+
+    @Test
+    fun `end needs a connection that carries a ready session`() =
+        runTest {
+            val h = Harness(this)
+            h.channel.start()
+            val first = h.open()
+            assertFalse(h.channel.end())
+            h.receive(first, """{"kind":"session.ready","resumeToken":"t1"}""")
+            h.fail(first)
+            assertFalse(h.channel.end())
+            h.channel.close()
+            assertFalse(h.channel.end())
+        }
+
     private class Harness(
         private val scope: TestScope,
     ) {

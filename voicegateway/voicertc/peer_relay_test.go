@@ -96,6 +96,9 @@ func TestPeerRelay(t *testing.T) {
 			if ev := readEvent(ctx, t, in); ev["event_type"] != "interaction.complete" {
 				t.Fatalf("close sent %v", ev)
 			}
+			if s := c.awaitFinalUsage(ctx); s != 1 {
+				t.Errorf("final usage = %g s, want 1", s)
+			}
 		})
 		t.Run("held while no channel is open", func(t *testing.T) {
 			t.Parallel()
@@ -155,6 +158,9 @@ func TestPeerRelay(t *testing.T) {
 
 			m.c.write(ctx, voicev3.SessionClose{Kind: voicev3.MessageKindSessionClose})
 			m.awaitClosed(ctx, t, live)
+			if s := m.c.awaitFinalUsage(ctx); s != 1.5 {
+				t.Errorf("final usage = %g s, want 1.5", s)
+			}
 		})
 		t.Run("MOSS while the control connection is lost", func(t *testing.T) {
 			t.Parallel()
@@ -516,7 +522,9 @@ func (c *relayClient) resume(ctx context.Context, conn *websocket.Conn) {
 	c.mu.Lock()
 	c.token = resumed.ResumeToken
 	c.mu.Unlock()
+	c.outMu.Lock()
 	c.done = make(chan struct{})
+	c.outMu.Unlock()
 	c.wg.Go(func() { c.read(ctx, conn) })
 	c.outMu.Lock()
 	defer c.outMu.Unlock()
@@ -648,6 +656,35 @@ func (c *relayClient) nextAs(ctx context.Context, kind voicev3.MessageKind, v an
 	}
 }
 
+// billed returns the seconds of the last session.usage that next did not
+// take.
+func (c *relayClient) billed() float64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	seconds := 0.
+	for _, data := range c.inbox {
+		var u voicev3.SessionUsage
+		if err := json.Unmarshal(data, &u); err == nil && u.Kind == voicev3.MessageKindSessionUsage && u.Totals.SessionSeconds != nil {
+			seconds = *u.Totals.SessionSeconds
+		}
+	}
+	return seconds
+}
+
+// awaitFinalUsage waits until the gateway closes the session, and returns the
+// billed seconds of its last session.usage.
+func (c *relayClient) awaitFinalUsage(ctx context.Context) float64 {
+	select {
+	case <-c.done:
+	case <-ctx.Done():
+		c.t.Fatal("the control connection stayed open")
+	}
+	if websocket.CloseStatus(c.err) != websocket.StatusNormalClosure {
+		c.t.Fatalf("control connection ended with %v", c.err)
+	}
+	return c.billed()
+}
+
 // awaitSent waits until the client sent, or keeps, a message that holds text.
 func (c *relayClient) awaitSent(ctx context.Context, text string) {
 	for {
@@ -760,7 +797,17 @@ func (c *relayClient) offer(ctx context.Context, plan *voicev3.PeerPlan) {
 			if err == nil {
 				err = c.send(ctx, data)
 			}
-			if err != nil && ctx.Err() == nil {
+			if err == nil {
+				return
+			}
+			// The provider may still write once the gateway closed the session.
+			c.outMu.Lock()
+			done := c.done
+			c.outMu.Unlock()
+			select {
+			case <-done:
+			case <-ctx.Done():
+			case <-time.After(time.Second):
 				c.t.Errorf("relay %q: %v", dc.Label(), err)
 			}
 		})
