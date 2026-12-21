@@ -12,7 +12,7 @@ require (
 	github.com/klauspost/compress v1.21.0
 	github.com/lmittmann/tint v1.2.1
 	github.com/maruel/apisdkgen v0.5.2-0.20261220190454-6badf071f92f
-	github.com/maruel/genai v0.12.2-0.20261220180525-5b477d7fec92
+	github.com/maruel/genai v0.12.2-0.20261220215243-17c78a849b36
 	github.com/maruel/genaipy v0.3.0
 	github.com/maruel/roundtrippers v0.7.0
 	github.com/mattn/go-colorable v0.1.16
