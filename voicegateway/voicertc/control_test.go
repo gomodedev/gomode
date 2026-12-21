@@ -7,6 +7,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json/v2"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -304,6 +306,45 @@ func TestControlSession(t *testing.T) {
 		if resumed.Received != 2 {
 			t.Fatalf("session.resumed received = %d, want 2", resumed.Received)
 		}
+	})
+	t.Run("provider media reports and relayed messages pass a message in progress", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		t.Cleanup(cancel)
+		connector, conn, plan := newBusyPeerSession(ctx, t)
+		writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: busyPeerBlock})
+		connector.expect(ctx, t, busyPeerBlock)
+		writeMessage(t, ctx, conn, voicev3.PeerPlayback{Kind: voicev3.MessageKindPeerPlayback, PlanID: plan.ID, JitterBufferEmittedCount: 480})
+		connector.expect(ctx, t, "played 480")
+		writeMessage(t, ctx, conn, voicev3.PeerData{Kind: voicev3.MessageKindPeerData, Label: "events", Data: "{}"})
+		connector.expect(ctx, t, "relayed events")
+	})
+	t.Run("provider media ignores the reports of a replaced plan", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		t.Cleanup(cancel)
+		connector, conn, old := newBusyPeerSession(ctx, t)
+		replan := func() voicev3.PeerPlan {
+			writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: busyPeerReplan})
+			var plan voicev3.PeerPlan
+			// A speech.started that a report caused would come first.
+			if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerPlan), &plan); err != nil {
+				t.Fatal(err)
+			}
+			connector.expect(ctx, t, busyPeerReplan)
+			return plan
+		}
+		current := replan()
+		// The same reports for the current plan would start the speech.
+		late := voicev3.PeerPlayback{Kind: voicev3.MessageKindPeerPlayback, PlanID: old.ID, JitterBufferEmittedCount: 1_000_000, Audible: true}
+		for range 3 {
+			late.TotalSamplesDuration += 0.1
+			late.TotalAudioEnergy += 0.3 * 0.3 * 0.1
+			writeMessage(t, ctx, conn, late)
+		}
+		writeMessage(t, ctx, conn, voicev3.PeerPlayback{Kind: voicev3.MessageKindPeerPlayback, PlanID: current.ID, JitterBufferEmittedCount: 480})
+		connector.expect(ctx, t, "played 480")
+		replan()
 	})
 	t.Run("provider media", func(t *testing.T) {
 		t.Parallel()
@@ -692,11 +733,23 @@ func TestControlSession(t *testing.T) {
 		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindError), &failure); err != nil || failure.Message != "alibaba: session closed: worker_closed" {
 			t.Fatalf("error = %+v (%v)", failure, err)
 		}
-		writeMessage(t, ctx, conn, voicev3.SessionClose{Kind: voicev3.MessageKindSessionClose})
-		select {
-		case <-live.Closed():
-		case <-ctx.Done():
-			t.Fatal("the control connection stayed open")
+		if _, _, err := conn.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+			t.Fatalf("read after the end = %v, want a normal close", err)
+		}
+	})
+	t.Run("provider media closes the session when it loses the provider", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		t.Cleanup(cancel)
+		conn, _, _, live := openQwenLiveSession(ctx, t)
+		expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+		// genai drops the connection on an event it cannot read.
+		if err := live.Send(ctx, "{"); err != nil {
+			t.Fatal(err)
+		}
+		expectKind(t, ctx, conn, voicev3.MessageKindError)
+		if _, _, err := conn.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+			t.Fatalf("read after the loss = %v, want a normal close", err)
 		}
 	})
 	t.Run("webrtc holds a turn the backend starts before session.ready", func(t *testing.T) {
@@ -862,6 +915,99 @@ func (s eagerToolSession) acceptClientMessage(ctx context.Context, _ []byte) err
 	return s.sink.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.ToolCall{Kind: voicev3.MessageKindToolCall, ID: "call", Name: "lookup"}))
 }
 
+// Texts of the user.message that a busyPeerSession acts on.
+const (
+	// busyPeerBlock keeps the session busy until it ends.
+	busyPeerBlock = "block"
+	// busyPeerReplan replaces the peer.plan.
+	busyPeerReplan = "replan"
+)
+
+// busyPeerConnector's sessions run on provider media and record, in order, the
+// messages and the playback reports they get.
+type busyPeerConnector struct {
+	fakeBackendConnector
+
+	got chan string
+}
+
+// newBusyPeerSession opens a control session of a busyPeerConnector and returns
+// its plan once it is ready.
+func newBusyPeerSession(ctx context.Context, t *testing.T) (*busyPeerConnector, *websocket.Conn, *voicev3.PeerPlan) {
+	b := &busyPeerConnector{got: make(chan string, 8)}
+	conn := dialControl(ctx, t, controlServer(t, newTestBridge(ctx, t, b), voicegateway.SessionStart{Transport: voicev3.VoiceTransportWebRTC}))
+	writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
+	var plan voicev3.PeerPlan
+	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerPlan), &plan); err != nil {
+		t.Fatal(err)
+	}
+	expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+	return b, conn, &plan
+}
+
+func (*busyPeerConnector) mediaRemote() voicev3.PeerRemote { return voicev3.PeerRemoteProvider }
+
+func (b *busyPeerConnector) connect(_ context.Context, id string, sink backendSink) (backendSession, error) {
+	return &busyPeerSession{fakeBackendSession: &fakeBackendSession{id: id, sink: sink}, got: b.got}, nil
+}
+
+// expect checks the next thing that the session got.
+func (b *busyPeerConnector) expect(ctx context.Context, t *testing.T, want string) {
+	select {
+	case got := <-b.got:
+		if got != want {
+			t.Fatalf("the backend got %q, want %q", got, want)
+		}
+	case <-ctx.Done():
+		t.Fatalf("the backend did not get %q", want)
+	}
+}
+
+type busyPeerSession struct {
+	*fakeBackendSession
+
+	got chan string
+}
+
+func (s *busyPeerSession) acceptClientMessage(ctx context.Context, data []byte) error {
+	var msg struct {
+		Kind  voicev3.MessageKind `json:"kind"`
+		Text  string              `json:"text"`
+		Label string              `json:"label"`
+	}
+	if err := json.Unmarshal(data, &msg); err != nil {
+		return err
+	}
+	switch {
+	case msg.Kind == voicev3.MessageKindPeerData:
+		s.got <- "relayed " + msg.Label
+		return nil
+	case msg.Text == busyPeerBlock:
+		s.got <- msg.Text
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	peer, ok := s.sink.(providerPeerSink)
+	if !ok {
+		return errors.New("no provider peer sink")
+	}
+	if err := peer.planProviderPeer(ctx, &voicev3.PeerPlan{}); err != nil {
+		return err
+	}
+	if msg.Text == busyPeerReplan {
+		s.got <- msg.Text
+		return nil
+	}
+	s.sink.backendReady(ctx)
+	return nil
+}
+
+func (*busyPeerSession) answerPeer(context.Context, string, string) error { return nil }
+
+func (s *busyPeerSession) acceptPlayback(_ context.Context, r *voicev3.PeerPlayback) {
+	s.got <- fmt.Sprintf("played %d", r.JitterBufferEmittedCount)
+}
+
 // newProviderMediaSession opens a control session on a provider-media choice
 // whose provider is a fake GPT-Live endpoint, and sends session.setup with one
 // tool. It returns the control URL for resume.
@@ -893,11 +1039,16 @@ func openProviderMediaSession(ctx context.Context, t *testing.T, origin, provide
 	}
 	url = controlServer(t, bridge, voicegateway.SessionStart{Transport: voicev3.VoiceTransportWebRTC})
 	conn = dialControl(ctx, t, url)
-	writeMessage(t, ctx, conn, voicev3.SessionSetup{
+	writeMessage(t, ctx, conn, lookupSetup())
+	return url, conn
+}
+
+// lookupSetup returns a session.setup with one tool.
+func lookupSetup() voicev3.SessionSetup {
+	return voicev3.SessionSetup{
 		Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: "en-US"},
 		Tools: []voicev3.ToolDeclaration{{Name: "lookup", Description: "Looks up a fact.", Parameters: []byte(`{"type":"object"}`)}},
-	})
-	return url, conn
+	}
 }
 
 // openQwenLiveSession opens a control session on a provider-media Qwen-Audio-Live

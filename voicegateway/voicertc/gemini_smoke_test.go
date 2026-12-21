@@ -12,7 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -47,7 +47,7 @@ func TestSmokeGeminiProviderMedia(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
 	start := time.Now()
-	backend := &smokeGeminiBackend{
+	backend := &smokeSessions{
 		log: testlog.New(t), provider: "gemini", model: "gemini-live-duplex-1", peerMedia: true,
 		sessions: make(chan *realtimeBridgeSession, 1),
 	}
@@ -72,7 +72,7 @@ func TestSmokeGeminiProviderMedia(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	plan := c.plan(ctx)
-	if want := []voicev3.PeerDataChannel{{Label: "events", Relay: true}}; !slices.Equal(plan.DataChannels, want) {
+	if want := []voicev3.PeerDataChannel{{Label: "events", Relay: true}}; !reflect.DeepEqual(plan.DataChannels, want) {
 		t.Fatalf("peer.plan channels = %+v, want %+v", plan.DataChannels, want)
 	}
 	c.answer(ctx, &plan)
@@ -183,15 +183,15 @@ func TestSmokeGeminiProviderMedia(t *testing.T) {
 	}
 }
 
-// smokeGeminiBackend hands the test each session, so it can plan a new
-// connection as Google's reconnection request does.
-type smokeGeminiBackend struct {
+// smokeSessions hands the test each session, so it can plan a new connection
+// as the provider does when it moves the media.
+type smokeSessions struct {
 	realtimeBridgeBackend
 
 	sessions chan *realtimeBridgeSession
 }
 
-func (b *smokeGeminiBackend) connect(ctx context.Context, id string, sink backendSink) (backendSession, error) {
+func (b *smokeSessions) connect(ctx context.Context, id string, sink backendSink) (backendSession, error) {
 	s, err := b.realtimeBridgeBackend.connect(ctx, id, sink)
 	if err != nil {
 		return nil, err

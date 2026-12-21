@@ -235,16 +235,28 @@ const (
 
 // ICEServer is one RTCIceServer a client configures for a media peer.
 type ICEServer struct {
-	// URLs lists stun: or stuns: URLs.
+	// URLs lists stun:, stuns:, turn: or turns: URLs.
 	URLs []string `json:"urls"`
+	// Username and Credential authenticate to a TURN server. Both are secret,
+	// and serve only the plan's peer connection: do not log or store them.
+	Username   string `json:"username,omitempty"`
+	Credential string `json:"credential,omitempty"`
 }
 
 // PeerDataChannel is one data channel the client creates on a media peer
-// connection, with default parameters: ordered, reliable and negotiated
-// in-band.
+// connection. Absent optional fields select the WebRTC defaults: negotiated
+// in-band, ordered and reliable.
 type PeerDataChannel struct {
 	// Label is the channel label.
 	Label string `json:"label"`
+	// NegotiatedID, when present, makes the client create the channel with
+	// RTCDataChannelInit's negotiated set and this id, which may be 0.
+	NegotiatedID *int `json:"negotiatedID,omitempty"`
+	// Unordered clears RTCDataChannelInit's ordered.
+	Unordered bool `json:"unordered,omitzero"`
+	// MaxRetransmits, when present, is RTCDataChannelInit's maxRetransmits,
+	// which may be 0.
+	MaxRetransmits *int `json:"maxRetransmits,omitempty"`
 	// Relay makes the client relay the channel through the control WebSocket
 	// with peer.data: it sends each message it receives on a channel with this
 	// label, including one the remote end opens with the same label, and
@@ -255,6 +267,8 @@ type PeerDataChannel struct {
 
 // PeerPlan is a gateway message that asks the client to open a media peer
 // connection.
+//
+// A plan serves one offer: its credentials may expire within minutes.
 //
 // The gateway sends one for a WebRTC session: after session.setup when the
 // remote is the gateway, and once the provider session is prepared when the
@@ -290,6 +304,9 @@ type PeerPlan struct {
 	// ICEServers lists the ICE servers the client configures. Empty means none:
 	// the client gathers host candidates only.
 	ICEServers []ICEServer `json:"iceServers,omitempty"`
+	// RelayOnly makes the client use only the candidates of the TURN servers in
+	// ICEServers, RTCConfiguration's iceTransportPolicy "relay".
+	RelayOnly bool `json:"relayOnly,omitzero"`
 	// DataChannels lists the data channels the client creates before its
 	// offer. Empty means none.
 	DataChannels []PeerDataChannel `json:"dataChannels,omitempty"`
@@ -331,7 +348,10 @@ type PeerAnswer struct {
 // RTCRtpReceiver.getStats() reports them
 // (https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe
 // the audio the provider sent, whether or not the client plays it. The gateway
-// ignores a report for a plan it has replaced.
+// ignores a report for a plan it has replaced. Some providers pace their speech
+// by these reports and end a reply without them, so a client also reports
+// while its output is muted. It mutes the output and keeps the track attached
+// to it: the counters stop when nothing renders the track.
 type PeerPlayback struct {
 	// Kind must be "peer.playback".
 	Kind MessageKind `json:"kind"`

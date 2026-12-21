@@ -840,19 +840,37 @@ data class SessionResumed(
 /** ICEServer is one RTCIceServer a client configures for a media peer. */
 @Serializable
 data class ICEServer(
-    /** URLs lists stun: or stuns: URLs. */
+    /** URLs lists stun:, stuns:, turn: or turns: URLs. */
     val urls: List<String>,
+    /**
+     * Username and Credential authenticate to a TURN server. Both are secret,
+     * and serve only the plan's peer connection: do not log or store them.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val username: String? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val credential: String? = null,
 )
 
 /**
  * PeerDataChannel is one data channel the client creates on a media peer
- * connection, with default parameters: ordered, reliable and negotiated
- * in-band.
+ * connection. Absent optional fields select the WebRTC defaults: negotiated
+ * in-band, ordered and reliable.
  */
 @Serializable
 data class PeerDataChannel(
     /** Label is the channel label. */
     val label: String,
+    /**
+     * NegotiatedID, when present, makes the client create the channel with
+     * RTCDataChannelInit's negotiated set and this id, which may be 0.
+     */
+    @SerialName("negotiatedID") @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val negotiatedID: Int? = null,
+    /** Unordered clears RTCDataChannelInit's ordered. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val unordered: Boolean? = null,
+    /**
+     * MaxRetransmits, when present, is RTCDataChannelInit's maxRetransmits,
+     * which may be 0.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val maxRetransmits: Int? = null,
     /**
      * Relay makes the client relay the channel through the control WebSocket
      * with peer.data: it sends each message it receives on a channel with this
@@ -866,6 +884,8 @@ data class PeerDataChannel(
 /**
  * PeerPlan is a gateway message that asks the client to open a media peer
  * connection.
+ *
+ * A plan serves one offer: its credentials may expire within minutes.
  *
  * The gateway sends one for a WebRTC session: after session.setup when the
  * remote is the gateway, and once the provider session is prepared when the
@@ -907,6 +927,11 @@ data class PeerPlan(
      * the client gathers host candidates only.
      */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val iceServers: List<ICEServer>? = null,
+    /**
+     * RelayOnly makes the client use only the candidates of the TURN servers in
+     * ICEServers, RTCConfiguration's iceTransportPolicy "relay".
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val relayOnly: Boolean? = null,
     /**
      * DataChannels lists the data channels the client creates before its
      * offer. Empty means none.
@@ -986,7 +1011,10 @@ data class PeerAnswer(
  * RTCRtpReceiver.getStats() reports them
  * (https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe
  * the audio the provider sent, whether or not the client plays it. The gateway
- * ignores a report for a plan it has replaced.
+ * ignores a report for a plan it has replaced. Some providers pace their speech
+ * by these reports and end a reply without them, so a client also reports
+ * while its output is muted. It mutes the output and keeps the track attached
+ * to it: the counters stop when nothing renders the track.
  */
 @Serializable
 data class PeerPlayback(

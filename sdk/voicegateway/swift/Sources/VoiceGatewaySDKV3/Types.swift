@@ -739,20 +739,34 @@ public struct SessionResumed: Codable {
 
 /// ICEServer is one RTCIceServer a client configures for a media peer.
 public struct ICEServer: Codable {
-    /// URLs lists stun: or stuns: URLs.
+    /// URLs lists stun:, stuns:, turn: or turns: URLs.
     public let urls: [String]
+    /// Username and Credential authenticate to a TURN server. Both are secret,
+    /// and serve only the plan's peer connection: do not log or store them.
+    public let username: String?
+    public let credential: String?
 
-    public init(urls: [String]) {
+    public init(urls: [String], username: String? = nil, credential: String? = nil) {
         self.urls = urls
+        self.username = username
+        self.credential = credential
     }
 }
 
 /// PeerDataChannel is one data channel the client creates on a media peer
-/// connection, with default parameters: ordered, reliable and negotiated
-/// in-band.
+/// connection. Absent optional fields select the WebRTC defaults: negotiated
+/// in-band, ordered and reliable.
 public struct PeerDataChannel: Codable {
     /// Label is the channel label.
     public let label: String
+    /// NegotiatedID, when present, makes the client create the channel with
+    /// RTCDataChannelInit's negotiated set and this id, which may be 0.
+    public let negotiatedID: Int?
+    /// Unordered clears RTCDataChannelInit's ordered.
+    public let unordered: Bool?
+    /// MaxRetransmits, when present, is RTCDataChannelInit's maxRetransmits,
+    /// which may be 0.
+    public let maxRetransmits: Int?
     /// Relay makes the client relay the channel through the control WebSocket
     /// with peer.data: it sends each message it receives on a channel with this
     /// label, including one the remote end opens with the same label, and
@@ -760,14 +774,19 @@ public struct PeerDataChannel: Codable {
     /// created. Without it, the client neither reads nor writes the channel.
     public let relay: Bool?
 
-    public init(label: String, relay: Bool? = nil) {
+    public init(label: String, negotiatedID: Int? = nil, unordered: Bool? = nil, maxRetransmits: Int? = nil, relay: Bool? = nil) {
         self.label = label
+        self.negotiatedID = negotiatedID
+        self.unordered = unordered
+        self.maxRetransmits = maxRetransmits
         self.relay = relay
     }
 }
 
 /// PeerPlan is a gateway message that asks the client to open a media peer
 /// connection.
+///
+/// A plan serves one offer: its credentials may expire within minutes.
 ///
 /// The gateway sends one for a WebRTC session: after session.setup when the
 /// remote is the gateway, and once the provider session is prepared when the
@@ -803,15 +822,19 @@ public struct PeerPlan: Codable {
     /// ICEServers lists the ICE servers the client configures. Empty means none:
     /// the client gathers host candidates only.
     public let iceServers: [ICEServer]?
+    /// RelayOnly makes the client use only the candidates of the TURN servers in
+    /// ICEServers, RTCConfiguration's iceTransportPolicy "relay".
+    public let relayOnly: Bool?
     /// DataChannels lists the data channels the client creates before its
     /// offer. Empty means none.
     public let dataChannels: [PeerDataChannel]?
 
-    public init(kind: MessageKind, id: String, remote: PeerRemote, iceServers: [ICEServer]? = nil, dataChannels: [PeerDataChannel]? = nil) {
+    public init(kind: MessageKind, id: String, remote: PeerRemote, iceServers: [ICEServer]? = nil, relayOnly: Bool? = nil, dataChannels: [PeerDataChannel]? = nil) {
         self.kind = kind
         self.id = id
         self.remote = remote
         self.iceServers = iceServers
+        self.relayOnly = relayOnly
         self.dataChannels = dataChannels
     }
 }
@@ -895,7 +918,10 @@ public struct PeerAnswer: Codable {
 /// RTCRtpReceiver.getStats() reports them
 /// (https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe
 /// the audio the provider sent, whether or not the client plays it. The gateway
-/// ignores a report for a plan it has replaced.
+/// ignores a report for a plan it has replaced. Some providers pace their speech
+/// by these reports and end a reply without them, so a client also reports
+/// while its output is muted. It mutes the output and keeps the track attached
+/// to it: the counters stop when nothing renders the track.
 public struct PeerPlayback: Codable {
     /// Kind must be "peer.playback".
     public let kind: MessageKind

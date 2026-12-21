@@ -47,9 +47,10 @@ type mediaConnector interface {
 // providerPeerSink is the backendSink of a WebRTC control session whose media
 // a provider peer carries.
 type providerPeerSink interface {
-	// planProviderPeer sends a peer.plan whose remote is the provider and whose
-	// client creates channels.
-	planProviderPeer(ctx context.Context, channels []voicev3.PeerDataChannel) error
+	// planProviderPeer sends plan as the peer.plan of a new connection to the
+	// provider, and sets its Kind, ID and Remote. Without ICEServers, the plan
+	// gets the gateway's.
+	planProviderPeer(ctx context.Context, plan *voicev3.PeerPlan) error
 	// answerProviderPeer sends a peer.answer with the provider's SDP answer to
 	// the client's offer for plan planID.
 	answerProviderPeer(ctx context.Context, planID, sdp string) error
@@ -73,4 +74,8 @@ type providerPeerSession interface {
 	// provider's answer and sends it through the [providerPeerSink]. It reports
 	// the backend ready only after that.
 	answerPeer(ctx context.Context, planID, offer string) error
+	// acceptPlayback passes a client's report for the current plan to a
+	// provider that paces its speech by it. It does not wait for the other
+	// messages in progress.
+	acceptPlayback(ctx context.Context, report *voicev3.PeerPlayback)
 }

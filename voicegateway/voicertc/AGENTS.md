@@ -148,6 +148,16 @@ hotspot to cover carrier NAT. `ProviderMediaSessionTest`'s
 `liveDuplexHearsSpeechAndAnswers` runs a billed Android session. Run
 key-gated tests under `env -u GEMINI_API_KEY` unless a billed run is intended.
 
+## MOSS-Live provider media
+
+`provider.go` passes playback reports and relayed channels to genai's
+`providers/moss/realtime_peer.go`, which owns MOSS's behavior;
+`providers/moss/docs/WEBRTC.md` records it. `sessionLifetime` ends a session
+before MOSS's limit of 60 minutes for one connection. Test it against
+`internal/mosslivetest`. `MOSS_API_KEY=... go test -v -tags 'integration smoke'
+-run TestSmokeMOSSBrowserProviderMedia ./voicegateway/voicertc/` runs three billed
+sessions in Chromium.
+
 ## MOSS-Live Protocol
 
 The `moss` backend uses `providers/moss` through the shared `RealtimeSession`

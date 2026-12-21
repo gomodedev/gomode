@@ -139,13 +139,9 @@ type providerPlayback struct {
 	level, interval float64
 }
 
-// report folds r into the state and returns the gateway messages it causes,
-// in order. It ignores a report for another plan: one in flight when a
-// replacement plan reached the client.
+// report folds r, a report for the current plan, into the state and returns
+// the gateway messages it causes, in order.
 func (p *providerPlayback) report(r *voicev3.PeerPlayback) []any {
-	if r.PlanID != p.planID {
-		return nil
-	}
 	prev, have := p.last, p.have
 	p.last = *r
 	p.have = true

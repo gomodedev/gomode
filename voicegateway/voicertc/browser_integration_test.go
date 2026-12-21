@@ -447,13 +447,14 @@ const browserGatewayClient = `const gw = {
   // media answers the next peer.plan, whose remote must be remote, with
   // track and the plan's data channels, replacing s's previous peer, plays
   // the remote audio, and returns the peer, the plan, the labels of the
-  // channels it created and the answer.
+  // channels it created, the audio element and the answer. s.relayed, when set,
+  // observes each message it relays.
   async media(s, track, {remote = 'gateway', rewrite = sdp => sdp} = {}) {
     const plan = await gw.next(s, 'peer.plan');
     if (plan.remote !== remote) throw new Error('unexpected remote ' + plan.remote);
     if (s.pc) s.pc.close();
     s.relay.clear();
-    const pc = new RTCPeerConnection({iceServers: plan.iceServers || []});
+    const pc = new RTCPeerConnection({iceServers: plan.iceServers || [], iceTransportPolicy: plan.relayOnly ? 'relay' : 'all'});
     s.pc = pc;
     pc.addTrack(track);
     const relayed = new Set((plan.dataChannels || []).filter(c => c.relay).map(c => c.label));
@@ -463,11 +464,15 @@ const browserGatewayClient = `const gw = {
         if (s.pc !== pc) return;
         const binary = typeof ev.data !== 'string';
         const data = binary ? btoa(String.fromCharCode(...new Uint8Array(ev.data))) : ev.data;
+        s.relayed?.(dc.label, data);
         gw.send(s, {kind: 'peer.data', label: dc.label, data, ...(binary ? {binary} : {})});
       };
     };
     const channels = (plan.dataChannels || []).map(c => {
-      const dc = pc.createDataChannel(c.label);
+      const init = {ordered: !c.unordered};
+      if (c.negotiatedID !== undefined) { init.negotiated = true; init.id = c.negotiatedID; }
+      if (c.maxRetransmits !== undefined) init.maxRetransmits = c.maxRetransmits;
+      const dc = pc.createDataChannel(c.label, init);
       if (relayed.has(c.label)) {
         forward(dc);
         dc.onopen = () => {
@@ -490,18 +495,18 @@ const browserGatewayClient = `const gw = {
     const answer = await gw.next(s, 'peer.answer');
     if (answer.planID !== plan.id) throw new Error('answer for plan ' + answer.planID);
     await pc.setRemoteDescription({type: 'answer', sdp: rewrite(answer.sdp)});
-    return {pc, plan, channels, answer: answer.sdp};
+    return {pc, plan, channels, audio, answer: answer.sdp};
   },
   // playback sends peer.playback with pc's inbound-rtp audio counters, as a
   // client does every 100 ms, and returns them; it sends nothing before the
   // first inbound audio.
-  async playback(s, pc, planID) {
+  async playback(s, pc, planID, audible = true) {
     const r = [...(await pc.getStats()).values()].find(r => r.type === 'inbound-rtp' && r.kind === 'audio');
     if (!r) return null;
     const keys = ['jitterBufferEmittedCount', 'removedSamplesForAcceleration', 'insertedSamplesForDeceleration',
       'concealedSamples', 'totalSamplesReceived', 'totalAudioEnergy', 'totalSamplesDuration'];
     const counters = Object.fromEntries(keys.filter(k => k in r).map(k => [k, r[k]]));
-    gw.send(s, {kind: 'peer.playback', planID, ...counters, audible: true});
+    gw.send(s, {kind: 'peer.playback', planID, ...counters, audible});
     return counters;
   },
   async outbound(pc) {
@@ -721,7 +726,7 @@ type dtxBrowser struct {
 	exitErr error
 }
 
-func newDTXBrowser(ctx context.Context, t *testing.T) *dtxBrowser {
+func newDTXBrowser(ctx context.Context, t *testing.T, hosts ...string) *dtxBrowser {
 	exe := os.Getenv("CHROME_BIN")
 	if exe == "" {
 		var err error
@@ -733,11 +738,17 @@ func newDTXBrowser(ctx context.Context, t *testing.T) *dtxBrowser {
 	t.Logf("browser executable: %s", exe)
 	dir := t.TempDir()
 	// Cleanup owns shutdown; test cancellation must not kill Chromium before its children exit.
-	// Tests never reach external services: the resolver rule fails every name
-	// lookup, so Chromium's update, variations, and sign-in fetches cannot leave
-	// the host; only the loopback gateway stays reachable.
+	// The resolver rule fails every name lookup but hosts, so Chromium's update,
+	// variations, and sign-in fetches cannot leave the host; only the loopback
+	// gateway and hosts stay reachable.
+	rules := make([]string, 0, 2+2*len(hosts))
+	rules = append(rules, "MAP * ~NOTFOUND", "EXCLUDE 127.0.0.1")
+	for _, host := range hosts {
+		// Chromium looks up a TURN server over UDP by its absolute name.
+		rules = append(rules, "EXCLUDE "+host, "EXCLUDE "+host+".")
+	}
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), exe, "--headless", "--no-sandbox", "--disable-gpu", //nolint:gosec // Test executable from CHROME_BIN or LookPath, with fixed flags and a test-owned profile.
-		"--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+		"--disable-background-networking", "--host-resolver-rules="+strings.Join(rules, ", "),
 		"--autoplay-policy=no-user-gesture-required", "--remote-debugging-port=0", "--user-data-dir="+dir, "about:blank")
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {

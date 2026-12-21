@@ -172,6 +172,19 @@
   `context.update`, and may ignore typed text, without an error. A client can answer a pending tool call on
   the provider's data channel, but cannot change the gateway's instructions or tools. The model may still obey
   a user who asks it to ignore its instructions, so do not rely on them to withhold anything.
+- Voice gateways can stream **MOSS-Live** audio straight between the client and MOSI, over MOSI's TURN servers.
+  Uncomment `media = "provider"` on the `moss-live` entry of a copied `voice-choices.toml`. The web and Android
+  clients do not support it yet. MOSI cuts its speech by what the client played, so the gateway passes it the
+  `peer.playback` reports, and counts speech that the client muted as heard. The
+  gateway's limit of 30 minutes per session ends it before MOSI's limit of 60 minutes per connection. When the account has too many
+  concurrent MOSS connections, the session fails at once with an error that says so.
+- The gateway closes a session once its provider ended it, or once a provider-media session lost its provider,
+  after the error that says so. It stayed open until the client closed it.
+- `peer.plan` carries what a provider's WebRTC endpoint requires. An ICE server may be a TURN server with
+  `username` and `credential`; both are secret, serve that plan only, and never enter the gateway's logs.
+  `relayOnly` restricts the client to TURN candidates. A data channel may set `negotiatedID`, which may be 0,
+  `unordered` and `maxRetransmits`. A plan lists the provider's ICE servers instead of the gateway's
+  `stunServers` when the provider has any.
 - During provider media, web and Android send `peer.playback` every 100 ms while the control WebSocket is
   open: the receiver's five jitter buffer counters, its audio energy and duration, and whether output is
   audible. Reports stay outside the resume sequence: neither side counts them, and a resume replays none.

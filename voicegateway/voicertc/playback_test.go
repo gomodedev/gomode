@@ -142,21 +142,6 @@ func TestProviderPlayback(t *testing.T) {
 				t.Fatalf("audible: %v", got)
 			}
 		})
-		t.Run("another plan is ignored", func(t *testing.T) {
-			t.Parallel()
-			pb := newPlayback()
-			feed(pb, 0, 1)
-			other := pb.report
-			other.PlanID = "p0"
-			other.TotalSamplesDuration += 0.1
-			other.TotalAudioEnergy += 0.2 * 0.2 * 0.1
-			if msgs := pb.p.report(&other); len(msgs) != 0 {
-				t.Fatalf("another plan: %v", kinds(msgs))
-			}
-			if got := feed(pb, 0, 1); len(got) != 0 {
-				t.Fatalf("after another plan: %v", got)
-			}
-		})
 		t.Run("counter resets set no speech", func(t *testing.T) {
 			t.Parallel()
 			pb := newPlayback()

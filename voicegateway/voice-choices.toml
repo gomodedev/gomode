@@ -41,8 +41,8 @@
 #   gateway keeps the API key, posts the client's offer, and runs tools and
 #   context. The gateway refuses to start when the provider does not accept
 #   WebRTC peers for the model; OpenAI accepts them for gpt-realtime-* and
-#   gpt-live-* models, Gemini for gemini-live-duplex-* models, and Alibaba for
-#   qwen-audio-3.1-live outside its US region.
+#   gpt-live-* models, Gemini for gemini-live-duplex-* models, Alibaba for
+#   qwen-audio-3.1-live outside its US region, and MOSS for moss-live-*.
 #
 # Prices checked 2026-11-05: USD, uncached input and output.
 
@@ -132,10 +132,14 @@ model = "gpt-live-1.2"
 id = "moss-live"
 # https://platform.moss.cn/en/docs/models/moss-live/
 # Free until 2026-12-20, then CNY 0.25/min of active voice and CNY 0.05/min in standby.
-# Each account keeps at most 3 sessions, and each ends after 60 minutes.
+# Each account keeps at most 3 sessions.
 label = "MOSS-Live"
 provider = "moss"
 model = "moss-live-1.1"
+# Streams audio straight to MOSI's TURN servers instead of through the gateway.
+# It needs a client that applies a relay-only peer.plan with negotiated data
+# channels. The web and Android clients do not yet.
+#media = "provider"
 
 # Alibaba's full-duplex Qwen-Audio-Live, over WebRTC only. Uncomment to offer it.
 # https://www.alibabacloud.com/help/en/model-studio/qwen-audio-live

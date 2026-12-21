@@ -41,6 +41,9 @@ import (
 
 const (
 	// sessionLifetime caps a session at 30 minutes. Activity does not extend it.
+	// TODO: Warn the user shortly before the cap, and send an error that names
+	// it. The control connection closes with status 1000 alone, which clients
+	// show as a normal end.
 	sessionLifetime = 30 * time.Minute
 
 	// backendOutputSampleRate is the assistant PCM rate consumed by the RTP encoder.
@@ -1140,7 +1143,7 @@ func backendForConfig(log *slog.Logger, cfg voicegateway.Choice, pool *localStac
 // transport: a text session has no audio track; a WebRTC session with gateway
 // media negotiates a peer connection per peer.plan, all sending the same audio
 // track; a WebRTC session with provider media has no audio track: the backend
-// answers its one plan's offer, and the client reports its playback. A v2 data
+// answers each plan's offer, and the client reports its playback. A v2 data
 // channel session has no link: its control channel is dc and its one peer
 // connection comes from HandleChoiceOffer.
 type session struct {
@@ -1158,7 +1161,8 @@ type session struct {
 	// Control WebSocket sessions only. ctx is the session context, which
 	// outlives the connection that started the session; owner is the
 	// [voicegateway.SessionStart] owner that may resume it; incoming queues the
-	// admitted client messages; iceServers go in each peer.plan.
+	// client messages that readControl does not handle itself; iceServers go in
+	// each peer.plan.
 	link       *controlLink
 	ctx        context.Context
 	owner      string
@@ -1168,9 +1172,9 @@ type session struct {
 	// Immutable.
 	providerMedia bool
 	// playbackMu orders each peer.plan of a provider remote with the messages
-	// that playback derives, from the client's peer.playback reports, for the
-	// plan it replaces: serveControl sends both, and the backend's receive
-	// worker sends the plans that replace the first.
+	// that playback derives for the plan it replaces. readControl sends what
+	// the client's peer.playback reports derive; serveControl and the backend's
+	// receive worker send the plans and the rest.
 	playbackMu sync.Mutex
 	playback   providerPlayback
 	// readyMu orders session.ready before the turn messages held for it in
@@ -1354,6 +1358,10 @@ func (s *session) isCurrentPeer(pc *webrtc.PeerConnection) bool {
 // readControl reads conn, the session's control WebSocket, into the session's
 // queue until conn detaches.
 //
+// It handles playback reports and relayed data channel messages itself: a
+// provider ends its speech when they are late, and a queued message such as
+// peer.offer or tool.result can wait on the provider for seconds.
+//
 // Until session.ready, it keeps reading so a disconnected client cancels cold
 // startup (model downloads, capacity waits) inside the setup message, and it
 // ends the session when a message arrives while another is queued, which
@@ -1390,12 +1398,8 @@ func (s *session) readControl(ctx context.Context, conn *websocket.Conn) {
 			if !s.link.carries(conn) {
 				return
 			}
-			if ready {
-				select {
-				case s.incoming <- data:
-				case <-ctx.Done():
-					return
-				}
+			if ready && !s.handleControlMessage(ctx, data) {
+				return
 			}
 			continue
 		}
@@ -1404,15 +1408,19 @@ func (s *session) readControl(ctx context.Context, conn *websocket.Conn) {
 			s.link.admitMu.Unlock()
 			return
 		}
-		// Relayed data channel messages arrive at the provider's pace from the
-		// time its channel opens, before session.ready too; the backend's relay
-		// applies backpressure to them instead of the startup bound.
-		if ready || env.Kind == voicev3.MessageKindPeerData {
+		switch {
+		case env.Kind == voicev3.MessageKindPeerData:
+			// Relayed data channel messages arrive at the provider's pace from
+			// the time its channel opens, before session.ready too; the
+			// backend's relay applies backpressure to them instead of the
+			// startup bound.
+			_ = s.handleControlMessage(ctx, data)
+		case ready:
 			select {
 			case s.incoming <- data:
 			case <-ctx.Done():
 			}
-		} else {
+		default:
 			select {
 			case s.incoming <- data:
 			default:
@@ -1428,45 +1436,50 @@ func (s *session) readControl(ctx context.Context, conn *websocket.Conn) {
 }
 
 // serveControl handles the queued client messages of a control WebSocket
-// session in order until the session ends. A failed message ends the session.
+// session in order until the session ends.
 func (s *session) serveControl(ctx context.Context) {
 	for {
-		var data []byte
 		select {
-		case data = <-s.incoming:
+		case data := <-s.incoming:
+			if !s.handleControlMessage(ctx, data) {
+				return
+			}
 		case <-ctx.Done():
 			return
 		}
-		err := checkClientMessage(data)
-		if err == nil {
-			if logErr := s.activityLog.record(activitydata.SourceClient, data); logErr != nil {
-				s.log.ErrorContext(ctx, "voicertc: activity log write failed", "session", s.id, "err", logErr)
-				s.sendGatewayError(ctx, "activity log: "+logErr.Error())
-				s.cancel(logErr)
-				return
-			}
-			s.mu.Lock()
-			backend := s.backend
-			s.mu.Unlock()
-			if backend == nil {
-				return
-			}
-			err = s.acceptClientMessage(ctx, backend, data)
-		}
-		if err != nil {
-			if errors.Is(err, errSessionClosed) {
-				s.cancel(err)
-				return
-			}
-			if ctx.Err() != nil {
-				return
-			}
-			s.log.WarnContext(ctx, "voicertc: control session message failed", "session", s.id, "err", err)
-			s.sendGatewayError(ctx, "session: "+err.Error())
-			s.cancel(err)
-			return
-		}
 	}
+}
+
+// handleControlMessage handles one client message of a control WebSocket
+// session. A failed message ends the session, and it returns false.
+func (s *session) handleControlMessage(ctx context.Context, data []byte) bool {
+	err := checkClientMessage(data)
+	if err == nil {
+		if logErr := s.activityLog.record(activitydata.SourceClient, data); logErr != nil {
+			s.log.ErrorContext(ctx, "voicertc: activity log write failed", "session", s.id, "err", logErr)
+			s.sendGatewayError(ctx, "activity log: "+logErr.Error())
+			s.cancel(logErr)
+			return false
+		}
+		s.mu.Lock()
+		backend := s.backend
+		s.mu.Unlock()
+		if backend == nil {
+			return false
+		}
+		err = s.acceptClientMessage(ctx, backend, data)
+	}
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, errSessionClosed):
+		s.cancel(err)
+	case ctx.Err() == nil:
+		s.log.WarnContext(ctx, "voicertc: control session message failed", "session", s.id, "err", err)
+		s.sendGatewayError(ctx, "session: "+err.Error())
+		s.cancel(err)
+	}
+	return false
 }
 
 // sendPeerPlan starts a new peer.plan; the offer that answers it creates the
@@ -1627,6 +1640,15 @@ func (s *session) acceptClientMessage(ctx context.Context, backend backendSessio
 		}
 		s.playbackMu.Lock()
 		defer s.playbackMu.Unlock()
+		if msg.PlanID != s.playback.planID {
+			// It was in flight when a replacement plan reached the client.
+			return nil
+		}
+		// The provider waits for the report; the client does not wait for the
+		// speech boundaries.
+		if peer, ok := backend.(providerPeerSession); ok {
+			peer.acceptPlayback(ctx, &msg)
+		}
 		msgs := s.playback.report(&msg)
 		if s.playback.interval > 0 {
 			s.log.DebugContext(ctx, "voicertc: provider playback", "session", s.id, "level", s.playback.level, "duration", s.playback.interval, "loud", s.playback.loud, "audible", msg.Audible)
@@ -1664,8 +1686,14 @@ func (s *session) acceptClientMessage(ctx context.Context, backend backendSessio
 // serveControl handles session.setup, and from its receive worker to replace
 // the peer connection. A replacement keeps the playback state of the speech
 // that continues on the new connection.
-func (s *session) planProviderPeer(ctx context.Context, channels []voicev3.PeerDataChannel) error {
+func (s *session) planProviderPeer(ctx context.Context, plan *voicev3.PeerPlan) error {
 	id := generateSessionID()
+	plan.Kind = voicev3.MessageKindPeerPlan
+	plan.ID = id
+	plan.Remote = voicev3.PeerRemoteProvider
+	if len(plan.ICEServers) == 0 {
+		plan.ICEServers = s.iceServers
+	}
 	s.playbackMu.Lock()
 	defer s.playbackMu.Unlock()
 	s.mu.Lock()
@@ -1673,14 +1701,7 @@ func (s *session) planProviderPeer(ctx context.Context, channels []voicev3.PeerD
 	s.peerAnswered = false
 	s.mu.Unlock()
 	msgs := s.playback.replan(id)
-	err := s.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.PeerPlan{
-		Kind:         voicev3.MessageKindPeerPlan,
-		ID:           id,
-		Remote:       voicev3.PeerRemoteProvider,
-		ICEServers:   s.iceServers,
-		DataChannels: channels,
-	}))
-	if err != nil {
+	if err := s.sendGatewayMessage(ctx, mustGatewayServerMessage(plan)); err != nil {
 		return err
 	}
 	return s.sendPlaybackMessages(ctx, msgs)

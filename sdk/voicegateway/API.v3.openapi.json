@@ -305,12 +305,19 @@
         "type": "object",
         "description": "ICEServer is one RTCIceServer a client configures for a media peer.",
         "properties": {
+          "credential": {
+            "type": "string"
+          },
           "urls": {
             "type": "array",
-            "description": "URLs lists stun: or stuns: URLs.",
+            "description": "URLs lists stun:, stuns:, turn: or turns: URLs.",
             "items": {
               "type": "string"
             }
+          },
+          "username": {
+            "type": "string",
+            "description": "Username and Credential authenticate to a TURN server. Both are secret,\nand serve only the plan's peer connection: do not log or store them."
           }
         },
         "required": [
@@ -434,15 +441,29 @@
       },
       "PeerDataChannel": {
         "type": "object",
-        "description": "PeerDataChannel is one data channel the client creates on a media peer\nconnection, with default parameters: ordered, reliable and negotiated\nin-band.",
+        "description": "PeerDataChannel is one data channel the client creates on a media peer\nconnection. Absent optional fields select the WebRTC defaults: negotiated\nin-band, ordered and reliable.",
         "properties": {
           "label": {
             "type": "string",
             "description": "Label is the channel label."
           },
+          "maxRetransmits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "MaxRetransmits, when present, is RTCDataChannelInit's maxRetransmits,\nwhich may be 0."
+          },
+          "negotiatedID": {
+            "type": "integer",
+            "format": "int64",
+            "description": "NegotiatedID, when present, makes the client create the channel with\nRTCDataChannelInit's negotiated set and this id, which may be 0."
+          },
           "relay": {
             "type": "boolean",
             "description": "Relay makes the client relay the channel through the control WebSocket\nwith peer.data: it sends each message it receives on a channel with this\nlabel, including one the remote end opens with the same label, and\nwrites each peer.data the gateway sends for the label on the channel it\ncreated. Without it, the client neither reads nor writes the channel."
+          },
+          "unordered": {
+            "type": "boolean",
+            "description": "Unordered clears RTCDataChannelInit's ordered."
           }
         },
         "required": [
@@ -497,7 +518,7 @@
       },
       "PeerPlan": {
         "type": "object",
-        "description": "PeerPlan is a gateway message that asks the client to open a media peer\nconnection.\n\nThe gateway sends one for a WebRTC session: after session.setup when the\nremote is the gateway, and once the provider session is prepared when the\nremote is the provider. The client creates an RTCPeerConnection with\nICEServers, adds its microphone track disabled when the session recognizes\nspeech on the gateway or the remote is the provider, otherwise a\nreceive-only audio transceiver, creates each of DataChannels, creates an\noffer, waits until ICE gathering completes, and sends peer.offer. The\ngateway answers with peer.answer. session.ready follows once the gateway's\nmodel is ready and, when the remote is the gateway, the peer connection is\nconnected; the client enables its microphone track then.\n\nWhen the remote is the provider, the client plays the peer's remote audio\ntrack, reports its playback with peer.playback, and applies peer.output. The\ngateway does not see the audio, so it derives speech.started and\nspeech.ended from those reports.\n\nThe gateway sends a new plan with a new ID to replace the peer connection:\nafter its ICE connection fails when the remote is the gateway, and when the\nprovider moves the media to a new connection when the remote is the\nprovider. The client closes the previous peer connection and answers the new\nplan as the first one; the session, its conversation and its relayed\nchannels continue. A provider that cannot renegotiate media gets no new\nplan: when its peer connection fails, the provider ends the session.",
+        "description": "PeerPlan is a gateway message that asks the client to open a media peer\nconnection.\n\nA plan serves one offer: its credentials may expire within minutes.\n\nThe gateway sends one for a WebRTC session: after session.setup when the\nremote is the gateway, and once the provider session is prepared when the\nremote is the provider. The client creates an RTCPeerConnection with\nICEServers, adds its microphone track disabled when the session recognizes\nspeech on the gateway or the remote is the provider, otherwise a\nreceive-only audio transceiver, creates each of DataChannels, creates an\noffer, waits until ICE gathering completes, and sends peer.offer. The\ngateway answers with peer.answer. session.ready follows once the gateway's\nmodel is ready and, when the remote is the gateway, the peer connection is\nconnected; the client enables its microphone track then.\n\nWhen the remote is the provider, the client plays the peer's remote audio\ntrack, reports its playback with peer.playback, and applies peer.output. The\ngateway does not see the audio, so it derives speech.started and\nspeech.ended from those reports.\n\nThe gateway sends a new plan with a new ID to replace the peer connection:\nafter its ICE connection fails when the remote is the gateway, and when the\nprovider moves the media to a new connection when the remote is the\nprovider. The client closes the previous peer connection and answers the new\nplan as the first one; the session, its conversation and its relayed\nchannels continue. A provider that cannot renegotiate media gets no new\nplan: when its peer connection fails, the provider ends the session.",
         "properties": {
           "dataChannels": {
             "type": "array",
@@ -521,6 +542,10 @@
             "$ref": "#/components/schemas/MessageKind",
             "description": "Kind is \"peer.plan\"."
           },
+          "relayOnly": {
+            "type": "boolean",
+            "description": "RelayOnly makes the client use only the candidates of the TURN servers in\nICEServers, RTCConfiguration's iceTransportPolicy \"relay\"."
+          },
           "remote": {
             "$ref": "#/components/schemas/PeerRemote",
             "description": "Remote is the peer connection's remote end. A client rejects a session\nwhose plan names a remote it does not support."
@@ -534,7 +559,7 @@
       },
       "PeerPlayback": {
         "type": "object",
-        "description": "PeerPlayback is a client message that reports the playback of the remote\naudio track of a peer.plan whose remote is the provider.\n\nThe client sends one every 100 ms while the peer connection has inbound\naudio statistics and a control WebSocket carries the session; otherwise it\ndrops the report. Reports are outside the resume sequence: the client\nneither counts nor stores them for replay, and session.resumed's received\nexcludes them. The counters are the\ncumulative values of the track's RTCInboundRtpStreamStats, as\nRTCRtpReceiver.getStats() reports them\n(https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe\nthe audio the provider sent, whether or not the client plays it. The gateway\nignores a report for a plan it has replaced.",
+        "description": "PeerPlayback is a client message that reports the playback of the remote\naudio track of a peer.plan whose remote is the provider.\n\nThe client sends one every 100 ms while the peer connection has inbound\naudio statistics and a control WebSocket carries the session; otherwise it\ndrops the report. Reports are outside the resume sequence: the client\nneither counts nor stores them for replay, and session.resumed's received\nexcludes them. The counters are the\ncumulative values of the track's RTCInboundRtpStreamStats, as\nRTCRtpReceiver.getStats() reports them\n(https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe\nthe audio the provider sent, whether or not the client plays it. The gateway\nignores a report for a plan it has replaced. Some providers pace their speech\nby these reports and end a reply without them, so a client also reports\nwhile its output is muted. It mutes the output and keeps the track attached\nto it: the counters stop when nothing renders the track.",
         "properties": {
           "audible": {
             "type": "boolean",

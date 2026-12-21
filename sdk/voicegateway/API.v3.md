@@ -407,23 +407,30 @@ ICEServer is one RTCIceServer a client configures for a media peer.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
-| `urls` | `string[]` | URLs lists stun: or stuns: URLs. | yes |
+| `urls` | `string[]` | URLs lists stun:, stuns:, turn: or turns: URLs. | yes |
+| `username` | `string` | Username and Credential authenticate to a TURN server. Both are secret, and serve only the plan's peer connection: do not log or store them. |  |
+| `credential` | `string` |  |  |
 
 ### PeerDataChannel
 
 PeerDataChannel is one data channel the client creates on a media peer
-connection, with default parameters: ordered, reliable and negotiated
-in-band.
+connection. Absent optional fields select the WebRTC defaults: negotiated
+in-band, ordered and reliable.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `label` | `string` | Label is the channel label. | yes |
+| `negotiatedID` | `int` | NegotiatedID, when present, makes the client create the channel with RTCDataChannelInit's negotiated set and this id, which may be 0. |  |
+| `unordered` | `boolean` | Unordered clears RTCDataChannelInit's ordered. |  |
+| `maxRetransmits` | `int` | MaxRetransmits, when present, is RTCDataChannelInit's maxRetransmits, which may be 0. |  |
 | `relay` | `boolean` | Relay makes the client relay the channel through the control WebSocket with peer.data: it sends each message it receives on a channel with this label, including one the remote end opens with the same label, and writes each peer.data the gateway sends for the label on the channel it created. Without it, the client neither reads nor writes the channel. |  |
 
 ### PeerPlan
 
 PeerPlan is a gateway message that asks the client to open a media peer
 connection.
+
+A plan serves one offer: its credentials may expire within minutes.
 
 The gateway sends one for a WebRTC session: after session.setup when the
 remote is the gateway, and once the provider session is prepared when the
@@ -455,6 +462,7 @@ plan: when its peer connection fails, the provider ends the session.
 | `id` | `string` | ID identifies the plan; peer.offer and peer.answer repeat it. | yes |
 | `remote` | `PeerRemote` | Remote is the peer connection's remote end. A client rejects a session whose plan names a remote it does not support. | yes |
 | `iceServers` | `ICEServer[]` | ICEServers lists the ICE servers the client configures. Empty means none: the client gathers host candidates only. |  |
+| `relayOnly` | `boolean` | RelayOnly makes the client use only the candidates of the TURN servers in ICEServers, RTCConfiguration's iceTransportPolicy "relay". |  |
 | `dataChannels` | `PeerDataChannel[]` | DataChannels lists the data channels the client creates before its offer. Empty means none. |  |
 
 ### PeerOffer
@@ -514,7 +522,10 @@ cumulative values of the track's RTCInboundRtpStreamStats, as
 RTCRtpReceiver.getStats() reports them
 (https://www.w3.org/TR/webrtc-stats/#inboundrtpstats-dict*). They describe
 the audio the provider sent, whether or not the client plays it. The gateway
-ignores a report for a plan it has replaced.
+ignores a report for a plan it has replaced. Some providers pace their speech
+by these reports and end a reply without them, so a client also reports
+while its output is muted. It mutes the output and keeps the track attached
+to it: the counters stop when nothing renders the track.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|

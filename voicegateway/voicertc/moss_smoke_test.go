@@ -114,18 +114,24 @@ func TestSmokeMOSSBridgeSession(t *testing.T) {
 	})
 
 	// An async call lets the turn end first; its late result starts a new reply.
-	send(&voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Where is my parcel? Use track_parcel."})
+	// The model may answer without calling the tool, then the test asks again.
 	var call voicev3.ToolCall
-	await("the async turn to end before its result", func(kind voicev3.MessageKind, data []byte) bool {
-		switch kind {
-		case voicev3.MessageKindToolCall:
-			call = toolCall(data, "track_parcel")
-		case voicev3.MessageKindSpeechEnded:
-			return call.ID != ""
-		default:
+	for range 3 {
+		send(&voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "Where is my parcel? Use track_parcel before answering."})
+		await("the async turn to end before its result", func(kind voicev3.MessageKind, data []byte) bool {
+			if kind == voicev3.MessageKindToolCall {
+				call = toolCall(data, "track_parcel")
+			}
+			return kind == voicev3.MessageKindSpeechEnded
+		})
+		if call.ID != "" {
+			break
 		}
-		return false
-	})
+		t.Logf("the model answered without calling the tool; text=%q", sink.assistantText())
+	}
+	if call.ID == "" {
+		t.Fatal("the model never called the async tool, in 3 turns")
+	}
 	before := len(sink.assistantText())
 	send(&voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: call.ID, Name: call.Name, Result: jsontext.Value(`{"location":"harbor depot"}`)})
 	await("the late async result", func(kind voicev3.MessageKind, _ []byte) bool {

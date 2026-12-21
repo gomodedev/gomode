@@ -20,6 +20,7 @@ import (
 	"github.com/maruel/genai"
 	"github.com/maruel/genai/providers/alibaba"
 	"github.com/maruel/genai/providers/gemini"
+	"github.com/maruel/genai/providers/moss"
 	"github.com/maruel/genai/providers/openaibase"
 	"github.com/maruel/genai/providers/openairesponses"
 	"github.com/maruel/genai/scoreboard"
@@ -233,7 +234,7 @@ type realtimeBridgeSession struct {
 	realtime  genai.RealtimeSession
 	// peer is the provider peer of a provider-media session once setup
 	// prepared it; close releases it. peerSink is sink then. relay carries its
-	// relayed data channels, nil when it plans none; all three are immutable
+	// relayed data channels, nil until a plan has one; all three are immutable
 	// once set. attaching reports that the first answer started attaching the
 	// peer's control session; later answers renegotiate its media.
 	peer        genai.RealtimePeer
@@ -416,13 +417,10 @@ func (s *realtimeBridgeSession) acceptPeerData(ctx context.Context, data []byte)
 		return err
 	}
 	s.mu.Lock()
-	relay, peer := s.relay, s.peer
+	relay := s.relay
 	s.mu.Unlock()
 	if relay == nil {
 		return errors.New("peer.data without a relayed data channel")
-	}
-	if !slices.ContainsFunc(peer.Plan().DataChannels, func(d genai.RealtimeDataChannel) bool { return d.Relay && d.Label == msg.Label }) {
-		return fmt.Errorf("peer.data for %q, which the plan does not relay", msg.Label)
 	}
 	payload := []byte(msg.Data)
 	if msg.Binary {
@@ -539,9 +537,6 @@ retry:
 			return errors.Join(errSessionClosed, peer.Close())
 		}
 		s.peer, s.peerSink = peer, peerSink
-		if slices.ContainsFunc(peer.Plan().DataChannels, func(d genai.RealtimeDataChannel) bool { return d.Relay }) {
-			s.relay = &peerRelay{sink: s.sink, in: make(chan genai.RealtimeRelayMessage, peerRelayBuffer)}
-		}
 		s.mu.Unlock()
 		return s.planPeer(peer)
 	}
@@ -588,12 +583,52 @@ func (s *realtimeBridgeSession) prepare() (genai.RealtimePeer, error) {
 // prepared the peer, and again each time the provider moves the media to a
 // new connection.
 func (s *realtimeBridgeSession) planPeer(peer genai.RealtimePeer) error {
-	plan := peer.Plan()
-	channels := make([]voicev3.PeerDataChannel, len(plan.DataChannels))
-	for i, ch := range plan.DataChannels {
-		channels[i] = voicev3.PeerDataChannel{Label: ch.Label, Relay: ch.Relay}
+	p, err := peer.Plan(s.ctx)
+	if err != nil {
+		return fmt.Errorf("%s: %w", s.backend.policy().name, err)
 	}
-	return s.peerSink.planProviderPeer(s.ctx, channels)
+	plan := voicev3.PeerPlan{RelayOnly: p.RelayOnly}
+	for _, srv := range p.ICEServers {
+		plan.ICEServers = append(plan.ICEServers, voicev3.ICEServer{URLs: srv.URLs, Username: srv.Username, Credential: srv.Credential})
+	}
+	relayed := false
+	for _, ch := range p.DataChannels {
+		c := voicev3.PeerDataChannel{Label: ch.Label, Unordered: ch.Unordered, Relay: ch.Relay}
+		if ch.NegotiatedID != nil {
+			c.NegotiatedID = new(int(*ch.NegotiatedID))
+		}
+		if ch.MaxRetransmits != nil {
+			c.MaxRetransmits = new(int(*ch.MaxRetransmits))
+		}
+		plan.DataChannels = append(plan.DataChannels, c)
+		relayed = relayed || ch.Relay
+	}
+	s.mu.Lock()
+	if relayed && s.relay == nil {
+		s.relay = &peerRelay{sink: s.sink, in: make(chan genai.RealtimeRelayMessage, peerRelayBuffer)}
+	}
+	s.mu.Unlock()
+	return s.peerSink.planProviderPeer(s.ctx, &plan)
+}
+
+// acceptPlayback implements providerPeerSession. It bypasses sendMu, which a
+// send in progress holds. The receive worker reports a failed connection.
+func (s *realtimeBridgeSession) acceptPlayback(ctx context.Context, r *voicev3.PeerPlayback) {
+	s.mu.Lock()
+	rt := s.realtime
+	s.mu.Unlock()
+	if rt == nil || !rt.Info().Capabilities.PlaybackReports {
+		return
+	}
+	if err := rt.Send(ctx, genai.RealtimePlayback{
+		JitterBufferEmittedCount:       r.JitterBufferEmittedCount,
+		RemovedSamplesForAcceleration:  r.RemovedSamplesForAcceleration,
+		InsertedSamplesForDeceleration: r.InsertedSamplesForDeceleration,
+		ConcealedSamples:               r.ConcealedSamples,
+		TotalSamplesReceived:           r.TotalSamplesReceived,
+	}); err != nil {
+		s.backend.log.DebugContext(ctx, "voicertc: provider playback report failed", "session", s.id, "provider", s.backend.policy().scope, "err", err)
+	}
 }
 
 // answerPeer implements providerPeerSession. It exchanges the client's offer
@@ -773,11 +808,19 @@ func (s *realtimeBridgeSession) receive(rt genai.RealtimeSession) genai.Realtime
 			if s.ended != "" {
 				s.backend.log.InfoContext(s.ctx, "voicertc: provider closed the session", "session", s.id, "provider", scope, "reason", s.ended)
 				s.sink.sendGatewayError(s.ctx, scope+": session closed: "+s.ended)
+				s.sink.cancelSession()
 				return nil
 			}
 			if s.resumeHandle == "" {
 				s.backend.log.WarnContext(s.ctx, "voicertc: provider receive failed", "session", s.id, "provider", scope, "err", err)
 				s.sink.sendGatewayError(s.ctx, scope+": "+err.Error())
+				s.mu.Lock()
+				peer := s.peer
+				s.mu.Unlock()
+				if peer != nil {
+					// The client's audio lost its only control connection.
+					s.sink.cancelSession()
+				}
 				return nil
 			}
 			s.backend.log.WarnContext(s.ctx, "voicertc: provider connection lost; resuming", "session", s.id, "provider", scope, "go_away", s.goAway, "lossless", s.resumable, "err", err)
@@ -1002,6 +1045,10 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 			s.ended = e.Reason
 		case *openairesponses.LiveSessionClosedMessage:
 			s.ended = string(e.Reason)
+		case *moss.SessionClosing:
+			// MOSS offers to resume after its limit of 60 minutes, which genai
+			// does not implement; sessionLifetime ends a session before that.
+			s.ended = e.Reason
 		case *gemini.Resumption:
 			// An empty handle marks a point that cannot be resumed without loss;
 			// the previous handle remains the fallback.
@@ -1073,7 +1120,7 @@ const peerRelayBuffer = 64
 // peerRelay implements [genai.RealtimeRelay] over the session's control
 // WebSocket with peer.data: Send writes to the client, and Read returns what
 // the client's peer.data delivered. Delivery waits while the buffer is full,
-// which holds back the control worker and, through it, the client.
+// which holds back readControl and, through it, every later client message.
 type peerRelay struct {
 	sink backendSink
 	in   chan genai.RealtimeRelayMessage

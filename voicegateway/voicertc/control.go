@@ -52,7 +52,7 @@ type controlLink struct {
 	cancel context.CancelCauseFunc
 
 	// admitMu orders admission of client messages against resume: an admitted
-	// message reaches the session's queue before a resume reads the count.
+	// message is queued or handled before a resume reads the count.
 	admitMu sync.Mutex
 
 	mu     sync.Mutex
@@ -141,7 +141,7 @@ func (l *controlLink) writeLocked(ctx context.Context, data []byte) error {
 
 // admit counts a client message that conn read. It returns false when conn no
 // longer carries the session; the client sends that message again on resume.
-// The caller holds admitMu until it queues the message.
+// The caller holds admitMu until it queued or handled the message.
 func (l *controlLink) admit(conn *websocket.Conn) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()

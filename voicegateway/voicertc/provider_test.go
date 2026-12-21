@@ -260,14 +260,31 @@ func TestGatewayRealtimeTools(t *testing.T) {
 // attachedPeer is a provider peer that answers and attaches at once.
 type attachedPeer struct{ session genai.RealtimeSession }
 
-func (attachedPeer) Close() error                 { return nil }
-func (attachedPeer) Plan() genai.RealtimePeerPlan { return genai.RealtimePeerPlan{} }
+func (attachedPeer) Close() error { return nil }
+func (attachedPeer) Plan(context.Context) (genai.RealtimePeerPlan, error) {
+	return genai.RealtimePeerPlan{}, nil
+}
 func (attachedPeer) Answer(context.Context, string) (string, error) {
 	return "answer", nil
 }
 
 func (p attachedPeer) Session(context.Context, genai.RealtimeRelay) (genai.RealtimeSession, error) {
 	return p.session, nil
+}
+
+// playbackPeer is a realtimePeer that takes playback reports.
+type playbackPeer struct {
+	*realtimePeer
+
+	reports chan int64
+}
+
+func (p playbackPeer) Send(ctx context.Context, input genai.RealtimeInput) error {
+	if r, ok := input.(genai.RealtimePlayback); ok {
+		p.reports <- r.JitterBufferEmittedCount
+		return nil
+	}
+	return p.realtimePeer.Send(ctx, input)
 }
 
 // peerSink records, in order, the readiness and the answers a provider-media
@@ -1057,6 +1074,35 @@ func TestRealtimeBridgeSession(t *testing.T) {
 		})
 	})
 
+	t.Run("acceptPlayback passes a send in progress", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		t.Cleanup(cancel)
+		release := make(chan struct{})
+		peer := playbackPeer{realtimePeer: newRealtimePeer(), reports: make(chan int64, 1)}
+		peer.info.Capabilities.PlaybackReports = true
+		peer.sendStarted = make(chan struct{}, 1)
+		peer.sendRelease = release
+		s := &realtimeBridgeSession{ctx: ctx, realtime: peer}
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if err := s.send(ctx, genai.RealtimeInputContent{Text: "Hi."}); err != nil {
+				t.Error(err)
+			}
+		})
+		waitRealtimeSignal(t, peer.sendStarted)
+		wg.Go(func() { s.acceptPlayback(ctx, &voicev3.PeerPlayback{JitterBufferEmittedCount: 480}) })
+		select {
+		case n := <-peer.reports:
+			if n != 480 {
+				t.Errorf("reported %d samples", n)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("the report waits for the send in progress")
+		}
+		close(release)
+		wg.Wait()
+	})
 	t.Run("acceptMicPCM", func(t *testing.T) {
 		t.Parallel()
 		t.Run("suppresses silence upstream", func(t *testing.T) {
