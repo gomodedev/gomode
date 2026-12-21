@@ -17,6 +17,7 @@ from collections.abc import Callable
 from android_devices import (
     ADB_COMMAND_SECONDS,
     adb_path,
+    disable_animations,
     disable_auto_lock,
     disable_device_config_sync,
     ensure_emulator_ipv4_route,
@@ -228,6 +229,7 @@ def _wait_for_existing_boot(
                 try:
                     disable_device_config_sync(adb, serial)
                     ensure_emulator_ipv4_route(adb, serial, 5.0)
+                    disable_animations(adb, serial)
                     disable_auto_lock(adb, serial)
                     unlock_screen(adb, serial)
                 except (RuntimeError, subprocess.SubprocessError) as error:

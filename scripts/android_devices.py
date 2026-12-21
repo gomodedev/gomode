@@ -269,6 +269,17 @@ def disable_device_config_sync(adb: str, serial: str) -> None:
     )
 
 
+def disable_animations(adb: str, serial: str) -> None:
+    """Disable system window, transition, and animator scales on [serial].
+
+    Skipping animations removes 300-500 ms transitions between instrumented Activities and narrows
+    overlap between Activity exits and subsequent test actions.
+    """
+    shell = [adb, "-s", serial, "shell", "settings", "put", "global"]
+    for key in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
+        subprocess.run([*shell, key, "0"], capture_output=True, timeout=ADB_COMMAND_SECONDS, check=True)
+
+
 def disable_auto_lock(adb: str, serial: str) -> None:
     """Keep [serial] awake and without a lock screen, so only a test that locks it shows a keyguard.
 

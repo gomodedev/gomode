@@ -1,7 +1,9 @@
 // Exercises batch car-contact import through Android's real Contacts app.
 package com.fghbuild.gomode.voice
 
+import android.app.UiAutomation
 import android.content.ContentUris
+import android.content.Intent
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Note
 import android.provider.ContactsContract.CommonDataKinds.Phone
@@ -18,7 +20,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
+import com.fghbuild.gomode.awaitTouchable
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
@@ -80,13 +85,13 @@ class CarCallerContactTest {
             val deadline = System.currentTimeMillis() + 20_000
             while (saved.size < expected.size && System.currentTimeMillis() < deadline) {
                 composeRule.mainClock.advanceTimeByFrame()
-                device.findFreshObject(instrumentation.uiAutomation, By.text("Import"))?.click()
-                device.findFreshObject(instrumentation.uiAutomation, By.text("Device"))?.click()
-                device
-                    .findFreshObject(
-                        instrumentation.uiAutomation,
-                        By.res("com.android.permissioncontroller", "permission_allow_button"),
-                    )?.click()
+                clickExternalAction(device, instrumentation.uiAutomation, By.text("Import"))
+                clickExternalAction(device, instrumentation.uiAutomation, By.text("Device"))
+                clickExternalAction(
+                    device,
+                    instrumentation.uiAutomation,
+                    By.res("com.android.permissioncontroller", "permission_allow_button"),
+                )
                 instrumentation.uiAutomation.adoptShellPermissionIdentity(android.Manifest.permission.READ_CONTACTS)
                 try {
                     resolver
@@ -174,9 +179,36 @@ class CarCallerContactTest {
                     }
             } finally {
                 instrumentation.uiAutomation.dropShellPermissionIdentity()
-                device.pressBack()
+                // Force-stop the Contacts handler instead of sending Back: if Contacts is hung, Back
+                // triggers a 5 s InputDispatcher ANR dialog that leaks into subsequent tests.
+                val contactsPackage =
+                    Intent(Intent.ACTION_VIEW)
+                        .setType("text/x-vcard")
+                        .resolveActivity(instrumentation.targetContext.packageManager)
+                        ?.packageName
+                if (contactsPackage != null && contactsPackage != instrumentation.targetContext.packageName) {
+                    device.executeShellCommand("am force-stop $contactsPackage")
+                }
             }
         }
+    }
+
+    private fun clickExternalAction(
+        device: UiDevice,
+        uiAutomation: UiAutomation,
+        selector: BySelector,
+    ) {
+        val node = device.findFreshObject(uiAutomation, selector) ?: return
+        try {
+            val target = generateSequence(node) { it.parent }.firstOrNull { it.isClickable } ?: node
+            device.awaitTouchable(uiAutomation, target, EXTERNAL_TOUCHABLE_TIMEOUT_MS).click()
+        } catch (_: StaleObjectException) {
+            // The dialog closed while polling; the next loop iteration checks imported contacts.
+        }
+    }
+
+    companion object {
+        private const val EXTERNAL_TOUCHABLE_TIMEOUT_MS = 2_000L
     }
 
     @Test
