@@ -289,6 +289,13 @@ func (m *mossPeerSession) open(ctx context.Context, t *testing.T) (*voicev3.Peer
 	plan := m.c.plan(ctx)
 	m.c.answer(ctx, &plan)
 	live := <-m.fake.Sessions()
+	select {
+	case <-live.Connected():
+	case <-m.c.peerFailed():
+		t.Fatal("MOSS peer connection failed")
+	case <-ctx.Done():
+		t.Fatalf("MOSS peer did not connect: %v", ctx.Err())
+	}
 	m.expectSettings(ctx, t, live)
 	m.c.next(ctx, voicev3.MessageKindSessionReady)
 	return &plan, live
@@ -454,8 +461,9 @@ type relayClient struct {
 	mu sync.Mutex
 	// inbox holds the gateway messages other than peer.data that next has not
 	// returned.
-	inbox [][]byte
-	pc    *webrtc.PeerConnection
+	inbox  [][]byte
+	pc     *webrtc.PeerConnection
+	failed chan struct{}
 	// open maps each relayed label to the current peer connection's open
 	// channel; held keeps the peer.data for labels without one.
 	open map[string]*webrtc.DataChannel
@@ -675,11 +683,19 @@ func (c *relayClient) closePeer() {
 	c.mu.Lock()
 	pc := c.pc
 	c.pc = nil
+	c.failed = nil
 	clear(c.open)
 	c.mu.Unlock()
 	if pc != nil {
 		_ = pc.Close()
 	}
+}
+
+// peerFailed returns a channel closed if the current peer connection fails.
+func (c *relayClient) peerFailed() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.failed
 }
 
 // offer replaces the peer connection with plan's and offers it.
@@ -699,9 +715,32 @@ func (c *relayClient) offer(ctx context.Context, plan *voicev3.PeerPlan) {
 	if err != nil {
 		c.t.Fatal(err)
 	}
+	failed := make(chan struct{})
+	var failOnce sync.Once
 	c.mu.Lock()
 	c.pc = pc
+	c.failed = failed
 	c.mu.Unlock()
+	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		c.mu.Lock()
+		if c.pc == pc {
+			c.t.Logf("relay peer state: %s", state)
+		}
+		c.mu.Unlock()
+		if state == webrtc.PeerConnectionStateFailed {
+			failOnce.Do(func() { close(failed) })
+		}
+	})
+	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
+		c.mu.Lock()
+		if c.pc == pc {
+			c.t.Logf("relay ice state: %s", state)
+		}
+		c.mu.Unlock()
+		if state == webrtc.ICEConnectionStateFailed {
+			failOnce.Do(func() { close(failed) })
+		}
+	})
 	if _, err := pc.AddTrack(c.Mic); err != nil {
 		c.t.Fatal(err)
 	}

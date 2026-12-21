@@ -4,6 +4,7 @@ package rtctest
 
 import (
 	"errors"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 
@@ -16,10 +17,15 @@ type Peer struct {
 	// PC is the peer connection. Add data channels before [Peer.Answer].
 	PC *webrtc.PeerConnection
 
+	log         *slog.Logger
 	connected   chan struct{}
 	connectOnce sync.Once
 	mic         atomic.Int64
 	wg          sync.WaitGroup
+
+	// logMu prevents late Pion state callbacks from logging after Close.
+	logMu  sync.Mutex
+	closed bool
 }
 
 // NewPeer returns a peer that sends voice, which the caller owns.
@@ -31,12 +37,16 @@ func NewPeer(api *webrtc.API, voice *Voice) (*Peer, error) {
 	if _, err := pc.AddTrack(voice.Track); err != nil {
 		return nil, errors.Join(err, pc.Close())
 	}
-	p := &Peer{PC: pc, connected: make(chan struct{})}
+	p := &Peer{PC: pc, log: voice.log, connected: make(chan struct{})}
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		p.logState("peer", state.String(), state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateDisconnected)
 		if state == webrtc.PeerConnectionStateConnected {
 			// A connection that recovers connects again.
 			p.connectOnce.Do(func() { close(p.connected) })
 		}
+	})
+	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
+		p.logState("ice", state.String(), state == webrtc.ICEConnectionStateFailed || state == webrtc.ICEConnectionStateDisconnected)
 	})
 	pc.OnTrack(func(t *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
 		p.wg.Go(func() {
@@ -77,7 +87,23 @@ func (p *Peer) MicrophonePackets() int64 { return p.mic.Load() }
 
 // Close closes the peer connection. It may be called again.
 func (p *Peer) Close() error {
+	p.logMu.Lock()
+	p.closed = true
+	p.logMu.Unlock()
 	err := p.PC.Close()
 	p.wg.Wait()
 	return err
+}
+
+func (p *Peer) logState(kind, state string, warn bool) {
+	p.logMu.Lock()
+	defer p.logMu.Unlock()
+	if p.closed {
+		return
+	}
+	if warn {
+		p.log.Warn("rtctest: connection state", "kind", kind, "state", state)
+		return
+	}
+	p.log.Debug("rtctest: connection state", "kind", kind, "state", state)
 }

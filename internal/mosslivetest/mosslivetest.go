@@ -27,6 +27,7 @@ import (
 
 	"github.com/gomodedev/gomode/internal/rtctest"
 	"github.com/maruel/genai/providers/moss"
+	"github.com/pion/logging"
 	"github.com/pion/turn/v5"
 	"github.com/pion/webrtc/v4"
 )
@@ -47,6 +48,7 @@ type Server struct {
 	log      *slog.Logger
 	srv      *httptest.Server
 	turn     *turn.Server
+	turnLog  *turnLoggerFactory
 	turnURL  string
 	api      *webrtc.API
 	voice    *rtctest.Voice
@@ -86,6 +88,7 @@ func New(ctx context.Context, log *slog.Logger, turnIP string) (*Server, error) 
 	}
 	s := &Server{
 		log:      log,
+		turnLog:  &turnLoggerFactory{log: log},
 		turnURL:  "turn:" + net.JoinHostPort(turnIP, port) + "?transport=udp",
 		api:      api,
 		voice:    voice,
@@ -94,13 +97,16 @@ func New(ctx context.Context, log *slog.Logger, turnIP string) (*Server, error) 
 		byID:     make(map[string]*Session),
 	}
 	s.turn, err = turn.NewServer(turn.ServerConfig{
-		Realm: turnRealm,
+		Realm:         turnRealm,
+		LoggerFactory: s.turnLog,
 		AuthHandler: func(ra *turn.RequestAttributes) (string, []byte, bool) {
 			// The credential of a user name is the name with a suffix.
 			return ra.Username, turn.GenerateAuthKey(ra.Username, turnRealm, turnCredential(ra.Username)), strings.Contains(ra.Username, SecretPrefix)
 		},
 		PacketConnConfigs: []turn.PacketConnConfig{{
-			PacketConn:            conn,
+			PacketConn: conn,
+			// Relay on loopback; rtctest.NewAPI includes 127.0.0.1 host candidates so
+			// the relay reaches the peer on Windows as well as Linux.
 			RelayAddressGenerator: &turn.RelayAddressGeneratorStatic{RelayAddress: net.IPv4(127, 0, 0, 1), Address: "127.0.0.1"},
 		}},
 	})
@@ -126,6 +132,7 @@ func (s *Server) Close() {
 		session.stop()
 	}
 	s.voice.Close()
+	s.turnLog.stop()
 	if err := s.turn.Close(); err != nil {
 		s.log.Warn("mosslivetest: close TURN server", "err", err)
 	}
@@ -272,6 +279,9 @@ type Session struct {
 	written []string
 }
 
+// Connected is closed once the client's peer connection connects.
+func (s *Session) Connected() <-chan struct{} { return s.peer.Connected() }
+
 // Closed is closed once the session's owner ended it.
 func (s *Session) Closed() <-chan struct{} { return s.closed }
 
@@ -383,4 +393,55 @@ func turnCredential(user string) string { return user + "-credential" }
 
 func bearer(r *http.Request) string {
 	return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+}
+
+// turnLoggerFactory forwards Pion TURN warnings and errors to slog until stop.
+type turnLoggerFactory struct {
+	log *slog.Logger
+
+	mu     sync.Mutex
+	closed bool
+}
+
+func (f *turnLoggerFactory) NewLogger(scope string) logging.LeveledLogger {
+	return &turnLogger{factory: f, scope: scope}
+}
+
+func (f *turnLoggerFactory) stop() {
+	f.mu.Lock()
+	f.closed = true
+	f.mu.Unlock()
+}
+
+func (f *turnLoggerFactory) emit(level slog.Level, scope, detail string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		return
+	}
+	if level >= slog.LevelError {
+		f.log.Error("mosslivetest: turn", "scope", scope, "detail", detail)
+		return
+	}
+	f.log.Warn("mosslivetest: turn", "scope", scope, "detail", detail)
+}
+
+type turnLogger struct {
+	factory *turnLoggerFactory
+	scope   string
+}
+
+func (*turnLogger) Trace(string)          {}
+func (*turnLogger) Tracef(string, ...any) {}
+func (*turnLogger) Debug(string)          {}
+func (*turnLogger) Debugf(string, ...any) {}
+func (*turnLogger) Info(string)           {}
+func (*turnLogger) Infof(string, ...any)  {}
+func (l *turnLogger) Warn(msg string)     { l.factory.emit(slog.LevelWarn, l.scope, msg) }
+func (l *turnLogger) Warnf(format string, args ...any) {
+	l.factory.emit(slog.LevelWarn, l.scope, fmt.Sprintf(format, args...))
+}
+func (l *turnLogger) Error(msg string) { l.factory.emit(slog.LevelError, l.scope, msg) }
+func (l *turnLogger) Errorf(format string, args ...any) {
+	l.factory.emit(slog.LevelError, l.scope, fmt.Sprintf(format, args...))
 }
