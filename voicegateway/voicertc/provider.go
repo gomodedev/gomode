@@ -18,6 +18,7 @@ import (
 	"github.com/gomodedev/gomode/voicegateway"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 	"github.com/maruel/genai"
+	"github.com/maruel/genai/providers/alibaba"
 	"github.com/maruel/genai/providers/gemini"
 	"github.com/maruel/genai/providers/openaibase"
 	"github.com/maruel/genai/providers/openairesponses"
@@ -29,7 +30,6 @@ type realtimeBridgeBackend struct {
 	log      *slog.Logger
 	provider string
 	server   voicegateway.ModelServer
-	apiKey   string
 	model    string
 	effort   genai.EffortLevel
 	// peerMedia streams the client's audio to the provider over WebRTC; see
@@ -93,6 +93,7 @@ var openAIRealtime = realtimeProvider{
 // realtimeProviders maps genai provider names to their policy. Other
 // providers use their genai name and no provider option.
 var realtimeProviders = map[string]realtimeProvider{
+	"alibaba": {name: "Alibaba Qwen", scope: "alibaba"},
 	// Gemini resets each connection after about 10 minutes; resumption carries
 	// the conversation to the next one.
 	// https://ai.google.dev/gemini-api/docs/live-api/session-management
@@ -163,12 +164,8 @@ func realtimeScore(p genai.Provider, model string) *scoreboard.RealtimeFunctiona
 }
 
 func (b *realtimeBridgeBackend) newProvider(ctx context.Context) (genai.Provider, error) {
-	var opts []genai.ProviderOption
-	if b.apiKey != "" {
-		opts = append(opts, genai.ProviderOptionAPIKey(b.apiKey))
-	}
 	cfg := voicegateway.ModelConfig{Provider: b.provider, Server: b.server, Model: b.model}
-	return cfg.NewProvider(ctx, opts...)
+	return cfg.NewProvider(ctx)
 }
 
 // setupOptions returns the configured session options other than the
@@ -997,6 +994,12 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 		case *gemini.GoAway:
 			s.backend.log.InfoContext(s.ctx, "voicertc: provider connection ending", "session", s.id, "provider", s.backend.policy().scope, "time_left", e.TimeLeft)
 			s.goAway = true
+		case *alibaba.LiveDelegationCreated:
+			// genai declines the task. The summary may repeat the user's words.
+			s.backend.log.InfoContext(s.ctx, "voicertc: provider delegated a task", "session", s.id, "provider", s.backend.policy().scope, "delegation", e.ID)
+			s.backend.log.DebugContext(s.ctx, "voicertc: delegated task", "session", s.id, "delegation", e.ID, "summary", e.Summary)
+		case *alibaba.LiveSessionClosed:
+			s.ended = e.Reason
 		case *openairesponses.LiveSessionClosedMessage:
 			s.ended = string(e.Reason)
 		case *gemini.Resumption:

@@ -66,10 +66,17 @@ func writeExpiredActivityLog(t *testing.T, dir string) string {
 	return path
 }
 
-//nolint:tparallel // The test sets process environment variables with t.Setenv, which forbids t.Parallel.
+// setFixtureKeys sets the key of each realtime provider that a fixture serves
+// to "test-key", whatever the environment holds.
+func setFixtureKeys(t *testing.T) {
+	for _, name := range []string{"DASHSCOPE_API_KEY_INTL", "GEMINI_API_KEY", "MOSS_API_KEY", "OPENAI_API_KEY"} {
+		t.Setenv(name, "test-key")
+	}
+}
+
+//nolint:paralleltest,tparallel // The test sets process environment variables, which forbids t.Parallel.
 func TestNewBridge(t *testing.T) {
-	t.Setenv("GEMINI_API_KEY", "test-key")
-	t.Setenv("OPENAI_API_KEY", "test-key")
+	setFixtureKeys(t)
 	cfg := &voicegateway.ResolvedConfig{Runtime: testRuntime, Realtime: []voicegateway.RealtimeConfig{{ID: "gemini", Label: "Gemini", Provider: "gemini", Model: "gemini-3.8-live"}}}
 	t.Run("NewBridge", func(t *testing.T) {
 		t.Parallel()
@@ -276,6 +283,53 @@ data: [DONE]
 			t.Fatalf("usage = %+v", usage)
 		}
 		expectTurnStatus(t, ctx, conn, voicev3.TurnStateIdle)
+	})
+
+	// genai finds each provider's key at startup, or names the variable to set.
+	t.Run("key", func(t *testing.T) {
+		setup := func(t *testing.T, env, provider, model string, media voicegateway.RealtimeMedia) (*Bridge, error) {
+			for _, name := range []string{"DASHSCOPE_API_KEY", "DASHSCOPE_API_KEY_CN", "DASHSCOPE_API_KEY_INTL", "DASHSCOPE_API_KEY_US", "GEMINI_API_KEY", "MISTRAL_API_KEY", "MOSS_API_KEY", "OPENAI_API_KEY"} {
+				t.Setenv(name, "")
+			}
+			if env != "" {
+				t.Setenv(env, "test-key")
+			}
+			cfg := voicegateway.ResolvedConfig{Runtime: testRuntime, Realtime: []voicegateway.RealtimeConfig{{ID: "live", Label: "Live", Provider: provider, Model: model, Media: media}}}
+			return NewBridge(t.Context(), testlog.New(t), &cfg, configdata.WebRTC{DisableUPnP: true}, t.TempDir())
+		}
+		const qwen = "qwen-audio-3.1-live"
+		// A Beijing key selects another region, which accepts peers too.
+		t.Run("valid", func(t *testing.T) {
+			b, err := setup(t, "DASHSCOPE_API_KEY_CN", "alibaba", qwen, voicegateway.RealtimeMediaProvider)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.CloseAll(t.Context())
+		})
+		t.Run("error", func(t *testing.T) {
+			for _, tc := range []struct {
+				name, env, provider, model string
+				media                      voicegateway.RealtimeMedia
+				want                       string
+			}{
+				{"alibaba", "", "alibaba", qwen, voicegateway.RealtimeMediaProvider, "set environment variable DASHSCOPE_API_KEY"},
+				{"alibaba US region", "DASHSCOPE_API_KEY_US", "alibaba", qwen, voicegateway.RealtimeMediaProvider, "Alibaba Qwen does not accept WebRTC peers"},
+				{"gemini", "", "gemini", "gemini-3.8-live", "", "set environment variable GEMINI_API_KEY"},
+				{"mistral", "", "mistral", "voxtral-mini-transcribe-realtime-2602", "", "set environment variable MISTRAL_API_KEY"},
+				{"moss", "", "moss", "moss-live-1.1", "", "set environment variable MOSS_API_KEY"},
+				{"openai", "", "openai", "gpt-realtime-2.1-mini", "", "set environment variable OPENAI_API_KEY"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					b, err := setup(t, tc.env, tc.provider, tc.model, tc.media)
+					if err == nil {
+						b.CloseAll(t.Context())
+					}
+					if err == nil || !strings.Contains(err.Error(), tc.want) {
+						t.Fatalf("got %v, want %q", err, tc.want)
+					}
+				})
+			}
+		})
 	})
 }
 
@@ -708,8 +762,9 @@ type voiceRTCMessage struct {
 	data []byte
 }
 
+//nolint:paralleltest,tparallel // setFixtureKeys sets process environment variables, which forbids t.Parallel.
 func TestBridge(t *testing.T) {
-	t.Parallel()
+	setFixtureKeys(t)
 	t.Run("maintainActivityLogs", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -810,10 +865,10 @@ func TestBridge(t *testing.T) {
 			backend backendConnector
 			voice   string
 		}{
-			{name: "Gemini audio", backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "gemini", apiKey: "test", model: "gemini-3.8-live"}, voice: "orus"},
-			{name: "OpenAI alias", backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "openai", apiKey: "test", model: "gpt-realtime-2.1-mini"}, voice: "marin"},
-			{name: "OpenAI Responses", backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "openairesponses", apiKey: "test", model: "gpt-realtime-2.1"}, voice: "cedar"},
-			{name: "unknown model", backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "openai", apiKey: "test", model: "unknown"}},
+			{name: "Gemini audio", backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "gemini", model: "gemini-3.8-live"}, voice: "orus"},
+			{name: "OpenAI alias", backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "openai", model: "gpt-realtime-2.1-mini"}, voice: "marin"},
+			{name: "OpenAI Responses", backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "openairesponses", model: "gpt-realtime-2.1"}, voice: "cedar"},
+			{name: "unknown model", backend: &realtimeBridgeBackend{log: testlog.New(t), provider: "openai", model: "unknown"}},
 			{name: "local audio", backend: newTestLocalStackBackend(t, newFixedLiveASR("test"), &smokeLLM{text: "test"}, placeholderTTS{})},
 			{name: "local text", backend: newTestLocalStackBackend(t, nil, &smokeLLM{text: "test"}, nil)},
 		} {
@@ -1574,75 +1629,6 @@ func opusFmtp(sdp string) (string, bool) {
 }
 
 func TestBackendForConfig(t *testing.T) {
-	t.Run("Gemini model", func(t *testing.T) {
-		t.Setenv("GEMINI_API_KEY", "test-key")
-		cases := []struct {
-			name  string
-			model string
-			want  string
-		}{
-			{name: "configured model", model: "gemini-3.8-live-extended-thinking", want: "gemini-3.8-live-extended-thinking"},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				backend, err := backendForConfig(testlog.New(t), &voicegateway.RealtimeConfig{Provider: "gemini", Model: tc.model}, newLocalStackPool(testlog.New(t), testRuntime))
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { _ = backend.Close() })
-				gemini, ok := backend.(*realtimeBridgeBackend)
-				if !ok {
-					t.Fatalf("backend = %T, want *realtimeBridgeBackend", backend)
-				}
-				if gemini.apiKey != "test-key" {
-					t.Fatal("Gemini did not use its native environment credential")
-				}
-				if gemini.model != tc.want {
-					t.Errorf("model = %q, want %q", gemini.model, tc.want)
-				}
-			})
-		}
-	})
-
-	t.Run("OpenAI", func(t *testing.T) {
-		t.Run("missing key", func(t *testing.T) {
-			t.Setenv("OPENAI_API_KEY", "")
-
-			if _, err := backendForConfig(testlog.New(t), &voicegateway.RealtimeConfig{Provider: "openai", Model: "gpt-realtime-2.1-mini"}, newLocalStackPool(testlog.New(t), testRuntime)); err == nil {
-				t.Fatal("accepted a missing OPENAI_API_KEY")
-			}
-		})
-		for _, tc := range []struct {
-			name  string
-			model string
-			want  string
-		}{
-			{name: "mini model", model: "gpt-realtime-2.1-mini", want: "gpt-realtime-2.1-mini"},
-			{name: "full model", model: "gpt-realtime-2.1", want: "gpt-realtime-2.1"},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Setenv("OPENAI_API_KEY", "test-key")
-
-				backend, err := backendForConfig(testlog.New(t), &voicegateway.RealtimeConfig{Provider: "openai", Model: tc.model}, newLocalStackPool(testlog.New(t), testRuntime))
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { _ = backend.Close() })
-				provider, ok := backend.(*realtimeBridgeBackend)
-				if !ok {
-					t.Fatalf("backend = %T, want *realtimeBridgeBackend", backend)
-				}
-				if provider.apiKey != "test-key" {
-					t.Fatal("OpenAI did not use its native environment credential")
-				}
-				if provider.provider != "openai" || provider.model != tc.want {
-					t.Fatalf("provider = %+v", provider)
-				}
-			})
-		}
-	})
-
 	t.Run("chat", func(t *testing.T) {
 		t.Setenv("CHAT_TEST_KEY", "test-secret")
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

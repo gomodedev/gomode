@@ -558,7 +558,7 @@ func modelFromTOML(m *configdata.ModelSettings) ModelConfig {
 // runtimes must resolve their endpoint before constructing their client.
 // Effort and provider routing preferences apply to individual generation calls.
 // A client returned with a constructor error is closed before returning.
-func (c *ModelConfig) NewProvider(ctx context.Context, opts ...genai.ProviderOption) (genai.Provider, error) {
+func (c *ModelConfig) NewProvider(ctx context.Context) (genai.Provider, error) {
 	if err := c.validateAuthentication("model"); err != nil {
 		return nil, err
 	}
@@ -569,6 +569,7 @@ func (c *ModelConfig) NewProvider(ctx context.Context, opts ...genai.ProviderOpt
 	if !ok || entry.Factory == nil {
 		return nil, fmt.Errorf("unsupported provider %q", c.Provider)
 	}
+	var opts []genai.ProviderOption
 	if c.Model != "" {
 		opts = append(opts, genai.ProviderOptionModel(c.Model))
 	}

@@ -22,7 +22,6 @@ import (
 	"github.com/maruel/genai/scoreboard"
 	"github.com/maruel/genai/smoke"
 	"github.com/pion/webrtc/v4"
-	"github.com/pion/webrtc/v4/pkg/media"
 
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
@@ -42,15 +41,14 @@ import (
 //
 //nolint:paralleltest // Smoke tests call live providers one at a time to stay within rate limits and keep timings uncontended.
 func TestSmokeGeminiProviderMedia(t *testing.T) {
-	key := os.Getenv("GEMINI_API_KEY")
-	if key == "" {
+	if os.Getenv("GEMINI_API_KEY") == "" {
 		t.Skip("GEMINI_API_KEY required")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
 	start := time.Now()
 	backend := &smokeGeminiBackend{
-		log: testlog.New(t), provider: "gemini", apiKey: key, model: "gemini-live-duplex-1", peerMedia: true,
+		log: testlog.New(t), provider: "gemini", model: "gemini-live-duplex-1", peerMedia: true,
 		sessions: make(chan *realtimeBridgeSession, 1),
 	}
 	bridge := newTestBridge(ctx, t, backend)
@@ -89,7 +87,9 @@ func TestSmokeGeminiProviderMedia(t *testing.T) {
 	var reports sync.WaitGroup
 	t.Cleanup(func() { stopReports(); reports.Wait() })
 	firstLeg, endFirstLeg := context.WithCancel(reportCtx)
-	reports.Go(func() { streamSpeech(firstLeg, c.Mic, speech) })
+	mic := &smokeMic{}
+	mic.say(speech)
+	reports.Go(func() { mic.stream(firstLeg, c.Mic) })
 	reports.Go(func() { playout.report(firstLeg, c.conn, plan.ID) })
 
 	// Google hears the request, calls the tool and speaks its result.
@@ -144,7 +144,8 @@ func TestSmokeGeminiProviderMedia(t *testing.T) {
 	c.mu.Lock()
 	c.inbox = nil
 	c.mu.Unlock()
-	reports.Go(func() { streamSpeech(reportCtx, c.Mic, speech) })
+	mic.say(speech)
+	reports.Go(func() { mic.stream(reportCtx, c.Mic) })
 	transcript.Reset()
 	for transcript.Len() == 0 {
 		data, kind := c.next(ctx, voicev3.MessageKindToolCall, voicev3.MessageKindTranscriptDelta)
@@ -233,34 +234,4 @@ func smokeSpeech() ([]int16, error) {
 	samples := make([]int16, len(pcm)/2)
 	err = binary.Read(bytes.NewReader(pcm), binary.LittleEndian, samples)
 	return samples, err
-}
-
-// streamSpeech sends speech on mic in real time, then silence, which keeps the
-// full-duplex model advancing, until ctx ends.
-func streamSpeech(ctx context.Context, mic *webrtc.TrackLocalStaticSample, speech []int16) {
-	enc, err := newEncoder()
-	if err != nil {
-		return
-	}
-	tick := time.NewTicker(frameDuration)
-	defer tick.Stop()
-	frame := make([]int16, encoderFrameSamples)
-	for offset := 0; ; offset += len(frame) {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-		clear(frame)
-		if offset < len(speech) {
-			copy(frame, speech[offset:])
-		}
-		pkt, err := enc.Encode(frame)
-		if err != nil {
-			return
-		}
-		if mic.WriteSample(media.Sample{Data: pkt, Duration: frameDuration}) != nil {
-			return
-		}
-	}
 }

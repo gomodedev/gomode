@@ -21,8 +21,9 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
+//nolint:paralleltest,tparallel // setFixtureKeys sets process environment variables, which forbids t.Parallel.
 func TestPeerRelay(t *testing.T) {
-	t.Parallel()
+	setFixtureKeys(t)
 	t.Run("valid", func(t *testing.T) {
 		t.Parallel()
 		t.Run("tools and renegotiation", func(t *testing.T) {
@@ -146,7 +147,7 @@ func newGeminiPeerSession(ctx context.Context, t *testing.T) (*geminilivetest.Se
 		t.Fatal(err)
 	}
 	backend := &realtimeFixtureBackend{
-		log: testlog.New(t), provider: "gemini", apiKey: "test-key", model: "gemini-live-duplex-1", peerMedia: true,
+		log: testlog.New(t), provider: "gemini", model: "gemini-live-duplex-1", peerMedia: true,
 		endpoint: endpoint,
 	}
 	bridge := newTestBridge(ctx, t, backend)

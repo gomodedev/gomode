@@ -446,7 +446,7 @@ func newGeminiFixtureBackend(t *testing.T, script func(context.Context, *websock
 		}
 	}, script)
 	return &realtimeFixtureBackend{
-		log: testlog.New(t), provider: "gemini", apiKey: "test-key", model: "gemini-3.8-live",
+		log: testlog.New(t), provider: "gemini", model: "gemini-3.8-live",
 		endpoint: endpoint,
 	}
 }
@@ -507,8 +507,9 @@ func writeRealtimeFixture(t *testing.T, ctx context.Context, ws *websocket.Conn,
 	}
 }
 
+//nolint:paralleltest,tparallel // setFixtureKeys sets process environment variables, which forbids t.Parallel.
 func TestRealtimeBridgeSession(t *testing.T) {
-	t.Parallel()
+	setFixtureKeys(t)
 	t.Run("setup", func(t *testing.T) {
 		t.Parallel()
 		t.Run("dials only after setup", func(t *testing.T) {
@@ -631,7 +632,7 @@ func TestRealtimeBridgeSession(t *testing.T) {
 						_, _, _ = ws.Read(ctx)
 					})
 					backend := &realtimeFixtureBackend{
-						log: testlog.New(t), provider: provider, apiKey: "test-key", model: "gpt-realtime-2.1",
+						log: testlog.New(t), provider: provider, model: "gpt-realtime-2.1",
 						endpoint: endpoint,
 					}
 					sink := &realtimeEventSink{events: make(chan struct{}, 1)}
@@ -700,7 +701,7 @@ func TestRealtimeBridgeSession(t *testing.T) {
 				_, _, _ = ws.Read(ctx)
 			})
 			backend := &realtimeFixtureBackend{
-				log: testlog.New(t), provider: "moss", apiKey: "test-key", model: "moss-live-1.1",
+				log: testlog.New(t), provider: "moss", model: "moss-live-1.1",
 				endpoint: endpoint,
 			}
 			sink := &realtimeEventSink{events: make(chan struct{}, 1)}
@@ -795,7 +796,7 @@ func TestRealtimeBridgeSession(t *testing.T) {
 				_, _, _ = ws.Read(ctx)
 			})
 			backend := &realtimeFixtureBackend{
-				log: testlog.New(t), provider: "openai", apiKey: "test-key", model: "gpt-live-1.2",
+				log: testlog.New(t), provider: "openai", model: "gpt-live-1.2",
 				endpoint: endpoint,
 			}
 			sink := &realtimeEventSink{events: make(chan struct{}, 1)}

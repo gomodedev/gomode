@@ -32,6 +32,7 @@ import (
 	"github.com/maruel/genai/base"
 	"github.com/maruel/genai/httprecord"
 	"github.com/maruel/genai/providers"
+	"github.com/maruel/genai/providers/anthropic"
 	"github.com/maruel/genai/providers/openairesponses"
 	"github.com/maruel/genai/providers/openrouter"
 	"github.com/maruel/genaipy/providers/crispasr"
@@ -546,12 +547,11 @@ func TestGenaiConversation(t *testing.T) {
 		// tool_use is not followed by its tool_result in the next message.
 		t.Run("Anthropic", func(t *testing.T) {
 			t.Parallel()
-			opts := []genai.ProviderOption{genai.ProviderOptionTransportWrapper(httprecord.Wrap(t))}
+			opts := []genai.ProviderOption{genai.ProviderOptionModel("claude-haiku-5-5"), genai.ProviderOptionTransportWrapper(httprecord.Wrap(t))}
 			if os.Getenv("ANTHROPIC_API_KEY") == "" {
 				opts = append(opts, genai.ProviderOptionAPIKey("<insert_api_key_here>"))
 			}
-			cfg := voicegateway.ModelConfig{Provider: "anthropic", Model: "claude-haiku-5-5"}
-			p, err := cfg.NewProvider(t.Context(), opts...)
+			p, err := anthropic.New(t.Context(), opts...)
 			if err != nil {
 				t.Fatal(err)
 			}

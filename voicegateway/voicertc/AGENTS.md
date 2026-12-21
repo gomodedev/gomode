@@ -125,6 +125,18 @@ billed Android session; its comment lists the fixture flag and instrumentation
 arguments. Run key-gated tests under `env -u OPENAI_API_KEY` unless a billed
 run is intended.
 
+## Qwen-Audio-Live provider media
+
+genai's `providers/alibaba/live_peer.go` answers the offer on the WebSocket that
+then controls the session; `providers/alibaba/docs/WEBRTC.md` records Alibaba's
+observed behavior and what a client can do on the data channel. The gateway has
+no gateway-media path for this model.
+
+Test it against `internal/qwenlivetest`. `DASHSCOPE_API_KEY_INTL=... go test -v
+-tags smoke -run TestSmokeQwenLiveProviderMedia ./voicegateway/voicertc/` runs a
+billed session, and `TestSmokeQwenLiveBrowserMutedMicrophone` with `-tags
+'integration smoke'` runs one in Chromium.
+
 ## Gemini Live Interactions provider media
 
 `provider.go` owns the relay and renegotiation; genai's

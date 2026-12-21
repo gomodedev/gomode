@@ -99,8 +99,10 @@ func TestIntegrationBrowserOpusMaxPlaybackRate(t *testing.T) {
 // TestIntegrationBrowserControlSession runs browser sessions through the
 // embedded gateway handler's control WebSocket, and resumes each on a new
 // connection.
+//
+//nolint:paralleltest,tparallel // setFixtureKeys sets process environment variables, which forbids t.Parallel.
 func TestIntegrationBrowserControlSession(t *testing.T) {
-	t.Parallel()
+	setFixtureKeys(t)
 	t.Run("text", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -172,7 +174,7 @@ func TestIntegrationBrowserControlSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		backend := &realtimeFixtureBackend{
-			log: testlog.New(t), provider: "openai", apiKey: "test-key", model: model, peerMedia: true,
+			log: testlog.New(t), provider: "openai", model: model, peerMedia: true,
 			endpoint: endpoint,
 		}
 		srv := newBrowserGateway(t, newTestBridge(ctx, t, backend))
@@ -272,7 +274,7 @@ func TestIntegrationBrowserControlSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		backend := &realtimeFixtureBackend{
-			log: testlog.New(t), provider: "gemini", apiKey: "test-key", model: "gemini-live-duplex-1", peerMedia: true,
+			log: testlog.New(t), provider: "gemini", model: "gemini-live-duplex-1", peerMedia: true,
 			endpoint: endpoint,
 		}
 		srv := newBrowserGateway(t, newTestBridge(ctx, t, backend))

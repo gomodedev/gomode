@@ -23,14 +23,16 @@ import (
 	"github.com/gomodedev/gomode"
 	"github.com/gomodedev/gomode/internal/gptlivetest"
 	"github.com/gomodedev/gomode/internal/gptrealtimetest"
+	"github.com/gomodedev/gomode/internal/qwenlivetest"
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
+//nolint:paralleltest,tparallel // setFixtureKeys sets process environment variables, which forbids t.Parallel.
 func TestControlSession(t *testing.T) {
-	t.Parallel()
+	setFixtureKeys(t)
 	t.Run("text resumes a dropped connection and keeps the conversation", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -431,7 +433,7 @@ func TestControlSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(fake.Close)
-		_, conn := openProviderMediaSession(ctx, t, fake.URL, "gpt-realtime-2.1-mini")
+		_, conn := openProviderMediaSession(ctx, t, fake.URL, "openai", "gpt-realtime-2.1-mini")
 		var plan voicev3.PeerPlan
 		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerPlan), &plan); err != nil {
 			t.Fatal(err)
@@ -545,6 +547,156 @@ func TestControlSession(t *testing.T) {
 		case <-call.Closed():
 		case <-ctx.Done():
 			t.Fatal("the call did not hang up")
+		}
+	})
+	t.Run("provider media over the Qwen-Audio-Live control connection", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		t.Cleanup(cancel)
+		conn, client, plan, live := openQwenLiveSession(ctx, t)
+		if got := live.Config; len(got.Tools) != 1 || got.Tools[0].Name != "lookup" || !strings.Contains(got.Instructions, "voice assistant") {
+			t.Fatalf("offered configuration = %+v, want the policy and the lookup tool", got)
+		}
+		expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+		select {
+		case <-live.Connected():
+		case <-ctx.Done():
+			t.Fatal("the client's media did not reach the provider")
+		}
+		client.writeMicAudio(ctx, t, 10)
+		if live.MicrophonePackets() == 0 {
+			t.Fatal("no microphone RTP reached the provider")
+		}
+		live.Speak(500 * time.Millisecond)
+		select {
+		case <-client.remoteAudioEnergy:
+		case err := <-client.mediaErrs:
+			t.Fatal(err)
+		case <-ctx.Done():
+			t.Fatal("no provider audio")
+		}
+		send := func(events ...string) {
+			for _, ev := range events {
+				if err := live.Send(ctx, ev); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		expectFrame := func(want string) {
+			b, err := live.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(b) != want {
+				t.Fatalf("control event\ngot  %s\nwant %s", b, want)
+			}
+		}
+		report := voicev3.PeerPlayback{Kind: voicev3.MessageKindPeerPlayback, PlanID: plan.ID, Audible: true}
+		play := func(level float64, n int) {
+			for range n {
+				report.TotalSamplesDuration += 0.1
+				report.TotalAudioEnergy += level * level * 0.1
+				writeMessage(t, ctx, conn, report)
+			}
+		}
+
+		// Alibaba reports no interruption: the user speaks over a reply, and its
+		// quiet audio ends the speech.
+		play(0, 1)
+		play(0.3, 2)
+		expectKind(t, ctx, conn, voicev3.MessageKindSpeechStarted)
+		send(`{"type":"session.input_transcript.delta","event_id":"t1","delta":"Wait."}`)
+		expectKind(t, ctx, conn, voicev3.MessageKindTranscriptDelta)
+		play(0, 11)
+		expectKind(t, ctx, conn, voicev3.MessageKindSpeechEnded)
+
+		// Alibaba cannot cancel either: turn.cancel mutes the client until the
+		// reply ends, and the client hears the next one.
+		play(0.3, 1)
+		expectKind(t, ctx, conn, voicev3.MessageKindSpeechStarted)
+		writeMessage(t, ctx, conn, voicev3.TurnCancel{Kind: voicev3.MessageKindTurnCancel})
+		var output voicev3.PeerOutput
+		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerOutput), &output); err != nil || !output.Muted || output.PlanID != plan.ID {
+			t.Fatalf("peer.output = %+v (%v), want muted", output, err)
+		}
+		expectKind(t, ctx, conn, voicev3.MessageKindSpeechEnded)
+		expectKind(t, ctx, conn, voicev3.MessageKindInterrupted)
+		report.Audible = false
+		play(0.3, 5)
+		play(0, 11)
+		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerOutput), &output); err != nil || output.Muted {
+			t.Fatalf("peer.output = %+v (%v), want unmuted", output, err)
+		}
+		report.Audible = true
+		play(0.3, 1)
+		expectKind(t, ctx, conn, voicev3.MessageKindSpeechStarted)
+
+		// The cancel sent Alibaba nothing. Context and user text differ on the
+		// wire, and neither ends the session.
+		writeMessage(t, ctx, conn, voicev3.ContextUpdate{Kind: voicev3.MessageKindContextUpdate, Context: voicev3.Context{Text: "Selected server: B."}})
+		expectFrame(`{"type":"session.commentary.append","content":"[context] Selected server: B."}`)
+		writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "go on"})
+		expectFrame(`{"type":"session.item.create","item":{"type":"message","role":"user","content":[{"type":"input_text","text":"go on"}]}}`)
+
+		// Parallel calls arrive one by one, and take results in any order.
+		for _, id := range []string{"c1", "c2"} {
+			send(`{"type":"session.event","event_id":"e","event":{"type":"response.output_item.done","response_id":"r1","item":{"id":"i` + id + `","type":"function_call","status":"completed","call_id":"` + id + `","name":"lookup","arguments":"{}"}}}`)
+			var call voicev3.ToolCall
+			if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindToolCall), &call); err != nil || call.ID != id || call.Name != "lookup" {
+				t.Fatalf("tool.call = %+v (%v)", call, err)
+			}
+		}
+		for _, id := range []string{"c2", "c1"} {
+			writeMessage(t, ctx, conn, voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: id, Name: "lookup", Result: []byte(`{"fact":1}`)})
+			expectFrame(`{"type":"session.item.create","item":{"type":"function_call_output","call_id":"` + id + `","output":"{\"fact\":1}"}}`)
+		}
+		// The client answered c1 on its data channel first: the session goes on.
+		send(`{"type":"error","event_id":"e","error":{"type":"invalid_request_error","code":"invalid_value","message":"The function call identified by 'item.call_id' has ended","param":"item.call_id"}}`)
+		var failure voicev3.Error
+		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindError), &failure); err != nil || !failure.Recoverable {
+			t.Fatalf("error = %+v (%v), want recoverable", failure, err)
+		}
+		send(`{"type":"session.usage.updated","event_id":"u1","usage":{"seconds":5}}`)
+		expectSeconds := func(want float64) {
+			var usage voicev3.SessionUsage
+			if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindSessionUsage), &usage); err != nil || usage.Totals.SessionSeconds == nil || *usage.Totals.SessionSeconds != want {
+				t.Fatalf("session.usage = %+v (%v), want %g s", usage, err, want)
+			}
+		}
+		expectSeconds(5)
+
+		// session.close ends the provider session and reports its last usage.
+		live.SetSeconds(7)
+		writeMessage(t, ctx, conn, voicev3.SessionClose{Kind: voicev3.MessageKindSessionClose})
+		expectSeconds(7)
+		select {
+		case <-live.Closed():
+		case <-ctx.Done():
+			t.Fatal("the provider session did not close")
+		}
+		if _, _, err := conn.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+			t.Fatalf("read after close = %v, want a normal close", err)
+		}
+	})
+	t.Run("provider that ends a Qwen-Audio-Live session reports its reason", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		t.Cleanup(cancel)
+		conn, _, _, live := openQwenLiveSession(ctx, t)
+		expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+		if err := live.Send(ctx, `{"type":"session.closed","event_id":"e","reason":"worker_closed","usage":{"seconds":4}}`); err != nil {
+			t.Fatal(err)
+		}
+		expectKind(t, ctx, conn, voicev3.MessageKindSessionUsage)
+		var failure voicev3.Error
+		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindError), &failure); err != nil || failure.Message != "alibaba: session closed: worker_closed" {
+			t.Fatalf("error = %+v (%v)", failure, err)
+		}
+		writeMessage(t, ctx, conn, voicev3.SessionClose{Kind: voicev3.MessageKindSessionClose})
+		select {
+		case <-live.Closed():
+		case <-ctx.Done():
+			t.Fatal("the control connection stayed open")
 		}
 	})
 	t.Run("webrtc holds a turn the backend starts before session.ready", func(t *testing.T) {
@@ -719,20 +871,20 @@ func newProviderMediaSession(ctx context.Context, t *testing.T) (fake *gptlivete
 		t.Fatal(err)
 	}
 	t.Cleanup(fake.Close)
-	url, conn = openProviderMediaSession(ctx, t, fake.URL, "gpt-live-1.2")
+	url, conn = openProviderMediaSession(ctx, t, fake.URL, "openai", "gpt-live-1.2")
 	return fake, url, conn
 }
 
 // openProviderMediaSession opens a control session on a provider-media choice
-// of an OpenAI model served at origin, and sends session.setup with one tool.
+// of a provider's model served at origin, and sends session.setup with one tool.
 // It returns the control URL for resume.
-func openProviderMediaSession(ctx context.Context, t *testing.T, origin, model string) (url string, conn *websocket.Conn) {
+func openProviderMediaSession(ctx context.Context, t *testing.T, origin, provider, model string) (url string, conn *websocket.Conn) {
 	endpoint, err := neturl.Parse(origin)
 	if err != nil {
 		t.Fatal(err)
 	}
 	backend := &realtimeFixtureBackend{
-		log: testlog.New(t), provider: "openai", apiKey: "test-key", model: model, peerMedia: true,
+		log: testlog.New(t), provider: provider, model: model, peerMedia: true,
 		endpoint: endpoint,
 	}
 	bridge := newTestBridge(ctx, t, backend)
@@ -746,6 +898,27 @@ func openProviderMediaSession(ctx context.Context, t *testing.T, origin, model s
 		Tools: []voicev3.ToolDeclaration{{Name: "lookup", Description: "Looks up a fact.", Parameters: []byte(`{"type":"object"}`)}},
 	})
 	return url, conn
+}
+
+// openQwenLiveSession opens a control session on a provider-media Qwen-Audio-Live
+// choice, sends session.setup with one tool, and connects a client's peer to
+// the provider. session.ready follows.
+func openQwenLiveSession(ctx context.Context, t *testing.T) (*websocket.Conn, *voiceRTCTestSession, *voicev3.PeerPlan, *qwenlivetest.Session) {
+	fake, err := qwenlivetest.New(testlog.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(fake.Close)
+	_, conn := openProviderMediaSession(ctx, t, fake.URL, "alibaba", "qwen-audio-3.1-live")
+	plan := readProviderPlan(ctx, t, conn)
+	client := offerProviderPlan(ctx, t, conn, &plan)
+	select {
+	case live := <-fake.Sessions():
+		return conn, client, &plan, live
+	case <-ctx.Done():
+		t.Fatal("no provider session")
+		return nil, nil, nil, nil
+	}
 }
 
 // readProviderPlan reads the provider plan, which lists the oai-events

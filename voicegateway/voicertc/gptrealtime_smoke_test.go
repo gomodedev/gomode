@@ -25,16 +25,15 @@ import (
 //
 //nolint:paralleltest // Smoke tests call live providers one at a time to stay within rate limits and keep timings uncontended.
 func TestSmokeGPTRealtimeProviderMedia(t *testing.T) {
-	key := os.Getenv("OPENAI_API_KEY")
-	if key == "" {
+	if os.Getenv("OPENAI_API_KEY") == "" {
 		t.Skip("OPENAI_API_KEY required")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
-	backend := &realtimeBridgeBackend{log: testlog.New(t), provider: "openai", apiKey: key, model: "gpt-realtime-2.1-mini", effort: "low", peerMedia: true}
+	backend := &realtimeBridgeBackend{log: testlog.New(t), provider: "openai", model: "gpt-realtime-2.1-mini", effort: "low", peerMedia: true}
 	bridge := newTestBridge(ctx, t, backend)
 	conn := dialControl(ctx, t, controlServer(t, bridge, voicegateway.SessionStart{Transport: voicev3.VoiceTransportWebRTC}))
-	stopReports := openSmokeProviderMedia(ctx, t, conn)
+	_, stopReports := openSmokeProviderMedia(ctx, t, conn, &smokeSecretWord)
 	start := time.Now()
 	var outputTokens int64
 	var transcript strings.Builder

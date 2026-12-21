@@ -164,11 +164,19 @@
   the resume sequence and may precede `session.ready`. When Google moves the media, the gateway sends a new
   `peer.plan` and the conversation continues on the client's new peer connection. The gateway's startup
   check of a provider-media choice no longer creates a provider session.
+- Voice gateways can stream **Qwen-Audio-Live** audio, Alibaba's full-duplex `qwen-audio-3.1-live`, straight
+  between the client and Alibaba. The `qwen-audio-live` entry of the default `voice-choices.toml` is commented
+  out: copy the file and uncomment it, with `DASHSCOPE_API_KEY_INTL` set, or `DASHSCOPE_API_KEY_CN` set
+  without `DASHSCOPE_API_KEY_US`, which is used first. Alibaba's US region does not serve the model. Alibaba
+  bills the whole session, silence included; `sessionSeconds` reports it. The model may answer a
+  `context.update`, and may ignore typed text, without an error. A client can answer a pending tool call on
+  the provider's data channel, but cannot change the gateway's instructions or tools. The model may still obey
+  a user who asks it to ignore its instructions, so do not rely on them to withhold anything.
 - During provider media, web and Android send `peer.playback` every 100 ms while the control WebSocket is
   open: the receiver's five jitter buffer counters, its audio energy and duration, and whether output is
   audible. Reports stay outside the resume sequence: neither side counts them, and a resume replays none.
   The gateway derives `speech.started` and `speech.ended` from them. On `turn.cancel` during speech
-  from a provider that cannot cancel, such as GPT-Live, it sends `peer.output` with `muted: true`, and unmuted
+  from a provider that cannot cancel, such as GPT-Live or Qwen-Audio-Live, it sends `peer.output` with `muted: true`, and unmuted
   once the audio goes quiet; the clients mute and unmute the remote audio accordingly. For gpt-realtime it
   cancels the reply at OpenAI instead, which drops the audio not yet played, and sends no `peer.output`. When
   the provider reports an interruption, `speech.ended` and one `interrupted` follow at once.
@@ -275,6 +283,8 @@
   when the server implements the new `voicegateway.STUNServerProvider`, as `voicertc.Bridge` does. Native clients open
   `GET /api/voicegateway/v3/voice/session`. Hosts that list gateway routes in their own middleware add it,
   pass WebSocket upgrades on it, and drop the removed v3 routes; `voicegateway.EmbeddedRoutes` lists it.
+- `voicegateway.ModelConfig.NewProvider` takes no genai options: a Go host that passes some constructs the
+  provider with genai instead.
 - Go hosts that implement `voicegateway.Server` import
   `voicegateway/api/v3` instead of `voicegateway/api/v2`. The handler binds each route's version to the
   session's context; a host bridge reads it with `api.ProtocolVersionFromContext`. Hosts that list gateway
@@ -310,6 +320,8 @@
 
 ## Fixes
 
+- An Alibaba realtime choice accepts `DASHSCOPE_API_KEY_INTL`, `DASHSCOPE_API_KEY_US` or
+  `DASHSCOPE_API_KEY_CN`, as other Alibaba choices do. It required `DASHSCOPE_API_KEY`.
 - Android car dialing can start voice from a cold process without loading WebView before answering Telecom.
   After the replacement call starts, saving a server selection uses the voice startup deadline.
 - On Android, signing out or switching accounts on one server's page now also signs out every saved server on
@@ -402,9 +414,10 @@
   `interrupted.source`, which v3 removes.
 - In `docs.gomode.dev/guide/voice.md`, change the closing line to the generated v3 API reference.
 - In `docs.gomode.dev/guide/voice.md`, under the configuration of realtime choices, document `media = "provider"`
-  for `gpt-live-*`, `gpt-realtime-*` and `gemini-live-duplex-*` choices: audio flows between the client and the provider, the
+  for `gpt-live-*`, `gpt-realtime-*`, `gemini-live-duplex-*` and `qwen-audio-3.1-live` choices: audio flows between the client and the provider, the
   key stays in the gateway, clients report playback with `peer.playback`, and the usage shows the billed
-  session time, or tokens for `gpt-realtime-*`. Gemini Live Duplex takes speech only, and its clients relay Google's data channel with
+  session time, or tokens for `gpt-realtime-*`. Qwen-Audio-Live may answer context updates and ignore typed
+  text. Gemini Live Duplex takes speech only, and its clients relay Google's data channel with
   `peer.data`.
 - In `docs.gomode.dev/guide/voice.md`, **Audio and text modes**, in the paragraph on common voice instructions:
   the instructions end with the session language named in English, as the user's language and the reply

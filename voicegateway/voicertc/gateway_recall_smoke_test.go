@@ -27,7 +27,7 @@ func TestSmokeGatewayServerFocusRecall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	t.Cleanup(cancel)
 	sink := &realtimeEventSink{events: make(chan struct{}, 1)}
-	backend := &realtimeBridgeBackend{log: testlog.New(t), provider: "gemini", apiKey: key, model: "gemini-4-live"}
+	backend := &realtimeBridgeBackend{log: testlog.New(t), provider: "gemini", model: "gemini-4-live"}
 	session, err := backend.connect(ctx, "synthetic-server-focus-recall", sink)
 	if err != nil {
 		t.Fatal(strings.ReplaceAll(err.Error(), key, "[redacted]"))
@@ -126,14 +126,13 @@ func TestSmokeGeminiBridgeSession(t *testing.T) {
 		effort genai.EffortLevel
 	}{{"fast", genai.EffortMinimal}, {"thinking", genai.EffortLow}} {
 		t.Run(tc.name+" tool continuation emits native audio", func(t *testing.T) {
-			key := os.Getenv("GEMINI_API_KEY")
-			if key == "" {
+			if os.Getenv("GEMINI_API_KEY") == "" {
 				t.Skip("GEMINI_API_KEY required")
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			t.Cleanup(cancel)
 			sink := &realtimeEventSink{events: make(chan struct{}, 1)}
-			backend := &realtimeBridgeBackend{log: testlog.New(t), provider: "gemini", apiKey: key, model: "gemini-4-live", effort: tc.effort}
+			backend := &realtimeBridgeBackend{log: testlog.New(t), provider: "gemini", model: "gemini-4-live", effort: tc.effort}
 			session, err := backend.connect(ctx, "gateway-tools-audio", sink)
 			if err != nil {
 				t.Fatal(err)

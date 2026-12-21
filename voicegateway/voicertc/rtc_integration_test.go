@@ -138,8 +138,9 @@ func TestIntegrationVoiceRTCLocalStackPlaceholders(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest // setFixtureKeys sets process environment variables, which forbids t.Parallel.
 func TestIntegrationVoiceRTCGeminiMute(t *testing.T) {
-	t.Parallel()
+	setFixtureKeys(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 	before := make(chan int, 1)

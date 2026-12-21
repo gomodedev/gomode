@@ -41,7 +41,8 @@
 #   gateway keeps the API key, posts the client's offer, and runs tools and
 #   context. The gateway refuses to start when the provider does not accept
 #   WebRTC peers for the model; OpenAI accepts them for gpt-realtime-* and
-#   gpt-live-* models, and Gemini for gemini-live-duplex-* models.
+#   gpt-live-* models, Gemini for gemini-live-duplex-* models, and Alibaba for
+#   qwen-audio-3.1-live outside its US region.
 #
 # Prices checked 2026-11-05: USD, uncached input and output.
 
@@ -135,6 +136,19 @@ id = "moss-live"
 label = "MOSS-Live"
 provider = "moss"
 model = "moss-live-1.1"
+
+# Alibaba's full-duplex Qwen-Audio-Live, over WebRTC only. Uncomment to offer it.
+# https://www.alibabacloud.com/help/en/model-studio/qwen-audio-live
+# It needs DASHSCOPE_API_KEY_INTL, or DASHSCOPE_API_KEY_CN without
+# DASHSCOPE_API_KEY_US: a US key is used before a CN one, and the gateway then
+# refuses to start. Alibaba bills the whole session, silence included. Use it
+# for speech: it often ignores typed text, without an error.
+#[[realtime]]
+#id = "qwen-audio-live"
+#label = "Qwen Audio Live"
+#provider = "alibaba"
+#model = "qwen-audio-3.1-live"
+#media = "provider"
 
 # Native audio-to-audio LFM3, independent of the ASR/LLM/TTS stack. The
 # managed server downloads llama.cpp and the model. Set server to a URL such

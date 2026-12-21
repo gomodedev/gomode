@@ -26,7 +26,7 @@ func TestSmokeMOSSBridgeSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	t.Cleanup(cancel)
 	sink := &realtimeEventSink{events: make(chan struct{}, 1)}
-	backend := &realtimeBridgeBackend{log: testlog.New(t), provider: "moss", apiKey: key, model: "moss-live-1.1"}
+	backend := &realtimeBridgeBackend{log: testlog.New(t), provider: "moss", model: "moss-live-1.1"}
 	session, err := backend.connect(ctx, "gateway-moss-tools", sink)
 	if err != nil {
 		t.Fatal(err)

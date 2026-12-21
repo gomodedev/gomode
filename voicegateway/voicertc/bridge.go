@@ -15,7 +15,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,7 +24,6 @@ import (
 
 	configdata "github.com/gomodedev/gomode/voicegateway/data/v2"
 
-	"github.com/maruel/genai/providers"
 	"github.com/maruel/genaipy/providers/kittentts"
 
 	activitydata "github.com/gomodedev/gomode/voicegateway/voicertc/data/v2"
@@ -1130,15 +1128,7 @@ func backendForConfig(log *slog.Logger, cfg voicegateway.Choice, pool *localStac
 		if c.Provider == "llamacpp" {
 			return pool.realtimeBackend(c), nil
 		}
-		entry, ok := providers.All[c.Provider]
-		if !ok || entry.Factory == nil {
-			return nil, fmt.Errorf("unsupported provider %q", c.Provider)
-		}
-		key := os.Getenv(entry.APIKeyEnvVar)
-		if entry.APIKeyEnvVar != "" && !entry.APIKeyOptional && key == "" {
-			return nil, fmt.Errorf("%s not configured", entry.APIKeyEnvVar)
-		}
-		return &realtimeBridgeBackend{log: log, provider: c.Provider, server: c.Server, apiKey: key, model: c.Model, effort: c.Effort, peerMedia: c.Media == voicegateway.RealtimeMediaProvider}, nil
+		return &realtimeBridgeBackend{log: log, provider: c.Provider, server: c.Server, model: c.Model, effort: c.Effort, peerMedia: c.Media == voicegateway.RealtimeMediaProvider}, nil
 	default:
 		return nil, fmt.Errorf("unsupported pipeline configuration %T", cfg)
 	}
