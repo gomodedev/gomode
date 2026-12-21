@@ -253,6 +253,22 @@ def _screen_state(adb: str, serial: str) -> tuple[str, bool]:
     return wakefulness[1], keyguard[1] == "true"
 
 
+def disable_device_config_sync(adb: str, serial: str) -> None:
+    """Stop Phenotype from syncing DeviceConfig flags mid-test on [serial].
+
+    After a wiped boot, GMS syncs DeviceConfig namespaces such as `launcher` and `window_manager`.
+    Updating `launcher` relaunches NexusLauncherActivity; if an instrumented Activity closes while the
+    launcher is mid-relaunch, API 35's TransitionController can hide `DefaultTaskDisplayArea` and leave
+    every subsequent app window black and unfocusable for the rest of the emulator session.
+    """
+    subprocess.run(
+        [adb, "-s", serial, "shell", "device_config", "set_sync_disabled_for_tests", "persistent"],
+        capture_output=True,
+        timeout=ADB_COMMAND_SECONDS,
+        check=True,
+    )
+
+
 def disable_auto_lock(adb: str, serial: str) -> None:
     """Keep [serial] awake and without a lock screen, so only a test that locks it shows a keyguard.
 

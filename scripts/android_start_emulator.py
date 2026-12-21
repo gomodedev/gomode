@@ -18,6 +18,7 @@ from android_devices import (
     ADB_COMMAND_SECONDS,
     adb_path,
     disable_auto_lock,
+    disable_device_config_sync,
     ensure_emulator_ipv4_route,
     ready_device_serials,
     unlock_screen,
@@ -225,6 +226,7 @@ def _wait_for_existing_boot(
             )
             if result.stdout.strip() == "1":
                 try:
+                    disable_device_config_sync(adb, serial)
                     ensure_emulator_ipv4_route(adb, serial, 5.0)
                     disable_auto_lock(adb, serial)
                     unlock_screen(adb, serial)
