@@ -1029,9 +1029,9 @@ data class PeerPlayback(
  * remote audio track of a peer.plan whose remote is the provider. Playback
  * starts unmuted.
  *
- * The gateway mutes the assistant's speech when the client sends turn.cancel
- * while it plays, since the provider may not stop it, and unmutes once the
- * provider's audio turns quiet.
+ * When the client sends turn.cancel while the assistant speaks and the provider
+ * cannot stop its reply, the gateway mutes it, and unmutes once the provider's
+ * audio turns quiet.
  */
 @Serializable
 data class PeerOutput(

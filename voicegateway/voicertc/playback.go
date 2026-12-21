@@ -91,11 +91,19 @@ const (
 	// playbackSpeechTail is the quiet audio, in seconds, that ends assistant
 	// speech, as assistantSpeechTail does for gateway media.
 	playbackSpeechTail = 1.0
+	// playbackDropTail bounds the audio, in seconds, that a client still plays
+	// from its jitter buffer after the provider dropped a reply. In a
+	// gpt-realtime-2.1-mini session of TestSmokeGPTRealtimeProviderMedia
+	// (2026-12-20), it turned quiet for good 0.4 s after the drop, and may pause
+	// before that. The same log shows a quiet interval between the first text of
+	// each reply that follows silence and its audio.
+	playbackDropTail = 1.0
 )
 
 // providerPlayback derives the assistant's speech.started and speech.ended
 // from the peer.playback reports of a provider-media client, and mutes the
-// provider's speech that a turn.cancel interrupts until that speech ends.
+// speech of a provider that cannot cancel, which a turn.cancel interrupts,
+// until that speech ends.
 //
 // The provider's audio is speech while the audio level of the reported
 // intervals exceeds playbackSpeechLevel, and for playbackSpeechTail of audio
@@ -113,6 +121,14 @@ type providerPlayback struct {
 	// since its last loud interval.
 	loud  bool
 	quiet float64
+	// dropped is the rest, in seconds, of the audio that may still come from a
+	// reply the provider dropped, and is no new speech. replying reports that
+	// the provider produced output since: the next quiet interval then separates
+	// the dropped reply from the new one.
+	// A new reply that follows without a quiet interval is reported late, or not
+	// at all when it is shorter than this rest.
+	dropped  float64
+	replying bool
 	// speaking reports that speech.started was sent without its speech.ended.
 	speaking bool
 	// muted reports that peer.output muted the plan's audio.
@@ -139,10 +155,17 @@ func (p *providerPlayback) report(r *voicev3.PeerPlayback) []any {
 	p.level, p.interval = 0, 0
 	if have && dd > 0 && de >= 0 {
 		p.level, p.interval = math.Sqrt(de/dd), dd
-		if de/dd > playbackSpeechLevel*playbackSpeechLevel {
+		loud := de/dd > playbackSpeechLevel*playbackSpeechLevel
+		switch {
+		case p.dropped > 0:
+			p.dropped -= dd
+			if !loud && p.replying {
+				p.dropped = 0
+			}
+		case loud:
 			p.loud = true
 			p.quiet = 0
-		} else if p.loud {
+		case p.loud:
 			p.quiet += dd
 			if p.quiet >= playbackSpeechTail {
 				p.loud = false
@@ -150,7 +173,7 @@ func (p *providerPlayback) report(r *voicev3.PeerPlayback) []any {
 		}
 	}
 	var out []any
-	if p.muted && !p.loud {
+	if p.muted && !p.loud && p.dropped <= 0 {
 		p.muted = false
 		out = append(out, &voicev3.PeerOutput{Kind: voicev3.MessageKindPeerOutput, PlanID: p.planID, Muted: false})
 	}
@@ -181,6 +204,16 @@ func (p *providerPlayback) cancel() []any {
 	p.muted = true
 	out := p.update([]any{&voicev3.PeerOutput{Kind: voicev3.MessageKindPeerOutput, PlanID: p.planID, Muted: true}}, false)
 	return append(out, &voicev3.Interrupted{Kind: voicev3.MessageKindInterrupted})
+}
+
+// drop ends the provider's speech, if any, whose rest the provider dropped, and
+// returns the speech.ended it causes, if any. The reports lag the provider: the
+// client may play the start of the dropped reply only after this.
+func (p *providerPlayback) drop() []any {
+	p.loud = false
+	p.dropped = playbackDropTail
+	p.replying = false
+	return p.update(nil, true)
 }
 
 // update appends to out the speech event that a change of what the client

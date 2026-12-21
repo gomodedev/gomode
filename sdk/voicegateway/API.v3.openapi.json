@@ -474,7 +474,7 @@
       },
       "PeerOutput": {
         "type": "object",
-        "description": "PeerOutput is a gateway message that mutes or unmutes the playback of the\nremote audio track of a peer.plan whose remote is the provider. Playback\nstarts unmuted.\n\nThe gateway mutes the assistant's speech when the client sends turn.cancel\nwhile it plays, since the provider may not stop it, and unmutes once the\nprovider's audio turns quiet.",
+        "description": "PeerOutput is a gateway message that mutes or unmutes the playback of the\nremote audio track of a peer.plan whose remote is the provider. Playback\nstarts unmuted.\n\nWhen the client sends turn.cancel while the assistant speaks and the provider\ncannot stop its reply, the gateway mutes it, and unmutes once the provider's\naudio turns quiet.",
         "properties": {
           "kind": {
             "$ref": "#/components/schemas/MessageKind",

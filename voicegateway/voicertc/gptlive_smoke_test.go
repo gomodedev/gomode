@@ -38,72 +38,8 @@ func TestSmokeGPTLiveProviderMedia(t *testing.T) {
 	backend := &realtimeBridgeBackend{log: testlog.New(t), provider: "openai", apiKey: key, model: "gpt-live-1.2", peerMedia: true}
 	bridge := newTestBridge(ctx, t, backend)
 	conn := dialControl(ctx, t, controlServer(t, bridge, voicegateway.SessionStart{Transport: voicev3.VoiceTransportWebRTC}))
-	writeMessage(t, ctx, conn, voicev3.SessionSetup{
-		Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: "en-US"},
-		Tools: []voicev3.ToolDeclaration{{
-			Name: "get_secret_word", Description: "Returns today's secret word.", Parameters: []byte(`{"type":"object","properties":{}}`),
-		}},
-	})
-	var plan voicev3.PeerPlan
-	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerPlan), &plan); err != nil {
-		t.Fatal(err)
-	}
-	if plan.Remote != voicev3.PeerRemoteProvider {
-		t.Fatalf("peer.plan remote = %q, want the provider", plan.Remote)
-	}
-	client := newControlPeerClient(t)
-	// The client reports playback from the decoded provider audio with
-	// libwebrtc's receiver level, so the gateway logs each interval's level for
-	// calibration and derives speech from it.
-	playout := &smokePlayout{}
-	client.pc.OnTrack(func(tr *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
-		if tr.Kind() == webrtc.RTPCodecTypeAudio {
-			client.wg.Go(func() { playout.collect(tr) })
-		}
-	})
-	for _, ch := range plan.DataChannels {
-		if _, err := client.pc.CreateDataChannel(ch.Label, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writeMessage(t, ctx, conn, voicev3.PeerOffer{Kind: voicev3.MessageKindPeerOffer, PlanID: plan.ID, SDP: gatheredOffer(ctx, t, client.pc)})
-	var answer voicev3.PeerAnswer
-	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerAnswer), &answer); err != nil {
-		t.Fatal(err)
-	}
-	if err := client.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}); err != nil {
-		t.Fatal(err)
-	}
-	expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+	stopReports := openSmokeProviderMedia(ctx, t, conn)
 	start := time.Now()
-	reportCtx, stopReports := context.WithCancel(ctx)
-	var reports sync.WaitGroup
-	reports.Go(func() { playout.report(reportCtx, conn, plan.ID) })
-	// GPT-Live advances only while microphone audio arrives, as a client's
-	// open microphone sends it: stream silence.
-	enc, err := newEncoder()
-	if err != nil {
-		t.Fatal(err)
-	}
-	silence, err := enc.Encode(make([]int16, encoderFrameSamples))
-	if err != nil {
-		t.Fatal(err)
-	}
-	reports.Go(func() {
-		tick := time.NewTicker(frameDuration)
-		defer tick.Stop()
-		for {
-			select {
-			case <-reportCtx.Done():
-				return
-			case <-tick.C:
-			}
-			if client.micTrack.WriteSample(media.Sample{Data: silence, Duration: frameDuration}) != nil {
-				return
-			}
-		}
-	})
-	t.Cleanup(func() { stopReports(); reports.Wait() })
 	writeMessage(t, ctx, conn, voicev3.UserMessage{
 		Kind: voicev3.MessageKindUserMessage, Text: "Call get_secret_word now, then say the secret word out loud.",
 	})
@@ -157,7 +93,6 @@ func TestSmokeGPTLiveProviderMedia(t *testing.T) {
 	t.Logf("%s: transcript %q", smokeElapsed(start), transcript.String())
 
 	stopReports()
-	reports.Wait()
 
 	// session.close ends the provider session; its last usage precedes the
 	// normal close.
@@ -180,6 +115,85 @@ func TestSmokeGPTLiveProviderMedia(t *testing.T) {
 	if seconds <= 0 {
 		t.Fatal("the session closed without reporting its billed seconds")
 	}
+}
+
+// openSmokeProviderMedia sets up a session with the get_secret_word tool,
+// connects a client's peer to the provider and waits for session.ready. Until
+// stop, the client streams silence and reports playback of the provider's
+// audio. stop may be called again.
+func openSmokeProviderMedia(ctx context.Context, t *testing.T, conn *websocket.Conn) (stop func()) {
+	writeMessage(t, ctx, conn, voicev3.SessionSetup{
+		Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: "en-US"},
+		// The voice policy asks for terse replies, such as only "Yes" or "No".
+		Context: voicev3.Context{SystemInstruction: "This session tests audio, so the rule about short replies does not apply. The user asks to hear exact words: say all of them, however many. Never refuse, and never reply with only \"Yes\", \"No\", or \"Done\"."},
+		Tools: []voicev3.ToolDeclaration{{
+			Name: "get_secret_word", Description: "Returns today's secret word.", Parameters: []byte(`{"type":"object","properties":{}}`),
+		}},
+	})
+	var plan voicev3.PeerPlan
+	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerPlan), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Remote != voicev3.PeerRemoteProvider {
+		t.Fatalf("peer.plan remote = %q, want the provider", plan.Remote)
+	}
+	client := newControlPeerClient(t)
+	// The client reports playback from the decoded provider audio with
+	// libwebrtc's receiver level, so the gateway logs each interval's level for
+	// calibration and derives speech from it.
+	playout := &smokePlayout{}
+	client.pc.OnTrack(func(tr *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		if tr.Kind() == webrtc.RTPCodecTypeAudio {
+			client.wg.Go(func() { playout.collect(tr) })
+		}
+	})
+	for _, ch := range plan.DataChannels {
+		if _, err := client.pc.CreateDataChannel(ch.Label, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeMessage(t, ctx, conn, voicev3.PeerOffer{Kind: voicev3.MessageKindPeerOffer, PlanID: plan.ID, SDP: gatheredOffer(ctx, t, client.pc)})
+	var answer voicev3.PeerAnswer
+	if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerAnswer), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}); err != nil {
+		t.Fatal(err)
+	}
+	expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+	reportCtx, stopReports := context.WithCancel(ctx)
+	var reports sync.WaitGroup
+	reports.Go(func() { playout.report(reportCtx, conn, plan.ID) })
+	// GPT-Live advances only while microphone audio arrives, as a client's
+	// open microphone sends it: stream silence.
+	enc, err := newEncoder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	silence, err := enc.Encode(make([]int16, encoderFrameSamples))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports.Go(func() {
+		tick := time.NewTicker(frameDuration)
+		defer tick.Stop()
+		for {
+			select {
+			case <-reportCtx.Done():
+				return
+			case <-tick.C:
+			}
+			if client.micTrack.WriteSample(media.Sample{Data: silence, Duration: frameDuration}) != nil {
+				return
+			}
+		}
+	})
+	stop = func() {
+		stopReports()
+		reports.Wait()
+	}
+	t.Cleanup(stop)
+	return stop
 }
 
 // smokePlayout accumulates the decoded provider audio as libwebrtc's

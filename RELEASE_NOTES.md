@@ -145,9 +145,9 @@
   for the gateway's new `peer.plan` before it starts a new session. A client's close with status 1000 or 1001 ends the session at once. The gateway closes with 1000
   when the session ends, and with 1001 when it shuts down, after which the browser starts a new session.
 - Web voice ignores a transport it does not know in the gateway's choices, instead of rejecting the catalog.
-- Voice gateways can stream a GPT-Live choice's audio straight between the client and OpenAI. Set
-  `media = "provider"` on the `[[realtime]]` entry with `provider = "openai"` and a `gpt-live-*` model; the
-  gateway rejects it for other models. The key stays in the gateway. The v3 choice then carries `media`
+- Voice gateways can stream a GPT-Live or gpt-realtime choice's audio straight between the client and OpenAI.
+  Set `media = "provider"` on the `[[realtime]]` entry with `provider = "openai"` and a `gpt-live-*` or
+  `gpt-realtime-*` conversation model; the gateway rejects it for other OpenAI models. The key stays in the gateway. The v3 choice then carries `media`
   `provider`, and v2 `/choices` omits it. The gateway answers `session.setup` with a `peer.plan` whose
   `remote` is `provider` and whose `dataChannels` lists the channels the client creates before its offer;
   the client adds its microphone, plays the remote audio, and offers once. The gateway posts the offer to
@@ -168,8 +168,10 @@
   open: the receiver's five jitter buffer counters, its audio energy and duration, and whether output is
   audible. Reports stay outside the resume sequence: neither side counts them, and a resume replays none.
   The gateway derives `speech.started` and `speech.ended` from them. On `turn.cancel` during speech
-  it sends `peer.output` with `muted: true`, and unmuted once the audio goes quiet; the clients mute and
-  unmute the remote audio accordingly.
+  from a provider that cannot cancel, such as GPT-Live, it sends `peer.output` with `muted: true`, and unmuted
+  once the audio goes quiet; the clients mute and unmute the remote audio accordingly. For gpt-realtime it
+  cancels the reply at OpenAI instead, which drops the audio not yet played, and sends no `peer.output`. When
+  the provider reports an interruption, `speech.ended` and one `interrupted` follow at once.
 - Session usage carries `sessionSeconds`, the billed session time of providers that bill by time; GPT-Live
   reports it, and `session.close` waits for its last report. Web and Android voice usage panels show it as
   **Session time** in minutes and seconds, such as `30:34`.
@@ -400,9 +402,9 @@
   `interrupted.source`, which v3 removes.
 - In `docs.gomode.dev/guide/voice.md`, change the closing line to the generated v3 API reference.
 - In `docs.gomode.dev/guide/voice.md`, under the configuration of realtime choices, document `media = "provider"`
-  for `gpt-live-*` and `gemini-live-duplex-*` choices: audio flows between the client and the provider, the
+  for `gpt-live-*`, `gpt-realtime-*` and `gemini-live-duplex-*` choices: audio flows between the client and the provider, the
   key stays in the gateway, clients report playback with `peer.playback`, and the usage shows the billed
-  session time. Gemini Live Duplex takes speech only, and its clients relay Google's data channel with
+  session time, or tokens for `gpt-realtime-*`. Gemini Live Duplex takes speech only, and its clients relay Google's data channel with
   `peer.data`.
 - In `docs.gomode.dev/guide/voice.md`, **Audio and text modes**, in the paragraph on common voice instructions:
   the instructions end with the session language named in English, as the user's language and the reply

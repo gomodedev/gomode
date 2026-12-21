@@ -53,6 +53,16 @@ type providerPeerSink interface {
 	// answerProviderPeer sends a peer.answer with the provider's SDP answer to
 	// the client's offer for plan planID.
 	answerProviderPeer(ctx context.Context, planID, sdp string) error
+	// mutePlayback interrupts the speech the client hears, if any, by muting
+	// the client until the provider's speech ends. It is for a provider that
+	// cannot cancel its reply.
+	mutePlayback(ctx context.Context) error
+	// endPlayback ends the speech the client hears, if any, because the
+	// provider dropped the rest of it. The client may still play some of it.
+	endPlayback(ctx context.Context) error
+	// expectPlayback tells that the provider produced output since endPlayback,
+	// so the audio of a new reply follows.
+	expectPlayback()
 }
 
 // providerPeerSession is a backendSession whose media a provider peer carries.

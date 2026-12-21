@@ -22,6 +22,7 @@ import (
 
 	"github.com/gomodedev/gomode"
 	"github.com/gomodedev/gomode/internal/gptlivetest"
+	"github.com/gomodedev/gomode/internal/gptrealtimetest"
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
@@ -421,6 +422,131 @@ func TestControlSession(t *testing.T) {
 			t.Fatalf("read after close = %v, want a normal close", err)
 		}
 	})
+	t.Run("provider media cancels the reply OpenAI Realtime still plays", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		t.Cleanup(cancel)
+		fake, err := gptrealtimetest.New(testlog.New(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(fake.Close)
+		_, conn := openProviderMediaSession(ctx, t, fake.URL, "gpt-realtime-2.1-mini")
+		var plan voicev3.PeerPlan
+		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindPeerPlan), &plan); err != nil {
+			t.Fatal(err)
+		}
+		// A data channel would let the client command the session.
+		if plan.Remote != voicev3.PeerRemoteProvider || len(plan.DataChannels) != 0 {
+			t.Fatalf("peer.plan = %+v, want the provider without data channels", plan)
+		}
+		client := offerProviderPlan(ctx, t, conn, &plan)
+		expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+		call := <-fake.Calls()
+		if got := call.Session; got.Model != "gpt-realtime-2.1-mini" || len(got.Tools.Names()) != 1 || got.Truncation == nil {
+			t.Fatalf("session = %+v, want the model, the lookup tool and the gateway's truncation", got)
+		}
+		select {
+		case <-call.Connected():
+		case <-ctx.Done():
+			t.Fatal("the client's media did not reach the provider")
+		}
+		client.writeMicAudio(ctx, t, 10)
+		if call.MicrophonePackets() == 0 {
+			t.Fatal("no microphone RTP reached the provider")
+		}
+		call.Speak(500 * time.Millisecond)
+		select {
+		case <-client.remoteAudioEnergy:
+		case err := <-client.mediaErrs:
+			t.Fatal(err)
+		case <-ctx.Done():
+			t.Fatal("no provider audio")
+		}
+
+		// The sideband carries tool calls and usage both ways.
+		for _, ev := range []string{
+			`{"type":"response.created","event_id":"e1","response":{"id":"r1","status":"in_progress"}}`,
+			`{"type":"response.done","event_id":"e2","response":{"id":"r1","status":"completed","output":[{"id":"i1","type":"function_call","status":"completed","call_id":"c1","name":"lookup","arguments":"{}"}],"usage":{"total_tokens":3,"input_tokens":1,"output_tokens":2}}}`,
+		} {
+			if err := call.Send(ctx, ev); err != nil {
+				t.Fatal(err)
+			}
+		}
+		expectKind(t, ctx, conn, voicev3.MessageKindToolCall)
+		var usage voicev3.SessionUsage
+		if err := json.Unmarshal(expectKind(t, ctx, conn, voicev3.MessageKindSessionUsage), &usage); err != nil || usage.Totals.InputTokens == nil || *usage.Totals.InputTokens != 1 || usage.Totals.OutputTokens == nil || *usage.Totals.OutputTokens != 2 {
+			t.Fatalf("session.usage = %+v (%v)", usage, err)
+		}
+		writeMessage(t, ctx, conn, voicev3.ToolResult{Kind: voicev3.MessageKindToolResult, ID: "c1", Name: "lookup", Result: []byte(`{"fact":1}`)})
+		expectCallEvents(ctx, t, call, "conversation.item.create", "response.create")
+
+		// turn.cancel makes OpenAI drop the reply it still plays and the one
+		// queued behind it. The client is not muted, and gets one interrupted.
+		send := func(events ...string) {
+			for _, ev := range events {
+				if err := call.Send(ctx, ev); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		reply := func(id string) []string {
+			return []string{
+				`{"type":"response.created","event_id":"e","response":{"id":"` + id + `","status":"in_progress"}}`,
+				`{"type":"response.output_audio_transcript.done","event_id":"e","response_id":"` + id + `","item_id":"i` + id + `","content_index":0,"transcript":"` + id + `"}`,
+				`{"type":"response.done","event_id":"e","response":{"id":"` + id + `","status":"completed","output":[]}}`,
+			}
+		}
+		started := func(id string) string {
+			return `{"type":"output_audio_buffer.started","event_id":"e","response_id":"` + id + `"}`
+		}
+		// spoken requires the transcript messages of one reply.
+		spoken := func() {
+			expectKind(t, ctx, conn, voicev3.MessageKindTranscriptDelta)
+			expectKind(t, ctx, conn, voicev3.MessageKindAssistantTextDelta)
+		}
+		report := voicev3.PeerPlayback{Kind: voicev3.MessageKindPeerPlayback, PlanID: plan.ID, Audible: true}
+		play := func(levels ...float64) {
+			for _, level := range levels {
+				report.TotalSamplesDuration += 0.1
+				report.TotalAudioEnergy += level * level * 0.1
+				writeMessage(t, ctx, conn, report)
+			}
+		}
+		send(started("r2"))
+		send(reply("r2")...)
+		send(reply("r3")...)
+		spoken()
+		spoken()
+		play(0, 0.3)
+		expectKind(t, ctx, conn, voicev3.MessageKindSpeechStarted)
+		writeMessage(t, ctx, conn, voicev3.TurnCancel{Kind: voicev3.MessageKindTurnCancel})
+		expectCallEvents(ctx, t, call, "response.cancel", "output_audio_buffer.clear")
+		// Both replies finished generating, so OpenAI rejects response.cancel.
+		send(`{"type":"error","event_id":"e","error":{"type":"invalid_request_error","code":"response_cancel_not_active","message":"m","event_id":"genai_cancel_0"}}`, `{"type":"output_audio_buffer.cleared","event_id":"e","response_id":"r2"}`)
+		expectKind(t, ctx, conn, voicev3.MessageKindSpeechEnded)
+		expectKind(t, ctx, conn, voicev3.MessageKindInterrupted)
+		// The client still plays r2, with a pause. The next reply starts 0.6 s
+		// after the cancel: the client hears it. A speech.started for r2, a
+		// second interrupted or a peer.output would precede these messages.
+		play(0.3, 0, 0.3, 0.05)
+		// The gateway takes client messages in order, so it read the reports
+		// once this one reaches the provider.
+		writeMessage(t, ctx, conn, voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "go on"})
+		expectCallEvents(ctx, t, call, "conversation.item.create", "response.create")
+		send(reply("r4")...)
+		spoken()
+		play(0, 0.3)
+		expectKind(t, ctx, conn, voicev3.MessageKindSpeechStarted)
+
+		// session.close hangs up.
+		writeMessage(t, ctx, conn, voicev3.SessionClose{Kind: voicev3.MessageKindSessionClose})
+		select {
+		case <-call.Closed():
+		case <-ctx.Done():
+			t.Fatal("the call did not hang up")
+		}
+	})
 	t.Run("webrtc holds a turn the backend starts before session.ready", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -593,12 +719,20 @@ func newProviderMediaSession(ctx context.Context, t *testing.T) (fake *gptlivete
 		t.Fatal(err)
 	}
 	t.Cleanup(fake.Close)
-	endpoint, err := neturl.Parse(fake.URL)
+	url, conn = openProviderMediaSession(ctx, t, fake.URL, "gpt-live-1.2")
+	return fake, url, conn
+}
+
+// openProviderMediaSession opens a control session on a provider-media choice
+// of an OpenAI model served at origin, and sends session.setup with one tool.
+// It returns the control URL for resume.
+func openProviderMediaSession(ctx context.Context, t *testing.T, origin, model string) (url string, conn *websocket.Conn) {
+	endpoint, err := neturl.Parse(origin)
 	if err != nil {
 		t.Fatal(err)
 	}
 	backend := &realtimeFixtureBackend{
-		log: testlog.New(t), provider: "openai", apiKey: "test-key", model: "gpt-live-1.2", peerMedia: true,
+		log: testlog.New(t), provider: "openai", apiKey: "test-key", model: model, peerMedia: true,
 		endpoint: endpoint,
 	}
 	bridge := newTestBridge(ctx, t, backend)
@@ -611,7 +745,7 @@ func newProviderMediaSession(ctx context.Context, t *testing.T) (fake *gptlivete
 		Kind: voicev3.MessageKindSessionSetup, Voice: voicev3.VoiceConfig{Language: "en-US"},
 		Tools: []voicev3.ToolDeclaration{{Name: "lookup", Description: "Looks up a fact.", Parameters: []byte(`{"type":"object"}`)}},
 	})
-	return fake, url, conn
+	return url, conn
 }
 
 // readProviderPlan reads the provider plan, which lists the oai-events
@@ -631,6 +765,36 @@ func readProviderPlan(ctx context.Context, t *testing.T, conn *websocket.Conn) v
 // offers it, applies the answer, and returns the peer and the provider
 // session the offer created.
 func answerProviderPlan(ctx context.Context, t *testing.T, fake *gptlivetest.Server, conn *websocket.Conn, plan *voicev3.PeerPlan) (*voiceRTCTestSession, *gptlivetest.Session) {
+	client := offerProviderPlan(ctx, t, conn, plan)
+	select {
+	case live := <-fake.Sessions():
+		return client, live
+	case <-ctx.Done():
+		t.Fatal("no provider session")
+		return nil, nil
+	}
+}
+
+// expectCallEvents reads the sideband events the gateway sent and requires
+// their types, in order.
+func expectCallEvents(ctx context.Context, t *testing.T, call *gptrealtimetest.Call, types ...string) {
+	for _, want := range types {
+		b, err := call.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ev struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(b, &ev); err != nil || ev.Type != want {
+			t.Fatalf("sideband event %s, want %s", b, want)
+		}
+	}
+}
+
+// offerProviderPlan opens the plan's client peer with its data channels,
+// offers it, applies the answer, and returns the peer.
+func offerProviderPlan(ctx context.Context, t *testing.T, conn *websocket.Conn, plan *voicev3.PeerPlan) *voiceRTCTestSession {
 	client := newControlPeerClient(t)
 	for _, ch := range plan.DataChannels {
 		if _, err := client.pc.CreateDataChannel(ch.Label, nil); err != nil {
@@ -645,11 +809,5 @@ func answerProviderPlan(ctx context.Context, t *testing.T, fake *gptlivetest.Ser
 	if err := client.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case live := <-fake.Sessions():
-		return client, live
-	case <-ctx.Done():
-		t.Fatal("no provider session")
-		return nil, nil
-	}
+	return client
 }

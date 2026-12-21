@@ -92,6 +92,10 @@ per provider response; the provider starts the continuation. Verify setup
 options against `providers/openaibase` when changing transcription or turn
 detection.
 
+Test provider media against `internal/gptrealtimetest`. `OPENAI_API_KEY=... go test -v -tags smoke -run
+TestSmokeGPTRealtimeProviderMedia ./voicegateway/voicertc/` runs a billed
+session.
+
 ## GPT-Live Protocol
 
 genai opens `gpt-live-*` conversation models over OpenAI's full-duplex

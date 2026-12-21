@@ -25,6 +25,7 @@ import (
 
 	"github.com/gomodedev/gomode/internal/geminilivetest"
 	"github.com/gomodedev/gomode/internal/gptlivetest"
+	"github.com/gomodedev/gomode/internal/gptrealtimetest"
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/voicegateway"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
@@ -165,21 +166,13 @@ func TestIntegrationBrowserControlSession(t *testing.T) {
 			t.Fatalf("session = %+v, want one plan whose peer kept carrying audio across resume", v)
 		}
 	})
-	t.Run("provider media", func(t *testing.T) {
-		t.Parallel()
-		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-		t.Cleanup(cancel)
-		fake, err := gptlivetest.New(testlog.New(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(fake.Close)
-		endpoint, err := url.Parse(fake.URL)
+	providerMedia := func(ctx context.Context, t *testing.T, origin, model string, channels []string, speak func()) {
+		endpoint, err := url.Parse(origin)
 		if err != nil {
 			t.Fatal(err)
 		}
 		backend := &realtimeFixtureBackend{
-			log: testlog.New(t), provider: "openai", apiKey: "test-key", model: "gpt-live-1.2", peerMedia: true,
+			log: testlog.New(t), provider: "openai", apiKey: "test-key", model: model, peerMedia: true,
 			endpoint: endpoint,
 		}
 		srv := newBrowserGateway(t, newTestBridge(ctx, t, backend))
@@ -187,23 +180,7 @@ func TestIntegrationBrowserControlSession(t *testing.T) {
 		// connects; the page reports playback until the gateway ends speech.
 		var wg sync.WaitGroup
 		t.Cleanup(wg.Wait)
-		wg.Go(func() {
-			select {
-			case sess, ok := <-fake.Sessions():
-				if !ok {
-					return
-				}
-				for _, ch := range []<-chan struct{}{sess.Attached(), sess.Connected()} {
-					select {
-					case <-ch:
-					case <-ctx.Done():
-						return
-					}
-				}
-				sess.Speak(time.Second)
-			case <-ctx.Done():
-			}
-		})
+		wg.Go(speak)
 		c := newDTXBrowser(ctx, t)
 		c.navigate(srv.URL)
 		var res struct {
@@ -225,8 +202,8 @@ func TestIntegrationBrowserControlSession(t *testing.T) {
 			t.Fatalf("browser session failed: %s", res.ExceptionDetails)
 		}
 		t.Logf("%d playback reports, last %v", v.Reports, v.Last)
-		if len(v.Channels) != 1 || v.Channels[0] != "oai-events" {
-			t.Errorf("plan data channels = %q, want the provider's oai-events", v.Channels)
+		if !slices.Equal(v.Channels, channels) {
+			t.Errorf("plan data channels = %q, want %q", v.Channels, channels)
 		}
 		if len(v.Events) != 2 || v.Events[0] != string(voicev3.MessageKindSpeechStarted) || v.Events[1] != string(voicev3.MessageKindSpeechEnded) {
 			t.Errorf("speech events = %q, want started then ended", v.Events)
@@ -242,6 +219,44 @@ func TestIntegrationBrowserControlSession(t *testing.T) {
 		if v.Last["totalSamplesReceived"] == 0 || v.Last["totalAudioEnergy"] == 0 {
 			t.Errorf("last report = %v, want received audio with energy", v.Last)
 		}
+	}
+	t.Run("provider media", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+		t.Cleanup(cancel)
+		fake, err := gptlivetest.New(testlog.New(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(fake.Close)
+		providerMedia(ctx, t, fake.URL, "gpt-live-1.2", []string{"oai-events"}, func() {
+			select {
+			case sess, ok := <-fake.Sessions():
+				if ok && awaitAll(ctx, sess.Attached(), sess.Connected()) {
+					sess.Speak(time.Second)
+				}
+			case <-ctx.Done():
+			}
+		})
+	})
+	t.Run("provider media without data channel", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+		t.Cleanup(cancel)
+		fake, err := gptrealtimetest.New(testlog.New(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(fake.Close)
+		providerMedia(ctx, t, fake.URL, "gpt-realtime-2.1-mini", nil, func() {
+			select {
+			case call, ok := <-fake.Calls():
+				if ok && awaitAll(ctx, call.Attached(), call.Connected()) {
+					call.Speak(time.Second)
+				}
+			case <-ctx.Done():
+			}
+		})
 	})
 	t.Run("provider relay", func(t *testing.T) {
 		t.Parallel()
@@ -556,6 +571,19 @@ const browserMediaResume = `(async () => {
     source.stop(); await ac.close();
   }
 })()`
+
+// awaitAll waits until every channel is closed, and reports whether that came
+// before ctx ended.
+func awaitAll(ctx context.Context, channels ...<-chan struct{}) bool {
+	for _, ch := range channels {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
+}
 
 // browserProviderPlayback opens a provider media plan the way a client does:
 // it creates the plan's data channels, plays the remote audio, and reports

@@ -275,13 +275,13 @@ func (p attachedPeer) Session(context.Context, genai.RealtimeRelay) (genai.Realt
 // slow client's would.
 type peerSink struct {
 	captureSink
+	// providerPeerSink is nil: a test that uses it otherwise panics.
+	providerPeerSink
 
 	calls []string
 }
 
 func (s *peerSink) backendReady(context.Context) { s.calls = append(s.calls, "ready") }
-
-func (*peerSink) planProviderPeer(context.Context, []voicev3.PeerDataChannel) error { return nil }
 
 func (s *peerSink) answerProviderPeer(_ context.Context, planID, _ string) error {
 	synctest.Wait()

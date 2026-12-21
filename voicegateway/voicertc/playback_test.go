@@ -235,12 +235,108 @@ func TestProviderPlayback(t *testing.T) {
 				t.Fatalf("next speech: %v", got)
 			}
 		})
+		t.Run("mute outlasts a dropped reply", func(t *testing.T) {
+			t.Parallel()
+			pb := newPlayback()
+			feed(pb, 0, 1)
+			feed(pb, 0.2, 2)
+			pb.p.cancel()
+			if got := pb.p.drop(); len(got) != 0 {
+				t.Fatalf("drop: %v", kinds(got))
+			}
+			// The dropped reply pauses: the mute holds until the new one follows.
+			if got := slices.Concat(feed(pb, 0.2, 2), feed(pb, 0, 1), feed(pb, 0.2, 2)); len(got) != 0 {
+				t.Fatalf("buffered audio: %v", got)
+			}
+			pb.p.replying = true
+			if got := feed(pb, 0, 1); !slices.Equal(got, []string{"peer.output unmuted"}) {
+				t.Fatalf("quiet: %v", got)
+			}
+		})
 		t.Run("silence is not cancelled", func(t *testing.T) {
 			t.Parallel()
 			pb := newPlayback()
 			feed(pb, 0, 3)
 			if got := pb.p.cancel(); len(got) != 0 {
 				t.Fatalf("cancel: %v", got)
+			}
+		})
+	})
+	t.Run("drop", func(t *testing.T) {
+		t.Parallel()
+		// spoken returns the playback of a reply that the provider dropped.
+		spoken := func(t *testing.T) *playback {
+			pb := newPlayback()
+			feed(pb, 0, 1)
+			feed(pb, 0.2, 2)
+			if got := kinds(pb.p.drop()); !slices.Equal(got, []string{"speech.ended"}) {
+				t.Fatalf("drop: %v", got)
+			}
+			return pb
+		}
+		t.Run("next reply is heard well within a second", func(t *testing.T) {
+			t.Parallel()
+			pb := spoken(t)
+			// The client's jitter buffer still plays the dropped reply.
+			if got := feed(pb, 0.2, 3); len(got) != 0 {
+				t.Fatalf("buffered audio: %v", got)
+			}
+			pb.p.replying = true
+			if got := feed(pb, 0, 1); len(got) != 0 {
+				t.Fatalf("quiet: %v", got)
+			}
+			if got := feed(pb, 0.2, 1); !slices.Equal(got, []string{"speech.started"}) {
+				t.Fatalf("next reply: %v", got)
+			}
+		})
+		t.Run("pause in the dropped reply", func(t *testing.T) {
+			t.Parallel()
+			pb := spoken(t)
+			if got := slices.Concat(feed(pb, 0.2, 1), feed(pb, 0, 2), feed(pb, 0.2, 3)); len(got) != 0 {
+				t.Fatalf("buffered audio: %v", got)
+			}
+			// Without news of a reply, the tail bounds the wait.
+			if got := feed(pb, 0, 6); len(got) != 0 {
+				t.Fatalf("quiet: %v", got)
+			}
+			if got := feed(pb, 0.2, 1); !slices.Equal(got, []string{"speech.started"}) {
+				t.Fatalf("next reply: %v", got)
+			}
+		})
+		t.Run("next reply without a quiet interval", func(t *testing.T) {
+			t.Parallel()
+			pb := spoken(t)
+			pb.p.replying = true
+			// Twelve reports: ten 0.1 s intervals may sum below 1.
+			if got := feed(pb, 0.2, 12); !slices.Equal(got, []string{"speech.started"}) {
+				t.Fatalf("next reply: %v", got)
+			}
+		})
+		t.Run("before the first loud report", func(t *testing.T) {
+			t.Parallel()
+			pb := newPlayback()
+			feed(pb, 0, 3)
+			if got := pb.p.drop(); len(got) != 0 {
+				t.Fatalf("drop: %v", kinds(got))
+			}
+			if got := slices.Concat(feed(pb, 0.2, 3), feed(pb, 0, 1), feed(pb, 0.2, 1)); len(got) != 0 {
+				t.Fatalf("buffered audio: %v", got)
+			}
+			pb.p.replying = true
+			feed(pb, 0, 1)
+			if got := feed(pb, 0.2, 1); !slices.Equal(got, []string{"speech.started"}) {
+				t.Fatalf("next reply: %v", got)
+			}
+		})
+		t.Run("a second drop forgets the reply it dropped", func(t *testing.T) {
+			t.Parallel()
+			pb := spoken(t)
+			pb.p.replying = true
+			if got := pb.p.drop(); len(got) != 0 {
+				t.Fatalf("second drop: %v", kinds(got))
+			}
+			if got := slices.Concat(feed(pb, 0, 1), feed(pb, 0.2, 2)); len(got) != 0 {
+				t.Fatalf("buffered audio: %v", got)
 			}
 		})
 	})

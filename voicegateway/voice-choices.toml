@@ -40,8 +40,8 @@
 # - "provider": over WebRTC between the client and the provider, while the
 #   gateway keeps the API key, posts the client's offer, and runs tools and
 #   context. The gateway refuses to start when the provider does not accept
-#   WebRTC peers for the model; OpenAI accepts them for gpt-live-* models,
-#   and Gemini for gemini-live-duplex-* models.
+#   WebRTC peers for the model; OpenAI accepts them for gpt-realtime-* and
+#   gpt-live-* models, and Gemini for gemini-live-duplex-* models.
 #
 # Prices checked 2026-11-05: USD, uncached input and output.
 
@@ -101,6 +101,8 @@ label = "GPT Realtime mini"
 provider = "openai"
 model = "gpt-realtime-2.1-mini"
 effort = "low"
+# Uncomment to stream audio straight to OpenAI instead of through the gateway.
+#media = "provider"
 
 [[realtime]]
 id = "gpt-realtime"
@@ -110,6 +112,8 @@ label = "GPT Realtime ($)"
 provider = "openai"
 model = "gpt-realtime-2.1"
 effort = "low"
+# Uncomment to stream audio straight to OpenAI instead of through the gateway.
+#media = "provider"
 
 [[realtime]]
 id = "gpt-live"

@@ -126,53 +126,34 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) newSession(req *openairesponses.LiveCreateRequest) (*Session, string, error) {
-	pc, err := s.api.NewPeerConnection(webrtc.Configuration{})
+	voice, err := rtctest.NewVoice(s.log, "gpt-live")
 	if err != nil {
 		return nil, "", err
 	}
-	voice, err := rtctest.NewVoice(s.log, "gpt-live")
+	peer, err := rtctest.NewPeer(s.api, voice)
 	if err != nil {
-		return nil, "", errors.Join(err, pc.Close())
-	}
-	if _, err := pc.AddTrack(voice.Track); err != nil {
 		voice.Close()
-		return nil, "", errors.Join(err, pc.Close())
+		return nil, "", err
 	}
 	sess := &Session{
-		ID:        "live_" + strconv.FormatInt(s.next.Add(1), 10),
-		Request:   *req,
-		log:       s.log,
-		pc:        pc,
-		voice:     voice,
-		connected: make(chan struct{}),
-		attached:  make(chan struct{}),
-		closed:    make(chan struct{}),
-		frames:    make(chan []byte, 64),
+		ID:       "live_" + strconv.FormatInt(s.next.Add(1), 10),
+		Request:  *req,
+		log:      s.log,
+		peer:     peer,
+		voice:    voice,
+		attached: make(chan struct{}),
+		closed:   make(chan struct{}),
+		frames:   make(chan []byte, 64),
 	}
-	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
-		if state == webrtc.PeerConnectionStateConnected {
-			sess.connectOnce.Do(func() { close(sess.connected) })
-		}
-	})
-	pc.OnTrack(func(t *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
-		sess.wg.Go(func() {
-			for {
-				if _, _, err := t.ReadRTP(); err != nil {
-					return
-				}
-				sess.mic.Add(1)
-			}
-		})
-	})
-	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
+	peer.PC.OnDataChannel(func(dc *webrtc.DataChannel) {
 		sess.mu.Lock()
 		sess.channels = append(sess.channels, dc.Label())
 		sess.mu.Unlock()
 	})
-	answer, err := rtctest.Answer(pc, req.Transport.SDP)
+	answer, err := peer.Answer(req.Transport.SDP)
 	if err != nil {
 		voice.Close()
-		return nil, "", errors.Join(err, pc.Close())
+		return nil, "", errors.Join(err, peer.Close())
 	}
 	s.mu.Lock()
 	s.byID[sess.ID] = sess
@@ -208,19 +189,13 @@ type Session struct {
 	// Request is the session creation request, with the client's offer.
 	Request openairesponses.LiveCreateRequest
 
-	log         *slog.Logger
-	pc          *webrtc.PeerConnection
-	voice       *rtctest.Voice
-	connected   chan struct{}
-	connectOnce sync.Once
-	attached    chan struct{}
-	attachOnce  sync.Once
-	closed      chan struct{}
-	closeOnce   sync.Once
-	frames      chan []byte
-	stopOnce    sync.Once
-	wg          sync.WaitGroup
-	mic         atomic.Int64
+	log      *slog.Logger
+	peer     *rtctest.Peer
+	voice    *rtctest.Voice
+	attached chan struct{}
+	closed   chan struct{}
+	frames   chan []byte
+	stopOnce sync.Once
 	// seconds is the usage session.closed reports.
 	seconds atomic.Int64
 
@@ -230,9 +205,9 @@ type Session struct {
 }
 
 // Connected is closed once the client's peer connection connects.
-func (s *Session) Connected() <-chan struct{} { return s.connected }
+func (s *Session) Connected() <-chan struct{} { return s.peer.Connected() }
 
-// Attached is closed once the sideband attaches.
+// Attached is closed once the sideband attaches. A session takes one.
 func (s *Session) Attached() <-chan struct{} { return s.attached }
 
 // Closed is closed once the sideband asked to close the session and got
@@ -240,7 +215,7 @@ func (s *Session) Attached() <-chan struct{} { return s.attached }
 func (s *Session) Closed() <-chan struct{} { return s.closed }
 
 // MicrophonePackets counts the RTP packets of the client's microphone.
-func (s *Session) MicrophonePackets() int64 { return s.mic.Load() }
+func (s *Session) MicrophonePackets() int64 { return s.peer.MicrophonePackets() }
 
 // DataChannels lists the labels of the data channels the client opened.
 func (s *Session) DataChannels() []string {
@@ -292,7 +267,7 @@ func (s *Session) serve(ctx context.Context, ws *websocket.Conn) {
 	if err := ws.Write(ctx, websocket.MessageText, []byte(started)); err != nil {
 		return
 	}
-	s.attachOnce.Do(func() { close(s.attached) })
+	close(s.attached)
 	defer close(s.frames)
 	for {
 		_, b, err := ws.Read(ctx)
@@ -314,7 +289,7 @@ func (s *Session) serve(ctx context.Context, ws *websocket.Conn) {
 		if ev.Type == string(openairesponses.LiveEventSessionClose) {
 			closed := fmt.Sprintf(`{"type":"session.closed","event_id":"closed","reason":"close_requested","session":{"id":%q,"model":%q,"status":"active","audio":{}},"usage":{"seconds":%d}}`, s.ID, s.Request.Session.Model, s.seconds.Load())
 			_ = ws.Write(ctx, websocket.MessageText, []byte(closed))
-			s.closeOnce.Do(func() { close(s.closed) })
+			close(s.closed)
 			_ = ws.Close(websocket.StatusNormalClosure, "")
 			s.stop()
 			return
@@ -326,7 +301,7 @@ func (s *Session) serve(ctx context.Context, ws *websocket.Conn) {
 func (s *Session) stop() {
 	s.stopOnce.Do(func() {
 		s.voice.Close()
-		_ = s.pc.Close()
+		_ = s.peer.Close()
 		s.mu.Lock()
 		ws := s.ws
 		s.mu.Unlock()
@@ -334,5 +309,4 @@ func (s *Session) stop() {
 			_ = ws.CloseNow()
 		}
 	})
-	s.wg.Wait()
 }

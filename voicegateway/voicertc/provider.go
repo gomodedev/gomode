@@ -258,12 +258,15 @@ type realtimeBridgeSession struct {
 	// ended is the reason of the provider's session.closed, once received.
 	ended             string
 	assistantSpeaking bool
-	inputTranscript   realtimeTranscript
-	outputTranscript  realtimeTranscript
-	tools             gatewayRealtimeTools
-	sendMu            sync.Mutex
-	audioMu           sync.Mutex
-	audioGate         realtimeAudioGate
+	// interrupted reports that a provider-media session sent interrupted and
+	// the assistant produced no output since.
+	interrupted      bool
+	inputTranscript  realtimeTranscript
+	outputTranscript realtimeTranscript
+	tools            gatewayRealtimeTools
+	sendMu           sync.Mutex
+	audioMu          sync.Mutex
+	audioGate        realtimeAudioGate
 }
 
 // send serializes every provider write so microphone chunks, user turns and
@@ -334,7 +337,7 @@ func (s *realtimeBridgeSession) acceptClientMessage(ctx context.Context, data []
 		return fmt.Errorf("decode gateway message: %w", err)
 	}
 	if env.Kind == voicev3.MessageKindTurnCancel {
-		return nil
+		return s.cancelTurn(ctx)
 	}
 	if env.Kind == voicev3.MessageKindSessionClose {
 		s.end()
@@ -390,6 +393,22 @@ func (s *realtimeBridgeSession) acceptClientMessage(ctx context.Context, data []
 		return fmt.Errorf("unsupported gateway message kind %q", env.Kind)
 	}
 	return s.send(ctx, input)
+}
+
+// cancelTurn stops the reply of a provider-media session. The provider cancels
+// it when it can, and its RealtimeEventInterrupted then reports the
+// interruption. Otherwise the client is muted until the reply ends.
+func (s *realtimeBridgeSession) cancelTurn(ctx context.Context) error {
+	s.mu.Lock()
+	rt, sink := s.realtime, s.peerSink
+	s.mu.Unlock()
+	if rt == nil || sink == nil {
+		return nil
+	}
+	if rt.Info().Capabilities.CancelResponse {
+		return s.send(ctx, genai.RealtimeCancel{})
+	}
+	return sink.mutePlayback(ctx)
 }
 
 // acceptPeerData hands a client's peer.data to the provider session through
@@ -889,6 +908,17 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 		s.resumable = false
 	}
 	switch event.Kind {
+	case genai.RealtimeEventContentReasoning, genai.RealtimeEventContentText, genai.RealtimeEventContentToolCalls, genai.RealtimeEventTranscriptOutput:
+		if s.interrupted {
+			s.interrupted = false
+			s.mu.Lock()
+			sink := s.peerSink
+			s.mu.Unlock()
+			sink.expectPlayback()
+		}
+	default:
+	}
+	switch event.Kind {
 	case genai.RealtimeEventUsage:
 		// Unidentified reports retain session totals without guessing which
 		// transcript entry owns them.
@@ -939,6 +969,20 @@ func (s *realtimeBridgeSession) handleEvent(event *genai.RealtimeEvent) error {
 		// then toolCall.
 		out = append(out, mustGatewayServerMessage(&voicev3.UserSpeechStarted{Kind: voicev3.MessageKindUserSpeechStarted}))
 	case genai.RealtimeEventInterrupted:
+		s.mu.Lock()
+		sink := s.peerSink
+		s.mu.Unlock()
+		if sink != nil {
+			if err := sink.endPlayback(s.ctx); err != nil {
+				return err
+			}
+			// The provider reports each reply whose audio it dropped: the client
+			// needs one interruption for all of them.
+			if s.interrupted {
+				break
+			}
+			s.interrupted = true
+		}
 		s.sink.clearAssistantAudio()
 		s.assistantSpeaking = false
 		out = append(out, mustGatewayServerMessage(&voicev3.Interrupted{Kind: voicev3.MessageKindInterrupted}))

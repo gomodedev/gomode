@@ -239,46 +239,28 @@ func (in *Interaction) Read(ctx context.Context) ([]byte, error) {
 // attach answers offer with a new leg, which replaces the current one: an
 // interaction allows one transport at a time.
 func (in *Interaction) attach(api *webrtc.API, offer string) (string, error) {
-	pc, err := api.NewPeerConnection(webrtc.Configuration{})
+	peer, err := rtctest.NewPeer(api, in.voice)
 	if err != nil {
 		return "", err
 	}
-	if _, err := pc.AddTrack(in.voice.Track); err != nil {
-		return "", errors.Join(err, pc.Close())
-	}
 	ordered := true
-	dc, err := pc.CreateDataChannel(eventsLabel, &webrtc.DataChannelInit{Ordered: &ordered})
+	dc, err := peer.PC.CreateDataChannel(eventsLabel, &webrtc.DataChannelInit{Ordered: &ordered})
 	if err != nil {
-		return "", errors.Join(err, pc.Close())
+		return "", errors.Join(err, peer.Close())
 	}
 	in.mu.Lock()
 	if in.stopped {
 		in.mu.Unlock()
-		return "", errors.Join(errors.New("interaction completed"), pc.Close())
+		return "", errors.Join(errors.New("interaction completed"), peer.Close())
 	}
-	leg := &Leg{pc: pc, dc: dc, connected: make(chan struct{}), opened: make(chan struct{})}
+	leg := &Leg{peer: peer, dc: dc, opened: make(chan struct{})}
 	previous := in.current
 	in.current = leg
 	in.mu.Unlock()
 	if previous != nil {
 		previous.close()
 	}
-	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
-		if state == webrtc.PeerConnectionStateConnected {
-			leg.connectOnce.Do(func() { close(leg.connected) })
-		}
-	})
-	pc.OnTrack(func(t *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
-		in.wg.Go(func() {
-			for {
-				if _, _, err := t.ReadRTP(); err != nil {
-					return
-				}
-				leg.mic.Add(1)
-			}
-		})
-	})
-	pc.OnDataChannel(func(d *webrtc.DataChannel) {
+	peer.PC.OnDataChannel(func(d *webrtc.DataChannel) {
 		leg.mu.Lock()
 		leg.channels = append(leg.channels, d.Label())
 		if d.Label() == eventsLabel {
@@ -290,12 +272,12 @@ func (in *Interaction) attach(api *webrtc.API, offer string) (string, error) {
 		}
 	})
 	dc.OnOpen(func() {
-		leg.openOnce.Do(func() { close(leg.opened) })
+		close(leg.opened)
 		if err := dc.Send([]byte(`{"event_type":"interaction.connected"}`)); err != nil {
 			in.log.Warn("geminilivetest: send", "err", err)
 		}
 	})
-	answer, err := rtctest.Answer(pc, offer)
+	answer, err := peer.Answer(offer)
 	if err != nil {
 		leg.close()
 		return "", err
@@ -350,14 +332,9 @@ func (in *Interaction) stop() {
 
 // Leg is one client peer connection of an interaction.
 type Leg struct {
-	pc          *webrtc.PeerConnection
-	dc          *webrtc.DataChannel
-	connected   chan struct{}
-	connectOnce sync.Once
-	opened      chan struct{}
-	openOnce    sync.Once
-	closeOnce   sync.Once
-	mic         atomic.Int64
+	peer   *rtctest.Peer
+	dc     *webrtc.DataChannel
+	opened chan struct{}
 
 	mu       sync.Mutex
 	channels []string
@@ -366,10 +343,10 @@ type Leg struct {
 }
 
 // Connected is closed once the client's peer connection connects.
-func (l *Leg) Connected() <-chan struct{} { return l.connected }
+func (l *Leg) Connected() <-chan struct{} { return l.peer.Connected() }
 
 // MicrophonePackets counts the RTP packets of the client's microphone.
-func (l *Leg) MicrophonePackets() int64 { return l.mic.Load() }
+func (l *Leg) MicrophonePackets() int64 { return l.peer.MicrophonePackets() }
 
 // DataChannels lists the labels of the data channels the client opened.
 func (l *Leg) DataChannels() []string {
@@ -390,7 +367,7 @@ func (l *Leg) send(ctx context.Context, event []byte) error {
 
 // close closes the leg's peer connection.
 func (l *Leg) close() {
-	l.closeOnce.Do(func() { _ = l.pc.Close() })
+	_ = l.peer.Close()
 }
 
 // readJSON decodes r's body, which genai gzips.

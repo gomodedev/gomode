@@ -64,8 +64,8 @@ const (
 	// provider over WebRTC, while the gateway keeps the provider's key, posts
 	// the client's offer and controls the conversation. The gateway checks at
 	// startup that the provider accepts WebRTC peers for the model: genai's
-	// openai provider does for gpt-live-* models, and its gemini provider for
-	// gemini-live-duplex-* models.
+	// openai provider does for gpt-realtime-* and gpt-live-* models, and its
+	// gemini provider for gemini-live-duplex-* models.
 	RealtimeMediaProvider RealtimeMedia = "provider"
 )
 

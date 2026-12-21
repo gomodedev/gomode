@@ -1,4 +1,4 @@
-// Package rtctest supplies the WebRTC media of fake provider endpoints: an answering Pion API and a voice that streams Opus silence or a tone in real time.
+// Package rtctest supplies the WebRTC media of fake provider endpoints: an answering Pion API, the provider's peer, and a voice that streams Opus silence or a tone in real time.
 package rtctest
 
 import (
@@ -157,22 +157,4 @@ func (r *redirect) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone.URL = &u
 	clone.Host = r.host
 	return r.base.RoundTrip(clone)
-}
-
-// Answer applies offer to pc and returns pc's answer once ICE gathering
-// completes: providers do not trickle candidates.
-func Answer(pc *webrtc.PeerConnection, offer string) (string, error) {
-	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer}); err != nil {
-		return "", err
-	}
-	answer, err := pc.CreateAnswer(nil)
-	if err != nil {
-		return "", err
-	}
-	gathered := webrtc.GatheringCompletePromise(pc)
-	if err := pc.SetLocalDescription(answer); err != nil {
-		return "", err
-	}
-	<-gathered
-	return pc.LocalDescription().SDP, nil
 }

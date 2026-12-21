@@ -1642,15 +1642,6 @@ func (s *session) acceptClientMessage(ctx context.Context, backend backendSessio
 			s.log.DebugContext(ctx, "voicertc: provider playback", "session", s.id, "level", s.playback.level, "duration", s.playback.interval, "loud", s.playback.loud, "audible", msg.Audible)
 		}
 		return s.sendPlaybackMessages(ctx, msgs)
-	case voicev3.MessageKindTurnCancel:
-		if s.providerMedia {
-			s.playbackMu.Lock()
-			err := s.sendPlaybackMessages(ctx, s.playback.cancel())
-			s.playbackMu.Unlock()
-			if err != nil {
-				return err
-			}
-		}
 	case voicev3.MessageKindPeerData:
 		if !s.providerMedia {
 			return errors.New("peer.data outside a provider media session")
@@ -1742,6 +1733,27 @@ func (s *session) acceptProviderOffer(ctx context.Context, backend backendSessio
 func (s *session) answerProviderPeer(ctx context.Context, planID, sdp string) error {
 	s.log.InfoContext(ctx, "voicertc: provider peer answered", "session", s.id, "plan", planID)
 	return s.sendGatewayMessage(ctx, mustGatewayServerMessage(&voicev3.PeerAnswer{Kind: voicev3.MessageKindPeerAnswer, PlanID: planID, SDP: sdp}))
+}
+
+// mutePlayback implements providerPeerSink.
+func (s *session) mutePlayback(ctx context.Context) error {
+	s.playbackMu.Lock()
+	defer s.playbackMu.Unlock()
+	return s.sendPlaybackMessages(ctx, s.playback.cancel())
+}
+
+// endPlayback implements providerPeerSink.
+func (s *session) endPlayback(ctx context.Context) error {
+	s.playbackMu.Lock()
+	defer s.playbackMu.Unlock()
+	return s.sendPlaybackMessages(ctx, s.playback.drop())
+}
+
+// expectPlayback implements providerPeerSink.
+func (s *session) expectPlayback() {
+	s.playbackMu.Lock()
+	defer s.playbackMu.Unlock()
+	s.playback.replying = true
 }
 
 // sendPlaybackMessages sends msgs, the messages that playback derived.

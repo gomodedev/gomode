@@ -310,8 +310,8 @@ github.com/maratori/testpackage v1.1.2 h1:ffDSh+AgqluCLMXhM19f/cpvQAKygKAJXFl9aU
 github.com/maratori/testpackage v1.1.2/go.mod h1:8F24GdVDFW5Ew43Et02jamrVMNXLUNaOynhDssITGfc=
 github.com/maruel/apisdkgen v0.5.2-0.20261220190454-6badf071f92f h1:ddJVJzJTuVT/AYbSOQONk9WhG/q8Pe8F6nsU6hEeblM=
 github.com/maruel/apisdkgen v0.5.2-0.20261220190454-6badf071f92f/go.mod h1:fD8p2UabHDmDWuhJi5Z6SFkntDOti2OSf3w2pCMf1ss=
-github.com/maruel/genai v0.12.2-0.20261220215243-17c78a849b36 h1:xYEs+R75fLW/UkYCsBre/rovS+KJn/5sBQsHSZcp9iM=
-github.com/maruel/genai v0.12.2-0.20261220215243-17c78a849b36/go.mod h1:DgpQL9RJRqzrM/27fWKY8cnyWaDxZ58mViRPu9DttWI=
+github.com/maruel/genai v0.12.2-0.20261221034044-deb6d22cc496 h1:aZOwu8Cf5gvwOw7SXz8h5XEO9u2ahUUczyrfKfWR35k=
+github.com/maruel/genai v0.12.2-0.20261221034044-deb6d22cc496/go.mod h1:DgpQL9RJRqzrM/27fWKY8cnyWaDxZ58mViRPu9DttWI=
 github.com/maruel/genaipy v0.3.0 h1:0pZvg3lCAyhnc3TTkjXYP8XVJ2X1jyy/qEUzRQCVIqc=
 github.com/maruel/genaipy v0.3.0/go.mod h1:0jo82e0YgQNb6CoxyhhEWEW/exCbRaA58lj1E2scDBg=
 github.com/maruel/httpjson v0.6.0 h1:eMZfLO0yldUiusEZBSFYJ6mamLQ56EKCGuz1B/ZuWC0=
