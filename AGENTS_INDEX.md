@@ -1,0 +1,47 @@
+# File index
+
+Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
+
+- `.custom-gcl.yml`: Build the golangci-lint binary with the shared project linters.
+- `.github/AGENTS_INDEX.md`: GitHub CI workflows
+- `.golangci.yml`: Static analysis and formatting rules for the Go code.
+- `AGENTS.md`: Go Mode
+- `Makefile`: Build and verification targets for the standalone Go Mode contracts and shell.
+- `README.md`: Go Mode
+- `RELEASE_NOTES.md`: Pending Go Mode release notes
+- `android/AGENTS_INDEX.md`: Android Shell
+- `autoupdate/AGENTS_INDEX.md`: Auto-update Go server package
+- `cmd/AGENTS_INDEX.md`: Go installable executables
+- `context.go`: Defines private conversation resource ordering and invalidation routing independently of model content.
+- `contrib/AGENTS_INDEX.md`: Installation support files
+- `devicelogin/AGENTS_INDEX.md`: Pairs an unauthenticated browser with an explicitly approving signed-in user
+- `discovery.go`: Root package overview: discovery manifest well-known settings path, host and voicegateway import boundaries
+- `display.go`: Defines the display extension through which a Go Mode client declares its connected glasses to MCP servers.
+- `docs/NATIVE_LOGIN.md`: Native Login Handoff
+- `docs/PLAN_ANDROID_VOICE_FIXTURE.md`: Android voice sessions are covered on the production path
+- `docs/PLAN_NATIVE_LOGIN.md`: Go Mode users sign in with any provider through their browser
+- `docs/local-voice-gateway.md`: Local voice gateway: models and the macOS path
+- `dto.go`: Go Mode service discovery DTOs shared with generated SDKs.
+- `e2e/AGENTS_INDEX.md`: end to end tests
+- `eslint.config.js`: Linting rules for Go Mode browser TypeScript and Solid components.
+- `examples/tasks/SKILL.md`: Tasks Skill
+- `handler.go`: Discovery manifest HTTP handler for Go Mode hosts.
+- `http_test.go`: Tests for Go Mode discovery validation and settings handlers.
+- `httpserver/AGENTS_INDEX.md`: Reusable Go http server
+- `input.go`: Defines the input extension that sends the wearer's yes, no, and swipes to the server whose glasses content shows.
+- `input_test.go`: Tests for the input extension's targets and client capability settings.
+- `internal/AGENTS_INDEX.md`: Internal Go packages
+- `mcp/AGENTS_INDEX.md`: MCP server, client, DTO and specification
+- `oauth/AGENTS_INDEX.md`: OAuth 2.0 Package
+- `pnpm-workspace.yaml`: Workspace package configuration and approved build dependencies.
+- `pyproject.toml`: Python development environment and tool configuration.
+- `scripts/AGENTS_INDEX.md`: Various utility scripts
+- `sdk.go`: SDK generation specification for the Go Mode service discovery API.
+- `sdk/AGENTS_INDEX.md`: SDKs
+- `sse/AGENTS_INDEX.md`: HTTP SSE Go server
+- `token.go`: Voice token contract for Go Mode hosts and voice gateways.
+- `token_test.go`: Tests for voice gateway scoped service tokens.
+- `voicegateway/AGENTS_INDEX.md`: Go embeddable voice gateway
+- `web/AGENTS_INDEX.md`: Embeddable web component
+- `widget.go`: Defines the widget resource through which an MCP server shows a few icons and short texts beside the glasses clock.
+- `widget_test.go`: Tests for the widget resource's bounds and its JSON shape.

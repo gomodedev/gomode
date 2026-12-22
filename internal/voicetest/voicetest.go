@@ -1,3 +1,5 @@
+// Test fixtures: recorded voice gateway text session JSONL, gateway replies by message kind
+
 // Package voicetest holds recorded voice gateway sessions and the fixture services they run against.
 //
 // testdata/text_session.jsonl holds the recording in the activity log format of

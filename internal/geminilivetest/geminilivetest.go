@@ -1,3 +1,5 @@
+// Fake Gemini Live Interactions: WebRTC signaling, Pion legs, events data channel, test server
+
 // Package geminilivetest fakes Gemini Live Interactions' interaction creation and WebRTC signaling with real WebRTC peers, for tests without credentials.
 //
 // [Server] answers POST /v1beta/interactions with a new [Interaction], and

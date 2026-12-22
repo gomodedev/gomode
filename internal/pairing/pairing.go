@@ -1,3 +1,5 @@
+// Device-code pairing: Flow states, polling, slow_down, decision reservation, secrets, user codes
+
 // Package pairing implements device-code secrets and transitions independently of HTTP, storage, and credential issuance.
 //
 // devicelogin and oauth/oauthserver share it for device secrets, user-code sampling, expiry,

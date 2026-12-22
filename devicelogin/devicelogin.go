@@ -1,3 +1,5 @@
+// Browser device login HTTP handlers: start, poll, lookup, approve, Host session issuance, audit events
+
 // Package devicelogin pairs an unauthenticated browser with an explicitly approving signed-in user.
 // Pending requests are memory-only: restart cancels them. Hosts must mount all handlers behind
 // their existing network/origin protections, provide trusted client IPs, and issue their normal session.

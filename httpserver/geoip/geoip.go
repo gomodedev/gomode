@@ -1,3 +1,5 @@
+// GeoIP Checker: MaxMind database, country allowlist, CheckOrigin by client IP
+
 // Package geoip provides IP origin and country allowlist enforcement.
 package geoip
 

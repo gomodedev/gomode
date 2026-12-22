@@ -1,3 +1,5 @@
+// Fake MOSS-Live: WebRTC grants, TURN relay candidates, three data channels, test server
+
 // Package mosslivetest fakes MOSS-Live's WebRTC endpoints with real WebRTC peers behind a TURN server, for tests without credentials.
 //
 // [Server] grants connections, answers the offer that each grant authorizes

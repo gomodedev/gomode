@@ -1,3 +1,5 @@
+// Self-updater: GitHub stable releases, Config, Updater, latest version check, install, restart
+
 // Package autoupdate installs newer stable GitHub releases over HTTPS and owns no host APIs.
 package autoupdate
 

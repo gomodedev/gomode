@@ -1,3 +1,5 @@
+// IP-origin cache format v2: Cache, Entry, on-disk persisted schema
+
 // Package v2 defines version 2 of the on-disk named IP-origin cache.
 package v2
 

@@ -1,3 +1,5 @@
+// Access-token verification: JWT signature, JWKS discovery, RFC 8414 metadata, issuer, audience, scope
+
 // Package oauthverify verifies OAuth 2.0 access tokens from trusted issuers.
 //
 // It discovers an issuer's JWKS through RFC 8414 authorization-server metadata,

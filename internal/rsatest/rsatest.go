@@ -1,3 +1,5 @@
+// Test fixtures: embedded RSA private key PEM for signing and verification
+
 // Package rsatest supplies public test fixtures for RSA signing and verification.
 package rsatest
 

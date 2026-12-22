@@ -1,3 +1,5 @@
+// OAuth protocol constants: grant types, PKCE S256, token endpoint auth methods, RS256; package overview
+
 // Package oauth is an OAuth 2.0 authorization server and client library.
 //
 // This package uses only the standard library.

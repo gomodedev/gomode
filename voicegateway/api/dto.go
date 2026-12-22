@@ -1,3 +1,5 @@
+// Voice gateway API errors: ErrorCode values, JSON error responses, WriteJSON, WriteError
+
 // Package api provides shared voice gateway API infrastructure.
 package api
 

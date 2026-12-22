@@ -1,0 +1,43 @@
+# Halo SDK
+
+Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
+
+- `AGENTS.md`: Halo SDK
+- `src/main/kotlin/com/fghbuild/halo/ble/HaloConnection.kt`: HaloConnection: BLE scanning, connection, bonding, MTU negotiation, service discovery, and GATT writes for Halo/Frame devices.
+- `src/main/kotlin/com/fghbuild/halo/ble/HaloDevice.kt`: HaloDevice: connected Halo/Frame over BLE — Lua REPL, raw data, control signals, audio streaming, typed messages, file upload.
+- `src/main/kotlin/com/fghbuild/halo/ble/HaloDeviceType.kt`: Halo Bluetooth LE device types: Frame, Halo, or unknown (pre-connection).
+- `src/main/kotlin/com/fghbuild/halo/ble/HaloEmulatorBridgeClient.kt`: HaloEmulatorBridgeClient: WebSocket client for scripts/halo_emulator_bridge.py, which serves the Halo Lua emulator.
+- `src/main/kotlin/com/fghbuild/halo/ble/HaloException.kt`: Exception thrown by the Halo BLE library for all transport-level errors.
+- `src/main/kotlin/com/fghbuild/halo/ble/HaloProtocol.kt`: HaloProtocol: BLE UUIDs, control bytes, payload limits, and typed-message framing for Brilliant Halo/Frame devices.
+- `src/main/kotlin/com/fghbuild/halo/ble/HaloScannedDevice.kt`: Scan result produced by HaloConnection.scan, carrying the platform BluetoothDevice, RSSI, and advertised type.
+- `src/main/kotlin/com/fghbuild/halo/ble/HaloServiceDiscovery.kt`: Pure functions for parsing GATT services/characteristics from a Halo or Frame device.
+- `src/main/kotlin/com/fghbuild/halo/msg/HaloDisplay.kt`: HaloDisplay: geometry and colours of the Halo display that typed messages draw on.
+- `src/main/kotlin/com/fghbuild/halo/msg/HaloMessageCodes.kt`: HaloMessageCodes: default Brilliant message-code assignments for host↔device typed messages.
+- `src/main/kotlin/com/fghbuild/halo/msg/HalosideApp.kt`: HalosideApp: manages the full haloside application lifecycle on the device.
+- `src/main/kotlin/com/fghbuild/halo/msg/RxAudio.kt`: RxAudio: reassemble or stream audio chunks from dataResponse and emit WAV bytes for PCM clips.
+- `src/main/kotlin/com/fghbuild/halo/msg/RxAutoExpResult.kt`: RxAutoExpResult: parse auto-exposure and white-balance results from dataResponse.
+- `src/main/kotlin/com/fghbuild/halo/msg/RxClick.kt`: RxClick: parse Halo button click events from dataResponse.
+- `src/main/kotlin/com/fghbuild/halo/msg/RxIMU.kt`: RxIMU: parse IMU data (6 × float32) from dataResponse.
+- `src/main/kotlin/com/fghbuild/halo/msg/RxMeteringData.kt`: RxMeteringData: parse camera metering samples from dataResponse.
+- `src/main/kotlin/com/fghbuild/halo/msg/RxPhoto.kt`: RxPhoto: reassemble JPEG photo chunks from dataResponse. Emits a single-element Flow.
+- `src/main/kotlin/com/fghbuild/halo/msg/RxTap.kt`: RxTap: group Frame tap packets into multi-tap counts from dataResponse.
+- `src/main/kotlin/com/fghbuild/halo/msg/TxAutoExpSettings.kt`: TxAutoExpSettings: automatic exposure and white-balance settings sent to the device.
+- `src/main/kotlin/com/fghbuild/halo/msg/TxCaptureSettings.kt`: TxCaptureSettings: camera capture request settings sent to the device.
+- `src/main/kotlin/com/fghbuild/halo/msg/TxCode.kt`: TxCode: send a single byte value to the device.
+- `src/main/kotlin/com/fghbuild/halo/msg/TxImagePage.kt`: TxImagePage: an image centred on the display, sent as strips of sprites that share one median-cut palette.
+- `src/main/kotlin/com/fghbuild/halo/msg/TxManualExpSettings.kt`: TxManualExpSettings: manual camera exposure and gain settings sent to the device.
+- `src/main/kotlin/com/fghbuild/halo/msg/TxMessage.kt`: TxMessage: base type for messages the host sends to the device via HaloDevice.sendMessage().
+- `src/main/kotlin/com/fghbuild/halo/msg/TxPlainText.kt`: TxPlainText: send plain text for display on the device.
+- `src/main/kotlin/com/fghbuild/halo/msg/TxSprite.kt`: TxSprite: indexed-color sprite sent to the device — its palette and 1/2/4bpp pixel packing.
+- `src/main/kotlin/com/fghbuild/halo/msg/TxTextPage.kt`: TxTextPage: layout and rasterize text pages for rectangular Frame and circular Halo displays.
+- `src/test/kotlin/com/fghbuild/halo/ble/HaloConnectionTest.kt`: Unit tests for HaloConnection device type detection and service wiring logic.
+- `src/test/kotlin/com/fghbuild/halo/ble/HaloDataTypesTest.kt`: Unit tests for HaloDeviceType and HaloException — pure Kotlin, no Android dependencies.
+- `src/test/kotlin/com/fghbuild/halo/ble/HaloDeviceTest.kt`: Unit tests for HaloDevice: Lua REPL, raw data, control signals, typed messages, file upload.
+- `src/test/kotlin/com/fghbuild/halo/ble/HaloEmulatorBridgeClientTest.kt`: Unit tests for HaloEmulatorBridgeClient WebSocket request/response and event handling.
+- `src/test/kotlin/com/fghbuild/halo/ble/HaloServiceDiscoveryTest.kt`: Unit tests for HaloServiceDiscovery — pure functions, no Android BLE I/O.
+- `src/test/kotlin/com/fghbuild/halo/msg/HalosideAppTest.kt`: Unit tests for HalosideApp bundled Lua assets.
+- `src/test/kotlin/com/fghbuild/halo/msg/RxMessageTest.kt`: Unit tests for Rx message parsers.
+- `src/test/kotlin/com/fghbuild/halo/msg/TxImagePageTest.kt`: Unit tests for TxImagePage: centred strips, one shared median-cut palette, and what each pixel's index shows.
+- `src/test/kotlin/com/fghbuild/halo/msg/TxMessageTest.kt`: Unit tests for TxMessage types: wire format packing.
+- `src/test/kotlin/com/fghbuild/halo/msg/TxTextPageTest.kt`: Unit tests for TxTextPage layout in Halo's circle: vertical centring, whether one page holds a text, and scroll lines.
+- `src/testFixtures/kotlin/com/fghbuild/halo/testing/FakeHaloTransport.kt`: Fake Halo glasses over a fake BLE transport that record the files and typed messages they receive.

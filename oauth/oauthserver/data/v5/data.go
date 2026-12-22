@@ -1,3 +1,5 @@
+// OAuth store format v5, deprecated: signing keys, clients, codes, consents, refresh tokens
+
 // Package v5 defines version 5 of the persisted OAuth store.
 package v5
 

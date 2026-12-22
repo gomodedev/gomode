@@ -1,3 +1,5 @@
+// Test helpers: per-test slog logger writing to test output
+
 // Package testlog gives each test a logger that writes to its own output.
 
 package testlog

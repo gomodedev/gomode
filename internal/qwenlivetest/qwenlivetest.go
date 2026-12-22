@@ -1,3 +1,5 @@
+// Fake Qwen-Audio-Live: control WebSocket /api-ws/v1/live, session.update offer, Pion peer
+
 // Package qwenlivetest fakes Alibaba's Qwen-Audio-Live control WebSocket with a real WebRTC peer, for tests without credentials.
 //
 // [Server] serves GET /api-ws/v1/live. It answers the offer in session.update

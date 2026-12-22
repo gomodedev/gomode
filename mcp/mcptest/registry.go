@@ -1,3 +1,5 @@
+// Test doubles: FakeRegistry for mcp Registry and SubscriptionRegistry
+
 // Package mcptest provides shared test doubles for the mcp package's interfaces.
 package mcptest
 

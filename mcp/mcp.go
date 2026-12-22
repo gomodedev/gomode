@@ -1,3 +1,5 @@
+// MCP Streamable HTTP endpoint: Handler, JSON-RPC, Registry interfaces, subscriptions, Skills extension, DTOs
+
 // Package mcp implements the Model Context Protocol HTTP endpoint, Skills extension, and SDK DTOs.
 //
 // Implement [SubscriptionRegistry] to publish resource changes. Draft clients use

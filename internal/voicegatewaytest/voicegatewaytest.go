@@ -1,3 +1,5 @@
+// Test doubles: FakeServer for voicegateway.Server, ServeSession, VoiceChoices
+
 // Package voicegatewaytest fakes [voicegateway.Server] for tests that serve a voice gateway handler.
 package voicegatewaytest
 

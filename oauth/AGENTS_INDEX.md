@@ -1,0 +1,48 @@
+# OAuth 2.0 Package
+
+Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
+
+- `AGENTS.md`: OAuth 2.0 Package
+- `README.md`: oauth
+- `docs/x-oauth2-contrast.md`: `oauth/oauthclient` vs `golang.org/x/oauth2` — Contrast Analysis
+- `dto.go`: OAuth protocol constants: grant types, PKCE S256, token endpoint auth methods, RS256; package overview
+- `dto_client.go`: Client-side OAuth 2.0 DTOs: types consumed by the oauthclient package.
+- `dto_client_test.go`: Tests for client-side OAuth 2.0 DTO behavior.
+- `dto_server.go`: Server-side OAuth 2.0 DTOs: types consumed by the authorization server,
+- `oauthclient/client.go`: Authorization-code client helpers and provider configurations.
+- `oauthclient/client_test.go`: Tests for OAuth authorization-code client helpers.
+- `oauthclient/provider.go`: Provider (GitHub, GitLab, Google) configurations with userinfo fetching.
+- `oauthclient/provider_test.go`: Tests for provider configurations and userinfo parsing.
+- `oauthserver/client_credentials_test.go`: Tests for the OAuth 2.0 client-credentials grant (RFC 6749 §4.4), the
+- `oauthserver/clientmetadata.go`: Secure Client ID Metadata Document discovery and private-key client authentication.
+- `oauthserver/clientmetadata_benchmark_test.go`: Benchmarks cached CIMD resolution and private-key client assertion verification.
+- `oauthserver/clientmetadata_test.go`: Tests for secure client metadata discovery, caching, and JWT client authentication.
+- `oauthserver/data/v5/data.go`: OAuth store format v5, deprecated: signing keys, clients, codes, consents, refresh tokens
+- `oauthserver/data/v6/data.go`: OAuth store format v6, current: signing keys, clients, codes, consents, refresh tokens, apidto.Time
+- `oauthserver/data/v6/schema.go`: Storage schema specification for the OAuth store file.
+- `oauthserver/dpopjti.go`: DPoP proof replay prevention via a bounded jti seen-set (RFC 9449 §11.1).
+- `oauthserver/dpopnonce.go`: DPoP nonce management per RFC 9449 §8.
+- `oauthserver/dpopnonce_test.go`: Tests for DPoP nonce management.
+- `oauthserver/dpopproof.go`: DPoP sender-constrained token proof-of-possession (RFC 9449).
+- `oauthserver/dpopproof_test.go`: Benchmarks DPoP request-proof parsing and validation.
+- `oauthserver/jws.go`: JWS signing and verification per RFC 7515 and RFC 7518.
+- `oauthserver/oauthinput_benchmark_test.go`: Benchmarks bounded OAuth request parsing on token request paths.
+- `oauthserver/oauthregistration_benchmark_test.go`: Benchmarks dynamic OAuth client registration metadata validation.
+- `oauthserver/redirect_benchmark_test.go`: Benchmarks native loopback OAuth redirect matching.
+- `oauthserver/server.go`: OAuth authorization-server HTTP handlers with host account authority barriers.
+- `oauthserver/server_test.go`: Tests for generic OAuth authorization-server HTTP handlers.
+- `oauthserver/state.go`: OAuth CSRF state helpers.
+- `oauthserver/storage.go`: OAuth durable authorization state, disk conversions, and atomic persistence.
+- `oauthserver/storage_test.go`: Tests for OAuth durable authorization state storage.
+- `oauthserver/storage_unix.go`: Unix private OAuth files and durable rename publication.
+- `oauthserver/storage_unix_test.go`: Tests Unix OAuth signing-file privacy and native publication failure.
+- `oauthserver/storage_windows.go`: Windows private OAuth ACLs and write-through state publication.
+- `oauthserver/storage_windows_test.go`: Tests Windows OAuth ACL protection and failed native credential publication.
+- `oauthserver/token.go`: OAuth access-token signing and verification bound to account authority.
+- `oauthserver/token_benchmark_test.go`: Benchmarks OAuth RFC 9068 access-token issuance and verification.
+- `oauthserver/token_integration_test.go`: Exercises RSA key generation through access-token signing and verification.
+- `oauthserver/token_lifecycle_test.go`: Tests durable OAuth access-token signing-key lifecycle and external JWT interoperability.
+- `oauthserver/token_test.go`: Tests for OAuth access-token signing and verification.
+- `oauthverify/oauthverify.go`: Access-token verification: JWT signature, JWKS discovery, RFC 8414 metadata, issuer, audience, scope
+- `oauthverify/oauthverify_test.go`: Tests for OAuth access-token verification with discovery, caching, and key rotation.
+- `sdk.go`: SDK generation specification for OAuth types.

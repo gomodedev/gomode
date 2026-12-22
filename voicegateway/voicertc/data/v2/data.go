@@ -1,3 +1,5 @@
+// Voice activity log format v2: JSONL records, client and gateway sources, zst archive
+
 // Package v2 defines version 2 of the persisted voice activity records, independent of the session protocol.
 // Each file holds the records of one session in <minute>-<session>.jsonl.
 // A completed session's file is archived as <minute>-<session>.jsonl.zst.

@@ -1,3 +1,5 @@
+// voice-eval CLI: live LLM voice tool-mode comparison, scenarios, repeats, token prices, Markdown report
+
 // Command voice-eval compares the voice tool modes with live language models over the voice eval scenarios.
 //
 // Each run plays one scenario with one language model in one mode, as the

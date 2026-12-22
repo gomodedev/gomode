@@ -1,3 +1,5 @@
+// Server-Sent Events writer: deadline-bounded frames, keep-alive, flush
+
 // Package sse writes deadline-bounded Server-Sent Event response frames.
 
 package sse

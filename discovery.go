@@ -1,3 +1,5 @@
+// Root package overview: discovery manifest well-known settings path, host and voicegateway import boundaries
+
 // Package gomode defines Go Mode service discovery and voice token contracts.
 //
 // A host serves the discovery manifest with [NewHandler] and owns its accounts, authorization,

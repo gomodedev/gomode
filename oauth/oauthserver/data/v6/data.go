@@ -1,3 +1,5 @@
+// OAuth store format v6, current: signing keys, clients, codes, consents, refresh tokens, apidto.Time
+
 // Package v6 defines version 6 of the persisted OAuth store.
 package v6
 

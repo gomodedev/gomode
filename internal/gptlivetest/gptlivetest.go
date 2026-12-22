@@ -1,3 +1,5 @@
+// Fake OpenAI GPT-Live: /v1/live/sessions, Pion peer, sideband attach, test server
+
 // Package gptlivetest fakes OpenAI's GPT-Live session creation and sideband with a real WebRTC peer, for tests without credentials.
 //
 // [Server] answers POST /v1/live/sessions with a Pion peer connection that

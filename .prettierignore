@@ -4,7 +4,6 @@ android
 node_modules
 pnpm-lock.yaml
 AGENTS.md
-CLAUDE.md
 # uv-managed Python development environment.
 /.venv/
 

@@ -1,3 +1,5 @@
+// Voice gateway config v2: config.toml, voice-choices.toml, WebRTC, STUN, realtime, LLM, ASR, TTS
+
 // Package v2 defines version 2 of the voice gateway config.toml and voice-choices.toml schemas.
 //
 // The gateway only reads these files; package voicegateway converts them to its

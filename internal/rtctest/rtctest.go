@@ -1,3 +1,5 @@
+// Test helpers: fake provider WebRTC media, Pion API, Opus silence and tone Voice, transport redirect
+
 // Package rtctest supplies the WebRTC media of fake provider endpoints: an answering Pion API, the provider's peer, and a voice that streams Opus silence or a tone in real time.
 package rtctest
 

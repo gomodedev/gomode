@@ -1,3 +1,5 @@
+// Rate limiter: per-key token buckets, 429 Retry-After headers
+
 // Package ratelimit limits requests per key with token buckets and tells rejected clients when to retry.
 //
 // It uses only the standard library, so the oauth protocol packages can depend on it.

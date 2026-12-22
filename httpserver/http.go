@@ -1,3 +1,5 @@
+// HTTP request helpers: trusted proxy prefixes, client IP resolution, canonical Origin
+
 // Package httpserver provides shared HTTP request infrastructure.
 //
 // Callers own routing, authentication and server lifetime.

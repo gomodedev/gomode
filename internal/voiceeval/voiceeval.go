@@ -1,3 +1,5 @@
+// Voice eval client: gateway text session WebSocket, saved servers, tool declarations, MCP tool calls
+
 // Package voiceeval plays voice eval scenarios through a gateway text session as the Android client does.
 //
 // [Client] holds one conversation on the gateway text route of

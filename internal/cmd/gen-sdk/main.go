@@ -1,3 +1,5 @@
+// gen-sdk CLI: TypeScript, Kotlin, Swift SDK generation, API.md reference, data/vN schema.json
+
 // Command gen-sdk generates versioned Go Mode protocol SDK packages.
 //
 // It writes TypeScript, Kotlin, and Swift clients and an API.<version>.md reference under

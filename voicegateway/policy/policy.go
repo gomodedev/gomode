@@ -1,3 +1,5 @@
+// Voice instruction policy: embedded instructions.txt, output language rendering
+
 // Package policy owns voice instructions shared by gateways and bundled offline engines.
 //
 // The common policy covers voice behavior, quiet context updates, isolation between servers, and

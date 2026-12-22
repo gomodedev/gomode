@@ -1,3 +1,5 @@
+// Fake OpenAI Realtime: /v1/realtime/calls, Pion peer, sideband, hangup, test server
+
 // Package gptrealtimetest fakes OpenAI Realtime's WebRTC calls and their sideband with a real WebRTC peer, for tests without credentials.
 //
 // [Server] answers POST /v1/realtime/calls with a Pion peer connection that
