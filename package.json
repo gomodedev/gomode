@@ -9,6 +9,7 @@
     "NOTICE",
     "web/assets/thinking-score.json",
     "web/assets/thinking-score.json.d.ts",
+    "web/dist",
     "web/src",
     "!web/src/*.test.ts",
     "!web/src/*.test.tsx",
@@ -34,7 +35,10 @@
     "./web/VoiceMessages": "./web/src/VoiceMessages.ts",
     "./web/VoiceMessages/*": "./web/src/voiceMessages/*.ts",
     "./web/VoiceOverlay": "./web/src/VoiceOverlay.tsx",
-    "./web/VoicePlaywright": "./web/src/VoicePlaywright.ts",
+    "./web/VoicePlaywright": {
+      "types": "./web/dist/VoicePlaywright.d.ts",
+      "default": "./web/dist/VoicePlaywright.mjs"
+    },
     "./web/VoiceSession": "./web/src/VoiceSession.ts",
     "./web/VoiceSettings": "./web/src/VoiceSettings.tsx",
     "./web/notifications": "./web/src/notifications.ts"

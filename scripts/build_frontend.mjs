@@ -1,10 +1,11 @@
-// Build or check the standalone frontend's deterministic, precompressed embedded assets.
+// Build or check the standalone frontend assets and the compiled VoicePlaywright module.
 import { transformAsync } from "@babel/core";
 import { build } from "esbuild";
 import { brotliCompressSync, constants } from "node:zlib";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const usage =
   "Usage: node scripts/build_frontend.mjs [--write | --help]\nCheck embedded frontend assets; --write regenerates them.";
@@ -98,4 +99,44 @@ if (args[0] === "--write") {
       throw new Error("Embedded frontend is stale; run make fix");
   }
   if (existing.size) throw new Error("Embedded frontend has obsolete files; run make fix");
+}
+
+// Compile web/src/VoicePlaywright.ts to web/dist/VoicePlaywright.{mjs,d.ts} so
+// Node/Playwright can import it from node_modules without stripping types.
+const vpSource = path.join(root, "web/src/VoicePlaywright.ts");
+const vpDist = path.join(root, "web/dist");
+const vpProgram = ts.createProgram([vpSource], {
+  target: ts.ScriptTarget.ES2022,
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  declaration: true,
+  strict: true,
+  skipLibCheck: true,
+  noEmitOnError: true,
+  allowImportingTsExtensions: false,
+});
+const vpEmitted = new Map();
+const vpEmit = vpProgram.emit(
+  vpProgram.getSourceFile(vpSource),
+  (fileName, text) => {
+    if (fileName.endsWith("VoicePlaywright.js")) vpEmitted.set("VoicePlaywright.mjs", text);
+    else if (fileName.endsWith("VoicePlaywright.d.ts")) vpEmitted.set("VoicePlaywright.d.ts", text);
+  },
+  undefined,
+  false,
+);
+if (vpEmit.emitSkipped || vpEmitted.size !== 2) {
+  const diagnostics = ts.getPreEmitDiagnostics(vpProgram, vpProgram.getSourceFile(vpSource)).concat(vpEmit.diagnostics);
+  for (const d of diagnostics) console.error(ts.flattenDiagnosticMessageText(d.messageText, "\n"));
+  process.exit(1);
+}
+const vpHeader = "// Code generated from web/src/VoicePlaywright.ts by scripts/build_frontend.mjs. DO NOT EDIT.\n\n";
+if (args[0] === "--write") {
+  await mkdir(vpDist, { recursive: true });
+  for (const [name, body] of vpEmitted) await writeFile(path.join(vpDist, name), vpHeader + body, "utf8");
+} else {
+  for (const [name, body] of vpEmitted) {
+    const got = await readFile(path.join(vpDist, name), "utf8").catch(() => null);
+    if (got !== vpHeader + body) throw new Error(`web/dist/${name} is stale; run make fix`);
+  }
 }

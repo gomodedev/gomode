@@ -109,6 +109,15 @@ export default tseslint.config(
   { files: ["web/tests/**/*.{ts,tsx}"], languageOptions: { globals: { ...globals.node } } },
   { files: ["e2e/voice-preview/*.js"], languageOptions: { globals: { ...globals.browser } } },
   { files: ["scripts/*.mjs"], languageOptions: { globals: { ...globals.node } } },
-  { ignores: ["**/*.module.css.d.ts", "android/**", "internal/gatewayfrontend/dist/**", "node_modules/**", "sdk/**"] },
+  {
+    ignores: [
+      "**/*.module.css.d.ts",
+      "android/**",
+      "internal/gatewayfrontend/dist/**",
+      "node_modules/**",
+      "sdk/**",
+      "web/dist/**",
+    ],
+  },
   prettier,
 );
