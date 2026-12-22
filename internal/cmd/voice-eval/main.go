@@ -162,7 +162,7 @@ func (e *eval) play(ctx context.Context, sc *scenario, llm *voicegateway.LLMConf
 		return nil, err
 	}
 	srv := &http.Server{
-		Handler:           voicegateway.NewEmbeddedHandler(e.gatewayLog, bridge),
+		Handler:           voicegateway.NewEmbeddedHandler(e.gatewayLog, bridge, voicegateway.SingleUser{}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	var wg sync.WaitGroup

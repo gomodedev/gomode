@@ -49,7 +49,7 @@ func standaloneSessions(t *testing.T, issuers []TrustedIssuerConfig, s sessionSe
 
 // embeddedSessions returns an embedded handler served by s.
 func embeddedSessions(t *testing.T, s sessionServerFunc) http.Handler {
-	return NewEmbeddedHandler(testlog.New(t), s)
+	return NewEmbeddedHandler(testlog.New(t), s, SingleUser{})
 }
 
 func TestSessionTickets(t *testing.T) {
@@ -349,7 +349,7 @@ func TestSessionTickets(t *testing.T) {
 	})
 	t.Run("unavailable backend does not issue tickets", func(t *testing.T) {
 		t.Parallel()
-		h := NewEmbeddedHandler(testlog.New(t), &fakeServer{choices: &voicev3.VoiceChoicesResp{}})
+		h := NewEmbeddedHandler(testlog.New(t), &fakeServer{choices: &voicev3.VoiceChoicesResp{}}, SingleUser{})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v3/voice/session/ticket", strings.NewReader(`{"transport":"text"}`)))
 		if w.Code != http.StatusServiceUnavailable {
@@ -363,7 +363,7 @@ func TestTextSessionRoute(t *testing.T) {
 
 	t.Run("unavailable without a text server", func(t *testing.T) {
 		t.Parallel()
-		handler := NewEmbeddedHandler(testlog.New(t), &fakeServer{})
+		handler := NewEmbeddedHandler(testlog.New(t), &fakeServer{}, SingleUser{})
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text", http.NoBody))
 		assertErrorResponse(t, rec, http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "text voice sessions unavailable")
@@ -425,7 +425,7 @@ func TestTextSessionRoute(t *testing.T) {
 				log := slog.New(slog.NewJSONHandler(&logs, nil))
 				handler := NewEmbeddedHandler(log, sessionServerFunc(func(_ context.Context, w http.ResponseWriter, r *http.Request, _ SessionStart) error {
 					return tc.serve(log, w, r)
-				}))
+				}), SingleUser{})
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text", http.NoBody)
 				req.Header.Set("X-Request-ID", "client-id-2")
 				handler.ServeHTTP(httptest.NewRecorder(), req)

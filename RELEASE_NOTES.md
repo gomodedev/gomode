@@ -216,7 +216,12 @@
 - `voicegateway.EmbeddedRoutes` yields each route `NewEmbeddedHandler` serves, for every published version,
   with its `ServeMux` pattern and whether it authenticates its own ticket. A host that registers gateway routes
   one by one, to apply its own authentication or rate limits, iterates it instead of listing the routes and
-  follows added routes and retired versions without an edit.
+  follows added routes and retired versions without an edit. `NewEmbeddedHandler` takes an `EmbeddedAuth` that
+  binds browser tickets and native sessions to the host's authenticated identity and restores it on ticket
+  redemption; single-user gateways and tests pass `voicegateway.SingleUser{}`.
+- `@gomodedev/gomode/web/VoicePlaywright` exports `fakeBrowserSpeech`, `scriptTextGateway`, and
+  `installFakeVoiceTransport` for host Playwright suites so hosts do not duplicate the v3 control WebSocket
+  handshake.
 - Android keeps at most 3 server pages live: the shown page, the active server's, and the most recently shown.
   It keeps 1 on a low-RAM device or when Android reports low memory. Android's `TRIM_MEMORY_BACKGROUND`
   releases every page not shown; after `TRIM_MEMORY_UI_HIDDEN`, each hidden page is released about a minute
@@ -284,9 +289,9 @@
   `VoiceSessionTicketResp`. Browser clients use the control WebSocket routes. Hosts that list gateway routes in
   their own middleware add `/api/voicegateway/v3/voice/session/browser` and `/session/ticket`, and pass
   WebSocket upgrades on the first. `voicegateway.EmbeddedRoutes` lists them.
-- `voicegateway.NewHandler(log, issuers, server)` and `voicegateway.NewEmbeddedHandler(log, server)` take one
+- `voicegateway.NewHandler(log, issuers, server)` and `voicegateway.NewEmbeddedHandler(log, server, auth)` take one
   `voicegateway.Server` in place of the media bridge, session server, and text session server; pass the
-  `voicertc.Bridge`. `Server.VoiceChoices` is the v3 `/voice/choices` response as is: the handler no longer
+  `voicertc.Bridge` (and an `EmbeddedAuth`, or `voicegateway.SingleUser{}`, for embedded handlers). `Server.VoiceChoices` is the v3 `/voice/choices` response as is: the handler no longer
   merges per-transport catalogs or invents a "Default" choice. `MediaBridgeProvider`, `SessionServer`,
   `ChoiceMediaBridge`, `ChoiceTextSessionServer`, and `VoiceChoiceProvider` are gone. The v2 routes use the v2
   method sets the server also implements. `MediaBridge` holds `HandleChoiceOffer` and `Close`, and

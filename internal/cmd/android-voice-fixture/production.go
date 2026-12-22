@@ -92,7 +92,7 @@ func newProductionGateway(ctx context.Context, f *fixture) (*productionGateway, 
 
 // gateway serves the production gateway API.
 func (g *productionGateway) gateway() http.Handler {
-	return voicegateway.NewEmbeddedHandler(g.log, g.bridge)
+	return voicegateway.NewEmbeddedHandler(g.log, g.bridge, voicegateway.SingleUser{})
 }
 
 // routes serves the production gateway API and the fixture's service routes, so

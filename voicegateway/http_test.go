@@ -499,7 +499,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 	t.Parallel()
 	t.Run("offer accepts sdp without service authorization", func(t *testing.T) {
 		t.Parallel()
-		handler := NewEmbeddedHandler(testlog.New(t), &fakeV2Server{})
+		handler := NewEmbeddedHandler(testlog.New(t), &fakeV2Server{}, SingleUser{})
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/offer", strings.NewReader(`{"sdp":"offer"}`))
 		handler.ServeHTTP(w, req)
@@ -517,7 +517,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 
 	t.Run("diagnostics returns structured issue", func(t *testing.T) {
 		t.Parallel()
-		handler := NewEmbeddedHandler(testlog.New(t), &fakeV2Server{})
+		handler := NewEmbeddedHandler(testlog.New(t), &fakeV2Server{}, SingleUser{})
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/session-1/diagnostics", strings.NewReader(`{"client":{"iceConnectionState":"failed"}}`))
 		handler.ServeHTTP(w, req)
@@ -538,7 +538,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 
 	t.Run("diagnostics reports unavailable bridge", func(t *testing.T) {
 		t.Parallel()
-		handler := NewEmbeddedHandler(testlog.New(t), &fakeServer{})
+		handler := NewEmbeddedHandler(testlog.New(t), &fakeServer{}, SingleUser{})
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/session-1/diagnostics", strings.NewReader(`{}`))
 		handler.ServeHTTP(w, req)
@@ -557,7 +557,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 	t.Run("close reports unavailable bridge", func(t *testing.T) {
 		t.Parallel()
 
-		handler := NewEmbeddedHandler(testlog.New(t), &fakeServer{})
+		handler := NewEmbeddedHandler(testlog.New(t), &fakeServer{}, SingleUser{})
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/session-1", http.NoBody)
 		handler.ServeHTTP(w, req)
@@ -566,7 +566,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 
 	t.Run("health is standalone only", func(t *testing.T) {
 		t.Parallel()
-		handler := NewEmbeddedHandler(testlog.New(t), &fakeV2Server{})
+		handler := NewEmbeddedHandler(testlog.New(t), &fakeV2Server{}, SingleUser{})
 		w := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/health", http.NoBody)
 		handler.ServeHTTP(w, req)
@@ -582,7 +582,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 			want   []string
 		}{{&fakeV2Server{stun: stun}, stun}, {&fakeServer{}, nil}} {
 			w := httptest.NewRecorder()
-			NewEmbeddedHandler(testlog.New(t), tc.server).ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v2/voice/choices", http.NoBody))
+			NewEmbeddedHandler(testlog.New(t), tc.server, SingleUser{}).ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v2/voice/choices", http.NoBody))
 			var v2 voicev2.VoiceChoicesResp
 			if err := json.Unmarshal(w.Body.Bytes(), &v2); err != nil {
 				t.Fatal(err)
@@ -601,7 +601,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 			},
 			Defaults: []voicev3.VoiceChoiceDefault{{Transport: voicev3.VoiceTransportWebRTC, ID: "direct"}},
 		}
-		h := NewEmbeddedHandler(testlog.New(t), &fakeServer{choices: &catalog})
+		h := NewEmbeddedHandler(testlog.New(t), &fakeServer{choices: &catalog}, SingleUser{})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v3/voice/choices", http.NoBody))
 		var v3 voicev3.VoiceChoicesResp
@@ -624,7 +624,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 	t.Run("v2 routes use the server's v2 method sets", func(t *testing.T) {
 		t.Parallel()
 		b := &fakeV2Server{}
-		h := NewEmbeddedHandler(testlog.New(t), b)
+		h := NewEmbeddedHandler(testlog.New(t), b, SingleUser{})
 		if w := serveRequest(t, h, "GET", "/api/voicegateway/v2/voice/text", ""); w.Code != http.StatusNoContent || b.textChoice != "remote" {
 			t.Fatalf("default text: %d %q", w.Code, b.textChoice)
 		}
@@ -634,7 +634,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 	})
 	t.Run("v2 routes without the server's v2 method sets", func(t *testing.T) {
 		t.Parallel()
-		h := NewEmbeddedHandler(testlog.New(t), &fakeServer{})
+		h := NewEmbeddedHandler(testlog.New(t), &fakeServer{}, SingleUser{})
 		assertErrorResponse(t, serveRequest(t, h, "POST", "/api/voicegateway/v2/voice/rtc/offer", `{"sdp":"offer"}`), http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "voice bridge unavailable")
 		assertErrorResponse(t, serveRequest(t, h, "GET", "/api/voicegateway/v2/voice/text", ""), http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "text voice sessions unavailable")
 		assertErrorResponse(t, serveRequest(t, h, "POST", "/api/voicegateway/v2/voice/text/ticket", "{}"), http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "voice sessions unavailable")
@@ -723,7 +723,7 @@ func newTestPublicKey(t *testing.T) string {
 
 func TestEmbeddedRoutes(t *testing.T) {
 	t.Parallel()
-	handler := NewEmbeddedHandler(testlog.New(t), &fakeV2Server{})
+	handler := NewEmbeddedHandler(testlog.New(t), &fakeV2Server{}, SingleUser{})
 	// ServeMux answers an unregistered pattern with this body; every gateway
 	// handler writes its own error.
 	const unmatched = "404 page not found\n"
@@ -843,7 +843,7 @@ func TestNativeSession(t *testing.T) {
 		t.Run("embedded hosts authenticate the upgrade", func(t *testing.T) {
 			t.Parallel()
 			b := &fakeServer{}
-			h := NewEmbeddedHandler(testlog.New(t), b)
+			h := NewEmbeddedHandler(testlog.New(t), b, SingleUser{})
 			if w := request(t, h, "?transport=webrtc", nil); w.Code != http.StatusNoContent {
 				t.Fatalf("%d %s", w.Code, w.Body)
 			}
@@ -903,7 +903,7 @@ func TestVoiceGatewayInfo(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, h := range map[string]http.Handler{
-		"embedded":   NewEmbeddedHandler(testlog.New(t), &fakeServer{}),
+		"embedded":   NewEmbeddedHandler(testlog.New(t), &fakeServer{}, SingleUser{}),
 		"standalone": standalone,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -926,7 +926,7 @@ func TestVoiceGatewayInfo(t *testing.T) {
 
 func TestVoiceMetadataNegotiation(t *testing.T) {
 	t.Parallel()
-	h := NewEmbeddedHandler(testlog.New(t), &fakeServer{})
+	h := NewEmbeddedHandler(testlog.New(t), &fakeServer{}, SingleUser{})
 	for _, version := range voiceapi.ProtocolVersions() {
 		for _, route := range []string{"choices", "info"} {
 			path := "/api/voicegateway/" + version.String() + "/voice/" + route
@@ -968,4 +968,135 @@ func TestModuleVersion(t *testing.T) {
 			}
 		})
 	}
+}
+
+type embeddedAuthKey struct{}
+
+type testEmbeddedAuth struct{}
+
+func (testEmbeddedAuth) Identify(ctx context.Context) (owner string, state any) {
+	v, _ := ctx.Value(embeddedAuthKey{}).(string)
+	return "owner-" + v, v
+}
+
+func (testEmbeddedAuth) Restore(ctx context.Context, state any) context.Context {
+	return context.WithValue(ctx, embeddedAuthKey{}, state)
+}
+
+type embeddedAuthServer struct {
+	gotOwner string
+	gotState any
+}
+
+func (s *embeddedAuthServer) VoiceChoices() voicev3.VoiceChoicesResp {
+	return voicev3.VoiceChoicesResp{
+		Defaults: []voicev3.VoiceChoiceDefault{
+			{Transport: voicev3.VoiceTransportWebRTC, ID: "live"},
+			{Transport: voicev3.VoiceTransportText, ID: "text"},
+		},
+		Choices: []voicev3.VoiceChoice{
+			{ID: "live", Label: "Live", Transports: []voicev3.VoiceTransport{voicev3.VoiceTransportWebRTC}},
+			{ID: "text", Label: "Text", Transports: []voicev3.VoiceTransport{voicev3.VoiceTransportText}},
+		},
+	}
+}
+
+func (s *embeddedAuthServer) ServeSession(ctx context.Context, w http.ResponseWriter, _ *http.Request, start SessionStart) error {
+	s.gotOwner = start.Owner
+	s.gotState = ctx.Value(embeddedAuthKey{})
+	w.WriteHeader(http.StatusSwitchingProtocols)
+	return nil
+}
+
+func (s *embeddedAuthServer) ServeTextChoice(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ string) error {
+	s.gotState = ctx.Value(embeddedAuthKey{})
+	w.WriteHeader(http.StatusSwitchingProtocols)
+	return nil
+}
+
+func TestEmbeddedAuth(t *testing.T) {
+	t.Parallel()
+
+	t.Run("v3 session ticket captures and restores host auth", func(t *testing.T) {
+		t.Parallel()
+		srv := &embeddedAuthServer{}
+		h := NewEmbeddedHandler(testlog.New(t), srv, testEmbeddedAuth{})
+
+		issueCtx := context.WithValue(t.Context(), embeddedAuthKey{}, "alice")
+		req := httptest.NewRequestWithContext(issueCtx, http.MethodPost, "/api/voicegateway/v3/voice/session/ticket", strings.NewReader(`{"transport":"webrtc","choiceID":"live"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "https://host.example")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("ticket status = %d: %s", w.Code, w.Body.String())
+		}
+		var out voicev3.VoiceSessionTicketResp
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+
+		// Redemption runs without the issuing context; EmbeddedAuth restores it.
+		wsReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/session/browser", http.NoBody)
+		wsReq.Header.Set("Origin", "https://host.example")
+		wsReq.Header.Set("Sec-WebSocket-Protocol", "gomode.session.v3, gomode.ticket."+out.Ticket)
+		wsW := httptest.NewRecorder()
+		h.ServeHTTP(wsW, wsReq)
+		if wsW.Code != http.StatusSwitchingProtocols {
+			t.Fatalf("browser session status = %d: %s", wsW.Code, wsW.Body.String())
+		}
+		if srv.gotOwner != "owner-alice" || srv.gotState != "alice" {
+			t.Fatalf("restored owner/state = %q/%v, want owner-alice/alice", srv.gotOwner, srv.gotState)
+		}
+	})
+
+	t.Run("v3 native session sets owner from host auth", func(t *testing.T) {
+		t.Parallel()
+		srv := &embeddedAuthServer{}
+		h := NewEmbeddedHandler(testlog.New(t), srv, testEmbeddedAuth{})
+
+		ctx := context.WithValue(t.Context(), embeddedAuthKey{}, "carol")
+		wsReq := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/voicegateway/v3/voice/session?transport=webrtc&choiceID=live", http.NoBody)
+		wsReq.Header.Set("Sec-WebSocket-Protocol", "gomode.session.v3")
+		wsW := httptest.NewRecorder()
+		h.ServeHTTP(wsW, wsReq)
+		if wsW.Code != http.StatusSwitchingProtocols {
+			t.Fatalf("native session status = %d: %s", wsW.Code, wsW.Body.String())
+		}
+		if srv.gotOwner != "owner-carol" || srv.gotState != "carol" {
+			t.Fatalf("native owner/state = %q/%v, want owner-carol/carol", srv.gotOwner, srv.gotState)
+		}
+	})
+
+	t.Run("v2 text ticket captures and restores host auth", func(t *testing.T) {
+		t.Parallel()
+		srv := &embeddedAuthServer{}
+		h := NewEmbeddedHandler(testlog.New(t), srv, testEmbeddedAuth{})
+
+		issueCtx := context.WithValue(t.Context(), embeddedAuthKey{}, "bob")
+		req := httptest.NewRequestWithContext(issueCtx, http.MethodPost, "/api/voicegateway/v2/voice/text/ticket", strings.NewReader(`{"choiceID":"text"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "https://host.example")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("ticket status = %d: %s", w.Code, w.Body.String())
+		}
+		var out voicev3.VoiceSessionTicketResp
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+
+		wsReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text/browser", http.NoBody)
+		wsReq.Header.Set("Origin", "https://host.example")
+		wsReq.Header.Set("Sec-WebSocket-Protocol", "gomode.text.v2, gomode.ticket."+out.Ticket)
+		wsW := httptest.NewRecorder()
+		h.ServeHTTP(wsW, wsReq)
+		if wsW.Code != http.StatusSwitchingProtocols {
+			t.Fatalf("browser text status = %d: %s", wsW.Code, wsW.Body.String())
+		}
+		if srv.gotState != "bob" {
+			t.Fatalf("restored state = %v, want bob", srv.gotState)
+		}
+	})
 }

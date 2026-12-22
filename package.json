@@ -34,6 +34,7 @@
     "./web/VoiceMessages": "./web/src/VoiceMessages.ts",
     "./web/VoiceMessages/*": "./web/src/voiceMessages/*.ts",
     "./web/VoiceOverlay": "./web/src/VoiceOverlay.tsx",
+    "./web/VoicePlaywright": "./web/src/VoicePlaywright.ts",
     "./web/VoiceSession": "./web/src/VoiceSession.ts",
     "./web/VoiceSettings": "./web/src/VoiceSettings.tsx",
     "./web/notifications": "./web/src/notifications.ts"

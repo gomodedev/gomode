@@ -480,7 +480,7 @@ func TestServeTextChoice(t *testing.T) {
 				t.Cleanup(cancel)
 				llm := protocolLLMSpy{reasoning: make(chan bool, 1)}
 				bridge := newTestTextBridge(t, llm)
-				h := voicegateway.NewEmbeddedHandler(testlog.New(t), bridge)
+				h := voicegateway.NewEmbeddedHandler(testlog.New(t), bridge, voicegateway.SingleUser{})
 				server := httptest.NewServer(h)
 				t.Cleanup(server.Close)
 				// Browsers redeem a ticket; native clients name the session in the query.

@@ -79,7 +79,7 @@ func NewHandler(log *slog.Logger, addr net.Addr, externalURL string, server voic
 	registry := newRegistry(log)
 	mh := &mcp.Handler{Log: log, Registry: registry, ServerInfo: mcp.Implementation{Name: "voice-gateway", Version: "1.0.0"}}
 	mux.HandleFunc("/api/mcp", mh.HandleMCP)
-	mux.Handle("/test/api/voicegateway/", http.StripPrefix("/test", voicegateway.NewEmbeddedHandler(log, server)))
+	mux.Handle("/test/api/voicegateway/", http.StripPrefix("/test", voicegateway.NewEmbeddedHandler(log, server, voicegateway.SingleUser{})))
 	assets := &assetHandler{dist: dist}
 	mux.Handle("GET /{$}", assets)
 	mux.Handle("GET /assets/", assets)

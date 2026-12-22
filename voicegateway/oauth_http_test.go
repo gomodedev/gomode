@@ -228,7 +228,7 @@ func testOAuthOfferJWKSRotation(t *testing.T) {
 		RefreshCooldown: time.Second,
 	})
 	cfg := oauthConfig(ti)
-	handler := newHandler(testlog.New(t), cfg.TrustedIssuers, &fakeV2Server{}, true, true, verifier)
+	handler := newHandler(testlog.New(t), cfg.TrustedIssuers, &fakeV2Server{}, nil, true, true, verifier)
 
 	old := ti.authorization(t, oldKey, "voice.session", now.Add(time.Minute))
 	if w := offerWithService(t, handler, old); w.Code != http.StatusOK {
