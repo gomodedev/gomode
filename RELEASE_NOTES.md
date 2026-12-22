@@ -222,6 +222,13 @@
 - `@gomodedev/gomode/web/VoicePlaywright` exports `fakeBrowserSpeech`, `scriptTextGateway`, and
   `installFakeVoiceTransport` for host Playwright suites so hosts do not duplicate the v3 control WebSocket
   handshake.
+- `voicegateway.TokenIssuer` (`NewScopedTokenIssuer`, `NewOAuthTokenIssuer`, `ParseScopedSigningKey`,
+  `ValidateExternalOrigins`) mints and serves short-lived external voice gateway authorizations for hosts.
+- `voicegateway.AdmissionServer` (`NewAdmissionServer`, `DefaultAdmissionConfig`, `SessionLifetime`,
+  `UnboundLifetime`) wraps an embedded `voicegateway.Server` with per-user and global session caps, offer rate
+  limits, session replacement, TTL, and host login-session revocation.
+- `@gomodedev/gomode/web/BrowserVoiceManifest` exports `fetchVoiceAuthorization` and `secureVoiceOrigin` so
+  hosts validate external voice token responses and issuer origins consistently without leaking error bodies.
 - Android keeps at most 3 server pages live: the shown page, the active server's, and the most recently shown.
   It keeps 1 on a low-RAM device or when Android reports low memory. Android's `TRIM_MEMORY_BACKGROUND`
   releases every page not shown; after `TRIM_MEMORY_UI_HIDDEN`, each hidden page is released about a minute

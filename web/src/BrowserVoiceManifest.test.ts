@@ -3,7 +3,12 @@
 import { afterEach, it } from "node:test";
 import { expect, vi } from "../tests/expect";
 import { deferred } from "../tests/deferred";
-import { discoverBrowserVoice, resolveBrowserVoiceEndpoints } from "./BrowserVoiceManifest";
+import {
+  discoverBrowserVoice,
+  fetchVoiceAuthorization,
+  resolveBrowserVoiceEndpoints,
+  secureVoiceOrigin,
+} from "./BrowserVoiceManifest";
 
 const originalFetch = globalThis.fetch;
 const expected = { service: "example", toolGroup: "items" };
@@ -177,5 +182,74 @@ it("preserves safe same-origin gateway base paths and rejects ambiguous paths", 
     "https://voice.example/test/",
   ]) {
     expect(() => resolveBrowserVoiceEndpoints(manifest(base, "/token"), expected, origin)).toThrow();
+  }
+});
+
+it("validates secure voice origins and exchanges scoped authorizations without leaking response bodies", async () => {
+  expect(secureVoiceOrigin("https://host.example/")).toBe("https://host.example");
+  expect(secureVoiceOrigin("http://127.0.0.1:8080")).toBe("http://127.0.0.1:8080");
+  for (const bad of [
+    "http://host.example",
+    "https://host.example/sub",
+    "https://user@host.example",
+    "https://host.example?a=1",
+    "/relative",
+  ]) {
+    expect(() => secureVoiceOrigin(bad)).toThrow();
+  }
+
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  globalThis.fetch = fetch;
+  fetch.mockResolvedValueOnce(
+    Response.json({
+      kind: "caic",
+      instanceID: "inst-1",
+      baseURL: "https://caic.example",
+      token: "tok-1",
+    }),
+  );
+  const auth = await fetchVoiceAuthorization("/api/voice/token", {
+    service: "caic",
+    method: "POST",
+    failureMessage: "Voice auth failed",
+    headers: { "X-Session": "s1" },
+  });
+  expect(auth).toEqual({
+    kind: "caic",
+    instanceID: "inst-1",
+    baseURL: "https://caic.example",
+    token: "tok-1",
+  });
+  expect(fetch.mock.calls[0]?.[1]).toMatchObject({
+    method: "POST",
+    cache: "no-store",
+    credentials: "same-origin",
+    redirect: "error",
+    headers: { "X-Session": "s1" },
+  });
+
+  // Never leak server error bodies or accept mismatched service kinds / insecure baseURLs.
+  fetch.mockResolvedValueOnce(new Response("secret-token-body", { status: 500 }));
+  await expect(
+    fetchVoiceAuthorization("/api/voice/token", {
+      service: "caic",
+      method: "GET",
+      failureMessage: "Voice auth failed",
+    }),
+  ).rejects.toThrow("Voice auth failed");
+
+  for (const invalid of [
+    { kind: "other", instanceID: "inst-1", baseURL: "https://caic.example", token: "tok" },
+    { kind: "caic", instanceID: "inst-1", baseURL: "http://caic.example", token: "tok" },
+    { kind: "caic", instanceID: " ", baseURL: "https://caic.example", token: "tok" },
+  ]) {
+    fetch.mockResolvedValueOnce(Response.json(invalid));
+    await expect(
+      fetchVoiceAuthorization("/api/voice/token", {
+        service: "caic",
+        method: "GET",
+        failureMessage: "Voice auth failed",
+      }),
+    ).rejects.toThrow("Voice auth failed");
   }
 });

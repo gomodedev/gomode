@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gomodedev/gomode/httpserver/ratelimit"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
@@ -138,6 +139,17 @@ func (v *v2Handler) handleOffer(w http.ResponseWriter, r *http.Request) {
 	}
 	sdpAnswer, sessionID, err := v.media.HandleChoiceOffer(r.Context(), req.SDP, choiceID)
 	if err != nil {
+		if limitErr, ok := errors.AsType[*AdmissionLimitError](err); ok {
+			if limitErr.RetryAfter > 0 {
+				ratelimit.SetRetryAfter(w.Header(), limitErr.RetryAfter)
+			}
+			voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusTooManyRequests, Code: voiceapi.CodeRateLimited, Message: limitErr.Error()})
+			return
+		}
+		if errors.Is(err, ErrLoginInactive) {
+			voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: "login is no longer active"})
+			return
+		}
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusInternalServerError, Code: voiceapi.CodeVoiceOfferFailed, Message: "offer failed", Cause: err})
 		return
 	}
@@ -247,6 +259,13 @@ func (v *v2Handler) serveTextSession(w http.ResponseWriter, r *http.Request, cho
 func (v *v2Handler) authorizeSession(w http.ResponseWriter, r *http.Request, sessionID string) bool {
 	h := v.h
 	if !h.requireServiceAuth {
+		if admission, ok := h.server.(*AdmissionServer); ok {
+			owner, _ := h.embeddedAuth.Identify(r.Context())
+			if !admission.HasOwner(sessionID, owner) {
+				voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusNotFound, Code: voiceapi.CodeNotFound, Message: "voice session not found"})
+				return false
+			}
+		}
 		return true
 	}
 	bound, ok := v.sessions.Load(sessionID)

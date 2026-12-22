@@ -1,5 +1,7 @@
 // Validates browser voice discovery and credential-bearing endpoints before runtime configuration.
 
+import type { ServiceAuthorization } from "../../sdk/voicegateway/ts/v3/types.gen.ts";
+
 export interface BrowserVoiceEndpoints {
   gatewayURL: string;
   mcpEndpoint: string;
@@ -9,6 +11,13 @@ export interface BrowserVoiceEndpoints {
 export interface BrowserVoiceService {
   service: string;
   toolGroup: string;
+}
+
+export interface VoiceAuthorizationOptions {
+  service: string;
+  method: "GET" | "POST";
+  failureMessage: string;
+  headers?: HeadersInit;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -88,6 +97,78 @@ export function resolveBrowserVoiceEndpoints(
     throw new Error("Go Mode manifest has no unique selected MCP endpoint");
   }
   return { gatewayURL, mcpEndpoint: sameOriginVoiceEndpoint(matches[0].endpoint, origin), tokenEndpoint };
+}
+
+/** Validates an absolute secure origin (HTTPS or loopback HTTP, no credentials, path, query, or fragment). */
+export function secureVoiceOrigin(value: string): string {
+  if (!/^https?:\/\/[^/?#@\\]+\/?$/.test(value)) {
+    throw new Error("Voice gateway and issuer must be secure origins");
+  }
+  const url = new URL(value);
+  const loopback =
+    url.hostname === "localhost" || url.hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(url.hostname);
+  if (
+    (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error("Voice gateway and issuer must be secure origins");
+  }
+  return url.origin;
+}
+
+/** Exchanges host credentials at a same-origin token endpoint for a validated ServiceAuthorization.
+ *  Errors intentionally omit response bodies, which may contain credentials. */
+export async function fetchVoiceAuthorization(
+  endpoint: string,
+  options: VoiceAuthorizationOptions,
+): Promise<ServiceAuthorization> {
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: options.method,
+      ...(options.headers !== undefined ? { headers: options.headers } : {}),
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "error",
+    });
+  } catch {
+    throw new Error(options.failureMessage);
+  }
+  if (!response.ok) throw new Error(options.failureMessage);
+  let raw: unknown;
+  try {
+    raw = await response.json();
+  } catch {
+    throw new Error(options.failureMessage);
+  }
+  const value = record(raw);
+  if (
+    value === null ||
+    value.kind !== options.service ||
+    typeof value.instanceID !== "string" ||
+    !value.instanceID.trim() ||
+    typeof value.baseURL !== "string" ||
+    !value.baseURL ||
+    typeof value.token !== "string" ||
+    !value.token.trim()
+  ) {
+    throw new Error(options.failureMessage);
+  }
+  try {
+    secureVoiceOrigin(value.baseURL);
+  } catch {
+    throw new Error(options.failureMessage);
+  }
+  return {
+    kind: value.kind,
+    instanceID: value.instanceID,
+    baseURL: value.baseURL,
+    token: value.token,
+  };
 }
 
 /** Missing routes and HTML SPA fallbacks are unavailable; malformed advertised JSON is an error. */
