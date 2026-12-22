@@ -31,10 +31,10 @@ export interface PlaywrightWebSocketRoute {
 
 /** Minimal structural subset of Playwright's Page used by voice test helpers. */
 export interface PlaywrightPage {
-  addInitScript<Arg>(script: (arg: Arg) => void, arg: Arg): Promise<void>;
-  addInitScript(script: () => void): Promise<void>;
-  route(url: string, handler: (route: PlaywrightRoute) => Promise<void> | void): Promise<void>;
-  routeWebSocket(url: string, handler: (ws: PlaywrightWebSocketRoute) => Promise<void> | void): Promise<void>;
+  addInitScript<Arg>(script: (arg: Arg) => void, arg: Arg): Promise<unknown>;
+  addInitScript(script: () => void): Promise<unknown>;
+  route(url: string, handler: (route: PlaywrightRoute) => Promise<void> | void): Promise<unknown>;
+  routeWebSocket(url: string, handler: (ws: PlaywrightWebSocketRoute) => Promise<void> | void): Promise<unknown>;
 }
 
 /** Calls a tool in the page and resolves with the result the page returns. */
