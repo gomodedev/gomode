@@ -131,7 +131,8 @@ model = "gpt-live-1.2"
 [[realtime]]
 id = "moss-live"
 # https://platform.moss.cn/en/docs/models/moss-live/
-# Free until 2026-12-20, then CNY 0.25/min of active voice and CNY 0.05/min in standby.
+# ~$0.037/min of active voice and ~$0.0074/min in standby: MOSI bills CNY 0.25
+# and CNY 0.05, converted at 6.71 CNY/USD on 2026-12-21.
 # Each account keeps at most 3 sessions.
 label = "MOSS-Live"
 provider = "moss"
