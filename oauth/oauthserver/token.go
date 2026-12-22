@@ -16,6 +16,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -244,6 +246,29 @@ func (s *AccessTokenService) JWK() []oauth.JWK {
 	}
 	slices.SortFunc(jwks, func(a, b oauth.JWK) int { return strings.Compare(a.Kid, b.Kid) })
 	return jwks
+}
+
+// ServeJWKS writes the active public signing keys as a JSON Web Key Set (RFC 7517).
+func (s *AccessTokenService) ServeJWKS(log *slog.Logger, w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.MarshalWrite(w, oauth.JWKSet{Keys: s.JWK()}); err != nil {
+		log.WarnContext(r.Context(), "write OAuth JWKS", "err", err)
+	}
+}
+
+// ServeDiscoveryMetadata writes minimal RFC 8414 authorization-server metadata
+// advertising issuer, its /oauth/jwks endpoint, and scopes. Use this for
+// standalone token issuers that do not run a full [Server].
+func ServeDiscoveryMetadata(log *slog.Logger, w http.ResponseWriter, r *http.Request, issuer string, scopes []string) {
+	issuer = strings.TrimSuffix(issuer, "/")
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.MarshalWrite(w, oauth.AuthorizationServerMetadata{
+		Issuer:          issuer,
+		JWKSURI:         issuer + "/oauth/jwks",
+		ScopesSupported: scopes,
+	}); err != nil {
+		log.WarnContext(r.Context(), "write OAuth discovery metadata", "err", err)
+	}
 }
 
 // RotateKey rotates a standalone, in-memory service to a new ECDSA P-256 key.

@@ -10,14 +10,18 @@ import (
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/base64"
+	"encoding/json/v2"
 	"encoding/pem"
 	"math/big"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gomodedev/gomode/internal/rsatest"
+	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/oauth"
 )
 
@@ -611,6 +615,44 @@ func TestAccessTokenService(t *testing.T) {
 		}
 	})
 	t.Run("IssueClientCredentialsAccessToken", testIssueClientCredentialsAccessToken)
+
+	t.Run("ServeJWKS and ServeDiscoveryMetadata", func(t *testing.T) {
+		t.Parallel()
+		svc, err := NewAccessTokenService(rsatest.PEM(), "kid-serve", time.Hour)
+		if err != nil {
+			t.Fatalf("NewAccessTokenService: %v", err)
+		}
+		log := testlog.New(t)
+
+		jwksRec := httptest.NewRecorder()
+		svc.ServeJWKS(log, jwksRec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/oauth/jwks", http.NoBody))
+		if jwksRec.Code != http.StatusOK {
+			t.Fatalf("ServeJWKS status = %d, want 200", jwksRec.Code)
+		}
+		if ct := jwksRec.Header().Get("Content-Type"); ct != "application/json" {
+			t.Fatalf("ServeJWKS Content-Type = %q, want application/json", ct)
+		}
+		var set oauth.JWKSet
+		if err := json.Unmarshal(jwksRec.Body.Bytes(), &set); err != nil {
+			t.Fatalf("decode JWKS: %v", err)
+		}
+		if len(set.Keys) != 1 || set.Keys[0].Kid != "kid-serve" {
+			t.Fatalf("JWKS keys = %+v, want single kid-serve", set.Keys)
+		}
+
+		metaRec := httptest.NewRecorder()
+		ServeDiscoveryMetadata(log, metaRec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/.well-known/oauth-authorization-server", http.NoBody), issuer+"/", []string{"voice"})
+		if metaRec.Code != http.StatusOK {
+			t.Fatalf("ServeDiscoveryMetadata status = %d, want 200", metaRec.Code)
+		}
+		var meta oauth.AuthorizationServerMetadata
+		if err := json.Unmarshal(metaRec.Body.Bytes(), &meta); err != nil {
+			t.Fatalf("decode metadata: %v", err)
+		}
+		if meta.Issuer != issuer || meta.JWKSURI != issuer+"/oauth/jwks" || !slices.Equal(meta.ScopesSupported, []string{"voice"}) {
+			t.Fatalf("metadata = %+v", meta)
+		}
+	})
 }
 
 // tokenTestSession is a minimal SessionManager for token tests.

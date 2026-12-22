@@ -604,8 +604,7 @@ func (s *Server) handleOAuthMetadata(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOAuthJWKS(w http.ResponseWriter, r *http.Request) {
-	resp := oauth.JWKSet{Keys: s.tokens.JWK()}
-	s.writeJSONResponse(w, &resp)
+	s.tokens.ServeJWKS(s.log, w, r)
 }
 
 func (s *Server) handleOAuthAuthorizeGET(w http.ResponseWriter, r *http.Request) {
