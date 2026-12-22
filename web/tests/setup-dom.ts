@@ -86,20 +86,7 @@ for (const timer of [
   }
 }
 
-// jsdom does not implement window.matchMedia; stub it so components that call
-// it (e.g. for touch-device detection) don't throw in tests.
-const matchMediaStub = (query: string) => ({
-  matches: false,
-  media: query,
-  onchange: null,
-  addListener: () => {},
-  removeListener: () => {},
-  addEventListener: () => {},
-  removeEventListener: () => {},
-  dispatchEvent: () => false,
-});
-Object.defineProperty(dom.window, "matchMedia", { configurable: true, value: matchMediaStub });
-globalTarget["matchMedia"] = matchMediaStub;
+globalTarget["matchMedia"] = dom.window.matchMedia.bind(dom.window);
 
 // jsdom does not implement ResizeObserver; stub it so components using it
 // (e.g. VoiceOverlay measuring its panel height) don't throw in tests.
