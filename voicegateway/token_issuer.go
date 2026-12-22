@@ -182,7 +182,7 @@ func (t *TokenIssuer) Issue(user oauth.User) (voicev3.ServiceAuthorization, erro
 			Subject:           user.ID,
 			Capabilities:      []string{DefaultVoiceScope},
 			Audience:          gomode.ScopedTokenAudience,
-			Expiry:            apidto.FromTime(time.Now().Add(voiceTokenTTL)),
+			Expiry:            apidto.FromTime(time.Now().Add(voiceTokenTTL).Truncate(time.Millisecond)), // Truncate so rounding never extends the TTL.
 		}, t.key)
 	}
 	if err != nil {
