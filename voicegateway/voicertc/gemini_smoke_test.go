@@ -177,7 +177,7 @@ func TestSmokeGeminiProviderMedia(t *testing.T) {
 
 	// session.close completes the interaction over the second connection's
 	// relayed channel, which then reports the seconds since the last update.
-	before := c.billed()
+	before := c.sessionTime()
 	c.write(ctx, voicev3.SessionClose{Kind: voicev3.MessageKindSessionClose})
 	total := c.awaitFinalUsage(ctx)
 	t.Logf("%s: %g s billed, %g s before session.close", smokeElapsed(start), total, before)

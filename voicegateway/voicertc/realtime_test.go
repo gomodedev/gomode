@@ -1372,7 +1372,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 			}
 			s.cancel()
 			s.workers.Wait()
-			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.close"}`)); !errors.Is(err, errSessionClosed) {
+			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.close"}`)); !errors.Is(err, errClientEnded) {
 				t.Fatal(err)
 			}
 		})

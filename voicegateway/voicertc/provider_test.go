@@ -612,7 +612,7 @@ func TestRealtimeBridgeSession(t *testing.T) {
 			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.setup","context":{"systemInstruction":"again"}}`)); err == nil {
 				t.Fatal("accepted duplicate setup")
 			}
-			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.close"}`)); !errors.Is(err, errSessionClosed) {
+			if err := s.acceptClientMessage(t.Context(), []byte(`{"kind":"session.close"}`)); !errors.Is(err, errClientEnded) {
 				t.Fatalf("session.close: %v", err)
 			}
 		})
@@ -1645,7 +1645,7 @@ func TestRealtimeBridgeSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			sink.waitForKind(t, voicev3.MessageKindSessionUsage, 1)
-			if err := session.acceptClientMessage(t.Context(), []byte(`{"kind":"session.close"}`)); !errors.Is(err, errSessionClosed) {
+			if err := session.acceptClientMessage(t.Context(), []byte(`{"kind":"session.close"}`)); !errors.Is(err, errClientEnded) {
 				t.Fatalf("session.close = %v", err)
 			}
 			if got := <-ended; got != "interaction.complete" {

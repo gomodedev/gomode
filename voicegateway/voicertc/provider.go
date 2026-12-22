@@ -348,7 +348,7 @@ func (s *realtimeBridgeSession) acceptClientMessage(ctx context.Context, data []
 	}
 	if env.Kind == voicev3.MessageKindSessionClose {
 		s.end() //nolint:contextcheck // The session context owns work that outlives this call.
-		return errSessionClosed
+		return errClientEnded
 	}
 	if env.Kind == voicev3.MessageKindSessionSetup {
 		var setup voicev3.SessionSetup

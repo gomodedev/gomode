@@ -144,8 +144,8 @@ func TestSmokeMOSSBridgeSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := session.acceptClientMessage(ctx, data); !errors.Is(err, errSessionClosed) {
-		t.Fatalf("session.close = %v, want %v", err, errSessionClosed)
+	if err := session.acceptClientMessage(ctx, data); !errors.Is(err, errClientEnded) {
+		t.Fatalf("session.close = %v, want %v", err, errClientEnded)
 	}
 	await("the final usage", func(kind voicev3.MessageKind, data []byte) bool {
 		if kind != voicev3.MessageKindSessionUsage {

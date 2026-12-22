@@ -299,7 +299,7 @@ func (s *llamaRealtimeSession) acceptClientMessage(ctx context.Context, data []b
 		return err
 	}
 	if env.Kind == voicev3.MessageKindSessionClose {
-		return errSessionClosed
+		return errClientEnded
 	}
 	if env.Kind == voicev3.MessageKindSessionSetup {
 		var msg voicev3.SessionSetup

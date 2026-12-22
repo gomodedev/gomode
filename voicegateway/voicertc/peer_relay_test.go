@@ -467,7 +467,9 @@ type relayClient struct {
 	mu sync.Mutex
 	// inbox holds the gateway messages other than peer.data that next has not
 	// returned.
-	inbox  [][]byte
+	inbox [][]byte
+	// billed is the session time of the latest session.usage.
+	billed float64
 	pc     *webrtc.PeerConnection
 	failed chan struct{}
 	// open maps each relayed label to the current peer connection's open
@@ -556,6 +558,12 @@ func (c *relayClient) read(ctx context.Context, conn *websocket.Conn) {
 			var ready voicev3.SessionReady
 			_ = json.Unmarshal(data, &ready)
 			c.token = ready.ResumeToken
+		}
+		if env.Kind == voicev3.MessageKindSessionUsage {
+			var usage voicev3.SessionUsage
+			if json.Unmarshal(data, &usage) == nil && usage.Totals.SessionSeconds != nil {
+				c.billed = *usage.Totals.SessionSeconds
+			}
 		}
 		c.mu.Unlock()
 		if env.Kind != voicev3.MessageKindPeerData {
@@ -656,19 +664,11 @@ func (c *relayClient) nextAs(ctx context.Context, kind voicev3.MessageKind, v an
 	}
 }
 
-// billed returns the seconds of the last session.usage that next did not
-// take.
-func (c *relayClient) billed() float64 {
+// sessionTime returns the session time of the latest session.usage.
+func (c *relayClient) sessionTime() float64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	seconds := 0.
-	for _, data := range c.inbox {
-		var u voicev3.SessionUsage
-		if err := json.Unmarshal(data, &u); err == nil && u.Kind == voicev3.MessageKindSessionUsage && u.Totals.SessionSeconds != nil {
-			seconds = *u.Totals.SessionSeconds
-		}
-	}
-	return seconds
+	return c.billed
 }
 
 // awaitFinalUsage waits until the gateway closes the session, and returns the
@@ -682,7 +682,7 @@ func (c *relayClient) awaitFinalUsage(ctx context.Context) float64 {
 	if websocket.CloseStatus(c.err) != websocket.StatusNormalClosure {
 		c.t.Fatalf("control connection ended with %v", c.err)
 	}
-	return c.billed()
+	return c.sessionTime()
 }
 
 // awaitSent waits until the client sent, or keeps, a message that holds text.

@@ -129,7 +129,7 @@ func serveTextSession(ctx context.Context, log *slog.Logger, w http.ResponseWrit
 			}
 		}
 		if err != nil {
-			if errors.Is(err, errSessionClosed) {
+			if errors.Is(err, errClientEnded) || errors.Is(err, errSessionClosed) {
 				return nil
 			}
 			if sessionCtx.Err() != nil {

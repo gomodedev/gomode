@@ -514,7 +514,7 @@ func (s *localStackSession) acceptClientMessage(ctx context.Context, data []byte
 		s.bargeIn("turn cancelled")
 		return nil
 	case voicev3.MessageKindSessionClose:
-		return errSessionClosed
+		return errClientEnded
 	default:
 		return fmt.Errorf("unsupported gateway message kind %q", env.Kind)
 	}

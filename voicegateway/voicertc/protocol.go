@@ -19,10 +19,11 @@ import (
 	"github.com/gomodedev/gomode/voicegateway/policy"
 )
 
+// errSessionClosed reports a message to a backend session that already ended.
 var errSessionClosed = errors.New("session closed")
 
 // errClientEnded is the cleanup cause of a session that the client ended with
-// session.close.
+// session.close; a backend returns it for that message.
 var errClientEnded = errors.New("client ended the session")
 
 // errClientClosed ends a WebRTC session whose client closed its data channel

@@ -605,8 +605,8 @@ func (b *Bridge) HandleChoiceOffer(ctx context.Context, sdpOffer, choiceID strin
 				err = sess.acceptDataChannelMessage(sessionCtx, backendSession, msg.Data)
 			}
 			if err != nil {
-				if errors.Is(err, errSessionClosed) {
-					cancel(errClientEnded)
+				if errors.Is(err, errClientEnded) || errors.Is(err, errSessionClosed) {
+					cancel(err)
 					return
 				}
 				if sessionCtx.Err() != nil {
@@ -1472,8 +1472,8 @@ func (s *session) handleControlMessage(ctx context.Context, data []byte) bool {
 	switch {
 	case err == nil:
 		return true
-	case errors.Is(err, errSessionClosed):
-		s.cancel(errClientEnded)
+	case errors.Is(err, errClientEnded) || errors.Is(err, errSessionClosed):
+		s.cancel(err)
 	case ctx.Err() == nil:
 		s.log.WarnContext(ctx, "voicertc: control session message failed", "session", s.id, "err", err)
 		s.sendGatewayError(ctx, "session: "+err.Error())
