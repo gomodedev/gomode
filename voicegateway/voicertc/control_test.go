@@ -537,16 +537,19 @@ func TestControlSession(t *testing.T) {
 			return []string{
 				`{"type":"response.created","event_id":"e","response":{"id":"` + id + `","status":"in_progress"}}`,
 				`{"type":"response.output_audio_transcript.done","event_id":"e","response_id":"` + id + `","item_id":"i` + id + `","content_index":0,"transcript":"` + id + `"}`,
-				`{"type":"response.done","event_id":"e","response":{"id":"` + id + `","status":"completed","output":[]}}`,
+				`{"type":"response.done","event_id":"e","response":{"id":"` + id + `","status":"completed","output":[],"usage":{"total_tokens":1,"output_tokens":1}}}`,
 			}
 		}
 		started := func(id string) string {
 			return `{"type":"output_audio_buffer.started","event_id":"e","response_id":"` + id + `"}`
 		}
-		// spoken requires the transcript messages of one reply.
+		// spoken requires the messages of one reply. Its usage proves genai
+		// handled response.done, so a later turn.cancel finds no current
+		// response and OpenAI's rejection of it matches.
 		spoken := func() {
 			expectKind(t, ctx, conn, voicev3.MessageKindTranscriptDelta)
 			expectKind(t, ctx, conn, voicev3.MessageKindAssistantTextDelta)
+			expectKind(t, ctx, conn, voicev3.MessageKindSessionUsage)
 		}
 		report := voicev3.PeerPlayback{Kind: voicev3.MessageKindPeerPlayback, PlanID: plan.ID, Audible: true}
 		play := func(levels ...float64) {
