@@ -12,6 +12,7 @@ const code = {
   device_code: "private",
   user_code: "BCDF-GHJK-MNPQ",
   verification_uri: "https://host/device",
+  verification_uri_complete: "https://host/device?user_code=BCDF-GHJK-MNPQ",
   expires_in: 600,
   interval: 5,
 };
@@ -24,25 +25,27 @@ afterEach(() => {
 });
 
 describe("device login", () => {
-  it("rejects an unsafe verification link before exposing the code or polling", async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(Response.json({ ...code, verification_uri: "javascript:alert(1)" }));
-    globalThis.fetch = fetch;
-    let dispose = () => {};
-    const login = createRoot((d) => {
-      dispose = d;
-      return createDeviceLogin({ endpoints, onSession: () => {} });
+  for (const field of ["verification_uri", "verification_uri_complete"]) {
+    it(`rejects an unsafe ${field} before exposing the code or polling`, async () => {
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(Response.json({ ...code, [field]: "javascript:alert(1)" }));
+      globalThis.fetch = fetch;
+      let dispose = () => {};
+      const login = createRoot((d) => {
+        dispose = d;
+        return createDeviceLogin({ endpoints, onSession: () => {} });
+      });
+      try {
+        await login.start();
+        expect(login.state()).toBe("error");
+        expect(login.code()).toBeNull();
+        expect(fetch).toHaveBeenCalledTimes(1);
+      } finally {
+        dispose();
+      }
     });
-    try {
-      await login.start();
-      expect(login.state()).toBe("error");
-      expect(login.code()).toBeNull();
-      expect(fetch).toHaveBeenCalledTimes(1);
-    } finally {
-      dispose();
-    }
-  });
+  }
   it("starts pairing on arrival and removes the address and code on expiry", async () => {
     vi.useFakeTimers();
     globalThis.fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ ...code, expires_in: 2 }));
@@ -51,8 +54,12 @@ describe("device login", () => {
     expect(screen.queryByRole("button")).toBeNull();
     await flush();
     expect(screen.getByRole("link", { name: code.verification_uri })).toHaveAttribute("href", code.verification_uri);
+    expect(
+      screen.getByRole("img", { name: "QR code of the address with the device code" }).querySelector("path"),
+    ).toHaveAttribute("d", expect.stringMatching(/^M\d/));
     expect(screen.getByRole("group", { name: "Device code" })).toHaveFocus();
     vi.advanceTimersByTime(2000);
+    expect(screen.queryByRole("img")).toBeNull();
     expect(screen.queryByLabelText("Device code")).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.getByRole("status")).toHaveFocus();
@@ -323,6 +330,24 @@ describe("device login", () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("This code expired."));
   });
+  it("formats and checks a prefilled code but waits for an explicit decision", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      Response.json({
+        user_code: code.user_code,
+        ip: "192.0.2.0/24",
+        user_agent: "Car browser",
+        created_at: 1792670400,
+        expires_at: (Date.now() + 600_000) / 1000,
+        csrf_token: "csrf",
+      }),
+    );
+    globalThis.fetch = fetch;
+    render(() => <DeviceLoginApproval endpoints={endpoints} userCode="bcdfghjkmnpq" />);
+    expect(screen.getByRole("textbox", { name: "Device code" })).toHaveValue(code.user_code);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Approve sign-in" })).toBeInTheDocument());
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ user_code: code.user_code });
+  });
   it("never approves during lookup and sends the CSRF header only after an explicit decision", async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
@@ -341,9 +366,9 @@ describe("device login", () => {
     render(() => <DeviceLoginApproval endpoints={endpoints} headers={() => ({ Authorization: "Bearer normal" })} />);
     fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
     await waitFor(() => expect(screen.getByText("Car browser")).toBeInTheDocument());
-    expect(screen.getByText(/Never approve a code sent by someone else/)).toHaveFocus();
+    expect(screen.getByText(/Never approve a code or link sent by someone else/)).toHaveFocus();
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(/Never approve a code sent by someone else/)).toBeInTheDocument();
+    expect(screen.getByText(/Never approve a code or link sent by someone else/)).toBeInTheDocument();
     expect(screen.getByText(/This device will receive your account’s permissions/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Approve sign-in" }));
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));

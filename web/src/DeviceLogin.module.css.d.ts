@@ -7,6 +7,7 @@ declare const classes: {
   readonly "codeInput": string;
   readonly "instructions": string;
   readonly "pairing": string;
+  readonly "qr": string;
   readonly "remaining": string;
   readonly "review": string;
   readonly "root": string;

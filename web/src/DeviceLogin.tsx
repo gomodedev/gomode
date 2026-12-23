@@ -1,6 +1,16 @@
-// Shared device-code login states, actionable recovery, and accessible, host-styled pairing views.
+// Shared device-code login states, actionable recovery, and accessible, host-styled pairing views with a scannable address.
 
-import { createEffect, createSignal, createUniqueId, onCleanup, onMount, Show, type Accessor } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  onCleanup,
+  onMount,
+  Show,
+  type Accessor,
+} from "solid-js";
+import { encode } from "uqr";
 import styles from "./DeviceLogin.module.css";
 
 export interface DeviceLoginEndpoints {
@@ -13,6 +23,8 @@ export interface DeviceLoginCode {
   device_code: string;
   user_code: string;
   verification_uri: string;
+  /** verification_uri with the user code; the QR code encodes it. */
+  verification_uri_complete: string;
   expires_in: number;
   interval: number;
 }
@@ -191,13 +203,15 @@ export function createDeviceLogin(options: DeviceLoginOptions) {
         typeof data.device_code !== "string" ||
         typeof data.user_code !== "string" ||
         typeof data.verification_uri !== "string" ||
+        typeof data.verification_uri_complete !== "string" ||
         !(data.expires_in > 0) ||
         !(data.interval > 0)
       )
         throw new Error("invalid_response");
-      const verificationURL = new URL(data.verification_uri);
-      if (verificationURL.protocol !== "https:" && verificationURL.protocol !== "http:")
-        throw new Error("invalid_response");
+      for (const address of [data.verification_uri, data.verification_uri_complete]) {
+        const protocol = new URL(address).protocol;
+        if (protocol !== "https:" && protocol !== "http:") throw new Error("invalid_response");
+      }
       setCode(data);
       setState("pending");
       const expires = Date.now() + data.expires_in * 1000;
@@ -255,6 +269,7 @@ export function createDeviceLogin(options: DeviceLoginOptions) {
 export interface DeviceLoginMessages {
   starting: string;
   instructions: string;
+  qrCode: string;
   pending: string;
   approved: string;
   denied: string;
@@ -276,7 +291,9 @@ export interface DeviceLoginMessages {
 }
 export const defaultDeviceLoginMessages: DeviceLoginMessages = {
   starting: "Creating a code…",
-  instructions: "On a device where you are signed in, open this address and enter the code.",
+  instructions:
+    "On a device where you are signed in, scan the QR code, or open this address and enter the device code.",
+  qrCode: "QR code of the address with the device code",
   pending: "Waiting for approval…",
   approved: "Signed in.",
   denied: "Sign-in denied.",
@@ -289,7 +306,7 @@ export const defaultDeviceLoginMessages: DeviceLoginMessages = {
   tooLong: "Enter the 12-character code shown on the other device.",
   approve: "Approve sign-in",
   warning:
-    "Only approve a code shown on a device in front of you that you want to sign in. Never approve a code sent by someone else. This device will receive your account’s permissions.",
+    "Only approve a code shown on a device in front of you that you want to sign in. Never approve a code or link sent by someone else. This device will receive your account’s permissions.",
   approvalApproved: "Sign-in approved. You can close this page.",
   approvalError: "Could not check or approve this code. Check it again.",
   approvalExpired: "This code expired. Create a new code on the device you want to sign in.",
@@ -352,6 +369,29 @@ function messages(value: Messages | undefined) {
   return { ...defaultDeviceLoginMessages, ...(typeof value === "function" ? value() : value) };
 }
 
+/**
+ * Renders value as a QR code with the four-module quiet zone the specification requires.
+ * Dark modules on a light background by default, since many phone scanners reject inverted codes.
+ */
+function QrCode(props: { value: string; label: string }) {
+  const qr = createMemo(() => encode(props.value, { ecc: "M", border: 4 }));
+  const modules = () =>
+    qr()
+      .data.flatMap((row, y) => row.flatMap((dark, x) => (dark ? [`M${x} ${y}h1v1h-1z`] : [])))
+      .join("");
+  return (
+    <svg
+      class={styles.qr}
+      role="img"
+      aria-label={props.label}
+      viewBox={`0 0 ${qr().size} ${qr().size}`}
+      shape-rendering="crispEdges"
+    >
+      <path d={modules()} />
+    </svg>
+  );
+}
+
 /** Pairing instructions and active code. Public --device-login-* CSS tokens inherit host styling. */
 export function DeviceLoginDisplay(props: {
   options: DeviceLoginOptions;
@@ -397,6 +437,7 @@ export function DeviceLoginDisplay(props: {
       <Show when={login.state() === "pending" && login.code()}>
         {(code) => (
           <div class={styles.pairing}>
+            <QrCode value={code().verification_uri_complete} label={m().qrCode} />
             <a class={styles.url} href={code().verification_uri} target="_blank" rel="noopener noreferrer">
               {code().verification_uri}
             </a>
@@ -432,9 +473,22 @@ export function DeviceLoginDisplay(props: {
   );
 }
 
+// Uppercases and groups the code symbols as XXXX-XXXX-XXXX, dropping any other character.
+function formatCode(value: string): string {
+  return (
+    value
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .match(/.{1,4}/g)
+      ?.join("-") ?? ""
+  );
+}
+
 /** Formats and checks complete codes automatically; authorization always requires an explicit decision. */
 export function DeviceLoginApproval(props: {
   endpoints: DeviceLoginEndpoints;
+  /** Prefills and checks the code once on mount, such as the verification_uri_complete user_code query. */
+  userCode?: string;
   headers?: () => HeadersInit;
   messages?: Messages;
   recoveryMessages?: RecoveryMessages;
@@ -455,7 +509,11 @@ export function DeviceLoginApproval(props: {
   let input: HTMLInputElement | undefined;
   let composing = false;
   let restoreInput = false;
-  onMount(() => input?.focus());
+  onMount(() => {
+    setCode(formatCode(props.userCode ?? ""));
+    input?.focus();
+    void lookup();
+  });
   createEffect(() => {
     if (details()) review?.focus();
     else if (state() !== "idle") outcome?.focus();
@@ -581,7 +639,7 @@ export function DeviceLoginApproval(props: {
         raw = raw.slice(0, before) + raw.slice(before + 1);
       }
     }
-    const formatted = raw.match(/.{1,4}/g)?.join("-") ?? "";
+    const formatted = formatCode(raw);
     el.value = formatted;
     const caret = Math.min(formatted.length, before + Math.floor(Math.max(0, before - 1) / 4));
     el.setSelectionRange(caret, caret);

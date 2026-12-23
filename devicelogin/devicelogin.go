@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 
@@ -24,6 +25,9 @@ import (
 // nonnil Session whenever it created one, including on error, so failure can revoke it.
 // Use the host's normal issuer with its ordinary permissions, lifetime, and capabilities.
 // Audit must persist the event before returning nil and must not mutate or retain it.
+// VerificationURL returns the absolute http or https address of the host's approval
+// page; Start appends a user_code query parameter for verification_uri_complete,
+// which the page must accept as a prefilled code that still needs explicit approval.
 // Methods must support concurrent calls.
 type Host interface {
 	Enabled() bool
@@ -74,13 +78,15 @@ type AuditEvent struct {
 }
 
 // StartResponse is the display's private authorization request. Never send DeviceCode to the approver.
+// VerificationURIComplete is VerificationURI with the user code, for a QR code (RFC 8628 section 3.3.1).
 type StartResponse struct {
-	RequestID       string `json:"request_id"`
-	DeviceCode      string `json:"device_code"`
-	UserCode        string `json:"user_code"`
-	VerificationURI string `json:"verification_uri"`
-	ExpiresIn       int    `json:"expires_in"`
-	Interval        int    `json:"interval"`
+	RequestID               string `json:"request_id"`
+	DeviceCode              string `json:"device_code"`
+	UserCode                string `json:"user_code"`
+	VerificationURI         string `json:"verification_uri"`
+	VerificationURIComplete string `json:"verification_uri_complete"`
+	ExpiresIn               int    `json:"expires_in"`
+	Interval                int    `json:"interval"`
 }
 
 // LookupResponse describes the requesting browser and a short-lived subject-bound CSRF token.
@@ -116,12 +122,23 @@ func (s *Server) Start(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, &in) {
 		return
 	}
+	verification := s.host.VerificationURL(r)
+	u, parseErr := url.Parse(verification)
+	if parseErr != nil {
+		s.log.ErrorContext(r.Context(), "Device login verification URL is invalid", "err", parseErr)
+		s.fail(r.Context(), w, http.StatusInternalServerError, "server_error")
+		return
+	}
 	v, err := s.engine.start(s.host.ClientIP(r), r.UserAgent())
 	if err != nil {
 		s.failProtocol(r.Context(), w, err)
 		return
 	}
-	v.VerificationURI = s.host.VerificationURL(r)
+	v.VerificationURI = verification
+	q := u.Query()
+	q.Set("user_code", v.UserCode)
+	u.RawQuery = q.Encode()
+	v.VerificationURIComplete = u.String()
 	s.write(r.Context(), w, http.StatusOK, v)
 }
 

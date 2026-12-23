@@ -2,6 +2,17 @@
 
 ## Features
 
+- `DeviceLoginDisplay` shows a QR code of the verification address with the device code. A phone camera opens
+  the approval page with the code filled in and checked; the approver still taps **Approve sign-in**. The QR
+  code draws dark on light in every theme; `--device-login-qr-color` and `--device-login-qr-background`
+  override it. The default `instructions` message mentions the QR code, the new `qrCode` message names it for
+  assistive technology, and the approval `warning` reads "Never approve a code or link sent by someone else."
+  The package depends on `uqr`; a host whose bundler resolves Go Mode's imports from its own `node_modules`
+  adds `uqr` as a direct dependency.
+- The device login start response adds `verification_uri_complete`: `Host.VerificationURL` with a `user_code`
+  query parameter, as in RFC 8628. Hosts read that parameter on their approval page and pass it to
+  `DeviceLoginApproval`'s new `userCode` prop, which formats and checks it on mount. Keep it through the sign-in
+  redirect when the approver is signed out.
 - The Android voice toolbar's audio picker offers worn glasses' microphone with an eyeglasses icon, before a call
   and during one. A pick holds until the next call ends, which returns voice to the automatic choice: the
   glasses unless a Bluetooth voice device is connected. When the routes do not fit beside the other controls,

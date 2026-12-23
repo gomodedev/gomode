@@ -90,6 +90,16 @@
   margin-block: 0.25rem 0.75rem;
   user-select: all;
 }
+.qr {
+  display: block;
+  width: min(12rem, 100%);
+  height: auto;
+  margin: 0 auto 1rem;
+  background: var(--device-login-qr-background, #fff);
+}
+.qr path {
+  fill: var(--device-login-qr-color, #000);
+}
 .url {
   display: inline-block;
   max-width: 100%;

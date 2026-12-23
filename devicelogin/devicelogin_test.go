@@ -241,6 +241,9 @@ func TestServer(t *testing.T) {
 		host := as[*testHost](t, s.host)
 		host.subject = subject
 		v := start(t, s)
+		if want := "https://host.test/device?user_code=" + v.UserCode; v.VerificationURIComplete != want {
+			t.Fatalf("verification_uri_complete=%q, want %q", v.VerificationURIComplete, want)
+		}
 		s.engine.codes[normalize(v.UserCode)].NextPoll = time.Time{}
 		d := lookup(t, s, v.UserCode)
 		if d.IP != "192.0.2.0/24" {
