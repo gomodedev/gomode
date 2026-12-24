@@ -143,10 +143,11 @@ model = "moss-live-1.1"
 
 # Alibaba's full-duplex Qwen-Audio-Live, over WebRTC only. Uncomment to offer it.
 # https://www.alibabacloud.com/help/en/model-studio/qwen-audio-live
-# It needs DASHSCOPE_API_KEY_INTL, or DASHSCOPE_API_KEY_CN without
-# DASHSCOPE_API_KEY_US: a US key is used before a CN one, and the gateway then
-# refuses to start. Alibaba bills the whole session, silence included. Use it
-# for speech: it often ignores typed text, without an error.
+# It needs DASHSCOPE_API_KEY_INTL, DASHSCOPE_API_KEY_CN without
+# DASHSCOPE_API_KEY_US, or DASHSCOPE_API_KEY without a regional key: a US key
+# is used before a CN one, and the gateway then refuses to start. Alibaba bills
+# the whole session, silence included. Use it for speech: it often ignores
+# typed text, without an error.
 #[[realtime]]
 #id = "qwen-audio-live"
 #label = "Qwen Audio Live"
