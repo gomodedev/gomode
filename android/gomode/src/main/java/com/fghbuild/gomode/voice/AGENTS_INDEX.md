@@ -1,0 +1,58 @@
+# Voice sessions, gateway control, device speech, local LLM models, car dialing, tools, microphone, audio cues
+
+Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
+
+- `CarCallerID.kt`: Stable Bluetooth call identifiers and display formatting for car contacts.
+- `CarContactsProvider.kt`: Shares only exported car contact cards with Android's contact importer.
+- `CarDialRedirectionService.kt`: Starts native voice for exact server or last-server dials when the user enables call redirection.
+- `CarDialVoiceOwner.kt`: Owns system-dial requests, native startup, live voice context, and call lifetime across Activity replacement.
+- `ControlChannel.kt`: The native end of a voice gateway control WebSocket: counts messages and resumes a dropped connection.
+- `ConversationVoiceSession.kt`: Joins a voice session to its VoiceConversation: attempts, tool dispatch, pending context, and teardown.
+- `DeviceSpeech.kt`: On-device speech recognition and synthesis for client-owned voice stages.
+- `DeviceSpeechTurns.kt`: Device speech parts shared by text and WebRTC sessions: streamed synthesis, thinking music, and recognition drafts.
+- `DeviceVoiceSession.kt`: Owns device speech and routes text turns to the selected local engine or voice gateway.
+- `GatewayVoiceChoices.kt`: Discovers gateway voice choices, explains gateway HTTP failures, and resolves the saved setup.
+- `GlassesVoiceOwner.kt`: Starts voice from the glasses' voice gesture while no Go Mode Activity is started, including on a locked phone.
+- `HuggingFaceModelRelease.kt`: Resolves a published Hugging Face file once and retains its immutable download pin across worker retries.
+- `Lfm3Reply.kt`: Parses LFM3 XML tool calls before any generated text reaches speech or tool dispatch.
+- `LocalEngineTurn.kt`: Turn input, session context, and usage that LocalLlmEngine exchanges with its owners.
+- `LocalLlmEngine.kt`: Local Gemma and LFM3 conversations with validated tools and serialized native inference.
+- `LocalModelDownloads.kt`: Observes model downloads, storage and deletion, serializing file access across worker replacement.
+- `LocalModelLoadDiagnostics.kt`: Persists bounded load-stage memory samples and correlates interrupted loads with Android process exits.
+- `LocalModelOwner.kt`: Owns local model preparation and drained replacement across activity and voice lifetimes.
+- `McpClient.kt`: MCP transport sends private request metadata and keeps decoder diagnostics out of model-visible errors.
+- `MicrophoneAudioSource.kt`: Owns continuous recognizer PCM from the selected voice source and its bounded delivery.
+- `MicrophoneDucking.kt`: Reduces outgoing microphone amplitude during assistant speech without disabling interruptions.
+- `MicrophoneLevel.kt`: Converts captured PCM and WebRTC RMS into a consistent, speech-sensitive microphone meter.
+- `ModelArtifact.kt`: Defines verified model artifacts and their public Hugging Face release URLs.
+- `ModelDownloadFormat.kt`: Formats model download sizes and percentages for native UI and notifications.
+- `ModelDownloadWorker.kt`: Installs local models in durable foreground work with bounded progress and resumable network recovery.
+- `ModelInstaller.kt`: Streams and resumes pinned model artifacts, publishing files only after size and SHA-256 verification.
+- `NativeVoiceTools.kt`: Native voice tool declarations and dispatch for call control, saved server selection, and phone notifications.
+- `NotificationTools.kt`: Voice tools that read the unblocked apps' notifications and dismiss one when asked, and their context section.
+- `PlaybackReport.kt`: Reads the remote audio's playout counters from WebRTC stats into the peer.playback report of a provider peer.
+- `RtcStreamCapture.kt`: Transmits a selected voice audio stream on the WebRTC microphone track in place of the phone microphone.
+- `ServiceMcp.kt`: Prepares a service's MCP tools independently of its voice gateway configuration.
+- `SpeechLanguage.kt`: Checks and downloads the selected on-device speech language without opening the microphone.
+- `SpeechLanguageRecovery.kt`: Explains selected speech-language readiness and offers explicit installation and settings actions.
+- `SpeechTextFilter.kt`: Removes the supported Markdown subset from streamed text for client-owned speech.
+- `TelecomCallController.kt`: Android Telecom self-managed call controller.
+- `ThinkingEarcon.kt`: Streams the shared piano score while a voice turn is thinking.
+- `ThinkingPiano.kt`: Synthesizes the shared piano score with bounded voices, pedal release, and warm feedback echoes.
+- `ThinkingScore.kt`: Loads the shared note score and piano timbre used by native and browser thinking audio.
+- `ToolCallValidator.kt`: Validates native tool arguments against advertised JSON Schemas without changing values or fetching references.
+- `VoiceAudioSource.kt`: The PCM source voice hears: the phone microphone by default, or a stream such as glasses' microphones.
+- `VoiceCallController.kt`: Android Telecom self-managed call boundary for a voice session.
+- `VoiceChime.kt`: Plays native voice-mode start and end notes, each as its event happens, on the glasses' buzzer or the phone.
+- `VoiceConversation.kt`: Owns voice conversation identities, scoped context streams, and gateway authorization.
+- `VoiceErrors.kt`: Fixed voice failure messages and the description of an unexpected failure.
+- `VoiceIssueList.kt`: Renders voice problems as one line or a bulleted list beside one X that clears them all.
+- `VoiceIssues.kt`: Owns the Android voice problem list: one entry per source key, raised and resolved by its source.
+- `VoiceOverlay.kt`: Full-width bottom shell panel composable: settings, voice controls, status, and transcript display.
+- `VoiceService.kt`: Foreground service that keeps voice active while using the microphone.
+- `VoiceSession.kt`: Manages Go Mode voice gateway sessions via WebRTC, service MCP tools, and Android audio routing.
+- `VoiceSessionController.kt`: Shared voice controller and buffering of service context changes and actionable alerts.
+- `VoiceSetup.kt`: Resolves the active service into gateway endpoints, authorization, MCP tools, and voice context.
+- `VoiceStartupTiming.kt`: Tracks monotonic stages and progress-aware readiness budgets for native voice startup.
+- `VoiceTextFlow.kt`: Flows baseline-aligned voice usage metrics after the final line of text.
+- `VoiceUsage.kt`: Carries gateway usage snapshots across automatic reconnects in one conversation.

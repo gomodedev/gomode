@@ -1,0 +1,84 @@
+# Browser voice: sessions, speech, MCP client, frontend tools, device login, audio, overlay, settings, i18n
+
+Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
+
+- `AGENTS.md`: Browser Integration
+- `AudioGain.test.ts`: Tests continuity when a gain ramp is reversed or cancelled before its scheduled onset.
+- `AudioGain.ts`: Schedules linear audio gain ramps that preserve continuity when interrupted.
+- `AudioRoutes.ts`: Owns audio device discovery, desired routes, and cancellation-bound route replacement.
+- `BrowserSpeech.test.ts`: Tests browser speech platform configuration, transcript snapshots, and lifecycle isolation.
+- `BrowserSpeech.ts`: Browser recognition and synthesis with platform-specific utterance and restart handling.
+- `BrowserSpeechBuffer.test.ts`: Tests incremental speech buffering, turn boundaries and cancellation.
+- `BrowserSpeechBuffer.ts`: Buffers incoming text and pulls bounded speech fragments at playback speed.
+- `BrowserVoiceManifest.test.ts`: Tests browser manifest availability, secure origins, selected MCP groups, and abortable discovery.
+- `BrowserVoiceManifest.ts`: Validates browser voice discovery and credential-bearing endpoints before runtime configuration.
+- `BrowserVoiceRuntime.tsx`: Owns lazy browser voice setup preparation, scoped context watchers, and the localized overlay.
+- `BrowserVoiceSession.test.ts`: Tests browser-speech voice sessions over the authenticated control WebSocket.
+- `BrowserVoiceSetup.ts`: Owns the shared lazy runtime import and recovery of its failed production stylesheets.
+- `BrowserVoiceShell.module.css`: The surface of the shell's own problem list, shown until the lazy runtime's overlay mounts.
+- `BrowserVoiceShell.test.tsx`: Tests owned browser voice setup, retry, cancellation, and context recovery.
+- `BrowserVoiceShell.tsx`: Owns retryable browser voice setup and shared context recovery without eagerly loading the runtime.
+- `ConversationContext.test.ts`: Tests opaque server context, private ordering, and actual MCP event routing.
+- `ConversationContext.ts`: Validates private resource ordering and routes opaque server-owned public context.
+- `DeviceLogin.module.css`: Device login public styling tokens and touchscreen layout.
+- `DeviceLogin.test.tsx`: Tests automatic pairing and code entry, correction, recovery, server session refusals, and explicit authorization.
+- `DeviceLogin.tsx`: Shared device-code login states, actionable recovery, and accessible, host-styled pairing and approval views with a scannable address.
+- `FrontendVoiceContext.ts`: Owns bounded conversation context publication, advisory outcomes, retries, and detached lease-release diagnostics.
+- `FrontendVoiceTools.test.ts`: Tests frontend preparation, authenticated scopes, per-invocation sessions, and dispatch retirement.
+- `FrontendVoiceTools.ts`: Binds authenticated frontend preparation, registration, native sessions, and tool dispatch to their owning records.
+- `HostMode.test.ts`: Tests for Go Mode host-mode detection.
+- `HostMode.tsx`: Go Mode host-mode context: exposes native bridge capabilities, including voice state, to the hosted frontend.
+- `McpClient.test.ts`: Tests browser MCP requests, opaque result metadata, and subscription ownership.
+- `McpClient.ts`: MCP JSON-RPC client for server guidance, tools, and resources used by browser Go Mode.
+- `McpEvents.test.ts`: Tests parsing JSON-RPC notifications out of an MCP SSE stream.
+- `McpEvents.ts`: Parses MCP JSON-RPC notifications out of a Server-Sent Events stream.
+- `MicrophoneInput.ts`: Attenuates outgoing WebRTC microphone audio and owns partial capture-graph construction.
+- `MicrophoneLevel.test.ts`: Tests microphone activation recovery, real sample scaling, graph replacement, and late callback isolation.
+- `MicrophoneLevel.ts`: Measures live microphone audio on a speech-sensitive scale, with gesture-owned Web Audio activation.
+- `ModelContext.test.ts`: Tests that server-owned resource texts reach the model verbatim within whole-text bounds.
+- `ModelContext.ts`: Loads advertised server-owned model resources and joins their texts within the model budget.
+- `ModelResources.test.ts`: Exercises opt-in model discovery, resource retirement, and advisory offscreen-read reconciliation through MCP.
+- `NetworkChanges.test.ts`: Verifies browser route hints ignore bandwidth estimates and release all event listeners.
+- `NetworkChanges.ts`: Observes browser reachability and route hints for owned connection recovery.
+- `SentenceSegmenter.test.ts`: Tests chunk-independent sentence cuts, decimal lookahead, bounded tokens and final tails.
+- `SentenceSegmenter.ts`: Bounds streamed speech fragments while waiting for stable sentence punctuation.
+- `ServiceContext.test.ts`: Tests opaque resource independence, stream recovery, and conversation retirement.
+- `ServiceNotifications.test.ts`: Tests shared browser context and measures catalog traffic, burst delivery, idle work, and recovery.
+- `ServiceNotifications.ts`: Monitors advertised opaque model resources and separate actionable alerts for one conversation.
+- `SpeechTextFilter.test.ts`: Tests shared speech-filter goldens, chunk independence, bounded streaming, and turn resets.
+- `SpeechTextFilter.ts`: Removes the supported Markdown subset from streamed text for client-owned speech.
+- `ThinkingEarcon.test.ts`: Tests bounded live piano scheduling, echo cancellation, failures, and score-loop restart.
+- `ThinkingEarcon.ts`: Plays the shared piano score with bounded live synthesis during half-duplex thinking turns.
+- `VoiceChime.test.ts`: Tests the browser voice-mode chime notes, their order, and a session's chime lifecycle.
+- `VoiceChime.ts`: Synthesizes the browser voice-mode start and end notes, each as its event happens.
+- `VoiceChoices.test.tsx`: Tests voice setup selection, atomic persistence, catalog recovery, and settings request ownership.
+- `VoiceControl.test.ts`: Tests control WebSocket counting, resume, resend, and the end of a session that cannot resume.
+- `VoiceControl.ts`: The browser end of a voice gateway control WebSocket: counts messages and resumes a dropped connection.
+- `VoiceControls.module.css`: Shared voice control geometry, interaction states, and official Material Symbols.
+- `VoiceGatewayAuth.test.ts`: Tests bearer authentication for same-origin browser voice gateway signaling.
+- `VoiceGatewayProtocol.test.ts`: Golden tests for generated voice gateway protocol DTO JSON.
+- `VoiceIcon.tsx`: Renders shared official Material Symbols for browser voice controls.
+- `VoiceIssueList.module.css`: The voice problem list: one line, or bullets, beside one X; separate from the lazy runtime.
+- `VoiceIssueList.tsx`: Renders voice problems as one line or a bulleted list with one X, without the lazy voice runtime.
+- `VoiceIssues.ts`: Owns the browser voice problem list: one entry per source key, raised and resolved by its source.
+- `VoiceMessages.test.ts`: Checks complete shared catalogs and localized accessible labels without loading the voice runtime.
+- `VoiceMessages.ts`: Shared English voice catalog and derived message types, independent of the voice runtime.
+- `VoiceOverlay.module.css`: Voice overlay layout, status feedback, transcript, and device-menu positioning.
+- `VoiceOverlay.test.tsx`: Tests browser voice controls, activity status, and connection recovery.
+- `VoiceOverlay.tsx`: Voice overlay component: persistent bottom panel with microphone and voice controls.
+- `VoicePlaywright.ts`: Playwright helpers for scripted Go Mode voice sessions and fake v3 control-WebSocket transports.
+- `VoiceSession.test.ts`: Tests for the browser voice gateway session manager.
+- `VoiceSession.ts`: Browser voice sessions own transport attempts and delegate audio routes and conversation-bound host tools.
+- `VoiceSettings.module.css`: Full-width voice settings: segmented setup choice, wrapping model chips, a field grid, switches, and errors.
+- `VoiceSettings.test.tsx`: Tests saved browser voice preferences and platform availability in shared settings.
+- `VoiceSettings.tsx`: Saved all-in-one or independently selected voice stages shared by overlay and host settings.
+- `VoiceUsage.test.ts`: Tests idempotent usage snapshots, reconnect accounting and unknown metrics.
+- `VoiceUsage.ts`: Carries gateway usage snapshots across automatic reconnects in one conversation.
+- `deviceLoginMessages/de.ts`: German translations for the shared device login display and approval.
+- `deviceLoginMessages/es.ts`: Spanish translations for the shared device login display and approval.
+- `deviceLoginMessages/fr.ts`: French translations for the shared device login display and approval.
+- `notifications.test.ts`: Tests browser notification delivery gates independently of task-event dispatch.
+- `notifications.ts`: Generic browser notification permission, delivery, dismissal, and voice suppression.
+- `voiceMessages/de.ts`: German translations for the shared voice controls and settings.
+- `voiceMessages/es.ts`: Spanish translations for the shared voice controls and settings.
+- `voiceMessages/fr.ts`: French translations for the shared voice controls and settings.

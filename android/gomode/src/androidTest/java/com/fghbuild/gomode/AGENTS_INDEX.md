@@ -1,0 +1,63 @@
+# Instrumented tests: WebView shell, frontend bridge, service catalog, glasses, models, voice, screenshots
+
+Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
+
+- `BackgroundModelTransferAcceptanceTest.kt`: Opt-in acceptance exercises actual background transfers, notification cancellation, and external process restart.
+- `ConcurrentServiceCatalogTest.kt`: Emulator coverage for concurrent service streams, native alerts, and retained-page tool routing.
+- `DeniedMicrophonePermission.kt`: Runs each microphone-prompt scenario from a revoked permission in its own instrumentation process.
+- `DiscardedPageRebuildTest.kt`: With Go Mode in the background, a frontend tool call rebuilds a discarded page that runs unattached and muted.
+- `DocumentationCapture.kt`: Identifies documentation captures that require explicit screenshot-runner setup.
+- `DocumentationVoiceFixture.kt`: Serves the demo frontend with a controlled WebRTC voice gateway so documentation captures show a live call.
+- `FrontendPreparationBridgeTest.kt`: Exercises authenticated preparation across actual WebView documents, identities, and subframes.
+- `FrontendPreparationFixture.kt`: Publishes the bridge-v3 preparation contract for generic instrumented hosted frontends.
+- `FrontendToolInvocationBridgeTest.kt`: Exercises conversation-bound frontend completion and cancellation through real WebView messages.
+- `GoModeDocumentationScreenshotsTest.kt`: Captures native service, voice settings and pickers, glasses over fake transports, and a demo frontend idle and in a call.
+- `GoModeE2eSetupTest.kt`: Verifies device refusal precedes keyboard, persisted settings, and Activity setup.
+- `GoModeE2eTestBase.kt`: Shared prelaunch validation, settings setup, and hosted WebView e2e helpers.
+- `GoModeTestRunner.kt`: Runs instrumented tests with a local model engine that fails every test not marked @ModelAcceptance.
+- `LivePageCapTest.kt`: With more saved servers than the live-page cap, Go Mode keeps the cap, trims to the shown page, and runs every server's tools.
+- `LocalEmulatorOnly.kt`: Marks emulator variants and platform characterizations that only full local runs execute.
+- `ModelAcceptance.kt`: Excludes real model inference and large model transfers from ordinary emulator runs.
+- `ModelStorageTest.kt`: Exercises installed-size display and real background deletion of a loaded model using bounded app-owned fixtures.
+- `PublicModelDownloadAcceptanceTest.kt`: Opt-in acceptance downloads the public LFM3 artifact through native settings and Activity recreation.
+- `RetainedWebViewsTest.kt`: Emulator regressions for retained hidden-page authentication, frontend tools, focus, and prompt ownership.
+- `ServiceNotificationNavigationTest.kt`: Exercises real notification intents through cold and warm shell launches against opaque hosted routes.
+- `SpeakingVoiceLanguageTest.kt`: Exercises the gateway speaking-voice pickers of a realtime model and a synthesis model on a device.
+- `SystemUiRule.kt`: Restores the notification and quick-settings shade before and after tests, including assertion failures.
+- `SystemUiRuleTest.kt`: Proves system shades are reset before tests and after a deliberately failing notification interaction.
+- `ThinkingMusicPreviewTest.kt`: Exercises the thinking-music preview against real audio playback and focus loss.
+- `WebShellSmokeTest.kt`: Instrumented smoke coverage for the Go Mode WebView shell.
+- `glasses/BackgroundConnectTest.kt`: Characterizes the platform Bluetooth stack: background connections to absent glasses outlast its direct-connection deadline.
+- `glasses/BackgroundGlassesLinkTest.kt`: A fake Even G2 link outlives its Activity with a foreground service whose notification's Disconnect action ends it.
+- `glasses/GlassesInputEventsTest.kt`: Exercises head gestures and microphone recording on Input Events with fake Even G2 glasses.
+- `glasses/GlassesPairingTest.kt`: Pairs fake Even G2 and Halo glasses from settings on one glasses screen, switching kinds, through the real owner.
+- `glasses/GlassesScreenTest.kt`: Glasses screen from native settings: scan, auto-connect, retry, and Halo and Even G2 links outliving their Activity.
+- `glasses/GlassesTalkTest.kt`: With Go Mode finished, Talk in a fake Even G2 link's notification, tapped in the shade, starts a voice session.
+- `glasses/PhoneNotificationsOnGlassesTest.kt`: Unblocked shell notifications show on fake Even G2 glasses while the setting is on, with a bullet or icon.
+- `glasses/ScanningFakeHalo.kt`: A fake Halo transport whose scan reports one Halo, since the emulator has no glasses to scan.
+- `notifications/NotificationCaptureTest.kt`: Grants notification access through the shell and checks capture follows the app blocklist and the grant.
+- `notifications/ShellNotifications.kt`: Posts and cancels notifications as com.android.shell, and grants Go Mode's notification listener, for emulator tests.
+- `service/ServiceResourcesContextTest.kt`: Exercises opaque server model context and native resource ownership through actual MCP reads.
+- `voice/CarCallerContactTest.kt`: Exercises batch car-contact import through Android's real Contacts app.
+- `voice/CarDialServerSwitchTest.kt`: Exercises car-owned conversations across services, live item focus withdrawal, and frontend tools.
+- `voice/ControlledLocalConversationTest.kt`: Controlled-inference emulator tests for one local conversation across retained servers and preparation focus changes.
+- `voice/ControlledRtcGateway.kt`: Controlled local WebRTC gateway for continuity tests using the production Android control WebSocket.
+- `voice/GatewayAuthorizationTest.kt`: Emulator regressions for conversation authorization scoped to resolved MCP endpoints across page and catalog replacement.
+- `voice/GatewaySessionIntegrationTest.kt`: Exercises real WebRTC and text gateway sessions, network recovery, and Telecom with controlled server responses.
+- `voice/GlassesGestureNoticeTest.kt`: Checks the notices fake Even G2 glasses show: why a gesture's action cannot act, and voice errors.
+- `voice/GlassesVoiceTranscriptTest.kt`: Voice over WebRTC with fake Halo and Even G2 glasses: the voice screen and tool content on them, and their gestures.
+- `voice/Lfm3ModelAcceptanceTest.kt`: Exercises the custom LFM3 bundle with real tool calls, conversation reset and long-context retrieval.
+- `voice/LocalToolValidationTest.kt`: Verifies JSON Schema resources, reference resolution, and exact numeric validation on Android.
+- `voice/MicrophoneAudioSourceTest.kt`: Exercises real microphone PCM delivery across playback, recognition restart, and mute cleanup.
+- `voice/MixedSpeechSessionTest.kt`: Exercises WebRTC sessions whose recognition and speech run on different sides, and async tool cancellation.
+- `voice/ModelFreeSpeechRule.kt`: Owns a fresh, temporary platform recognizer and restores the test APK's microphone permission.
+- `voice/ModelFreeSpeechRuleTest.kt`: Verifies temporary speech setup restores permission even when the test fails.
+- `voice/NotificationsVoiceToolTest.kt`: A WebRTC call through the controlled gateway reads shell notifications with only access granted, and dismisses one.
+- `voice/ProviderMediaSessionTest.kt`: Android provider media to fake or opted-in GPT-Live, Gemini and MOSS-Live: playback, muting, tools, relay, TURN.
+- `voice/ServerVoiceSwitchTest.kt`: Exercises one gateway conversation across retained services, focus changes, and identity readiness.
+- `voice/SpeechTextFilterSessionTest.kt`: Exercises streamed speech filtering and raw transcripts on an emulator with controlled device speech.
+- `voice/SyntheticToneStream.kt`: A generated voice audio stream: real-time 10 ms frames of 16 kHz PCM, silent until a test sounds its tone.
+- `voice/TelecomAudioSelectionTest.kt`: Emulator coverage for pre-call Telecom audio selection and route retention after hang-up.
+- `voice/ThinkingEarconTest.kt`: Exercises live piano performance, pending-start cancellation, worker drainage, and rapid replacement.
+- `voice/VoiceAudioSourceSessionTest.kt`: Drives device recognition and the WebRTC microphone track from synthetic PCM and fake glasses, switching mid-call.
+- `voice/VoicePanelTest.kt`: Compose UI tests for Go Mode voice controls, activity, and transcript layout.

@@ -1,0 +1,77 @@
+# WebRTC voice bridge: control WebSocket, activity log, local ASR/LLM/TTS stack, realtime providers, Opus, UPnP
+
+Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
+
+- `AGENTS.md`: Voice RTC Bridge
+- `activity_log.go`: Voice gateway activity log persistence: each session's protocol messages, in the order the gateway saw them.
+- `activity_log_test.go`: Tests that voice gateway activity logs keep each session message except drafts, transport negotiation and playback reports.
+- `backend.go`: Minimal backend boundary for WebRTC voice sessions.
+- `bridge.go`: WebRTC voice session bridge for the voice gateway protocol.
+- `bridge_test.go`: Tests for the WebRTC voice bridge IPv4-only network layer and audio pipeline.
+- `browser_integration_test.go`: Tests real Chromium sessions on the control WebSocket: Opus DTX and rate, resume, provider media playback, and the DevTools connection.
+- `codex_smoke_test.go`: Real chat token usage and subscription tool recall through gateway WebSocket sessions.
+- `compat.go`: Adapts the v2 session contract at the RTC and text transport boundaries, and v2's data channel diagnostics.
+- `compat_integration_test.go`: Tests v2 data channel sessions over real peer connections and paced RTP.
+- `compat_test.go`: Tests the v2 session projections at the transport boundaries.
+- `control.go`: Control WebSocket delivery: ordered gateway messages that survive a dropped connection until the session resumes.
+- `control_test.go`: Tests for sessions on the control WebSocket: gateway and provider media negotiation, resume and session end.
+- `data/v2/data.go`: Voice activity log format v2: JSONL records, client and gateway sources, zst archive
+- `data/v2/schema.go`: Storage schema specification for the activity log.
+- `gateway_recall_smoke_test.go`: Real Gemini Live recall across a synthetic server focus change in one gateway conversation.
+- `gemini_smoke_test.go`: Real Gemini Live Duplex session with provider media: the client relays Google's events channel, hears a tool's result spoken, and moves the media to a new connection.
+- `gptlive_browser_smoke_test.go`: Tests a real Chromium client on GPT-Live and Qwen-Audio-Live provider media with its microphone muted, billing the provider.
+- `gptlive_smoke_test.go`: Real GPT-Live session with provider media: OpenAI speaks over the client's peer, playback reports frame its speech, and it calls a tool and reports usage at close.
+- `gptrealtime_smoke_test.go`: Real gpt-realtime session with provider media: OpenAI speaks over the client's peer, calls a tool, and drops the reply that turn.cancel stops.
+- `llama_speech_smoke_test.go`: Real managed llama.cpp ASR, language generation, and separate speech synthesis.
+- `localstack.go`: Local stack backend adapter: VAD, ASR, LLM, and TTS for half-duplex voice.
+- `localstack_genai.go`: Local stack model adapters with chronological conversation events and session-owned tools.
+- `localstack_genai_test.go`: Tests local-stack model construction and genai conversations, including chronological events under transport barriers.
+- `localstack_pool.go`: Lazy local-stack choices share bounded, session-pinned runtime ownership.
+- `localstack_pool_test.go`: Tests lazy startup, session pinning, bounded residency, and idle runtime eviction.
+- `localstack_servers.go`: Managed model servers shared by the local stacks that need the same model.
+- `localstack_test.go`: Tests for the local stack backend: VAD, turn flow, tool round trip, barge-in.
+- `microphone.go`: Microphone RTP decoding and bounded silence reconstruction for Opus DTX gaps.
+- `microphone_test.go`: Tests for DTX media-time reconstruction, RTP wraparound, and backend turn endings.
+- `moss_browser_smoke_test.go`: Real MOSS-Live sessions with provider media in Chromium: a long reply, a tool call, a spoken interruption, and a muted output, billing MOSS.
+- `moss_smoke_test.go`: Real MOSS-Live sync and async tool round trips and spoken continuations through the gateway bridge.
+- `net.go`: IPv4-only transport.Net implementation and offline-safe host address discovery.
+- `net_test.go`: Tests IPv4 host address selection and the IPv4-only transport.
+- `opus.go`: Opus decoding through the pure-Go go-opus port of libopus.
+- `opus_encoder.go`: Opus encoding through the pure-Go go-opus port of libopus.
+- `opus_test.go`: Opus codec contract tests; they run in race builds too.
+- `peer_relay_test.go`: Tests provider media whose client relays the provider's data channels, against fake Gemini Live Interactions and MOSS-Live endpoints.
+- `playback.go`: Assistant speech boundaries: byte-positioned in the paced RTP playback loop, or derived from provider-media playback reports.
+- `playback_test.go`: Tests speech completion against paced PCM frame ownership, and speech derived from provider-media playback reports.
+- `protocol.go`: Provider-neutral voice message validation, shared session policy, language and tool schemas.
+- `protocol_test.go`: Tests session policy, language handling, tool schemas, and native provider media acceptance.
+- `provider.go`: Provider-agnostic realtime gateway adapter using genai sessions.
+- `provider_test.go`: Tests provider-neutral gateway policy through genai's realtime transport.
+- `qwenlive_smoke_test.go`: Real Qwen-Audio-Live session with provider media: Alibaba takes context, is muted by turn.cancel, is interrupted over the client's peer by a spoken request, calls a tool, and reports its usage at close.
+- `realtime.go`: Native llama.cpp realtime gateway policy with microphone-safe service updates.
+- `realtime_audio.go`: Shared incremental microphone gating for manual turns and server VAD.
+- `realtime_audio_test.go`: Tests bounded incremental audio onset, preroll and tail detection.
+- `realtime_smoke_test.go`: Real managed LFM3 spoken host-tool roundtrip through the production gateway backend.
+- `realtime_test.go`: Tests native realtime gateway turn policy with controlled provider events.
+- `rtc_integration_test.go`: Tests real peer connections, paced RTP, and local backend behavior over WebRTC.
+- `sentence_fragmenter.go`: Sentence fragmenting for local-stack assistant text-to-speech requests.
+- `sentence_fragmenter_test.go`: Tests for local-stack assistant text-to-speech sentence fragmenting.
+- `smoke_test.go`: Smoke tests for managed local-stack voice sessions and gateway tool calls.
+- `speech_live.go`: Transcription of gateway-owned utterances through genai transcription sessions or batch engines.
+- `speech_live_smoke_test.go`: Real live transcription of English and French speech in English and French sessions, per model.
+- `speech_live_test.go`: Tests the genai live recognizer: drafts, final transcripts, language selection and rejected utterances.
+- `speech_native.go`: Provider-specific streamed synthesis for gateway voice stages.
+- `speech_native_test.go`: Tests concrete gateway synthesis adapters through native provider HTTP transports.
+- `speech_pcm.go`: Native provider PCM conversion for gateway speech.
+- `speech_pcm_test.go`: Tests native provider PCM conversion across fragmented samples and sample rates.
+- `staged.go`: Single-model LFM3 audio input, text reasoning and tools for staged sessions.
+- `streaming_asr.go`: Utterance-owned live transcription with bounded microphone queues and ephemeral drafts.
+- `text.go`: WebSocket text sessions where the client performs speech and the gateway runs the LLM.
+- `text_test.go`: WebSocket text session behavior tests.
+- `tts_language_smoke_test.go`: Real synthesis of a French reply per TTS engine, transcribed back by live ASR.
+- `upnp.go`: UPnP port mapping for the voice gateway WebRTC UDP listener.
+- `upnp_route_other.go`: UPnP gateway route source selection where binding a source address leaves routing unconstrained.
+- `upnp_route_windows.go`: UPnP gateway route source selection constrained to the interface owning the bound source address.
+- `upnp_route_windows_test.go`: Tests interface-constrained UPnP route lookup through the real Windows routing table.
+- `upnp_test.go`: Tests for UPnP port mapping for the WebRTC UDP listener.
+- `usage.go`: Aggregates provider usage into idempotent gateway connection snapshots.
+- `usage_test.go`: Tests usage snapshots through native and shared realtime event translation.

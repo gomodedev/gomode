@@ -1,0 +1,57 @@
+# Voice unit tests: sessions, car dialing, device speech, local models, MCP, microphone, WebRTC, tools
+
+Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
+
+- `CarCallerIDTest.kt`: Tests reserved car contact numbers and Android HFP address sanitization.
+- `CarDialRedirectionServiceTest.kt`: Verifies cold local settings get a bounded redirection budget and service destruction cancels the wait.
+- `CarDialRedirectionTest.kt`: Verifies exact caller-identifier matching without converting ordinary dialing into Go Mode calls.
+- `CarDialVoiceOwnerTest.kt`: Tests bounded dial authority, duplicate suppression, Activity replacement, role revocation, and startup deadlines.
+- `ControlChannelTest.kt`: Tests the control WebSocket channel: its upgrade request, resume, replay, and the close codes that end it.
+- `DeviceSpeechTest.kt`: Tests Android recognition partial-result requests, revisions, callback isolation, and the saved local voice.
+- `DeviceVoiceSessionTest.kt`: Unit tests for the on-device text voice session state machine and helpers.
+- `GlassesVoiceOwnerTest.kt`: Tests which glasses voice gestures start background voice, which leave the shell, and the notices of the rest.
+- `HuggingFaceModelReleaseTest.kt`: Verifies immutable Hugging Face release discovery, retry pinning, and rejected or cancelled metadata requests.
+- `Lfm3ReplyTest.kt`: Tests XML argument types, malformed-call rejection, and speech isolation for LFM3.
+- `LocalLlmEngineTest.kt`: Tests native LiteRT tool declarations, manual tool-result rounds, and local model lifecycle.
+- `LocalModelDownloadsTest.kt`: Verifies immediate cancellation cannot be overtaken by a delayed download submission.
+- `LocalModelLoadDiagnosticsTest.kt`: Verifies durable model-load stages, failure privacy and time/PID-correlated Android exit recovery.
+- `LocalModelOwnerTest.kt`: Tests startup prefill reuse, invalidation, retry, and drained single-owner native replacement.
+- `McpClientTest.kt`: Tests native MCP requests, tool result normalization, and SSE configuration.
+- `MicrophoneAudioSourceTest.kt`: Tests bounded PCM delivery during recognition stalls, utterance restarts, and voice source switches.
+- `MicrophoneDuckingTest.kt`: Verifies continuous microphone gain ramps across PCM chunks, reversals, and sample-rate changes.
+- `MicrophoneLevelTest.kt`: Tests quiet-speech visibility, signed capture samples, and WebRTC silence and remote-audio exclusion.
+- `ModelDownloadFormatTest.kt`: Verifies download precision across small transfers, unit boundaries and locales.
+- `ModelDownloadWorkerTest.kt`: Exercises foreground worker platform refusal and cancellation cleanup ordering.
+- `ModelInstallerTest.kt`: Tests integrity, HTTP range recovery, and cancellation drainage using bounded model fixtures.
+- `ModelWorkManagerFixture.kt`: Owns and drains WorkManager's test executor before closing its in-memory database.
+- `NativeVoiceToolsTest.kt`: Tests native tool availability, call control, server selection, arguments, and schema compatibility.
+- `NotificationToolsTest.kt`: Tests the notification tools: what reads list, their bounds, IDs, conversations, framing, and dismissals.
+- `PendingVoiceContextTest.kt`: Tests alert retention, size limits, and explicit native model wake-up.
+- `PlaybackReportTest.kt`: Tests that peer.playback carries the inbound audio's counters and waits until libwebrtc reports all of them.
+- `RtcStreamCaptureTest.kt`: Tests the stream sent in place of the WebRTC capture: resampling, its jitter buffer, and its latency bound.
+- `ShadowTransactionalTelecomManager.kt`: Accepts transactional Telecom calls, which Robolectric lacks, and records call-control requests and callbacks.
+- `SpeechLanguageTest.kt`: Tests language readiness, model-download outcomes, and cancellation against Android speech APIs.
+- `SpeechTextFilterTest.kt`: Tests shared speech-filter goldens, chunk independence, bounded streaming, and turn resets.
+- `TelecomCallControllerTest.kt`: Tests Telecom call disconnect callbacks and starting-endpoint fallback.
+- `TestHttp.kt`: Answers HTTP calls in test time: on the test scheduler, with no socket and no OkHttp thread.
+- `ThinkingEarconTest.kt`: Tests piano score continuity, bounded levels, loop playback, and chunk-independent synthesis.
+- `ToolCallValidatorTest.kt`: Tests advertised tool-schema constraints, exact numbers, dialects, and fail-closed schema preparation.
+- `VoiceAudioFocusTest.kt`: Tests voice session audio focus policy and callback wiring.
+- `VoiceAudioSourceTest.kt`: Tests that voice hears the offered stream unless Bluetooth or the call's pick overrides it; readers follow.
+- `VoiceChimeTest.kt`: Tests native voice-mode chime notes, their order, session lifecycle transitions, and stopping them with their owner.
+- `VoiceChoicesTest.kt`: Tests gateway setup resolution with the web rules, credential boundaries, withdrawn selections, and setup ownership.
+- `VoiceConversationTest.kt`: Tests gateway sponsorship, setup/recovery pinning, and synchronous multi-server identity admission.
+- `VoiceForegroundLeaseTest.kt`: Verifies disposing idle or superseded controllers cannot release another native surface's foreground call.
+- `VoiceIssueListTest.kt`: Compose tests for the voice panel's problem list: one line, bullets per key, resolution, and one X.
+- `VoiceOverlayTest.kt`: Unit tests for the Go Mode voice overlay status line and audio device icons.
+- `VoicePanelTranscriptTest.kt`: Compose tests for when the voice panel opens its transcript: on session start, unless glasses show it.
+- `VoiceRecording.kt`: Decodes and writes the voice eval recordings that internal/voicetest owns; its package comment defines the format.
+- `VoiceRecordingReplayTest.kt`: Replays each internal/voicetest recording through DeviceVoiceSession's text gateway path and compares its frames.
+- `VoiceScenario.kt`: Decodes the voice eval scenarios that internal/voicetest owns; its package comment defines the format.
+- `VoiceScenarioTest.kt`: Tests that the Android decoder reads every checked-in voice eval scenario and rejects what Go rejects.
+- `VoiceSessionControllerTest.kt`: Tests how a service sign-in change ends voice for active and idle sessions.
+- `VoiceSessionLifecycleTest.kt`: Tests voice startup failure attribution and rejection of callbacks from disconnected attempts.
+- `VoiceSessionTest.kt`: Unit tests for Go Mode voice session diagnostics and service URL resolution.
+- `VoiceStartupTimingTest.kt`: Verifies elapsed stage attribution, overall budgets, and sealed startup outcomes with controlled monotonic time.
+- `VoiceTranscriptTest.kt`: Unit tests for transcript entry merging across reasoning and spoken text.
+- `VoiceUsageTest.kt`: Tests idempotent usage snapshots, reconnect accounting and unknown metrics.
