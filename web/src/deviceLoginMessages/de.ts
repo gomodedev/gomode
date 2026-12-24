@@ -47,7 +47,6 @@ export const deviceLoginMessages: DeviceLoginMessages = {
   approvalNetwork: "Der Code konnte nicht geprüft werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
   changed: "Ihr Konto oder die Anfrage hat sich geändert. Prüfen Sie den Code erneut.",
   decided: "Dieser Code wird verarbeitet oder wurde bereits verwendet. Prüfen Sie das andere Gerät.",
-  login: "Melden Sie sich erneut an, um diesen Code zu prüfen.",
   ineligible: "Dieses Konto darf keine Geräteanmeldung genehmigen.",
   disabled: "Die Geräteanmeldung ist nicht verfügbar.",
   network: "Der Code konnte nicht erstellt werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",

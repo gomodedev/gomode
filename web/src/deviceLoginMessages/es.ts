@@ -47,7 +47,6 @@ export const deviceLoginMessages: DeviceLoginMessages = {
   approvalNetwork: "No se pudo comprobar el código. Compruebe su conexión e inténtelo de nuevo.",
   changed: "Su cuenta o la solicitud ha cambiado. Compruebe el código de nuevo.",
   decided: "Este código se está procesando o ya se ha utilizado. Compruebe el otro dispositivo.",
-  login: "Inicie sesión de nuevo para comprobar este código.",
   ineligible: "Esta cuenta no puede aprobar el inicio de sesión en otro dispositivo.",
   disabled: "El inicio de sesión por dispositivo no está disponible.",
   network: "No se pudo crear un código. Compruebe su conexión e inténtelo de nuevo.",

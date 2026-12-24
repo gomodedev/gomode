@@ -46,7 +46,6 @@ export const deviceLoginMessages: DeviceLoginMessages = {
   approvalNetwork: "Impossible de vérifier le code. Vérifiez votre connexion et réessayez.",
   changed: "Votre compte ou la demande a changé. Vérifiez à nouveau le code.",
   decided: "Ce code est en cours de traitement ou déjà utilisé. Vérifiez l’autre appareil.",
-  login: "Reconnectez-vous pour vérifier ce code.",
   ineligible: "Ce compte ne peut pas approuver la connexion d’un appareil.",
   disabled: "La connexion par appareil est indisponible.",
   network: "Impossible de créer un code. Vérifiez votre connexion et réessayez.",

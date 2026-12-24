@@ -9,8 +9,12 @@
   assistive technology, and the approval `warning` reads "Never approve a code or link sent by someone else."
 - The device login start response adds `verification_uri_complete`: `Host.VerificationURL` with a `user_code`
   query parameter, as in RFC 8628. `DeviceLoginApproval` reads that parameter and formats and checks the code
-  on mount. Keep it through the sign-in redirect when the approver is signed out.
+  on mount, then removes it from the address in place, so a remount or reload does not fill it in again.
 - `DeviceLoginApproval` shows "Signed in as {name}." and a **Use another account** button above the code.
+- When the server refuses the approving session, `DeviceLoginApproval` clears the code, keeps the page, and
+  shows "Your account or request changed. Check the code again." with focus on code entry. This covers a 401 on
+  the code check or on **Approve sign-in**, and a request token from another session. A code from the QR
+  address is not filled in again.
 - When the server answers that device login is disabled, `DeviceLoginDisplay` offers no **Create a new code**
   and `DeviceLoginApproval` removes code entry and **Try again**: the answer is final.
 - `@gomodedev/gomode/web/DeviceLoginMessages/fr`, `/de`, and `/es` export `deviceLoginMessages`, complete
@@ -272,10 +276,16 @@
 - `DeviceLoginApproval` takes `account` (the signed-in account's name, shown as is), `onChangeAccount`,
   `headers`, and `onAuthenticationRequired`, all required. Drop `verifyApprover`: the server alone guards the
   approving account. `headers` must name the session the page rendered, and `Host.Identify` must refuse a
-  request from another session; the lookup's CSRF token binds the `Identify` subject. A decision the server
-  refuses with 401 clears the code and calls `onAuthenticationRequired`. The component reads `user_code`
-  itself in place of `userCode` and must render inside the host's `@solidjs/router` router. Remove the host's
-  own account line and account button.
+  request from another session; the lookup's CSRF token binds the `Identify` subject. The component calls
+  `onAuthenticationRequired` once for each refusal of the approving session: a 401 on lookup or approve, or
+  `csrf_failed`. Re-read the identity in place and never reload the page. While still signed in, keep the
+  approval mounted and pass the new account in `account` and the new session in `headers`; when signed out,
+  show sign-in. The component reads `user_code` itself in place of `userCode` and must render inside the
+  host's `@solidjs/router` router. Keep `user_code` through the sign-in redirect so it is in the address when
+  the approval mounts; the component replaces the history entry to remove it, keeping other query
+  parameters. Remove the host's own account line and account button.
+- `DeviceLoginMessages` drops `login` and `DeviceLoginFailureKind` drops `"login"`: a refused session uses
+  `changed`. Delete `login` from host catalogs.
 - `DeviceLoginRecoveryMessages` and the `recoveryMessages` prop merge into `DeviceLoginMessages` and `messages`,
   which add `account(name)` and `changeAccount`. Pass a `DeviceLoginMessages/<locale>` catalog in place of
   host translations.

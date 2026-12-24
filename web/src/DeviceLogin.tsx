@@ -57,7 +57,6 @@ export type DeviceLoginFailureKind =
   | "disabled"
   | "expired"
   | "ineligible"
-  | "login"
   | "network"
   | "rejected"
   | "session"
@@ -104,11 +103,11 @@ function errorCode(value: unknown): string | null {
     ? value.error
     : null;
 }
-// A rejected approval means the session that looked up the code is gone, whatever
-// its body says; approve() still asks the host to sign in again. Every other
-// operation treats 401 as a login request.
+// "changed" means the approving session is gone or changed: any 401, whatever its
+// body says, or a CSRF token bound to another session. Only lookup and approve
+// authenticate (devicelogin.Server.approver), so start and poll never see either.
 function failure(result: Result, operation: "start" | "poll" | "lookup" | "approve"): DeviceLoginFailure {
-  if (operation === "approve" && result.status === 401) return { kind: "changed", retryAfter: result.retryAfter };
+  if (result.status === 401) return { kind: "changed", retryAfter: result.retryAfter };
   let kind: DeviceLoginFailureKind;
   switch (errorCode(result.data)) {
     case "expired_token":
@@ -132,18 +131,9 @@ function failure(result: Result, operation: "start" | "poll" | "lookup" | "appro
     case "access_denied":
       kind = "ineligible";
       break;
-    case "login_required":
-      kind = "login";
-      break;
     default:
       kind =
-        result.status === 429
-          ? "throttled"
-          : result.status === 401
-            ? "login"
-            : operation === "poll" || operation === "approve"
-              ? "delivery"
-              : "rejected";
+        result.status === 429 ? "throttled" : operation === "poll" || operation === "approve" ? "delivery" : "rejected";
   }
   return { kind, retryAfter: result.retryAfter };
 }
@@ -298,7 +288,6 @@ export interface DeviceLoginMessages {
   approvalNetwork: string;
   changed: string;
   decided: string;
-  login: string;
   ineligible: string;
   disabled: string;
   network: string;
@@ -352,7 +341,6 @@ export const defaultDeviceLoginMessages: DeviceLoginMessages = {
   approvalNetwork: "Could not check the code. Check your connection and check it again.",
   changed: "Your account or request changed. Check the code again.",
   decided: "This code is being processed or already used. Check the other device.",
-  login: "Sign in again to check this code.",
   ineligible: "This account cannot approve device sign-in.",
   disabled: "Device sign-in is unavailable.",
   network: "Could not create a code. Check your connection.",
@@ -479,24 +467,36 @@ function formatCode(value: string): string {
 /**
  * Shows the approving account, then formats and checks complete codes automatically; authorization always
  * requires an explicit decision. A user_code query parameter, from the verification_uri_complete the display's
- * QR code encodes, prefills the code. Render it inside the host's router.
+ * QR code encodes, prefills the code. The prefill applies once: on mount, the component removes user_code from
+ * the address by replacing the history entry, so a remount or reload does not fill it in again. Render it inside
+ * the host's router.
  *
- * The server alone guards the approving account (devicelogin.Host). A refused decision clears the code. A
- * disabled answer is final.
+ * The server alone guards the approving account (devicelogin.Host). A refused decision clears the decision.
+ * When the server refuses the approving session, the component clears the code, shows the changed message,
+ * refocuses code entry, and calls onAuthenticationRequired; the prefill never applies again. A disabled answer
+ * is final.
  */
 export function DeviceLoginApproval(props: {
-  /** Names the signed-in account that approves. */
+  /**
+   * Names the signed-in account that approves; updates in place when the host's identity changes. One plain name
+   * keeps every host's line the same, at the cost that two accounts with the same name look alike.
+   */
   account: string;
   /** Signs out so another account can approve. */
   onChangeAccount: () => void;
-  /** The host's authenticated request headers, naming the session the page rendered. */
+  /** The host's authenticated request headers, naming its current session; read on each request. */
   headers: () => HeadersInit;
-  /** Re-reads the host's identity after the server refuses its session. */
+  /**
+   * Called once per refusal of the approving session: a 401 on lookup or approve, or a CSRF token bound to
+   * another session. The host re-reads its identity in place. While still signed in, it keeps this approval
+   * mounted so the refusal stays visible, and `account` and `headers` then name the new account and session.
+   * When signed out, it shows sign-in. It never reloads the page.
+   */
   onAuthenticationRequired: () => void;
   messages?: Messages;
 }) {
   const m = () => messages(props.messages);
-  const [search] = useSearchParams();
+  const [search, setSearch] = useSearchParams();
   const id = createUniqueId();
   const [code, setCode] = createSignal("");
   const [details, setDetails] = createSignal<DeviceLoginRequest | null>(null);
@@ -513,6 +513,7 @@ export function DeviceLoginApproval(props: {
   let restoreInput = false;
   onMount(() => {
     const prefill = search.user_code;
+    if (prefill !== undefined) setSearch({ user_code: undefined }, { replace: true });
     setCode(formatCode(typeof prefill === "string" ? prefill : ""));
     input?.focus();
     void lookup();
@@ -533,18 +534,12 @@ export function DeviceLoginApproval(props: {
   });
   const reject = (issue: DeviceLoginFailure) => {
     if (c.signal.aborted) return;
-    if (issue.kind === "changed") {
-      pendingLookup?.abort();
-      pendingLookup = null;
-      setChecking(false);
-      setCode("");
-      restoreInput = true;
-    } else {
-      restoreInput = details() !== null;
-    }
+    const changed = issue.kind === "changed";
+    if (changed) setCode("");
+    restoreInput = changed || details() !== null;
     setDetails(null);
     setProblem(issue);
-    if (issue.kind === "login") props.onAuthenticationRequired();
+    if (changed) props.onAuthenticationRequired();
   };
   createEffect(() => {
     const d = details();
@@ -568,7 +563,6 @@ export function DeviceLoginApproval(props: {
     if (
       issue.kind === "changed" ||
       issue.kind === "decided" ||
-      issue.kind === "login" ||
       issue.kind === "ineligible" ||
       issue.kind === "disabled"
     )
@@ -668,7 +662,6 @@ export function DeviceLoginApproval(props: {
         setState("approved");
       } else {
         reject(failure(result, "approve"));
-        if (result.status === 401) props.onAuthenticationRequired();
       }
       setDetails(null);
     } catch {
@@ -725,7 +718,6 @@ export function DeviceLoginApproval(props: {
               (problem()?.kind === "network" ||
                 problem()?.kind === "delivery" ||
                 problem()?.kind === "audit" ||
-                problem()?.kind === "changed" ||
                 problem()?.kind === "throttled")
             }
           >

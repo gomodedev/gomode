@@ -1,7 +1,7 @@
 // Tests automatic pairing and code entry, correction, recovery, server session refusals, and explicit authorization.
 
 import { afterEach, describe, it } from "node:test";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal, Show } from "solid-js";
 import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { expect, vi } from "../tests/expect";
@@ -385,6 +385,44 @@ describe("device login", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ user_code: code.user_code });
   });
+  it("removes the prefill from the address in place so a remount does not apply it again", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(Response.json({ error: "already_decided" }, { status: 409 }));
+    globalThis.fetch = fetch;
+    const history = createMemoryHistory();
+    history.set({ value: "/device?from=qr&user_code=bcdfghjkmnpq" });
+    const [mounted, setMounted] = createSignal(true);
+    const props: ApprovalProps = {
+      account: "Ada",
+      onChangeAccount: () => {},
+      headers: () => ({}),
+      onAuthenticationRequired: () => {},
+    };
+    render(() => (
+      <MemoryRouter history={history}>
+        <Route
+          path="/device"
+          component={() => (
+            <Show when={mounted()}>
+              <DeviceLoginApproval {...props} />
+            </Show>
+          )}
+        />
+      </MemoryRouter>
+    ));
+    expect(screen.getByRole("textbox", { name: "Device code" })).toHaveValue(code.user_code);
+    await waitFor(() => expect(history.get()).toBe("/device?from=qr"));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("This code is being processed"));
+    setMounted(false);
+    setMounted(true);
+    expect(screen.getByRole("textbox", { name: "Device code" })).toHaveValue("");
+    await flush();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    // A replaced entry leaves only the initial "/" behind it; a pushed one would leave the prefilled address.
+    history.back();
+    expect(history.get()).toBe("/");
+  });
   it("never approves during lookup and sends the CSRF header only after an explicit decision", async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
@@ -498,7 +536,7 @@ describe("device login", () => {
     ["csrf_failed", 403],
     ["login_required", 401],
   ] as const) {
-    it(`clears the code when the server refuses a decision with ${error} after a session change`, async () => {
+    it(`clears the code and asks the host once when the server refuses a decision with ${error}`, async () => {
       const fetch = vi
         .fn<typeof globalThis.fetch>()
         .mockResolvedValueOnce(
@@ -518,27 +556,53 @@ describe("device login", () => {
       fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
       await waitFor(() => expect(screen.getByRole("button", { name: "Approve sign-in" })).toBeInTheDocument());
       fireEvent.click(screen.getByRole("button", { name: "Approve sign-in" }));
-      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Your account or request changed."));
+      await waitFor(() =>
+        expect(screen.getByRole("status")).toHaveTextContent("Your account or request changed. Check the code again."),
+      );
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(fetch.mock.calls[1]?.[0]).toBe("/api/devicelogin/v1/approve");
-      expect(authenticationRequired).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
+      expect(authenticationRequired).toHaveBeenCalledTimes(1);
       expect(screen.getByRole("textbox", { name: "Device code" })).toHaveValue("");
       expect(screen.getByRole("textbox", { name: "Device code" })).toHaveFocus();
-      expect(screen.queryByRole("button", { name: "Approve sign-in" })).toBeNull();
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Use another account"]);
     });
   }
-  it("asks for sign-in when the server refuses a lookup after a session change", async () => {
-    globalThis.fetch = vi
+  it("clears a refused lookup and uses the identity the host re-reads in place", async () => {
+    const fetch = vi
       .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(Response.json({ error: "login_required" }, { status: 401 }));
-    const authenticationRequired = vi.fn();
-    renderApproval({ onAuthenticationRequired: authenticationRequired }, "/device");
+      .mockResolvedValueOnce(Response.json({ error: "login_required" }, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ error: "already_decided" }, { status: 409 }));
+    globalThis.fetch = fetch;
+    const [account, setAccount] = createSignal("Ada");
+    const [token, setToken] = createSignal("Bearer ada");
+    const authenticationRequired = vi.fn(() => {
+      setAccount("Grace");
+      setToken("Bearer grace");
+    });
+    renderApproval(
+      {
+        get account() {
+          return account();
+        },
+        headers: () => ({ Authorization: token() }),
+        onAuthenticationRequired: authenticationRequired,
+      },
+      `/device?user_code=${code.user_code}`,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent("Your account or request changed. Check the code again."),
+    );
     const input = screen.getByRole("textbox", { name: "Device code" });
-    fireEvent.input(input, { target: { value: code.user_code } });
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Sign in again to check this code."));
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("Authorization")).toBe("Bearer ada");
     expect(authenticationRequired).toHaveBeenCalledTimes(1);
-    expect(input).toHaveValue(code.user_code);
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Use another account"]);
+    expect(input).toHaveValue("");
+    expect(input).toHaveFocus();
+    expect(screen.getByText("Signed in as Grace.")).toBeInTheDocument();
+    fireEvent.input(input, { target: { value: code.user_code } });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get("Authorization")).toBe("Bearer grace");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("This code is being processed"));
+    expect(authenticationRequired).toHaveBeenCalledTimes(1);
   });
   it("closes code entry for good when the server answers disabled", async () => {
     const fetch = vi
