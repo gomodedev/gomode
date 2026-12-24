@@ -358,13 +358,14 @@ describe("device login", () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("This code expired."));
   });
-  it("names the approving account and offers another", () => {
+  it("names the approving account and offers another without a code when entry is empty", () => {
     globalThis.fetch = vi.fn<typeof globalThis.fetch>();
     const changeAccount = vi.fn();
     renderApproval({ onChangeAccount: changeAccount }, "/device");
     expect(screen.getByText("Signed in as Ada.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Use another account" }));
     expect(changeAccount).toHaveBeenCalledTimes(1);
+    expect(changeAccount).toHaveBeenCalledWith(null);
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
   it("formats and checks a prefilled code but waits for an explicit decision", async () => {
@@ -385,6 +386,20 @@ describe("device login", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ user_code: code.user_code });
   });
+  for (const [source, path] of [
+    ["prefilled", "/device?user_code=bcdfghjkmnpq"],
+    ["typed", "/device"],
+  ] as const) {
+    it(`hands a ${source} code to the host when the approver changes account`, () => {
+      globalThis.fetch = vi.fn<typeof globalThis.fetch>().mockReturnValue(new Promise(() => {}));
+      const changeAccount = vi.fn();
+      renderApproval({ onChangeAccount: changeAccount }, path);
+      const input = screen.getByRole("textbox", { name: "Device code" });
+      if (source === "typed") fireEvent.input(input, { target: { value: "bcdf ghjk" } });
+      fireEvent.click(screen.getByRole("button", { name: "Use another account" }));
+      expect(changeAccount).toHaveBeenCalledWith(source === "typed" ? "BCDF-GHJK" : code.user_code);
+    });
+  }
   it("removes the prefill from the address in place so a remount does not apply it again", async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
@@ -438,7 +453,8 @@ describe("device login", () => {
       )
       .mockResolvedValueOnce(Response.json({ state: "approved" }));
     globalThis.fetch = fetch;
-    renderApproval({ headers: () => ({ Authorization: "Bearer normal" }) }, "/device");
+    const changeAccount = vi.fn<(userCode: string | null) => void>();
+    renderApproval({ headers: () => ({ Authorization: "Bearer normal" }), onChangeAccount: changeAccount }, "/device");
     fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
     await waitFor(() => expect(screen.getByText("Car browser")).toBeInTheDocument());
     expect(screen.getByText(/Never approve a code or link sent by someone else/)).toHaveFocus();
@@ -457,6 +473,8 @@ describe("device login", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Sign-in approved."));
     expect(screen.getByRole("status")).toHaveFocus();
     expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Use another account" }));
+    expect(changeAccount).toHaveBeenCalledWith(null);
   });
   for (const [error, kind, status] of [
     ["audit_failed", "audit", 500],
@@ -552,7 +570,8 @@ describe("device login", () => {
         .mockResolvedValueOnce(Response.json({ error }, { status }));
       globalThis.fetch = fetch;
       const authenticationRequired = vi.fn();
-      renderApproval({ onAuthenticationRequired: authenticationRequired }, "/device");
+      const changeAccount = vi.fn();
+      renderApproval({ onAuthenticationRequired: authenticationRequired, onChangeAccount: changeAccount }, "/device");
       fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
       await waitFor(() => expect(screen.getByRole("button", { name: "Approve sign-in" })).toBeInTheDocument());
       fireEvent.click(screen.getByRole("button", { name: "Approve sign-in" }));
@@ -565,6 +584,8 @@ describe("device login", () => {
       expect(screen.getByRole("textbox", { name: "Device code" })).toHaveValue("");
       expect(screen.getByRole("textbox", { name: "Device code" })).toHaveFocus();
       expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Use another account"]);
+      fireEvent.click(screen.getByRole("button", { name: "Use another account" }));
+      expect(changeAccount).toHaveBeenCalledWith(null);
     });
   }
   it("clears a refused lookup and uses the identity the host re-reads in place", async () => {

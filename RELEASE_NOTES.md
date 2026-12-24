@@ -11,6 +11,8 @@
   query parameter, as in RFC 8628. `DeviceLoginApproval` reads that parameter and formats and checks the code
   on mount, then removes it from the address in place, so a remount or reload does not fill it in again.
 - `DeviceLoginApproval` shows "Signed in as {name}." and a **Use another account** button above the code.
+  After a QR scan or a typed code, **Use another account** returns from sign-in with the code still filled in;
+  after a refusal it returns with code entry empty.
 - When the server refuses the approving session, `DeviceLoginApproval` clears the code, keeps the page, and
   shows "Your account or request changed. Check the code again." with focus on code entry. This covers a 401 on
   the code check or on **Approve sign-in**, and a request token from another session. A code from the QR
@@ -273,9 +275,9 @@
   `LookupPath`, and `ApprovePath`, under `/api/devicelogin/v1/`. Register each with `"POST "` and the matching
   `Server` method in place of host-chosen paths, and exempt `PollPath`, not a host path, from response
   compression. The web components post to these paths: drop the `endpoints` option and prop.
-- `DeviceLoginApproval` takes `account` (the signed-in account's name, shown as is), `onChangeAccount`,
-  `headers`, and `onAuthenticationRequired`, all required. Drop `verifyApprover`: the server alone guards the
-  approving account. `headers` must name the session the page rendered, and `Host.Identify` must refuse a
+- `DeviceLoginApproval` takes `account` (the signed-in account's name, shown as is),
+  `onChangeAccount(userCode)`, `headers`, and `onAuthenticationRequired`, all required. Drop `verifyApprover`: the
+  server alone guards the approving account. `headers` must name the session the page rendered, and `Host.Identify` must refuse a
   request from another session; the lookup's CSRF token binds the `Identify` subject. The component calls
   `onAuthenticationRequired` once for each refusal of the approving session: a 401 on lookup or approve, or
   `csrf_failed`. Re-read the identity in place and never reload the page. While still signed in, keep the
@@ -283,7 +285,8 @@
   show sign-in. The component reads `user_code` itself in place of `userCode` and must render inside the
   host's `@solidjs/router` router. Keep `user_code` through the sign-in redirect so it is in the address when
   the approval mounts; the component replaces the history entry to remove it, keeping other query
-  parameters. Remove the host's own account line and account button.
+  parameters. `onChangeAccount` receives the code in code entry, or `null` when it is empty: put a non-null
+  code in the sign-in return address as `user_code`. Remove the host's own account line and account button.
 - `DeviceLoginMessages` drops `login` and `DeviceLoginFailureKind` drops `"login"`: a refused session uses
   `changed`. Delete `login` from host catalogs.
 - `DeviceLoginRecoveryMessages` and the `recoveryMessages` prop merge into `DeviceLoginMessages` and `messages`,

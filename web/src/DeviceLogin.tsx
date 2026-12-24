@@ -482,8 +482,12 @@ export function DeviceLoginApproval(props: {
    * keeps every host's line the same, at the cost that two accounts with the same name look alike.
    */
   account: string;
-  /** Signs out so another account can approve. */
-  onChangeAccount: () => void;
+  /**
+   * Signs out so another account can approve. userCode is the formatted code in code entry, or null when entry is
+   * empty, as after a refusal, or closed, as after an approval. The host puts a non-null code in its sign-in
+   * return address as user_code, so the approval mounts with it again after this explicit account change.
+   */
+  onChangeAccount: (userCode: string | null) => void;
   /** The host's authenticated request headers, naming its current session; read on each request. */
   headers: () => HeadersInit;
   /**
@@ -673,7 +677,11 @@ export function DeviceLoginApproval(props: {
   return (
     <section class={styles.root}>
       <p class={styles.account}>{m().account(props.account)}</p>
-      <button type="button" class={styles.secondary} onClick={() => props.onChangeAccount()}>
+      <button
+        type="button"
+        class={styles.secondary}
+        onClick={() => props.onChangeAccount(open() ? code() || null : null)}
+      >
         {m().changeAccount}
       </button>
       <Show when={open()}>
