@@ -63,11 +63,13 @@ import okio.ByteString
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -972,10 +974,17 @@ class VoiceSessionLifecycleTest {
             settings.addService(label = "Work", url = server.url("/").toString())
             settings.settings.first { it.activeServiceURL.isNotBlank() }
             val session = createCloudSession(settings, beginConversation = true)
+            val call = VoiceForegroundLease(application)
             try {
                 // The connected call has already published the discovered name.
-                VoiceForegroundLease(application).start("Example Server")
-                assertEquals("Example Server", shadowOf(application).nextStartedService.getStringExtra("server_name"))
+                call.start("Example Server") { error("Call refused") }
+                val started = shadowOf(application).nextStartedService
+                assertNotNull(started)
+                Robolectric
+                    .buildService(VoiceService::class.java)
+                    .create()
+                    .get()
+                    .onStartCommand(started, 0, 1)
 
                 session.connect(preserveTranscript = true)
                 assertTrue(discoveryStarted.await(5, TimeUnit.SECONDS))
@@ -985,6 +994,7 @@ class VoiceSessionLifecycleTest {
                 )
             } finally {
                 session.close()
+                call.stop()
                 releaseDiscovery.countDown()
                 server.shutdown()
             }

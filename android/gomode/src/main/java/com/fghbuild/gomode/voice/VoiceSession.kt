@@ -562,7 +562,12 @@ internal class VoiceSession(
         if (!telecomCallActive && !callController.isStarted) {
             requestAudioFocus()
         }
-        if (!preserveTranscript) foreground.start(initialVoiceCallerName(settingsRepository.settings.value))
+        if (!preserveTranscript) {
+            foreground.start(
+                initialVoiceCallerName(settingsRepository.settings.value),
+                microphoneRefused(attempt),
+            )
+        }
         refreshAvailableDevices()
         registerDeviceCallback()
         registerScoReceiver()
@@ -585,7 +590,7 @@ internal class VoiceSession(
                         setError(FRONTEND_NOT_READY)
                         return@launch
                     }
-                    foreground.start(setup.serverName)
+                    foreground.start(setup.serverName, microphoneRefused(attempt))
                     val voice = requireNotNull(setup.voice)
                     pinnedVoice = voice
                     if (!prepareDeviceSpeech(attempt)) return@launch

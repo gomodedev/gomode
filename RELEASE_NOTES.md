@@ -394,6 +394,10 @@
 
 ## Fixes
 
+- An Android car call to Go Mode on a locked phone no longer crashes the app when the screen sleeps. Retitling
+  the call notification no longer asks Android to grant the microphone again. When Android refuses it, the call
+  screen asks again each time it resumes, and a voice session that Android still refuses ends with "Android
+  refused the microphone while Go Mode was not on screen"; a car call shows "Microphone unavailable."
 - An Alibaba realtime choice accepts `DASHSCOPE_API_KEY_INTL`, `DASHSCOPE_API_KEY_US` or
   `DASHSCOPE_API_KEY_CN`, as other Alibaba choices do. It required `DASHSCOPE_API_KEY`.
 - Android car dialing can start voice from a cold process without loading WebView before answering Telecom.

@@ -662,7 +662,8 @@ def locked_voice_check(adb: str, serial: str, results: pathlib.Path, step: str) 
         (results / f"locked-voice-{step}-{name}.txt").write_text(text + "\n")
     if not re.search(r"isKeyguardShowing=true|mShowingLockscreen=true", window):
         raise RuntimeError(f"The keyguard does not show at {step}")
-    if "VoiceService" in services:
+    # At ready, the scenario still holds the microphone service it took while visible, and checks it itself.
+    if step != "ready" and "VoiceService" in services:
         raise RuntimeError(f"VoiceService runs at {step}")
     if step == "talking":
         # Android opens the background call's phone recorder silenced; see RtcStreamCapture.kt.

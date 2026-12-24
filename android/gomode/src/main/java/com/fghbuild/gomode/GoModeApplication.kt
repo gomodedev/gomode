@@ -34,6 +34,7 @@ import com.fghbuild.gomode.voice.LocalModelLoadDiagnostics
 import com.fghbuild.gomode.voice.LocalModelOwner
 import com.fghbuild.gomode.voice.VoiceAudioInput
 import com.fghbuild.gomode.voice.VoiceChimes
+import com.fghbuild.gomode.voice.VoiceForegrounds
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.ble.HaloConnection
 import kotlinx.coroutines.CoroutineScope
@@ -85,6 +86,9 @@ class GoModeApplication :
 
     // The source every voice session hears, across sessions and Activities.
     internal val voiceAudioInput = VoiceAudioInput()
+
+    // The voice microphone foreground service's lease holder, title, and running instance.
+    internal val voiceForegrounds = VoiceForegrounds(this)
 
     // This process's started Activities; Activity callbacks run on the main thread.
     private var startedActivities = 0

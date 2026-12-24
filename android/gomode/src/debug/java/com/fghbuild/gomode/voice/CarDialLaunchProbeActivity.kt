@@ -23,7 +23,7 @@ class CarDialLaunchProbeActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            foreground.start(getString(R.string.car_dial_launch_probe))
+            foreground.start(getString(R.string.car_dial_launch_probe), ::finish)
         } else {
             finish()
         }

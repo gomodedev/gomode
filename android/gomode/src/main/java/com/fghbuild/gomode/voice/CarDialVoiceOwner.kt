@@ -13,8 +13,10 @@
 //
 // Android's background microphone restrictions require eligible foreground ownership. MainActivity,
 // launched while Telecom's redirection binding is active, can show native call controls over a
-// secure keyguard and start a microphone foreground service. Car calls load their resolved service
-// after the replacement Telecom call and microphone ownership exist, including while locked. Unless
+// secure keyguard and start a microphone foreground service. Android grants that service only while the
+// window is visible, not while the locked screen sleeps (VoiceService.kt), so a refusal asks again at the
+// call screen's next resume. Car calls load their resolved service after the replacement Telecom call
+// and the microphone request exist, including while locked. Unless
 // lock-screen service access is enabled, hosted pixels stay behind keyguard and the native call
 // surface shows status, the live transcript, audio routes, and hang-up. Unlocking attaches the same
 // page to the ordinary shell without reconnecting voice; relocking protects hosted content again.
@@ -127,6 +129,9 @@ private class CarDialAttempt(
     var selection: SettingsState? = null
     var page: com.fghbuild.gomode.ui.web.ServiceShellSession? = null
     var pageIdentityEpoch: Long? = null
+
+    // Android refused this attempt's microphone foreground; the call screen's next resume asks again.
+    var foregroundRefused = false
 }
 
 // Mutable owner state is main-thread-only. Captured authority uses an atomic cancellation token
@@ -175,7 +180,9 @@ internal class CarDialVoiceOwner(
                 context: Context?,
                 intent: Intent?,
             ) {
-                if (intent?.action == VoiceService.ACTION_HANG_UP) cancel()
+                if (intent?.action != VoiceService.ACTION_HANG_UP) return
+                Log.i("GoModeCarDial", "Car call ends: notification hang-up")
+                cancel()
             }
         }
 
@@ -265,13 +272,18 @@ internal class CarDialVoiceOwner(
                         attempt?.pageIdentityEpoch?.let { epoch ->
                             page == null || page.bearerStore.identityEpoch.value != epoch
                         } == true
-                    if (!eligible() ||
-                        changed ||
-                        ended ||
-                        pageRevoked ||
-                        session.value?.conversationChanged() == true ||
-                        (!next.starting && SystemClock.elapsedRealtime() >= next.expiresAt)
-                    ) {
+                    val reason =
+                        when {
+                            !eligible() -> "redirection role, component, or microphone permission lost"
+                            changed -> "voice settings changed"
+                            ended -> "voice ended: ${voice.failure ?: "no failure"}"
+                            pageRevoked -> "service identity changed"
+                            session.value?.conversationChanged() == true -> "conversation changed"
+                            !next.starting && SystemClock.elapsedRealtime() >= next.expiresAt -> "request expired"
+                            else -> null
+                        }
+                    if (reason != null) {
+                        Log.i("GoModeCarDial", "Car call ends: $reason")
                         // CoroutineScope.cancel(String) would cancel only this watcher.
                         this@CarDialVoiceOwner.cancel(next.identity)
                         break
@@ -305,7 +317,9 @@ internal class CarDialVoiceOwner(
         val current = request ?: return
         if (current.identity != identity || current.activity !== activity) return
         current.activity = null
-        if (!changingConfigurations) cancel(current.identity)
+        if (changingConfigurations) return
+        Log.i("GoModeCarDial", "Car call ends: call screen destroyed")
+        cancel(current.identity)
     }
 
     // Once Telecom owns hang-up and the service is selected, the ordinary shell
@@ -331,7 +345,11 @@ internal class CarDialVoiceOwner(
         activity: Any,
     ) {
         val current = request ?: return
-        if (current.identity != identity || current.activity !== activity || current.starting) return
+        if (current.identity != identity || current.activity !== activity) return
+        if (current.starting) {
+            retryForeground(current)
+            return
+        }
         if (!eligible() || SystemClock.elapsedRealtime() >= current.expiresAt) {
             cancel(current.identity)
             return
@@ -355,16 +373,8 @@ internal class CarDialVoiceOwner(
         // The dial's note plays now; the call and the page are prepared before the session starts.
         startChime = chimes.startRequested()
         mutableState.value = mutableState.value.copy(status = CarDialStatus.CONNECTING)
-        // Begin foreground ownership while the native Activity is visibly resumed.
         next.timing.enter(VoiceStartupStage.MICROPHONE)
-        try {
-            foreground.start(next.server.label)
-        } catch (error: SecurityException) {
-            Log.w("GoModeCarDial", "Microphone foreground ownership unavailable", error)
-            next.failure = CarDialFailure.MICROPHONE
-            fail(current, next)
-            return
-        }
+        takeForeground(current, next)
         // The session takes over this foreground lease once its transport is ready.
         session.value?.close()
         mutableSession.value = null
@@ -395,6 +405,27 @@ internal class CarDialVoiceOwner(
                     fail(current, next)
                 }
             }
+    }
+
+    // Begins foreground ownership while the native Activity is resumed. When the screen sleeps before
+    // Android decides, it refuses; each later resume of the call screen asks again until the session,
+    // which takes over this lease once its transport is ready, asks with its own.
+    private fun takeForeground(
+        current: CarDialRequest,
+        next: CarDialAttempt,
+    ) {
+        next.foregroundRefused = false
+        foreground.start(next.server.label) {
+            if (request === current && attempt === next) {
+                Log.w("GoModeCarDial", "Microphone foreground refused; asking again when the call screen resumes")
+                next.foregroundRefused = true
+            }
+        }
+    }
+
+    private fun retryForeground(current: CarDialRequest) {
+        val next = attempt ?: return
+        if (next.foregroundRefused && mutableSession.value == null && eligible()) takeForeground(current, next)
     }
 
     private suspend fun prepareConnection(
@@ -524,6 +555,7 @@ internal class CarDialVoiceOwner(
         if (!connected.connected) {
             Log.w("GoModeCarDial", "Voice session did not connect: ${connected.failure}")
             if (connected.failure == FRONTEND_NOT_READY) next.failure = CarDialFailure.FRONTEND
+            if (connected.failure == MICROPHONE_REFUSED) next.failure = CarDialFailure.MICROPHONE
             val language = (voice as? DeviceVoiceSession)?.speechLanguageState?.value
             if (language == SpeechLanguageState.Missing ||
                 language == SpeechLanguageState.Pending ||

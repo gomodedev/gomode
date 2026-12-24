@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.os.Bundle
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import com.fghbuild.eveng2.G2Arm
 import com.fghbuild.eveng2.G2InputEvent
@@ -19,8 +20,10 @@ import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.voice.GlassesVoiceOwner
 import com.fghbuild.gomode.voice.VoiceAudioSource
+import com.fghbuild.gomode.voice.VoiceForegroundLease
 import com.fghbuild.gomode.voice.VoiceService
 import com.fghbuild.halo.testing.FakeHaloTransport
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -47,8 +50,8 @@ private val PAIR =
     )
 
 /**
- * Links fake Even G2 glasses through the app's own glasses wiring while visible, as a user connect does,
- * then finishes, so the scenario runs with no Activity and no instrumentation. It logs "SCENARIO <step>" under
+ * Takes the microphone foreground while visible, as a car call's screen does. Links fake Even G2 glasses
+ * through the app's own glasses wiring while visible, as a user connect does, then finishes, so the scenario runs with no Activity and no instrumentation. It logs "SCENARIO <step>" under
  * [TAG] and waits for the host to create filesDir/locked-voice/<step>: "ready" once the host locked the
  * screen, "talking" once the host inspected the running call. It ends with "SCENARIO passed" or
  * "SCENARIO failed". The extra gatewayBaseUrl names the gateway fixture, which also serves the service.
@@ -57,7 +60,12 @@ class LockedVoiceScenarioActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val gateway = requireNotNull(intent.getStringExtra("gatewayBaseUrl")) { "gatewayBaseUrl is missing" }
-        val scenario = LockedVoiceScenario(application as GoModeApplication, gateway)
+        // Asked while this Activity starts, so Android grants the microphone, as it does a car call's screen.
+        val visible = VoiceForegroundLease(this)
+        visible.start("Fixture") {
+            Log.e(TAG, "SCENARIO failed", IllegalStateException("Android refused the visible Activity's microphone"))
+        }
+        val scenario = LockedVoiceScenario(application as GoModeApplication, gateway, visible)
         MainScope().launch {
             try {
                 scenario.run { finish() }
@@ -72,6 +80,7 @@ class LockedVoiceScenarioActivity : Activity() {
 private class LockedVoiceScenario(
     private val app: GoModeApplication,
     private val gateway: String,
+    private val visible: VoiceForegroundLease,
 ) {
     private val repository = app.settingsRepository
     private val firmware = FakeG2Firmware()
@@ -108,8 +117,10 @@ private class LockedVoiceScenario(
         withTimeout(TIMEOUT_MS) { glasses.state.first { it.link is GlassesLink.Connected } }
         onLinked()
         withTimeout(TIMEOUT_MS) { app.activityStarted.first { !it } }
+        val activityStopped = SystemClock.elapsedRealtime()
         handshake("ready")
         check(!app.activityStarted.value) { "an Activity started while the phone was locked" }
+        microphoneForeground(activityStopped)
 
         // The emulator has no Bluetooth headset, so voice hears the glasses.
         withTimeout(TIMEOUT_MS) { app.voiceAudioInput.source.first { it is VoiceAudioSource.Stream } }
@@ -128,6 +139,31 @@ private class LockedVoiceScenario(
         voice.close()
         glasses.disconnect()
         scope.cancel()
+    }
+
+    // On the locked, sleeping screen, the microphone service taken while visible keeps the foreground through a
+    // retitle, and Android refuses a new one, which VoiceService reports rather than crashing; see VoiceService.kt.
+    // Both wait out Android's grace after the Activity stopped at [activityStopped].
+    private suspend fun microphoneForeground(activityStopped: Long) {
+        val service = VoiceService::class.java.name
+        check(foreground(service)) { "VoiceService did not take the foreground while the Activity showed" }
+        // AOSP ActivityTaskManagerService.ACTIVITY_BG_START_GRACE_PERIOD_MS: until then, the Activity's recent stop
+        // grants the microphone (ActiveServices "code:ACTIVITY_STARTER").
+        delay(10_000 + 1_000 - (SystemClock.elapsedRealtime() - activityStopped))
+        var refused = false
+        visible.start("Fixture retitled") { refused = true }
+        // A refusal would arrive within one main-thread hop of the start's delivery.
+        delay(1_000)
+        check(!refused && foreground(service)) { "the retitle lost the microphone foreground" }
+        visible.stop()
+        withTimeout(TIMEOUT_MS) { while (running(service)) delay(100) }
+        log("retitled while locked")
+
+        val refusal = CompletableDeferred<Unit>()
+        VoiceForegroundLease(app).start("Fixture") { refusal.complete(Unit) }
+        withTimeout(TIMEOUT_MS) { refusal.await() }
+        withTimeout(TIMEOUT_MS) { while (running(service)) delay(100) }
+        log("refused in the background")
     }
 
     // A gesture that [voice] refuses shows [notice] and opens no call.
@@ -216,12 +252,16 @@ private class LockedVoiceScenario(
         Log.i(TAG, "SCENARIO $message")
     }
 
+    private fun running(className: String) = services(className).any()
+
+    private fun foreground(className: String) = services(className).any { it.foreground }
+
     @Suppress("DEPRECATION") // getRunningServices still lists the caller's own services.
-    private fun running(className: String) =
+    private fun services(className: String) =
         app
             .getSystemService(ActivityManager::class.java)
             .getRunningServices(Int.MAX_VALUE)
-            .any { it.uid == Process.myUid() && it.service.className == className }
+            .filter { it.uid == Process.myUid() && it.service.className == className }
 
     private suspend fun stats(): JSONObject = JSONObject(request("/fixture/stats"))
 

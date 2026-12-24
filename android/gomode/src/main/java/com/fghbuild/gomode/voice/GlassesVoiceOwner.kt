@@ -5,8 +5,9 @@
 // (https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start).
 // Measured on API 35 and 37 emulators, PIN-locked with the screen off, with GlassesService holding a fake
 // Even G2 link and no Activity, outside instrumentation, which grants the microphone capability:
-// - VoiceService.startForeground throws SecurityException "Starting FGS with type microphone", which crashes
-//   the app. These sessions never start it: GlassesService, a connectedDevice service, already holds the process.
+// - VoiceService.startForeground throws SecurityException "Starting FGS with type microphone", which VoiceService
+//   reports as a refusal. These sessions never start it: GlassesService, a connectedDevice service, already holds
+//   the process.
 // - A Core-Telecom self-managed call starts and goes active, and then grants the microphone: Telecom runs a
 //   phoneCall foreground service for the app with the microphone and camera types (dumpsys activity services:
 //   PHONE_CALL, types=0x000000D4), the process gains the microphone capability (-CMNFUA), and the phone
@@ -238,7 +239,10 @@ internal class GlassesVoiceOwner(
 
 // GlassesService already holds the process for the link the gesture came from.
 private object LinkHoldsProcess : VoiceForeground {
-    override fun start(serverName: String) = Unit
+    override fun start(
+        serverName: String,
+        onRefused: () -> Unit,
+    ) = Unit
 
     override fun stop() = Unit
 }

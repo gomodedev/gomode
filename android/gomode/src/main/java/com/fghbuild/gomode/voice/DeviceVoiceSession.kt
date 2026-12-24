@@ -295,7 +295,10 @@ internal class DeviceVoiceSession(
                     }
                     setStatus("Connecting…")
                     if (engineType != VoiceLanguageModel.LOCAL_LLM) {
-                        foreground.start(initialVoiceCallerName(settingsRepository.settings.value))
+                        foreground.start(
+                            initialVoiceCallerName(settingsRepository.settings.value),
+                            microphoneRefused(attempt),
+                        )
                     }
                     if (engineType == VoiceLanguageModel.LOCAL_LLM) {
                         setStatus("Preparing local model…")
@@ -319,7 +322,7 @@ internal class DeviceVoiceSession(
                         setError(FRONTEND_NOT_READY)
                         return@launch
                     }
-                    foreground.start(setup.serverName)
+                    foreground.start(setup.serverName, microphoneRefused(attempt))
                     if (preparedLocalModel == null) gatewaySetup = setup
                     if (!callController.isStarted &&
                         callController.isSupported() &&

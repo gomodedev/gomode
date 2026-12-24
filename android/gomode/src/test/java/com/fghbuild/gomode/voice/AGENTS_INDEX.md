@@ -41,7 +41,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `VoiceChimeTest.kt`: Tests native voice-mode chime notes, their order, session lifecycle transitions, and stopping them with their owner.
 - `VoiceChoicesTest.kt`: Tests gateway setup resolution with the web rules, credential boundaries, withdrawn selections, and setup ownership.
 - `VoiceConversationTest.kt`: Tests gateway sponsorship, setup/recovery pinning, and synchronous multi-server identity admission.
-- `VoiceForegroundLeaseTest.kt`: Verifies disposing idle or superseded controllers cannot release another native surface's foreground call.
+- `VoiceForegroundLeaseTest.kt`: Verifies foreground leases: release ownership, single promotion per run, retitles, and refusals.
 - `VoiceIssueListTest.kt`: Compose tests for the voice panel's problem list: one line, bullets per key, resolution, and one X.
 - `VoiceOverlayTest.kt`: Unit tests for the Go Mode voice overlay status line and audio device icons.
 - `VoicePanelTranscriptTest.kt`: Compose tests for when the voice panel opens its transcript: on session start, unless glasses show it.

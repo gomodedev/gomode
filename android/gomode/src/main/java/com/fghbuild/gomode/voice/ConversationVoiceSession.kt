@@ -118,6 +118,10 @@ internal abstract class ConversationVoiceSession(
 
     protected open fun ownsAttempt(attempt: Long): Boolean = attemptGeneration.get() == attempt
 
+    /** Fails [attempt], while it still owns the session, when Android refuses its microphone foreground. */
+    protected fun microphoneRefused(attempt: Long): () -> Unit =
+        { if (ownsAttempt(attempt)) setError(MICROPHONE_REFUSED) }
+
     /** Runs [block] as tool work of the current attempt, which the next attempt cancels. */
     protected suspend fun <T> asToolWork(block: suspend () -> T): T =
         coroutineScope {
