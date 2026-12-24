@@ -32,9 +32,8 @@ jobs:
     permissions:
       actions: read
       contents: write
-    uses: maruel/release/.github/workflows/release.yml@v0.1.9
+    uses: maruel/release/.github/workflows/release.yml@v0.1.10
     with:
       repository: gomodedev/gomode
       require-ci: ci.yml
-      setup-uv: true
-      package: uv run --locked python scripts/package_release.py
+      package: scripts/package_release.py
