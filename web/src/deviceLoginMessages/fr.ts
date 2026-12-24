@@ -26,7 +26,7 @@ export const deviceLoginMessages: DeviceLoginMessages = {
   device: "Navigateur",
   address: "Réseau",
   requested: "Demandé le",
-  account: (label) => `Connecté en tant que ${label}.`,
+  account: (name) => `Connecté en tant que ${name}.`,
   changeAccount: "Utiliser un autre compte",
   newCode: "Créer un nouveau code",
   checkSignIn: "Vérifier la connexion",

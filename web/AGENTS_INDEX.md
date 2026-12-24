@@ -22,7 +22,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `src/ConversationContext.test.ts`: Tests opaque server context, private ordering, and actual MCP event routing.
 - `src/ConversationContext.ts`: Validates private resource ordering and routes opaque server-owned public context.
 - `src/DeviceLogin.module.css`: Device login public styling tokens and touchscreen layout.
-- `src/DeviceLogin.test.tsx`: Tests automatic pairing and code entry, correction, recovery, identity changes, and explicit authorization.
+- `src/DeviceLogin.test.tsx`: Tests automatic pairing and code entry, correction, recovery, server session refusals, and explicit authorization.
 - `src/DeviceLogin.tsx`: Shared device-code login states, actionable recovery, and accessible, host-styled pairing and approval views with a scannable address.
 - `src/FrontendVoiceContext.ts`: Owns bounded conversation context publication, advisory outcomes, retries, and detached lease-release diagnostics.
 - `src/FrontendVoiceTools.test.ts`: Tests frontend preparation, authenticated scopes, per-invocation sessions, and dispatch retirement.

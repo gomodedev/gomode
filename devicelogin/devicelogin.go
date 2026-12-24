@@ -21,7 +21,10 @@ import (
 )
 
 // Host supplies host policy without sharing account or session types. Identity must be
-// stable and sufficient to recheck current login policy. CreateSession must return a
+// stable and sufficient to recheck current login policy. Identify must refuse a request
+// whose headers name a session other than the one authenticating it: the approval page
+// relies on that refusal and the subject-bound CSRF token to guard the approving
+// account. CreateSession must return a
 // nonnil Session whenever it created one, including on error, so failure can revoke it.
 // Use the host's normal issuer with its ordinary permissions, lifetime, and capabilities.
 // Audit must persist the event before returning nil and must not mutate or retain it.

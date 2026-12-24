@@ -26,7 +26,7 @@ export const deviceLoginMessages: DeviceLoginMessages = {
   device: "Browser",
   address: "Netzwerk",
   requested: "Angefordert",
-  account: (label) => `Angemeldet als ${label}.`,
+  account: (name) => `Angemeldet als ${name}.`,
   changeAccount: "Anderes Konto verwenden",
   newCode: "Neuen Code erstellen",
   checkSignIn: "Anmeldung prüfen",

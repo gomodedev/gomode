@@ -26,7 +26,7 @@ export const deviceLoginMessages: DeviceLoginMessages = {
   device: "Navegador",
   address: "Red",
   requested: "Solicitado",
-  account: (label) => `Sesión iniciada como ${label}.`,
+  account: (name) => `Sesión iniciada como ${name}.`,
   changeAccount: "Usar otra cuenta",
   newCode: "Crear un código nuevo",
   checkSignIn: "Comprobar inicio de sesión",

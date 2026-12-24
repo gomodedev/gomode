@@ -1,28 +1,20 @@
-// Tests automatic pairing and code entry, correction, recovery, identity changes, and explicit authorization.
+// Tests automatic pairing and code entry, correction, recovery, server session refusals, and explicit authorization.
 
 import { afterEach, describe, it } from "node:test";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot } from "solid-js";
 import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { expect, vi } from "../tests/expect";
-import {
-  createDeviceLogin,
-  DeviceLoginApproval,
-  DeviceLoginDisplay,
-  type DeviceLoginApprover,
-  type DeviceLoginState,
-} from "./DeviceLogin";
+import { createDeviceLogin, DeviceLoginApproval, DeviceLoginDisplay, type DeviceLoginState } from "./DeviceLogin";
 
 const originalFetch = globalThis.fetch;
-const approver: DeviceLoginApprover = { key: "user\u0000session", label: "Ada (ada@example.com)" };
 type ApprovalProps = Parameters<typeof DeviceLoginApproval>[0];
 // Renders the approval at path inside a router, as hosts do, with props overriding signed-in defaults.
 function renderApproval(overrides: Partial<ApprovalProps>, path: string) {
   const history = createMemoryHistory();
   history.set({ value: path });
   const props: ApprovalProps = {
-    approver,
-    refreshApprover: () => Promise.resolve(true),
+    account: "Ada",
     onChangeAccount: () => {},
     headers: () => ({}),
     onAuthenticationRequired: () => {},
@@ -89,6 +81,17 @@ describe("device login", () => {
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.getByRole("status")).toHaveFocus();
     expect(screen.getByRole("button", { name: "Create a new code" })).toBeInTheDocument();
+  });
+  it("offers no new code when the server answers disabled", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(Response.json({ error: "disabled" }, { status: 404 }));
+    globalThis.fetch = fetch;
+    render(() => <DeviceLoginDisplay options={{ onSession: () => {} }} />);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Device sign-in is unavailable."));
+    expect(screen.getByRole("status")).toHaveFocus();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
   it("respects pending and increased slow-down intervals and passes the normal host session response", async () => {
     vi.useFakeTimers();
@@ -359,7 +362,7 @@ describe("device login", () => {
     globalThis.fetch = vi.fn<typeof globalThis.fetch>();
     const changeAccount = vi.fn();
     renderApproval({ onChangeAccount: changeAccount }, "/device");
-    expect(screen.getByText("Signed in as Ada (ada@example.com).")).toBeInTheDocument();
+    expect(screen.getByText("Signed in as Ada.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Use another account" }));
     expect(changeAccount).toHaveBeenCalledTimes(1);
     expect(globalThis.fetch).not.toHaveBeenCalled();
@@ -491,78 +494,40 @@ describe("device login", () => {
       dispose();
     }
   });
-  it("refuses a decision after the approving account changes", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
-      Response.json({
-        user_code: code.user_code,
-        ip: "192.0.2.0/24",
-        user_agent: "Car",
-        created_at: Date.now() / 1000,
-        expires_at: (Date.now() + 600000) / 1000,
-        csrf_token: "csrf",
-      }),
-    );
-    globalThis.fetch = fetch;
-    const [current, setCurrent] = createSignal<DeviceLoginApprover | null>(approver);
-    const refresh = vi
-      .fn<() => Promise<boolean>>()
-      .mockResolvedValueOnce(true)
-      .mockImplementationOnce(() => {
-        setCurrent({ key: "user\u0000replacement", label: approver.label });
-        return Promise.resolve(true);
-      });
-    renderApproval(
-      {
-        get approver() {
-          return current();
-        },
-        refreshApprover: refresh,
-      },
-      "/device",
-    );
-    fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Approve sign-in" })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Approve sign-in" }));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Your account or request changed."));
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("textbox", { name: "Device code" })).toHaveValue("");
-    expect(screen.getByRole("textbox", { name: "Device code" })).toHaveFocus();
-    expect(screen.queryByRole("button", { name: "Approve sign-in" })).toBeNull();
-  });
-  it("treats a rejected approval as a changed identity", async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(
-        Response.json({
-          user_code: code.user_code,
-          ip: "192.0.2.0/24",
-          user_agent: "Car",
-          created_at: Date.now() / 1000,
-          expires_at: (Date.now() + 600000) / 1000,
-          csrf_token: "csrf",
-        }),
-      )
-      .mockResolvedValueOnce(Response.json({ error: "login_required" }, { status: 401 }));
-    globalThis.fetch = fetch;
-    const verify = vi
-      .fn<() => Promise<boolean>>()
-      .mockResolvedValueOnce(true)
-      .mockResolvedValueOnce(true)
-      .mockResolvedValueOnce(false);
-    const authenticationRequired = vi.fn();
-    renderApproval({ refreshApprover: verify, onAuthenticationRequired: authenticationRequired }, "/device");
-    fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Approve sign-in" })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Approve sign-in" }));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Your account or request changed."));
-    expect(verify).toHaveBeenCalledTimes(3);
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(fetch.mock.calls[1]?.[0]).toBe("/api/devicelogin/v1/approve");
-    expect(authenticationRequired).not.toHaveBeenCalled();
-    expect(screen.getByRole("textbox", { name: "Device code" })).toHaveValue("");
-    expect(screen.getByRole("textbox", { name: "Device code" })).toHaveFocus();
-  });
-  it("asks for sign-in when a lookup is unauthorized", async () => {
+  for (const [error, status] of [
+    ["csrf_failed", 403],
+    ["login_required", 401],
+  ] as const) {
+    it(`clears the code when the server refuses a decision with ${error} after a session change`, async () => {
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(
+          Response.json({
+            user_code: code.user_code,
+            ip: "192.0.2.0/24",
+            user_agent: "Car",
+            created_at: Date.now() / 1000,
+            expires_at: (Date.now() + 600000) / 1000,
+            csrf_token: "csrf",
+          }),
+        )
+        .mockResolvedValueOnce(Response.json({ error }, { status }));
+      globalThis.fetch = fetch;
+      const authenticationRequired = vi.fn();
+      renderApproval({ onAuthenticationRequired: authenticationRequired }, "/device");
+      fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Approve sign-in" })).toBeInTheDocument());
+      fireEvent.click(screen.getByRole("button", { name: "Approve sign-in" }));
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Your account or request changed."));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(fetch.mock.calls[1]?.[0]).toBe("/api/devicelogin/v1/approve");
+      expect(authenticationRequired).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
+      expect(screen.getByRole("textbox", { name: "Device code" })).toHaveValue("");
+      expect(screen.getByRole("textbox", { name: "Device code" })).toHaveFocus();
+      expect(screen.queryByRole("button", { name: "Approve sign-in" })).toBeNull();
+    });
+  }
+  it("asks for sign-in when the server refuses a lookup after a session change", async () => {
     globalThis.fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(Response.json({ error: "login_required" }, { status: 401 }));
@@ -575,55 +540,17 @@ describe("device login", () => {
     expect(input).toHaveValue(code.user_code);
     expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Use another account"]);
   });
-  it("ignores a rejected verification after its lookup was aborted", async () => {
-    let resolveFirst = (_valid: boolean) => {};
-    const verify = vi
-      .fn<() => Promise<boolean>>()
-      .mockImplementationOnce(
-        () =>
-          new Promise<boolean>((resolve) => {
-            resolveFirst = resolve;
-          }),
-      )
-      .mockResolvedValueOnce(true);
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
-      Response.json({
-        user_code: code.user_code,
-        ip: "192.0.2.0/24",
-        user_agent: "Car",
-        created_at: Date.now() / 1000,
-        expires_at: (Date.now() + 600000) / 1000,
-        csrf_token: "csrf",
-      }),
-    );
+  it("closes code entry for good when the server answers disabled", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(Response.json({ error: "disabled" }, { status: 404 }));
     globalThis.fetch = fetch;
-    renderApproval({ refreshApprover: verify }, "/device");
-    const input = screen.getByRole("textbox", { name: "Device code" });
-    fireEvent.input(input, { target: { value: code.user_code } });
-    await waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
-    const replacement = "WXYZ-WXYZ-WXYZ";
-    fireEvent.input(input, { target: { value: replacement } });
-    await waitFor(() => expect(verify).toHaveBeenCalledTimes(2));
-    resolveFirst(false);
-    await flush();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Approve sign-in" })).toBeInTheDocument());
-    expect(screen.queryByRole("status")).toHaveTextContent("");
-    expect(input).toHaveValue(replacement);
+    renderApproval({}, "/device?user_code=bcdfghjkmnpq");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Device sign-in is unavailable."));
+    expect(screen.getByRole("status")).toHaveFocus();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Use another account"]);
     expect(fetch).toHaveBeenCalledTimes(1);
-  });
-  it("ignores a late identity verification after unmount", async () => {
-    let resolve = (_value: boolean) => {};
-    const check = new Promise<boolean>((r) => {
-      resolve = r;
-    });
-    const fetch = vi.fn<typeof globalThis.fetch>();
-    globalThis.fetch = fetch;
-    const view = renderApproval({ refreshApprover: () => check }, "/device");
-    fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
-    view.unmount();
-    resolve(true);
-    await flush();
-    expect(fetch).not.toHaveBeenCalled();
   });
   it("does not accept a malformed approval acknowledgement as success", async () => {
     globalThis.fetch = vi

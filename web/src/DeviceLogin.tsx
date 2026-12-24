@@ -104,14 +104,11 @@ function errorCode(value: unknown): string | null {
     ? value.error
     : null;
 }
-// A rejected approval is a changed approving identity, whatever its body says,
-// and the host must re-probe identity before reporting it. Every other operation
-// treats 401 as a login request.
-function approvalRejected(result: Result): boolean {
-  return result.status === 401;
-}
+// A rejected approval means the session that looked up the code is gone, whatever
+// its body says; approve() still asks the host to sign in again. Every other
+// operation treats 401 as a login request.
 function failure(result: Result, operation: "start" | "poll" | "lookup" | "approve"): DeviceLoginFailure {
-  if (operation === "approve" && approvalRejected(result)) return { kind: "changed", retryAfter: result.retryAfter };
+  if (operation === "approve" && result.status === 401) return { kind: "changed", retryAfter: result.retryAfter };
   let kind: DeviceLoginFailureKind;
   switch (errorCode(result.data)) {
     case "expired_token":
@@ -287,7 +284,7 @@ export interface DeviceLoginMessages {
   device: string;
   address: string;
   requested: string;
-  account: (label: string) => string;
+  account: (name: string) => string;
   changeAccount: string;
   newCode: string;
   checkSignIn: string;
@@ -335,7 +332,7 @@ export const defaultDeviceLoginMessages: DeviceLoginMessages = {
   device: "Browser",
   address: "Network",
   requested: "Requested",
-  account: (label) => `Signed in as ${label}.`,
+  account: (name) => `Signed in as ${name}.`,
   changeAccount: "Use another account",
   newCode: "Create a new code",
   checkSignIn: "Check sign-in",
@@ -445,7 +442,15 @@ export function DeviceLoginDisplay(props: { options: DeviceLoginOptions; message
             {m().checkSignIn}
           </button>
         </Show>
-        <Show when={login.state() !== "starting" && login.state() !== "pending" && login.state() !== "approved"}>
+        {/* The server refuses device login while disabled, so a new code cannot help. */}
+        <Show
+          when={
+            login.state() !== "starting" &&
+            login.state() !== "pending" &&
+            login.state() !== "approved" &&
+            login.failure()?.kind !== "disabled"
+          }
+        >
           <button
             type="button"
             onClick={() => {
@@ -471,27 +476,22 @@ function formatCode(value: string): string {
   );
 }
 
-/** The signed-in account that approves, as the host currently knows it. */
-export interface DeviceLoginApprover {
-  /** Identifies the account and its session; any change refuses a pending decision. */
-  key: string;
-  /** Names the account, such as "Ada (ada@example.com)". */
-  label: string;
-}
-
 /**
  * Shows the approving account, then formats and checks complete codes automatically; authorization always
  * requires an explicit decision. A user_code query parameter, from the verification_uri_complete the display's
  * QR code encodes, prefills the code. Render it inside the host's router.
+ *
+ * The server alone guards the approving account (devicelogin.Host). A refused decision clears the code. A
+ * disabled answer is final.
  */
 export function DeviceLoginApproval(props: {
-  approver: DeviceLoginApprover | null;
-  /** Re-reads the host identity before each request; resolve false when it could not be confirmed. */
-  refreshApprover: (signal: AbortSignal) => Promise<boolean>;
+  /** Names the signed-in account that approves. */
+  account: string;
   /** Signs out so another account can approve. */
   onChangeAccount: () => void;
-  /** The host's authenticated request headers. */
+  /** The host's authenticated request headers, naming the session the page rendered. */
   headers: () => HeadersInit;
+  /** Re-reads the host's identity after the server refuses its session. */
   onAuthenticationRequired: () => void;
   messages?: Messages;
 }) {
@@ -504,6 +504,8 @@ export function DeviceLoginApproval(props: {
   const [checking, setChecking] = createSignal(false);
   const [state, setState] = createSignal<"idle" | "approved">("idle");
   const [problem, setProblem] = createSignal<DeviceLoginFailure | null>(null);
+  // Code entry closes once approved or when the server answers that device login is disabled.
+  const open = () => state() === "idle" && problem()?.kind !== "disabled";
   let review: HTMLParagraphElement | undefined;
   let outcome: HTMLParagraphElement | undefined;
   let input: HTMLInputElement | undefined;
@@ -517,7 +519,7 @@ export function DeviceLoginApproval(props: {
   });
   createEffect(() => {
     if (details()) review?.focus();
-    else if (state() !== "idle") outcome?.focus();
+    else if (!open()) outcome?.focus();
     else if (problem() && !busy() && restoreInput) {
       input?.focus();
       restoreInput = false;
@@ -543,17 +545,6 @@ export function DeviceLoginApproval(props: {
     setDetails(null);
     setProblem(issue);
     if (issue.kind === "login") props.onAuthenticationRequired();
-  };
-  const verify = async (signal: AbortSignal) => {
-    // Refuse an action when the refreshed identity differs from the rendered approver.
-    const shown = props.approver?.key;
-    const valid = (await props.refreshApprover(signal)) && shown !== undefined && props.approver?.key === shown;
-    if (signal.aborted) return false;
-    if (!valid) {
-      reject({ kind: "changed", retryAfter: null });
-      return false;
-    }
-    return true;
   };
   createEffect(() => {
     const d = details();
@@ -595,7 +586,6 @@ export function DeviceLoginApproval(props: {
     setProblem(null);
     setDetails(null);
     try {
-      if (!(await verify(controller.signal))) return;
       const result = await request(endpoints.lookup, { user_code: value }, props.headers(), controller.signal);
       if (controller.signal.aborted || composing) return;
       if (!result.ok) {
@@ -661,7 +651,6 @@ export function DeviceLoginApproval(props: {
     setBusy(true);
     let sent = false;
     try {
-      if (!(await verify(c.signal))) return;
       const h = new Headers(props.headers());
       h.set("X-Device-Login-CSRF", d.csrf_token);
       sent = true;
@@ -678,8 +667,8 @@ export function DeviceLoginApproval(props: {
         setProblem(null);
         setState("approved");
       } else {
-        const issue = failure(result, "approve");
-        if (!approvalRejected(result) || (await verify(c.signal))) reject(issue);
+        reject(failure(result, "approve"));
+        if (result.status === 401) props.onAuthenticationRequired();
       }
       setDetails(null);
     } catch {
@@ -690,11 +679,11 @@ export function DeviceLoginApproval(props: {
   };
   return (
     <section class={styles.root}>
-      <p class={styles.account}>{m().account(props.approver?.label ?? "")}</p>
+      <p class={styles.account}>{m().account(props.account)}</p>
       <button type="button" class={styles.secondary} onClick={() => props.onChangeAccount()}>
         {m().changeAccount}
       </button>
-      <Show when={state() === "idle"}>
+      <Show when={open()}>
         <form
           aria-busy={checking()}
           onSubmit={(e) => {

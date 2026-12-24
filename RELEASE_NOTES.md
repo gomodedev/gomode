@@ -10,7 +10,9 @@
 - The device login start response adds `verification_uri_complete`: `Host.VerificationURL` with a `user_code`
   query parameter, as in RFC 8628. `DeviceLoginApproval` reads that parameter and formats and checks the code
   on mount. Keep it through the sign-in redirect when the approver is signed out.
-- `DeviceLoginApproval` shows "Signed in as {label}." and a **Use another account** button above the code.
+- `DeviceLoginApproval` shows "Signed in as {name}." and a **Use another account** button above the code.
+- When the server answers that device login is disabled, `DeviceLoginDisplay` offers no **Create a new code**
+  and `DeviceLoginApproval` removes code entry and **Try again**: the answer is final.
 - `@gomodedev/gomode/web/DeviceLoginMessages/fr`, `/de`, and `/es` export `deviceLoginMessages`, complete
   device login catalogs; `defaultDeviceLoginMessages` is the English one.
 - The Android voice toolbar's audio picker offers worn glasses' microphone with an eyeglasses icon, before a call
@@ -267,13 +269,15 @@
   `LookupPath`, and `ApprovePath`, under `/api/devicelogin/v1/`. Register each with `"POST "` and the matching
   `Server` method in place of host-chosen paths, and exempt `PollPath`, not a host path, from response
   compression. The web components post to these paths: drop the `endpoints` option and prop.
-- `DeviceLoginApproval` takes `approver` (`{ key, label }`, the signed-in account and session, or null),
-  `refreshApprover(signal)`, `onChangeAccount`, `headers`, and `onAuthenticationRequired`; the last two are
-  required. It compares `approver.key` before and after `refreshApprover` in place of `verifyApprover`, reads
-  `user_code` itself in place of `userCode`, and must render inside the host's `@solidjs/router` router. Remove
-  the host's own account line and account button.
+- `DeviceLoginApproval` takes `account` (the signed-in account's name, shown as is), `onChangeAccount`,
+  `headers`, and `onAuthenticationRequired`, all required. Drop `verifyApprover`: the server alone guards the
+  approving account. `headers` must name the session the page rendered, and `Host.Identify` must refuse a
+  request from another session; the lookup's CSRF token binds the `Identify` subject. A decision the server
+  refuses with 401 clears the code and calls `onAuthenticationRequired`. The component reads `user_code`
+  itself in place of `userCode` and must render inside the host's `@solidjs/router` router. Remove the host's
+  own account line and account button.
 - `DeviceLoginRecoveryMessages` and the `recoveryMessages` prop merge into `DeviceLoginMessages` and `messages`,
-  which add `account(label)` and `changeAccount`. Pass a `DeviceLoginMessages/<locale>` catalog in place of
+  which add `account(name)` and `changeAccount`. Pass a `DeviceLoginMessages/<locale>` catalog in place of
   host translations.
 - The web package depends on `uqr`. A Vite host that rewrites Go Mode module IDs to the
   `node_modules/@gomodedev/gomode` link resolves Go Mode's own imports from the package's real directory, so
