@@ -28,6 +28,7 @@
     "./web/BrowserVoiceManifest": "./web/src/BrowserVoiceManifest.ts",
     "./web/BrowserVoiceShell": "./web/src/BrowserVoiceShell.tsx",
     "./web/DeviceLogin": "./web/src/DeviceLogin.tsx",
+    "./web/DeviceLoginMessages/*": "./web/src/deviceLoginMessages/*.ts",
     "./web/FrontendVoiceTools": "./web/src/FrontendVoiceTools.ts",
     "./web/HostMode": "./web/src/HostMode.tsx",
     "./web/McpClient": "./web/src/McpClient.ts",

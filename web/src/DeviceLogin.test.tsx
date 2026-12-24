@@ -1,13 +1,38 @@
 // Tests automatic pairing and code entry, correction, recovery, identity changes, and explicit authorization.
 
 import { afterEach, describe, it } from "node:test";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
+import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { expect, vi } from "../tests/expect";
-import { createDeviceLogin, DeviceLoginApproval, DeviceLoginDisplay, type DeviceLoginState } from "./DeviceLogin";
+import {
+  createDeviceLogin,
+  DeviceLoginApproval,
+  DeviceLoginDisplay,
+  type DeviceLoginApprover,
+  type DeviceLoginState,
+} from "./DeviceLogin";
 
 const originalFetch = globalThis.fetch;
-const endpoints = { start: "/start", poll: "/poll", lookup: "/lookup", approve: "/approve" };
+const approver: DeviceLoginApprover = { key: "user\u0000session", label: "Ada (ada@example.com)" };
+type ApprovalProps = Parameters<typeof DeviceLoginApproval>[0];
+// Renders the approval at path inside a router, as hosts do, with props overriding signed-in defaults.
+function renderApproval(overrides: Partial<ApprovalProps>, path: string) {
+  const history = createMemoryHistory();
+  history.set({ value: path });
+  const props: ApprovalProps = {
+    approver,
+    refreshApprover: () => Promise.resolve(true),
+    onChangeAccount: () => {},
+    headers: () => ({}),
+    onAuthenticationRequired: () => {},
+  };
+  return render(() => (
+    <MemoryRouter history={history}>
+      <Route path="/device" component={() => <DeviceLoginApproval {...props} {...overrides} />} />
+    </MemoryRouter>
+  ));
+}
 const code = {
   device_code: "private",
   user_code: "BCDF-GHJK-MNPQ",
@@ -34,7 +59,7 @@ describe("device login", () => {
       let dispose = () => {};
       const login = createRoot((d) => {
         dispose = d;
-        return createDeviceLogin({ endpoints, onSession: () => {} });
+        return createDeviceLogin({ onSession: () => {} });
       });
       try {
         await login.start();
@@ -49,7 +74,7 @@ describe("device login", () => {
   it("starts pairing on arrival and removes the address and code on expiry", async () => {
     vi.useFakeTimers();
     globalThis.fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ ...code, expires_in: 2 }));
-    render(() => <DeviceLoginDisplay options={{ endpoints, onSession: () => {} }} />);
+    render(() => <DeviceLoginDisplay options={{ onSession: () => {} }} />);
     expect(screen.getByText(/On a device where you are signed in/)).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
     await flush();
@@ -77,7 +102,7 @@ describe("device login", () => {
     let dispose = () => {};
     const login = createRoot((d) => {
       dispose = d;
-      return createDeviceLogin({ endpoints, onSession });
+      return createDeviceLogin({ onSession });
     });
     try {
       await login.start();
@@ -114,7 +139,7 @@ describe("device login", () => {
       let dispose = () => {};
       const login = createRoot((d) => {
         dispose = d;
-        return createDeviceLogin({ endpoints, onSession: () => {} });
+        return createDeviceLogin({ onSession: () => {} });
       });
       try {
         await login.start();
@@ -139,7 +164,7 @@ describe("device login", () => {
     let dispose = () => {};
     const login = createRoot((d) => {
       dispose = d;
-      return createDeviceLogin({ endpoints, onSession });
+      return createDeviceLogin({ onSession });
     });
     try {
       await login.start();
@@ -157,7 +182,7 @@ describe("device login", () => {
     let dispose = () => {};
     const login = createRoot((d) => {
       dispose = d;
-      return createDeviceLogin({ endpoints, onSession: () => {} });
+      return createDeviceLogin({ onSession: () => {} });
     });
     await login.start();
     vi.advanceTimersByTime(2000);
@@ -173,7 +198,7 @@ describe("device login", () => {
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(Response.json({ error: "expired_token" }, { status: 400 }));
     globalThis.fetch = fetch;
-    render(() => <DeviceLoginApproval endpoints={endpoints} />);
+    renderApproval({}, "/device");
     const input = screen.getByRole("textbox", { name: "Device code" });
     expect(input).toHaveFocus();
     expect(input).toHaveAttribute("inputmode", "text");
@@ -210,7 +235,7 @@ describe("device login", () => {
       }),
     );
     globalThis.fetch = fetch;
-    render(() => <DeviceLoginApproval endpoints={endpoints} />);
+    renderApproval({}, "/device");
     const input = screen.getByRole("textbox", { name: "Device code" });
     fireEvent.compositionStart(input);
     fireEvent.input(input, {
@@ -244,7 +269,7 @@ describe("device login", () => {
       )
       .mockResolvedValueOnce(Response.json({ error: "expired_token" }, { status: 400 }));
     globalThis.fetch = fetch;
-    render(() => <DeviceLoginApproval endpoints={endpoints} />);
+    renderApproval({}, "/device");
     const input = screen.getByRole("textbox", { name: "Device code" });
     fireEvent.input(input, { target: { value: code.user_code } });
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
@@ -276,7 +301,7 @@ describe("device login", () => {
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(Response.json({ error: "rate_limited" }, { status: 429, headers: { "Retry-After": "60" } }));
     globalThis.fetch = fetch;
-    render(() => <DeviceLoginApproval endpoints={endpoints} />);
+    renderApproval({}, "/device");
     fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Wait 60 seconds"));
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
@@ -284,7 +309,7 @@ describe("device login", () => {
   it("lets touch keyboards delete across inserted separators in either direction", () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     globalThis.fetch = fetch;
-    render(() => <DeviceLoginApproval endpoints={endpoints} />);
+    renderApproval({}, "/device");
     const input = screen.getByRole("textbox", { name: "Device code" }) as HTMLInputElement;
     fireEvent.input(input, { target: { value: "bcdfg" }, inputType: "insertText" });
     expect(input).toHaveValue("BCDF-G");
@@ -316,7 +341,7 @@ describe("device login", () => {
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce(Response.json({ error: "expired_token" }, { status: 400 }));
     globalThis.fetch = fetch;
-    render(() => <DeviceLoginApproval endpoints={endpoints} />);
+    renderApproval({}, "/device");
     const input = screen.getByRole("textbox", { name: "Device code" });
     fireEvent.input(input, { target: { value: "BCDFGHJKMNPQ" } });
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
@@ -330,6 +355,15 @@ describe("device login", () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("This code expired."));
   });
+  it("names the approving account and offers another", () => {
+    globalThis.fetch = vi.fn<typeof globalThis.fetch>();
+    const changeAccount = vi.fn();
+    renderApproval({ onChangeAccount: changeAccount }, "/device");
+    expect(screen.getByText("Signed in as Ada (ada@example.com).")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Use another account" }));
+    expect(changeAccount).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
   it("formats and checks a prefilled code but waits for an explicit decision", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
       Response.json({
@@ -342,7 +376,7 @@ describe("device login", () => {
       }),
     );
     globalThis.fetch = fetch;
-    render(() => <DeviceLoginApproval endpoints={endpoints} userCode="bcdfghjkmnpq" />);
+    renderApproval({}, "/device?user_code=bcdfghjkmnpq");
     expect(screen.getByRole("textbox", { name: "Device code" })).toHaveValue(code.user_code);
     await waitFor(() => expect(screen.getByRole("button", { name: "Approve sign-in" })).toBeInTheDocument());
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -363,7 +397,7 @@ describe("device login", () => {
       )
       .mockResolvedValueOnce(Response.json({ state: "approved" }));
     globalThis.fetch = fetch;
-    render(() => <DeviceLoginApproval endpoints={endpoints} headers={() => ({ Authorization: "Bearer normal" })} />);
+    renderApproval({ headers: () => ({ Authorization: "Bearer normal" }) }, "/device");
     fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
     await waitFor(() => expect(screen.getByText("Car browser")).toBeInTheDocument());
     expect(screen.getByText(/Never approve a code or link sent by someone else/)).toHaveFocus();
@@ -399,7 +433,7 @@ describe("device login", () => {
       let dispose = () => {};
       const login = createRoot((d) => {
         dispose = d;
-        return createDeviceLogin({ endpoints, onSession: () => {} });
+        return createDeviceLogin({ onSession: () => {} });
       });
       try {
         await login.start();
@@ -425,7 +459,6 @@ describe("device login", () => {
       const login = createRoot((d) => {
         dispose = d;
         return createDeviceLogin({
-          endpoints,
           onSession: () => {
             throw new Error("cannot store session");
           },
@@ -449,7 +482,7 @@ describe("device login", () => {
     let dispose = () => {};
     const login = createRoot((d) => {
       dispose = d;
-      return createDeviceLogin({ endpoints, onSession: () => {} });
+      return createDeviceLogin({ onSession: () => {} });
     });
     try {
       await login.start();
@@ -470,8 +503,23 @@ describe("device login", () => {
       }),
     );
     globalThis.fetch = fetch;
-    const verify = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-    render(() => <DeviceLoginApproval endpoints={endpoints} verifyApprover={verify} />);
+    const [current, setCurrent] = createSignal<DeviceLoginApprover | null>(approver);
+    const refresh = vi
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValueOnce(true)
+      .mockImplementationOnce(() => {
+        setCurrent({ key: "user\u0000replacement", label: approver.label });
+        return Promise.resolve(true);
+      });
+    renderApproval(
+      {
+        get approver() {
+          return current();
+        },
+        refreshApprover: refresh,
+      },
+      "/device",
+    );
     fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Approve sign-in" })).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Approve sign-in" }));
@@ -502,62 +550,30 @@ describe("device login", () => {
       .mockResolvedValueOnce(true)
       .mockResolvedValueOnce(false);
     const authenticationRequired = vi.fn();
-    render(() => (
-      <DeviceLoginApproval
-        endpoints={endpoints}
-        verifyApprover={verify}
-        onAuthenticationRequired={authenticationRequired}
-      />
-    ));
+    renderApproval({ refreshApprover: verify, onAuthenticationRequired: authenticationRequired }, "/device");
     fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Approve sign-in" })).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Approve sign-in" }));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Your account or request changed."));
     expect(verify).toHaveBeenCalledTimes(3);
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(fetch.mock.calls[1]?.[0]).toBe(endpoints.approve);
+    expect(fetch.mock.calls[1]?.[0]).toBe("/api/devicelogin/v1/approve");
     expect(authenticationRequired).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "Device code" })).toHaveValue("");
     expect(screen.getByRole("textbox", { name: "Device code" })).toHaveFocus();
-  });
-  it("treats an unauthorized approval as a changed identity without an identity probe", async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(
-        Response.json({
-          user_code: code.user_code,
-          ip: "192.0.2.0/24",
-          user_agent: "Car",
-          created_at: Date.now() / 1000,
-          expires_at: (Date.now() + 600000) / 1000,
-          csrf_token: "csrf",
-        }),
-      )
-      .mockResolvedValueOnce(Response.json({ error: "login_required" }, { status: 401 }));
-    globalThis.fetch = fetch;
-    const authenticationRequired = vi.fn();
-    render(() => <DeviceLoginApproval endpoints={endpoints} onAuthenticationRequired={authenticationRequired} />);
-    const input = screen.getByRole("textbox", { name: "Device code" });
-    fireEvent.input(input, { target: { value: code.user_code } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Approve sign-in" })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Approve sign-in" }));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Your account or request changed."));
-    expect(authenticationRequired).not.toHaveBeenCalled();
-    expect(input).toHaveValue("");
-    expect(input).toHaveFocus();
   });
   it("asks for sign-in when a lookup is unauthorized", async () => {
     globalThis.fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(Response.json({ error: "login_required" }, { status: 401 }));
     const authenticationRequired = vi.fn();
-    render(() => <DeviceLoginApproval endpoints={endpoints} onAuthenticationRequired={authenticationRequired} />);
+    renderApproval({ onAuthenticationRequired: authenticationRequired }, "/device");
     const input = screen.getByRole("textbox", { name: "Device code" });
     fireEvent.input(input, { target: { value: code.user_code } });
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Sign in again to check this code."));
     expect(authenticationRequired).toHaveBeenCalledTimes(1);
     expect(input).toHaveValue(code.user_code);
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Use another account"]);
   });
   it("ignores a rejected verification after its lookup was aborted", async () => {
     let resolveFirst = (_valid: boolean) => {};
@@ -581,7 +597,7 @@ describe("device login", () => {
       }),
     );
     globalThis.fetch = fetch;
-    render(() => <DeviceLoginApproval endpoints={endpoints} verifyApprover={verify} />);
+    renderApproval({ refreshApprover: verify }, "/device");
     const input = screen.getByRole("textbox", { name: "Device code" });
     fireEvent.input(input, { target: { value: code.user_code } });
     await waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
@@ -602,7 +618,7 @@ describe("device login", () => {
     });
     const fetch = vi.fn<typeof globalThis.fetch>();
     globalThis.fetch = fetch;
-    const view = render(() => <DeviceLoginApproval endpoints={endpoints} verifyApprover={() => check} />);
+    const view = renderApproval({ refreshApprover: () => check }, "/device");
     fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
     view.unmount();
     resolve(true);
@@ -623,7 +639,7 @@ describe("device login", () => {
         }),
       )
       .mockResolvedValueOnce(Response.json({ state: "pending" }));
-    render(() => <DeviceLoginApproval endpoints={endpoints} />);
+    renderApproval({}, "/device");
     fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Approve sign-in" })).toBeInTheDocument());
     const approve = screen.getByRole("button", { name: "Approve sign-in" });

@@ -77,6 +77,17 @@ type AuditEvent struct {
 	CreatedAt time.Time
 }
 
+// Route paths, version 1 of the device login wire API. Hosts register each with
+// "POST " and the matching Server method; the web client posts to the same paths.
+// Hosts bypass response compression on [PollPath], so a failed session write reaches
+// [Session.WriteResponse] and the session is revoked.
+const (
+	StartPath   = "/api/devicelogin/v1/start"
+	PollPath    = "/api/devicelogin/v1/poll"
+	LookupPath  = "/api/devicelogin/v1/lookup"
+	ApprovePath = "/api/devicelogin/v1/approve"
+)
+
 // StartResponse is the display's private authorization request. Never send DeviceCode to the approver.
 // VerificationURIComplete is VerificationURI with the user code, for a QR code (RFC 8628 section 3.3.1).
 type StartResponse struct {

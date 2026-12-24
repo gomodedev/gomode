@@ -23,7 +23,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `src/ConversationContext.ts`: Validates private resource ordering and routes opaque server-owned public context.
 - `src/DeviceLogin.module.css`: Device login public styling tokens and touchscreen layout.
 - `src/DeviceLogin.test.tsx`: Tests automatic pairing and code entry, correction, recovery, identity changes, and explicit authorization.
-- `src/DeviceLogin.tsx`: Shared device-code login states, actionable recovery, and accessible, host-styled pairing views with a scannable address.
+- `src/DeviceLogin.tsx`: Shared device-code login states, actionable recovery, and accessible, host-styled pairing and approval views with a scannable address.
 - `src/FrontendVoiceContext.ts`: Owns bounded conversation context publication, advisory outcomes, retries, and detached lease-release diagnostics.
 - `src/FrontendVoiceTools.test.ts`: Tests frontend preparation, authenticated scopes, per-invocation sessions, and dispatch retirement.
 - `src/FrontendVoiceTools.ts`: Binds authenticated frontend preparation, registration, native sessions, and tool dispatch to their owning records.
@@ -75,6 +75,9 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `src/VoiceSettings.tsx`: Saved all-in-one or independently selected voice stages shared by overlay and host settings.
 - `src/VoiceUsage.test.ts`: Tests idempotent usage snapshots, reconnect accounting and unknown metrics.
 - `src/VoiceUsage.ts`: Carries gateway usage snapshots across automatic reconnects in one conversation.
+- `src/deviceLoginMessages/de.ts`: German translations for the shared device login display and approval.
+- `src/deviceLoginMessages/es.ts`: Spanish translations for the shared device login display and approval.
+- `src/deviceLoginMessages/fr.ts`: French translations for the shared device login display and approval.
 - `src/notifications.test.ts`: Tests browser notification delivery gates independently of task-event dispatch.
 - `src/notifications.ts`: Generic browser notification permission, delivery, dismissal, and voice suppression.
 - `src/voiceMessages/de.ts`: German translations for the shared voice controls and settings.

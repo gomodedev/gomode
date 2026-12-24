@@ -48,6 +48,15 @@
   font-weight: 600;
   cursor: pointer;
 }
+.root button.secondary {
+  color: var(--device-login-input-color, CanvasText);
+  background: var(--device-login-input-background, Canvas);
+  font-weight: inherit;
+  margin-block-end: 1.5rem;
+}
+.account {
+  margin-block: 0 0.75rem;
+}
 .root button:disabled {
   opacity: 0.55;
   cursor: default;

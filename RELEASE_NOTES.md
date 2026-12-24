@@ -7,12 +7,12 @@
   code draws dark on light in every theme; `--device-login-qr-color` and `--device-login-qr-background`
   override it. The default `instructions` message mentions the QR code, the new `qrCode` message names it for
   assistive technology, and the approval `warning` reads "Never approve a code or link sent by someone else."
-  The package depends on `uqr`; a host whose bundler resolves Go Mode's imports from its own `node_modules`
-  adds `uqr` as a direct dependency.
 - The device login start response adds `verification_uri_complete`: `Host.VerificationURL` with a `user_code`
-  query parameter, as in RFC 8628. Hosts read that parameter on their approval page and pass it to
-  `DeviceLoginApproval`'s new `userCode` prop, which formats and checks it on mount. Keep it through the sign-in
-  redirect when the approver is signed out.
+  query parameter, as in RFC 8628. `DeviceLoginApproval` reads that parameter and formats and checks the code
+  on mount. Keep it through the sign-in redirect when the approver is signed out.
+- `DeviceLoginApproval` shows "Signed in as {label}." and a **Use another account** button above the code.
+- `@gomodedev/gomode/web/DeviceLoginMessages/fr`, `/de`, and `/es` export `deviceLoginMessages`, complete
+  device login catalogs; `defaultDeviceLoginMessages` is the English one.
 - The Android voice toolbar's audio picker offers worn glasses' microphone with an eyeglasses icon, before a call
   and during one. A pick holds until the next call ends, which returns voice to the automatic choice: the
   glasses unless a Bluetooth voice device is connected. When the routes do not fit beside the other controls,
@@ -262,6 +262,22 @@
   clock and the widget centre together there, which holds one short item, such as an icon and a count.
 
 ## Upgrading
+
+- Device login serves version 1 of its wire API at fixed paths: `devicelogin.StartPath`, `PollPath`,
+  `LookupPath`, and `ApprovePath`, under `/api/devicelogin/v1/`. Register each with `"POST "` and the matching
+  `Server` method in place of host-chosen paths, and exempt `PollPath`, not a host path, from response
+  compression. The web components post to these paths: drop the `endpoints` option and prop.
+- `DeviceLoginApproval` takes `approver` (`{ key, label }`, the signed-in account and session, or null),
+  `refreshApprover(signal)`, `onChangeAccount`, `headers`, and `onAuthenticationRequired`; the last two are
+  required. It compares `approver.key` before and after `refreshApprover` in place of `verifyApprover`, reads
+  `user_code` itself in place of `userCode`, and must render inside the host's `@solidjs/router` router. Remove
+  the host's own account line and account button.
+- `DeviceLoginRecoveryMessages` and the `recoveryMessages` prop merge into `DeviceLoginMessages` and `messages`,
+  which add `account(label)` and `changeAccount`. Pass a `DeviceLoginMessages/<locale>` catalog in place of
+  host translations.
+- The web package depends on `uqr`. A Vite host that rewrites Go Mode module IDs to the
+  `node_modules/@gomodedev/gomode` link resolves Go Mode's own imports from the package's real directory, so
+  pnpm's isolated layout finds `uqr` without a direct host dependency.
 
 - Building Go Mode now requires Go 1.27.5 or later. Upgrade the Go toolchain on hosts that disable automatic toolchain downloads.
 - Voice gateway v2 and v3 negotiate JSON on `GET /voice/info` and `GET /voice/choices` under their versioned

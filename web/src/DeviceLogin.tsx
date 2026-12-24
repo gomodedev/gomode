@@ -1,4 +1,4 @@
-// Shared device-code login states, actionable recovery, and accessible, host-styled pairing views with a scannable address.
+// Shared device-code login states, actionable recovery, and accessible, host-styled pairing and approval views with a scannable address.
 
 import {
   createEffect,
@@ -10,15 +10,17 @@ import {
   Show,
   type Accessor,
 } from "solid-js";
+import { useSearchParams } from "@solidjs/router";
 import { encode } from "uqr";
 import styles from "./DeviceLogin.module.css";
 
-export interface DeviceLoginEndpoints {
-  start: string;
-  poll: string;
-  lookup: string;
-  approve: string;
-}
+// Version 1 routes; devicelogin.StartPath and its siblings in Go own the same paths.
+const endpoints = {
+  start: "/api/devicelogin/v1/start",
+  poll: "/api/devicelogin/v1/poll",
+  lookup: "/api/devicelogin/v1/lookup",
+  approve: "/api/devicelogin/v1/approve",
+};
 export interface DeviceLoginCode {
   device_code: string;
   user_code: string;
@@ -40,9 +42,6 @@ export interface DeviceLoginRequest {
 }
 export type DeviceLoginState = "idle" | "starting" | "pending" | "approved" | "denied" | "expired" | "error";
 export interface DeviceLoginOptions {
-  endpoints: DeviceLoginEndpoints;
-  /** Supply the host's normal authenticated request headers for approval requests. */
-  headers?: () => HeadersInit;
   /** Consume the normal login response using the host's existing session/token storage. */
   onSession: (response: unknown) => void | Promise<void>;
   /** Check the host’s normal session state after an unconfirmed delivery. */
@@ -189,7 +188,7 @@ export function createDeviceLogin(options: DeviceLoginOptions) {
     setProblem(null);
     setState("starting");
     try {
-      const response = await request(options.endpoints.start, {}, undefined, c.signal);
+      const response = await request(endpoints.start, {}, undefined, c.signal);
       if (id !== generation) return;
       if (!response.ok) {
         setProblem(failure(response, "start"));
@@ -227,7 +226,7 @@ export function createDeviceLogin(options: DeviceLoginOptions) {
       }, 1000);
       const poll = async () => {
         try {
-          const result = await request(options.endpoints.poll, { device_code: data.device_code }, undefined, c.signal);
+          const result = await request(endpoints.poll, { device_code: data.device_code }, undefined, c.signal);
           if (id !== generation) return;
           if (result.ok) {
             await options.onSession(result.data);
@@ -288,35 +287,8 @@ export interface DeviceLoginMessages {
   device: string;
   address: string;
   requested: string;
-}
-export const defaultDeviceLoginMessages: DeviceLoginMessages = {
-  starting: "Creating a code…",
-  instructions:
-    "On a device where you are signed in, scan the QR code, or open this address and enter the device code.",
-  qrCode: "QR code of the address with the device code",
-  pending: "Waiting for approval…",
-  approved: "Signed in.",
-  denied: "Sign-in denied.",
-  expired: "This code expired. Create a new code.",
-  error: "Sign-in failed. Create a new code.",
-  remaining: (seconds) => `Expires in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
-  code: "Device code",
-  retry: "Try again",
-  checking: "Checking code…",
-  tooLong: "Enter the 12-character code shown on the other device.",
-  approve: "Approve sign-in",
-  warning:
-    "Only approve a code shown on a device in front of you that you want to sign in. Never approve a code or link sent by someone else. This device will receive your account’s permissions.",
-  approvalApproved: "Sign-in approved. You can close this page.",
-  approvalError: "Could not check or approve this code. Check it again.",
-  approvalExpired: "This code expired. Create a new code on the device you want to sign in.",
-  device: "Browser",
-  address: "Network",
-  requested: "Requested",
-};
-
-/** Hosts translate recovery copy separately from the ordinary pairing labels. */
-export interface DeviceLoginRecoveryMessages {
+  account: (label: string) => string;
+  changeAccount: string;
   newCode: string;
   checkSignIn: string;
   throttled: (seconds: number | null) => string;
@@ -334,7 +306,37 @@ export interface DeviceLoginRecoveryMessages {
   disabled: string;
   network: string;
 }
-export const defaultDeviceLoginRecoveryMessages: DeviceLoginRecoveryMessages = {
+/** Formats remaining seconds as m:ss for the remaining message. */
+export function formatCountdown(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+export const defaultDeviceLoginMessages: DeviceLoginMessages = {
+  starting: "Creating a code…",
+  instructions:
+    "On a device where you are signed in, scan the QR code, or open this address and enter the device code.",
+  qrCode: "QR code of the address with the device code",
+  pending: "Waiting for approval…",
+  approved: "Signed in.",
+  denied: "Sign-in denied.",
+  expired: "This code expired. Create a new code.",
+  error: "Sign-in failed. Create a new code.",
+  remaining: (seconds) => `Expires in ${formatCountdown(seconds)}`,
+  code: "Device code",
+  retry: "Try again",
+  checking: "Checking code…",
+  tooLong: "Enter the 12-character code shown on the other device.",
+  approve: "Approve sign-in",
+  warning:
+    "Only approve a code shown on a device in front of you that you want to sign in. Never approve a code or link sent by someone else. This device will receive your account’s permissions.",
+  approvalApproved: "Sign-in approved. You can close this page.",
+  approvalError: "Could not check or approve this code. Check it again.",
+  approvalExpired: "This code expired. Create a new code on the device you want to sign in.",
+  device: "Browser",
+  address: "Network",
+  requested: "Requested",
+  account: (label) => `Signed in as ${label}.`,
+  changeAccount: "Use another account",
   newCode: "Create a new code",
   checkSignIn: "Check sign-in",
   throttled: (seconds) =>
@@ -358,11 +360,6 @@ export const defaultDeviceLoginRecoveryMessages: DeviceLoginRecoveryMessages = {
   disabled: "Device sign-in is unavailable.",
   network: "Could not create a code. Check your connection.",
 };
-
-type RecoveryMessages = Partial<DeviceLoginRecoveryMessages> | Accessor<Partial<DeviceLoginRecoveryMessages>>;
-function recoveryMessages(value: RecoveryMessages | undefined) {
-  return { ...defaultDeviceLoginRecoveryMessages, ...(typeof value === "function" ? value() : value) };
-}
 
 type Messages = Partial<DeviceLoginMessages> | Accessor<Partial<DeviceLoginMessages>>;
 function messages(value: Messages | undefined) {
@@ -393,19 +390,9 @@ function QrCode(props: { value: string; label: string }) {
 }
 
 /** Pairing instructions and active code. Public --device-login-* CSS tokens inherit host styling. */
-export function DeviceLoginDisplay(props: {
-  options: DeviceLoginOptions;
-  messages?: Messages;
-  recoveryMessages?: RecoveryMessages;
-}) {
-  const login = createDeviceLogin({
-    get endpoints() {
-      return props.options.endpoints;
-    },
-    onSession: (response) => props.options.onSession(response),
-  });
+export function DeviceLoginDisplay(props: { options: DeviceLoginOptions; messages?: Messages }) {
+  const login = createDeviceLogin({ onSession: (response) => props.options.onSession(response) });
   const m = () => messages(props.messages);
-  const r = () => recoveryMessages(props.recoveryMessages);
   onMount(() => void login.start());
   let activeCode: HTMLParagraphElement | undefined;
   let outcome: HTMLParagraphElement | undefined;
@@ -418,7 +405,7 @@ export function DeviceLoginDisplay(props: {
     const problem = login.failure();
     if (login.state() !== "error" || !problem)
       return login.state() === "idle" ? "" : m()[login.state() as Exclude<DeviceLoginState, "idle">];
-    if (problem.kind === "throttled") return r().throttled(problem.retryAfter);
+    if (problem.kind === "throttled") return m().throttled(problem.retryAfter);
     if (
       problem.kind === "audit" ||
       problem.kind === "session" ||
@@ -426,7 +413,7 @@ export function DeviceLoginDisplay(props: {
       problem.kind === "disabled" ||
       problem.kind === "network"
     )
-      return r()[problem.kind];
+      return m()[problem.kind];
     return m().error;
   };
   return (
@@ -455,7 +442,7 @@ export function DeviceLoginDisplay(props: {
       <div class={styles.actions}>
         <Show when={login.failure()?.kind === "delivery" && props.options.onCheckSession}>
           <button type="button" onClick={() => props.options.onCheckSession?.()}>
-            {r().checkSignIn}
+            {m().checkSignIn}
           </button>
         </Show>
         <Show when={login.state() !== "starting" && login.state() !== "pending" && login.state() !== "approved"}>
@@ -465,7 +452,7 @@ export function DeviceLoginDisplay(props: {
               void login.start();
             }}
           >
-            {r().newCode}
+            {m().newCode}
           </button>
         </Show>
       </div>
@@ -484,19 +471,32 @@ function formatCode(value: string): string {
   );
 }
 
-/** Formats and checks complete codes automatically; authorization always requires an explicit decision. */
+/** The signed-in account that approves, as the host currently knows it. */
+export interface DeviceLoginApprover {
+  /** Identifies the account and its session; any change refuses a pending decision. */
+  key: string;
+  /** Names the account, such as "Ada (ada@example.com)". */
+  label: string;
+}
+
+/**
+ * Shows the approving account, then formats and checks complete codes automatically; authorization always
+ * requires an explicit decision. A user_code query parameter, from the verification_uri_complete the display's
+ * QR code encodes, prefills the code. Render it inside the host's router.
+ */
 export function DeviceLoginApproval(props: {
-  endpoints: DeviceLoginEndpoints;
-  /** Prefills and checks the code once on mount, such as the verification_uri_complete user_code query. */
-  userCode?: string;
-  headers?: () => HeadersInit;
+  approver: DeviceLoginApprover | null;
+  /** Re-reads the host identity before each request; resolve false when it could not be confirmed. */
+  refreshApprover: (signal: AbortSignal) => Promise<boolean>;
+  /** Signs out so another account can approve. */
+  onChangeAccount: () => void;
+  /** The host's authenticated request headers. */
+  headers: () => HeadersInit;
+  onAuthenticationRequired: () => void;
   messages?: Messages;
-  recoveryMessages?: RecoveryMessages;
-  onAuthenticationRequired?: () => void;
-  /** Refuse an action if the host’s current identity differs from the rendered approver. */
-  verifyApprover?: (signal: AbortSignal) => Promise<boolean>;
 }) {
   const m = () => messages(props.messages);
+  const [search] = useSearchParams();
   const id = createUniqueId();
   const [code, setCode] = createSignal("");
   const [details, setDetails] = createSignal<DeviceLoginRequest | null>(null);
@@ -510,7 +510,8 @@ export function DeviceLoginApproval(props: {
   let composing = false;
   let restoreInput = false;
   onMount(() => {
-    setCode(formatCode(props.userCode ?? ""));
+    const prefill = search.user_code;
+    setCode(formatCode(typeof prefill === "string" ? prefill : ""));
     input?.focus();
     void lookup();
   });
@@ -522,7 +523,6 @@ export function DeviceLoginApproval(props: {
       restoreInput = false;
     }
   });
-  const r = () => recoveryMessages(props.recoveryMessages);
   const c = new AbortController();
   let pendingLookup: AbortController | null = null;
   onCleanup(() => {
@@ -542,10 +542,12 @@ export function DeviceLoginApproval(props: {
     }
     setDetails(null);
     setProblem(issue);
-    if (issue.kind === "login") props.onAuthenticationRequired?.();
+    if (issue.kind === "login") props.onAuthenticationRequired();
   };
   const verify = async (signal: AbortSignal) => {
-    const valid = !props.verifyApprover || (await props.verifyApprover(signal));
+    // Refuse an action when the refreshed identity differs from the rendered approver.
+    const shown = props.approver?.key;
+    const valid = (await props.refreshApprover(signal)) && shown !== undefined && props.approver?.key === shown;
     if (signal.aborted) return false;
     if (!valid) {
       reject({ kind: "changed", retryAfter: null });
@@ -567,10 +569,10 @@ export function DeviceLoginApproval(props: {
     if (code().replaceAll("-", "").length > 12) return m().tooLong;
     const issue = problem();
     if (!issue) return state() === "approved" ? m().approvalApproved : "";
-    if (issue.kind === "throttled") return r().approvalThrottled(issue.retryAfter);
-    if (issue.kind === "audit") return r().approvalAudit;
-    if (issue.kind === "delivery") return r().approvalDelivery;
-    if (issue.kind === "network") return r().approvalNetwork;
+    if (issue.kind === "throttled") return m().approvalThrottled(issue.retryAfter);
+    if (issue.kind === "audit") return m().approvalAudit;
+    if (issue.kind === "delivery") return m().approvalDelivery;
+    if (issue.kind === "network") return m().approvalNetwork;
     if (issue.kind === "expired") return m().approvalExpired;
     if (
       issue.kind === "changed" ||
@@ -579,7 +581,7 @@ export function DeviceLoginApproval(props: {
       issue.kind === "ineligible" ||
       issue.kind === "disabled"
     )
-      return r()[issue.kind];
+      return m()[issue.kind];
     return m().approvalError;
   };
   const lookup = async () => {
@@ -594,7 +596,7 @@ export function DeviceLoginApproval(props: {
     setDetails(null);
     try {
       if (!(await verify(controller.signal))) return;
-      const result = await request(props.endpoints.lookup, { user_code: value }, props.headers?.(), controller.signal);
+      const result = await request(endpoints.lookup, { user_code: value }, props.headers(), controller.signal);
       if (controller.signal.aborted || composing) return;
       if (!result.ok) {
         reject(failure(result, "lookup"));
@@ -660,10 +662,10 @@ export function DeviceLoginApproval(props: {
     let sent = false;
     try {
       if (!(await verify(c.signal))) return;
-      const h = new Headers(props.headers?.());
+      const h = new Headers(props.headers());
       h.set("X-Device-Login-CSRF", d.csrf_token);
       sent = true;
-      const result = await request(props.endpoints.approve, { user_code: d.user_code, approve: true }, h, c.signal);
+      const result = await request(endpoints.approve, { user_code: d.user_code, approve: true }, h, c.signal);
       if (c.signal.aborted) return;
       if (result.ok) {
         if (
@@ -677,7 +679,7 @@ export function DeviceLoginApproval(props: {
         setState("approved");
       } else {
         const issue = failure(result, "approve");
-        if (!approvalRejected(result) || !props.verifyApprover || (await verify(c.signal))) reject(issue);
+        if (!approvalRejected(result) || (await verify(c.signal))) reject(issue);
       }
       setDetails(null);
     } catch {
@@ -688,6 +690,10 @@ export function DeviceLoginApproval(props: {
   };
   return (
     <section class={styles.root}>
+      <p class={styles.account}>{m().account(props.approver?.label ?? "")}</p>
+      <button type="button" class={styles.secondary} onClick={() => props.onChangeAccount()}>
+        {m().changeAccount}
+      </button>
       <Show when={state() === "idle"}>
         <form
           aria-busy={checking()}
