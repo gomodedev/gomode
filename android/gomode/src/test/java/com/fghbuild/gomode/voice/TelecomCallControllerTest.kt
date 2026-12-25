@@ -10,12 +10,14 @@ import android.telecom.CallControlCallback
 import android.telecom.CallEndpoint
 import android.telecom.DisconnectCause
 import android.telecom.TelecomManager
+import com.fghbuild.gomode.GoModeApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -204,6 +206,66 @@ class TelecomCallControllerTest {
             }
             shadowOf(Looper.getMainLooper()).idle()
         }
+    }
+
+    // Phone chimes wait until Android plays the call's audio on Telecom's endpoint: here, the earpiece
+    // that the Telecom fixture reports, with MODE_IN_COMMUNICATION.
+    @Test
+    fun aStartingCallHoldsPhoneChimesUntilItsAudioPlaysOnTelecomsEndpoint() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        val earpiece = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE).build()
+        shadowOf(audio).setAvailableCommunicationDevices(listOf(earpiece))
+        val (controller, settled) = startHeldCall()
+        try {
+            audio.mode = AudioManager.MODE_IN_COMMUNICATION
+            idleUntil(advanceClockMs = 100) { controller.audioState.value.selectedDeviceId != null }
+            assertFalse(settled())
+            // Robolectric's setCommunicationDevice does not notify listeners, as Android does.
+            shadowOf(audio).callOnCommunicationDeviceChangedListeners(earpiece)
+            idleUntil { settled() }
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
+    fun endingACallReleasesItsChimeHold() {
+        val (controller, settled) = startHeldCall()
+        try {
+            controller.endLocal {}
+            idleUntil { settled() }
+        } finally {
+            controller.close()
+        }
+    }
+
+    // A route that never settles must not mute the call's notes.
+    @Test
+    fun aCallReleasesItsChimeHoldAtItsLimit() {
+        val (controller, settled) = startHeldCall()
+        try {
+            idleUntil(advanceClockMs = 500) { settled() }
+        } finally {
+            controller.close()
+        }
+    }
+
+    // startHeldCall starts a call and returns it with whether phone chimes may play.
+    private fun startHeldCall(): Pair<TelecomCallController, () -> Boolean> {
+        shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+        val controller = TelecomCallController(context, onTelecomEnded = {})
+        var started: Boolean? = null
+        scope.launch { started = controller.start("Fixture", null) {} }
+        idleUntil { started != null }
+        assertEquals(true, started)
+        var settled = false
+        scope.launch {
+            (context as GoModeApplication).callAudioRoute.awaitSettled()
+            settled = true
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(settled)
+        return controller to { settled }
     }
 
     // endCall starts a call, lets Telecom end it through request, and returns the session's callbacks.

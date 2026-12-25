@@ -2,6 +2,8 @@
 
 Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
 
+- `CallAudioRoute.kt`: Tells phone-played sounds whether Go Mode's call audio has reached the route Telecom chose.
+- `CarCallScreenAlert.kt`: Full-screen call notification that opens the car call screen over a locked, sleeping, or dreaming phone.
 - `CarCallerID.kt`: Stable Bluetooth call identifiers and display formatting for car contacts.
 - `CarContactsProvider.kt`: Shares only exported car contact cards with Android's contact importer.
 - `CarDialRedirectionService.kt`: Starts native voice for exact server or last-server dials when the user enables call redirection.

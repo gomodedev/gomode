@@ -3,12 +3,16 @@ package com.fghbuild.gomode.voice
 
 import android.Manifest
 import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.bluetooth.BluetoothManager
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Looper
 import android.os.Process
+import android.telecom.DisconnectCause
 import android.telecom.TelecomManager
 import com.fghbuild.eveng2.G2Arm
 import com.fghbuild.eveng2.G2GattConnector
@@ -81,6 +85,7 @@ import org.robolectric.shadows.ShadowRoleManager
 import org.robolectric.shadows.ShadowSpeechRecognizer
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
+import java.util.concurrent.TimeUnit
 
 // Connecting a local call takes 7 rounds of engine and Main work; more means a handoff loops.
 private const val MAX_HANDOFF_ROUNDS = 10
@@ -328,6 +333,27 @@ class CarDialVoiceOwnerTest {
             assertTrue(owner.isBusy)
             owner.detach(identity, newActivity, changingConfigurations = false)
             assertFalse(owner.isBusy)
+        }
+
+    // A request registers its call before the call screen exists, and a full-screen notification opens
+    // that screen; a car hang-up meanwhile ends the request and the notification.
+    @Test
+    @Config(shadows = [ShadowTransactionalTelecomManager::class])
+    fun aCarHangUpBeforeTheCallScreenStartsEndsTheRegisteredCallAndItsScreenNotification() =
+        runTest {
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+            val notifications = shadowOf(context.getSystemService(NotificationManager::class.java))
+            val identity = checkNotNull(owner.request(server))
+            val telecom =
+                Shadow.extract<ShadowTransactionalTelecomManager>(context.getSystemService(TelecomManager::class.java))
+            val screen = notifications.allNotifications.single { it.fullScreenIntent != null }
+            assertEquals(Notification.CATEGORY_CALL, screen.category)
+            awaitMain { telecom.controlCallbacks.isNotEmpty() }
+
+            telecom.controlCallbacks.single().onDisconnect(DisconnectCause(DisconnectCause.REMOTE)) {}
+            awaitMain { !owner.isBusy }
+            assertTrue(notifications.allNotifications.none { it.fullScreenIntent != null })
+            assertFalse(owner.attach(identity, Any()))
         }
 
     @Test
@@ -791,6 +817,17 @@ class CarDialVoiceOwnerTest {
         http.settingsClient,
         http.gatewayClient,
     )
+
+    // Core-Telecom hops between the main looper and its own threads.
+    private fun TestScope.awaitMain(done: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (!done()) {
+            assertTrue("Telecom did not respond", System.nanoTime() < deadline)
+            runCurrent()
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+    }
 }
 
 // Serves discovery in test time and holds every gateway request, so startup never proceeds past voice

@@ -52,10 +52,12 @@ import com.fghbuild.gomode.ui.web.ServiceCallStage
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -111,11 +113,19 @@ internal data class CarDialVoiceState(
     val failure: CarDialFailure = CarDialFailure.VOICE,
 )
 
+// How long a request waits for its call screen to start the call. The replacement Telecom call exists
+// meanwhile, so the car shows a silent connected call until it ends.
+internal const val CAR_DIAL_REQUEST_MS = 5_000L
+
 private class CarDialRequest(
     val server: ServiceInstance,
+    val identity: String,
+    // The replacement Telecom call, registered with the request; see CarDialVoiceOwner.request.
+    val call: TelecomCallController,
+    // Whether Telecom accepted [call].
+    val registered: Deferred<Boolean>,
 ) {
-    val expiresAt = SystemClock.elapsedRealtime() + 10_000
-    val identity = UUID.randomUUID().toString()
+    val expiresAt = SystemClock.elapsedRealtime() + CAR_DIAL_REQUEST_MS
     var activity: Any? = null
     var starting = false
 }
@@ -164,7 +174,6 @@ internal class CarDialVoiceOwner(
     private var startup: Job? = null
     private var lifetime: Job? = null
     private var contextUpdates: Job? = null
-    private var callController: TelecomCallController? = null
     private val chimes get() = (context.applicationContext as GoModeApplication).voiceChimes
 
     // The current attempt's start note, until its session takes it over or the attempt finishes.
@@ -173,6 +182,7 @@ internal class CarDialVoiceOwner(
     val session = mutableSession.asStateFlow()
     private var modelSelection: LocalModelSelection? = null
     private val foreground = VoiceForegroundLease(context)
+    private val callScreen = CarCallScreenAlert(context)
     private val manualSessions = mutableSetOf<VoiceSessionController>()
     private val hangupReceiver =
         object : BroadcastReceiver() {
@@ -251,11 +261,34 @@ internal class CarDialVoiceOwner(
         manualSessions.remove(expected)
     }
 
+    /**
+     * Accepts a car dial to [server] and registers its replacement Telecom call right after the
+     * caller's main-thread turn, not once the call screen resumes. CarDialRedirectionService cancels
+     * the cellular attempt in that turn: Telecom refuses a self-managed call while the attempt is still
+     * connecting (CallException 5 in car-dial-fixture). On a Pixel 11 Pro with Android 17, Telecom
+     * opened an audio session for the attempt before redirecting it, and 50-390 ms after the
+     * cancellation that session asked the car for call audio. Bluetooth refused it while it knew no
+     * call, the car reported a failed Bluetooth connection, and Android's audio calls blocked for up to
+     * 3.5 s, delaying voice and moving audio between the car and the phone; a call registered within
+     * about 100 ms of the cancellation was known in time. A full-screen call notification opens the
+     * call screen, also over a locked or dreaming phone.
+     */
     fun request(server: ServiceInstance): String? {
         val manualActive = manualSessions.any { it.state.value.started }
         if (request != null || manualActive || !eligible()) return null
-        val next = CarDialRequest(server)
+        val identity = UUID.randomUUID().toString()
+        val ended = {
+            if (request?.identity == identity) {
+                Log.i("GoModeCarDial", "Car call ends: Telecom ended the call")
+                cancel(identity)
+            }
+        }
+        val call = TelecomCallController(context, ended)
+        // Dispatched, so it runs after the caller cancels the cellular attempt in this main-thread turn.
+        val registered = scope.async(Dispatchers.Main) { call.start(server.label, server.id) {} }
+        val next = CarDialRequest(server, identity, call, registered)
         request = next
+        callScreen.show(next.identity, server.label)
         mutableState.value = CarDialVoiceState(next.identity, server.label, CarDialStatus.WAITING)
         lifetime =
             scope.launch {
@@ -355,6 +388,7 @@ internal class CarDialVoiceOwner(
             return
         }
         current.starting = true
+        callScreen.dismiss()
         beginAttempt(current, CarDialAttempt(current.server))
     }
 
@@ -378,8 +412,6 @@ internal class CarDialVoiceOwner(
         // The session takes over this foreground lease once its transport is ready.
         session.value?.close()
         mutableSession.value = null
-        callController?.close()
-        callController = null
         localModelOwner.clearSelection(modelSelection)
         modelSelection = null
         startup?.cancel()
@@ -434,12 +466,8 @@ internal class CarDialVoiceOwner(
     ): VoiceSessionController {
         checkCurrent(current, next)
         next.timing.enter(VoiceStartupStage.CALL)
-        val ended = { if (request === current && attempt === next) cancel(current.identity) }
-        val call = TelecomCallController(context, ended)
-        callController = call
-        check(call.start(next.server.label, next.server.id) { ended() }) {
-            "Could not establish replacement call"
-        }
+        val call = current.call
+        check(current.registered.await()) { "Could not establish replacement call" }
         // The replacement call now owns hang-up before storage, auth, networking or model work.
         next.failure = CarDialFailure.SETTINGS
         next.timing.enter(VoiceStartupStage.SETTINGS)
@@ -639,6 +667,7 @@ internal class CarDialVoiceOwner(
     }
 
     private fun finish(finalState: CarDialVoiceState) {
+        val finished = request
         attempt?.timing?.finish(
             if (finalState.status == CarDialStatus.FAILED) VoiceStartupOutcome.FAILED else VoiceStartupOutcome.CANCELED,
         )
@@ -661,8 +690,8 @@ internal class CarDialVoiceOwner(
         mutableSession.value = null
         startChime?.let(chimes::startAbandoned)
         startChime = null
-        callController?.close()
-        callController = null
+        finished?.call?.close()
+        callScreen.dismiss()
         foreground.stop()
         if (lazyPages.isInitialized()) pages.setVoiceConnected(false)
         // IDLE finishes the native Activity immediately. A failed startup must

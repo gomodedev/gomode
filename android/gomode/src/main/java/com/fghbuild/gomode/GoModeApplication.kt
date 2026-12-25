@@ -26,6 +26,7 @@ import com.fghbuild.gomode.glasses.showPhoneNotifications
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
+import com.fghbuild.gomode.voice.CallAudioRoute
 import com.fghbuild.gomode.voice.CarDialVoiceOwner
 import com.fghbuild.gomode.voice.GlassesVoiceOwner
 import com.fghbuild.gomode.voice.LocalLlmEngine
@@ -97,9 +98,15 @@ class GoModeApplication :
     // Whether one of this process's Activities is started: only then may it start a microphone foreground service.
     internal val activityStarted: StateFlow<Boolean> = mutableActivityStarted.asStateFlow()
 
+    // Whether a starting call's audio has reached its route; Telecom calls hold it, chimes wait for it.
+    internal val callAudioRoute = CallAudioRoute()
+
     // Voice-mode chimes, which outlive the session that plays them, on the connected glasses' buzzer
     // instead of the phone; see VoiceChimes. Chiming must not create the glasses owner.
-    internal val voiceChimes = VoiceChimes { glassesDelegate.isInitialized() && glassesOwner.chime(it) }
+    internal val voiceChimes =
+        VoiceChimes(awaitCallAudio = callAudioRoute::awaitSettled) {
+            glassesDelegate.isInitialized() && glassesOwner.chime(it)
+        }
 
     // The active notifications of the apps the user does not block, which NotificationCaptureService feeds
     // while access lasts.

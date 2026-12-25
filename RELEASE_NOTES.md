@@ -398,6 +398,16 @@
   the call notification no longer asks Android to grant the microphone again. When Android refuses it, the call
   screen asks again each time it resumes, and a voice session that Android still refuses ends with "Android
   refused the microphone while Go Mode was not on screen"; a car call shows "Microphone unavailable."
+- An Android car call to Go Mode starts on a phone showing its screensaver, such as one charging in the car.
+  A full-screen call notification on the new **Car calls** channel opens the call screen over the lock screen
+  and screensaver; Go Mode now declares `USE_FULL_SCREEN_INTENT`. A call screen that does not start within
+  5 s ends the call, where the car stayed connected to silence for 10 s.
+- An Android car call connects faster and stays on the car's audio. Go Mode registers its call right after it answers
+  Telecom, before the call screen opens, so Bluetooth accepts the car's call audio: Bluetooth refused it, the
+  car could report a failed Bluetooth connection, and Android's audio blocked for up to 3.5 s. On a Pixel 11 Pro,
+  voice was ready about 2 s after a warm dial, from 4-6 s. The start and connected chimes wait, at most 5 s,
+  until Android routes the call's audio, so they no longer play from the phone while it moves to the car. A car
+  audio teardown during startup no longer ends the call as a hang-up.
 - An Alibaba realtime choice accepts `DASHSCOPE_API_KEY_INTL`, `DASHSCOPE_API_KEY_US` or
   `DASHSCOPE_API_KEY_CN`, as other Alibaba choices do. It required `DASHSCOPE_API_KEY`.
 - Android car dialing can start voice from a cold process without loading WebView before answering Telecom.

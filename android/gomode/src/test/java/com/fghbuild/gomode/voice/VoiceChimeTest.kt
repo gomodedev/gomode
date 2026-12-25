@@ -176,6 +176,29 @@ class VoiceChimeTest {
         assertEquals(1, StaticAudioTracks.played.size)
     }
 
+    // A phone note waits for a starting call's audio to reach its route; a glasses note does not.
+    @Test
+    @Config(shadows = [StaticAudioTracks::class])
+    fun aPhoneNoteWaitsForTheCallAudioRoute() {
+        StaticAudioTracks.played.clear()
+        val looper = Shadow.extract<ShadowPausedLooper>(Looper.getMainLooper())
+        val background = TestCoroutineScheduler()
+        val route = CallAudioRoute()
+        val call = Any()
+        route.hold(call)
+        val chimes = VoiceChimes(StandardTestDispatcher(background), route::awaitSettled)
+
+        chimes.play(VoiceChimeNote.CONNECTED)
+        background.runCurrent()
+        looper.idle()
+        assertTrue(StaticAudioTracks.played.isEmpty())
+        route.release(call)
+        looper.idle()
+        background.runCurrent()
+        assertEquals(1, StaticAudioTracks.played.size)
+        chimes.close()
+    }
+
     @Test
     fun aRenderedNoteStartsAndEndsSilent() {
         val rendered = renderVoiceChimeNote(VoiceChimeNote.CONNECTING.frequencyHz)

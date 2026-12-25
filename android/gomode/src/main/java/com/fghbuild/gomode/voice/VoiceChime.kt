@@ -113,7 +113,8 @@ internal class VoiceModeChime(
  *
  * Notes play in order, each after the one before ends plus a short gap, so close events stay two
  * distinct notes. Each note goes first to [glasses], the connected glasses' buzzer, which returns
- * whether it plays it; the phone plays only a note the glasses do not, so the wearer hears one.
+ * whether it plays it; the phone plays only a note the glasses do not, so the wearer hears one. A phone
+ * note waits for a starting call's audio to reach its route ([awaitCallAudio]).
  * Either way, a note completes after its duration. close() stops every note; each still releases its
  * track and runs its completion, so no session keeps audio focus.
  *
@@ -125,6 +126,8 @@ internal class VoiceModeChime(
  */
 internal class VoiceChimes(
     private val backgroundDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    // Returns once a starting call's audio reaches its route or the call stops holding it (CallAudioRoute).
+    private val awaitCallAudio: suspend () -> Unit = {},
     private val glasses: (List<GlassesTone>) -> Boolean = { false },
 ) : VoiceChimePlayer,
     AutoCloseable {
@@ -187,6 +190,7 @@ internal class VoiceChimes(
                     previous?.join()
                     val onGlasses = glasses(listOf(GlassesTone(note.frequencyHz.roundToInt(), NOTE_DURATION_MS)))
                     if (!onGlasses) {
+                        awaitCallAudio()
                         withContext(backgroundDispatcher) {
                             val samples = renderVoiceChimeNote(note.frequencyHz)
                             val built = buildVoiceChimeTrack(samples.size).also { track = it }

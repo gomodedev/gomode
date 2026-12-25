@@ -418,6 +418,10 @@ internal class VoiceSession(
 
     /** True while Telecom owns the call; SCO teardown is then not a hang-up. */
     private var telecomCallActive = false
+
+    // Telecom reports hang-ups for a call it holds, including one that an owner such as a car dial
+    // registered before this session adopts it; Bluetooth audio teardowns then are not hang-ups.
+    private val telecomOwnsCall get() = telecomCallActive || callController.isStarted
     private val microphoneMeter = RtcMicrophoneLevel()
 
     @Volatile
@@ -559,7 +563,7 @@ internal class VoiceSession(
         // A recovery connect keeps the self-managed call, and Telecom owns call
         // audio focus for it. Holding our own request would turn Telecom's
         // transient gain into a focus loss that tears the session down.
-        if (!telecomCallActive && !callController.isStarted) {
+        if (!telecomOwnsCall) {
             requestAudioFocus()
         }
         if (!preserveTranscript) {
@@ -2186,7 +2190,7 @@ internal class VoiceSession(
                             removedDevices?.any {
                                 it.id == selectedId && it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
                             } == true
-                    if (lostBt && !telecomCallActive) {
+                    if (lostBt && !telecomOwnsCall) {
                         Log.i(TAG, "Selected Bluetooth device removed, disconnecting")
                         setError(VOICE_BLUETOOTH_LOST_ERROR)
                     } else {
@@ -2234,7 +2238,7 @@ internal class VoiceSession(
                         voiceState.value.availableDevices.any {
                             it.id == selectedId && it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
                         }
-                    if (isBtSco && !telecomCallActive) {
+                    if (isBtSco && !telecomOwnsCall) {
                         disconnect("Bluetooth SCO hang-up")
                     }
                 }

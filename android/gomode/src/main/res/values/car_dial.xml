@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="car_dial_channel_name">Car calls</string>
     <string name="car_dial_end">End voice</string>
     <string name="car_dial_dismiss">Dismiss</string>
     <string name="car_dial_connecting">Connecting voice…</string>

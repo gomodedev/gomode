@@ -2,10 +2,12 @@
 //
 // The entry point is Android's user-selected call-redirection role. For an exact server or Go Mode
 // identifier match, the service launches the ordinary Activity while Telecom's binding permits a
-// background Activity, cancels the cellular attempt, and registers a fresh self-managed call before
-// network or model setup. redirectCall() only targets SIM accounts, so it cannot transfer the
-// cellular call into the Core-Telecom session. The callback must answer within five seconds, so
-// host discovery, authentication, model loading, and network requests cannot delay it.
+// background Activity, cancels the cellular attempt, and then registers a fresh self-managed call,
+// before network or model setup; Bluetooth must know that call before the cancelled attempt's audio
+// session asks the car for call audio (CarDialVoiceOwner.request). redirectCall() only targets SIM
+// accounts, so it cannot transfer the cellular call into the Core-Telecom session. The callback must
+// answer within five seconds, so host discovery, authentication, model loading, and network requests
+// cannot delay it.
 //
 // Ordinary and unrecognized numbers keep their original number and phone account. Emergency routing
 // stays with Android. Unavailable local settings never hold up ordinary dialing, and no number

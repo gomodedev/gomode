@@ -30,7 +30,9 @@ package com.fghbuild.gomode.voice
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.telecom.DisconnectCause
 import android.util.Log
 import androidx.core.telecom.CallAttributesCompat
@@ -50,9 +52,13 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.Executors
 
 private const val TAG = "GoModeTelecom"
 
@@ -77,7 +83,7 @@ internal class TelecomCallController(
     override val audioState = _audioState.asStateFlow()
     private val endpointIds = mutableMapOf<ParcelUuid, Int>()
     private var endpoints: List<CallEndpointCompat> = emptyList()
-    private var liveCurrentEndpoint: CallEndpointCompat? = null
+    private val liveCurrentEndpoint = MutableStateFlow<CallEndpointCompat?>(null)
     private var startingEndpoints: List<CallEndpointCompat> = emptyList()
     private var preferredEndpoint: CallEndpointCompat? = null
 
@@ -87,6 +93,28 @@ internal class TelecomCallController(
     private var activeServerID: String? = null
     private var disconnectCallback: ((String?) -> Unit)? = null
     override val isStarted: Boolean get() = activeCall != 0L
+
+    // Android's audio mode and communication device during a call, which the route hold follows and the
+    // log records. Telecom's endpoint callbacks report its intent: in a Pixel 11 Pro car call on Android
+    // 17, the current endpoint was the car 2 s before AudioManager moved the communication device off
+    // the earpiece, while the redirected cellular call's session still applied MODE_IN_CALL.
+    private val audioManager = context.getSystemService(AudioManager::class.java)
+    private val callAudioRoute = (context.applicationContext as GoModeApplication).callAudioRoute
+    private var routeWatchStart = 0L
+    private val audioMode = MutableStateFlow<Int?>(null)
+    private val communicationDevice = MutableStateFlow<Int?>(null)
+    private var routeSettleJob: Job? = null
+    private val modeListener =
+        AudioManager.OnModeChangedListener { mode ->
+            audioMode.value = mode
+            Log.i(TAG, "Audio mode $mode at ${SystemClock.elapsedRealtime() - routeWatchStart} ms")
+        }
+    private val deviceListener =
+        AudioManager.OnCommunicationDeviceChangedListener { device ->
+            communicationDevice.value = device?.type
+            Log.i(TAG, "Communication device ${device?.type} at ${SystemClock.elapsedRealtime() - routeWatchStart} ms")
+        }
+    private val audioExecutor = Executors.newSingleThreadExecutor()
 
     init {
         // Registration belongs to app setup, before any call exists.
@@ -133,10 +161,11 @@ internal class TelecomCallController(
         release()
         val generation = ++callGeneration
         activeCall = generation
+        startRouteWatch()
         activeServerID = serverID
         disconnectCallback = onTelecomDisconnect
         val ready = CompletableDeferred<Boolean>()
-        addCallJob =
+        val adding =
             scope.launch {
                 try {
                     callsManager.addCall(
@@ -209,7 +238,7 @@ internal class TelecomCallController(
                                         launch {
                                             currentCallEndpoint.collect { current ->
                                                 if (activeCall != generation) return@collect
-                                                liveCurrentEndpoint = current
+                                                liveCurrentEndpoint.value = current
                                                 publishActiveCallAudio()
                                             }
                                         }
@@ -225,13 +254,14 @@ internal class TelecomCallController(
                         },
                     )
                 } catch (e: CancellationException) {
-                    ready.complete(false)
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Telecom addCall failed", e)
-                    ready.complete(false)
                 }
             }
+        // Also answers a start whose job was cancelled before it ran.
+        adding.invokeOnCompletion { ready.complete(false) }
+        addCallJob = adding
         return ready.await()
     }
 
@@ -267,7 +297,7 @@ internal class TelecomCallController(
             if (activeCall != generation) return@launch
             if (result is CallControlResult.Error) {
                 _audioState.update { it.copy(error = "Could not switch audio device (${result.errorCode})") }
-            } else if (liveCurrentEndpoint == null) {
+            } else if (liveCurrentEndpoint.value == null) {
                 preferredEndpoint = endpoint
                 publishActiveCallAudio()
             }
@@ -282,8 +312,9 @@ internal class TelecomCallController(
         val control = controlScope
         activeCall = 0L
         controlScope = null
+        stopRouteWatch()
         endpoints = emptyList()
-        liveCurrentEndpoint = null
+        liveCurrentEndpoint.value = null
         publishIdleAudio()
         // A Telecom-initiated hang-up already ends the call; a second disconnect fails.
         if (endedByTelecom) {
@@ -306,7 +337,64 @@ internal class TelecomCallController(
             }
     }
 
+    // AudioManager calls block while Android's audio service does, which in car calls lasted seconds,
+    // so they run on audioExecutor and never delay addCall.
+    // Holds the call audio route from the call's start until its audio, MODE_IN_COMMUNICATION on the
+    // device of Telecom's current endpoint, is applied, or for CALL_AUDIO_SETTLE_MS, or until the call ends.
+    private fun startRouteWatch() {
+        routeWatchStart = SystemClock.elapsedRealtime()
+        callAudioRoute.hold(this)
+        routeSettleJob =
+            scope.launch {
+                val settled =
+                    withTimeoutOrNull(CALL_AUDIO_SETTLE_MS) {
+                        combine(audioMode, communicationDevice, liveCurrentEndpoint) { mode, device, endpoint ->
+                            mode == AudioManager.MODE_IN_COMMUNICATION &&
+                                device != null &&
+                                endpoint != null &&
+                                endpointPlaysOn(endpoint.type, device)
+                        }.first { it }
+                    }
+                val elapsed = SystemClock.elapsedRealtime() - routeWatchStart
+                Log.i(
+                    TAG,
+                    if (settled ==
+                        null
+                    ) {
+                        "Call audio did not reach its route in $elapsed ms"
+                    } else {
+                        "Call audio reached its route at $elapsed ms"
+                    },
+                )
+                // Cancellation releases in stopRouteWatch, synchronously, before a restart can hold again.
+                callAudioRoute.release(this@TelecomCallController)
+            }
+        audioExecutor.execute {
+            audioManager.addOnModeChangedListener(audioExecutor, modeListener)
+            audioManager.addOnCommunicationDeviceChangedListener(audioExecutor, deviceListener)
+            val mode = audioManager.mode
+            val device = audioManager.communicationDevice?.type
+            audioMode.value = mode
+            communicationDevice.value = device
+            Log.i(TAG, "Call audio starts: mode $mode, communication device $device")
+        }
+    }
+
+    private fun stopRouteWatch() {
+        val settle = routeSettleJob ?: return
+        settle.cancel()
+        routeSettleJob = null
+        callAudioRoute.release(this)
+        audioMode.value = null
+        communicationDevice.value = null
+        audioExecutor.execute {
+            audioManager.removeOnModeChangedListener(modeListener)
+            audioManager.removeOnCommunicationDeviceChangedListener(deviceListener)
+        }
+    }
+
     private fun release() {
+        stopRouteWatch()
         activeCall = 0L
         endpointUpdatesJob?.cancel()
         endpointUpdatesJob = null
@@ -317,7 +405,7 @@ internal class TelecomCallController(
         controlScope = null
         endedByTelecom = false
         endpoints = emptyList()
-        liveCurrentEndpoint = null
+        liveCurrentEndpoint.value = null
         publishIdleAudio()
     }
 
@@ -333,7 +421,7 @@ internal class TelecomCallController(
 
     private fun activeCallEndpoints(): List<CallEndpointCompat> {
         val base = endpoints.ifEmpty { startingEndpoints }
-        val current = liveCurrentEndpoint
+        val current = liveCurrentEndpoint.value
         return if (current != null && base.none { it.identifier == current.identifier }) {
             (base + current).sortedBy(::endpointId)
         } else {
@@ -343,7 +431,7 @@ internal class TelecomCallController(
 
     private fun publishActiveCallAudio() {
         val visible = activeCallEndpoints()
-        val selected = liveCurrentEndpoint ?: selectedStartingEndpoint(visible)
+        val selected = liveCurrentEndpoint.value ?: selectedStartingEndpoint(visible)
         preferredEndpoint = selected
         _audioState.update {
             it.copy(
@@ -386,6 +474,7 @@ internal class TelecomCallController(
             } finally {
                 release()
                 scope.cancel()
+                audioExecutor.shutdown()
                 _audioState.value = CallAudioState()
             }
         }
@@ -397,6 +486,33 @@ private fun CallControlResult.logFailure(operation: String) {
         Log.w(TAG, "Telecom $operation failed: errorCode=$errorCode")
     }
 }
+
+// Whether a communication device of AudioDeviceInfo [deviceType] plays Telecom endpoint [endpointType].
+private fun endpointPlaysOn(
+    endpointType: Int,
+    deviceType: Int,
+): Boolean =
+    when (endpointType) {
+        CallEndpointCompat.TYPE_BLUETOOTH -> {
+            deviceType == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || deviceType == AudioDeviceInfo.TYPE_BLE_HEADSET
+        }
+
+        CallEndpointCompat.TYPE_EARPIECE -> {
+            deviceType == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+        }
+
+        CallEndpointCompat.TYPE_SPEAKER -> {
+            deviceType == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        }
+
+        CallEndpointCompat.TYPE_WIRED_HEADSET -> {
+            deviceType == AudioDeviceInfo.TYPE_WIRED_HEADSET || deviceType == AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+
+        else -> {
+            true
+        }
+    }
 
 private fun CallEndpointCompat.audioDeviceType(): Int =
     when (type) {

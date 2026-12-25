@@ -2,6 +2,7 @@
 
 Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
 
+- `CallAudioRouteTest.kt`: Tests the call-audio hold that phone chimes wait on: release and ownership.
 - `CarCallerIDTest.kt`: Tests reserved car contact numbers and Android HFP address sanitization.
 - `CarDialRedirectionServiceTest.kt`: Verifies cold local settings get a bounded redirection budget and service destruction cancels the wait.
 - `CarDialRedirectionTest.kt`: Verifies exact caller-identifier matching without converting ordinary dialing into Go Mode calls.
