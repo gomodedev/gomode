@@ -487,6 +487,50 @@ class CarDialVoiceOwnerTest {
             }
         }
 
+    @Test
+    @Config(
+        shadows = [ShadowTransactionalTelecomManager::class, HostedWebViewFeatures::class, HostedWebViewCompat::class],
+    )
+    fun theServicePreparesWhileTelecomStillAcceptsTheReplacementCall() =
+        runTest {
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+            val telecom =
+                Shadow.extract<ShadowTransactionalTelecomManager>(context.getSystemService(TelecomManager::class.java))
+            telecom.holdCalls = true
+            var identity: String? = null
+            try {
+                val id = repository.addService("Saved server", http.url)
+                val settings = repository.settings.first { it.activeServiceId == id }
+                pages.start()
+                val key = ServiceShellKey(id, settings.activeServiceURL)
+                val page =
+                    pages.state
+                        .first { key in it.entries }
+                        .entries
+                        .getValue(key)
+                page.bearerStore.onNavigation(key.url)
+                assertTrue(page.bearerStore.receive(Uri.parse(key.url), true, key.url, """{"bearerToken":"fixture"}"""))
+                page.updateLoad(WebShellLoadState.Ready)
+                identity = owner.request(settings.services.single { it.id == id })
+                val activity = Any()
+                assertTrue(owner.attach(identity, activity))
+                owner.start(identity, activity)
+                awaitMain { startupRecords().any { "event=stage_started stage=FRONTEND" in it } }
+                assertFalse(
+                    "Startup waited on Telecom before the service: ${startupRecords()}",
+                    startupRecords().any { "stage=CALL" in it },
+                )
+                assertEquals(CarDialStatus.PREPARING, owner.state.value.status)
+                // A refusal while the service prepares fails the dial as the call, not as its stage.
+                telecom.releaseHeldCalls(accept = false)
+                awaitMain { owner.state.value.status == CarDialStatus.FAILED }
+                assertEquals(CarDialFailure.CALL, owner.state.value.failure)
+            } finally {
+                telecom.releaseHeldCalls()
+                owner.cancel(identity)
+            }
+        }
+
     // The panel's X resolves a car call's problem in the call's own list, which the shell list follows.
     @Test
     @Config(

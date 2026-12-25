@@ -15,8 +15,9 @@
 // launched while Telecom's redirection binding is active, can show native call controls over a
 // secure keyguard and start a microphone foreground service. Android grants that service only while the
 // window is visible, not while the locked screen sleeps (VoiceService.kt), so a refusal asks again at the
-// call screen's next resume. Car calls load their resolved service after the replacement Telecom call
-// and the microphone request exist, including while locked. Unless
+// call screen's next resume. Car calls load their resolved service once the microphone request
+// exists, including while locked, while Telecom accepts the replacement call; voice starts once both
+// are done. Unless
 // lock-screen service access is enabled, hosted pixels stay behind keyguard and the native call
 // surface shows status, the live transcript, audio routes, and hang-up. Unlocking attaches the same
 // page to the ordinary shell without reconnecting voice; relocking protects hosted content again.
@@ -355,8 +356,9 @@ internal class CarDialVoiceOwner(
         cancel(current.identity)
     }
 
-    // Once Telecom owns hang-up and the service is selected, the ordinary shell
-    // can prepare its page. Closing that screen must not cancel the owned call.
+    // Once the service is selected, the ordinary shell can prepare its page, before or after Telecom
+    // accepts the call. Closing that screen must not cancel the call, which the request's Telecom
+    // callback ends.
     fun releaseToShell(
         identity: String?,
         activity: Any,
@@ -465,38 +467,49 @@ internal class CarDialVoiceOwner(
         next: CarDialAttempt,
     ): VoiceSessionController {
         checkCurrent(current, next)
-        next.timing.enter(VoiceStartupStage.CALL)
         val call = current.call
-        check(current.registered.await()) { "Could not establish replacement call" }
-        // The replacement call now owns hang-up before storage, auth, networking or model work.
         next.failure = CarDialFailure.SETTINGS
         next.timing.enter(VoiceStartupStage.SETTINGS)
         // Service selection shares the startup deadline. The replacement call can cancel it.
         if (settingsRepository.settings.value.activeServiceId != next.server.id) {
             settingsRepository.switchService(next.server.id)
         }
-        val settings = settingsRepository.settings.first { it.activeServiceId == next.server.id }
-        next.selection = settings
-        checkCurrent(current, next)
-        mutableState.value = mutableState.value.copy(status = CarDialStatus.PREPARING)
-        val page =
-            pages.prepareCall(settings) { stage ->
-                next.timing.enter(
-                    when (stage) {
-                        ServiceCallStage.PAGE -> VoiceStartupStage.PAGE
-                        ServiceCallStage.SIGN_IN -> VoiceStartupStage.SIGN_IN
-                        ServiceCallStage.TOOLS -> VoiceStartupStage.TOOLS
-                        ServiceCallStage.FRONTEND -> VoiceStartupStage.FRONTEND
-                    },
-                )
-                Log.i("GoModeCarDial", "Car voice preparation: $stage")
-                next.failure =
-                    when (stage) {
-                        ServiceCallStage.PAGE -> CarDialFailure.SERVICE
-                        ServiceCallStage.SIGN_IN -> CarDialFailure.SIGN_IN
-                        ServiceCallStage.TOOLS -> CarDialFailure.TOOLS
-                        ServiceCallStage.FRONTEND -> CarDialFailure.FRONTEND
+        // Telecom took about 0.75 s to accept the call on a Pixel 11 Pro with Android 17, so the
+        // service loads meanwhile. The request's Telecom callback owns hang-up from the dial on.
+        val (settings, page) =
+            coroutineScope {
+                launch {
+                    if (!current.registered.await()) {
+                        next.failure = CarDialFailure.CALL
+                        throw IllegalStateException("Could not establish replacement call")
                     }
+                }
+                val settings = settingsRepository.settings.first { it.activeServiceId == next.server.id }
+                next.selection = settings
+                checkCurrent(current, next)
+                mutableState.value = mutableState.value.copy(status = CarDialStatus.PREPARING)
+                val page =
+                    pages.prepareCall(settings) { stage ->
+                        next.timing.enter(
+                            when (stage) {
+                                ServiceCallStage.PAGE -> VoiceStartupStage.PAGE
+                                ServiceCallStage.SIGN_IN -> VoiceStartupStage.SIGN_IN
+                                ServiceCallStage.TOOLS -> VoiceStartupStage.TOOLS
+                                ServiceCallStage.FRONTEND -> VoiceStartupStage.FRONTEND
+                            },
+                        )
+                        Log.i("GoModeCarDial", "Car voice preparation: $stage")
+                        next.failure =
+                            when (stage) {
+                                ServiceCallStage.PAGE -> CarDialFailure.SERVICE
+                                ServiceCallStage.SIGN_IN -> CarDialFailure.SIGN_IN
+                                ServiceCallStage.TOOLS -> CarDialFailure.TOOLS
+                                ServiceCallStage.FRONTEND -> CarDialFailure.FRONTEND
+                            }
+                    }
+                next.timing.enter(VoiceStartupStage.CALL)
+                next.failure = CarDialFailure.CALL
+                settings to page
             }
         checkCurrent(current, next)
         next.page = page

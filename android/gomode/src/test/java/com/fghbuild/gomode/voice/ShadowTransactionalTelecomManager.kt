@@ -20,7 +20,8 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 
-// Every request succeeds, like a platform without competing calls. No connection reaches a network.
+// Call-control requests succeed; an added call is accepted unless a test refuses a held one. No
+// connection reaches a network.
 @Implements(TelecomManager::class)
 class ShadowTransactionalTelecomManager : ShadowTelecomManager() {
     // ICallControl method names, such as sendEvent and disconnect, in request order.
@@ -34,6 +35,16 @@ class ShadowTransactionalTelecomManager : ShadowTelecomManager() {
 
     // Tests can disable initial endpoint callbacks to simulate AOSP's focus-before-bind race.
     var emitInitialEndpoints = true
+
+    // While set, Telecom holds each added call's result until releaseHeldCalls, like a slow acceptance.
+    var holdCalls = false
+    private val heldCalls = CopyOnWriteArrayList<(Boolean) -> Unit>()
+
+    // Accepts each held call, or refuses it as Telecom does while another call blocks it.
+    fun releaseHeldCalls(accept: Boolean = true) {
+        heldCalls.forEach { it(accept) }
+        heldCalls.clear()
+    }
 
     @Implementation(minSdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     fun addCall(
@@ -62,13 +73,20 @@ class ShadowTransactionalTelecomManager : ShadowTelecomManager() {
         val earpiece = CallEndpoint("Earpiece", CallEndpoint.TYPE_EARPIECE, ParcelUuid(UUID.randomUUID()))
         controlCallbacks += controlCallback
         eventCallbacks += eventCallback
-        executor.execute {
-            receiver.onResult(control)
-            if (emitInitialEndpoints) {
-                eventCallback.onAvailableCallEndpointsChanged(listOf(earpiece))
-                eventCallback.onCallEndpointChanged(earpiece)
+        val result = { accept: Boolean ->
+            executor.execute {
+                if (!accept) {
+                    receiver.onError(CallException("refused", CallException.CODE_CALL_NOT_PERMITTED_AT_PRESENT_TIME))
+                    return@execute
+                }
+                receiver.onResult(control)
+                if (emitInitialEndpoints) {
+                    eventCallback.onAvailableCallEndpointsChanged(listOf(earpiece))
+                    eventCallback.onCallEndpointChanged(earpiece)
+                }
             }
         }
+        if (holdCalls) heldCalls += result else result(true)
     }
 
     private companion object {

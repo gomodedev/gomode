@@ -50,6 +50,7 @@ import com.fghbuild.gomode.service.boundedModelText
 import com.fghbuild.gomode.service.modelContextText
 import com.fghbuild.gomode.service.serviceCatalogTools
 import com.fghbuild.gomode.service.serviceOrigin
+import com.fghbuild.gomode.ui.ServiceBootstrapState
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
 import kotlinx.coroutines.CoroutineScope
@@ -297,6 +298,11 @@ internal class VoiceConversation(
         val setup =
             if (cached == null) {
                 awaitFrontendContext(current)
+                val loaded =
+                    current.sponsor
+                        ?.state
+                        ?.value
+                        ?.bootstrap as? ServiceBootstrapState.Ready
                 prepareVoiceSetup(
                     settingsRepository,
                     settingsClient,
@@ -305,6 +311,7 @@ internal class VoiceConversation(
                     gatewayHTTPClient = gatewayHTTPClient,
                     pinnedVoice = pinnedVoice,
                     capturedSettings = current.settings,
+                    loadedServiceSettings = loaded?.settings,
                     ensureCurrent = ::requireCurrent,
                 ).also {
                     rememberCredentials(it.gatewayEndpointURL)

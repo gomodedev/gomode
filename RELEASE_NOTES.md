@@ -408,6 +408,11 @@
   voice was ready about 2 s after a warm dial, from 4-6 s. The start and connected chimes wait, at most 5 s,
   until Android routes the call's audio, so they no longer play from the phone while it moves to the car. A car
   audio teardown during startup no longer ends the call as a hang-up.
+- An Android car call starts sooner. Go Mode loads the service page while Telecom accepts the call, instead of
+  after it. It sends its MCP `server/discover` and `tools/list` requests together, then its voice choices and
+  voice token requests together. Voice setup reuses the service manifest that the page's startup already
+  fetched. On a Pixel 11 Pro on Wi-Fi, a cold dial connected 1.7 s after Telecom answered, from 2.4 s. It
+  makes 3 fewer sequential requests, which should save more on a cellular connection.
 - An Alibaba realtime choice accepts `DASHSCOPE_API_KEY_INTL`, `DASHSCOPE_API_KEY_US` or
   `DASHSCOPE_API_KEY_CN`, as other Alibaba choices do. It required `DASHSCOPE_API_KEY`.
 - Android car dialing can start voice from a cold process without loading WebView before answering Telecom.

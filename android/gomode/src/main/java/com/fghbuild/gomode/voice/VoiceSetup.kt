@@ -19,12 +19,15 @@ import android.webkit.CookieManager
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.SpeechStage
+import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.service.VoiceTokenClient
 import com.fghbuild.gomode.service.resolveServiceURL
 import com.fghbuild.gomode.service.serviceOrigin
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
 import com.fghbuild.voicegateway.sdk.v3.ServiceAuthorization
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import okhttp3.OkHttpClient
 
 /** VoiceSetupException reports a configuration or sign-in problem the user can act on. */
@@ -61,6 +64,10 @@ internal data class VoiceSetup(
  * Resolves the active service's gateway for a voice session. The shared ServiceCatalog owns every
  * participant's MCP client, tools, and context streams, so the setup carries none.
  *
+ * [loadedServiceSettings] is the manifest that the service page's bootstrap fetched and validated;
+ * without it, the setup fetches the manifest. The voice choices and the voice token are fetched
+ * concurrently.
+ *
  * Throws [VoiceSetupException] when the service cannot support voice, and lets
  * [VoiceMcpAuthChangedException] propagate when credentials change mid-setup.
  */
@@ -72,6 +79,7 @@ internal suspend fun prepareVoiceSetup(
     gatewayHTTPClient: OkHttpClient = voiceGatewayHTTPClient,
     pinnedVoice: GatewayVoiceSelection? = null,
     capturedSettings: SettingsState? = null,
+    loadedServiceSettings: Settings? = null,
     ensureCurrent: () -> Unit = {},
 ): VoiceSetup {
     val settings = capturedSettings ?: settingsRepository.settings.value
@@ -85,7 +93,7 @@ internal suspend fun prepareVoiceSetup(
     if (settings.activeServiceURL.isBlank()) {
         throw VoiceSetupException("Service URL is not configured")
     }
-    val serviceSettings = settingsClient.fetch(settings.activeServiceURL)
+    val serviceSettings = loadedServiceSettings ?: settingsClient.fetch(settings.activeServiceURL)
     val voiceGatewayURL = serviceSettings.webShell.voiceGateway.url
     if (voiceGatewayURL.isNullOrBlank()) {
         throw VoiceSetupException("Voice is not available for this service")
@@ -116,16 +124,26 @@ internal suspend fun prepareVoiceSetup(
     }
 
     val gatewayHeaders = serviceAuthHeaders(gatewayEndpointURL, bearerTokenFor)
-    val choices =
-        if (usesGatewayVoice(settings)) {
-            discoverVoiceChoices(settings.activeServiceURL, serviceSettings, gatewayHTTPClient, bearerTokenFor)
-        } else {
-            null
+    val (choices, service) =
+        coroutineScope {
+            val choices =
+                async {
+                    if (usesGatewayVoice(settings)) {
+                        discoverVoiceChoices(
+                            settings.activeServiceURL,
+                            serviceSettings,
+                            gatewayHTTPClient,
+                            bearerTokenFor,
+                        )
+                    } else {
+                        null
+                    }
+                }
+            val service =
+                async { tokenEndpointURL?.let { voiceTokenClient.fetch(it, cookieFor(it), bearerTokenFor(it)) } }
+            choices.await() to service.await()
         }
     val selection = choices?.resolve(settings, pinnedVoice)
-    requireCurrent()
-
-    val service = tokenEndpointURL?.let { voiceTokenClient.fetch(it, cookieFor(it), bearerTokenFor(it)) }
     requireCurrent()
     if (gatewayHeaders != serviceAuthHeaders(gatewayEndpointURL, bearerTokenFor)) {
         throw VoiceSetupException("Service authentication changed. Try connecting again.")

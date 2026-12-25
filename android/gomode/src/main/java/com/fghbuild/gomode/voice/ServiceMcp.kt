@@ -8,6 +8,8 @@ import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.service.resolveServiceURL
 import com.fghbuild.mcp.sdk.v1.Capabilities
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 internal data class ServiceMcp(
     val client: McpClient,
@@ -63,8 +65,13 @@ internal suspend fun prepareServiceMcp(
             glasses = glassesExtensions,
             bearerTokenProvider = credentials::bearerForRequest,
         )
-    val discovery = client.serverDiscover(sessionID)
-    val tools = client.listTools(sessionID)
+    // Stateless requests: one round trip instead of two, which a cold car dial on cellular pays in full.
+    val (discovery, tools) =
+        coroutineScope {
+            val discovery = async { client.serverDiscover(sessionID) }
+            val tools = async { client.listTools(sessionID) }
+            discovery.await() to tools.await()
+        }
     require(tools.none { it.name in nativeVoiceToolNames }) {
         "MCP tool conflicts with a reserved native voice tool."
     }

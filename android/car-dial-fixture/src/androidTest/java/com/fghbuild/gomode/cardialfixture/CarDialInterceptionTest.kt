@@ -288,7 +288,7 @@ class CarDialInterceptionTest {
         )
         shell("pm grant $APP ${Manifest.permission.RECORD_AUDIO}")
         shell("am start -W -n $APP/.MainActivity")
-        assertNotNull(awaitFresh(By.textStartsWith(secondURL), 15_000))
+        assertNotNull(awaitFresh(By.textStartsWith(secondURL), timeoutMs = 15_000))
         // CarDialRedirectionTest owns resolution order; these dials prove a non-default
         // selection and a server number's override reach the resolved WebView. Both dial
         // from the same warm shell, so the second also leaves a page another call opened.
@@ -302,7 +302,7 @@ class CarDialInterceptionTest {
             dial(number)
             awaitVoice("CLOUD", before)
             assertUnlockedShell()
-            assertNotNull("Wrong service page", awaitFresh(By.textStartsWith(expectedURL), 15_000))
+            assertNotNull("Wrong service page", awaitFresh(By.textStartsWith(expectedURL), timeoutMs = 15_000))
             assertFalse(hasFresh(By.res("gomode-settings")))
             assertNotNull(awaitFresh(By.desc("End voice")))
             assertEquals(before.getInt("rtcSetups") + 1, fixtureStats().getInt("rtcSetups"))
@@ -409,7 +409,7 @@ class CarDialInterceptionTest {
         withSecureKeyguard {
             dial(NUMBER)
             assertNotNull(
-                awaitFresh(By.text("Service page unavailable."), 15_000),
+                awaitFresh(By.text("Service page unavailable."), timeoutMs = 15_000),
             )
             assertLockedNativeSurface()
             assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "locked-call-failed.png")))
@@ -741,14 +741,15 @@ class CarDialInterceptionTest {
     // UiAutomation when no AccessibilityService is enabled, so Compose skips
     // TYPE_WINDOW_CONTENT_CHANGED events and AccessibilityInteractionClient keeps serving
     // stale cached nodes (and WebView updates asynchronously). Clear the cache on every poll.
+    // Returns the first of [selectors] found on a pass.
     private fun awaitFresh(
-        selector: BySelector,
+        vararg selectors: BySelector,
         timeoutMs: Long = 5_000,
     ): androidx.test.uiautomator.UiObject2? {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         do {
             instrumentation.uiAutomation.clearCache()
-            device.findObject(selector)?.let { return it }
+            selectors.firstNotNullOfOrNull { device.findObject(it) }?.let { return it }
             Thread.sleep(50)
         } while (System.nanoTime() < deadline)
         return null
@@ -807,7 +808,7 @@ class CarDialInterceptionTest {
                 Log.w("CarDialTestDiagnostics", "Keyguard still locked after PIN; dismissing again ($attempt)")
                 shell("wm dismiss-keyguard")
             }
-            if (awaitFresh(pinEntry, 2_000) != null) {
+            if (awaitFresh(pinEntry, timeoutMs = 2_000) != null) {
                 shell("input text $PROBE_PIN")
                 shell("input keyevent 66")
             }
@@ -819,7 +820,7 @@ class CarDialInterceptionTest {
     }
 
     private fun assertUnlockedShell() {
-        if (awaitFresh(By.text("Voice fixture server"), 15_000) == null) {
+        if (awaitFresh(By.text("Voice fixture server"), timeoutMs = 15_000) == null) {
             throw AssertionError(
                 "Hosted server not visible: ${shell("dumpsys window policy")} ${shell("dumpsys activity top")}",
             )
@@ -917,7 +918,7 @@ class CarDialInterceptionTest {
         dial(NUMBER)
         assertNotNull(
             "Native failure was not displayed",
-            awaitFresh(By.text("Service page unavailable."), 15_000),
+            awaitFresh(By.text("Service page unavailable."), timeoutMs = 15_000),
         )
         awaitVoiceClosed()
         assertTrue(FixtureConnectionService.connections.isEmpty())
@@ -1170,10 +1171,8 @@ class CarDialInterceptionTest {
         // Telecom can reject a duplicate before redirection and show an informational
         // dialog over the still-live native call surface. Dismiss only its OK button.
         findFresh(By.res("android", "button1").text("OK"))?.click()
-        val end =
-            findFresh(By.res("car_dial_end"))
-                ?: findFresh(By.desc("Cancel"))
-                ?: awaitFresh(By.desc("End voice"))
+        // The replacement call can register before the call screen or the shell's voice bar draws.
+        val end = awaitFresh(By.res("car_dial_end"), By.desc("Cancel"), By.desc("End voice"))
         requireNotNull(end) { "Voice End control unavailable" }.click()
     }
 
