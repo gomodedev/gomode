@@ -269,6 +269,21 @@
   widget takes only the room the status words leave. An empty, absent, or malformed widget shows nothing, and the
   model never sees it. On Halo the clock now sits right below the status row, where the circle is wider; the
   clock and the widget centre together there, which holds one short item, such as an icon and a count.
+- The Android app targets Android 17 (API 37). On Android 17, Go Mode asks for **Nearby devices** access as
+  soon as a service is saved, while Go Mode is open and unlocked and no car call runs; after a refusal it does
+  not ask again. Android blocks a connection that leaves through Wi-Fi or Ethernet to the local network
+  without it, unless a VPN such as a Tailscale subnet router carries that subnet; on a Pixel, a user who
+  allowed Go Mode to connect to glasses got access with no prompt. A refusal shows nothing by itself. While
+  access is off and the phone has a network, a page or voice settings load that got no response adds the line
+  "If this service is on your local network, allow Nearby devices."; a service that answered or a certificate
+  or other non-network error gets no such line. A car call and the glasses' voice gesture follow the same rule
+  while they load the service's page, and a voice gateway that fails to connect always gets the line; a
+  failure placing the call, selecting the service or reading its saved settings, at the microphone, or at the
+  speech language never does. The shell's card then replaces the service's own error page and, with the voice
+  panel's car call problem, offers **Open app settings** except above the lock screen, and the glasses show
+  "Voice is not ready; if the service is local, allow Nearby devices". Granting it reloads the services that
+  failed.
+  Android 13 to 16 behave as before.
 
 ## Upgrading
 
@@ -549,3 +564,7 @@
   the widget. The model never sees it. Link to
   [`gomode.WidgetResourceURI`](https://pkg.go.dev/github.com/gomodedev/gomode#WidgetResourceURI) for the
   contract and `gomode.Widget.Validate` for the bounds.
+- In `docs.gomode.dev/guide/android.md`, where it lists the permissions Go Mode asks for, add that on Android 17
+  it asks once for Nearby devices access after the first service is saved, that a service on the phone's
+  Wi-Fi or Ethernet network needs it unless a VPN routes that network, and that failures while it is off say
+  so and offer the app's settings.

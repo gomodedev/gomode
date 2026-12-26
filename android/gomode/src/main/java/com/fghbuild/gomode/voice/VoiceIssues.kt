@@ -65,6 +65,7 @@ internal enum class VoiceIssueKey(
 
     /** A recoverable gateway error; the session goes on. */
     GATEWAY,
+
     SAVE_DEVICE_SPEAKING_VOICE(settingsField = true),
     SAVE_DEVICE_SPEECH_RATE(settingsField = true),
     SAVE_LANGUAGE_MODEL(settingsField = true),
@@ -106,6 +107,8 @@ internal data class VoiceIssue(
     val id: Long,
     /** What a settings field's problem belongs to; null for any other problem and the device's pickers. */
     val origin: VoiceIssueOrigin? = null,
+    /** Whether a permission in Android's settings for the app may recover it, so the list offers them. */
+    val appSettings: Boolean = false,
 )
 
 internal data class VoiceIssuesState(
@@ -137,8 +140,9 @@ internal class VoiceIssues {
         key: VoiceIssueKey,
         message: String,
         origin: VoiceIssueOrigin? = null,
+        appSettings: Boolean = false,
     ) {
-        val issue = VoiceIssue(key, message, ids.incrementAndGet(), origin)
+        val issue = VoiceIssue(key, message, ids.incrementAndGet(), origin, appSettings)
         mutableState.update { current ->
             val index = current.entries.indexOfFirst { it.key == key }
             val entries =

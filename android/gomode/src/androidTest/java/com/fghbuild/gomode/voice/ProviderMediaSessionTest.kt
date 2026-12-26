@@ -377,6 +377,7 @@ class ProviderMediaSessionTest {
                                 canCycleApps = false,
                                 issues = emptyList(),
                                 onDismissIssues = {},
+                                onOpenAppSettings = {},
                                 showUsageStats = true,
                             )
                         }

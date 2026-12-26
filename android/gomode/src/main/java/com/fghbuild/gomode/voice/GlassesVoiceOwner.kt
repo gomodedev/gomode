@@ -67,6 +67,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
 
 private const val STARTUP_TIMEOUT_MS = 60_000L
 
@@ -106,6 +107,8 @@ internal class GlassesVoiceOwner(
     // The shell's list: the glasses show what it gains, and the shell lists it once Go Mode opens.
     private val issues: VoiceIssues,
     private val activityStarted: StateFlow<Boolean>,
+    // Unit tests pass a client that answers in test time.
+    private val gatewayHTTPClient: OkHttpClient = voiceGatewayHTTPClient,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -155,13 +158,18 @@ internal class GlassesVoiceOwner(
                 val self = currentCoroutineContext()[Job]
                 var conversation: VoiceConversation? = null
                 var contextUpdates: Job? = null
+
+                // Set once the page is prepared: a later failure is the voice gateway's.
+                var prepared = false
+
                 try {
                     val voice =
                         withTimeout(STARTUP_TIMEOUT_MS) {
                             val page =
-                                pages.prepareCall(
-                                    settings,
-                                ) { Log.i(GLASSES_LOG_TAG, "Glasses voice preparation: $it") }
+                                pages.prepareCall(settings) {
+                                    Log.i(GLASSES_LOG_TAG, "Glasses voice preparation: $it")
+                                }
+                            prepared = true
                             val identity = page.bearerStore.identityEpoch.value
                             val current =
                                 VoiceConversation(
@@ -171,6 +179,7 @@ internal class GlassesVoiceOwner(
                                     (context.applicationContext as GoModeApplication).phoneNotifications,
                                     // Model callbacks check it off the main thread.
                                     { self?.isActive == true && page.bearerStore.identityEpoch.value == identity },
+                                    gatewayHTTPClient = gatewayHTTPClient,
                                 ) { pages.entries }
                             conversation = current
                             val voice =
@@ -191,7 +200,16 @@ internal class GlassesVoiceOwner(
                             voice.state.first { it.connected || !it.started }
                             voice
                         }
-                    if (!voice.state.value.connected) return@launch
+                    if (!voice.state.value.connected) {
+                        // The session lists its own failure; the glasses add only the hint that it may be the
+                        // missing grant.
+                        if (voice.state.value.failure != MICROPHONE_REFUSED &&
+                            pages.voiceStartMayBeLocalNetworkBlock(settings, gateway = true)
+                        ) {
+                            glasses.notify(context.getString(R.string.glasses_notice_voice_unavailable_local_network))
+                        }
+                        return@launch
+                    }
                     Log.i(GLASSES_LOG_TAG, "Glasses voice connected")
                     pages.setVoiceConnected(true)
                     // Ends when the session ends, or when voice stops hearing the glasses.
@@ -200,13 +218,13 @@ internal class GlassesVoiceOwner(
                     }.first { it }
                 } catch (error: TimeoutCancellationException) {
                     Log.w(GLASSES_LOG_TAG, "Glasses voice setup timed out", error)
-                    glasses.notify(context.getString(R.string.glasses_notice_voice_unavailable))
+                    glasses.notify(failureNotice(settings, gateway = prepared))
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    // Startup failures name no provider detail on the glasses; the log keeps it.
+                    // The log keeps the provider detail.
                     Log.w(GLASSES_LOG_TAG, "Glasses voice could not start", error)
-                    glasses.notify(context.getString(R.string.glasses_notice_voice_unavailable))
+                    glasses.notify(failureNotice(settings, gateway = prepared))
                 } finally {
                     contextUpdates?.cancel()
                     conversation?.finish()
@@ -221,6 +239,20 @@ internal class GlassesVoiceOwner(
         attempt = job
         job.start()
     }
+
+    // The notice for a start that failed, which names no provider detail. Only a resumed shell can ask for local
+    // network access, so the glasses say where to allow it without claiming it as the cause.
+    private fun failureNotice(
+        settings: SettingsState,
+        gateway: Boolean,
+    ): String =
+        context.getString(
+            if (pages.voiceStartMayBeLocalNetworkBlock(settings, gateway)) {
+                R.string.glasses_notice_voice_unavailable_local_network
+            } else {
+                R.string.glasses_notice_voice_unavailable
+            },
+        )
 
     /** Ends the session, if one starts or runs; [reason] names the caller in the log. */
     fun end(reason: String) {

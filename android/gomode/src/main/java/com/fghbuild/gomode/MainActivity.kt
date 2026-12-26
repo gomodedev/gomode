@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -58,6 +59,7 @@ import com.fghbuild.gomode.voice.CarDialVoiceState
 import com.fghbuild.gomode.voice.TranscriptLog
 import com.fghbuild.gomode.voice.VoiceIssueKey
 import com.fghbuild.gomode.voice.VoiceState
+import com.fghbuild.gomode.voice.failureMessage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
@@ -292,13 +294,11 @@ internal fun LockedCarCall(
                         textAlign = TextAlign.Center,
                     )
                     Text(
-                        stringResource(
-                            when (state.status) {
-                                CarDialStatus.CONNECTED -> R.string.car_dial_connected
-                                CarDialStatus.FAILED -> state.failure.message
-                                else -> R.string.car_dial_connecting
-                            },
-                        ),
+                        when (state.status) {
+                            CarDialStatus.CONNECTED -> stringResource(R.string.car_dial_connected)
+                            CarDialStatus.FAILED -> state.failureMessage(LocalContext.current)
+                            else -> stringResource(R.string.car_dial_connecting)
+                        },
                         modifier = Modifier.testTag("car_dial_status"),
                         textAlign = TextAlign.Center,
                     )

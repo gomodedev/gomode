@@ -49,6 +49,7 @@ import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.actOnCall
 import com.fghbuild.gomode.glasses.followCallOnGlasses
 import com.fghbuild.gomode.service.ServiceSettingsClient
+import com.fghbuild.gomode.ui.localNetworkHinted
 import com.fghbuild.gomode.ui.web.ServiceCallStage
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import kotlinx.coroutines.CancellationException
@@ -107,12 +108,21 @@ internal enum class CarDialFailure(
     VOICE(R.string.car_dial_failed_voice),
 }
 
+/** [localNetworkHint] marks a [failure] that happened while local network access was missing. */
 internal data class CarDialVoiceState(
     val identity: String? = null,
     val serverName: String = "",
     val status: CarDialStatus = CarDialStatus.IDLE,
     val failure: CarDialFailure = CarDialFailure.VOICE,
+    val localNetworkHint: Boolean = false,
 )
+
+/** The fixed text of [CarDialVoiceState.failure], with the local network hint it carries. */
+internal fun CarDialVoiceState.failureMessage(context: Context): String =
+    localNetworkHinted(
+        context.getString(failure.message),
+        context.getString(R.string.local_network_hint).takeIf { localNetworkHint },
+    )
 
 // How long a request waits for its call screen to start the call. The replacement Telecom call exists
 // meanwhile, so the car shows a silent connected call until it ends.
@@ -216,7 +226,11 @@ internal class CarDialVoiceOwner(
                 .distinctUntilChangedBy { it.identity to (it.status == CarDialStatus.FAILED) }
                 .collect {
                     if (it.status == CarDialStatus.FAILED) {
-                        shellIssues.raise(VoiceIssueKey.CAR_CALL, context.getString(it.failure.message))
+                        shellIssues.raise(
+                            VoiceIssueKey.CAR_CALL,
+                            it.failureMessage(context),
+                            appSettings = it.localNetworkHint,
+                        )
                     } else {
                         shellIssues.resolve(VoiceIssueKey.CAR_CALL)
                     }
@@ -660,7 +674,24 @@ internal class CarDialVoiceOwner(
         val server = expected.server
         val failure = expected.failure
         Log.w("GoModeCarDial", "Car call startup failed: $failure")
-        finish(CarDialVoiceState(current.identity, server.label, CarDialStatus.FAILED, failure))
+        // Startup cannot ask above keyguard, so a page or gateway failure while access is missing says where to
+        // allow it; a call, microphone, settings, or speech language failure never does.
+        val hint =
+            when (failure) {
+                CarDialFailure.SERVICE, CarDialFailure.SIGN_IN, CarDialFailure.TOOLS, CarDialFailure.FRONTEND -> {
+                    pages.voiceStartMayBeLocalNetworkBlock(expected.selection, gateway = false)
+                }
+
+                CarDialFailure.VOICE -> {
+                    pages.voiceStartMayBeLocalNetworkBlock(expected.selection, gateway = true)
+                }
+
+                CarDialFailure.CALL, CarDialFailure.MICROPHONE, CarDialFailure.SETTINGS, CarDialFailure.SPEECH_LANGUAGE,
+                -> {
+                    false
+                }
+            }
+        finish(CarDialVoiceState(current.identity, server.label, CarDialStatus.FAILED, failure, hint))
     }
 
     /** Resolves the dismissed [keys] in the call session's own list, which the shell's CAR_ keys follow. */

@@ -22,6 +22,7 @@ import com.fghbuild.eveng2.G2Scanner
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsRepository
@@ -37,6 +38,7 @@ import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.service.credentialedHTTPClient
 import com.fghbuild.gomode.testing.MemoryPreferences
+import com.fghbuild.gomode.ui.ServiceBootstrapState
 import com.fghbuild.gomode.ui.web.HostedWebViewCompat
 import com.fghbuild.gomode.ui.web.HostedWebViewFeatures
 import com.fghbuild.gomode.ui.web.ServiceCallStage
@@ -64,6 +66,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -84,6 +87,7 @@ import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowRoleManager
 import org.robolectric.shadows.ShadowSpeechRecognizer
 import org.robolectric.shadows.ShadowSystemClock
+import java.net.SocketTimeoutException
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 
@@ -525,10 +529,85 @@ class CarDialVoiceOwnerTest {
                 telecom.releaseHeldCalls(accept = false)
                 awaitMain { owner.state.value.status == CarDialStatus.FAILED }
                 assertEquals(CarDialFailure.CALL, owner.state.value.failure)
+                // Missing local network access does not explain a refused call.
+                assertFalse(owner.state.value.localNetworkHint)
             } finally {
                 telecom.releaseHeldCalls()
                 owner.cancel(identity)
             }
+        }
+
+    // A page failure that is not a network error gets no hint, even without access. Robolectric cannot load the
+    // page, so the call fails at once.
+    @Test
+    @Config(shadows = [ShadowTransactionalTelecomManager::class])
+    fun aCarCallWhosePageFailsWithoutANetworkErrorCarriesNoHint() =
+        runTest {
+            val failed = failPublicCall()
+            assertEquals(CarDialFailure.SERVICE, failed.failure)
+            assertFalse(failed.localNetworkHint)
+            assertEquals(
+                listOf(Triple(VoiceIssueKey.CAR_CALL, context.getString(CarDialFailure.SERVICE.message), false)),
+                shellIssues.state.value.entries
+                    .map { Triple(it.key, it.message, it.appSettings) },
+            )
+        }
+
+    // A prompt cannot show above keyguard, so a gateway that cannot connect while access is missing names it, with
+    // the settings in the shell's row.
+    @Test
+    @Config(
+        shadows = [ShadowTransactionalTelecomManager::class, HostedWebViewFeatures::class, HostedWebViewCompat::class],
+    )
+    fun aCarCallWhoseGatewayCannotConnectWithoutLocalNetworkAccessCarriesTheHint() =
+        runTest {
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+            val gateway =
+                TestHttp(testScheduler) { throw SocketTimeoutException("connect timed out") }
+                    .client(voiceGatewayHTTPClient)
+            owner.close()
+            owner = carDialOwner(lazyOf(model), lazyOf(glasses), shellIssues, gateway)
+            var identity: String? = null
+            try {
+                val page = readyPage()
+                identity =
+                    owner.request(
+                        repository.settings.value.services
+                            .single(),
+                    )
+                val activity = Any()
+                assertTrue(owner.attach(identity, activity))
+                owner.start(identity, activity)
+                awaitMain { startupRecords().any { "event=stage_started stage=FRONTEND" in it } }
+                completeFrontendPreparation(page)
+                awaitMain { owner.state.value.status == CarDialStatus.FAILED }
+                assertEquals(CarDialFailure.VOICE, owner.state.value.failure)
+                assertTrue(owner.state.value.localNetworkHint)
+                val message =
+                    context.getString(CarDialFailure.VOICE.message) +
+                        "\n" +
+                        context.getString(R.string.local_network_hint)
+                assertEquals(
+                    listOf(Triple(VoiceIssueKey.CAR_CALL, message, true)),
+                    shellIssues.state.value.entries
+                        .map { Triple(it.key, it.message, it.appSettings) },
+                )
+            } finally {
+                owner.cancel(identity)
+            }
+        }
+
+    @Test
+    @Config(shadows = [ShadowTransactionalTelecomManager::class])
+    fun aCarCallThatFailsWithLocalNetworkAccessCarriesNoHint() =
+        runTest {
+            shadowOf(context).grantPermissions(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            assertFalse(failPublicCall().localNetworkHint)
+            assertEquals(
+                listOf(Triple(VoiceIssueKey.CAR_CALL, context.getString(CarDialFailure.SERVICE.message), false)),
+                shellIssues.state.value.entries
+                    .map { Triple(it.key, it.message, it.appSettings) },
+            )
         }
 
     // The panel's X resolves a car call's problem in the call's own list, which the shell list follows.
@@ -851,6 +930,7 @@ class CarDialVoiceOwnerTest {
         localModel: Lazy<LocalModelOwner>,
         glassesOwner: Lazy<GlassesOwner>,
         issues: VoiceIssues,
+        gatewayClient: OkHttpClient = http.gatewayClient,
     ) = CarDialVoiceOwner(
         context,
         repository,
@@ -859,8 +939,43 @@ class CarDialVoiceOwnerTest {
         glassesOwner,
         issues,
         http.settingsClient,
-        http.gatewayClient,
+        gatewayClient,
     )
+
+    // Saves the fixture service, then loads and signs in its page, whose bootstrap is ready.
+    private suspend fun readyPage(): ServiceShellSession {
+        val id = repository.addService("Saved server", http.url)
+        val settings = repository.settings.first { it.activeServiceId == id }
+        pages.start()
+        val key = ServiceShellKey(id, settings.activeServiceURL)
+        val page =
+            pages.state
+                .first { key in it.entries }
+                .entries
+                .getValue(key)
+        page.bearerStore.onNavigation(key.url)
+        assertTrue(page.bearerStore.receive(Uri.parse(key.url), true, key.url, """{"bearerToken":"fixture"}"""))
+        page.updateLoad(WebShellLoadState.Ready)
+        page.state.first { it.bootstrap is ServiceBootstrapState.Ready }
+        return page
+    }
+
+    // Dials the fixture service, whose page Robolectric cannot load, and returns the failed state.
+    private suspend fun TestScope.failPublicCall(): CarDialVoiceState {
+        shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+        val id = repository.addService("Saved server", http.url)
+        val settings = repository.settings.first { it.activeServiceId == id }
+        val identity = owner.request(settings.services.single { it.id == id })
+        try {
+            val activity = Any()
+            assertTrue(owner.attach(identity, activity))
+            owner.start(identity, activity)
+            awaitMain { owner.state.value.status == CarDialStatus.FAILED }
+            return owner.state.value
+        } finally {
+            owner.cancel(identity)
+        }
+    }
 
     // Core-Telecom hops between the main looper and its own threads.
     private fun TestScope.awaitMain(done: () -> Boolean) {

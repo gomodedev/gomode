@@ -10,6 +10,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -39,12 +40,14 @@ private val DismissTarget = 48.dp
 /**
  * One problem renders as a line; several as a bulleted list, oldest first. The X calls [onDismiss],
  * which resolves every problem in [issues], shown or not. The X stays beside the first line while
- * problems wrap below it.
+ * problems wrap below it. A VoiceIssue.appSettings problem offers [onOpenAppSettings] below its text,
+ * unless it is null, as above keyguard, where the settings cannot open.
  */
 @Composable
 internal fun VoiceIssueList(
     issues: List<VoiceIssue>,
     onDismiss: () -> Unit,
+    onOpenAppSettings: (() -> Unit)?,
     contentInset: Dp,
 ) {
     val shown = issues.takeLast(MAX_SHOWN_VOICE_ISSUES)
@@ -91,12 +94,20 @@ internal fun VoiceIssueList(
                             } else {
                                 Modifier.semantics { contentDescription = issue.message }
                             }
-                        Text(
-                            cut,
-                            style = style,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.weight(1f).then(full).testTag("gomode-voice-issue-message"),
-                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                cut,
+                                style = style,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = full.testTag("gomode-voice-issue-message"),
+                            )
+                            if (issue.appSettings && onOpenAppSettings != null) {
+                                TextButton(
+                                    onClick = onOpenAppSettings,
+                                    modifier = Modifier.testTag("gomode-voice-issue-app-settings"),
+                                ) { Text("Open app settings") }
+                            }
+                        }
                     }
                 }
             }

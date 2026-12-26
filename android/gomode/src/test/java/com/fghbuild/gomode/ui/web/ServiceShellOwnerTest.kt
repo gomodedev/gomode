@@ -1,10 +1,15 @@
 // Verifies bounded page and manifest recovery across startup failures and route changes, and live-page retention.
 package com.fghbuild.gomode.ui.web
 
+import android.Manifest
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.net.ConnectivityManager
+import android.net.Uri
+import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.service.ServiceCatalogTest
+import com.fghbuild.gomode.service.ServiceReadiness
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import kotlinx.coroutines.Dispatchers
@@ -245,6 +250,148 @@ class ServiceShellOwnerTest {
                 owner.close()
                 server.shutdown()
                 Dispatchers.resetMain()
+            }
+        }
+
+    // Android blocks a local service until the user grants access; a grant is evidence, as a new route is.
+    @Test
+    fun aLocalNetworkGrantReloadsAFailedPageAndRefetchesSettingsWithoutWaitingForBackoff() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val server = MockWebServer()
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+            server.enqueue(MockResponse().setBody(SETTINGS_JSON))
+            server.start()
+            val context = RuntimeEnvironment.getApplication()
+            val access = (context as GoModeApplication).localNetworkAccess
+            val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
+            val owner = ServiceShellOwner(context, settings, glassesExtensions = { null })
+            try {
+                settings.addService("Service", server.url("/").toString())
+                owner.start()
+                val entry =
+                    owner.state
+                        .map { snapshot -> snapshot.entries.values.singleOrNull { it.key.url.isNotBlank() } }
+                        .filterNotNull()
+                        .first()
+                entry.state.first { (it.bootstrap as? ServiceBootstrapState.Unvalidated)?.transient == true }
+                entry.updateLoad(WebShellLoadState.Failed("Could not connect", networkFailure = true))
+                runCurrent()
+                assertEquals(0, entry.state.value.webReloadToken)
+                shadowOf(context).grantPermissions(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                access.refresh()
+                runCurrent()
+                assertEquals(1, entry.state.value.webReloadToken)
+                entry.state.first { it.bootstrap is ServiceBootstrapState.Ready }
+                assertTrue("refetched after ${currentTime}ms", currentTime < 1_000)
+                assertEquals(2, server.requestCount)
+            } finally {
+                owner.close()
+                server.shutdown()
+                Dispatchers.resetMain()
+            }
+        }
+
+    // Android holds a blocked connect until TCP retransmits it, so a grant restarts a load still in flight.
+    @Test
+    @Config(shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class])
+    fun aLocalNetworkGrantRestartsAPageStillLoading() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val server = MockWebServer()
+            server.enqueue(MockResponse().setBody(SETTINGS_JSON))
+            server.start()
+            val context = RuntimeEnvironment.getApplication()
+            val access = (context as GoModeApplication).localNetworkAccess
+            val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
+            val owner = ServiceShellOwner(context, settings, glassesExtensions = { null })
+            try {
+                settings.addService("Service", server.url("/").toString())
+                owner.start()
+                val entry =
+                    owner.state
+                        .map { snapshot -> snapshot.entries.values.singleOrNull { it.key.url.isNotBlank() } }
+                        .filterNotNull()
+                        .first()
+                entry.state.first { it.bootstrap is ServiceBootstrapState.Ready }
+                entry.requestPage()
+                entry.updateLoad(WebShellLoadState.Loading)
+                runCurrent()
+                val loading = entry.state.value.webReloadToken
+                shadowOf(context).grantPermissions(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                access.refresh()
+                runCurrent()
+                assertEquals(loading + 1, entry.state.value.webReloadToken)
+                // A page that has loaded keeps its document.
+                entry.updateLoad(WebShellLoadState.Ready)
+                shadowOf(context).denyPermissions(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                access.refresh()
+                runCurrent()
+                shadowOf(context).grantPermissions(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                access.refresh()
+                runCurrent()
+                assertEquals(loading + 1, entry.state.value.webReloadToken)
+            } finally {
+                owner.close()
+                server.shutdown()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun aLocalNetworkGrantReconnectsTheCatalog() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            ServiceCatalogTest.Fixture("Grant").use { fixture ->
+                val mcp = fixture.server.dispatcher
+                val server = MockWebServer()
+                server.dispatcher =
+                    object : Dispatcher() {
+                        override fun dispatch(request: RecordedRequest) =
+                            if (request.path == "/.well-known/gomode.json") {
+                                MockResponse().setBody(MCP_SETTINGS_JSON)
+                            } else {
+                                mcp.dispatch(request)
+                            }
+                    }
+                server.start()
+                val context = RuntimeEnvironment.getApplication()
+                val access = (context as GoModeApplication).localNetworkAccess
+                val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
+                val owner = ServiceShellOwner(context, settings, glassesExtensions = { null })
+                try {
+                    settings.addService("Service", server.url("/").toString())
+                    owner.start()
+                    val entry =
+                        owner.state
+                            .map { snapshot -> snapshot.entries.values.singleOrNull { it.key.url.isNotBlank() } }
+                            .filterNotNull()
+                            .first()
+                    entry.state.first { it.bootstrap is ServiceBootstrapState.Ready }
+                    entry.bearerStore.onNavigation(entry.key.url)
+                    assertTrue(
+                        entry.bearerStore.receive(
+                            Uri.parse(entry.key.url),
+                            true,
+                            entry.key.url,
+                            """{"bearerToken":"token"}""",
+                        ),
+                    )
+                    completeFrontendPreparation(entry)
+                    entry.updateLoad(WebShellLoadState.Ready)
+                    owner.catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.READY }
+                    val before = checkNotNull(owner.catalog.authorization(entry.key))
+                    shadowOf(context).grantPermissions(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                    access.refresh()
+                    owner.catalog.state.first {
+                        val now = owner.catalog.authorization(entry.key)
+                        it[entry.key]?.readiness == ServiceReadiness.READY && now != null && now !== before
+                    }
+                } finally {
+                    owner.close()
+                    server.shutdown()
+                    Dispatchers.resetMain()
+                }
             }
         }
 
@@ -490,6 +637,19 @@ class ServiceShellOwnerTest {
     }
 
     private companion object {
+        const val MCP_SETTINGS_JSON = """
+            {
+              "service": "generic",
+              "apiVersion": 1,
+              "webShell": {
+                "bridgeVersion": 3,
+                "toolGroups": [
+                  {"name": "fixture", "endpoint": "/mcp", "protocolVersion": "2026-07-28", "authRequired": true}
+                ],
+                "voiceGateway": {"required": false}
+              }
+            }
+        """
         const val SETTINGS_JSON = """
             {
               "service": "generic",

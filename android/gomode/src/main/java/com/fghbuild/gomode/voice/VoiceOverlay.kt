@@ -125,7 +125,6 @@ private val TranscriptHeight = 220.dp
 
 data class MicrophonePermissionRecovery(
     val onRequest: (() -> Unit)?,
-    val onOpenSettings: () -> Unit,
 )
 
 /**
@@ -155,6 +154,8 @@ internal fun VoicePanel(
     canCycleApps: Boolean,
     issues: List<VoiceIssue>,
     onDismissIssues: () -> Unit,
+    // Null hides the control, as above keyguard, where the settings cannot open.
+    onOpenAppSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
     microphoneRecovery: MicrophonePermissionRecovery? = null,
     speechRecovery: (@Composable () -> Unit)? = null,
@@ -245,12 +246,12 @@ internal fun VoicePanel(
                             TextButton(onClick = request) { Text("Enable microphone") }
                         }
                         // Keep settings reachable even when denial predates this activity.
-                        TextButton(onClick = recovery.onOpenSettings) { Text("Open app settings") }
+                        onOpenAppSettings?.let { TextButton(onClick = it) { Text("Open app settings") } }
                     }
                 }
             }
             speechRecovery?.invoke()
-            VoiceIssueList(issues, onDismissIssues, contentInset)
+            VoiceIssueList(issues, onDismissIssues, onOpenAppSettings, contentInset)
             voiceState.connectStatus?.let { ConnectingStatus(it, contentInset) }
             if (active || transcriptExpanded) {
                 ConversationPanel(

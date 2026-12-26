@@ -3,6 +3,7 @@
 Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
 
 - `GoModeApp.kt`: Root Compose surface coordinating service shells, permissions, timed voice startup, and recovery.
+- `LocalNetworkPermission.kt`: Asks once for local network access on Android 17 and later, as soon as a service is saved.
 - `glasses/GlassesInputsScreen.kt`: Compose screen for trying glasses input: the latest gestures, mirrored on the glasses, a recording, and the sensors.
 - `glasses/GlassesScreen.kt`: Compose glasses screen: scans for Halo and Even G2, connects, forgets, and sets auto-connect through GlassesOwner.
 - `settings/CarCallerIDSetting.kt`: Imports the last-server and all saved-server Bluetooth contacts together.

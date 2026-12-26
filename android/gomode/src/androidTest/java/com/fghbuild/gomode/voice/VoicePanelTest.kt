@@ -190,6 +190,7 @@ class VoicePanelTest {
                                 canCycleApps = false,
                                 issues = connectionIssues(error.value),
                                 onDismissIssues = {},
+                                onOpenAppSettings = {},
                                 showUsageStats = showStats.value,
                                 modifier = Modifier.testTag("voice-panel"),
                             )
@@ -305,6 +306,7 @@ class VoicePanelTest {
                         canCycleApps = false,
                         issues = emptyList(),
                         onDismissIssues = {},
+                        onOpenAppSettings = {},
                     )
                 }
             }
@@ -421,6 +423,7 @@ class VoicePanelTest {
                         canCycleApps = false,
                         issues = emptyList(),
                         onDismissIssues = {},
+                        onOpenAppSettings = {},
                         modifier = Modifier.width(280.dp),
                         speechRecovery = {
                             SpeechLanguageRecovery(
@@ -481,6 +484,7 @@ class VoicePanelTest {
                         canCycleApps = false,
                         issues = emptyList(),
                         onDismissIssues = {},
+                        onOpenAppSettings = {},
                         modifier = Modifier.width(280.dp),
                     )
                 }
@@ -529,6 +533,7 @@ class VoicePanelTest {
                         canCycleApps = false,
                         issues = emptyList(),
                         onDismissIssues = {},
+                        onOpenAppSettings = {},
                         modifier = Modifier.width(280.dp),
                     )
                 }
@@ -572,6 +577,7 @@ class VoicePanelTest {
                         false,
                         emptyList(),
                         {},
+                        {},
                     )
                 }
             }
@@ -600,7 +606,7 @@ class VoicePanelTest {
         var settingsOpened = 0
         var starts = 0
         val recovery = mutableStateOf<MicrophonePermissionRecovery?>(null)
-        recovery.value = MicrophonePermissionRecovery(onRequest = { requests++ }, onOpenSettings = { requests++ })
+        recovery.value = MicrophonePermissionRecovery(onRequest = { requests++ })
         composeRule.setContent {
             MaterialTheme {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
@@ -617,6 +623,7 @@ class VoicePanelTest {
                         canCycleApps = false,
                         issues = emptyList(),
                         onDismissIssues = {},
+                        onOpenAppSettings = { requests++ },
                         modifier = Modifier.width(280.dp),
                         microphoneRecovery = recovery.value,
                     )
@@ -630,7 +637,7 @@ class VoicePanelTest {
         assertEquals(0, starts)
         capture("microphone-requestable")
         composeRule.runOnIdle {
-            recovery.value = MicrophonePermissionRecovery(onRequest = null, onOpenSettings = { requests++ })
+            recovery.value = MicrophonePermissionRecovery(onRequest = null)
         }
         composeRule.onNodeWithText("Open app settings").assertIsDisplayed().performClick()
         capture("microphone-denied")
@@ -658,6 +665,7 @@ class VoicePanelTest {
                         canCycleApps = false,
                         issues = emptyList(),
                         onDismissIssues = {},
+                        onOpenAppSettings = {},
                     )
                 }
             }
@@ -740,6 +748,7 @@ class VoicePanelTest {
                                 canCycleApps = true,
                                 issues = emptyList(),
                                 onDismissIssues = {},
+                                onOpenAppSettings = {},
                             )
                         }
                     }
@@ -892,6 +901,7 @@ class VoicePanelTest {
                         canCycleApps = true,
                         issues = emptyList(),
                         onDismissIssues = {},
+                        onOpenAppSettings = {},
                     )
                 }
             }
@@ -978,6 +988,7 @@ class VoicePanelTest {
                     true,
                     issues.value,
                     {},
+                    {},
                 )
             }
         }
@@ -1021,6 +1032,7 @@ class VoicePanelTest {
                     canCycleApps = false,
                     issues = connectionIssues(error.value),
                     onDismissIssues = {},
+                    onOpenAppSettings = {},
                 )
             }
         }
@@ -1059,6 +1071,7 @@ class VoicePanelTest {
                             canCycleApps = false,
                             issues = connectionIssues(error.value),
                             onDismissIssues = { error.value = null },
+                            onOpenAppSettings = {},
                         )
                     }
                 }
@@ -1116,6 +1129,7 @@ class VoicePanelTest {
                             canCycleApps = true,
                             issues = listed.listed,
                             onDismissIssues = { issues.resolve(*listed.listed.map { it.key }.toTypedArray()) },
+                            onOpenAppSettings = {},
                         )
                     }
                 }
@@ -1184,6 +1198,7 @@ class VoicePanelTest {
                     canCycleApps = canCycle.value,
                     issues = issues.value,
                     onDismissIssues = {},
+                    onOpenAppSettings = {},
                 )
             }
         }
@@ -1229,6 +1244,7 @@ class VoicePanelTest {
                     canCycleApps = false,
                     issues = emptyList(),
                     onDismissIssues = {},
+                    onOpenAppSettings = {},
                 )
             }
         }
@@ -1277,6 +1293,7 @@ class VoicePanelTest {
                     canCycleApps = true,
                     issues = emptyList(),
                     onDismissIssues = {},
+                    onOpenAppSettings = {},
                     modifier = Modifier.width(360.dp),
                 )
             }
@@ -1351,6 +1368,7 @@ class VoicePanelTest {
                     canCycleApps = false,
                     issues = emptyList(),
                     onDismissIssues = {},
+                    onOpenAppSettings = {},
                     modifier = Modifier.width(width.value),
                 )
             }
@@ -1497,6 +1515,7 @@ class VoicePanelTest {
                     canCycleApps = false,
                     issues = emptyList(),
                     onDismissIssues = {},
+                    onOpenAppSettings = {},
                 )
             }
         }
@@ -1551,6 +1570,7 @@ class VoicePanelTest {
                     canCycleApps = false,
                     issues = emptyList(),
                     onDismissIssues = {},
+                    onOpenAppSettings = {},
                     modifier = Modifier.testTag("voice-panel"),
                     showUsageStats = true,
                 )
@@ -1628,6 +1648,7 @@ class VoicePanelTest {
                     canCycleApps = false,
                     issues = emptyList(),
                     onDismissIssues = {},
+                    onOpenAppSettings = {},
                 )
             }
         }
@@ -1685,6 +1706,7 @@ class VoicePanelTest {
                         canCycleApps = false,
                         issues = emptyList(),
                         onDismissIssues = {},
+                        onOpenAppSettings = {},
                     )
                 }
             }
@@ -1744,6 +1766,7 @@ class VoicePanelTest {
                     canCycleApps = false,
                     issues = emptyList(),
                     onDismissIssues = {},
+                    onOpenAppSettings = {},
                 )
             }
         }
@@ -1810,6 +1833,7 @@ class VoicePanelTest {
                         canCycleApps = false,
                         issues = emptyList(),
                         onDismissIssues = {},
+                        onOpenAppSettings = {},
                     )
                 }
             }
@@ -1925,6 +1949,7 @@ class VoicePanelTest {
                     canCycleApps = false,
                     issues = emptyList(),
                     onDismissIssues = {},
+                    onOpenAppSettings = {},
                     showUsageStats = true,
                 )
             }
@@ -1959,6 +1984,7 @@ class VoicePanelTest {
                     canCycleApps = false,
                     issues = connectionIssues("llm: out of memory"),
                     onDismissIssues = {},
+                    onOpenAppSettings = {},
                 )
             }
         }

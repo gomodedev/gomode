@@ -4,6 +4,8 @@ package com.fghbuild.gomode.voice
 import android.Manifest
 import android.app.Application
 import android.bluetooth.BluetoothManager
+import android.net.Uri
+import android.os.Looper
 import com.fghbuild.eveng2.G2Arm
 import com.fghbuild.eveng2.G2InputEvent
 import com.fghbuild.eveng2.G2Pair
@@ -24,8 +26,15 @@ import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesMicrophoneStream
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.VoicePhase
+import com.fghbuild.gomode.service.ServiceSettingsClient
+import com.fghbuild.gomode.service.credentialedHTTPClient
 import com.fghbuild.gomode.testing.MemoryPreferences
+import com.fghbuild.gomode.ui.ServiceBootstrapState
+import com.fghbuild.gomode.ui.web.HostedWebViewCompat
+import com.fghbuild.gomode.ui.web.HostedWebViewFeatures
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
+import com.fghbuild.gomode.ui.web.WebShellLoadState
+import com.fghbuild.gomode.ui.web.completeFrontendPreparation
 import com.fghbuild.halo.testing.FakeHaloTransport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -33,24 +42,29 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
+import java.net.SocketTimeoutException
 
 private val G2_PAIR =
     G2Pair(
@@ -60,6 +74,7 @@ private val G2_PAIR =
     )
 
 private const val NOTICE_LOG = "Glasses notice: "
+private const val PREPARATION_LOG = "Glasses voice preparation: "
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -68,10 +83,20 @@ class GlassesVoiceOwnerTest {
     private lateinit var repository: SettingsRepository
     private lateinit var glasses: GlassesOwner
 
+    // The shell's pages, which withGlasses builds.
+    private lateinit var pages: ServiceShellOwner
+
+    // Main's, which runTest adopts, so test HTTP clients answer in the test's time.
+    private val scheduler = TestCoroutineScheduler()
+
     @Before
     fun setUp() {
-        Dispatchers.setMain(StandardTestDispatcher())
-        shadowOf(context).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT)
+        Dispatchers.setMain(StandardTestDispatcher(scheduler))
+        shadowOf(context).grantPermissions(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.ACCESS_LOCAL_NETWORK,
+        )
         shadowOf(context.getSystemService(BluetoothManager::class.java).adapter).setEnabled(true)
     }
 
@@ -150,6 +175,105 @@ class GlassesVoiceOwnerTest {
             assertTrue(notices().contains(context.getString(R.string.glasses_notice_voice_unavailable)))
         }
 
+    // Only a resumed shell can ask for the grant, so a start whose page load fails with a network error while
+    // it is missing says where to allow it, without naming it as the cause.
+    @Test
+    @Config(shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class])
+    fun aPageThatCannotConnectWithoutLocalNetworkAccessHintsAtIt() =
+        withGlasses(activityStarted = false) { firmware, owner, _ ->
+            failPage(firmware, owner, networkFailure = true)
+            assertEquals(
+                listOf(context.getString(R.string.glasses_notice_voice_unavailable_local_network)),
+                notices(),
+            )
+        }
+
+    // A failure that the grant cannot fix keeps the plain notice.
+    @Test
+    @Config(shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class])
+    fun aPageThatFailsOtherwiseKeepsThePlainNotice() =
+        withGlasses(activityStarted = false) { firmware, owner, _ ->
+            failPage(firmware, owner, networkFailure = false)
+            assertEquals(listOf(context.getString(R.string.glasses_notice_voice_unavailable)), notices())
+        }
+
+    // A voice gateway that cannot connect gets the hint whenever access is missing: voice sessions do not
+    // classify their errors.
+    @Test
+    @Config(shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class])
+    fun aGatewayThatCannotConnectWithoutLocalNetworkAccessHintsAtIt() {
+        val manifest =
+            TestHttp(scheduler) { request ->
+                if (request.url.encodedPath == "/.well-known/gomode.json") {
+                    200 to
+                        """{"service":"fixture","apiVersion":1,"webShell":{"bridgeVersion":3,"toolGroups":[],""" +
+                        """"voiceGateway":{"required":false,"url":"/"}}}"""
+                } else {
+                    503 to ""
+                }
+            }
+        val gateway = TestHttp(scheduler) { throw SocketTimeoutException("connect timed out") }
+        withGlasses(
+            activityStarted = false,
+            serviceURL = "https://service.test/",
+            settingsClient = ServiceSettingsClient(manifest.client(credentialedHTTPClient)),
+            gatewayClient = gateway.client(voiceGatewayHTTPClient),
+        ) { firmware, owner, _ ->
+            shadowOf(context).denyPermissions(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            pages.start()
+            val page =
+                pages.state
+                    .first { it.entries.isNotEmpty() }
+                    .entries.values
+                    .single()
+            page.state.first { it.bootstrap is ServiceBootstrapState.Ready }
+            page.bearerStore.onNavigation(page.key.url)
+            assertTrue(
+                page.bearerStore.receive(Uri.parse(page.key.url), true, page.key.url, """{"bearerToken":"fixture"}"""),
+            )
+            page.updateLoad(WebShellLoadState.Ready)
+            firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
+            // The start waits for a frontend preparation that begins after it asks.
+            runUntil("No frontend preparation") { "FRONTEND" in preparations() }
+            completeFrontendPreparation(page)
+            runUntil("No notice") { !owner.busy }
+            assertEquals(listOf("/api/voicegateway/v3/voice/choices"), gateway.requests.map { it.url.encodedPath })
+            assertEquals(
+                listOf(context.getString(R.string.glasses_notice_voice_unavailable_local_network)),
+                notices(),
+            )
+        }
+    }
+
+    // Pages hop through the main looper; each round runs what is due there and in test time, without advancing it.
+    private fun TestScope.runUntil(
+        failure: String,
+        done: () -> Boolean,
+    ) {
+        repeat(1_000) {
+            if (done()) return
+            runCurrent()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        fail(failure)
+    }
+
+    private suspend fun TestScope.failPage(
+        firmware: FakeG2Firmware,
+        owner: GlassesVoiceOwner,
+        networkFailure: Boolean,
+    ) {
+        shadowOf(context).denyPermissions(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
+        runCurrent()
+        assertTrue(owner.busy)
+        pages.entries.values
+            .single()
+            .updateLoad(WebShellLoadState.Failed("net::ERR_CONNECTION_TIMED_OUT", networkFailure = networkFailure))
+        runCurrent()
+        assertFalse(owner.busy)
+    }
+
     // As the double tap does, the wake word starts a session, which fails at once here.
     @Test
     fun theWakeWordStartsASession() =
@@ -186,6 +310,14 @@ class GlassesVoiceOwnerTest {
             glasses.claimVoice(call, false)
         }
 
+    // The page preparation stages the start logged.
+    private fun preparations() =
+        ShadowLog
+            .getLogsForTag(GLASSES_LOG_TAG)
+            .map { it.msg }
+            .filter { it.startsWith(PREPARATION_LOG) }
+            .map { it.removePrefix(PREPARATION_LOG) }
+
     // The notices the glasses were asked to show, from GlassesOwner.notify's log.
     private fun notices() =
         ShadowLog
@@ -204,12 +336,16 @@ class GlassesVoiceOwnerTest {
     // the actions that reach the shell.
     private fun withGlasses(
         activityStarted: Boolean,
+        serviceURL: String = "https://example.test",
+        settingsClient: ServiceSettingsClient = ServiceSettingsClient(),
+        gatewayClient: OkHttpClient = voiceGatewayHTTPClient,
         body: suspend TestScope.(FakeG2Firmware, GlassesVoiceOwner, List<GlassesAction>) -> Unit,
     ) = runTest {
         // Settings publish in the test's background scope, in the test's time.
         repository = SettingsRepository(MemoryPreferences(), backgroundScope)
-        ServiceShellOwner(context, repository, glassesExtensions = { null }).use { pages ->
-            repository.addService("Saved server", "https://example.test")
+        ServiceShellOwner(context, repository, glassesExtensions = { null }, settingsClient).use { shellPages ->
+            pages = shellPages
+            repository.addService("Saved server", serviceURL)
             repository.updateSavedVoiceSetup(null) {
                 it.copy(preference = it.preference.copy(mode = VoiceSetupMode.FOLLOW_GATEWAY))
             }
@@ -235,6 +371,7 @@ class GlassesVoiceOwnerTest {
                     glasses,
                     VoiceIssues(),
                     MutableStateFlow(activityStarted),
+                    gatewayClient,
                 )
             try {
                 val shell = mutableListOf<GlassesAction>()

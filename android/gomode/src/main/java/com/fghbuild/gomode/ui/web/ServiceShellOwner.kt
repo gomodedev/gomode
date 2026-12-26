@@ -14,7 +14,9 @@ package com.fghbuild.gomode.ui.web
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.net.Network
 import android.os.SystemClock
+import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
@@ -24,6 +26,7 @@ import com.fghbuild.gomode.service.ServiceReadiness
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import com.fghbuild.gomode.ui.fetchBootstrapState
+import com.fghbuild.gomode.ui.mayBeLocalNetworkBlock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -33,10 +36,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -48,6 +54,14 @@ private const val LOW_MEMORY_LIVE_PAGE_CAP = 1
 private const val MIB = 1024 * 1024
 
 internal enum class ServiceCallStage { PAGE, SIGN_IN, TOOLS, FRONTEND }
+
+// What shows that a failed page may now load.
+private data class Evidence(
+    val network: Network?,
+    val load: WebShellLoadState,
+    val reachable: Boolean,
+    val localNetworkGranted: Boolean,
+)
 
 internal data class ServiceShellSnapshot(
     val settings: SettingsState,
@@ -71,11 +85,36 @@ internal class ServiceShellOwner(
 
     private var settingsJob: Job? = null
     private val networkMonitor = DefaultNetworkMonitor(context)
+
+    /** The default network once [start] runs; null without one. */
+    val network: StateFlow<Network?> get() = networkMonitor.network
+
+    // A grant of local network access unblocks every connection it held, like a new route.
+    private val localNetworkAccess = (context.applicationContext as GoModeApplication).localNetworkAccess
+    private val localNetworkGranted = localNetworkAccess.granted
     private val activityManager = context.getSystemService(ActivityManager::class.java)
 
     // Set by TRIM_MEMORY_UI_HIDDEN until a page shows again; hidden pages are then discarded as they freeze.
     private var uiHidden = false
     private var freezeCheck: Job? = null
+
+    /**
+     * Whether a car call or glasses voice start that failed gets the local network hint: only while access is
+     * missing and the phone has a network. A failure while the page loads, signs in, or prepares its tools or
+     * frontend gets it when the page's own failure is one mayBeLocalNetworkBlock classifies. A failure to connect
+     * to the voice gateway always gets it: voice sessions do not classify their errors, and the hint only names a
+     * possible cause. Reads the grant only after a failure, so a start that connects pays nothing.
+     */
+    fun voiceStartMayBeLocalNetworkBlock(
+        settings: SettingsState?,
+        gateway: Boolean,
+    ): Boolean {
+        localNetworkAccess.refresh()
+        if (localNetworkGranted.value || network.value == null) return false
+        if (gateway) return true
+        val key = settings?.let { ServiceShellKey(it.activeServiceId, it.activeServiceURL) } ?: return false
+        return entries[key]?.state?.value?.mayBeLocalNetworkBlock() == true
+    }
 
     // Cold dial construction must not start page/network work before Telecom ownership.
     fun start() {
@@ -89,6 +128,11 @@ internal class ServiceShellOwner(
                     previous = network
                     catalog.networkChanged(network != null)
                 }
+            }
+        }
+        scope.launch {
+            localNetworkGranted.drop(1).filter { it }.collect {
+                catalog.networkChanged(networkMonitor.network.value != null)
             }
         }
         reconcile(settingsRepository.settings.value)
@@ -119,25 +163,41 @@ internal class ServiceShellOwner(
                 var previous = networkMonitor.network.value
                 var previousLoad = entry.state.value.load
                 var previousReachable = entry.state.value.bootstrap is ServiceBootstrapState.Ready
+                var previousGranted = localNetworkGranted.value
                 var recovered = false
                 combine(
                     networkMonitor.network,
                     entry.state.map { it.load }.distinctUntilChanged(),
                     entry.state.map { it.bootstrap is ServiceBootstrapState.Ready }.distinctUntilChanged(),
-                ) { network, load, reachable -> Triple(network, load, reachable) }
-                    .collect { (network, load, reachable) ->
+                    localNetworkGranted,
+                ) { network, load, reachable, granted -> Evidence(network, load, reachable, granted) }
+                    .collect { (network, load, reachable, granted) ->
                         // A load that completes after the evidence has used it.
                         if (load != previousLoad && load == WebShellLoadState.Ready) recovered = false
                         // A new route or a newly validated settings fetch shows the service may now load.
                         // The fetch retries transient failures, so it also covers a first page load that
                         // failed at process start on an unchanged route.
-                        if ((network != previous && network != null) || (reachable && !previousReachable)) {
+                        val newlyGranted = granted && !previousGranted
+                        if ((network != previous && network != null) ||
+                            (reachable && !previousReachable) ||
+                            newlyGranted
+                        ) {
                             recovered = true
                             entry.resetAutomaticRetryBudget()
+                        }
+                        // A connect that Android blocked keeps waiting on TCP's own retransmission after the
+                        // grant, so a load still in flight restarts instead of finishing tens of seconds later.
+                        if (newlyGranted &&
+                            network != null &&
+                            entry.state.value.pageRequested &&
+                            (load == WebShellLoadState.Loading || load == WebShellLoadState.Reconnecting)
+                        ) {
+                            entry.reloadWeb()
                         }
                         previous = network
                         previousLoad = load
                         previousReachable = reachable
+                        previousGranted = granted
                         // The failure can arrive after the evidence. Each piece of evidence authorizes one
                         // retry, so an unreachable host is not reloaded repeatedly.
                         if (network != null &&
@@ -151,10 +211,12 @@ internal class ServiceShellOwner(
             }
             launch {
                 var previousReload: Int? = null
+                // A grant restarts a fetch that waits out its backoff.
                 combine(
                     entry.state.map { it.bootstrapReloadToken }.distinctUntilChanged(),
                     networkMonitor.network,
-                ) { reload, network -> reload to network }.collectLatest { (reload, network) ->
+                    localNetworkGranted,
+                ) { reload, network, _ -> reload to network }.collectLatest { (reload, network) ->
                     if (network != null &&
                         entry.key.url.isNotBlank() &&
                         (previousReload != reload || entry.state.value.bootstrap !is ServiceBootstrapState.Ready)

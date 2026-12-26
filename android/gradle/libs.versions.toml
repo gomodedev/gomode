@@ -24,8 +24,8 @@ kotlinxCoroutines = "1.11.0"
 robolectric = "4.18.1"
 # Robolectric maps a test's targetSdk to this Android runtime jar. The Robolectric test modules
 # resolve the jar through Gradle and hand it to Robolectric's offline resolver, so the entry must
-# match both the Robolectric version above and the modules' targetSdk (API 36).
-robolectricAndroidAll = "16-robolectric-13921718-2-i7"
+# match both the Robolectric version above and the modules' targetSdk (API 37).
+robolectricAndroidAll = "17-robolectric-16653203-i7"
 streamWebrtc = "1.3.10"
 webkit = "1.18.0"
 credentials = "1.6.0"

@@ -25,6 +25,7 @@ import com.fghbuild.gomode.glasses.holdProcessWhileLinked
 import com.fghbuild.gomode.glasses.showPhoneNotifications
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
+import com.fghbuild.gomode.service.LocalNetworkAccess
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.gomode.voice.CallAudioRoute
 import com.fghbuild.gomode.voice.CarDialVoiceOwner
@@ -81,6 +82,9 @@ class GoModeApplication :
     internal val modelDownloads by modelDownloadsDelegate
     private val modelLoadDiagnosticsDelegate = lazy { LocalModelLoadDiagnostics(this) }
     internal val modelLoadDiagnostics by modelLoadDiagnosticsDelegate
+
+    // Whether Android lets the app reach the local network; see LocalNetworkAccess.
+    internal val localNetworkAccess by lazy { LocalNetworkAccess(this) }
 
     // The shell's voice problems, across sessions and Activities; see VoiceIssues.
     internal val voiceIssues = VoiceIssues()

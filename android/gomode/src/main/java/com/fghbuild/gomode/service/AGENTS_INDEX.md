@@ -4,6 +4,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 
 - `CredentialedHTTPClient.kt`: Provides an HTTP client that keeps manually supplied service credentials on the original request.
 - `DefaultNetworkMonitor.kt`: Tracks the default route this app can use, without requiring public Internet validation for local services.
+- `LocalNetworkAccess.kt`: Tracks whether Android lets the app reach the local network: ACCESS_LOCAL_NETWORK on API 37 and later.
 - `ModelContext.kt`: Joins server-owned model texts within budgets and bounds Unicode text; no envelopes reach the model.
 - `ServiceCatalog.kt`: Owns retained-service discovery, background alerts, conversation-scoped context streams, and tool routing.
 - `ServiceCatalogTools.kt`: Stable shell tools discover and dispatch the active service's tools without changing model declarations.

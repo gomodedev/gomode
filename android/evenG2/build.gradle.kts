@@ -32,7 +32,7 @@ android {
 
     // Robolectric reads the merged manifest; match the app's targetSdk so all test modules share one SDK jar.
     testOptions {
-        targetSdk = 36
+        targetSdk = 37
         unitTests.isIncludeAndroidResources = true
     }
 

@@ -15,7 +15,7 @@ android {
     defaultConfig {
         applicationId = "com.fghbuild.gomode.cardialfixture"
         minSdk = 33
-        targetSdk = 36
+        targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {

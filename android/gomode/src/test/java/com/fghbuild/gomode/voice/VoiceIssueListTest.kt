@@ -35,6 +35,7 @@ class VoiceIssueListTest {
     val composeRule = LoadTolerantComposeRule()
 
     private val issues = VoiceIssues()
+    private var appSettingsOpened = 0
 
     @Test
     fun aFieldProblemOfAnotherOriginIsStale() {
@@ -139,6 +140,27 @@ class VoiceIssueListTest {
     }
 
     @Test
+    fun onlyAProblemThatAppSettingsMayRecoverOffersThem() {
+        issues.raise(VoiceIssueKey.CONNECTION, "Gateway unavailable")
+        showPanel()
+        composeRule.onNodeWithTag("gomode-voice-issue-app-settings").assertDoesNotExist()
+        issues.raise(VoiceIssueKey.CAR_CALL, "Service page unavailable.", appSettings = true)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("gomode-voice-issue-app-settings").assertCountEquals(1)
+        composeRule.onNodeWithTag("gomode-voice-issue-app-settings").performClick()
+        assertEquals(1, appSettingsOpened)
+    }
+
+    // Above keyguard the settings cannot open, so the shell passes no callback and the control hides.
+    @Test
+    fun withoutACallbackTheAppSettingsControlHides() {
+        issues.raise(VoiceIssueKey.CAR_CALL, "Service page unavailable.", appSettings = true)
+        showPanel(openAppSettings = false)
+        composeRule.onNodeWithTag("gomode-voice-issue-message", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("gomode-voice-issue-app-settings").assertDoesNotExist()
+    }
+
+    @Test
     fun aSettingsFieldProblemIsListedOnlyWhileSettingsAreHidden() {
         issues.raise(VoiceIssueKey.SAVE_SPEECH, "Unable to save speech: disk full")
         val hide = issues.showSettings()
@@ -157,7 +179,7 @@ class VoiceIssueListTest {
             .map { node -> node.config[SemanticsProperties.Text].joinToString("") { it.text } }
 
     // Lists and dismisses like the shell: the X resolves every listed problem.
-    private fun showPanel() {
+    private fun showPanel(openAppSettings: Boolean = true) {
         composeRule.setContent {
             val state by issues.state.collectAsState()
             GoModeTheme {
@@ -174,6 +196,7 @@ class VoiceIssueListTest {
                     canCycleApps = false,
                     issues = state.listed,
                     onDismissIssues = { issues.resolve(*state.listed.map { it.key }.toTypedArray()) },
+                    onOpenAppSettings = if (openAppSettings) ({ appSettingsOpened++ }) else null,
                 )
             }
         }

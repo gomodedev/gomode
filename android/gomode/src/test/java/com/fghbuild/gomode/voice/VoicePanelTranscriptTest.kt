@@ -61,6 +61,7 @@ class VoicePanelTranscriptTest {
                     canCycleApps = false,
                     issues = emptyList(),
                     onDismissIssues = {},
+                    onOpenAppSettings = {},
                     glassesConnected = glassesConnected,
                 )
             }
