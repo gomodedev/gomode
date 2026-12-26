@@ -1,13 +1,12 @@
 // Compose tests for when the voice panel opens its transcript: on session start, unless glasses show it.
 package com.fghbuild.gomode.voice
 
-import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import com.fghbuild.gomode.LoadTolerantComposeRule
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import org.junit.Rule
 import org.junit.Test
@@ -17,7 +16,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class VoicePanelTranscriptTest {
     @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>()
+    val composeRule = LoadTolerantComposeRule()
 
     private val voiceState = mutableStateOf(VoiceState())
 

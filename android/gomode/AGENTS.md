@@ -86,6 +86,7 @@ them to `e2e/screenshots/glasses/`. Add a scene there with each new glasses
 animation.
 Put Compose tests that need no real WebView, audio, Telecom, or system UI under
 `src/test` with Robolectric; use `@GraphicsMode(NATIVE)` when they measure text.
+Create their rule with `LoadTolerantComposeRule()`, whose waits tolerate a starved host.
 When a unit test's `runTest` times out, its standard error in
 `build/test-results/testDebugUnitTest/` lists every live coroutine and where it suspended.
 

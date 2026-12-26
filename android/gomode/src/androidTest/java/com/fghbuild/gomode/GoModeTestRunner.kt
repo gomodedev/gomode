@@ -18,6 +18,8 @@ import org.junit.runner.notification.RunListener
 
 class GoModeTestRunner : AndroidJUnitRunner() {
     override fun onCreate(arguments: Bundle) {
+        // runTest's wall-time budget, which android/build.gradle.kts sets for the JVM tests.
+        System.setProperty("kotlinx.coroutines.test.default_timeout", "3m")
         val listeners =
             listOfNotNull(
                 arguments.getString("listener"),

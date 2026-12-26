@@ -16,7 +16,6 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -63,7 +62,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(RobolectricTestRunner::class)
 class VoiceChoicesSettingsTest {
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = LoadTolerantComposeRule()
 
     // Publishes settings on the compose rule's test scheduler, whose current tasks its waits run. runTest only runs
     // the bodies' writes, which never wait for publication.
@@ -546,13 +545,13 @@ class VoiceChoicesSettingsTest {
                 server.respond(MockResponse().setBody(manifest))
                 server.respond(MockResponse().setBody(catalog))
                 composeRule.runOnIdle { token.value = "rotated" }
-                composeRule.waitUntil(10_000) { server.discoveryRequests >= 4 }
+                composeRule.waitUntil { server.discoveryRequests >= 4 }
                 waitForTag("gomode-speaking-voice-save-error")
                 waitForTag("gomode-voice-setup-error")
                 assertEquals(2, issues.state.value.entries.size)
                 repository.switchService(other)
                 // The other service lists no voices, so its settings never compose the speaking voice picker.
-                composeRule.waitUntil(10_000) {
+                composeRule.waitUntil {
                     issues.state.value.entries
                         .isEmpty()
                 }
@@ -612,7 +611,7 @@ class VoiceChoicesSettingsTest {
     }
 
     private fun waitForTag(tag: String) {
-        composeRule.waitUntil(10_000) { composeRule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+        composeRule.waitUntil { composeRule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun stage(tag: String): SemanticsNodeInteraction = composeRule.onNodeWithTag(tag).performScrollTo()

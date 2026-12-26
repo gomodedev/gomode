@@ -4,7 +4,6 @@ package com.fghbuild.gomode
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 import android.view.ViewGroup
-import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
@@ -39,7 +38,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.isSelected
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -87,7 +85,7 @@ import java.util.Locale
 @Config(qualifiers = "w411dp-h914dp-280dpi")
 class VoiceSettingsTest {
     @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>()
+    val composeRule = LoadTolerantComposeRule()
 
     // Publishes settings on the compose rule's test scheduler, whose current tasks its waits run.
     private val settingsScope =
@@ -599,7 +597,7 @@ class VoiceSettingsTest {
             .performScrollTo()
             .assertIsEnabled()
             .performTextReplacement("fr-CA")
-        composeRule.waitUntil(5000) { repository.settings.value.voiceLanguageTag == "fr-CA" }
+        composeRule.waitUntil { repository.settings.value.voiceLanguageTag == "fr-CA" }
         composeRule.runOnIdle { active.value = true }
         composeRule.onNodeWithTag("gomode-voice-language").assertIsNotEnabled()
     }
@@ -632,7 +630,7 @@ class VoiceSettingsTest {
         create.assertIsNotEnabled()
         composeRule.runOnIdle { active.value = false }
         create.performClick()
-        composeRule.waitUntil(5000) { repository.settings.value.services.size == 2 }
+        composeRule.waitUntil { repository.settings.value.services.size == 2 }
     }
 
     @Test

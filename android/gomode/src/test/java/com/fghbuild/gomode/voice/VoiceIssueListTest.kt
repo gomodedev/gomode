@@ -2,7 +2,6 @@
 package com.fghbuild.gomode.voice
 
 import android.graphics.Bitmap
-import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -12,11 +11,11 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import com.fghbuild.gomode.LoadTolerantComposeRule
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -33,7 +32,7 @@ private val CAPTURE_DIR = File("build/voice-issues")
 @RunWith(RobolectricTestRunner::class)
 class VoiceIssueListTest {
     @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>()
+    val composeRule = LoadTolerantComposeRule()
 
     private val issues = VoiceIssues()
 
