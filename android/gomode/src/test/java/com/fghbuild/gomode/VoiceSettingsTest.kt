@@ -102,7 +102,7 @@ class VoiceSettingsTest {
         val repository = SettingsRepository(MemoryPreferences(), settingsScope)
         val readyID: String
         val loadingID: String
-        val longURL = "https://development.giraffe-cobra.example.net"
+        val longURL = "https://development.long-service-name.example.net"
         runBlocking {
             readyID = repository.addService("Quick", "https://quick.example.net")
             loadingID = repository.addService("Documents", longURL)
