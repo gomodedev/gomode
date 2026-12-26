@@ -5,13 +5,16 @@
 package oauthserver
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -86,7 +89,7 @@ func testStorePublicationFailure(t *testing.T) {
 	})
 	t.Run("after publication", func(t *testing.T) {
 		if os.Geteuid() == 0 {
-			runUnprivilegedPublicationTest(t)
+			runUnprivileged(t)
 			return
 		}
 		for _, operation := range []string{"consume credentials", "revoke authority"} {
@@ -149,9 +152,29 @@ func testStorePublicationFailure(t *testing.T) {
 	})
 }
 
-// Root bypasses mode checks. Run only the real permission-fault subtest in an
+// blockStoreSave makes each later save of path fail before publication while
+// path stays readable. Root bypasses mode checks, so it reports false after
+// rerunning t as nobody; the caller then returns.
+func blockStoreSave(t *testing.T, path string) bool {
+	if os.Geteuid() == 0 {
+		runUnprivileged(t)
+		return false
+	}
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // Read/search without write keeps path readable and rejects staging.
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // Restore private directory access for test cleanup.
+			t.Error(err)
+		}
+	})
+	return true
+}
+
+// Root bypasses mode checks. Rerun only t, a real permission-fault test, in an
 // isolated copy of this go-test-owned executable as the system nobody account.
-func runUnprivilegedPublicationTest(t *testing.T) {
+func runUnprivileged(t *testing.T) {
 	nobody, err := user.Lookup("nobody")
 	if err != nil {
 		t.Fatal(err)
@@ -195,12 +218,21 @@ func runUnprivilegedPublicationTest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.CommandContext(t.Context(), path, "-test.run=^TestStore$/^native_publication_failure$/^after_publication$", "-test.count=1") //nolint:gosec // Runs only this test-owned executable with fixed test arguments.
-	// This fixed subtest uses only fresh temporary state, with no package-relative fixtures.
+	names := strings.Split(t.Name(), "/")
+	for i, name := range names {
+		names[i] = "^" + regexp.QuoteMeta(name) + "$"
+	}
+	cmd := exec.CommandContext(t.Context(), path, "-test.run="+strings.Join(names, "/"), "-test.count=1", "-test.v") //nolint:gosec // Runs only this test-owned executable with fixed test arguments.
+	// The rerun test uses only fresh temporary state, with no package-relative fixtures.
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "TMPDIR="+dir)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("unprivileged publication fault: %v\n%s", err, out)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("unprivileged rerun: %v\n%s", err, out)
+	}
+	// A pattern that matches no test exits 0, so require the rerun's own pass line.
+	if !bytes.Contains(out, []byte("--- PASS: "+t.Name()+" (")) {
+		t.Fatalf("unprivileged rerun did not run %s:\n%s", t.Name(), out)
 	}
 }

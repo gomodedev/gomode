@@ -296,6 +296,12 @@
   `node_modules/@gomodedev/gomode` link resolves Go Mode's own imports from the package's real directory, so
   pnpm's isolated layout finds `uqr` without a direct host dependency.
 
+- On first start, `oauthserver.NewServer` saves a version 5 OAuth state file as version 6; a downgrade to a
+  release before v0.7.0 can no longer read it. When the save fails, the server logs `migrate oauth state` and
+  serves the converted state. Android rewrites settings saved before v0.4.0 (`VOICE_MODE`,
+  `ON_DEVICE_VOICE_ENGINE`, `VOICE_CHOICES`, and the former LFM model names) to the current keys on first start;
+  a downgrade to a release before v0.4.0 can no longer read them. When the rewrite fails, Android logs it and
+  reads the former settings as saved.
 - Building Go Mode now requires Go 1.27.5 or later. Upgrade the Go toolchain on hosts that disable automatic toolchain downloads.
 - Voice gateway v2 and v3 negotiate JSON on `GET /voice/info` and `GET /voice/choices` under their versioned
   prefixes, and on the ticket routes: v2 `POST /voice/text/ticket` and v3 `POST /voice/session/ticket`. Custom

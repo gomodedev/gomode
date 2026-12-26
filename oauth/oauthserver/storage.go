@@ -123,6 +123,9 @@ type Store struct {
 	currentSigningKID      string
 
 	path string
+	// stale reports that path holds a version older than [storeVersion]. A
+	// committed save clears it.
+	stale bool
 }
 
 func newEmptyStore(path string) *Store {
@@ -132,7 +135,8 @@ func newEmptyStore(path string) *Store {
 }
 
 // LoadStore loads durable OAuth state from path. Existing files must use version 6
-// or version 5, which migrates to version 6 on the next save; missing files start an empty store.
+// or version 5, which converts to version 6 in memory; missing files start an empty store.
+// LoadStore never writes: [NewServer], which owns path, saves a converted store as version 6.
 func LoadStore(path string) (store *Store, err error) {
 	store = newEmptyStore(path)
 	if path == "" {
@@ -162,6 +166,7 @@ func LoadStore(path string) (store *Store, err error) {
 			return nil, fmt.Errorf("parse oauth state: %w", err)
 		}
 		file = migrateV5(&old)
+		store.stale = true
 	case storeVersion:
 		if err := json.Unmarshal(data, &file); err != nil {
 			return nil, fmt.Errorf("parse oauth state: %w", err)
@@ -194,50 +199,8 @@ func LoadStore(path string) (store *Store, err error) {
 func (s *Store) Save() error {
 	s.ensureMaps()
 	file := s.snapshot()
-	_, err := persistStore(s, &file)
+	_, err := s.persist(&file)
 	return err
-}
-
-// persistStore reports namespace publication separately from durability errors so a
-// consumed credential cannot be restored in memory after its new state is visible.
-func persistStore(s *Store, file *storeState) (committed bool, err error) {
-	if s.path == "" {
-		return true, nil
-	}
-	disk := file.disk()
-	data, err := json.Marshal(&disk, jsontext.WithIndent("  "))
-	if err != nil {
-		return false, fmt.Errorf("marshal oauth state: %w", err)
-	}
-	data = append(data, '\n')
-	dir := filepath.Dir(s.path)
-	tmp, err := createStoreTemp(dir)
-	if err != nil {
-		return false, fmt.Errorf("create oauth state temporary file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	defer func() {
-		if !committed {
-			if removeErr := os.Remove(tmpPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-				err = errors.Join(err, removeErr)
-			}
-		}
-	}()
-
-	if _, err := tmp.Write(data); err != nil {
-		return false, errors.Join(fmt.Errorf("write oauth state: %w", err), tmp.Close())
-	}
-	if err := tmp.Sync(); err != nil {
-		return false, errors.Join(fmt.Errorf("sync oauth state: %w", err), tmp.Close())
-	}
-	if err := tmp.Close(); err != nil {
-		return false, fmt.Errorf("close oauth state: %w", err)
-	}
-	committed, err = commitStore(tmpPath, s.path)
-	if err != nil {
-		return committed, fmt.Errorf("commit oauth state: %w", err)
-	}
-	return committed, nil
 }
 
 // Path returns the durable OAuth state path.
@@ -392,11 +355,56 @@ func (s *Store) transact(update func(*storeState) bool) error {
 	if !update(&next) {
 		return nil
 	}
-	committed, err := persistStore(s, &next)
+	committed, err := s.persist(&next)
 	if committed {
 		s.install(&next)
 	}
 	return err
+}
+
+// persist reports namespace publication separately from durability errors so a
+// consumed credential cannot be restored in memory after its new state is visible.
+func (s *Store) persist(file *storeState) (committed bool, err error) {
+	if s.path == "" {
+		return true, nil
+	}
+	disk := file.disk()
+	data, err := json.Marshal(&disk, jsontext.WithIndent("  "))
+	if err != nil {
+		return false, fmt.Errorf("marshal oauth state: %w", err)
+	}
+	data = append(data, '\n')
+	dir := filepath.Dir(s.path)
+	tmp, err := createStoreTemp(dir)
+	if err != nil {
+		return false, fmt.Errorf("create oauth state temporary file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer func() {
+		if !committed {
+			if removeErr := os.Remove(tmpPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				err = errors.Join(err, removeErr)
+			}
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		return false, errors.Join(fmt.Errorf("write oauth state: %w", err), tmp.Close())
+	}
+	if err := tmp.Sync(); err != nil {
+		return false, errors.Join(fmt.Errorf("sync oauth state: %w", err), tmp.Close())
+	}
+	if err := tmp.Close(); err != nil {
+		return false, fmt.Errorf("close oauth state: %w", err)
+	}
+	committed, err = commitStore(tmpPath, s.path)
+	if committed {
+		s.stale = false
+	}
+	if err != nil {
+		return committed, fmt.Errorf("commit oauth state: %w", err)
+	}
+	return committed, nil
 }
 
 func (s *Store) snapshot() storeState {

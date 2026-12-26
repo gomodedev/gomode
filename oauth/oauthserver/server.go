@@ -271,6 +271,14 @@ func NewServer(c ServerConfig) (*Server, error) { //nolint:gocritic // ServerCon
 		releaseStore()
 		return nil, fmt.Errorf("contain oauth resource state: %w", err)
 	}
+	// A store that nothing above rewrote migrates on open. The converted state
+	// already serves requests, so a failed save leaves the older file readable
+	// and only logs.
+	if state.stale {
+		if err := state.Save(); err != nil {
+			c.Log.WarnContext(context.Background(), "migrate oauth state", "path", state.path, "err", err)
+		}
+	}
 	var clientMetadata *clientMetadataResolver
 	if c.RefreshTokenStorePath != "" {
 		clientMetadata = newClientMetadataResolver(c.ClientMetadataNetwork, c.ClientMetadataRootCAs)

@@ -129,6 +129,25 @@ func testStorePublicationFailure(t *testing.T) {
 	}
 }
 
+// blockStoreSave makes each later save of path fail at replacement while path
+// stays readable: a handle that withholds delete sharing denies the rename.
+func blockStoreSave(t *testing.T, path string) bool {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := windows.CloseHandle(h); err != nil {
+			t.Error(err)
+		}
+	})
+	return true
+}
+
 func setTestDACL(t *testing.T, path, sddl string) {
 	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {

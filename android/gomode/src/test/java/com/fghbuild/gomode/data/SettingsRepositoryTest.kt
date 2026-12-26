@@ -526,27 +526,66 @@ class SettingsRepositoryTest {
             }
         }
 
+    // Former voice keys that a cloud user saved, and a removed LFM name.
+    private fun saveFormerSettings(prefs: MutablePreferences) {
+        prefs[stringPreferencesKey("VOICE_MODE")] = "DEVICE"
+        prefs[stringPreferencesKey("ON_DEVICE_VOICE_ENGINE")] = "LOCAL_LLM"
+        prefs[stringPreferencesKey("VOICE_CHOICES")] = """{"https://first.example":{"text":"remote"}}"""
+        prefs[stringPreferencesKey("LOCAL_LLM_MODEL")] = "LFM_2_5_1_2B"
+    }
+
+    private fun assertFormerSettingsRead(state: SettingsState) {
+        assertEquals(SettingsLoadState.Ready, state.loadState)
+        assertEquals(
+            VoiceSetupPreference(mode = VoiceSetupMode.SEPARATE_STAGES, languageModel = VoiceLanguageModel.LOCAL_LLM),
+            state.voiceSetup,
+        )
+        assertEquals(
+            mapOf("https://first.example" to GatewayVoiceSetup(separateStagesChoiceID = "remote")),
+            state.gatewayVoiceSetups,
+        )
+        assertEquals(LocalLlmModel.LFM_3_1_7B_64K, state.localLlmModel)
+    }
+
     @Test
-    fun `the first voice setup write replaces the former keys`() =
+    fun `the first read rewrites the former keys to the current ones`() =
         runTest {
             val store = MemoryPreferences()
-            store.edit { prefs ->
-                prefs[stringPreferencesKey("VOICE_MODE")] = "DEVICE"
-                prefs[stringPreferencesKey("ON_DEVICE_VOICE_ENGINE")] = "LOCAL_LLM"
-                prefs[stringPreferencesKey("VOICE_CHOICES")] = """{"https://first.example":{"text":"remote"}}"""
-            }
-            val repository = open(store)
-            repository.awaitSettings("migrated") { it.loadState == SettingsLoadState.Ready }
-            repository.updateSpeechModel("https://second.example", SpeechStage.SYNTHESIS, "kokoro") { it }
+            store.edit(::saveFormerSettings)
+            var writes = 0
+            store.beforeWrite = { writes++ }
+            assertFormerSettingsRead(open(store).awaitSettings("migrated", loaded))
+            // One rewrite, then the car slot assignment.
+            assertEquals(2, writes)
             val prefs = store.data.first()
-            for (key in listOf("VOICE_MODE", "ON_DEVICE_VOICE_ENGINE", "VOICE_CHOICES")) {
-                assertNull(key, prefs[stringPreferencesKey(key)])
+            assertEquals(
+                setOf("VOICE_SETUP", "GATEWAY_VOICE_SETUPS", "LOCAL_LLM_MODEL", "CAR_CALLER_SLOTS"),
+                prefs.asMap().keys.mapTo(HashSet()) { it.name },
+            )
+            assertEquals("LFM_3_1_7B_64K", prefs[stringPreferencesKey("LOCAL_LLM_MODEL")])
+            assertFormerSettingsRead(open(store).awaitSettings("rewritten", loaded))
+        }
+
+    @Test
+    fun `a failed rewrite still reads the former keys`() =
+        runTest {
+            val store = MemoryPreferences()
+            store.edit(::saveFormerSettings)
+            val saved = store.data.first()
+            var failed = false
+            store.beforeWrite = {
+                if (!failed) {
+                    failed = true
+                    throw IOException("Disk full")
+                }
             }
-            val restored =
-                open(store).awaitSettings("rewritten") { it.loadState == SettingsLoadState.Ready }
-            assertEquals(VoiceLanguageModel.LOCAL_LLM, restored.voiceSetup.effectiveLanguageModel)
-            assertEquals("remote", restored.gatewayVoiceSetups["https://first.example"]?.separateStagesChoiceID)
-            assertEquals("kokoro", restored.gatewayVoiceSetups["https://second.example"]?.synthesisModelID)
+            assertFormerSettingsRead(open(store).awaitSettings("former keys", loaded))
+            assertTrue(failed)
+            val prefs = store.data.first()
+            for (key in listOf("VOICE_MODE", "ON_DEVICE_VOICE_ENGINE", "VOICE_CHOICES", "LOCAL_LLM_MODEL")) {
+                assertEquals(key, saved[stringPreferencesKey(key)], prefs[stringPreferencesKey(key)])
+            }
+            assertNull(prefs[stringPreferencesKey("VOICE_SETUP")])
         }
 
     @Test

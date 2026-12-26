@@ -17,11 +17,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +37,7 @@ import (
 	"github.com/gomodedev/gomode/internal/rsatest"
 	"github.com/gomodedev/gomode/internal/testlog"
 	"github.com/gomodedev/gomode/oauth"
+	v5 "github.com/gomodedev/gomode/oauth/oauthserver/data/v5"
 	v6 "github.com/gomodedev/gomode/oauth/oauthserver/data/v6"
 	"github.com/gomodedev/gomode/oauth/oauthverify"
 	"github.com/maruel/apisdkgen/apidto"
@@ -341,6 +344,50 @@ func TestServer(t *testing.T) {
 		if _, err := NewServer(*invalidPrefix); err == nil {
 			t.Fatal("NewServer accepted a dynamic client prefix in the CIMD namespace")
 		}
+	})
+
+	t.Run("version five store migrates on open", func(t *testing.T) {
+		t.Parallel()
+		t.Run("valid", func(t *testing.T) {
+			t.Parallel()
+			path := writeTestV5Store(t)
+			s := newTestServer(t, &ServerConfig{Log: testlog.New(t), RefreshTokenStorePath: path})
+			t.Cleanup(s.Close)
+			if v := readTestStoreVersion(t, path); v != storeVersion {
+				t.Fatalf("disk version after open = %d, want %d", v, storeVersion)
+			}
+			reloaded, err := LoadStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reloaded.Grants["v5-grant"].UserID != testUser().ID {
+				t.Fatalf("reloaded store = %+v", reloaded)
+			}
+		})
+		t.Run("error keeps the version five file", func(t *testing.T) {
+			t.Parallel()
+			path := writeTestV5Store(t)
+			if !blockStoreSave(t, path) {
+				return
+			}
+			var logs bytes.Buffer
+			cfg := &ServerConfig{Log: slog.New(slog.NewTextHandler(&logs, nil)), RefreshTokenStorePath: path}
+			applyTestServerDefaults(cfg)
+			s, err := NewServer(*cfg)
+			if err != nil {
+				t.Fatalf("NewServer: %v", err)
+			}
+			t.Cleanup(s.Close)
+			if s.state.Grants["v5-grant"].UserID != testUser().ID {
+				t.Fatalf("served store = %+v", s.state)
+			}
+			if v := readTestStoreVersion(t, path); v != 5 {
+				t.Fatalf("disk version after failed migration = %d, want 5", v)
+			}
+			if !strings.Contains(logs.String(), "migrate oauth state") {
+				t.Fatalf("migration failure not logged: %s", logs.String())
+			}
+		})
 	})
 
 	t.Run("legacy foreign-resource authorization state is contained on restart", func(t *testing.T) {
@@ -4054,6 +4101,48 @@ func (m *testSessionManager) FindUser(id string) (oauth.User, bool) {
 
 func (m *testSessionManager) EndSession(ctx context.Context, r *http.Request, u oauth.User) (redirectURL string) {
 	return m.endRedirect
+}
+
+// writeTestV5Store writes a private version 5 store holding the test signing
+// key and one grant for the test resource, so opening it changes nothing else.
+//
+// TODO: delete v5 once the first release tag that writes v6 is more than 90 days old.
+func writeTestV5Store(t *testing.T) string {
+	path := filepath.Join(t.TempDir(), "oauth.json")
+	// Save creates the file with private permissions on each platform.
+	if err := newEmptyStore(path).Save(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	user := testUser()
+	old := v5.Store{
+		Version:                5,
+		Clients:                map[string]v5.Client{"client": {ID: "client", RedirectURIs: []string{"https://client.example/callback"}, TokenEndpointAuthMethod: oauth.TokenEndpointAuthNone, CreatedAt: now}},
+		Grants:                 map[string]v5.Grant{"v5-grant": {ID: "v5-grant", UserID: user.ID, ClientID: "client", Resource: testResourceURL, Scope: "read", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}},
+		RefreshTokens:          map[string]v5.RefreshToken{"refresh": {GrantID: "v5-grant", UserID: user.ID, ClientID: "client", Resource: testResourceURL, Scope: "read", ExpiresAt: now.Add(time.Hour)}},
+		AccessTokenSigningKeys: []v5.SigningKey{{KID: "test-key", PrivateKeyPEM: string(testSigningKeyPEM)}},
+		CurrentSigningKID:      "test-key",
+	}
+	data, err := json.Marshal(&old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func readTestStoreVersion(t *testing.T, path string) int {
+	data, err := os.ReadFile(path) //nolint:gosec // path is test-controlled.
+	if err != nil {
+		t.Fatal(err)
+	}
+	var probe storeVersionProbe
+	if err := json.Unmarshal(data, &probe); err != nil {
+		t.Fatal(err)
+	}
+	return probe.Version
 }
 
 func testUser() oauth.User {

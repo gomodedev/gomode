@@ -18,8 +18,10 @@
 // A serialized setup without a mode decodes to it. The followed choice has its own field, so an
 // explicit all-in-one choice never replaces a followed language model; its serialized name is
 // followedChoiceID, and saved setups that name it allInOneChoiceID still decode to it.
-// Migration reads the former VOICE_MODE, ON_DEVICE_VOICE_ENGINE, and VOICE_CHOICES keys while
-// VOICE_SETUP is absent; the first voice setup write replaces them:
+// The first read rewrites the former VOICE_MODE, ON_DEVICE_VOICE_ENGINE, and VOICE_CHOICES keys to
+// VOICE_SETUP and GATEWAY_VOICE_SETUPS, and the former LFM names in LOCAL_LLM_MODEL to
+// LFM_3_1_7B_64K, in one write. When that write fails, the former keys still read as follows while
+// VOICE_SETUP is absent, and the first voice setup write replaces them:
 //
 // | Former value | Voice setup |
 // | --- | --- |
@@ -75,6 +77,7 @@ import kotlinx.serialization.json.JsonNames
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
+import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 
@@ -456,25 +459,30 @@ class SettingsRepository(
         val SYNTHESIS_VOICES = stringPreferencesKey("SYNTHESIS_VOICES")
         val VOICE_SETUP = stringPreferencesKey("VOICE_SETUP")
         val GATEWAY_VOICE_SETUPS = stringPreferencesKey("GATEWAY_VOICE_SETUPS")
-        val LEGACY_VOICE_CHOICES = stringPreferencesKey("VOICE_CHOICES")
-        val LEGACY_VOICE_MODE = stringPreferencesKey("VOICE_MODE")
         val VOICE_LANGUAGE_TAG = stringPreferencesKey("VOICE_LANGUAGE_TAG")
         val SHOW_REASONING = booleanPreferencesKey("SHOW_REASONING")
         val SERVER_TOOLS = stringPreferencesKey("SERVER_TOOLS")
         val SHOW_USAGE_STATS = booleanPreferencesKey("SHOW_USAGE_STATS")
         val SHOW_TRANSCRIPT_ON_GLASSES = booleanPreferencesKey("SHOW_TRANSCRIPT_ON_GLASSES")
         val SHOW_NOTIFICATIONS_ON_GLASSES = booleanPreferencesKey("SHOW_NOTIFICATIONS_ON_GLASSES")
-        val LEGACY_ON_DEVICE_VOICE_ENGINE = stringPreferencesKey("ON_DEVICE_VOICE_ENGINE")
         val LOCAL_LLM_MODEL = stringPreferencesKey("LOCAL_LLM_MODEL")
         val VOICE_AUDIO_DEVICE_TYPE = intPreferencesKey("VOICE_AUDIO_DEVICE_TYPE")
         val NOTIFICATION_BLOCKED_APPS = stringSetPreferencesKey("NOTIFICATION_BLOCKED_APPS")
+
+        // TODO: delete VOICE_CHOICES, VOICE_MODE, and ON_DEVICE_VOICE_ENGINE once the first release tag that
+        // writes VOICE_SETUP and GATEWAY_VOICE_SETUPS is more than 90 days old.
+        val LEGACY_VOICE_CHOICES = stringPreferencesKey("VOICE_CHOICES")
+        val LEGACY_VOICE_MODE = stringPreferencesKey("VOICE_MODE")
+        val LEGACY_ON_DEVICE_VOICE_ENGINE = stringPreferencesKey("ON_DEVICE_VOICE_ENGINE")
     }
 
     val settings: StateFlow<SettingsState> =
         dataStore.data
             // Persist assignments before publishing Ready, including for existing installations.
-            .onStart { dataStore.edit(::assignCarCallerSlots) }
-            .map { prefs ->
+            .onStart {
+                rewriteLegacySettings()
+                dataStore.edit(::assignCarCallerSlots)
+            }.map { prefs ->
                 val services = decodeServices(prefs)
                 val activeId = prefs[Keys.ACTIVE_SERVICE_ID] ?: services.firstOrNull()?.id ?: ""
                 val active = services.firstOrNull { it.id == activeId } ?: services.firstOrNull()
@@ -719,6 +727,31 @@ class SettingsRepository(
         }
     }
 
+    // Rewrites the former keys and names to the current ones in one edit, so they do not outlast
+    // their readers on an installation that never saves settings. A failed rewrite keeps them
+    // readable through the decoders below and only logs.
+    private suspend fun rewriteLegacySettings() {
+        try {
+            dataStore.edit { prefs ->
+                // TODO: delete VOICE_CHOICES, VOICE_MODE, and ON_DEVICE_VOICE_ENGINE once the first release tag
+                // that writes VOICE_SETUP and GATEWAY_VOICE_SETUPS is more than 90 days old.
+                if (Keys.LEGACY_VOICE_MODE in prefs ||
+                    Keys.LEGACY_ON_DEVICE_VOICE_ENGINE in prefs ||
+                    Keys.LEGACY_VOICE_CHOICES in prefs
+                ) {
+                    writeVoiceSetup(prefs, decodeVoiceSetup(prefs), decodeGatewayVoiceSetups(prefs))
+                }
+                // TODO: delete the former LOCAL_LLM_MODEL names once the first release tag that writes
+                // LFM_3_1_7B_64K is more than 90 days old.
+                if (prefs[Keys.LOCAL_LLM_MODEL] in LEGACY_LFM_3_MODEL_NAMES) {
+                    prefs[Keys.LOCAL_LLM_MODEL] = LocalLlmModel.LFM_3_1_7B_64K.name
+                }
+            }
+        } catch (e: IOException) {
+            Log.w(TAG, "Unable to rewrite former settings; reading them as saved", e)
+        }
+    }
+
     private fun decodeVoices(
         prefs: Preferences,
         key: Preferences.Key<String>,
@@ -833,6 +866,9 @@ class SettingsRepository(
     }
 
     // The former WebRTC family was cloud voice and the text family was device speech.
+    //
+    // TODO: delete VOICE_CHOICES once the first release tag that writes GATEWAY_VOICE_SETUPS is more than 90
+    // days old.
     private fun legacyGatewayVoiceSetups(prefs: Preferences): Map<String, GatewayVoiceSetup> =
         decodeOrNull(prefs, Keys.LEGACY_VOICE_CHOICES) { encoded ->
             val parsed = json.parseToJsonElement(encoded)
@@ -852,7 +888,7 @@ class SettingsRepository(
 
     private fun decodeLocalLlmModel(prefs: Preferences): LocalLlmModel =
         when (val saved = prefs[Keys.LOCAL_LLM_MODEL]) {
-            "LFM_2_5_1_2B", "LFM_2_5_2_6B", "LFM_3_1_7B" -> LocalLlmModel.LFM_3_1_7B_64K
+            in LEGACY_LFM_3_MODEL_NAMES -> LocalLlmModel.LFM_3_1_7B_64K
             else -> LocalLlmModel.entries.firstOrNull { it.name == saved }
         } ?: LocalLlmModel.GEMMA_4_E2B
 
@@ -886,7 +922,20 @@ class SettingsRepository(
         private const val GLASSES_KIND_HALO = "HALO"
         private const val GLASSES_KIND_EVEN_G2 = "EVEN_G2"
 
-        /** Maps the former voice mode and on-device engine values onto the voice setup. */
+        /**
+         * Former LOCAL_LLM_MODEL names that read as LFM_3_1_7B_64K.
+         *
+         * TODO: delete the former LOCAL_LLM_MODEL names once the first release tag that writes LFM_3_1_7B_64K is
+         * more than 90 days old.
+         */
+        private val LEGACY_LFM_3_MODEL_NAMES = setOf("LFM_2_5_1_2B", "LFM_2_5_2_6B", "LFM_3_1_7B")
+
+        /**
+         * Maps the former voice mode and on-device engine values onto the voice setup.
+         *
+         * TODO: delete VOICE_MODE and ON_DEVICE_VOICE_ENGINE once the first release tag that writes VOICE_SETUP is
+         * more than 90 days old.
+         */
         internal fun legacyVoiceSetup(
             mode: String?,
             engine: String?,
