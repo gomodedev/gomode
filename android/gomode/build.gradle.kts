@@ -140,6 +140,9 @@ class CoroutineDebugProbes(
 }
 
 tasks.withType<Test>().configureEach {
+    // Each test JVM pays 10-15 s of Robolectric sandbox and Compose warm-up. A second JVM cuts the suite's wall
+    // time by about a quarter; past two, that warm-up cancels the gain.
+    maxParallelForks = 2
     // AGP sets the classpath after this action runs.
     jvmArgumentProviders.add(CoroutineDebugProbes(files({ classpath })))
     dependsOn(stageRobolectricSdkJar)

@@ -1244,16 +1244,22 @@ class GlassesOwnerTest {
             phase.value = VoicePhase.CONNECTING
             finishGreeting()
             assertNotEquals(Shown.Clear, halo.shown().last())
+            // Halo draws each arc step as an image, so the test advances two turns, not minutes.
+            val turn = WAITING_STEP_MS * 8
             val greeted = halo.messages.size
-            advanceTimeBy(60_000)
+            advanceTimeBy(turn)
             runCurrent()
-            assertNotEquals("the arc keeps moving while voice connects", greeted, halo.messages.size)
+            val firstTurn = halo.messages.size
+            assertNotEquals("the arc moves while voice connects", greeted, firstTurn)
+            advanceTimeBy(turn)
+            runCurrent()
+            assertNotEquals("the arc keeps orbiting past a turn", firstTurn, halo.messages.size)
             assertNotEquals(Shown.Clear, halo.shown().last())
             phase.value = VoicePhase.READY
             runCurrent()
             assertEquals(Shown.Clear, halo.shown().last())
             val ready = halo.messages.size
-            advanceTimeBy(60_000)
+            advanceTimeBy(2 * turn)
             runCurrent()
             assertEquals("the arc stops once voice is ready", ready, halo.messages.size)
         }
