@@ -43,15 +43,4 @@ var SDKAPI = apispec.Config[string]{
 	APIDocTitle:        "Go Mode Service Discovery API Reference",
 	APIDocIntro: "Service-neutral JSON discovery manifest served publicly at `/.well-known/gomode.json` for Go Mode Android bootstrap. " +
 		"Clients must only accept `apiVersion` values they explicitly support and must require `webShell.bridgeVersion` to match the native bridge they implement.",
-	AcceptBreaks: apispec.AcceptedBreaks{
-		Tag: "v0.6.0",
-		Breaks: []string{
-			`type ConversationContext: field "dependencies" no longer accepts null`,
-			`type ErrorBody: removed`,
-			`type ErrorResponse: field "error" type changed from "ErrorBody" to "ErrorDetails"`,
-			`type ResourceDependency: field "uris" no longer accepts null`,
-			`type SkillGoMode: field "mcpServers" no longer accepts null`,
-			`type SkillMCPServer: field "tools" no longer accepts null`,
-		},
-	},
 }

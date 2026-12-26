@@ -27,8 +27,7 @@
 // user does not block and dismiss one when the user asks.
 //
 // The nativeVoiceToolNames are reserved: hosted MCP and frontend tools must use other names. Go Mode may
-// reserve a new native tool name at any time; rejecting a host tool or frontend registration that uses it is
-// not a breaking change under the root AGENTS.md versioning rule and needs no new version.
+// reserve a new native tool name at any time and then rejects a host tool or frontend registration that uses it.
 package com.fghbuild.gomode.voice
 
 import com.fghbuild.gomode.data.ServerTools
