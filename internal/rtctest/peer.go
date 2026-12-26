@@ -96,11 +96,24 @@ func (p *Peer) Close() error {
 	return err
 }
 
-// Flush waits until the remote end acknowledged what dc sent, for up to 2
-// seconds. Closing the peer connection drops the rest.
+// Flush waits until the remote end acknowledged what dc sent, until dc closes,
+// or for up to 2 seconds, whichever comes first. Closing the peer connection
+// drops the rest. A closed channel keeps its unacknowledged bytes in
+// BufferedAmount, so the close ends the wait. Flush replaces dc's OnClose and
+// OnBufferedAmountLow handlers.
 func Flush(dc *webrtc.DataChannel) {
-	for deadline := time.Now().Add(2 * time.Second); dc.BufferedAmount() != 0 && time.Now().Before(deadline); {
-		time.Sleep(time.Millisecond)
+	done := make(chan struct{})
+	var once sync.Once
+	end := func() { once.Do(func() { close(done) }) }
+	dc.SetBufferedAmountLowThreshold(0)
+	dc.OnBufferedAmountLow(end)
+	dc.OnClose(end)
+	if dc.BufferedAmount() == 0 {
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
 	}
 }
 
