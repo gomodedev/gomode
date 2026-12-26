@@ -5,8 +5,8 @@ package v5
 
 import "time"
 
-// TODO(2026-12-07): delete this package and its migration in oauthserver/storage.go once this
-// date has passed and two release tags contain v6.
+// TODO: delete this package and its migration in oauthserver/storage.go once the first release tag
+// that writes v6 is more than 90 days old.
 
 // SigningKey is the persisted OAuth access-token signing key.
 type SigningKey struct {

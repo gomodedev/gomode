@@ -500,7 +500,7 @@ type storeVersionProbe struct {
 // migrateV5 converts version 5, which holds RFC 3339 times, to version 6,
 // truncating each time to the millisecond.
 //
-// TODO(2026-12-07): delete this function once this date has passed and two release tags contain v6.
+// TODO: delete v5 once the first release tag that writes v6 is more than 90 days old.
 func migrateV5(old *v5.Store) v6.Store {
 	file := v6.Store{
 		Version:                storeVersion,
@@ -546,7 +546,7 @@ func migrateV5(old *v5.Store) v6.Store {
 
 // migrateV5Times converts a version 5 map of times to version 6.
 //
-// TODO(2026-12-07): delete this function with migrateV5.
+// TODO: delete v5 once the first release tag that writes v6 is more than 90 days old.
 func migrateV5Times(old map[string]time.Time) map[string]apidto.Time {
 	m := make(map[string]apidto.Time, len(old))
 	for k, t := range old {

@@ -145,7 +145,7 @@ class GoModeApplication :
         )
         // Recover the last load before settings can initiate another preparation.
         modelLoadDiagnostics
-        // TODO(2026-12-04): delete this cleanup once this date has passed and two release tags contain it.
+        // TODO: delete this cleanup once the first release tag that contains it is more than 90 days old.
         // Releases before it kept the five newest voice failures in this file; nothing reads or writes it now.
         scope.launch(Dispatchers.IO) { AtomicFile(File(noBackupFilesDir, "voice-errors.json")).delete() }
     }
