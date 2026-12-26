@@ -1914,9 +1914,10 @@ class ServiceCatalogTest {
                     catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.WAITING_FOR_SIGN_IN }
                     assertTrue(receiveAuth(entry, """{"authChanged":true,"nativeAccess":true}"""))
                     catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.READY }
+                    // Preparation sends both requests concurrently, so their arrival order varies.
                     assertEquals(
                         listOf("server/discover", "tools/list"),
-                        fixture.requests.map { it.getHeader("Mcp-Method") },
+                        fixture.requests.map { it.getHeader("Mcp-Method") }.sortedBy { it },
                     )
                     assertEquals("no preparation was abandoned", fixture.requests.size, built.get())
                 } finally {

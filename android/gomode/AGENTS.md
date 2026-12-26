@@ -94,4 +94,5 @@ When a unit test's `runTest` times out, its standard error in
 | Change | Required validation |
 | --- | --- |
 | Any Go Mode Android change | `make android-lint android-test` and applicable emulator instrumented tests |
+| Only `src/test` sources | `make fix verify` and the changed test classes |
 | Networking, SSE, service monitoring, WebView loading, settings, host-mode behavior, or native shell routing | Focused Robolectric tests, `make android-lint android-test`, and emulator instrumented coverage |
