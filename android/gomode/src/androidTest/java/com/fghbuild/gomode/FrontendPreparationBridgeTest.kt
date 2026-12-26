@@ -43,7 +43,7 @@ class FrontendPreparationBridgeTest {
                 awaitAuthenticated(entry, view)
                 assertFalse(entry.frontendPreparation.ready.value)
                 evaluate(view, "publishReady(true)")
-                compose.waitUntil { entry.frontendPreparation.ready.value }
+                compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { entry.frontendPreparation.ready.value }
                 assertTrue(entry.frontendTools.declarations.isEmpty())
                 val navigations = listOf("document.querySelector('a').click()", "location.reload()", "native-load")
                 for (navigation in navigations) {
@@ -68,10 +68,10 @@ class FrontendPreparationBridgeTest {
                     compose.waitForIdle()
                     assertFalse(entry.frontendPreparation.ready.value)
                     evaluate(view, "publishReady(true)")
-                    compose.waitUntil { entry.frontendPreparation.ready.value }
+                    compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { entry.frontendPreparation.ready.value }
                 }
                 evaluate(view, "tools=[{name:'fixture',description:'Fixture',parameters:{}}]; publishReady(true)")
-                compose.waitUntil { entry.frontendTools.declarations.size == 1 }
+                compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { entry.frontendTools.declarations.size == 1 }
                 val priorAuth = entry.bearerStore.authEpoch.value
                 evaluate(
                     view,
@@ -101,18 +101,21 @@ class FrontendPreparationBridgeTest {
                 compose.waitForIdle()
                 assertFalse(entry.frontendPreparation.ready.value)
                 evaluate(view, "publishReady(true)")
-                compose.waitUntil { entry.frontendPreparation.ready.value }
+                compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { entry.frontendPreparation.ready.value }
                 evaluate(view, "publishReady(false)")
-                compose.waitUntil { !entry.frontendPreparation.ready.value }
+                compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { !entry.frontendPreparation.ready.value }
                 assertTrue(entry.frontendTools.declarations.isEmpty())
                 evaluate(view, "authenticate({bearerToken:'same-account'})")
-                compose.waitUntil { evaluate(view, "window.authAcknowledged === true") == "true" }
+                compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
+                    evaluate(view, "window.authAcknowledged === true") ==
+                        "true"
+                }
                 evaluate(view, "publishReady(true)")
-                compose.waitUntil { entry.frontendTools.declarations.size == 1 }
+                compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { entry.frontendTools.declarations.size == 1 }
                 val sameBearerEpoch = entry.bearerStore.authEpoch.value
                 val sameBearerSignal = signal(view)
                 evaluate(view, "authenticate({bearerToken:'same-account'})")
-                compose.waitUntil {
+                compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
                     evaluate(view, "window.authAcknowledged === true") == "true" &&
                         signal(view) != sameBearerSignal
                 }
@@ -149,7 +152,7 @@ class FrontendPreparationBridgeTest {
             try {
                 awaitAuthenticated(entry, view)
                 evaluate(view, "tools=[{name:'fixture',description:'Fixture',parameters:{}}]; publishReady(true)")
-                compose.waitUntil { entry.frontendTools.declarations.size == 1 }
+                compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { entry.frontendTools.declarations.size == 1 }
                 failing.set(true)
                 evaluate(view, "location.reload()")
                 compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
@@ -164,7 +167,7 @@ class FrontendPreparationBridgeTest {
                 awaitAuthenticated(entry, view)
                 assertFalse(entry.frontendPreparation.ready.value)
                 evaluate(view, "publishReady(true)")
-                compose.waitUntil { entry.frontendPreparation.ready.value }
+                compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { entry.frontendPreparation.ready.value }
             } finally {
                 compose.runOnUiThread { entry.close() }
             }
@@ -212,7 +215,7 @@ class FrontendPreparationBridgeTest {
                         assertFalse(entry.frontendPreparation.ready.value)
                     }
                     evaluate(view, "publishReady(true)")
-                    compose.waitUntil { entry.frontendPreparation.ready.value }
+                    compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { entry.frontendPreparation.ready.value }
 
                     // Neither native loadUrl, history back, nor form POST is
                     // guaranteed to visit shouldOverrideUrlLoading.
@@ -223,7 +226,7 @@ class FrontendPreparationBridgeTest {
                             view,
                             "tools=[{name:'fixture',description:'Fixture',parameters:{}}]; publishReady(true)",
                         )
-                        compose.waitUntil { entry.frontendPreparation.ready.value }
+                        compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { entry.frontendPreparation.ready.value }
                         assertEquals(1, entry.frontendTools.declarations.size)
                     }
 

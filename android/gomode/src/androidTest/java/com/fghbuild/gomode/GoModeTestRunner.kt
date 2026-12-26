@@ -11,15 +11,20 @@ import android.app.Application
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import androidx.test.espresso.IdlingPolicies
 import androidx.test.runner.AndroidJUnitRunner
 import org.junit.runner.Description
 import org.junit.runner.notification.Failure
 import org.junit.runner.notification.RunListener
+import java.util.concurrent.TimeUnit
 
 class GoModeTestRunner : AndroidJUnitRunner() {
     override fun onCreate(arguments: Bundle) {
         // runTest's wall-time budget, which android/build.gradle.kts sets for the JVM tests.
         System.setProperty("kotlinx.coroutines.test.default_timeout", "3m")
+        // Compose's idle waits use Espresso's master policy, 60 s by default, which a loaded emulator can exceed
+        // while still progressing. It stays below runTest's budget, so a stuck idle wait reports its own failure.
+        IdlingPolicies.setMasterPolicyTimeout(2, TimeUnit.MINUTES)
         val listeners =
             listOfNotNull(
                 arguments.getString("listener"),

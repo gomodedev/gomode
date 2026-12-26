@@ -82,7 +82,7 @@ class PublicModelDownloadAcceptanceTest {
                 }
             }
             compose.activityRule.scenario.onActivity(::mount)
-            compose.waitUntil { downloads.states.value[model] is ModelDownloadState.Missing }
+            compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { downloads.states.value[model] is ModelDownloadState.Missing }
             compose.onNodeWithTag("gomode-model-download").performScrollTo()
             capture("missing")
             compose.onNodeWithTag("gomode-model-download").performClick()

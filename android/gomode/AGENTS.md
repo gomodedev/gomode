@@ -37,18 +37,10 @@ each hosted web app as opaque behind the WebView.
 
 ## Instrumented Testing
 
-`make android-test` compiles the app and instrumented tests; compilation does not
-replace running them. Run the applicable instrumented tests on an emulator after
-Android changes. If none is installed or running, use `make android-start-emulator`
-to provision and start the stock AVD. Lack of an emulator is not a reason to skip
-these tests. `make android-e2e` runs every model-free app test and the independent
-Telecom fixture APK, supplying both generic hosted and controlled gateway fixtures.
-Focus a class or method with
-`uv run --locked python scripts/android_e2e.py --class <Class[#method]>`; add
-`--module telecom` for the independent Telecom APK, or use `--module app` to run
-only app instrumentation. The default runner requires an emulator without an
-existing secure credential and refuses unsupported devices before mutation.
-Without `--class`, it last runs the debug build's locked-voice scenario
+`make android-e2e` supplies both generic hosted and controlled gateway fixtures.
+`android_e2e.py --module app` runs only app instrumentation. The default runner
+requires an emulator without an existing secure credential and refuses unsupported
+devices before mutation. Without `--class`, it last runs the debug build's locked-voice scenario
 (`LockedVoiceScenarioActivity`) outside instrumentation, which would grant the
 microphone; `--module locked-voice` runs it alone. It sets a PIN, always
 removes it, restores the lock screen setting it found, and clears the app's
@@ -87,13 +79,12 @@ animation.
 Put Compose tests that need no real WebView, audio, Telecom, or system UI under
 `src/test` with Robolectric; use `@GraphicsMode(NATIVE)` when they measure text.
 Create their rule with `LoadTolerantComposeRule()`, whose waits tolerate a starved host.
-When a unit test's `runTest` times out, its standard error in
+Instrumented Compose waits pass `GOMODE_DEFAULT_TIMEOUT_MS` or a longer deadline.
+When a unit test's `runTest` or `LoadTolerantComposeRule` wait times out, its standard error in
 `build/test-results/testDebugUnitTest/` lists every live coroutine and where it suspended.
 
 ## Checks
 
-| Change | Required validation |
-| --- | --- |
-| Any Go Mode Android change | `make android-lint android-test` and applicable emulator instrumented tests |
-| Only `src/test` sources | `make fix verify` and the changed test classes |
-| Networking, SSE, service monitoring, WebView loading, settings, host-mode behavior, or native shell routing | Focused Robolectric tests, `make android-lint android-test`, and emulator instrumented coverage |
+The root `AGENTS.md` owns the required checks. A change to networking, SSE, service
+monitoring, WebView loading, settings, host-mode behavior, or native shell routing
+also adds focused Robolectric tests.

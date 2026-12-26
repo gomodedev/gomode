@@ -564,18 +564,20 @@ class VoiceChoicesSettingsTest {
     private class InfoDispatcher : Dispatcher() {
         val responses = LinkedBlockingQueue<MockResponse>()
         val discoveryRequests = AtomicInteger()
+        private val shutdownResponse = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
 
         override fun dispatch(request: RecordedRequest): MockResponse {
             if (request.path == "/api/voicegateway/v3/voice/info") {
                 return MockResponse().setBody("""{"version":"v0.7.1"}""")
             }
             discoveryRequests.incrementAndGet()
-            return responses.take()
+            // A request that takes the shutdown response puts it back for the next waiting one.
+            return responses.take().also { if (it === shutdownResponse) responses.add(it) }
         }
 
-        // Releases a request still waiting for a response when the server stops.
+        // Releases every request still waiting for a response when the server stops.
         override fun shutdown() {
-            responses.add(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+            responses.add(shutdownResponse)
         }
     }
 
