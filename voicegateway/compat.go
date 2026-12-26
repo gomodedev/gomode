@@ -13,15 +13,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gomodedev/gomode/httpserver/ratelimit"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // MediaBridge is the WebRTC media transport of the v2 offer and close routes,
-// whose sessions carry the session protocol on a data channel. Without it,
-// those routes reply 503.
+// whose sessions carry the session protocol on a data channel. Without it, the
+// offer route replies 503, so no session exists to close.
 type MediaBridge interface {
 	// HandleChoiceOffer opens a session of the choice choiceID from a WebRTC
 	// SDP offer and returns the SDP answer.
@@ -66,21 +65,22 @@ type CloseSessionResp struct {
 	Status string `json:"status"`
 }
 
-// v2Handler serves the v2 routes of h through the v2 method sets that h's
-// [Server] implements; each is nil when it does not.
+// v2Handler serves the v2 routes of the standalone gateway h through the v2
+// method sets that h's [Server] implements; each is nil when it does not.
 type v2Handler struct {
 	h           *handler
 	media       MediaBridge
 	diagnostics DiagnosticMediaBridge
 	stun        STUNServerProvider
 	text        TextSessionServer
-	// sessions maps a standalone offer's session ID to the
-	// serviceSessionIdentity that opened it.
-	sessions sync.Map
+	// sessionsMu guards sessions, which maps an offer's session ID to the
+	// identity that opened it.
+	sessionsMu sync.Mutex
+	sessions   map[string]serviceSessionIdentity
 }
 
 func newV2Handler(h *handler, server Server) *v2Handler {
-	v := &v2Handler{h: h}
+	v := &v2Handler{h: h, sessions: make(map[string]serviceSessionIdentity)}
 	v.media, _ = server.(MediaBridge)
 	v.diagnostics, _ = server.(DiagnosticMediaBridge)
 	v.stun, _ = server.(STUNServerProvider)
@@ -139,26 +139,15 @@ func (v *v2Handler) handleOffer(w http.ResponseWriter, r *http.Request) {
 	}
 	sdpAnswer, sessionID, err := v.media.HandleChoiceOffer(r.Context(), req.SDP, choiceID)
 	if err != nil {
-		if limitErr, ok := errors.AsType[*AdmissionLimitError](err); ok {
-			if limitErr.RetryAfter > 0 {
-				ratelimit.SetRetryAfter(w.Header(), limitErr.RetryAfter)
-			}
-			voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusTooManyRequests, Code: voiceapi.CodeRateLimited, Message: limitErr.Error()})
-			return
-		}
-		if errors.Is(err, ErrLoginInactive) {
-			voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: "login is no longer active"})
-			return
-		}
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusInternalServerError, Code: voiceapi.CodeVoiceOfferFailed, Message: "offer failed", Cause: err})
 		return
 	}
-	if h.requireServiceAuth {
-		v.sessions.Store(sessionID, identity)
-		// WebRTC transport closure does not invoke this HTTP handler. Bound
-		// identities expire even when a client never calls the close route.
-		time.AfterFunc(6*time.Hour, func() { v.sessions.Delete(sessionID) })
-	}
+	v.sessionsMu.Lock()
+	v.sessions[sessionID] = identity
+	v.sessionsMu.Unlock()
+	// WebRTC transport closure does not invoke this HTTP handler. Bound
+	// identities expire even when a client never calls the close route.
+	time.AfterFunc(6*time.Hour, func() { v.forget(sessionID) })
 	voiceapi.WriteJSON(h.log, w, http.StatusOK, OfferResp{SDP: sdpAnswer, SessionID: sessionID})
 }
 
@@ -189,15 +178,12 @@ func (v *v2Handler) handleClose(w http.ResponseWriter, r *http.Request) {
 		voiceapi.WriteError(v.h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "sessionID is required"})
 		return
 	}
+	// Only an offer to v.media binds the session that authorizes this close.
 	if !v.authorizeSession(w, r, sessionID) {
 		return
 	}
-	if v.media == nil {
-		voiceapi.WriteError(v.h.log, w, r, &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "voice bridge unavailable"})
-		return
-	}
 	v.media.Close(sessionID)
-	v.sessions.Delete(sessionID)
+	v.forget(sessionID)
 	voiceapi.WriteJSON(v.h.log, w, http.StatusOK, CloseSessionResp{Status: "closed"})
 }
 
@@ -221,15 +207,13 @@ func (v *v2Handler) handleTextSession(w http.ResponseWriter, r *http.Request) {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "text subprotocol does not match route version"})
 		return
 	}
-	if h.requireServiceAuth {
-		auth, err := serviceAuthorizationFromHeaders(r)
-		if err != nil {
-			voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: err.Error()})
-			return
-		}
-		if _, ok := h.authorizeService(w, r, &auth); !ok {
-			return
-		}
+	auth, err := serviceAuthorizationFromHeaders(r)
+	if err != nil {
+		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: err.Error()})
+		return
+	}
+	if _, ok := h.authorizeService(w, r, &auth); !ok {
+		return
 	}
 	choiceID, ok := h.selectChoice(w, r, r.URL.Query().Get("choiceID"), voicev3.VoiceTransportText)
 	if !ok {
@@ -254,31 +238,18 @@ func (v *v2Handler) serveTextSession(w http.ResponseWriter, r *http.Request, cho
 	}
 }
 
-// authorizeSession checks that a standalone request presents a token of the
-// service identity that opened the offer sessionID.
+// authorizeSession checks that a request presents a token of the service
+// identity that opened the offer sessionID.
 func (v *v2Handler) authorizeSession(w http.ResponseWriter, r *http.Request, sessionID string) bool {
 	h := v.h
-	if !h.requireServiceAuth {
-		if admission, ok := h.server.(*AdmissionServer); ok {
-			owner, _ := h.embeddedAuth.Identify(r.Context())
-			if !admission.HasOwner(sessionID, owner) {
-				voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusNotFound, Code: voiceapi.CodeNotFound, Message: "voice session not found"})
-				return false
-			}
-		}
-		return true
-	}
-	bound, ok := v.sessions.Load(sessionID)
+	v.sessionsMu.Lock()
+	identity, ok := v.sessions[sessionID]
+	v.sessionsMu.Unlock()
 	if !ok {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusNotFound, Code: voiceapi.CodeNotFound, Message: "voice session not found"})
 		return false
 	}
 	token, ok := bearerToken(r)
-	if !ok {
-		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: "bearer token required"})
-		return false
-	}
-	identity, ok := bound.(serviceSessionIdentity)
 	if !ok {
 		voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: "bearer token required"})
 		return false
@@ -297,6 +268,13 @@ func (v *v2Handler) authorizeSession(w http.ResponseWriter, r *http.Request, ses
 		return false
 	}
 	return true
+}
+
+// forget drops the identity bound to the offer sessionID.
+func (v *v2Handler) forget(sessionID string) {
+	v.sessionsMu.Lock()
+	delete(v.sessions, sessionID)
+	v.sessionsMu.Unlock()
 }
 
 // v2Route adapts a v2Handler method to a [gatewayRoute] handle.

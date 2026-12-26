@@ -189,7 +189,7 @@ func TestDataChannelSession(t *testing.T) {
 				if elapsed := time.Since(start); elapsed != 5*time.Second {
 					t.Fatalf("Close returned after %s, want 5s", elapsed)
 				}
-				if b.HasSession(sess.id) {
+				if hasSession(b, sess.id) {
 					t.Fatal("closing session remains active")
 				}
 				if got := context.Cause(ctx); got == nil || got.Error() != "closed by API request" {

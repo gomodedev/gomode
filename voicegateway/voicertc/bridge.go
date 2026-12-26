@@ -151,10 +151,9 @@ type Bridge struct {
 	advertisedEndpoints []udpCandidate
 	udpMappingError     string
 
-	sessionsMu      sync.Mutex
-	sessions        map[string]*session
-	onSessionClosed func(string)
-	closing         bool
+	sessionsMu sync.Mutex
+	sessions   map[string]*session
+	closing    bool
 
 	auditMaintenance sync.WaitGroup
 
@@ -375,23 +374,6 @@ func (b *Bridge) ServeSession(ctx context.Context, w http.ResponseWriter, r *htt
 		}
 	}
 	return b.startSession(ctx, conn, data, start, mediaRemote(connector), connect)
-}
-
-// SetOnSessionClosed registers a callback for every session removed from this
-// bridge. The callback runs outside the session lock after resources close.
-func (b *Bridge) SetOnSessionClosed(callback func(string)) {
-	b.sessionsMu.Lock()
-	b.onSessionClosed = callback
-	b.sessionsMu.Unlock()
-}
-
-// HasSession reports whether the bridge still owns the session ID.
-func (b *Bridge) HasSession(sessionID string) bool {
-	b.sessionsMu.Lock()
-	sess := b.sessions[sessionID]
-	ok := sess != nil && !sess.stopping
-	b.sessionsMu.Unlock()
-	return ok
 }
 
 // CloseAll tears down all sessions and the UDP mux. Called on server shutdown.
@@ -692,8 +674,7 @@ func (b *Bridge) DiagnoseVoiceRTC(_ context.Context, sessionID string, client *v
 }
 
 // Close tears down a session by ID. No-op if not found.
-// It waits at most five seconds; cleanup and the close callback may continue
-// after it returns.
+// It waits at most five seconds; cleanup may continue after it returns.
 func (b *Bridge) Close(sessionID string) {
 	b.sessionsMu.Lock()
 	sess := b.sessions[sessionID]
@@ -980,12 +961,8 @@ func (b *Bridge) registerSession(ctx context.Context, sess *session) bool {
 		<-ctx.Done()
 		b.sessionsMu.Lock()
 		sess.stopping = true
-		callback := b.onSessionClosed
 		b.sessionsMu.Unlock()
 		sess.close()
-		if callback != nil {
-			callback(sess.id)
-		}
 		b.log.InfoContext(ctx, "voicertc: session cleaned up", "session", sess.id, "cause", context.Cause(ctx))
 		b.sessionsMu.Lock()
 		delete(b.sessions, sess.id)

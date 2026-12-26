@@ -372,14 +372,11 @@ export interface ServiceAuthorization {
   token: string;
 }
 
-/**
- * VoiceTextTicketReq authorizes a browser text-session WebSocket upgrade.
- * Embedded hosts authenticate this HTTP request before dispatch.
- */
+/** VoiceTextTicketReq authorizes a browser text-session WebSocket upgrade. */
 export interface VoiceTextTicketReq {
   /** ChoiceID selects a text-capable choice, bound to the issued ticket. */
   choiceID?: string;
-  /** Service authorizes a session on a standalone gateway. */
+  /** Service authorizes the session. Only standalone gateways serve v2. */
   service?: ServiceAuthorization;
 }
 
@@ -399,7 +396,7 @@ export interface VoiceRTCOfferReq {
   choiceID?: string;
   /** SDP is the browser/client WebRTC offer session description from RTCSessionDescription.sdp after createOffer and setLocalDescription. */
   sdp: string;
-  /** Service authorizes a session on a standalone gateway. Embedded gateways use host authentication. */
+  /** Service authorizes the session. Only standalone gateways serve v2. */
   service?: ServiceAuthorization;
 }
 

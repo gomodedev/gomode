@@ -20,16 +20,15 @@ type VoiceRTCOfferReq struct {
 	ChoiceID string `json:"choiceID,omitempty"`
 	// SDP is the browser/client WebRTC offer session description from RTCSessionDescription.sdp after createOffer and setLocalDescription.
 	SDP string `json:"sdp"`
-	// Service authorizes a session on a standalone gateway. Embedded gateways use host authentication.
+	// Service authorizes the session. Only standalone gateways serve v2.
 	Service *ServiceAuthorization `json:"service,omitzero"`
 }
 
 // VoiceTextTicketReq authorizes a browser text-session WebSocket upgrade.
-// Embedded hosts authenticate this HTTP request before dispatch.
 type VoiceTextTicketReq struct {
 	// ChoiceID selects a text-capable choice, bound to the issued ticket.
 	ChoiceID string `json:"choiceID,omitempty"`
-	// Service authorizes a session on a standalone gateway.
+	// Service authorizes the session. Only standalone gateways serve v2.
 	Service *ServiceAuthorization `json:"service,omitzero"`
 }
 

@@ -53,8 +53,8 @@
 - Android and web voice settings no longer show "Applies to recognition, speech, and replies." under **Voice
   language**. The `voiceLanguageHint` message is gone from the web catalogs; a host that passes it in
   `messages` removes it.
-- Voice gateway v2 serves `GET /api/voicegateway/v2/voice/info` on standalone and embedded gateways. Its
-  optional `version` is the Go Mode module version the gateway runs: a release tag, a pseudo-version, or
+- Voice gateways serve `GET /api/voicegateway/v3/voice/info`, and standalone gateways also serve it under v2.
+  Its optional `version` is the Go Mode module version the gateway runs: a release tag, a pseudo-version, or
   `(devel)`. Clients display it verbatim. Hosts that list gateway routes in their own middleware add this one
   beside `/voice/choices`.
 - Android and web voice settings end the **Voice** section with **Voice gateway**: the gateway's URL and its
@@ -232,10 +232,10 @@
 - `mcp.ToolSpec.Validate` checks a tool before a host advertises it: its schemas, as `ValidateToolSchema` does,
   and that a tool that is not read-only sets `DestructiveHint`. MCP reads a missing `destructiveHint` as `true`;
   requiring it keeps each tool's choice explicit. Call it for every tool at startup.
-- `voicegateway.EmbeddedRoutes` yields each route `NewEmbeddedHandler` serves, for every published version,
-  with its `ServeMux` pattern and whether it authenticates its own ticket. A host that registers gateway routes
-  one by one, to apply its own authentication or rate limits, iterates it instead of listing the routes and
-  follows added routes and retired versions without an edit. `NewEmbeddedHandler` takes an `EmbeddedAuth` that
+- `voicegateway.EmbeddedRoutes` yields each route `NewEmbeddedHandler` serves, with its `ServeMux` pattern and
+  whether it authenticates its own ticket. A host that registers gateway routes one by one, to apply its own
+  authentication or rate limits, iterates it instead of listing the routes and follows added and removed routes
+  without an edit. `NewEmbeddedHandler` takes an `EmbeddedAuth` that
   binds browser tickets and native sessions to the host's authenticated identity and restores it on ticket
   redemption; single-user gateways and tests pass `voicegateway.SingleUser{}`.
 - `@gomodedev/gomode/web/VoicePlaywright` exports `fakeBrowserSpeech`, `scriptTextGateway`, and
@@ -244,8 +244,9 @@
 - `voicegateway.TokenIssuer` (`NewScopedTokenIssuer`, `NewOAuthTokenIssuer`, `ParseScopedSigningKey`,
   `ValidateExternalOrigins`) mints and serves short-lived external voice gateway authorizations for hosts.
 - `voicegateway.AdmissionServer` (`NewAdmissionServer`, `DefaultAdmissionConfig`, `SessionLifetime`,
-  `UnboundLifetime`) wraps an embedded `voicegateway.Server` with per-user and global session caps, offer rate
-  limits, session replacement, TTL, and host login-session revocation.
+  `UnboundLifetime`) wraps an embedded `voicegateway.Server` with per-user and global session caps, session
+  start rate limits, session replacement, TTL, and host login-session revocation. It admits each control
+  WebSocket as one session of its `SessionStart.Owner`.
 - `@gomodedev/gomode/web/BrowserVoiceManifest` exports `fetchVoiceAuthorization` and `secureVoiceOrigin` so
   hosts validate external voice token responses and issuer origins consistently without leaking error bodies.
 - Android keeps at most 3 server pages live: the shown page, the active server's, and the most recently shown.
@@ -338,6 +339,19 @@
   route prefix and the SDK import to v3, and open sessions on the control WebSocket; set `readOnly` on tools without side effects and
   `async` only on tools that tolerate cancellation and repeated calls; stop a call on `tool.cancel`; and stop
   reading `interrupted.source`.
+- `voicegateway.NewEmbeddedHandler` and `EmbeddedRoutes` serve only voice gateway v3; every
+  `/api/voicegateway/v2/` route of an embedded gateway answers 404. The standalone gateway,
+  `voicegateway.NewHandler`, still serves v2 and v3. `voicegateway.Route` drops `Version`. Hosts that list
+  gateway routes in their own middleware drop their v2 routes, or iterate `EmbeddedRoutes`. Clients of an
+  embedded gateway that speak v2, such as Android APKs from v0.7.1 or earlier, fail voice until updated.
+- `voicegateway.NewAdmissionServer(log, server, cfg, lifetime)` drops its `EmbeddedAuth` argument: each
+  session belongs to its `SessionStart.Owner`. It panics on a nil server or a non-positive `AdmissionConfig`
+  field, which it formerly replaced with the default; start from `DefaultAdmissionConfig`.
+  `AdmissionConfig.OffersPerUserPerMinute` and `OffersGlobalPerMinute` become `StartsPerUserPerMinute` and
+  `StartsGlobalPerMinute`. `AdmissionServer` no
+  longer implements the v2 `MediaBridge`, `DiagnosticMediaBridge`, `STUNServerProvider`, or
+  `TextSessionServer`, and `ErrLoginInactive`, `AdmissionLimitError`, and `AdmissionServer.HasOwner` are gone.
+  `voicertc.Bridge` drops `SetOnSessionClosed` and `HasSession`, which only `AdmissionServer` called.
 - Web and Android voice need a gateway that serves v3. Upgrade a separate voice gateway to this release
   before, or with, the hosts and apps that use it: a gateway from v0.7.1 or earlier serves only v2, and voice
   fails to connect to it.
@@ -350,8 +364,8 @@
   `voicegateway.Server` in place of the media bridge, session server, and text session server; pass the
   `voicertc.Bridge` (and an `EmbeddedAuth`, or `voicegateway.SingleUser{}`, for embedded handlers). `Server.VoiceChoices` is the v3 `/voice/choices` response as is: the handler no longer
   merges per-transport catalogs or invents a "Default" choice. `MediaBridgeProvider`, `SessionServer`,
-  `ChoiceMediaBridge`, `ChoiceTextSessionServer`, and `VoiceChoiceProvider` are gone. The v2 routes use the v2
-  method sets the server also implements. `MediaBridge` holds `HandleChoiceOffer` and `Close`, and
+  `ChoiceMediaBridge`, `ChoiceTextSessionServer`, and `VoiceChoiceProvider` are gone. `NewHandler`'s v2 routes
+  use the v2 method sets the server also implements. `MediaBridge` holds `HandleChoiceOffer` and `Close`, and
   `TextSessionServer` holds `ServeTextChoice`; without one, its routes reply 503. Without
   `DiagnosticMediaBridge`, the diagnostics route replies 200 with the structured "voice bridge unavailable"
   diagnostics. Without `STUNServerProvider`, v2 `/voice/choices` lists no STUN servers. `voicertc.Bridge` drops
@@ -507,7 +521,8 @@
   connection without loss, pending `async` calls keep running, unless the model issued them together with a
   sync call, and their results reach the new connection.
 - In `docs.gomode.dev/guide/voice.md`, add **Upgrade to** the first release tag that contains v3, beside
-  **Upgrade to v0.7.0**: v2 stays served until two release tags contain v3, and not before 2026-12-22. To move
+  **Upgrade to v0.7.0**: hosts that embed the gateway serve only v3; the standalone gateway serves v2 until two
+  release tags contain v3, and not before 2026-12-22. To move
   a client, switch the route prefix to `/api/voicegateway/v3/voice/` and the SDK import to v3, open sessions
   on the control WebSocket with the `gomode.session.v3` subprotocol; handle `tool.cancel`; and stop reading
   `interrupted.source`, which v3 removes.

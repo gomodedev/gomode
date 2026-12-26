@@ -30,8 +30,8 @@ import (
 
 // Server runs voice sessions on the control WebSocket, which carries the
 // session protocol of every transport over one WebSocket (see
-// [voicev3.MessageKind]), and lists their choices. It serves the v2 routes
-// through each v2 method set it also implements: [MediaBridge],
+// [voicev3.MessageKind]), and lists their choices. [NewHandler] serves the v2
+// routes through each v2 method set it also implements: [MediaBridge],
 // [DiagnosticMediaBridge], [STUNServerProvider] and [TextSessionServer].
 type Server interface {
 	// ServeSession upgrades r, whose authorization the handler verified, to a
@@ -69,8 +69,7 @@ type EmbeddedAuth interface {
 	// state is passed back to Restore when a browser ticket is redeemed.
 	Identify(ctx context.Context) (owner string, state any)
 	// Restore attaches state to the unauthenticated browser WebSocket upgrade
-	// context before dispatching to [Server.ServeSession] or
-	// [TextSessionServer.ServeTextChoice].
+	// context before dispatching to [Server.ServeSession].
 	Restore(ctx context.Context, state any) context.Context
 }
 
@@ -85,20 +84,21 @@ func (SingleUser) Identify(context.Context) (owner string, state any) { return "
 func (SingleUser) Restore(ctx context.Context, _ any) context.Context { return ctx }
 
 // NewHandler validates standalone issuer policy and returns authenticated voice
-// gateway routes served by server. log receives request failures.
+// gateway routes of every [voiceapi.ProtocolVersions] entry served by server.
+// log receives request failures.
 func NewHandler(log *slog.Logger, issuers []TrustedIssuerConfig, server Server) (http.Handler, error) {
 	for i := range issuers {
 		if err := validateTrustedIssuer(i, &issuers[i]); err != nil {
 			return nil, err
 		}
 	}
-	return newHandler(log, issuers, server, nil, true, true, nil), nil
+	return newHandler(log, issuers, server, nil, nil), nil
 }
 
-// NewEmbeddedHandler returns voice gateway routes served by server for a
-// caller that already enforces request authentication before dispatch. log
-// receives request failures, and auth binds browser tickets and native
-// sessions to the host's authenticated identity.
+// NewEmbeddedHandler returns the [voiceapi.ProtocolV3] voice gateway routes
+// served by server for a caller that already enforces request authentication
+// before dispatch. log receives request failures, and auth binds browser
+// tickets and native sessions to the host's authenticated identity.
 //
 // Hosts may exempt only the browser ticket redemption GETs, the
 // [Route.TicketAuth] routes of [EmbeddedRoutes], from their authentication
@@ -110,22 +110,24 @@ func NewEmbeddedHandler(log *slog.Logger, server Server, auth EmbeddedAuth) http
 	if auth == nil {
 		panic("voicegateway: NewEmbeddedHandler requires a non-nil EmbeddedAuth")
 	}
-	return newHandler(log, nil, server, auth, false, false, nil)
+	return newHandler(log, nil, server, auth, nil)
 }
 
-// newHandler builds the route table. verifier is nil in production and set by
-// tests that control the OAuth discovery clock and JWKS cache lifetimes.
-func newHandler(log *slog.Logger, issuers []TrustedIssuerConfig, server Server, embeddedAuth EmbeddedAuth, requireServiceAuth, includeHealth bool, verifier *oauthverify.Verifier) http.Handler {
+// newHandler builds the route table: a standalone gateway's when embeddedAuth
+// is nil, an embedded one's otherwise. verifier is nil in production and set
+// by tests that control the OAuth discovery clock and JWKS cache lifetimes.
+func newHandler(log *slog.Logger, issuers []TrustedIssuerConfig, server Server, embeddedAuth EmbeddedAuth, verifier *oauthverify.Verifier) http.Handler {
 	h := &handler{
-		log:                log,
-		issuers:            issuers,
-		server:             server,
-		embeddedAuth:       embeddedAuth,
-		requireServiceAuth: requireServiceAuth,
-		verifier:           verifier,
-		textTickets:        make(map[string]textTicket),
+		log:          log,
+		issuers:      issuers,
+		server:       server,
+		embeddedAuth: embeddedAuth,
+		verifier:     verifier,
+		textTickets:  make(map[string]textTicket),
 	}
-	h.v2 = newV2Handler(h, server)
+	if h.standalone() {
+		h.v2 = newV2Handler(h, server)
+	}
 	if h.verifier == nil {
 		for _, issuer := range issuers {
 			if issuer.OAuth {
@@ -135,22 +137,16 @@ func newHandler(log *slog.Logger, issuers []TrustedIssuerConfig, server Server, 
 		}
 	}
 	mux := http.NewServeMux()
-	for _, version := range voiceapi.ProtocolVersions() {
-		for i := range gatewayRoutes {
-			rt := &gatewayRoutes[i]
-			if (rt.standalone && !includeHealth) || !rt.serves(version) {
-				continue
-			}
-			// Each route binds its version to the sessions it opens.
-			mux.HandleFunc(rt.pattern(version), func(w http.ResponseWriter, r *http.Request) {
-				rt.handle(h, w, r.WithContext(voiceapi.WithProtocolVersion(r.Context(), version)))
-			})
-		}
+	for version, rt := range servedRoutes(h.standalone()) {
+		// Each route binds its version to the sessions it opens.
+		mux.HandleFunc(rt.pattern(version), func(w http.ResponseWriter, r *http.Request) {
+			rt.handle(h, w, r.WithContext(voiceapi.WithProtocolVersion(r.Context(), version)))
+		})
 	}
 
 	// The routes own their error bodies' request IDs, so they normalize the ID
 	// even when the host serves them without httpserver.NewHandler.
-	if requireServiceAuth {
+	if h.standalone() {
 		return apidto.RequestIDHandler(allowTrustedIssuerOrigins(issuers, mux))
 	}
 	return apidto.RequestIDHandler(mux)
@@ -161,28 +157,45 @@ func newHandler(log *slog.Logger, issuers []TrustedIssuerConfig, server Server, 
 // Immutable.
 type Route struct {
 	// Pattern is the [http.ServeMux] pattern, such as
-	// "POST /api/voicegateway/v3/voice/rtc/offer".
+	// "POST /api/voicegateway/v3/voice/session/ticket".
 	Pattern string
-	// Version is the wire contract the route serves.
-	Version voiceapi.ProtocolVersion
 	// TicketAuth reports that the route authenticates its own single-use
 	// ticket. A host may exempt only these routes from its authentication.
 	TicketAuth bool
 }
 
-// EmbeddedRoutes yields every route [NewEmbeddedHandler] serves, for each
-// published version. A host that registers the routes one by one, such as to
-// apply its own authentication or rate limits, follows added routes and
-// retired versions without an edit.
+// EmbeddedRoutes yields every route [NewEmbeddedHandler] serves. A host that
+// registers the routes one by one, such as to apply its own authentication or
+// rate limits, follows added and removed routes without an edit.
 func EmbeddedRoutes() iter.Seq[Route] {
 	return func(yield func(Route) bool) {
-		for _, version := range voiceapi.ProtocolVersions() {
+		for version, rt := range servedRoutes(false) {
+			if !yield(Route{Pattern: rt.pattern(version), TicketAuth: rt.ticketAuth}) {
+				return
+			}
+		}
+	}
+}
+
+// servedRoutes yields the routes of a standalone or an embedded gateway, each
+// with the version it serves. A standalone gateway serves every published
+// version; an embedded one serves only [voiceapi.ProtocolV3] and no
+// standalone route.
+func servedRoutes(standalone bool) iter.Seq2[voiceapi.ProtocolVersion, *gatewayRoute] {
+	// TODO(2026-12-22): delete this embedded and standalone version split with
+	// voiceapi.ProtocolV2; see its removal condition.
+	versions := []voiceapi.ProtocolVersion{voiceapi.ProtocolV3}
+	if standalone {
+		versions = voiceapi.ProtocolVersions()
+	}
+	return func(yield func(voiceapi.ProtocolVersion, *gatewayRoute) bool) {
+		for _, version := range versions {
 			for i := range gatewayRoutes {
 				rt := &gatewayRoutes[i]
-				if rt.standalone || !rt.serves(version) {
+				if (rt.standalone && !standalone) || !rt.serves(version) {
 					continue
 				}
-				if !yield(Route{Pattern: rt.pattern(version), Version: version, TicketAuth: rt.ticketAuth}) {
+				if !yield(version, rt) {
 					return
 				}
 			}
@@ -265,12 +278,15 @@ func allowTrustedIssuerOrigins(issuers []TrustedIssuerConfig, next http.Handler)
 }
 
 type handler struct {
-	log                *slog.Logger
-	issuers            []TrustedIssuerConfig
-	server             Server
-	embeddedAuth       EmbeddedAuth
-	requireServiceAuth bool
-	verifier           *oauthverify.Verifier
+	log     *slog.Logger
+	issuers []TrustedIssuerConfig
+	server  Server
+	// embeddedAuth is nil on a standalone gateway; see [handler.standalone].
+	embeddedAuth EmbeddedAuth
+	verifier     *oauthverify.Verifier
+	// v2 serves the v2 routes of a standalone gateway; it is nil on an
+	// embedded one.
+	//
 	// TODO(2026-12-22): delete v2 with voiceapi.ProtocolV2; see its removal
 	// condition.
 	v2 *v2Handler
@@ -278,6 +294,13 @@ type handler struct {
 	// Tickets are instance-local; issuance and redemption must reach this handler.
 	textTicketMu sync.Mutex
 	textTickets  map[string]textTicket
+}
+
+// standalone reports whether h authenticates service authorizations itself,
+// as [NewHandler] does, rather than relying on an embedding host that
+// authenticates before dispatch.
+func (h *handler) standalone() bool {
+	return h.embeddedAuth == nil
 }
 
 func (h *handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -386,12 +409,12 @@ func (h *handler) issueTicket(w http.ResponseWriter, r *http.Request, transport 
 	// The standalone gateway authenticates credentials carried in this bounded
 	// JSON body. Retain it for negotiation after the service and origin checks.
 	// Embedded hosts authenticate before dispatch, so they can negotiate first.
-	if !h.requireServiceAuth && !h.negotiateJSON(w, r, jsonTypes) {
+	if !h.standalone() && !h.negotiateJSON(w, r, jsonTypes) {
 		return
 	}
 	var payload bytes.Buffer
 	var body io.Reader = http.MaxBytesReader(w, r.Body, 64<<10)
-	if h.requireServiceAuth {
+	if h.standalone() {
 		body = io.TeeReader(body, &payload)
 	}
 	var req voicev3.VoiceSessionTicketReq
@@ -407,7 +430,7 @@ func (h *handler) issueTicket(w http.ResponseWriter, r *http.Request, transport 
 		return
 	}
 	origin := r.Header.Get("Origin")
-	if h.requireServiceAuth {
+	if h.standalone() {
 		u, err := url.Parse(req.Service.BaseURL)
 		if err != nil || (origin != "" && origin != u.Scheme+"://"+u.Host) {
 			voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusForbidden, Code: voiceapi.CodeForbidden, Message: "voice origin does not match service"})
@@ -448,7 +471,7 @@ func (h *handler) issueTicket(w http.ResponseWriter, r *http.Request, transport 
 	}
 	owner := identity.owner()
 	var hostState any
-	if !h.requireServiceAuth {
+	if !h.standalone() {
 		owner, hostState = h.embeddedAuth.Identify(r.Context())
 	}
 	ticket := rand.Text()
@@ -473,7 +496,7 @@ func (h *handler) handleNativeSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var identity serviceSessionIdentity
-	if h.requireServiceAuth {
+	if h.standalone() {
 		auth, err := serviceAuthorizationFromHeaders(r)
 		if err != nil {
 			voiceapi.WriteError(h.log, w, r, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: err.Error()})
@@ -490,7 +513,7 @@ func (h *handler) handleNativeSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	owner := identity.owner()
-	if !h.requireServiceAuth {
+	if !h.standalone() {
 		owner, _ = h.embeddedAuth.Identify(r.Context())
 	}
 	choiceID, ok := h.selectChoice(w, r, r.URL.Query().Get("choiceID"), transport)
@@ -558,7 +581,7 @@ func (h *handler) redeemTicket(w http.ResponseWriter, r *http.Request, subprotoc
 	// upgrade has matched it, so the transport's same-origin default check
 	// must not reject an authorized standalone cross-origin gateway.
 	ctx := r.Context()
-	if !h.requireServiceAuth {
+	if !h.standalone() {
 		ctx = h.embeddedAuth.Restore(ctx, entry.hostState)
 	}
 	r = r.Clone(ctx)
@@ -605,7 +628,7 @@ func serviceAuthorizationFromHeaders(r *http.Request) (voicev3.ServiceAuthorizat
 }
 
 func (h *handler) authorizeService(w http.ResponseWriter, r *http.Request, service *voicev3.ServiceAuthorization) (serviceSessionIdentity, bool) {
-	if !h.requireServiceAuth {
+	if !h.standalone() {
 		return serviceSessionIdentity{}, true
 	}
 	if service == nil {

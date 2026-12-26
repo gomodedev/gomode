@@ -1491,7 +1491,7 @@
           },
           "service": {
             "$ref": "#/components/schemas/ServiceAuthorization",
-            "description": "Service authorizes a session on a standalone gateway. Embedded gateways use host authentication."
+            "description": "Service authorizes the session. Only standalone gateways serve v2."
           }
         },
         "required": [
@@ -1591,7 +1591,7 @@
       },
       "VoiceTextTicketReq": {
         "type": "object",
-        "description": "VoiceTextTicketReq authorizes a browser text-session WebSocket upgrade.\nEmbedded hosts authenticate this HTTP request before dispatch.",
+        "description": "VoiceTextTicketReq authorizes a browser text-session WebSocket upgrade.",
         "properties": {
           "choiceID": {
             "type": "string",
@@ -1599,7 +1599,7 @@
           },
           "service": {
             "$ref": "#/components/schemas/ServiceAuthorization",
-            "description": "Service authorizes a session on a standalone gateway."
+            "description": "Service authorizes the session. Only standalone gateways serve v2."
           }
         }
       },

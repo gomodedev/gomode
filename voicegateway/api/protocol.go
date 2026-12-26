@@ -26,8 +26,7 @@ const (
 	ProtocolV2
 )
 
-// ProtocolVersions returns the published gateway contracts, oldest first. Hosts
-// mount one route prefix per entry, so retiring a version needs no host edit.
+// ProtocolVersions returns the published gateway contracts, oldest first.
 func ProtocolVersions() []ProtocolVersion {
 	return []ProtocolVersion{ProtocolV2, ProtocolV3}
 }

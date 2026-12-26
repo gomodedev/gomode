@@ -899,15 +899,12 @@ data class ServiceAuthorization(
     val token: String,
 )
 
-/**
- * VoiceTextTicketReq authorizes a browser text-session WebSocket upgrade.
- * Embedded hosts authenticate this HTTP request before dispatch.
- */
+/** VoiceTextTicketReq authorizes a browser text-session WebSocket upgrade. */
 @Serializable
 data class VoiceTextTicketReq(
     /** ChoiceID selects a text-capable choice, bound to the issued ticket. */
     @SerialName("choiceID") @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val choiceID: String? = null,
-    /** Service authorizes a session on a standalone gateway. */
+    /** Service authorizes the session. Only standalone gateways serve v2. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val service: ServiceAuthorization? = null,
 )
 
@@ -927,7 +924,7 @@ data class VoiceRTCOfferReq(
     @SerialName("choiceID") @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val choiceID: String? = null,
     /** SDP is the browser/client WebRTC offer session description from RTCSessionDescription.sdp after createOffer and setLocalDescription. */
     val sdp: String,
-    /** Service authorizes a session on a standalone gateway. Embedded gateways use host authentication. */
+    /** Service authorizes the session. Only standalone gateways serve v2. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val service: ServiceAuthorization? = null,
 )
 

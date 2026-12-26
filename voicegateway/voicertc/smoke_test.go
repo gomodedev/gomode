@@ -441,11 +441,11 @@ func TestSmokeVoiceGatewayToolCall(t *testing.T) {
 
 	waitForSmokeTurnState(ctx, t, s, voicev3.TurnStateIdle)
 
-	closed := sessionClosed(bridge)
+	sess := soleSession(t, bridge)
 	if err := conn.Close(websocket.StatusNormalClosure, ""); err != nil {
 		t.Fatal(err)
 	}
-	waitClosed(ctx, t, closed)
+	waitClosed(ctx, t, sess)
 }
 
 // waitForSmokeTurnState requires the next turn.status message to report want.

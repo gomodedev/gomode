@@ -1384,6 +1384,17 @@ func TestBridge(t *testing.T) {
 			})
 		})
 
+		t.Run("removes every session", func(t *testing.T) {
+			t.Parallel()
+			b := newSessionsBridge(t, "first", "second")
+			b.CloseAll(t.Context())
+			b.sessionsMu.Lock()
+			remaining := len(b.sessions)
+			b.sessionsMu.Unlock()
+			if remaining != 0 {
+				t.Fatalf("%d sessions remain after CloseAll", remaining)
+			}
+		})
 		t.Run("closes the backend", func(t *testing.T) {
 			t.Parallel()
 			backend := &fakeBackendConnector{}
@@ -1397,46 +1408,49 @@ func TestBridge(t *testing.T) {
 			}
 		})
 	})
-	t.Run("SetOnSessionClosed", func(t *testing.T) {
+	t.Run("Close", func(t *testing.T) {
 		t.Parallel()
-		backend := &fakeBackendConnector{}
-		textCtx, textCancel := context.WithCancel(t.Context())
-		t.Cleanup(textCancel)
-		choices, choiceErr := defaultBackendChoices(t.Context(), backend)
-		if choiceErr != nil {
-			t.Fatal(choiceErr)
-		}
-		b := &Bridge{
-			log:        testlog.New(t),
-			backends:   map[string]backendConnector{"default": backend},
-			choices:    choices,
-			textCtx:    textCtx,
-			textCancel: textCancel,
-			sessions:   make(map[string]*session),
-		}
-		for _, id := range []string{"first", "second"} {
-			ctx, cancel := context.WithCancelCause(t.Context())
-			t.Cleanup(func() { cancel(nil) })
-			b.registerSession(ctx, &session{log: testlog.New(t), id: id, cancel: cancel})
-		}
-		closed := make(map[string]int)
-		b.SetOnSessionClosed(func(id string) {
-			if b.HasSession(id) {
-				t.Errorf("callback observed active session %q", id)
-			}
-			closed[id]++
-		})
-
+		b := newSessionsBridge(t, "first", "second")
 		b.Close("first")
 		b.Close("first")
-		if b.HasSession("first") || !b.HasSession("second") {
+		if hasSession(b, "first") || !hasSession(b, "second") {
 			t.Fatalf("unexpected active sessions after Close")
 		}
-		b.CloseAll(t.Context())
-		if b.HasSession("second") || closed["first"] != 1 || closed["second"] != 1 {
-			t.Fatalf("closed callbacks = %v, want one per session", closed)
-		}
 	})
+}
+
+// newSessionsBridge returns a bridge over a fake backend that owns a session
+// of each id.
+func newSessionsBridge(t *testing.T, ids ...string) *Bridge {
+	backend := &fakeBackendConnector{}
+	textCtx, textCancel := context.WithCancel(t.Context())
+	t.Cleanup(textCancel)
+	choices, err := defaultBackendChoices(t.Context(), backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Bridge{
+		log:        testlog.New(t),
+		backends:   map[string]backendConnector{"default": backend},
+		choices:    choices,
+		textCtx:    textCtx,
+		textCancel: textCancel,
+		sessions:   make(map[string]*session),
+	}
+	for _, id := range ids {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		t.Cleanup(func() { cancel(nil) })
+		b.registerSession(ctx, &session{log: testlog.New(t), id: id, cancel: cancel})
+	}
+	return b
+}
+
+// hasSession reports whether b owns the session id and is not stopping it.
+func hasSession(b *Bridge, id string) bool {
+	b.sessionsMu.Lock()
+	defer b.sessionsMu.Unlock()
+	sess := b.sessions[id]
+	return sess != nil && !sess.stopping
 }
 
 func TestSession(t *testing.T) {

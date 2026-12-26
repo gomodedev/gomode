@@ -158,14 +158,14 @@ func TestControlSession(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		t.Cleanup(cancel)
 		bridge := newTestTextBridge(t, fixedConversationLLM{conv: &fakeConversation{}})
-		closed := sessionClosed(bridge)
 		conn := dialControl(ctx, t, controlServer(t, bridge, voicegateway.SessionStart{Transport: voicev3.VoiceTransportText}))
 		writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
 		readUntilReady(ctx, t, conn)
+		sess := soleSession(t, bridge)
 		if err := conn.Close(websocket.StatusNormalClosure, ""); err != nil {
 			t.Fatal(err)
 		}
-		waitClosed(ctx, t, closed)
+		waitClosed(ctx, t, sess)
 	})
 	t.Run("gateway shutdown closes with going away", func(t *testing.T) {
 		t.Parallel()
@@ -196,27 +196,27 @@ func TestControlSession(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		t.Cleanup(cancel)
 		bridge := newTestBridge(ctx, t, &fakeBackendConnector{})
-		closed := sessionClosed(bridge)
 		conn := dialControl(ctx, t, controlServer(t, bridge, voicegateway.SessionStart{Transport: voicev3.VoiceTransportWebRTC}))
 		writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
 		// Media never connects, so the session never becomes ready.
 		expectKind(t, ctx, conn, voicev3.MessageKindPeerPlan)
+		sess := soleSession(t, bridge)
 		_ = conn.CloseNow()
-		waitClosed(ctx, t, closed)
+		waitClosed(ctx, t, sess)
 	})
 	t.Run("a dropped connection ends the session after the resume window", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			ctx := t.Context()
 			bridge := newTestTextBridge(t, fixedConversationLLM{conv: &fakeConversation{}})
-			closed := sessionClosed(bridge)
 			client, server := net.Pipe()
 			conn := dialInMemory(t, controlServe(bridge, voicegateway.SessionStart{Transport: voicev3.VoiceTransportText}), client, server, &websocket.DialOptions{Subprotocols: []string{voiceapi.ProtocolV3.SessionSubprotocol()}})
 			writeMessage(t, ctx, conn, voicev3.SessionSetup{Kind: voicev3.MessageKindSessionSetup})
 			expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
+			sess := soleSession(t, bridge)
 			start := time.Now()
 			_ = client.Close()
-			<-closed
+			<-sess.cleanupDone
 			if got := time.Since(start); got != controlResumeWindow {
 				t.Fatalf("session ended %s after the drop, want %s", got, controlResumeWindow)
 			}
@@ -861,17 +861,23 @@ func readUntilReady(ctx context.Context, t *testing.T, conn *websocket.Conn) (re
 	}
 }
 
-// sessionClosed reports each session bridge removes.
-func sessionClosed(bridge *Bridge) <-chan string {
-	closed := make(chan string, 1)
-	bridge.SetOnSessionClosed(func(id string) { closed <- id })
-	return closed
+// soleSession returns the one session bridge owns. The bridge registers a
+// session before it sends the session's first message.
+func soleSession(t *testing.T, bridge *Bridge) *session {
+	bridge.sessionsMu.Lock()
+	defer bridge.sessionsMu.Unlock()
+	if len(bridge.sessions) != 1 {
+		t.Fatalf("bridge owns %d sessions, want one", len(bridge.sessions))
+	}
+	for _, sess := range bridge.sessions {
+		return sess
+	}
+	return nil
 }
 
-func waitClosed(ctx context.Context, t *testing.T, closed <-chan string) {
-	select {
-	case <-closed:
-	case <-ctx.Done():
+// waitClosed waits until the bridge has cleaned up sess.
+func waitClosed(ctx context.Context, t *testing.T, sess *session) {
+	if !sess.waitCleanup(ctx) {
 		t.Fatal("session still open")
 	}
 }

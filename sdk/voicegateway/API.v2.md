@@ -321,12 +321,11 @@ ServiceAuthorization identifies the host and carries its scoped gateway token.
 ### VoiceTextTicketReq
 
 VoiceTextTicketReq authorizes a browser text-session WebSocket upgrade.
-Embedded hosts authenticate this HTTP request before dispatch.
 
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `choiceID` | `string` | ChoiceID selects a text-capable choice, bound to the issued ticket. |  |
-| `service` | `ServiceAuthorization` | Service authorizes a session on a standalone gateway. |  |
+| `service` | `ServiceAuthorization` | Service authorizes the session. Only standalone gateways serve v2. |  |
 
 ### VoiceTextTicketResp
 
@@ -347,7 +346,7 @@ VoiceRTCOfferReq is the request body for POST /api/voicegateway/v2/voice/rtc/off
 |-------|------|-------------|----------|
 | `choiceID` | `string` | ChoiceID selects a gateway choice; empty uses the advertised default. |  |
 | `sdp` | `string` | SDP is the browser/client WebRTC offer session description from RTCSessionDescription.sdp after createOffer and setLocalDescription. | yes |
-| `service` | `ServiceAuthorization` | Service authorizes a session on a standalone gateway. Embedded gateways use host authentication. |  |
+| `service` | `ServiceAuthorization` | Service authorizes the session. Only standalone gateways serve v2. |  |
 
 ### VoiceRTCAnswerResp
 

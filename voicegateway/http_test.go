@@ -497,30 +497,105 @@ func TestNewHandler(t *testing.T) {
 
 func TestNewEmbeddedHandler(t *testing.T) {
 	t.Parallel()
-	t.Run("offer accepts sdp without service authorization", func(t *testing.T) {
+	t.Run("health is standalone only", func(t *testing.T) {
 		t.Parallel()
 		handler := NewEmbeddedHandler(testlog.New(t), &fakeV2Server{}, SingleUser{})
 		w := httptest.NewRecorder()
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/offer", strings.NewReader(`{"sdp":"offer"}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/health", http.NoBody)
 		handler.ServeHTTP(w, req)
-		if w.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200", w.Code)
-		}
-		var resp OfferResp
-		if err := json.UnmarshalRead(w.Body, &resp); err != nil {
-			t.Fatal(err)
-		}
-		if resp.SDP != "answer-sdp" || resp.SessionID != "session-1" {
-			t.Fatalf("resp = %+v, want answer-sdp/session-1", resp)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404", w.Code)
 		}
 	})
+	t.Run("v2 routes are standalone only", func(t *testing.T) {
+		t.Parallel()
+		embedded := NewEmbeddedHandler(testlog.New(t), &fakeV2Server{}, SingleUser{})
+		standalone, err := NewHandler(testlog.New(t), nil, &fakeV2Server{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rt := range []struct{ method, path string }{
+			{http.MethodGet, "/api/voicegateway/v2/voice/choices"},
+			{http.MethodGet, "/api/voicegateway/v2/voice/info"},
+			{http.MethodPost, "/api/voicegateway/v2/voice/rtc/offer"},
+			{http.MethodPost, "/api/voicegateway/v2/voice/rtc/s/diagnostics"},
+			{http.MethodPost, "/api/voicegateway/v2/voice/rtc/s"},
+			{http.MethodGet, "/api/voicegateway/v2/voice/text"},
+			{http.MethodGet, "/api/voicegateway/v2/voice/text/browser"},
+			{http.MethodPost, "/api/voicegateway/v2/voice/text/ticket"},
+		} {
+			if w := serveRequest(t, embedded, rt.method, rt.path, "{}"); w.Code != http.StatusNotFound || w.Body.String() != unmatchedRoute {
+				t.Errorf("embedded %s %s: %d %q, want the unmatched 404", rt.method, rt.path, w.Code, w.Body)
+			}
+			if w := serveRequest(t, standalone, rt.method, rt.path, "{}"); w.Body.String() == unmatchedRoute {
+				t.Errorf("standalone %s %s is not served", rt.method, rt.path)
+			}
+		}
+	})
+}
 
+// unmatchedRoute is the body ServeMux answers an unregistered pattern with;
+// every gateway handler writes its own error.
+const unmatchedRoute = "404 page not found\n"
+
+// v2Standalone returns a standalone handler of server and an authorization of
+// the service it trusts.
+func v2Standalone(t *testing.T, server Server) (http.Handler, *voicev3.ServiceAuthorization) {
+	cfg, service := testServiceAuth(t)
+	h, err := NewHandler(testlog.New(t), cfg.TrustedIssuers, server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var auth voicev3.ServiceAuthorization
+	if err := json.Unmarshal([]byte(service), &auth); err != nil {
+		t.Fatal(err)
+	}
+	return h, &auth
+}
+
+// serveAuthorized serves a request with body on h that carries a in the
+// headers of a native client and returns the response.
+func serveAuthorized(t *testing.T, h http.Handler, a *voicev3.ServiceAuthorization, method, path, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+a.Token)
+	r.Header.Set("X-Service-Kind", a.Kind)
+	r.Header.Set("X-Service-Instance", a.InstanceID)
+	r.Header.Set("X-Service-Origin", a.BaseURL)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+// offerV2 opens a v2 offer session on h for a and returns its ID.
+func offerV2(t *testing.T, h http.Handler, a *voicev3.ServiceAuthorization) string {
+	service, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := serveRequest(t, h, http.MethodPost, "/api/voicegateway/v2/voice/rtc/offer", `{"sdp":"offer","service":`+string(service)+`}`)
+	var resp OfferResp
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("offer: %d %s", w.Code, w.Body)
+	}
+	return resp.SessionID
+}
+
+// mediaOnlyServer is a fakeServer whose only v2 method set is [MediaBridge].
+type mediaOnlyServer struct{ fakeServer }
+
+func (*mediaOnlyServer) HandleChoiceOffer(context.Context, string, string) (sdpAnswer, sessionID string, err error) {
+	return "answer-sdp", "session-1", nil
+}
+
+func (*mediaOnlyServer) Close(string) {}
+
+func TestV2Routes(t *testing.T) {
+	t.Parallel()
 	t.Run("diagnostics returns structured issue", func(t *testing.T) {
 		t.Parallel()
-		handler := NewEmbeddedHandler(testlog.New(t), &fakeV2Server{}, SingleUser{})
-		w := httptest.NewRecorder()
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/session-1/diagnostics", strings.NewReader(`{"client":{"iceConnectionState":"failed"}}`))
-		handler.ServeHTTP(w, req)
+		h, auth := v2Standalone(t, &fakeV2Server{})
+		id := offerV2(t, h, auth)
+		w := serveAuthorized(t, h, auth, http.MethodPost, "/api/voicegateway/v2/voice/rtc/"+id+"/diagnostics", `{"client":{"iceConnectionState":"failed"}}`)
 		if w.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", w.Code)
 		}
@@ -535,13 +610,11 @@ func TestNewEmbeddedHandler(t *testing.T) {
 			t.Fatalf("client diagnostics = %+v, want ICE failed", resp.Client)
 		}
 	})
-
 	t.Run("diagnostics reports unavailable bridge", func(t *testing.T) {
 		t.Parallel()
-		handler := NewEmbeddedHandler(testlog.New(t), &fakeServer{}, SingleUser{})
-		w := httptest.NewRecorder()
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/session-1/diagnostics", strings.NewReader(`{}`))
-		handler.ServeHTTP(w, req)
+		h, auth := v2Standalone(t, &mediaOnlyServer{})
+		id := offerV2(t, h, auth)
+		w := serveAuthorized(t, h, auth, http.MethodPost, "/api/voicegateway/v2/voice/rtc/"+id+"/diagnostics", `{}`)
 		if w.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", w.Code)
 		}
@@ -553,36 +626,15 @@ func TestNewEmbeddedHandler(t *testing.T) {
 			t.Fatalf("resp = %+v, want unavailable bridge", resp)
 		}
 	})
-
-	t.Run("close reports unavailable bridge", func(t *testing.T) {
-		t.Parallel()
-
-		handler := NewEmbeddedHandler(testlog.New(t), &fakeServer{}, SingleUser{})
-		w := httptest.NewRecorder()
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/voicegateway/v2/voice/rtc/session-1", http.NoBody)
-		handler.ServeHTTP(w, req)
-		assertErrorResponse(t, w, http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "voice bridge unavailable")
-	})
-
-	t.Run("health is standalone only", func(t *testing.T) {
-		t.Parallel()
-		handler := NewEmbeddedHandler(testlog.New(t), &fakeV2Server{}, SingleUser{})
-		w := httptest.NewRecorder()
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v3/voice/health", http.NoBody)
-		handler.ServeHTTP(w, req)
-		if w.Code != http.StatusNotFound {
-			t.Fatalf("status = %d, want 404", w.Code)
-		}
-	})
-	t.Run("v2 lists the STUN servers of a server that has them", func(t *testing.T) {
+	t.Run("lists the STUN servers of a server that has them", func(t *testing.T) {
 		t.Parallel()
 		stun := []string{"stun:stun.example:3478"}
 		for _, tc := range []struct {
 			server Server
 			want   []string
 		}{{&fakeV2Server{stun: stun}, stun}, {&fakeServer{}, nil}} {
-			w := httptest.NewRecorder()
-			NewEmbeddedHandler(testlog.New(t), tc.server, SingleUser{}).ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v2/voice/choices", http.NoBody))
+			h, _ := v2Standalone(t, tc.server)
+			w := serveRequest(t, h, "GET", "/api/voicegateway/v2/voice/choices", "")
 			var v2 voicev2.VoiceChoicesResp
 			if err := json.Unmarshal(w.Body.Bytes(), &v2); err != nil {
 				t.Fatal(err)
@@ -592,7 +644,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 			}
 		}
 	})
-	t.Run("v2 omits provider media", func(t *testing.T) {
+	t.Run("omits provider media", func(t *testing.T) {
 		t.Parallel()
 		catalog := voicev3.VoiceChoicesResp{
 			Choices: []voicev3.VoiceChoice{
@@ -601,9 +653,8 @@ func TestNewEmbeddedHandler(t *testing.T) {
 			},
 			Defaults: []voicev3.VoiceChoiceDefault{{Transport: voicev3.VoiceTransportWebRTC, ID: "direct"}},
 		}
-		h := NewEmbeddedHandler(testlog.New(t), &fakeServer{choices: &catalog}, SingleUser{})
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v3/voice/choices", http.NoBody))
+		h, _ := v2Standalone(t, &fakeServer{choices: &catalog})
+		w := serveRequest(t, h, "GET", "/api/voicegateway/v3/voice/choices", "")
 		var v3 voicev3.VoiceChoicesResp
 		if err := json.Unmarshal(w.Body.Bytes(), &v3); err != nil {
 			t.Fatal(err)
@@ -611,8 +662,7 @@ func TestNewEmbeddedHandler(t *testing.T) {
 		if len(v3.Choices) != 2 || v3.Choices[0].Media != voicev3.PeerRemoteProvider || v3.DefaultChoiceID(voicev3.VoiceTransportWebRTC) != "direct" {
 			t.Fatalf("v3 choices = %s", w.Body.Bytes())
 		}
-		w = httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/voicegateway/v2/voice/choices", http.NoBody))
+		w = serveRequest(t, h, "GET", "/api/voicegateway/v2/voice/choices", "")
 		var v2 voicev2.VoiceChoicesResp
 		if err := json.Unmarshal(w.Body.Bytes(), &v2); err != nil {
 			t.Fatal(err)
@@ -621,24 +671,31 @@ func TestNewEmbeddedHandler(t *testing.T) {
 			t.Fatalf("v2 choices = %s, want the gateway media choice alone", w.Body.Bytes())
 		}
 	})
-	t.Run("v2 routes use the server's v2 method sets", func(t *testing.T) {
+	t.Run("use the server's v2 method sets", func(t *testing.T) {
 		t.Parallel()
 		b := &fakeV2Server{}
-		h := NewEmbeddedHandler(testlog.New(t), b, SingleUser{})
-		if w := serveRequest(t, h, "GET", "/api/voicegateway/v2/voice/text", ""); w.Code != http.StatusNoContent || b.textChoice != "remote" {
+		h, auth := v2Standalone(t, b)
+		if w := serveAuthorized(t, h, auth, "GET", "/api/voicegateway/v2/voice/text", ""); w.Code != http.StatusNoContent || b.textChoice != "remote" {
 			t.Fatalf("default text: %d %q", w.Code, b.textChoice)
 		}
-		if w := serveRequest(t, h, "POST", "/api/voicegateway/v2/voice/text/ticket", "{}"); w.Code != http.StatusOK {
+		service, err := json.Marshal(auth)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := serveRequest(t, h, "POST", "/api/voicegateway/v2/voice/text/ticket", `{"service":`+string(service)+`}`); w.Code != http.StatusOK {
 			t.Fatalf("text ticket: %d %s", w.Code, w.Body)
 		}
 	})
-	t.Run("v2 routes without the server's v2 method sets", func(t *testing.T) {
+	t.Run("without the server's v2 method sets", func(t *testing.T) {
 		t.Parallel()
-		h := NewEmbeddedHandler(testlog.New(t), &fakeServer{}, SingleUser{})
-		assertErrorResponse(t, serveRequest(t, h, "POST", "/api/voicegateway/v2/voice/rtc/offer", `{"sdp":"offer"}`), http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "voice bridge unavailable")
-		assertErrorResponse(t, serveRequest(t, h, "GET", "/api/voicegateway/v2/voice/text", ""), http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "text voice sessions unavailable")
-		assertErrorResponse(t, serveRequest(t, h, "POST", "/api/voicegateway/v2/voice/text/ticket", "{}"), http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "voice sessions unavailable")
-		if w := serveRequest(t, h, "POST", "/api/voicegateway/v3/voice/session/ticket", `{"transport":"text"}`); w.Code != http.StatusOK {
+		h, auth := v2Standalone(t, &fakeServer{})
+		service, err := json.Marshal(auth)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertErrorResponse(t, serveAuthorized(t, h, auth, "GET", "/api/voicegateway/v2/voice/text", ""), http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "text voice sessions unavailable")
+		assertErrorResponse(t, serveRequest(t, h, "POST", "/api/voicegateway/v2/voice/text/ticket", `{"service":`+string(service)+`}`), http.StatusServiceUnavailable, voiceapi.CodeVoiceBridgeUnavailable, "voice sessions unavailable")
+		if w := serveRequest(t, h, "POST", "/api/voicegateway/v3/voice/session/ticket", `{"transport":"text","service":`+string(service)+`}`); w.Code != http.StatusOK {
 			t.Fatalf("v3 ticket: %d %s", w.Code, w.Body)
 		}
 	})
@@ -724,37 +781,23 @@ func newTestPublicKey(t *testing.T) string {
 func TestEmbeddedRoutes(t *testing.T) {
 	t.Parallel()
 	handler := NewEmbeddedHandler(testlog.New(t), &fakeV2Server{}, SingleUser{})
-	// ServeMux answers an unregistered pattern with this body; every gateway
-	// handler writes its own error.
-	const unmatched = "404 page not found\n"
-	ticketAuth := map[voiceapi.ProtocolVersion][]string{}
+	var ticketAuth []string
 	for rt := range EmbeddedRoutes() {
 		method, path, ok := strings.Cut(rt.Pattern, " ")
-		if !ok || !strings.HasPrefix(path, "/api/voicegateway/"+rt.Version.String()+"/voice/") {
-			t.Fatalf("pattern %q does not belong to %s", rt.Pattern, rt.Version)
+		if !ok || !strings.HasPrefix(path, "/api/voicegateway/v3/voice/") {
+			t.Fatalf("pattern %q is not a v3 route", rt.Pattern)
 		}
 		if rt.TicketAuth {
-			ticketAuth[rt.Version] = append(ticketAuth[rt.Version], rt.Pattern)
+			ticketAuth = append(ticketAuth, rt.Pattern)
 		}
 		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), method, strings.ReplaceAll(path, "{sessionID}", "s"), http.NoBody))
-		if w.Body.String() == unmatched {
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), method, path, http.NoBody))
+		if w.Body.String() == unmatchedRoute {
 			t.Errorf("%s is not served", rt.Pattern)
 		}
 	}
-	for _, v := range voiceapi.ProtocolVersions() {
-		want := []string{"GET /api/voicegateway/" + v.String() + "/voice/session/browser"}
-		if v == voiceapi.ProtocolV2 {
-			want = []string{"GET /api/voicegateway/v2/voice/text/browser"}
-		}
-		if !slices.Equal(ticketAuth[v], want) {
-			t.Errorf("%s ticket routes = %q, want %q", v, ticketAuth[v], want)
-		}
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/"+v.String()+"/voice/health", http.NoBody))
-		if w.Body.String() != unmatched {
-			t.Errorf("embedded %s health is served", v)
-		}
+	if want := []string{"GET /api/voicegateway/v3/voice/session/browser"}; !slices.Equal(ticketAuth, want) {
+		t.Errorf("ticket routes = %q, want %q", ticketAuth, want)
 	}
 }
 
@@ -926,7 +969,11 @@ func TestVoiceGatewayInfo(t *testing.T) {
 
 func TestVoiceMetadataNegotiation(t *testing.T) {
 	t.Parallel()
-	h := NewEmbeddedHandler(testlog.New(t), &fakeServer{}, SingleUser{})
+	// The standalone gateway serves every version.
+	h, err := NewHandler(testlog.New(t), nil, &fakeServer{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, version := range voiceapi.ProtocolVersions() {
 		for _, route := range []string{"choices", "info"} {
 			path := "/api/voicegateway/" + version.String() + "/voice/" + route
@@ -1008,12 +1055,6 @@ func (s *embeddedAuthServer) ServeSession(ctx context.Context, w http.ResponseWr
 	return nil
 }
 
-func (s *embeddedAuthServer) ServeTextChoice(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ string) error {
-	s.gotState = ctx.Value(embeddedAuthKey{})
-	w.WriteHeader(http.StatusSwitchingProtocols)
-	return nil
-}
-
 func TestEmbeddedAuth(t *testing.T) {
 	t.Parallel()
 
@@ -1065,38 +1106,6 @@ func TestEmbeddedAuth(t *testing.T) {
 		}
 		if srv.gotOwner != "owner-carol" || srv.gotState != "carol" {
 			t.Fatalf("native owner/state = %q/%v, want owner-carol/carol", srv.gotOwner, srv.gotState)
-		}
-	})
-
-	t.Run("v2 text ticket captures and restores host auth", func(t *testing.T) {
-		t.Parallel()
-		srv := &embeddedAuthServer{}
-		h := NewEmbeddedHandler(testlog.New(t), srv, testEmbeddedAuth{})
-
-		issueCtx := context.WithValue(t.Context(), embeddedAuthKey{}, "bob")
-		req := httptest.NewRequestWithContext(issueCtx, http.MethodPost, "/api/voicegateway/v2/voice/text/ticket", strings.NewReader(`{"choiceID":"text"}`))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Origin", "https://host.example")
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
-		if w.Code != http.StatusOK {
-			t.Fatalf("ticket status = %d: %s", w.Code, w.Body.String())
-		}
-		var out voicev3.VoiceSessionTicketResp
-		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-			t.Fatal(err)
-		}
-
-		wsReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/voicegateway/v2/voice/text/browser", http.NoBody)
-		wsReq.Header.Set("Origin", "https://host.example")
-		wsReq.Header.Set("Sec-WebSocket-Protocol", "gomode.text.v2, gomode.ticket."+out.Ticket)
-		wsW := httptest.NewRecorder()
-		h.ServeHTTP(wsW, wsReq)
-		if wsW.Code != http.StatusSwitchingProtocols {
-			t.Fatalf("browser text status = %d: %s", wsW.Code, wsW.Body.String())
-		}
-		if srv.gotState != "bob" {
-			t.Fatalf("restored state = %v, want bob", srv.gotState)
 		}
 	})
 }

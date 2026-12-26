@@ -5,11 +5,8 @@ package voicegateway
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -20,10 +17,8 @@ import (
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
+// admissionFakeBridge serves each control WebSocket until its context ends.
 type admissionFakeBridge struct {
-	mu      sync.Mutex
-	next    int
-	closed  []string
 	started chan string
 }
 
@@ -48,17 +43,15 @@ func (b *admissionFakeBridge) ServeSession(ctx context.Context, _ http.ResponseW
 	return nil
 }
 
-func (b *admissionFakeBridge) HandleChoiceOffer(_ context.Context, _, _ string) (answer, sessionID string, err error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.next++
-	return "answer", fmt.Sprintf("sess-%d", b.next), nil
-}
-
-func (b *admissionFakeBridge) Close(id string) {
-	b.mu.Lock()
-	b.closed = append(b.closed, id)
-	b.mu.Unlock()
+// sessionUpgrade returns a valid control WebSocket upgrade request.
+func sessionUpgrade(ctx context.Context) *http.Request {
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/voicegateway/v3/voice/session?transport=text&choiceID=text", http.NoBody)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Sec-WebSocket-Version", "13")
+	req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	req.Header.Set("Sec-WebSocket-Protocol", voiceapi.ProtocolV3.SessionSubprotocol())
+	return req
 }
 
 type revocableLifetime struct {
@@ -93,68 +86,71 @@ func TestAdmissionServer(t *testing.T) {
 	t.Run("per-user replacement, global cap, and rate limits", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			bridge := &admissionFakeBridge{}
-			cfg := AdmissionConfig{MaxPerUser: 1, MaxGlobal: 2, OffersPerUserPerMinute: 2, OffersGlobalPerMinute: 10, SessionTTL: time.Hour}
-			srv := NewAdmissionServer(testlog.New(t), bridge, testEmbeddedAuth{}, cfg, UnboundLifetime{})
-
-			aliceCtx := context.WithValue(t.Context(), embeddedAuthKey{}, "alice")
-			bobCtx := context.WithValue(t.Context(), embeddedAuthKey{}, "bob")
-			carolCtx := context.WithValue(t.Context(), embeddedAuthKey{}, "carol")
-
-			_, id1, err := srv.HandleChoiceOffer(aliceCtx, "sdp", "live")
-			if err != nil {
-				t.Fatal(err)
+			cfg := AdmissionConfig{MaxPerUser: 1, MaxGlobal: 2, StartsPerUserPerMinute: 2, StartsGlobalPerMinute: 10, SessionTTL: time.Hour}
+			srv := NewAdmissionServer(testlog.New(t), &admissionFakeBridge{}, cfg, UnboundLifetime{})
+			var wg sync.WaitGroup
+			// start serves one session of owner; done closes once it ends.
+			start := func(owner string) (w *httptest.ResponseRecorder, done chan struct{}) {
+				w, done = httptest.NewRecorder(), make(chan struct{})
+				wg.Go(func() {
+					defer close(done)
+					if err := srv.ServeSession(t.Context(), w, sessionUpgrade(t.Context()), SessionStart{Owner: owner}); err != nil {
+						t.Error(err)
+					}
+				})
+				synctest.Wait()
+				return w, done
 			}
-			// Second offer from alice replaces id1.
-			_, id2, err := srv.HandleChoiceOffer(aliceCtx, "sdp", "live")
-			if err != nil {
-				t.Fatal(err)
-			}
-			bridge.mu.Lock()
-			replaced := slices.Contains(bridge.closed, id1)
-			bridge.mu.Unlock()
-			if !replaced || srv.HasOwner(id1, "owner-alice") || !srv.HasOwner(id2, "owner-alice") {
-				t.Fatalf("expected id1 replaced by id2; closed=%v", bridge.closed)
+			ended := func(done chan struct{}) bool {
+				select {
+				case <-done:
+					return true
+				default:
+					return false
+				}
 			}
 
-			// Third offer from alice within the minute hits per-user rate limit.
-			_, _, err = srv.HandleChoiceOffer(aliceCtx, "sdp", "live")
-			limitErr, ok := errors.AsType[*AdmissionLimitError](err)
-			if !ok || limitErr.RetryAfter != 30*time.Second {
-				t.Fatalf("expected 30s AdmissionLimitError, got %v", err)
+			_, alice1 := start("alice")
+			// A second session of alice replaces the first.
+			_, alice2 := start("alice")
+			if !ended(alice1) || ended(alice2) {
+				t.Fatal("alice's second session did not replace the first")
+			}
+
+			// A third start of alice within the minute hits the per-user rate limit.
+			w, done := start("alice")
+			if !ended(done) || w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "30" {
+				t.Fatalf("rate-limited start = %d, Retry-After %q; want 429 after 30 s", w.Code, w.Header().Get("Retry-After"))
 			}
 
 			// Bob takes the second global slot; carol is rejected by MaxGlobal.
-			if _, _, err := srv.HandleChoiceOffer(bobCtx, "sdp", "live"); err != nil {
-				t.Fatal(err)
+			_, bob := start("bob")
+			if ended(bob) {
+				t.Fatal("bob's session ended")
 			}
-			if _, _, err := srv.HandleChoiceOffer(carolCtx, "sdp", "live"); err == nil {
-				t.Fatal("expected MaxGlobal rejection for carol")
+			if w, done := start("carol"); !ended(done) || w.Code != http.StatusTooManyRequests {
+				t.Fatalf("carol's start = %d, want the MaxGlobal rejection", w.Code)
 			}
 
-			// After SessionTTL, id2 expires and closes.
+			// SessionTTL ends the admitted sessions.
 			time.Sleep(cfg.SessionTTL)
 			synctest.Wait()
-			if srv.HasOwner(id2, "owner-alice") {
-				t.Fatal("expected id2 to expire after SessionTTL")
+			if !ended(alice2) || !ended(bob) {
+				t.Fatal("sessions outlived SessionTTL")
 			}
+			wg.Wait()
 		})
 	})
 
-	t.Run("revocation ends active WebSocket session and inactive login rejects offer", func(t *testing.T) {
+	t.Run("revocation ends active WebSocket session and inactive login rejects a start", func(t *testing.T) {
 		t.Parallel()
 		bridge := &admissionFakeBridge{started: make(chan string, 1)}
 		life := &revocableLifetime{}
-		srv := NewAdmissionServer(testlog.New(t), bridge, testEmbeddedAuth{}, DefaultAdmissionConfig(), life)
+		srv := NewAdmissionServer(testlog.New(t), bridge, DefaultAdmissionConfig(), life)
 		h := NewEmbeddedHandler(testlog.New(t), srv, testEmbeddedAuth{})
 
 		ctx := context.WithValue(t.Context(), embeddedAuthKey{}, "alice")
-		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/voicegateway/v3/voice/session?transport=text&choiceID=text", http.NoBody)
-		req.Header.Set("Connection", "Upgrade")
-		req.Header.Set("Upgrade", "websocket")
-		req.Header.Set("Sec-WebSocket-Version", "13")
-		req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
-		req.Header.Set("Sec-WebSocket-Protocol", voiceapi.ProtocolV3.SessionSubprotocol())
+		req := sessionUpgrade(ctx)
 
 		done := make(chan struct{})
 		var wg sync.WaitGroup
@@ -196,11 +192,8 @@ func TestAdmissionServer(t *testing.T) {
 		life.mu.Lock()
 		life.err = errors.New("revoked")
 		life.mu.Unlock()
-		offerReq := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/voicegateway/v2/voice/rtc/offer", strings.NewReader(`{"sdp":"m=audio 9"}`))
-		offerW := httptest.NewRecorder()
-		h.ServeHTTP(offerW, offerReq)
-		if offerW.Code != http.StatusUnauthorized {
-			t.Fatalf("inactive login offer status = %d, want 401", offerW.Code)
-		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, sessionUpgrade(ctx))
+		assertErrorResponse(t, w, http.StatusUnauthorized, voiceapi.CodeUnauthorized, "login is no longer active")
 	})
 }

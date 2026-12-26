@@ -572,11 +572,10 @@ public struct ServiceAuthorization: Codable {
 }
 
 /// VoiceTextTicketReq authorizes a browser text-session WebSocket upgrade.
-/// Embedded hosts authenticate this HTTP request before dispatch.
 public struct VoiceTextTicketReq: Codable {
     /// ChoiceID selects a text-capable choice, bound to the issued ticket.
     public let choiceID: String?
-    /// Service authorizes a session on a standalone gateway.
+    /// Service authorizes the session. Only standalone gateways serve v2.
     public let service: ServiceAuthorization?
 
     public init(choiceID: String? = nil, service: ServiceAuthorization? = nil) {
@@ -603,7 +602,7 @@ public struct VoiceRTCOfferReq: Codable {
     public let choiceID: String?
     /// SDP is the browser/client WebRTC offer session description from RTCSessionDescription.sdp after createOffer and setLocalDescription.
     public let sdp: String
-    /// Service authorizes a session on a standalone gateway. Embedded gateways use host authentication.
+    /// Service authorizes the session. Only standalone gateways serve v2.
     public let service: ServiceAuthorization?
 
     public init(choiceID: String? = nil, sdp: String, service: ServiceAuthorization? = nil) {

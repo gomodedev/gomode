@@ -6,8 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -17,17 +15,16 @@ import (
 
 	"github.com/gomodedev/gomode/httpserver/ratelimit"
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
-	voicev2 "github.com/gomodedev/gomode/voicegateway/api/v2"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
 
 // AdmissionConfig bounds concurrent sessions, session-start rates, and session
-// duration on an [AdmissionServer].
+// duration on an [AdmissionServer]. Every field must be positive.
 type AdmissionConfig struct {
 	MaxPerUser             int
 	MaxGlobal              int
-	OffersPerUserPerMinute int
-	OffersGlobalPerMinute  int
+	StartsPerUserPerMinute int
+	StartsGlobalPerMinute  int
 	SessionTTL             time.Duration
 }
 
@@ -38,8 +35,8 @@ func DefaultAdmissionConfig() AdmissionConfig {
 	return AdmissionConfig{
 		MaxPerUser:             1,
 		MaxGlobal:              8,
-		OffersPerUserPerMinute: 3,
-		OffersGlobalPerMinute:  20,
+		StartsPerUserPerMinute: 3,
+		StartsGlobalPerMinute:  20,
 		SessionTTL:             2 * time.Hour,
 	}
 }
@@ -63,199 +60,77 @@ func (UnboundLifetime) Bind(ctx context.Context) (lifetime context.Context, rele
 	return context.WithoutCancel(ctx), func() {}, nil
 }
 
-type admissionLifecycle interface {
-	SetOnSessionClosed(callback func(string))
-	HasSession(sessionID string) bool
-}
-
 type admittedSession struct {
-	owner  string
+	owner string
+	// cancel ends the control WebSocket; end releases the host lifetime.
 	cancel context.CancelFunc
 	end    context.CancelFunc
 }
 
-type pendingAdmittedSession struct {
-	closed bool
-}
-
-type admissionReservation struct {
-	srv      *AdmissionServer
-	owner    string
-	lifetime context.Context
-	end      context.CancelFunc
-	used     bool
-}
-
-func (r *admissionReservation) release() {
-	if !r.used {
-		r.srv.release(r.owner)
-		r.end()
-		r.used = true
-	}
+// stop releases the host lifetime of a and ends its control WebSocket.
+func (a *admittedSession) stop() {
+	a.end()
+	a.cancel()
 }
 
 // AdmissionServer wraps a [Server] with per-user and global session limits,
 // per-user and global start rate limits, session replacement when a user opens
 // a new session, maximum session duration, and host [SessionLifetime] binding.
-//
-// It implements [Server] as well as the v2 [MediaBridge],
-// [DiagnosticMediaBridge], [STUNServerProvider], and [TextSessionServer]
-// interfaces by delegating to the wrapped server.
+// It admits each control WebSocket of [Server.ServeSession] as one session;
+// [NewEmbeddedHandler] serves it.
 type AdmissionServer struct {
 	log      *slog.Logger
 	server   Server
-	auth     EmbeddedAuth
 	lifetime SessionLifetime
 	cfg      AdmissionConfig
 
 	mu           sync.Mutex
 	sessions     map[string]admittedSession
-	pending      map[string]*pendingAdmittedSession
 	activeByUser map[string]int
 	inFlightUser map[string]struct{}
-	offersUser   *ratelimit.Limiter
-	offersAll    *ratelimit.Limiter
+	startsUser   *ratelimit.Limiter
+	startsAll    *ratelimit.Limiter
 	active       int
 	inFlight     int
 }
 
-// NewAdmissionServer wraps server with admission and lifetime bounds.
-// auth identifies the user on v2 routes that do not carry [SessionStart.Owner].
-// Pass [UnboundLifetime] when sessions are not bound to a revocable host login.
-func NewAdmissionServer(log *slog.Logger, server Server, auth EmbeddedAuth, cfg AdmissionConfig, lifetime SessionLifetime) *AdmissionServer {
-	if auth == nil {
-		panic("voicegateway: NewAdmissionServer requires a non-nil EmbeddedAuth")
+// NewAdmissionServer wraps server with admission and lifetime bounds; each
+// session belongs to its [SessionStart.Owner]. Pass [UnboundLifetime] when
+// sessions are not bound to a revocable host login.
+func NewAdmissionServer(log *slog.Logger, server Server, cfg AdmissionConfig, lifetime SessionLifetime) *AdmissionServer {
+	if server == nil {
+		panic("voicegateway: NewAdmissionServer requires a non-nil Server")
 	}
 	if lifetime == nil {
 		panic("voicegateway: NewAdmissionServer requires a non-nil SessionLifetime")
 	}
-	if cfg.MaxPerUser <= 0 {
-		cfg.MaxPerUser = 1
+	if cfg.MaxPerUser <= 0 || cfg.MaxGlobal <= 0 || cfg.StartsPerUserPerMinute <= 0 || cfg.StartsGlobalPerMinute <= 0 || cfg.SessionTTL <= 0 {
+		panic("voicegateway: NewAdmissionServer requires a positive AdmissionConfig; start from DefaultAdmissionConfig")
 	}
-	if cfg.MaxGlobal <= 0 {
-		cfg.MaxGlobal = 8
-	}
-	if cfg.OffersPerUserPerMinute <= 0 {
-		cfg.OffersPerUserPerMinute = 3
-	}
-	if cfg.OffersGlobalPerMinute <= 0 {
-		cfg.OffersGlobalPerMinute = 20
-	}
-	if cfg.SessionTTL <= 0 {
-		cfg.SessionTTL = 2 * time.Hour
-	}
-	s := &AdmissionServer{
+	return &AdmissionServer{
 		log:          log,
 		server:       server,
-		auth:         auth,
 		lifetime:     lifetime,
 		cfg:          cfg,
 		sessions:     make(map[string]admittedSession),
-		pending:      make(map[string]*pendingAdmittedSession),
 		activeByUser: make(map[string]int),
 		inFlightUser: make(map[string]struct{}),
-		offersUser:   ratelimit.New(cfg.OffersPerUserPerMinute, time.Minute, cfg.OffersPerUserPerMinute),
-		offersAll:    ratelimit.New(cfg.OffersGlobalPerMinute, time.Minute, cfg.OffersGlobalPerMinute),
+		startsUser:   ratelimit.New(cfg.StartsPerUserPerMinute, time.Minute, cfg.StartsPerUserPerMinute),
+		startsAll:    ratelimit.New(cfg.StartsGlobalPerMinute, time.Minute, cfg.StartsGlobalPerMinute),
 	}
-	if lifecycle, ok := server.(admissionLifecycle); ok {
-		lifecycle.SetOnSessionClosed(s.onSessionClosed)
-	}
-	return s
 }
 
 // VoiceChoices delegates to the wrapped server.
 func (s *AdmissionServer) VoiceChoices() voicev3.VoiceChoicesResp {
-	if s.server == nil {
-		return voicev3.VoiceChoicesResp{}
-	}
 	return s.server.VoiceChoices()
-}
-
-// STUNServers delegates to the wrapped server when it implements [STUNServerProvider].
-func (s *AdmissionServer) STUNServers() []string {
-	if p, ok := s.server.(STUNServerProvider); ok {
-		return p.STUNServers()
-	}
-	return nil
 }
 
 // ServeSession enforces WebSocket upgrade validity, admission limits, and
 // lifetime binding before delegating to the wrapped server.
 func (s *AdmissionServer) ServeSession(ctx context.Context, w http.ResponseWriter, r *http.Request, start SessionStart) error {
-	subprotocol := voiceapi.ProtocolVersionFromContext(ctx).SessionSubprotocol()
-	return s.serveWebSocket(ctx, w, r, start.Owner, subprotocol, func(sessionCtx context.Context) error {
-		return s.server.ServeSession(sessionCtx, w, r, start)
-	})
-}
-
-// ServeTextChoice enforces WebSocket upgrade validity, admission limits, and
-// lifetime binding for v2 text sessions.
-func (s *AdmissionServer) ServeTextChoice(ctx context.Context, w http.ResponseWriter, r *http.Request, choiceID string) error {
-	text, ok := s.server.(TextSessionServer)
-	if !ok {
-		voiceapi.WriteError(s.log, w, r, &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "text voice sessions unavailable"})
-		return nil
-	}
-	owner, _ := s.auth.Identify(ctx)
-	subprotocol := voiceapi.ProtocolVersionFromContext(ctx).TextSubprotocol()
-	return s.serveWebSocket(ctx, w, r, owner, subprotocol, func(sessionCtx context.Context) error {
-		return text.ServeTextChoice(sessionCtx, w, r, choiceID)
-	})
-}
-
-// HandleChoiceOffer enforces admission limits and lifetime binding for v2
-// WebRTC offers.
-func (s *AdmissionServer) HandleChoiceOffer(ctx context.Context, sdp, choiceID string) (answer, sessionID string, err error) {
-	media, ok := s.server.(MediaBridge)
-	if !ok {
-		return "", "", errors.New("voice bridge unavailable")
-	}
-	owner, _ := s.auth.Identify(ctx)
-	if wait, admitted := s.admit(owner); !admitted {
-		return "", "", &AdmissionLimitError{RetryAfter: wait}
-	}
-	reservation, err := s.reserve(ctx, owner)
-	if err != nil {
-		return "", "", err
-	}
-	defer reservation.release()
-	answer, sessionID, err = media.HandleChoiceOffer(ctx, sdp, choiceID)
-	return s.accept(reservation, nil, answer, sessionID, err)
-}
-
-// Close ends sessionID and releases its admission slot.
-func (s *AdmissionServer) Close(id string) {
-	if session, ok := s.forget(id); ok {
-		s.stop(id, session)
-	}
-}
-
-// DiagnoseVoiceRTC delegates to the wrapped server when it implements
-// [DiagnosticMediaBridge].
-func (s *AdmissionServer) DiagnoseVoiceRTC(ctx context.Context, sessionID string, client *voicev2.VoiceRTCClientDiagnostics) voicev2.VoiceRTCDiagnosticsResp {
-	if diag, ok := s.server.(DiagnosticMediaBridge); ok {
-		return diag.DiagnoseVoiceRTC(ctx, sessionID, client)
-	}
-	return voicev2.VoiceRTCDiagnosticsResp{
-		SessionID: sessionID,
-		Issue:     voicev2.VoiceRTCConnectivityIssueVoiceBridgeUnavailable,
-		Side:      voicev2.VoiceRTCConnectivitySideServer,
-		Message:   "voice diagnostics are unavailable on this server",
-		Client:    *client,
-	}
-}
-
-// HasOwner reports whether id is an active session owned by owner.
-func (s *AdmissionServer) HasOwner(id, owner string) bool {
-	s.mu.Lock()
-	session, ok := s.sessions[id]
-	s.mu.Unlock()
-	return ok && session.owner == owner
-}
-
-func (s *AdmissionServer) serveWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request, owner, subprotocol string, run func(context.Context) error) error {
+	owner := start.Owner
 	// Reject malformed upgrade requests before admission can replace a live call.
-	if !validWebSocketUpgrade(r, subprotocol) {
+	if !validWebSocketUpgrade(r) {
 		voiceapi.WriteError(s.log, w, r, &voiceapi.Error{Status: http.StatusBadRequest, Code: voiceapi.CodeBadRequest, Message: "invalid voice WebSocket upgrade"})
 		return nil
 	}
@@ -266,25 +141,22 @@ func (s *AdmissionServer) serveWebSocket(ctx context.Context, w http.ResponseWri
 		voiceapi.WriteError(s.log, w, r, &voiceapi.Error{Status: http.StatusTooManyRequests, Code: voiceapi.CodeRateLimited, Message: "voice session limit reached"})
 		return nil
 	}
-	reservation, err := s.reserve(ctx, owner)
+	lifetime, end, err := s.bind(ctx)
 	if err != nil {
-		voiceapi.WriteError(s.log, w, r, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: "login is no longer active"})
+		s.release(owner)
+		voiceapi.WriteError(s.log, w, r, &voiceapi.Error{Status: http.StatusUnauthorized, Code: voiceapi.CodeUnauthorized, Message: "login is no longer active", Cause: err})
 		return nil
 	}
-	defer reservation.release()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	id := rand.Text()
-	if _, _, err := s.accept(reservation, cancel, "", id, nil); err != nil {
-		e := &voiceapi.Error{Status: http.StatusServiceUnavailable, Code: voiceapi.CodeVoiceBridgeUnavailable, Message: "voice session unavailable", Cause: err}
-		voiceapi.WriteError(s.log, w, r, e)
-		return e
-	}
-	defer s.Close(id)
-	return run(ctx)
+	s.accept(id, admittedSession{owner: owner, cancel: cancel, end: end}, lifetime)
+	defer s.end(id)
+	return s.server.ServeSession(ctx, w, r, start)
 }
 
-func validWebSocketUpgrade(r *http.Request, subprotocol string) bool {
+// validWebSocketUpgrade reports whether r is a well-formed WebSocket upgrade.
+func validWebSocketUpgrade(r *http.Request) bool {
 	upgrade := false
 	for _, header := range r.Header.Values("Connection") {
 		for token := range strings.SplitSeq(header, ",") {
@@ -293,18 +165,10 @@ func validWebSocketUpgrade(r *http.Request, subprotocol string) bool {
 			}
 		}
 	}
-	protocol := false
-	for _, header := range r.Header.Values("Sec-WebSocket-Protocol") {
-		for token := range strings.SplitSeq(header, ",") {
-			if strings.TrimSpace(token) == subprotocol {
-				protocol = true
-			}
-		}
-	}
 	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(r.Header.Get("Sec-WebSocket-Key")))
 	origin, originErr := url.Parse(r.Header.Get("Origin"))
 	originAllowed := r.Header.Get("Origin") == "" || (originErr == nil && strings.EqualFold(origin.Host, r.Host))
-	return r.ProtoAtLeast(1, 1) && originAllowed && len(r.Header.Values("Sec-WebSocket-Key")) == 1 && r.Method == http.MethodGet && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && upgrade && r.Header.Get("Sec-WebSocket-Version") == "13" && err == nil && len(key) == 16 && protocol
+	return r.ProtoAtLeast(1, 1) && originAllowed && len(r.Header.Values("Sec-WebSocket-Key")) == 1 && r.Method == http.MethodGet && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && upgrade && r.Header.Get("Sec-WebSocket-Version") == "13" && err == nil && len(key) == 16
 }
 
 func (s *AdmissionServer) admit(owner string) (time.Duration, bool) {
@@ -313,11 +177,11 @@ func (s *AdmissionServer) admit(owner string) (time.Duration, bool) {
 	if _, busy := s.inFlightUser[owner]; busy || s.active+s.inFlight >= s.cfg.MaxGlobal {
 		return 0, false
 	}
-	// The user's rate goes first, so a global rejection spends only that user's offer.
-	if r := s.offersUser.Allow(owner); !r.Allowed {
+	// The user's rate goes first, so a global rejection spends only that user's start.
+	if r := s.startsUser.Allow(owner); !r.Allowed {
 		return r.RetryAfter, false
 	}
-	if r := s.offersAll.Allow(""); !r.Allowed {
+	if r := s.startsAll.Allow(""); !r.Allowed {
 		return r.RetryAfter, false
 	}
 	s.inFlight++
@@ -325,14 +189,15 @@ func (s *AdmissionServer) admit(owner string) (time.Duration, bool) {
 	return 0, true
 }
 
-func (s *AdmissionServer) reserve(ctx context.Context, owner string) (*admissionReservation, error) {
+// bind returns the lifetime of a new session, which the host lifetime and
+// [AdmissionConfig.SessionTTL] bound, and the function that releases it.
+func (s *AdmissionServer) bind(ctx context.Context) (context.Context, context.CancelFunc, error) {
 	bound, unbind, err := s.lifetime.Bind(ctx)
 	if err != nil {
-		s.release(owner)
-		return nil, fmt.Errorf("%w: %w", ErrLoginInactive, err)
+		return nil, nil, err
 	}
 	lifetime, expire := context.WithTimeout(bound, s.cfg.SessionTTL)
-	return &admissionReservation{srv: s, owner: owner, lifetime: lifetime, end: func() { expire(); unbind() }}, nil
+	return lifetime, func() { expire(); unbind() }, nil
 }
 
 func (s *AdmissionServer) release(owner string) {
@@ -342,65 +207,39 @@ func (s *AdmissionServer) release(owner string) {
 	delete(s.inFlightUser, owner)
 }
 
-func (s *AdmissionServer) accept(r *admissionReservation, wsCancel context.CancelFunc, answer, sessionID string, err error) (sdpAnswer, id string, offerErr error) {
-	if err != nil {
-		return "", "", err
-	}
-	// A peer may close while HandleChoiceOffer is returning. Track this ID before
-	// probing bridge state so a concurrent callback cannot be missed.
+// accept moves the in-flight start of session.owner to the admitted session
+// id, which ends with lifetime. An owner at its limit loses one of its other
+// sessions.
+func (s *AdmissionServer) accept(id string, session admittedSession, lifetime context.Context) {
 	s.mu.Lock()
-	s.pending[sessionID] = &pendingAdmittedSession{}
-	s.mu.Unlock()
-	if lifecycle, ok := s.server.(admissionLifecycle); ok && wsCancel == nil && !lifecycle.HasSession(sessionID) {
-		s.mu.Lock()
-		s.pending[sessionID].closed = true
-		s.mu.Unlock()
-	}
-	s.mu.Lock()
-	pending := s.pending[sessionID]
-	delete(s.pending, sessionID)
-	if pending.closed {
-		s.mu.Unlock()
-		return "", "", errors.New("voice session closed during offer")
-	}
-	var oldID string
-	var old admittedSession
-	if s.activeByUser[r.owner] >= s.cfg.MaxPerUser {
-		for id, session := range s.sessions {
-			if session.owner != r.owner {
+	var replaced *admittedSession
+	if s.activeByUser[session.owner] >= s.cfg.MaxPerUser {
+		for oldID, old := range s.sessions {
+			if old.owner != session.owner {
 				continue
 			}
-			oldID = id
-			old = session
-			delete(s.sessions, id)
+			delete(s.sessions, oldID)
 			s.active--
-			s.activeByUser[r.owner]--
+			s.activeByUser[session.owner]--
+			replaced = &old
 			break
 		}
 	}
-	r.used = true
-	s.sessions[sessionID] = admittedSession{owner: r.owner, cancel: wsCancel, end: r.end}
+	s.sessions[id] = session
 	s.active++
-	s.activeByUser[r.owner]++
+	s.activeByUser[session.owner]++
 	s.mu.Unlock()
-	context.AfterFunc(r.lifetime, func() { s.Close(sessionID) })
-	if oldID != "" {
-		s.stop(oldID, old)
+	context.AfterFunc(lifetime, func() { s.end(id) })
+	if replaced != nil {
+		replaced.stop()
 	}
-	s.release(r.owner)
-	return answer, sessionID, nil
+	s.release(session.owner)
 }
 
-func (s *AdmissionServer) onSessionClosed(id string) {
-	s.mu.Lock()
-	if pending, ok := s.pending[id]; ok {
-		pending.closed = true
-		s.mu.Unlock()
-		return
-	}
-	s.mu.Unlock()
+// end ends session id and releases its admission slot.
+func (s *AdmissionServer) end(id string) {
 	if session, ok := s.forget(id); ok {
-		session.end()
+		session.stop()
 	}
 }
 
@@ -419,29 +258,4 @@ func (s *AdmissionServer) forget(id string) (admittedSession, bool) {
 	return session, ok
 }
 
-func (s *AdmissionServer) stop(id string, session admittedSession) {
-	session.end()
-	if session.cancel != nil {
-		session.cancel()
-	} else if media, ok := s.server.(MediaBridge); ok {
-		media.Close(id)
-	}
-}
-
-// ErrLoginInactive is returned when [SessionLifetime.Bind] rejects an inactive
-// or revoked host login session.
-var ErrLoginInactive = errors.New("login is no longer active")
-
-// AdmissionLimitError reports that an offer was rejected by [AdmissionServer]
-// concurrency or rate limits.
-type AdmissionLimitError struct {
-	RetryAfter time.Duration
-}
-
-func (e *AdmissionLimitError) Error() string { return "voice session limit reached" }
-
 var _ Server = (*AdmissionServer)(nil)
-var _ MediaBridge = (*AdmissionServer)(nil)
-var _ DiagnosticMediaBridge = (*AdmissionServer)(nil)
-var _ STUNServerProvider = (*AdmissionServer)(nil)
-var _ TextSessionServer = (*AdmissionServer)(nil)
