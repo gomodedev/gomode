@@ -18,6 +18,7 @@ import { HttpStatusError, InvalidResponseError, RemoteError } from "./Errors";
 import { NetworkRequestError, observeNetworkChanges } from "./NetworkChanges";
 import { mergeVoiceUsage, type VoiceUsage } from "./VoiceUsage";
 import { ControlChannel } from "./VoiceControl";
+import type { VoiceStatusKey } from "./VoiceMessages";
 import { batch, createSignal, untrack } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 
@@ -351,6 +352,16 @@ export type VoiceSetupMode = "all-in-one" | "parts";
 
 export type ValidatedVoiceChoice = VoiceChoice & { transports: VoiceTransport[] };
 
+/**
+ * A connection step that the overlay words from its VoiceMessages catalog. detail is the voice
+ * gateway's own startup text, such as which models it loads, shown beside the step; it is null for
+ * steps the browser reports.
+ */
+export interface VoiceConnectStatus {
+  readonly key: VoiceStatusKey;
+  readonly detail: string | null;
+}
+
 export interface VoiceState extends AudioRouteState {
   setupMode: VoiceSetupMode;
   usage: VoiceUsage | null;
@@ -364,8 +375,8 @@ export interface VoiceState extends AudioRouteState {
   choicesStatus: "idle" | "loading" | "ready" | "error";
   voiceName: string | null;
   voiceStatus: "idle" | "ready" | "error";
-  connectStatus: string | null;
-  connectPhase: "setup" | "waiting" | "signaling" | "reconnecting" | null;
+  /** The connection step in progress, null once connected or when idle. */
+  connectStatus: VoiceConnectStatus | null;
   connected: boolean;
   /**
    * A conversation runs: from its first session.ready until it is disconnected or fails, staying
@@ -1055,7 +1066,6 @@ export class VoiceSession {
       voiceName: null,
       voiceStatus: "idle",
       connectStatus: null,
-      connectPhase: null,
       connected: false,
       conversationActive: false,
       listening: false,
@@ -1964,7 +1974,7 @@ export class VoiceSession {
       this._pendingServiceContext.clear();
       this._clearTranscript();
     }
-    this._setStatus("setup", "Setting up WebRTC…");
+    this._setStatus("settingUpWebRTC", null);
 
     try {
       if (!(await this._prepareHostSession(attempt))) return;
@@ -2023,7 +2033,7 @@ export class VoiceSession {
 
       // The gateway answers session.setup with peer.plan; _applyPeerPlan
       // negotiates media on the control WebSocket.
-      this._setStatus("signaling", "Signaling…");
+      this._setStatus("signaling", null);
       const channel = this._openControl(attempt, "webrtc", choiceID, () =>
         this._sendSetup(mcpTools, systemInstruction, serviceContext),
       );
@@ -2040,7 +2050,7 @@ export class VoiceSession {
       if (this._ownsConnection(attempt)) {
         if (e instanceof DOMException && e.name === "NotAllowedError") this._microphoneDenied();
         else if (e instanceof NetworkRequestError && (preserveTranscript || !navigator.onLine))
-          this._scheduleReconnect(attempt, "Network connection failed", 1000);
+          this._scheduleReconnect(attempt, 1000);
         else if (e instanceof SettingsFailure) this._failSession(e.key, e.problem);
         else this._setError(voiceProblem("connectionFailed", e));
       }
@@ -2075,7 +2085,7 @@ export class VoiceSession {
       s.activeTool = null;
       s.turnState = TurnStateIdle;
     });
-    this._setStatus("setup", "Setting up browser speech…");
+    this._setStatus("settingUpBrowserSpeech", null);
     if (!browserRecognitionAvailable() || !browserSynthesisAvailable()) {
       this._setError(voiceProblem("browserSpeechUnavailable", null));
       return;
@@ -2118,7 +2128,7 @@ export class VoiceSession {
       if (this._ownsConnection(attempt)) {
         if (error instanceof DOMException && error.name === "NotAllowedError") this._microphoneDenied();
         else if (error instanceof NetworkRequestError && (preserveTranscript || !navigator.onLine))
-          this._scheduleReconnect(attempt, "Network connection failed", 1000);
+          this._scheduleReconnect(attempt, 1000);
         else if (error instanceof SettingsFailure) this._failSession(error.key, error.problem);
         else this._setError(voiceProblem("connectionFailed", error));
       }
@@ -2157,7 +2167,7 @@ export class VoiceSession {
     const channel: ControlChannel = new ControlChannel(dial, {
       open: () => {
         if (!this._ownsChannel(attempt, channel)) return;
-        this._setStatus("waiting", "Waiting for server…");
+        this._setStatus("waitingForServer", null);
         sendSetup();
       },
       message: (text) => {
@@ -2170,13 +2180,12 @@ export class VoiceSession {
         });
       },
       resuming: () => {
-        if (this._ownsChannel(attempt, channel)) this._setStatus("reconnecting", "Network connection lost; resuming…");
+        if (this._ownsChannel(attempt, channel)) this._setStatus("reconnecting", null);
       },
       resumed: () => {
         if (!this._ownsChannel(attempt, channel) || !this.state.connected) return;
         this._update((s) => {
           s.connectStatus = null;
-          s.connectPhase = null;
         });
       },
       ended: (end, code) => {
@@ -2189,7 +2198,7 @@ export class VoiceSession {
         if (end === "closed") this.disconnect();
         // A policy or protocol rejection (1008, 1002) is terminal; network and server failures retry.
         else if (RETRYABLE_CLOSE_CODES.includes(code) && (this.state.connected || this._reconnectAttempts > 0))
-          this._scheduleReconnect(attempt, "Network connection lost", 1000);
+          this._scheduleReconnect(attempt, 1000);
         else this._setError(voiceProblem(code === 1006 ? "gatewayUnreachable" : "connectionClosed", null));
       },
     });
@@ -2282,7 +2291,7 @@ export class VoiceSession {
           // session first: start over at once. A failed peer never recovers, so the reconnect owns
           // the attempt and its backoff may outlast the setup timer.
           if (state === "failed") attempt.clearSetupTimer();
-          this._scheduleReconnect(attempt, `WebRTC ICE ${state}`, state === "failed" ? 0 : ICE_DISCONNECTED_GRACE_MS);
+          this._scheduleReconnect(attempt, state === "failed" ? 0 : ICE_DISCONNECTED_GRACE_MS);
         } else if (attempt.peerRecoveryTimer === null) {
           // The gateway sends a new plan when its end of the peer fails; without one, start over. The
           // gateway does not see a provider remote's connection and sends no plan when it fails, so only
@@ -2290,8 +2299,7 @@ export class VoiceSession {
           const wait = !provider ? PEER_RECOVERY_MS : state === "failed" ? 0 : ICE_DISCONNECTED_GRACE_MS;
           attempt.peerRecoveryTimer = setTimeout(() => {
             attempt.peerRecoveryTimer = null;
-            if (this._ownsConnection(attempt) && attempt.pc === pc)
-              this._scheduleReconnect(attempt, `WebRTC ICE ${pc.iceConnectionState}`, 0);
+            if (this._ownsConnection(attempt) && attempt.pc === pc) this._scheduleReconnect(attempt, 0);
           }, wait);
         }
       }
@@ -2547,7 +2555,6 @@ export class VoiceSession {
         s.speaking = false;
         s.microphoneMode = "listening";
         s.connectStatus = null;
-        s.connectPhase = null;
         s.activeTool = null;
         s.turnState = TurnStateIdle;
         s.micLevel = 0;
@@ -2681,7 +2688,7 @@ export class VoiceSession {
           // A ready session moves to a new control WebSocket and keeps its conversation; the gateway
           // replans media that the change broke.
           if (next.channel?.reconnect() === true) return;
-          this._scheduleReconnect(next, navigator.onLine ? "Network changed" : "Waiting for network", 0);
+          this._scheduleReconnect(next, 0);
         });
       }
       this._thinkingEarcon.setThinking(false);
@@ -2700,14 +2707,13 @@ export class VoiceSession {
     });
   }
 
-  private _setStatus(phase: Exclude<VoiceState["connectPhase"], null>, status: string): void {
+  private _setStatus(key: VoiceStatusKey, detail: string | null): void {
     this._update((s) => {
-      s.connectStatus = status;
-      s.connectPhase = phase;
+      s.connectStatus = { key, detail };
     });
   }
 
-  private _scheduleReconnect(connection: VoiceConnection, reason: string, delay: number): void {
+  private _scheduleReconnect(connection: VoiceConnection, delay: number): void {
     if (connection !== this._connection) return;
     if (!this._reconnectEnabled) return;
     const now = Date.now();
@@ -2732,7 +2738,7 @@ export class VoiceSession {
     }
     if (delay === 0 || connection.pc === null) this._pauseForRecovery(connection);
     if (connection !== this._connection) return;
-    this._setStatus("reconnecting", `${reason}; reconnecting…`);
+    this._setStatus(navigator.onLine ? "reconnecting" : "waitingForNetwork", null);
     if (connection !== this._connection) return;
     connection.reconnectTimer = setTimeout(() => {
       if (connection !== this._connection) return;
@@ -2743,7 +2749,7 @@ export class VoiceSession {
       if (!navigator.onLine) {
         this._reconnectAttempts = 0;
         this._recoveryStartedAt = null;
-        this._setStatus("reconnecting", "Waiting for network…");
+        this._setStatus("waitingForNetwork", null);
         return;
       }
       this._reconnectAttempts++;
@@ -2832,7 +2838,6 @@ export class VoiceSession {
       this._closeConnection();
       this._update((s) => {
         s.connectStatus = null;
-        s.connectPhase = null;
         s.connected = false;
         s.listening = false;
         s.speaking = false;
@@ -3085,9 +3090,7 @@ export class VoiceSession {
     if (env.kind === MessageKindSessionStatus && !this.state.connected) {
       const msg = JSON.parse(text) as SessionStatus;
       if (typeof msg.message !== "string") return;
-      this._update((s) => {
-        s.connectStatus = msg.message;
-      });
+      this._setStatus("waitingForServer", msg.message.trim() || null);
       attempt.setSetupTimer(() => {
         if (this._ownsChannel(attempt, channel) && !this.state.connected)
           this._setError(voiceProblem("connectionTimedOut", null));
@@ -3100,7 +3103,6 @@ export class VoiceSession {
       this._readyAt = Date.now();
       this._update((s) => {
         s.connectStatus = null;
-        s.connectPhase = null;
         s.connected = true;
       });
       this.issues.resolve("connection", "gateway");

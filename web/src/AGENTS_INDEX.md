@@ -66,7 +66,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `VoiceIssueList.module.css`: The voice problem list: one line, or bullets, beside one X; separate from the lazy runtime.
 - `VoiceIssueList.tsx`: Renders voice problems as one line or a bulleted list with one X, without the lazy voice runtime.
 - `VoiceIssues.ts`: Owns the browser voice problem list: one entry per source key, each a catalog sentence and its classified cause.
-- `VoiceMessages.test.ts`: Checks complete shared catalogs and localized accessible labels without loading the voice runtime.
+- `VoiceMessages.test.ts`: Checks that each shared catalog words every key with the same placeholders, without loading the voice runtime.
 - `VoiceMessages.ts`: Shared English voice catalog and derived message types, independent of the voice runtime.
 - `VoiceOverlay.module.css`: Voice overlay layout, status feedback, transcript, and device-menu positioning.
 - `VoiceOverlay.test.tsx`: Tests browser voice controls, activity status, and connection recovery.

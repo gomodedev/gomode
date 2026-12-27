@@ -29,6 +29,8 @@ declare const classes: {
   readonly "spacer": string;
   readonly "statusBusy": string;
   readonly "statusConnecting": string;
+  readonly "statusDetail": string;
+  readonly "statusLines": string;
   readonly "statusText": string;
   readonly "statusTool": string;
   readonly "tokenCounts": string;

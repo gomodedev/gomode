@@ -21,7 +21,7 @@ import { TurnStateThinking, TurnStateTranscribing } from "../../sdk/voicegateway
 import { bluetoothAudioDeviceLabel } from "./AudioRoutes";
 import { microphoneMuted, voiceSession } from "./VoiceSession";
 import VoiceIssueList from "./VoiceIssueList";
-import type { MicrophoneMode, VoiceState, TranscriptEntry, ToolInvocation } from "./VoiceSession";
+import type { MicrophoneMode, VoiceConnectStatus, VoiceState, TranscriptEntry, ToolInvocation } from "./VoiceSession";
 import { notifications } from "./notifications";
 import VoiceSettings, { languageDraftOwner } from "./VoiceSettings";
 import { defaultVoiceMessages, type VoiceMessages } from "./VoiceMessages";
@@ -47,26 +47,6 @@ function audioDeviceIcon(label: string, direction: "input" | "output"): AudioDev
 const BAR_DURATIONS = [80, 40, 120];
 const BAR_MIN_H = 3;
 const BAR_MAX_H = 20;
-
-function localizedStatus(
-  status: string,
-  phase: VoiceState["connectPhase"],
-  messages: VoiceMessages,
-  hasCustomMessages: boolean,
-): string {
-  if (!hasCustomMessages) return status;
-  switch (phase) {
-    case "setup":
-      return messages.settingUpWebRTC;
-    case "waiting":
-      return messages.waitingForServer;
-    case "signaling":
-      return messages.signaling;
-    case "reconnecting":
-    case null:
-      return messages.reconnecting;
-  }
-}
 
 export default function VoiceOverlay(props: {
   messages?: VoiceMessages | Accessor<VoiceMessages>;
@@ -416,14 +396,7 @@ export default function VoiceOverlay(props: {
             restoreFocus={() => connectButtonRef?.focus()}
           />
           <Show when={session.state.connectStatus} keyed>
-            {(status) => (
-              <ConnectingPanel
-                status={status}
-                phase={session.state.connectPhase}
-                messages={messages}
-                hasCustomMessages={props.messages !== undefined}
-              />
-            )}
+            {(status) => <ConnectingPanel status={status} messages={messages} />}
           </Show>
           <ConversationPanel
             state={session.state}
@@ -529,19 +502,19 @@ function UsagePanel(props: { usage: VoiceUsage | null; messages: Accessor<VoiceM
   );
 }
 
-function ConnectingPanel(props: {
-  status: string;
-  phase: VoiceState["connectPhase"];
-  messages: Accessor<VoiceMessages>;
-  hasCustomMessages: boolean;
-}) {
+function ConnectingPanel(props: { status: VoiceConnectStatus; messages: Accessor<VoiceMessages> }) {
   return (
     <div class={`${styles.row} ${styles.statusConnecting}`}>
       <VoiceIcon name="mic" />
-      <span class={styles.statusText}>
-        {props.phase === "setup" && voiceSession.transport === "text"
-          ? props.messages().settingUpBrowserSpeech
-          : localizedStatus(props.status, props.phase, props.messages(), props.hasCustomMessages)}
+      <span class={styles.statusLines}>
+        <span class={styles.statusText}>{props.messages()[props.status.key]}</span>
+        <Show when={props.status.detail}>
+          {(detail) => (
+            <span class={styles.statusDetail} title={detail()}>
+              {detail()}
+            </span>
+          )}
+        </Show>
       </span>
     </div>
   );

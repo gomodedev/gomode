@@ -231,7 +231,10 @@ it("shows model startup progress and times out when progress stops", async () =>
   for (let i = 0; i < 5; i++) {
     vi.advanceTimersByTime(10000);
     socket.message({ kind: "session.status", message: "Server is starting voice models…" });
-    expect(session.state.connectStatus).toBe("Server is starting voice models…");
+    expect(session.state.connectStatus).toEqual({
+      key: "waitingForServer",
+      detail: "Server is starting voice models…",
+    });
     expect(session.issues.problem("connection")).toBeNull();
     expect(session.state.connected).toBe(false);
   }
@@ -262,7 +265,7 @@ describe("control WebSocket resume", () => {
     const conversationID = session.conversationID;
     socket.message({ kind: "turn.status", state: "idle" });
     socket.drop(1006);
-    expect(session.state.connectPhase).toBe("reconnecting");
+    expect(session.state.connectStatus?.key).toBe("reconnecting");
     expect(session.state.connected).toBe(true);
     session.announce("Alert during resume");
     expect(socket.sent.some((text) => text.includes("Alert during resume"))).toBe(false);
@@ -284,7 +287,7 @@ describe("control WebSocket resume", () => {
     replacement.message({ kind: "session.resumed", resumeToken: "token-2", received: socket.sent.length - 1 });
     expect(replacement.sent[1]).toBe(missed);
     expect(replacement.sent.slice(2).some((text) => text.includes("Alert during resume"))).toBe(true);
-    expect(session.state.connectPhase).toBeNull();
+    expect(session.state.connectStatus).toBeNull();
     expect(session.state.connected).toBe(true);
     expect(session.conversationID).toBe(conversationID);
     expect(FakeWebSocket.instances).toHaveLength(2);

@@ -36,6 +36,7 @@ SCENES = (
     "web-desktop-settings",
     "web-microphone-denied",
     "web-mobile",
+    "web-mobile-connecting",
     "web-mobile-hidden",
     "web-mobile-idle",
     "web-settings",
@@ -86,11 +87,19 @@ def settings(browser: Browser, shot: Shot) -> None:
     shot("web-desktop-settings", OVERLAY)
 
 
+def connecting(browser: Browser, shot: Shot) -> None:
+    """A connection step with the gateway's own startup text on the detail line below it."""
+    browser("set", "viewport", "390", "844")
+    browser("reload")
+    shot("web-mobile-connecting", None)
+
+
 # Each flow: its preview query, an optional init script, and its steps.
 FLOWS: tuple[tuple[str, pathlib.Path | None, Callable[[Browser, Shot], None]], ...] = (
     ("", None, overlay),
     ("", MICROPHONE_DENIED, microphone_denied),
     ("?state=idle", None, settings),
+    ("?state=connecting", None, connecting),
 )
 
 

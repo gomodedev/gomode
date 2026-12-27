@@ -30,7 +30,8 @@ export const voiceMessages: VoiceMessages = {
   gatewayUnreachable: "Das Sprach-Gateway ist nicht erreichbar.",
   languageTagInvalid: "Geben Sie ein Sprach-Tag an, zum Beispiel de-DE.",
   mediaNotConnected: "Das Sprachaudio wurde nicht verbunden. Das Netzwerk blockiert es möglicherweise.",
-  messageDeliveryFailed: "Eine Sprachnachricht konnte nicht gesendet werden. Verbinden Sie die Sprache neu.",
+  messageDeliveryFailed:
+    "Eine Sprachnachricht konnte nicht gesendet werden. Stellen Sie die Sprachverbindung wieder her.",
   micLevelFailed: "Pegelanzeige des Mikrofons nicht verfügbar.",
   micLevelPaused: "Die Pegelanzeige des Mikrofons ist pausiert.",
   microphoneDisconnected: "Mikrofon getrennt. Wählen Sie ein anderes Mikrofon.",
@@ -57,8 +58,8 @@ export const voiceMessages: VoiceMessages = {
   speakerSwitchFailed: "Der Lautsprecher konnte nicht gewechselt werden.",
   speakingVoiceFailed: "Die gespeicherte Sprechstimme konnte nicht gelesen werden.",
   toolResultDeliveryFailed:
-    "Das Ergebnis der Aktion konnte nicht übermittelt werden. Verbinden Sie die Sprache neu. Die Aktion wurde möglicherweise ausgeführt; prüfen Sie das, bevor Sie sie wiederholen.",
-  tooManyAlerts: "Zu viele ausstehende Dienstmeldungen. Verbinden Sie die Sprache neu.",
+    "Das Ergebnis der Aktion konnte nicht übermittelt werden. Stellen Sie die Sprachverbindung wieder her. Die Aktion wurde möglicherweise ausgeführt; prüfen Sie das, bevor Sie sie wiederholen.",
+  tooManyAlerts: "Zu viele ausstehende Dienstmeldungen. Stellen Sie die Sprachverbindung wieder her.",
   usageSaveFailed: "Die Einstellung für die Nutzungsstatistik konnte nicht gespeichert werden.",
   retry: "Erneut versuchen",
   voiceSetup: "Sprachkonfiguration",
@@ -143,6 +144,7 @@ export const voiceMessages: VoiceMessages = {
   voiceActivity: "Sprachaktivität",
   voiceAssistant: "Sprachassistent",
   voiceControls: "Sprachsteuerung",
+  waitingForNetwork: "Warten auf Netzwerk…",
   waitingForServer: "Warten auf Server…",
   settingUpWebRTC: "WebRTC wird eingerichtet…",
   you: "Sie:",

@@ -57,6 +57,18 @@ export const defaultVoiceProblemMessages = {
 
 export type VoiceProblemKey = keyof typeof defaultVoiceProblemMessages;
 
+/** Progress lines naming the connection step in progress; a VoiceConnectStatus names one by its key. */
+export const defaultVoiceStatusMessages = {
+  reconnecting: "Reconnecting…",
+  settingUpBrowserSpeech: "Setting up browser speech…",
+  settingUpWebRTC: "Setting up WebRTC…",
+  signaling: "Signaling…",
+  waitingForNetwork: "Waiting for network…",
+  waitingForServer: "Waiting for server…",
+};
+
+export type VoiceStatusKey = keyof typeof defaultVoiceStatusMessages;
+
 export const defaultVoiceSettingsMessages = {
   ...defaultErrorMessages,
   ...defaultVoiceProblemMessages,
@@ -101,6 +113,7 @@ export const defaultVoiceSettingsMessages = {
 
 export const defaultVoiceMessages = {
   ...defaultVoiceSettingsMessages,
+  ...defaultVoiceStatusMessages,
   retry: "Retry",
   usage: "Usage",
   usageConversation: "Conversation tokens",
@@ -114,7 +127,6 @@ export const defaultVoiceMessages = {
   usageNotReported: "Not reported",
   voiceSettings: "Voice settings",
   closeVoiceSettings: "Close voice settings",
-  settingUpBrowserSpeech: "Setting up browser speech…",
   nextServer: "Next server",
   assistant: "Assistant:",
   callingTool: "Calling tool:",
@@ -142,8 +154,6 @@ export const defaultVoiceMessages = {
   microphoneMutedHelp: "Stays muted until you unmute.",
   muted: "Muted",
   reasoning: "Reasoning:",
-  reconnecting: "Reconnecting…",
-  signaling: "Signaling…",
   speaker: "Speaker",
   systemDefault: "System default",
   systemAudioSettings: "Use your device’s sound settings to change the speaker.",
@@ -157,8 +167,6 @@ export const defaultVoiceMessages = {
   voiceActivity: "Voice activity",
   voiceAssistant: "Voice assistant",
   voiceControls: "Voice controls",
-  waitingForServer: "Waiting for server…",
-  settingUpWebRTC: "Setting up WebRTC…",
   you: "You:",
 };
 

@@ -111,6 +111,10 @@ Idle references show the same persistent controls before starting voice:
 [mobile web](../screenshots/voice/web-mobile-idle.webp), and
 [desktop web](../screenshots/voice/web-desktop-idle.webp).
 
+The [connecting reference](../screenshots/voice/web-mobile-connecting.webp)
+(`?state=connecting`) shows a connection step with the gateway's own startup
+text on the detail line under it.
+
 All three use `scene/host.html` and `scene/conversation.json`: fake tasks, four
 conversation turns, and a long running tool name. These are layout references,
 not pixel-comparison goldens or live voice sessions. Android renders the real

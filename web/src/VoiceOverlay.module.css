@@ -129,6 +129,22 @@
   white-space: nowrap;
 }
 
+/* A gateway's startup text, under the step it details. */
+.statusLines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.statusDetail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-text-secondary);
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+
 .activityText {
   flex: 0 1 auto;
   min-width: 0;

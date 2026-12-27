@@ -45,7 +45,6 @@ beforeEach(() => {
     connected: false,
     showUsageStats: false,
     connectStatus: null,
-    connectPhase: null,
     microphoneAccess: null,
     microphoneAccessPending: false,
     listening: false,
@@ -358,7 +357,11 @@ describe("VoiceOverlay status", () => {
     const user = userEvent.setup();
     expect(screen.getByRole("region", { name: "Transcript" })).toBeVisible();
     // Automatic transport recovery remains part of the same session.
-    voiceSession.setState((state) => ({ ...state, connected: false, connectStatus: "Reconnecting" }));
+    voiceSession.setState((state) => ({
+      ...state,
+      connected: false,
+      connectStatus: { key: "reconnecting", detail: null },
+    }));
     expect(screen.getByRole("region", { name: "Transcript" })).toBeVisible();
     voiceSession.setState((state) => ({ ...state, connected: true, connectStatus: null }));
     await user.click(screen.getByRole("button", { name: "End voice session" }));
@@ -373,7 +376,7 @@ describe("VoiceOverlay status", () => {
     expect(screen.getByText("Session reply")).toBeVisible();
     expect(screen.getByRole("region", { name: "Recent tool calls" })).toHaveTextContent("review_brief");
     await user.click(screen.getByRole("button", { name: "Hide transcript" }));
-    voiceSession.setState((state) => ({ ...state, connectStatus: "Connecting" }));
+    voiceSession.setState((state) => ({ ...state, connectStatus: { key: "settingUpWebRTC", detail: null } }));
     expect(screen.getByRole("region", { name: "Transcript" })).toBeVisible();
     screen.getByRole("region", { name: "Transcript" }).focus();
     batch(() => {
@@ -540,7 +543,7 @@ describe("VoiceOverlay status", () => {
     expect(select).toHaveBeenCalledWith("");
     expect(enumerateDevicesMock).toHaveBeenCalledOnce();
     for (const state of [
-      { connectStatus: "Connecting…", connected: false },
+      { connectStatus: { key: "settingUpWebRTC" as const, detail: null }, connected: false },
       { connectStatus: null, connected: true },
       { connectStatus: null, connected: false },
     ]) {
@@ -822,7 +825,7 @@ describe("VoiceOverlay settings", () => {
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
     await user.click(screen.getByRole("button", { name: "Voice settings" }));
-    voiceSession.setState((s) => ({ ...s, connectStatus: "Connecting…", connectPhase: "setup" }));
+    voiceSession.setState((s) => ({ ...s, connectStatus: { key: "settingUpWebRTC", detail: null } }));
     expect(allDisabled(chips("Speech"))).toBe(true);
     expect(screen.getByRole("textbox", { name: "Voice language" })).toBeDisabled();
     expect(screen.getByText("End the voice session to change voice settings.")).toBeInTheDocument();
@@ -1024,7 +1027,7 @@ describe("VoiceOverlay connection", () => {
     const enumeration = deferred<void>();
     enumerateDevicesMock.mockReturnValueOnce(enumeration.promise);
     fireEvent.click(screen.getByRole("button", { name: "Connect voice assistant" }));
-    voiceSession.setState((state) => ({ ...state, connectStatus: "Waiting", connectPhase: "waiting" }));
+    voiceSession.setState((state) => ({ ...state, connectStatus: { key: "waitingForServer", detail: null } }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel connection" }));
     expect(disconnectMock).toHaveBeenCalledOnce();
     enumeration.resolve();
@@ -1099,7 +1102,7 @@ describe("VoiceOverlay connection", () => {
       settingUpWebRTC: "Configuration WebRTC…",
       cancelConnection: "Annuler la connexion",
     };
-    voiceSession.setState((s) => ({ ...s, connectStatus: "Setting up WebRTC…", connectPhase: "setup" }));
+    voiceSession.setState((s) => ({ ...s, connectStatus: { key: "settingUpWebRTC", detail: null } }));
     render(() => <VoiceOverlay messages={() => messages} />);
 
     expect(screen.getByText("Configuration WebRTC…")).toBeInTheDocument();
@@ -1108,19 +1111,32 @@ describe("VoiceOverlay connection", () => {
     expect(screen.getByRole("button", { name: "Connecter la voix" })).toBeInTheDocument();
   });
 
+  it("words each connection step from the host catalog, with the gateway's own text under it", () => {
+    voiceSession.setState((s) => ({ ...s, connectStatus: { key: "settingUpBrowserSpeech", detail: null } }));
+    render(() => <VoiceOverlay messages={() => frenchVoiceMessages} />);
+    expect(screen.getByText(frenchVoiceMessages.settingUpBrowserSpeech)).toBeInTheDocument();
+
+    voiceSession.setState((s) => ({
+      ...s,
+      connectStatus: { key: "waitingForServer", detail: "Server is starting voice models…" },
+    }));
+    expect(screen.getByText(frenchVoiceMessages.waitingForServer)).toBeInTheDocument();
+    expect(screen.getByText("Server is starting voice models…")).toBeInTheDocument();
+    expect(screen.queryByText(frenchVoiceMessages.settingUpBrowserSpeech)).toBeNull();
+  });
+
   it("localizes reconnect status and a problem's sentence and cause, never a local exception's text", () => {
     const messages: VoiceMessages = { ...defaultVoiceMessages, reconnecting: "Reconnexion…" };
     voiceSession.setState((s) => ({
       ...s,
-      connectStatus: "ICE failed; reconnecting…",
-      connectPhase: "reconnecting",
+      connectStatus: { key: "reconnecting", detail: null },
     }));
     const [catalog, setCatalog] = createSignal(messages);
     render(() => <VoiceOverlay messages={catalog} />);
     expect(screen.getByText("Reconnexion…")).toBeInTheDocument();
     expect(screen.queryByText(/ICE failed/)).toBeNull();
 
-    voiceSession.setState((s) => ({ ...s, connectStatus: null, connectPhase: null }));
+    voiceSession.setState((s) => ({ ...s, connectStatus: null }));
     voiceSession.issues.raise("connection", voiceProblem("connectionFailed", new Error("Bearer secret-token")), null);
     expect(screen.getByRole("alert")).toHaveTextContent(`${m.connectionFailed} ${m.errorUnexpected}`);
     setCatalog(frenchVoiceMessages);
@@ -1147,7 +1163,7 @@ describe("VoiceOverlay notifications", () => {
     render(() => <VoiceOverlay />);
     await waitFor(() => expect(setVoiceActiveMock).toHaveBeenLastCalledWith(false));
 
-    voiceSession.setState((s) => ({ ...s, connectStatus: "Connecting" }));
+    voiceSession.setState((s) => ({ ...s, connectStatus: { key: "settingUpWebRTC", detail: null } }));
     await waitFor(() => expect(setVoiceActiveMock).toHaveBeenLastCalledWith(true));
 
     voiceSession.setState((s) => ({ ...s, connectStatus: null, connected: true }));

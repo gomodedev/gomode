@@ -50,9 +50,15 @@ const fixtureVoices = [
 if ("speechSynthesis" in window) window.speechSynthesis.getVoices = () => fixtureVoices;
 
 const state = new URLSearchParams(location.search).get("state");
-// ?state=locked starts a session after discovery, so settings show loaded choices locked.
-const idle = state === "idle" || state === "locked";
+// ?state=locked starts a session after discovery, so settings show loaded choices locked. ?state=connecting
+// shows the gateway's startup text under the step it details.
+const idle = state === "idle" || state === "locked" || state === "connecting";
 voiceSession.setState((state) => ({ ...state, connected: !idle }));
+if (state === "connecting")
+  voiceSession.setState((state) => ({
+    ...state,
+    connectStatus: { key: "waitingForServer", detail: "Server is starting voice models…" },
+  }));
 if (state === "locked")
   void voiceSession.loadVoiceChoices().then(() => voiceSession.setState((state) => ({ ...state, connected: true })));
 const root = document.getElementById("voice-root");

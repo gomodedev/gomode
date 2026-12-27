@@ -1277,7 +1277,7 @@ describe("VoiceSession", () => {
         await session.resumeAudio();
         expect(play).toHaveBeenCalledOnce();
         expect(session.issues.problem("connection")).toBeNull();
-        expect(session.state.connectStatus).toContain("Waiting for network");
+        expect(session.state.connectStatus?.key).toBe("waitingForNetwork");
       } finally {
         playback.resolve();
         session.disconnect();
@@ -4181,7 +4181,10 @@ describe("VoiceSession", () => {
             }),
           }),
         );
-        expect(session.state.connectStatus).toBe("Server is starting voice models…");
+        expect(session.state.connectStatus).toEqual({
+          key: "waitingForServer",
+          detail: "Server is starting voice models…",
+        });
         expect(session.state.connected).toBe(false);
         expect(session.issues.problem("connection")).toBeNull();
       }
@@ -4419,7 +4422,7 @@ describe("voice network recovery", () => {
     try {
       await session.connect();
       triggerIceState("disconnected");
-      expect(session.state.connectStatus).toContain("reconnecting");
+      expect(session.state.connectStatus?.key).toBe("reconnecting");
 
       await vi.advanceTimersByTimeAsync(4_999);
       triggerIceState("connected");
@@ -4475,7 +4478,7 @@ describe("voice network recovery", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(FakePeerConnection.instances).toHaveLength(1);
       expect(session.issues.problem("connection")).toBeNull();
-      expect(session.state.connectStatus).toContain("Waiting for network");
+      expect(session.state.connectStatus?.key).toBe("waitingForNetwork");
       online = true;
       connection.dispatchEvent(new Event("change"));
       await vi.advanceTimersByTimeAsync(0);

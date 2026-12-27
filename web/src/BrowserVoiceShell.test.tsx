@@ -130,9 +130,13 @@ it("keeps one service monitor through automatic recovery and closes it when the 
     await waitFor(() => expect(subscribe).toHaveBeenCalledOnce());
     const reads = read.mock.calls.length;
 
-    voiceSession.setState((state) => ({ ...state, connected: false, connectPhase: "reconnecting" }));
-    voiceSession.setState((state) => ({ ...state, connectPhase: "setup" }));
-    voiceSession.setState((state) => ({ ...state, connected: true, connectPhase: null }));
+    voiceSession.setState((state) => ({
+      ...state,
+      connected: false,
+      connectStatus: { key: "reconnecting", detail: null },
+    }));
+    voiceSession.setState((state) => ({ ...state, connectStatus: { key: "settingUpWebRTC", detail: null } }));
+    voiceSession.setState((state) => ({ ...state, connected: true, connectStatus: null }));
     await Promise.resolve();
     expect(capabilities).toHaveBeenCalledOnce();
     expect(discovery).toHaveBeenCalledOnce();

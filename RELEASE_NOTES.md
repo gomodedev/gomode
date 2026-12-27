@@ -470,6 +470,14 @@
     `@gomodedev/gomode/web/Errors` exports `describeError`, `errorSentence`, `HttpStatusError`, and
     `retryAfterMs`. `McpHttpError` is gone: catch `HttpStatusError`, which keeps `status` and `retryAfterMs`.
 
+- Browser voice words each connection step in the host's catalog, also without a `messages` prop, and shows the
+  step browser speech is in: "Setting up browser speech…" no longer reads "Setting up WebRTC…". A voice
+  gateway's own startup text, such as which models it loads, shows under "Waiting for server…". The reconnect
+  line no longer names its trigger, such as an ICE state; offline, it reads "Waiting for network…" from the new
+  `waitingForNetwork` message. `VoiceState.connectStatus` is a `VoiceConnectStatus`, a catalog `key` with the
+  gateway's `detail`, and `connectPhase` is gone. A host whose catalog spreads Go Mode's gets the message; a host
+  with its own translations adds it.
+
 ## Fixes
 
 - Open browser voice settings leave the host half the viewport: they scroll from 4rem short of half its height

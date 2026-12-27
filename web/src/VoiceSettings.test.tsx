@@ -72,7 +72,7 @@ describe("VoiceSettings", () => {
     await user.selectOptions(speed, "1.5");
     expect(localStorage.getItem("gomode.browserSpeechRate")).toBe("1.5");
     expect(createVoiceSession().state.browserSpeechRate).toBe(1.5);
-    voiceSession.setState((s) => ({ ...s, connectStatus: "Connecting…" }));
+    voiceSession.setState((s) => ({ ...s, connectStatus: { key: "settingUpWebRTC", detail: null } }));
     expect(speed).toBeDisabled();
     expect(() => voiceSession.selectBrowserSpeechRate(2)).toThrow("End the session");
   });
@@ -222,7 +222,7 @@ describe("VoiceSettings", () => {
     expect(screen.getByRole("button", { name: "Play thinking music" })).toBeDisabled();
     setVisible(true);
     await user.click(screen.getByRole("button", { name: "Play thinking music" }));
-    voiceSession.setState((s) => ({ ...s, connectStatus: "Connecting…" }));
+    voiceSession.setState((s) => ({ ...s, connectStatus: { key: "settingUpWebRTC", detail: null } }));
     expect(screen.getByRole("button", { name: "Play thinking music" })).toBeDisabled();
     voiceSession.setState((s) => ({ ...s, connectStatus: null }));
     expect(screen.getByRole("button", { name: "Play thinking music" })).toBeEnabled();
@@ -462,7 +462,7 @@ describe("VoiceSettings", () => {
     render(() => <VoiceSettings />);
     const input = screen.getByRole("textbox");
     fireEvent.input(input, { target: { value: "fr-CA" } });
-    voiceSession.setState((s) => ({ ...s, connectStatus: "Connecting…" }));
+    voiceSession.setState((s) => ({ ...s, connectStatus: { key: "settingUpWebRTC", detail: null } }));
     vi.advanceTimersByTime(1000);
     expect(input).toBeDisabled();
     expect(voiceSession.state.languageTag).toBe("en-US");

@@ -138,6 +138,7 @@ export const voiceMessages: VoiceMessages = {
   voiceActivity: "Actividad de voz",
   voiceAssistant: "Asistente de voz",
   voiceControls: "Controles de voz",
+  waitingForNetwork: "Esperando la red…",
   waitingForServer: "Esperando al servidor…",
   settingUpWebRTC: "Configurando WebRTC…",
   you: "Tú:",

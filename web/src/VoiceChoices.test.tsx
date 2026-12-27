@@ -697,7 +697,7 @@ describe("voice choices", () => {
     await user.click(chip(chips("Recognition"), "gateway"));
     await user.click(chip(chips("Speech"), "gateway"));
     expect(speaking()).toHaveValue("Leda");
-    voiceSession.setState((s) => ({ ...s, connectStatus: "Connecting…" }));
+    voiceSession.setState((s) => ({ ...s, connectStatus: { key: "settingUpWebRTC", detail: null } }));
     expect(speaking()).toBeDisabled();
     expect(() => voiceSession.selectSpeakingVoice("Kore")).toThrow("End the session");
     restored.disconnect();
