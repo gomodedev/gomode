@@ -395,6 +395,29 @@ class ServerVoiceSwitchTest {
                                 """{"kind":"tool.call","id":"ready-$discoveryAttempt","name":"discover_service","args":{"server_id":"$bearerID"}}""",
                             )
                         }
+
+                        fun waitForBearerTools() {
+                            discoveryAttempt++
+                            discoverParticipant()
+                            composeRule.waitUntil(30_000) {
+                                val response =
+                                    cookie.toolResults.firstOrNull { it.optString("id") == "ready-$discoveryAttempt" }
+                                        ?: return@waitUntil false
+                                val tools =
+                                    response
+                                        .getJSONObject("result")
+                                        .optJSONObject("result")
+                                        ?.optJSONArray("frontend_tools")
+                                if (tools?.length() == 2) {
+                                    true
+                                } else {
+                                    discoveryAttempt++
+                                    discoverParticipant()
+                                    false
+                                }
+                            }
+                        }
+
                         // Only the active server accepts tools; the hidden bearer rejects them.
                         conversation.send(catalogCommand("inactive-frontend", bearerID, "frontend", "echo"))
                         composeRule.waitUntil(30_000) {
@@ -422,28 +445,7 @@ class ServerVoiceSwitchTest {
                                 .getJSONObject("result")
                                 .getString("source") == "cookie",
                         )
-                        discoverParticipant()
-                        composeRule.waitUntil(30_000) {
-                            val result =
-                                cookie.toolResults.firstOrNull {
-                                    it.optString("id") ==
-                                        "ready-$discoveryAttempt"
-                                }
-                            if (result == null) {
-                                false
-                            } else if (result
-                                    .getJSONObject("result")
-                                    .optJSONObject("result")
-                                    ?.optJSONArray("frontend_tools")
-                                    ?.length() == 2
-                            ) {
-                                true
-                            } else {
-                                discoveryAttempt++
-                                discoverParticipant()
-                                false
-                            }
-                        }
+                        waitForBearerTools()
                         conversation.send(catalogCommand("active-frontend", bearerID, "frontend", "echo"))
                         composeRule.waitUntil(
                             30_000,
@@ -608,25 +610,23 @@ class ServerVoiceSwitchTest {
                             assertNotSame(sponsorView, visiblePage(cookieURL))
                             repository.switchService(bearerID)
                             assertSame(restoredHidden, visiblePage(bearerServer.url("/").toString()))
+                            // The replacement WebView can be visible before its document publishes its tools.
+                            waitForBearerTools()
                             conversation.send(catalogCommand("restored-$recovery", bearerID, "frontend", "echo"))
                             composeRule.waitUntil(30_000) {
                                 cookie.toolResults.any { it.optString("id") == "restored-$recovery" }
                             }
-                            assertTrue(
+                            val response =
                                 cookie.toolResults
                                     .single { it.optString("id") == "restored-$recovery" }
                                     .getJSONObject("result")
-                                    .getJSONObject("result")
-                                    .getString("source") == "bearer",
-                            )
+                            val result = response.optJSONObject("result")
                             assertEquals(
-                                conversationID,
-                                cookie.toolResults
-                                    .single { it.optString("id") == "restored-$recovery" }
-                                    .getJSONObject("result")
-                                    .getJSONObject("result")
-                                    .getString("sessionID"),
+                                "Restored frontend tool response: $response",
+                                "bearer",
+                                result?.optString("source"),
                             )
+                            assertEquals(conversationID, result?.optString("sessionID"))
                             assertTrue(cookie.sessions.size == 1)
                             assertTrue(cookie.setupMessages.size == 1)
                             assertTrue(bearer.pendingCalls.get() == recovery + 1)
@@ -1312,7 +1312,10 @@ class ServerVoiceSwitchTest {
                     val tools =
                         """
                         window.executeGoModeVoiceTool = (name,args,context) => {
-                          if (window.holdTool) { fetch('/pending-tool'); while (true) {} }
+                          if (window.holdTool) {
+                            fetch('/pending-tool');
+                            return new Promise(() => {});
+                          }
                           if (name === 'revoke') { fixtureAuth(JSON.stringify($revocation)); return {}; }
                           return {source:'${if (bearer) "bearer" else "cookie"}',value:args.value,sessionID:context.sessionID};
                         };
