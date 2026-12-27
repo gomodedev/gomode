@@ -105,6 +105,14 @@
   **Wake word**. On a pair on Faceclaw firmware, the wake word started voice with Go Mode open or in the
   background and showed no Even AI screen; said during a call, it reached Go Mode not at all. If the glasses
   report nothing, turn the wake word on in the Even app.
+- While a Bluetooth headset or a car is connected and the phone is locked or its screen is off, "Hey Even" or a
+  double tap on Even G2 glasses with Go Mode in the background starts Android voice in a call, where the
+  glasses used to say to open Go Mode or tap **Talk**. The phone wakes to Go Mode's call screen above the lock
+  screen, replies play on the headset, and a hang-up on the headset or car, or the glasses' end gesture, ends
+  it. On an unlocked phone in use, a call notification shows instead; tap it within 5 seconds to start voice.
+  It needs neither **Dial from your car** nor the call redirection role. Without a Bluetooth device, the
+  glasses still show their notice when voice cannot hear them. The notification channel that opens the call
+  screen is renamed **Call screen**, from **Car calls**.
 - On Faceclaw firmware, a double tap on Even G2 glasses that shows nothing starts or ends voice, as a double
   tap on Go Mode's page does, and the stock dashboard no longer opens. While Go Mode is linked, its page stays
   open with nothing drawn, so on a pair the double tap reached it directly. Should the glasses show no Go Mode
@@ -580,6 +588,11 @@
   on in the Even app, and that on Faceclaw firmware a double tap on blank glasses toggles voice. A pair on
   Faceclaw firmware confirmed all but the stock Even AI screen; hold that sentence until a pair on stock
   firmware shows it.
+- In `docs.gomode.dev/guide/android.md`, where it describes Even G2 gestures, add that while a Bluetooth headset
+  or car is connected and Go Mode is in the background, "Hey Even" or a double tap starts voice in a call: on a
+  locked phone or one whose screen is off, the call screen opens above the lock screen and replies play on the
+  headset; on an unlocked phone in use, tap the call notification. Without a headset, voice in the background
+  hears the glasses and needs gateway recognition.
 - In `docs.gomode.dev/guide/android.md`, remove **Use glasses microphone for voice** and say that voice uses a
   connected Bluetooth headset first, then worn glasses with a microphone, then the phone; that Even G2 glasses
   count as taken off a few seconds after removal, even with their temples open; that the glasses

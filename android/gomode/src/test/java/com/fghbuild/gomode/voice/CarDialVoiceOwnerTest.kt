@@ -170,7 +170,7 @@ class CarDialVoiceOwnerTest {
                     .first { it.activeServiceId == id }
                     .services
                     .single { it.id == id }
-            val identity = owner.request(saved)
+            val identity = owner.request(saved, VoiceCallOrigin.DIAL)
             assertTrue(owner.attach(identity, Any()))
             runCurrent()
             assertTrue(pages.entries.isEmpty())
@@ -198,7 +198,7 @@ class CarDialVoiceOwnerTest {
                     http.gatewayClient,
                 )
             try {
-                val identity = answering.request(server)
+                val identity = answering.request(server, VoiceCallOrigin.DIAL)
                 assertNotNull(identity)
                 answering.cancel(identity)
                 assertEquals(emptyList<String>(), built)
@@ -248,7 +248,7 @@ class CarDialVoiceOwnerTest {
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 owner.state.collect { statuses += it.status }
             }
-            val identity = owner.request(saved)
+            val identity = owner.request(saved, VoiceCallOrigin.DIAL)
             val activity = Any()
             assertTrue(owner.attach(identity, activity))
             statuses.clear()
@@ -290,9 +290,9 @@ class CarDialVoiceOwnerTest {
     @Test
     fun duplicateDialsAndForgedActivityTokensDoNotGainAnotherLaunch() =
         runTest {
-            val identity = owner.request(server)
+            val identity = owner.request(server, VoiceCallOrigin.DIAL)
             assertNotNull(identity)
-            assertNull(owner.request(server))
+            assertNull(owner.request(server, VoiceCallOrigin.DIAL))
             assertFalse(owner.attach("external-intent-token", Any()))
             assertTrue(owner.attach(identity, Any()))
             owner.cancel(identity)
@@ -301,7 +301,7 @@ class CarDialVoiceOwnerTest {
     @Test
     fun shellCannotConsumeAuthorityBeforeTheNativeActivityStartsVoice() =
         runTest {
-            val identity = owner.request(server)
+            val identity = owner.request(server, VoiceCallOrigin.DIAL)
             val activity = Any()
             assertTrue(owner.attach(identity, activity))
             assertFalse(owner.releaseToShell("forged", activity))
@@ -315,7 +315,7 @@ class CarDialVoiceOwnerTest {
     @Test
     fun roleLossWatcherRevokesPendingAuthorityInsteadOfCancelingOnlyItsOwnJob() =
         runTest {
-            val identity = owner.request(server)
+            val identity = owner.request(server, VoiceCallOrigin.DIAL)
             testScheduler.runCurrent()
             ShadowRoleManager.removeRoleHolder(
                 RoleManager.ROLE_CALL_REDIRECTION,
@@ -331,7 +331,7 @@ class CarDialVoiceOwnerTest {
     @Test
     fun oldActivityDisposalCannotCancelItsReplacement() =
         runTest {
-            val identity = owner.request(server)
+            val identity = owner.request(server, VoiceCallOrigin.DIAL)
             val oldActivity = Any()
             val newActivity = Any()
             assertTrue(owner.attach(identity, oldActivity))
@@ -350,7 +350,7 @@ class CarDialVoiceOwnerTest {
         runTest {
             shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
             val notifications = shadowOf(context.getSystemService(NotificationManager::class.java))
-            val identity = checkNotNull(owner.request(server))
+            val identity = checkNotNull(owner.request(server, VoiceCallOrigin.DIAL))
             val telecom =
                 Shadow.extract<ShadowTransactionalTelecomManager>(context.getSystemService(TelecomManager::class.java))
             val screen = notifications.allNotifications.single { it.fullScreenIntent != null }
@@ -366,14 +366,14 @@ class CarDialVoiceOwnerTest {
     @Test
     fun expiredAndRevokedAttachedRequestsCannotStartVoiceLater() =
         runTest {
-            val expired = owner.request(server)
+            val expired = owner.request(server, VoiceCallOrigin.DIAL)
             val activity = Any()
             assertTrue(owner.attach(expired, activity))
             ShadowSystemClock.advanceBy(Duration.ofSeconds(11))
             owner.start(expired, activity)
             assertFalse(owner.isBusy)
             assertFalse(owner.attach(expired, Any()))
-            val revoked = owner.request(server)
+            val revoked = owner.request(server, VoiceCallOrigin.DIAL)
             assertTrue(owner.attach(revoked, activity))
             ShadowRoleManager.removeRoleHolder(
                 RoleManager.ROLE_CALL_REDIRECTION,
@@ -391,14 +391,19 @@ class CarDialVoiceOwnerTest {
         runTest {
             val audio = context.getSystemService(AudioManager::class.java)
             assertFalse("No car call runs", owner.returnsToFront())
-            val first = owner.request(server)
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+            val glasses = owner.request(server, VoiceCallOrigin.GLASSES)
+            assertNotNull(glasses)
+            assertFalse("A glasses call cancels no dial", owner.returnsToFront())
+            owner.cancel(glasses)
+            val first = owner.request(server, VoiceCallOrigin.DIAL)
             audio.mode = AudioManager.MODE_RINGTONE
             assertFalse("A phone call rings", owner.returnsToFront())
             audio.mode = AudioManager.MODE_NORMAL
             assertTrue(owner.returnsToFront())
             assertFalse("The screen already returned", owner.returnsToFront())
             owner.cancel(first)
-            val second = owner.request(server)
+            val second = owner.request(server, VoiceCallOrigin.DIAL)
             assertNotNull(second)
             ShadowSystemClock.advanceBy(Duration.ofSeconds(9))
             assertFalse("The dial is too old", owner.returnsToFront())
@@ -432,20 +437,64 @@ class CarDialVoiceOwnerTest {
                 owner.registerManualSession(active)
                 owner.registerManualSession(idle)
                 owner.unregisterManualSession(idle)
-                assertNull(owner.request(server))
+                assertNull(owner.request(server, VoiceCallOrigin.DIAL))
                 owner.unregisterManualSession(active)
-                assertNotNull(owner.request(server))
+                assertNotNull(owner.request(server, VoiceCallOrigin.DIAL))
                 owner.cancel()
             } finally {
                 idle.close()
             }
         }
 
+    // The glasses' gesture reaches this owner without Telecom's redirection, so it needs neither its role nor its
+    // service, only Telecom and the microphone; a dial still needs both.
+    @Test
+    @Config(shadows = [ShadowTransactionalTelecomManager::class])
+    fun aGlassesRequestNeedsTelecomButNoRedirectionRole() =
+        runTest {
+            ShadowRoleManager.removeRoleHolder(
+                RoleManager.ROLE_CALL_REDIRECTION,
+                context.packageName,
+                Process.myUserHandle(),
+            )
+            context.packageManager.setComponentEnabledSetting(
+                ComponentName(context, CarDialRedirectionService::class.java),
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP,
+            )
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, false)
+            assertNull(owner.request(server, VoiceCallOrigin.GLASSES))
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+            val identity = owner.request(server, VoiceCallOrigin.GLASSES)
+            assertNotNull(identity)
+            val activity = Any()
+            assertTrue(owner.attach(identity, activity))
+            // The watcher keeps it past its first check.
+            testScheduler.advanceTimeBy(251)
+            testScheduler.runCurrent()
+            assertTrue(owner.isBusy)
+            owner.cancel(identity)
+            assertFalse(owner.isBusy)
+        }
+
+    @Test
+    fun aDialWithoutTheRedirectionRoleIsRefused() =
+        runTest {
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+            ShadowRoleManager.removeRoleHolder(
+                RoleManager.ROLE_CALL_REDIRECTION,
+                context.packageName,
+                Process.myUserHandle(),
+            )
+            assertNull(owner.request(server, VoiceCallOrigin.DIAL))
+            assertFalse(owner.isBusy)
+        }
+
     @Test
     fun absentMicrophonePermissionCannotAuthorizeVoiceFromARecognizedDial() =
         runTest {
             shadowOf(context).denyPermissions(Manifest.permission.RECORD_AUDIO)
-            assertNull(owner.request(server))
+            assertNull(owner.request(server, VoiceCallOrigin.DIAL))
             assertFalse(owner.isBusy)
         }
 
@@ -471,7 +520,7 @@ class CarDialVoiceOwnerTest {
                 page.bearerStore.onNavigation(key.url)
                 assertTrue(page.bearerStore.receive(Uri.parse(key.url), true, key.url, """{"bearerToken":"fixture"}"""))
                 page.updateLoad(WebShellLoadState.Ready)
-                identity = owner.request(settings.services.single { it.id == id })
+                identity = owner.request(settings.services.single { it.id == id }, VoiceCallOrigin.DIAL)
                 val activity = Any()
                 assertTrue(owner.attach(identity, activity))
                 owner.start(identity, activity)
@@ -537,7 +586,7 @@ class CarDialVoiceOwnerTest {
                 page.bearerStore.onNavigation(key.url)
                 assertTrue(page.bearerStore.receive(Uri.parse(key.url), true, key.url, """{"bearerToken":"fixture"}"""))
                 page.updateLoad(WebShellLoadState.Ready)
-                identity = owner.request(settings.services.single { it.id == id })
+                identity = owner.request(settings.services.single { it.id == id }, VoiceCallOrigin.DIAL)
                 val activity = Any()
                 assertTrue(owner.attach(identity, activity))
                 owner.start(identity, activity)
@@ -596,6 +645,7 @@ class CarDialVoiceOwnerTest {
                     owner.request(
                         repository.settings.value.services
                             .single(),
+                        VoiceCallOrigin.DIAL,
                     )
                 val activity = Any()
                 assertTrue(owner.attach(identity, activity))
@@ -651,7 +701,7 @@ class CarDialVoiceOwnerTest {
                 page.bearerStore.onNavigation(key.url)
                 assertTrue(page.bearerStore.receive(Uri.parse(key.url), true, key.url, """{"bearerToken":"fixture"}"""))
                 page.updateLoad(WebShellLoadState.Ready)
-                identity = owner.request(settings.services.single { it.id == id })
+                identity = owner.request(settings.services.single { it.id == id }, VoiceCallOrigin.DIAL)
                 val activity = Any()
                 assertTrue(owner.attach(identity, activity))
                 owner.start(identity, activity)
@@ -684,13 +734,24 @@ class CarDialVoiceOwnerTest {
 
     // A car call's local VoiceConversation begins only once LocalModelOwner's worker prepares it. A shell
     // load still in progress holds that worker, so the call's session connects before its conversation begins.
+    // The glasses' call takes that path without the redirection role or its service, which a dial needs.
     @Test
     @Config(
         shadows = [ShadowTransactionalTelecomManager::class, HostedWebViewFeatures::class, HostedWebViewCompat::class],
     )
-    fun aLocalCarCallWaitingForTheShellsModelLoadConnectsOnceTheLoadEnds() =
+    fun aLocalGlassesCallWaitingForTheShellsModelLoadConnectsOnceTheLoadEndsWithoutTheRedirectionRole() =
         runTest {
-            whileALocalCarCallWaitsForTheShellsModelLoad { carDial, _, loading ->
+            ShadowRoleManager.removeRoleHolder(
+                RoleManager.ROLE_CALL_REDIRECTION,
+                context.packageName,
+                Process.myUserHandle(),
+            )
+            context.packageManager.setComponentEnabledSetting(
+                ComponentName(context, CarDialRedirectionService::class.java),
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP,
+            )
+            whileALocalCarCallWaitsForTheShellsModelLoad(VoiceCallOrigin.GLASSES) { carDial, _, loading ->
                 // The shell's load ends; the call's preparation begins its conversation and loads the model.
                 // Engine loads and Main hand work to each other, so each round runs what the other queued.
                 repeat(MAX_HANDOFF_ROUNDS) {
@@ -703,6 +764,7 @@ class CarDialVoiceOwnerTest {
                 advanceTimeBy(1_000)
                 runCurrent()
                 assertEquals(CarDialStatus.CONNECTED, carDial.state.value.status)
+                assertTrue(startupRecords().any { "source=GLASSES event=finished outcome=CONNECTED" in it })
             }
         }
 
@@ -713,7 +775,7 @@ class CarDialVoiceOwnerTest {
     )
     fun aLocalCarCallWaitingForTheShellsModelLoadHangsUpWhenItsPageStopsBeingReady() =
         runTest {
-            whileALocalCarCallWaitsForTheShellsModelLoad { carDial, page, _ ->
+            whileALocalCarCallWaitsForTheShellsModelLoad(VoiceCallOrigin.DIAL) { carDial, page, _ ->
                 page.updateLoad(WebShellLoadState.Loading)
                 // The watcher polls every 250 ms.
                 advanceTimeBy(1_000)
@@ -722,9 +784,10 @@ class CarDialVoiceOwnerTest {
             }
         }
 
-    // Starts a local car call whose session waits while the shell's model load holds the model worker, then
-    // runs [then] with the call, its page, the scheduler that runs engine loads, and Main.
+    // Starts a local call from [origin] whose session waits while the shell's model load holds the model worker,
+    // then runs [then] with the call, its page, the scheduler that runs engine loads, and Main.
     private suspend fun TestScope.whileALocalCarCallWaitsForTheShellsModelLoad(
+        origin: VoiceCallOrigin,
         then: suspend (CarDialVoiceOwner, ServiceShellSession, TestCoroutineScheduler) -> Unit,
     ) {
         shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
@@ -785,7 +848,7 @@ class CarDialVoiceOwnerTest {
             page.bearerStore.onNavigation(key.url)
             assertTrue(page.bearerStore.receive(Uri.parse(key.url), true, key.url, """{"bearerToken":"fixture"}"""))
             page.updateLoad(WebShellLoadState.Ready)
-            identity = carDial.request(settings.services.single { it.id == id })
+            identity = carDial.request(settings.services.single { it.id == id }, origin)
             val activity = Any()
             assertTrue(carDial.attach(identity, activity))
             carDial.start(identity, activity)
@@ -842,7 +905,7 @@ class CarDialVoiceOwnerTest {
                 }
                 fakeGlasses.connect(GlassesDevice.EvenG2(G2_PAIR))
                 fakeGlasses.state.first { it.link is GlassesLink.Connected }
-                val identity = carDial.request(server)
+                val identity = carDial.request(server, VoiceCallOrigin.DIAL)
                 assertEquals(CarDialStatus.WAITING, carDial.state.value.status)
                 firmware.systemInput(G2Side.RIGHT, G2InputEvent.LONG_PRESS, G2InputEvent.SOURCE_RIGHT_TEMPLE)
                 runCurrent()
@@ -886,7 +949,7 @@ class CarDialVoiceOwnerTest {
                 }
                 fakeGlasses.connect(GlassesDevice.EvenG2(G2_PAIR))
                 fakeGlasses.state.first { it.link is GlassesLink.Connected }
-                val identity = carDial.request(server)
+                val identity = carDial.request(server, VoiceCallOrigin.DIAL)
                 firmware.sayWakeWord()
                 runCurrent()
                 assertEquals(emptyList<GlassesAction>(), shell)
@@ -948,7 +1011,9 @@ class CarDialVoiceOwnerTest {
         }
 
     private fun startupRecords(): List<String> =
-        ShadowLog.getLogsForTag("GoModeVoiceStartup").map { it.msg }.filter { "source=CAR" in it }
+        ShadowLog.getLogsForTag("GoModeVoiceStartup").map { it.msg }.filter {
+            "source=CAR" in it || "source=GLASSES" in it
+        }
 
     private fun carDialOwner(
         localModel: Lazy<LocalModelOwner>,
@@ -989,7 +1054,7 @@ class CarDialVoiceOwnerTest {
         shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
         val id = repository.addService("Saved server", http.url)
         val settings = repository.settings.first { it.activeServiceId == id }
-        val identity = owner.request(settings.services.single { it.id == id })
+        val identity = owner.request(settings.services.single { it.id == id }, VoiceCallOrigin.DIAL)
         try {
             val activity = Any()
             assertTrue(owner.attach(identity, activity))

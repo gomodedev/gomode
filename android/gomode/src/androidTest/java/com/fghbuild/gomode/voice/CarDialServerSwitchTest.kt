@@ -166,7 +166,8 @@ class CarDialServerSwitchTest {
                         repository.settings.value.services
                             .single { it.id == cookieID }
                     instrumentation.runOnMainSync {
-                        val identity = requireNotNull(application.carDialVoiceOwner.request(target))
+                        val identity =
+                            requireNotNull(application.carDialVoiceOwner.request(target, VoiceCallOrigin.DIAL))
                         context.startActivity(
                             Intent(context, MainActivity::class.java)
                                 .putExtra(MainActivity.EXTRA_CAR_REQUEST, identity)

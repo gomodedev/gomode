@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Go Mode</string>
     <!-- car_dial_ strings show on the locked car call screen and its notification; car_dial_failed_ name what stopped the call. -->
-    <string name="car_dial_channel_name">Car calls</string>
+    <string name="car_dial_channel_name">Call screen</string>
     <string name="car_dial_connected">Voice connected</string>
     <string name="car_dial_connecting">Connecting voice…</string>
     <string name="car_dial_dismiss">Dismiss</string>

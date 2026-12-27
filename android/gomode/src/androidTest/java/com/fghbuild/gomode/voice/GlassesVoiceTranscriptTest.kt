@@ -822,7 +822,7 @@ class GlassesVoiceTranscriptTest {
                 val activity = Any()
                 val identity =
                     composeRule.runOnUiThread {
-                        val identity = requireNotNull(carDial.request(service))
+                        val identity = requireNotNull(carDial.request(service, VoiceCallOrigin.DIAL))
                         check(carDial.attach(identity, activity))
                         carDial.start(identity, activity)
                         identity

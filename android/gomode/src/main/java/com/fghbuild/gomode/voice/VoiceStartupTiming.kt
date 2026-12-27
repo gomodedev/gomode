@@ -9,7 +9,7 @@ import kotlinx.coroutines.withTimeout
 import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicLong
 
-internal enum class VoiceStartupSource { CAR, MANUAL }
+internal enum class VoiceStartupSource { CAR, GLASSES, MANUAL }
 
 internal enum class VoiceStartupStage {
     REQUEST,

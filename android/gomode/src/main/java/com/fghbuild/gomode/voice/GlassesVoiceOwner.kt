@@ -20,15 +20,37 @@
 // wake starts from the background, though Go Mode holds the glasses companion role: "Foreground service started
 // from background can not have location/camera/microphone access". So a microphone service started that way is
 // presumably refused too; nobody has tried it on a phone.
+// On a Pixel 11 Pro with Android 17, locked, with a car's Bluetooth connected and Even G2 glasses linked,
+// December 2026:
+// - A self-managed Telecom call that the wake word registered in the background was active in about 230 ms.
+//   Telecom's VoipCallMonitor started a VOIP foreground service delegation, the car's Bluetooth in-call service
+//   received the call, and audio moved to the car (communication device BLUETOOTH_SCO, mode IN_COMMUNICATION)
+//   in 0.9 to 1.4 s. Unlike on the API 35 emulator, the microphone stayed silenced: audioserver logged
+//   "App op 27 missing, silencing record", and a 1 s AudioRecord read peaked at 0.
+// - VoipCallMonitor stops that delegation unless a CallStyle notification follows the call within 5 s
+//   ("startMonitoringNotification ... stopFGSDelegation").
+// - A full-screen CATEGORY_CALL CallStyle notification, posted from that background wake, woke the phone from
+//   its screensaver and opened an Activity above the lock screen, a background start that SystemUI allowed.
+//   The next AudioRecord peaked at 31702, and Telecom kept its delegation.
+// - Through CarDialVoiceOwner's call screen, "Hey Even" reached a connected session in 1.5 to 1.8 s, the reply
+//   played on the car, and both the car's hang-up and the glasses' double tap ended the call.
 //
-// So a background session runs only with gateway recognition and while voice hears the glasses' microphone,
-// which it does unless a Bluetooth headset is connected (GlassesVoiceMicrophone.kt); it ends when voice stops
-// hearing them, so it never captures the phone microphone, which Android would unsilence once an Activity
-// starts. It registers no Telecom call, which would unsilence it too. Like any session that starts hearing the
-// glasses, it plays nothing (VoiceAudioSource.kt). Every other case keeps a notice on the glasses. It shows
-// nothing on the phone: as in car calls, hosted pages load in their retained WebViews without pixels and stay
-// behind the lock screen. The glasses show the transcript and take nods, shakes, mute, and the gesture that
-// ends the call. A session that the shell starts on screen replaces it.
+// So the gesture starts one of two kinds of voice. While voice hears the glasses' microphone, which it does
+// unless a Bluetooth headset is connected (GlassesVoiceMicrophone.kt), this owner runs a background session
+// with gateway recognition only. It ends when voice stops hearing the glasses, so it never captures the phone
+// microphone, which Android would unsilence once an Activity starts, and it registers no Telecom call, which
+// unsilenced the microphone on the API 35 emulator. Like any session that starts hearing the glasses, it plays
+// nothing (VoiceAudioSource.kt). It shows nothing on the phone: as in car calls, hosted pages load in their
+// retained WebViews without pixels and stay behind the lock screen. The glasses show the transcript and take
+// nods, shakes, mute, and the gesture that ends the call. A session that the shell starts on screen replaces
+// it. While voice hears the phone because a Bluetooth voice device, such as a headset or a car, is connected,
+// CarDialVoiceOwner starts voice in a call instead, as for a car dial: its full-screen call notification opens
+// the call screen, which gains the microphone, and the reply plays on the headset. That notification is not a
+// CallStyle one; VoiceService's CallStyle notification, posted when the call screen starts the session's
+// foreground, is what keeps Telecom's delegation, so the call screen must start within Telecom's 5 s window.
+// Every other case keeps a notice on the glasses: no active service; voice hearing the phone without a
+// Bluetooth device, as with glasses that have no microphone or are off the head; and a call that
+// CarDialVoiceOwner refuses.
 package com.fghbuild.gomode.voice
 
 import android.Manifest
@@ -38,6 +60,7 @@ import android.util.Log
 import androidx.annotation.StringRes
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.SpeechStageLocation
@@ -72,10 +95,10 @@ import okhttp3.OkHttpClient
 private const val STARTUP_TIMEOUT_MS = 60_000L
 
 /**
- * The notice for a voice gesture that [GlassesVoiceOwner] cannot start voice for, or null when it can: add a
- * service when none is active; otherwise, for device recognition, a voice that does not hear the glasses
- * ([heard] false), or no microphone permission, the notice that points at the link notification's Talk or at
- * Go Mode, which can start voice.
+ * The notice for a voice gesture that [GlassesVoiceOwner] cannot start a background session for while a service
+ * is active, or null when it can: for device recognition, a voice that does not hear the glasses ([heard]
+ * false), or no microphone permission, the notice that points at the link notification's Talk or at Go Mode,
+ * which can start voice.
  */
 @StringRes
 internal fun glassesVoiceRefusal(
@@ -86,17 +109,15 @@ internal fun glassesVoiceRefusal(
     val canStart =
         settings.voiceSetup.effectiveRecognition == SpeechStageLocation.GATEWAY &&
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    return when {
-        settings.activeServiceURL.isBlank() -> R.string.glasses_notice_add_service
-        canStart && heard -> null
-        else -> GlassesService.backgroundVoiceNotice(context, true)
-    }
+    return if (canStart && heard) null else GlassesService.backgroundVoiceNotice(context, true)
 }
 
 /**
  * Owns the voice session that the glasses' voice gesture starts while no Activity of this process is started,
- * as [activityStarted] reports; see the file header. The gesture, or a mute, acts on a running session
- * first. While an Activity is started, or another voice session runs, it leaves the gesture to the shell.
+ * as [activityStarted] reports, and voice hears the glasses; while voice hears the phone because a Bluetooth
+ * voice device is connected, it asks [calls] for a call instead. See the file header. The gesture, or a mute,
+ * acts on a running session first. While an Activity is started, or another voice session or a call runs, it
+ * leaves the gesture to the shell.
  * Main thread only.
  */
 internal class GlassesVoiceOwner(
@@ -107,6 +128,8 @@ internal class GlassesVoiceOwner(
     // The shell's list: the glasses show what it gains, and the shell lists it once Go Mode opens.
     private val issues: VoiceIssues,
     private val activityStarted: StateFlow<Boolean>,
+    // Built at the first gesture that needs a call.
+    private val calls: Lazy<CarDialVoiceOwner>,
     // Unit tests pass a client that answers in test time.
     private val gatewayHTTPClient: OkHttpClient = voiceGatewayHTTPClient,
 ) : AutoCloseable {
@@ -141,10 +164,26 @@ internal class GlassesVoiceOwner(
         }
         if (action == GlassesAction.TOGGLE_MUTE || activityStarted.value || glasses.voiceActive) return false
         val settings = settingsRepository.settings.value
-        val refusal =
-            glassesVoiceRefusal(context, settings, audioInput.source.value is VoiceAudioSource.Stream)
-        if (refusal == null) start(settings) else glasses.notify(context.getString(refusal))
+        val server = settings.services.firstOrNull { it.id == settings.activeServiceId }
+        if (server == null) {
+            glasses.notify(context.getString(R.string.glasses_notice_add_service))
+            return true
+        }
+        val heard = audioInput.source.value is VoiceAudioSource.Stream
+        val refusal = glassesVoiceRefusal(context, settings, heard)
+        when {
+            refusal == null -> start(settings)
+            !heard && audioInput.bluetooth.value && requestCall(server) -> Unit
+            else -> glasses.notify(context.getString(refusal))
+        }
         return true
+    }
+
+    // Asks for a call to [server]; returns whether CarDialVoiceOwner accepted it.
+    private fun requestCall(server: ServiceInstance): Boolean {
+        val accepted = calls.value.request(server, VoiceCallOrigin.GLASSES) != null
+        Log.i(GLASSES_LOG_TAG, "Glasses voice asks for a call: ${if (accepted) "accepted" else "refused"}")
+        return accepted
     }
 
     private fun start(settings: SettingsState) {

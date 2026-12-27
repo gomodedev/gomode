@@ -91,7 +91,7 @@ class CarDialRedirectionService : CallRedirectionService() {
                 is CarDialTarget.Server -> {
                     val server = target.server
                     val owner = (application as GoModeApplication).carDialVoiceOwner
-                    val identity = owner.request(server)
+                    val identity = owner.request(server, VoiceCallOrigin.DIAL)
                     var launched = false
                     if (identity != null) {
                         // Accepted race: Android exposes no original-call identity or hang-up

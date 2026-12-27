@@ -78,7 +78,8 @@ class GlassesGestureNoticeTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val repository = SettingsRepository(MemoryPreferences())
 
-    // These glasses hold no link notification, so there is no Talk to point at.
+    // These glasses hold no link notification, so there is no Talk to point at. Voice hears the glasses, as it
+    // does without a Bluetooth headset; hearing the phone, the gesture would start a call instead.
     @Test
     fun aDoubleTapWhileGoModeIsInTheBackgroundWithDeviceRecognitionAsksToOpenIt() =
         withGoMode { firmware, fixture ->
@@ -88,10 +89,16 @@ class GlassesGestureNoticeTest {
                 }
                 repository.settings.first { it.voiceSetup.effectiveRecognition == SpeechStageLocation.DEVICE }
             }
-            moveToBackground()
-            firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
-            awaitShown(firmware, context.getString(R.string.glasses_notice_open_app))
-            assertEquals(0, fixture.sessions.size)
+            val input = (context.applicationContext as GoModeApplication).voiceAudioInput
+            input.offer(SyntheticToneStream(600))
+            try {
+                moveToBackground()
+                firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
+                awaitShown(firmware, context.getString(R.string.glasses_notice_open_app))
+                assertEquals(0, fixture.sessions.size)
+            } finally {
+                input.offer(null)
+            }
         }
 
     // Stops the Activity and waits for the link notification of earlier tests to go: the background notice
@@ -262,6 +269,7 @@ class GlassesGestureNoticeTest {
                         glasses,
                         app.voiceIssues,
                         app.activityStarted,
+                        lazy { app.carDialVoiceOwner },
                     )
                 }
             try {

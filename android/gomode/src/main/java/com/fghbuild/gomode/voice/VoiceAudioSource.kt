@@ -75,11 +75,14 @@ internal class VoiceAudioInput {
     private val lock = Any()
     private val offeredStream = MutableStateFlow<VoiceAudioSource.Stream?>(null)
     private var choice = VoiceAudioChoice.AUTOMATIC
-    private var bluetooth = false
+    private val bluetoothState = MutableStateFlow(false)
     private val selected = MutableStateFlow<VoiceAudioSource>(VoiceAudioSource.PhoneMicrophone)
 
     /** Readers collect this with collectLatest, so a new selection cancels the reader of the previous one. */
     val source: StateFlow<VoiceAudioSource> = selected.asStateFlow()
+
+    /** Whether a Bluetooth voice device, such as a headset or a car, is connected. */
+    val bluetooth: StateFlow<Boolean> = bluetoothState.asStateFlow()
 
     /** The stream voice can hear now, such as worn glasses' microphone, or null. */
     val offered: StateFlow<VoiceAudioSource.Stream?> = offeredStream.asStateFlow()
@@ -94,7 +97,7 @@ internal class VoiceAudioInput {
     /** Whether a Bluetooth voice device is connected, which the automatic choice prefers to a stream. */
     fun bluetoothConnected(connected: Boolean) =
         synchronized(lock) {
-            bluetooth = connected
+            bluetoothState.value = connected
             select()
         }
 
@@ -109,7 +112,7 @@ internal class VoiceAudioInput {
         val stream = offeredStream.value
         val source =
             when (choice) {
-                VoiceAudioChoice.AUTOMATIC -> stream.takeUnless { bluetooth }
+                VoiceAudioChoice.AUTOMATIC -> stream.takeUnless { bluetoothState.value }
                 VoiceAudioChoice.STREAM -> stream
                 VoiceAudioChoice.PHONE -> null
             } ?: VoiceAudioSource.PhoneMicrophone
@@ -117,7 +120,7 @@ internal class VoiceAudioInput {
         Log.i(
             TAG,
             "Voice hears ${if (source is VoiceAudioSource.Stream) "a stream" else "the phone microphone"}: " +
-                "choice $choice, Bluetooth $bluetooth, stream offered ${stream != null}",
+                "choice $choice, Bluetooth ${bluetoothState.value}, stream offered ${stream != null}",
         )
         selected.value = source
     }

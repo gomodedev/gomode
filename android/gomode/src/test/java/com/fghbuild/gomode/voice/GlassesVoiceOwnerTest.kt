@@ -3,7 +3,10 @@ package com.fghbuild.gomode.voice
 
 import android.Manifest
 import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
 import android.bluetooth.BluetoothManager
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Looper
 import com.fghbuild.eveng2.G2Arm
@@ -88,6 +91,9 @@ class GlassesVoiceOwnerTest {
     // The shell's pages, which withGlasses builds.
     private lateinit var pages: ServiceShellOwner
 
+    // The call owner that the gestures ask while voice hears a headset, which withGlasses builds.
+    private lateinit var calls: CarDialVoiceOwner
+
     // Main's, which runTest adopts, so test HTTP clients answer in the test's time.
     private val scheduler = TestCoroutineScheduler()
 
@@ -121,7 +127,6 @@ class GlassesVoiceOwnerTest {
             // No link notification shows here, so the fallback points at Go Mode.
             val open = R.string.glasses_notice_open_app
             assertNull(refusal(on, heard = true))
-            assertEquals(R.string.glasses_notice_add_service, refusal(SettingsState(), heard = true))
             assertEquals(open, refusal(on, heard = false))
             assertEquals(open, refusal(device, heard = true))
             shadowOf(context).denyPermissions(Manifest.permission.RECORD_AUDIO)
@@ -144,16 +149,91 @@ class GlassesVoiceOwnerTest {
             assertEquals(listOf(GlassesAction.START_VOICE), shell)
         }
 
-    // A Bluetooth headset makes voice hear the phone, which Android silences in the background.
+    // A Bluetooth headset makes voice hear the phone, which Android silences in the background; a call that
+    // opens the call screen gains it. The gesture needs no call redirection role, which these tests never hold.
     @Test
-    fun whileVoiceHearsThePhoneTheGesturePointsAtGoMode() =
+    @Config(shadows = [ShadowTransactionalTelecomManager::class])
+    fun theWakeWordWithABluetoothHeadsetStartsACall() =
         withGlasses(activityStarted = false) { firmware, owner, shell ->
-            (context as GoModeApplication).voiceAudioInput.offer(null)
-            firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+            (context as GoModeApplication).voiceAudioInput.bluetoothConnected(true)
+            firmware.sayWakeWord()
             runCurrent()
             assertEquals(emptyList<GlassesAction>(), shell)
             assertFalse(owner.busy)
+            assertEquals(CarDialStatus.WAITING, calls.state.value.status)
+            assertEquals("Saved server", calls.state.value.serverName)
+            assertEquals(Notification.CATEGORY_CALL, callScreen()?.category)
+            assertEquals(emptyList<String>(), notices())
+        }
+
+    // Without the microphone permission, CarDialVoiceOwner refuses the call, and the notice points at Go Mode.
+    @Test
+    @Config(shadows = [ShadowTransactionalTelecomManager::class])
+    fun aRefusedCallKeepsTheNotice() =
+        withGlasses(activityStarted = false) { firmware, owner, _ ->
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+            shadowOf(context).denyPermissions(Manifest.permission.RECORD_AUDIO)
+            (context as GoModeApplication).voiceAudioInput.bluetoothConnected(true)
+            firmware.sayWakeWord()
+            runCurrent()
+            assertFalse(owner.busy)
+            assertFalse(calls.isBusy)
+            assertNull(callScreen())
             assertEquals(listOf(context.getString(R.string.glasses_notice_open_app)), notices())
+        }
+
+    // A pick of the glasses keeps voice hearing them while a headset is connected, so the gesture starts the
+    // background session, which fails at once here, and registers no call.
+    @Test
+    @Config(shadows = [ShadowTransactionalTelecomManager::class])
+    fun whileVoiceHearsTheGlassesDespiteAHeadsetTheGestureRegistersNoCall() =
+        withGlasses(activityStarted = false) { firmware, owner, _ ->
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+            val input = (context as GoModeApplication).voiceAudioInput
+            input.bluetoothConnected(true)
+            input.choose(VoiceAudioChoice.STREAM)
+            try {
+                firmware.sayWakeWord()
+                runCurrent()
+                assertFalse(owner.busy)
+                assertFalse(calls.isBusy)
+                assertNull(callScreen())
+                assertTrue(notices().contains(context.getString(R.string.glasses_notice_voice_unavailable)))
+            } finally {
+                input.choose(VoiceAudioChoice.AUTOMATIC)
+            }
+        }
+
+    // Voice hears the phone without a Bluetooth device when the glasses offer no microphone, as Halo glasses or
+    // Even G2 glasses off the head do; a call would play on the phone, so the gesture points at Go Mode.
+    @Test
+    @Config(shadows = [ShadowTransactionalTelecomManager::class])
+    fun withoutAGlassesMicrophoneOrAHeadsetTheGesturePointsAtGoMode() =
+        withGlasses(activityStarted = false) { firmware, owner, _ ->
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+            (context as GoModeApplication).voiceAudioInput.offer(null)
+            firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
+            runCurrent()
+            assertFalse(owner.busy)
+            assertFalse(calls.isBusy)
+            assertNull(callScreen())
+            assertEquals(listOf(context.getString(R.string.glasses_notice_open_app)), notices())
+        }
+
+    @Test
+    @Config(shadows = [ShadowTransactionalTelecomManager::class])
+    fun withoutAServiceTheWakeWordAsksToAddOne() =
+        withGlasses(activityStarted = false) { firmware, owner, _ ->
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+            (context as GoModeApplication).voiceAudioInput.bluetoothConnected(true)
+            repository.removeService(repository.settings.value.activeServiceId)
+            repository.settings.first { it.activeServiceURL.isBlank() }
+            firmware.sayWakeWord()
+            runCurrent()
+            assertFalse(owner.busy)
+            assertFalse(calls.isBusy)
+            assertEquals(listOf(context.getString(R.string.glasses_notice_add_service)), notices())
         }
 
     // Without a session, a mute is the shell's: it says voice is off.
@@ -279,13 +359,18 @@ class GlassesVoiceOwnerTest {
         assertFalse(owner.busy)
     }
 
-    // As the double tap does, the wake word starts a session, which fails at once here.
+    // As the double tap does, the wake word starts a session, which fails at once here. While voice hears the
+    // glasses, it registers no call, which Android would let unsilence the phone microphone.
     @Test
+    @Config(shadows = [ShadowTransactionalTelecomManager::class])
     fun theWakeWordStartsASession() =
         withGlasses(activityStarted = false) { firmware, owner, shell ->
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
             firmware.sayWakeWord()
             runCurrent()
             assertFalse(owner.busy)
+            assertFalse(calls.isBusy)
+            assertNull(callScreen())
             assertEquals(emptyList<GlassesAction>(), shell)
             assertTrue(notices().contains(context.getString(R.string.glasses_notice_voice_unavailable)))
         }
@@ -322,6 +407,12 @@ class GlassesVoiceOwnerTest {
             .map { it.msg }
             .filter { it.startsWith(PREPARATION_LOG) }
             .map { it.removePrefix(PREPARATION_LOG) }
+
+    // The call screen's full-screen notification, which a call request posts.
+    private fun callScreen(): Notification? =
+        shadowOf(context.getSystemService(NotificationManager::class.java))
+            .allNotifications
+            .singleOrNull { it.fullScreenIntent != null }
 
     // The notices the glasses were asked to show, from GlassesOwner.notify's log.
     private fun notices() =
@@ -368,6 +459,18 @@ class GlassesVoiceOwnerTest {
                     ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
             val input = (context as GoModeApplication).voiceAudioInput
+            val model = uninstalledLocalModels()
+            calls =
+                CarDialVoiceOwner(
+                    context,
+                    repository,
+                    lazyOf(model),
+                    lazyOf(pages),
+                    lazyOf(glasses),
+                    VoiceIssues(),
+                    settingsClient,
+                    gatewayClient,
+                )
             val owner =
                 GlassesVoiceOwner(
                     context,
@@ -376,6 +479,7 @@ class GlassesVoiceOwnerTest {
                     glasses,
                     VoiceIssues(),
                     MutableStateFlow(activityStarted),
+                    lazyOf(calls),
                     gatewayClient,
                 )
             try {
@@ -394,7 +498,10 @@ class GlassesVoiceOwnerTest {
                 body(firmware, owner, shell)
             } finally {
                 owner.close()
+                calls.close()
+                model.close()
                 input.offer(null)
+                input.bluetoothConnected(false)
             }
         }
     }

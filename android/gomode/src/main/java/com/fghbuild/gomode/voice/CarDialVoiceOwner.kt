@@ -24,6 +24,12 @@
 // Lock-screen service access shows the interactive service above keyguard only during car calls,
 // and ending the call removes that window grant. Native permissions, media capture, file pickers,
 // and external sign-in still require unlocking.
+//
+// The glasses' voice gesture also requests a call while no Activity is started and voice hears the phone
+// because a Bluetooth voice device, such as a headset or a car, is connected (GlassesVoiceOwner.kt). Its
+// request takes the same path from the full-screen call notification on; it needs the microphone permission
+// and Telecom, but neither the redirection role nor CarDialRedirectionService, which only a dial passes
+// through.
 package com.fghbuild.gomode.voice
 
 import android.Manifest
@@ -81,6 +87,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 private const val STARTUP_TIMEOUT_MS = 60_000L
 
+/** What requested a call, which decides its [CarDialVoiceOwner] eligibility and its startup log's source. */
+internal enum class VoiceCallOrigin(
+    val startupSource: VoiceStartupSource,
+) {
+    // A system dial that CarDialRedirectionService redirected.
+    DIAL(VoiceStartupSource.CAR),
+
+    // The glasses' voice gesture or wake word while voice hears a connected Bluetooth voice device.
+    GLASSES(VoiceStartupSource.GLASSES),
+}
+
 internal enum class CarDialStatus {
     IDLE,
     WAITING,
@@ -132,6 +149,7 @@ internal const val CAR_DIAL_COVER_MS = 8_000L
 
 private class CarDialRequest(
     val server: ServiceInstance,
+    val origin: VoiceCallOrigin,
     val identity: String,
     // The replacement Telecom call, registered with the request; see CarDialVoiceOwner.request.
     val call: TelecomCallController,
@@ -147,8 +165,9 @@ private class CarDialRequest(
 
 private class CarDialAttempt(
     val server: ServiceInstance,
+    origin: VoiceCallOrigin,
 ) {
-    val timing = VoiceStartupTiming(VoiceStartupSource.CAR)
+    val timing = VoiceStartupTiming(origin.startupSource)
     var failure = CarDialFailure.CALL
     val authority = AtomicBoolean(true)
     var selection: SettingsState? = null
@@ -281,7 +300,7 @@ internal class CarDialVoiceOwner(
     }
 
     /**
-     * Accepts a car dial to [server] and registers its replacement Telecom call right after the
+     * Accepts a call to [server] from [origin] and registers its replacement Telecom call right after the
      * caller's main-thread turn, not once the call screen resumes. CarDialRedirectionService cancels
      * the cellular attempt in that turn: Telecom refuses a self-managed call while the attempt is still
      * connecting (CallException 5 in car-dial-fixture). On a Pixel 11 Pro with Android 17, Telecom
@@ -290,11 +309,15 @@ internal class CarDialVoiceOwner(
      * call, the car reported a failed Bluetooth connection, and Android's audio calls blocked for up to
      * 3.5 s, delaying voice and moving audio between the car and the phone; a call registered within
      * about 100 ms of the cancellation was known in time. A full-screen call notification opens the
-     * call screen, also over a locked or dreaming phone.
+     * call screen, also over a locked or dreaming phone. Returns null, and starts nothing, while a call
+     * or a manual session runs or when [origin] is not eligible.
      */
-    fun request(server: ServiceInstance): String? {
+    fun request(
+        server: ServiceInstance,
+        origin: VoiceCallOrigin,
+    ): String? {
         val manualActive = manualSessions.any { it.state.value.started }
-        if (request != null || manualActive || !eligible()) return null
+        if (request != null || manualActive || !eligible(origin)) return null
         val identity = UUID.randomUUID().toString()
         val ended = {
             if (request?.identity == identity) {
@@ -305,7 +328,7 @@ internal class CarDialVoiceOwner(
         val call = TelecomCallController(context, ended)
         // Dispatched, so it runs after the caller cancels the cellular attempt in this main-thread turn.
         val registered = scope.async(Dispatchers.Main) { call.start(server.label, server.id) {} }
-        val next = CarDialRequest(server, identity, call, registered)
+        val next = CarDialRequest(server, origin, identity, call, registered)
         request = next
         callScreen.show(next.identity, server.label)
         mutableState.value = CarDialVoiceState(next.identity, server.label, CarDialStatus.WAITING)
@@ -326,7 +349,7 @@ internal class CarDialVoiceOwner(
                         } == true
                     val reason =
                         when {
-                            !eligible() -> "redirection role, component, or microphone permission lost"
+                            !eligible(origin) -> "$origin eligibility lost"
                             changed -> "voice settings changed"
                             ended -> "voice ended: ${voice.failure ?: "no failure"}"
                             pageRevoked -> "service identity changed"
@@ -352,7 +375,7 @@ internal class CarDialVoiceOwner(
     ): Boolean {
         val current = request ?: return false
         if (current.identity != identity ||
-            !eligible() ||
+            !eligible(current.origin) ||
             (!current.starting && SystemClock.elapsedRealtime() >= current.expiresAt)
         ) {
             return false
@@ -385,7 +408,7 @@ internal class CarDialVoiceOwner(
         if (current.identity != identity ||
             current.activity !== activity ||
             mutableState.value.status !in setOf(CarDialStatus.PREPARING, CarDialStatus.CONNECTED) ||
-            !eligible()
+            !eligible(current.origin)
         ) {
             return false
         }
@@ -398,11 +421,13 @@ internal class CarDialVoiceOwner(
      * the front. Android opens the dialer's call screen for the attempt that redirection cancels. A dialer
      * whose process was not running opens it after Go Mode's, for a call that already ended, and can leave
      * it blank above the running car call. Holds once for each request, shortly after the dial, so Go Mode
-     * never contends for the screen, and never while a phone call rings.
+     * never contends for the screen, and never while a phone call rings. A glasses call cancels no dial, so
+     * no dialer covers it.
      */
     fun returnsToFront(): Boolean {
         val current = request ?: return false
-        if (current.returned ||
+        if (current.origin != VoiceCallOrigin.DIAL ||
+            current.returned ||
             !mutableState.value.status.busy ||
             SystemClock.elapsedRealtime() >= current.requestedAt + CAR_DIAL_COVER_MS ||
             context.getSystemService(AudioManager::class.java).mode == AudioManager.MODE_RINGTONE
@@ -423,20 +448,20 @@ internal class CarDialVoiceOwner(
             retryForeground(current)
             return
         }
-        if (!eligible() || SystemClock.elapsedRealtime() >= current.expiresAt) {
+        if (!eligible(current.origin) || SystemClock.elapsedRealtime() >= current.expiresAt) {
             cancel(current.identity)
             return
         }
         current.starting = true
         callScreen.dismiss()
-        beginAttempt(current, CarDialAttempt(current.server))
+        beginAttempt(current, CarDialAttempt(current.server, current.origin))
     }
 
     private fun beginAttempt(
         current: CarDialRequest,
         next: CarDialAttempt,
     ) {
-        if (request !== current || !eligible()) {
+        if (request !== current || !eligible(current.origin)) {
             next.timing.finish(VoiceStartupOutcome.CANCELED)
             return
         }
@@ -497,7 +522,9 @@ internal class CarDialVoiceOwner(
 
     private fun retryForeground(current: CarDialRequest) {
         val next = attempt ?: return
-        if (next.foregroundRefused && mutableSession.value == null && eligible()) takeForeground(current, next)
+        if (next.foregroundRefused && mutableSession.value == null && eligible(current.origin)) {
+            takeForeground(current, next)
+        }
     }
 
     private suspend fun prepareConnection(
@@ -560,7 +587,7 @@ internal class CarDialVoiceOwner(
                 (state.value.status == CarDialStatus.CONNECTED || page.isFrontendReady) &&
                 // Main-thread dispatch checks eligibility synchronously; IO deltas use the
                 // lifetime watcher's cached decision without Binder work on every token.
-                (!Looper.getMainLooper().isCurrentThread || eligible())
+                (!Looper.getMainLooper().isCurrentThread || eligible(current.origin))
         }
         next.failure = CarDialFailure.VOICE
         val voiceConversation =
@@ -673,21 +700,33 @@ internal class CarDialVoiceOwner(
         current: CarDialRequest,
         next: CarDialAttempt,
     ) {
-        check(request === current && attempt === next && eligible()) { "Call request is no longer current" }
+        check(request === current && attempt === next && eligible(current.origin)) {
+            "Call request is no longer current"
+        }
         check(
             settingsRepository.settings.value.services
                 .any { it == next.server },
         ) { "Saved server changed" }
     }
 
-    private fun eligible(): Boolean {
-        val enabled =
-            context.packageManager.getComponentEnabledSetting(
-                ComponentName(context, CarDialRedirectionService::class.java),
-            )
-        return enabled == PackageManager.COMPONENT_ENABLED_STATE_ENABLED &&
-            context.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_CALL_REDIRECTION) &&
-            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    // A dial needs the redirection role and the enabled service that redirected it, which imply Telecom;
+    // the glasses' gesture needs Telecom itself. Both need the microphone.
+    private fun eligible(origin: VoiceCallOrigin): Boolean {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
+        return when (origin) {
+            VoiceCallOrigin.DIAL -> {
+                context.packageManager.getComponentEnabledSetting(
+                    ComponentName(context, CarDialRedirectionService::class.java),
+                ) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED &&
+                    context.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_CALL_REDIRECTION)
+            }
+
+            VoiceCallOrigin.GLASSES -> {
+                context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELECOM)
+            }
+        }
     }
 
     private suspend fun fail(

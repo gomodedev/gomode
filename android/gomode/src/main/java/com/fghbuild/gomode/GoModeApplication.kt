@@ -239,6 +239,7 @@ class GoModeApplication :
             owner,
             voiceIssues,
             activityStarted,
+            carDialVoiceOwnerDelegate,
         )
     }
 

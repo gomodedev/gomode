@@ -7,7 +7,8 @@
 // Android's way for a calling app to take over that screen, so the request posts one until the call
 // screen starts the call. Without USE_FULL_SCREEN_INTENT it is a heads-up notification, and without
 // notification permission nothing; the plain launch remains either way. On an unlocked phone in use,
-// SystemUI shows it as a heads-up until the call screen starts.
+// SystemUI shows it as a heads-up until the call screen starts. A call that the glasses' voice gesture
+// requests has no plain launch: its call screen opens only through this notification.
 package com.fghbuild.gomode.voice
 
 import android.app.Notification

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Go Mode</string>
-    <string name="car_dial_channel_name">Anrufe im Auto</string>
+    <string name="car_dial_channel_name">Anrufbildschirm</string>
     <string name="car_dial_connected">Sprachverbindung hergestellt</string>
     <string name="car_dial_connecting">Sprachverbindung wird hergestellt…</string>
     <string name="car_dial_dismiss">Schließen</string>
