@@ -409,7 +409,7 @@ class CarDialInterceptionTest {
         withSecureKeyguard {
             dial(NUMBER)
             assertNotNull(
-                awaitFresh(By.text("Service page unavailable."), timeoutMs = 15_000),
+                awaitFresh(By.text("Service page unavailable."), timeoutMs = SETUP_TIMEOUT_S * 1_000),
             )
             assertLockedNativeSurface()
             assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "locked-call-failed.png")))
@@ -535,20 +535,12 @@ class CarDialInterceptionTest {
                 assertEquals(before.getInt("rtcSetups") + 1, fixtureStats().getInt("rtcSetups"))
                 device.sleep()
                 device.wakeUp()
-                Thread.sleep(500)
-                assertFalse(hasFresh(By.text("Voice fixture server")))
-                val hidden = browserTool("locked-state", "fixture_state")
-                assertFalse(hidden.getBoolean("visible"))
+                assertTrue(awaitFreshGone(By.text("Voice fixture server")))
+                val hidden = awaitPageVisibility("locked-state", visible = false)
                 assertEquals(first.getString("document"), hidden.getString("document"))
                 unlockFixtureKeyguard()
                 assertUnlockedShell()
-                var state = browserTool("resumed-state", "fixture_state")
-                val visibleDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                var probe = 0
-                while (!state.getBoolean("visible") && System.nanoTime() < visibleDeadline) {
-                    state = browserTool("resumed-state-${++probe}", "fixture_state")
-                }
-                assertTrue(state.getBoolean("visible"))
+                val state = awaitPageVisibility("resumed-state", visible = true)
                 assertEquals(first.getString("document"), state.getString("document"))
                 assertEquals(2, state.getInt("count"))
                 device.sleep()
@@ -662,6 +654,20 @@ class CarDialInterceptionTest {
             Thread.sleep(100)
         }
         throw AssertionError("No browser result for $id: ${fixtureStats()}")
+    }
+
+    // The page learns its visibility from Activity lifecycle callbacks, which can follow the window change.
+    private fun awaitPageVisibility(
+        id: String,
+        visible: Boolean,
+    ): JSONObject {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        var probe = 0
+        while (true) {
+            val state = browserTool("$id-${probe++}", "fixture_state")
+            if (state.getBoolean("visible") == visible) return state
+            if (System.nanoTime() >= deadline) throw AssertionError("Page visibility did not become $visible: $state")
+        }
     }
 
     @Test
@@ -856,13 +862,13 @@ class CarDialInterceptionTest {
         assertUnlockedShell()
         dial(NUMBER)
         awaitDuplicateDialResolved()
-        Thread.sleep(1_000)
-        assertEquals(before.getInt("rtcSetups") + 1, fixtureStats().getInt("rtcSetups"))
         // Telecom may retain the current call or yield it to the managed outgoing
         // attempt before redirection. Either outcome must keep at most the original session.
         if (fixtureStats().getInt("rtcActive") == 1) endNativeVoice()
         awaitVoiceClosed()
-        Thread.sleep(1_000)
+        // An accepted duplicate would log its own startup, even one that ended before its transport.
+        val startups = startupTimingRecords().filter { it.contains("event=started ") }
+        assertEquals(startups.toString(), 1, startups.size)
         assertEquals(before.getInt("rtcSetups") + 1, fixtureStats().getInt("rtcSetups"))
     }
 
@@ -918,7 +924,7 @@ class CarDialInterceptionTest {
         dial(NUMBER)
         assertNotNull(
             "Native failure was not displayed",
-            awaitFresh(By.text("Service page unavailable."), timeoutMs = 15_000),
+            awaitFresh(By.text("Service page unavailable."), timeoutMs = SETUP_TIMEOUT_S * 1_000),
         )
         awaitVoiceClosed()
         assertTrue(FixtureConnectionService.connections.isEmpty())
@@ -1206,7 +1212,7 @@ class CarDialInterceptionTest {
     private fun activeTelecomCalls(): String = shell("dumpsys telecom").substringBefore("mCallAudioManager:")
 
     private fun awaitDuplicateDialResolved() {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SETUP_TIMEOUT_S)
         while (System.nanoTime() < deadline) {
             val current = latestCallRecord(shell("dumpsys telecom"))
             if (callRecordID(current) != callRecordID(previousCall) &&
@@ -1341,7 +1347,7 @@ class CarDialInterceptionTest {
     }
 
     private fun awaitPendingRedirection() {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SETUP_TIMEOUT_S)
         while (System.nanoTime() < deadline) {
             val current = latestCallRecord(shell("dumpsys telecom"))
             if (callRecordID(current) != callRecordID(previousCall) && current.contains("REDIRECTION_SENT_USER")) return
@@ -1548,7 +1554,7 @@ class CarDialInterceptionTest {
         shell("settings put secure $REDIRECTION_TIMEOUT_SETTING 1")
         try {
             dial(NUMBER)
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SETUP_TIMEOUT_S)
             var current = ""
             while (System.nanoTime() < deadline) {
                 current = latestCallRecord(shell("dumpsys telecom"))
@@ -1605,7 +1611,7 @@ class CarDialInterceptionTest {
     }
 
     private fun awaitCanceledCall() {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SETUP_TIMEOUT_S)
         var dump = ""
         while (System.nanoTime() < deadline) {
             dump = shell("dumpsys telecom")
@@ -1819,7 +1825,8 @@ class CarDialInterceptionTest {
         // Telecom's Timeouts.getUserDefinedCallRedirectionTimeoutMillis, 5 s by default.
         private const val REDIRECTION_TIMEOUT_SETTING = "telecom.user_defined_call_redirection_timeout"
 
-        // Telecom routing, ICE and DTLS share the emulator with a loaded host.
+        // Telecom routing, ICE and DTLS share the emulator with a loaded host. Every first wait after a
+        // dial uses it: the app's process may start first, and Telecom's own 5 s runs only from its binding.
         private const val SETUP_TIMEOUT_S = 45L
 
         // First allocated fixed-server slot; the generic shortcut has its own reserved number.
