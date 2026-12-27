@@ -59,7 +59,10 @@ controlled one on `GoModeApplication.localLlmEngines`. `android_e2e.py` refuses 
 device holding model files and fails a run whose logcat shows a load. Mark
 microphone-prompt cases with `@DeniedMicrophonePermission`; `android_e2e.py`
 resets prompt state outside the app process before each case, runs each case in
-its own process, and restores the prior microphone grant.
+its own process, and restores the prior microphone grant. The setup grants
+`ACCESS_LOCAL_NETWORK` at install, since the fixtures reach the host at
+`10.0.2.2`; mark a case that needs it refused with
+`@DeniedLocalNetworkPermission`, which runs the same way.
 Use `@ModelFreeSpeech` with `ModelFreeSpeechRule` when a case needs the controlled
 platform recognizer. No downloaded speech or language models are required.
 `ShellNotifications` posts through `cmd notification post`, which cannot set

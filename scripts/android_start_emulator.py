@@ -47,13 +47,15 @@ EMULATOR_ARGS = [
     # second framework boot after sys.boot_completed and races APK installs.
     "-no-boot-anim",
     "-no-snapstorage",
-    # Fixture calls do not use a cellular modem. Emulator 37's internal modem can
-    # fail to connect to ::1 here, repeatedly ANRing com.android.phone.
+    # The API 37.2 image declares a radio HAL that only the modem simulator serves,
+    # and an NFC HAL that only the Nfc feature serves. Without them,
+    # com.android.phone ANRs on startup every 46 seconds and the NFC service
+    # restarts every 3 seconds, starving the tests.
     # Headless software rendering does not need guest Vulkan.
     # Keep emulated Wi-Fi on the QEMU backend. The netsim Wi-Fi packet streamer
     # can lose IPv4 traffic and leave AndroidWifi unreachable after a Wi-Fi toggle.
     "-feature",
-    "-ModemSimulator,-Vulkan,-WiFiPacketStream",
+    "Nfc,-Vulkan,-WiFiPacketStream",
     "-timezone",
     "Etc/UTC",
     "-wipe-data",

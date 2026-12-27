@@ -141,7 +141,10 @@ TEST_SOURCES = {
     "telecom": ROOT / "android" / "car-dial-fixture" / "src" / "androidTest" / "java",
 }
 EXCLUDED = [APP_PACKAGE + ".DocumentationCapture", APP_PACKAGE + ".ModelAcceptance"]
-DENIED_MICROPHONE = APP_PACKAGE + ".DeniedMicrophonePermission"
+RECORD_AUDIO = "android.permission.RECORD_AUDIO"
+# The fixtures reach the host at 10.0.2.2, a local network address on the emulator's Wi-Fi, which API 37 blocks
+# without this grant. Granted at install, the app never shows its request; see LocalNetworkPermission.kt.
+ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 # Each instrumentation APK declares its own annotation; the runner rejects unknown classes.
 APP_LOCAL_ONLY = APP_PACKAGE + ".LocalEmulatorOnly"
 TELECOM_LOCAL_ONLY = TELECOM_PACKAGE + ".LocalEmulatorOnly"
@@ -172,6 +175,22 @@ MODEL_LOAD = re.compile(r"LocalModelLoad: local_load |liblitertlm_jni\.so|Initia
 # AndroidJUnitRunner's status codes for an error and a failure. The watchdog and the locked-voice
 # scenario report theirs as a failure.
 FAILED_STATUSES = (-1, -2)
+
+
+@dataclasses.dataclass(frozen=True)
+class DeniedPermission:
+    """A suite whose cases each run in their own process with [permission] revoked; see denied_permission."""
+
+    annotation: str
+    permission: str
+    refused: bool
+
+
+# The microphone cases answer Android's prompt. The local network cases see the hint that a prior refusal leaves.
+DENIED_PERMISSIONS = {
+    "microphone": DeniedPermission(APP_PACKAGE + ".DeniedMicrophonePermission", RECORD_AUDIO, False),
+    "local-network": DeniedPermission(APP_PACKAGE + ".DeniedLocalNetworkPermission", ACCESS_LOCAL_NETWORK, True),
+}
 
 
 @dataclasses.dataclass
@@ -218,8 +237,8 @@ def require_emulator(adb: str, serial: str) -> None:
     """Refuse unsupported devices before installs, forwarding, or permission changes."""
     if shell(adb, serial, "getprop", "ro.kernel.qemu") != "1":
         raise RuntimeError("Android tests require an emulator; device settings and APKs were not changed")
-    if shell(adb, serial, "getprop", "ro.build.version.sdk") != "35":
-        raise RuntimeError("Model-free speech fixtures require the stock API35 emulator; device was not changed")
+    if shell(adb, serial, "getprop", "ro.build.version.sdk") != "37":
+        raise RuntimeError("Model-free speech fixtures require the stock API 37 emulator; device was not changed")
     if shell(adb, serial, "am", "get-current-user") != "0":
         raise RuntimeError("Android fixtures require the emulator's primary user; device was not changed")
     settings = shell(adb, serial, "dumpsys", "lock_settings")
@@ -291,6 +310,8 @@ def prepare_apks(adb: str, serial: str, telecom: bool, verbose: bool, skip_build
         gradle(tasks, verbose, {"ANDROID_SERIAL": serial})
     for path in apk_paths:
         subprocess.run([adb, "-s", serial, "install", "-r", "-t", str(path)], check=True)
+    # A reinstall keeps grants, but the locked-voice scenario's data clear drops them.
+    shell(adb, serial, "pm", "grant", APP_PACKAGE, ACCESS_LOCAL_NETWORK)
     if telecom:
         # Telecom's fixed five-second redirection deadline includes cold app startup.
         output = shell(adb, serial, "cmd", "package", "compile", "-m", "speed", "-f", APP_PACKAGE)
@@ -375,43 +396,31 @@ def forward_ports(adb: str, serial: str, ports: list[int]) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def denied_microphone(adb: str, serial: str) -> Iterator[None]:
-    """Reset permission prompts outside instrumentation, where revocation is safe."""
+def denied_permission(adb: str, serial: str, permission: str, refused: bool) -> Iterator[None]:
+    """Revoke [permission] outside instrumentation, where revocation is safe, then restore the grant it found.
+
+    Without [refused], the app's next request prompts; with it, Android reports a prior refusal, so the app
+    does not ask.
+    """
     permissions = shell(adb, serial, "dumpsys", "package", APP_PACKAGE)
-    match = re.search(r"android.permission.RECORD_AUDIO: granted=(true|false), flags=\[([^]]*)\]", permissions)
+    match = re.search(re.escape(permission) + r": granted=(true|false), flags=\[([^]]*)\]", permissions)
     if match is None:
-        raise RuntimeError("Could not read the app microphone permission")
+        raise RuntimeError(f"Could not read the app's {permission} permission")
     granted = match[1] == "true"
     original_flags = set(match[2].strip().split("|"))
     flags = [flag for flag in ("user-set", "user-fixed") if flag.upper().replace("-", "_") in original_flags]
     try:
-        shell(adb, serial, "pm", "revoke", APP_PACKAGE, "android.permission.RECORD_AUDIO")
-        shell(
-            adb,
-            serial,
-            "pm",
-            "clear-permission-flags",
-            APP_PACKAGE,
-            "android.permission.RECORD_AUDIO",
-            "user-set",
-            "user-fixed",
-        )
+        shell(adb, serial, "pm", "revoke", APP_PACKAGE, permission)
+        shell(adb, serial, "pm", "clear-permission-flags", APP_PACKAGE, permission, "user-set", "user-fixed")
+        if refused:
+            shell(adb, serial, "pm", "set-permission-flags", APP_PACKAGE, permission, "user-set")
         yield
     finally:
         shell(adb, serial, "am", "force-stop", APP_PACKAGE)
-        shell(adb, serial, "pm", "grant" if granted else "revoke", APP_PACKAGE, "android.permission.RECORD_AUDIO")
-        shell(
-            adb,
-            serial,
-            "pm",
-            "clear-permission-flags",
-            APP_PACKAGE,
-            "android.permission.RECORD_AUDIO",
-            "user-set",
-            "user-fixed",
-        )
+        shell(adb, serial, "pm", "grant" if granted else "revoke", APP_PACKAGE, permission)
+        shell(adb, serial, "pm", "clear-permission-flags", APP_PACKAGE, permission, "user-set", "user-fixed")
         if flags:
-            shell(adb, serial, "pm", "set-permission-flags", APP_PACKAGE, "android.permission.RECORD_AUDIO", *flags)
+            shell(adb, serial, "pm", "set-permission-flags", APP_PACKAGE, permission, *flags)
 
 
 def clear_device_external_files(adb: str, serial: str, target: str) -> None:
@@ -586,7 +595,7 @@ def run_suite(
     name: str,
     runner: str,
     arguments: dict[str, str],
-    requires_denied_microphone: bool,
+    denied: DeniedPermission | None,
 ) -> InstrumentationResult:
     discovered = instrument(adb, serial, results, name + "-discovery", runner, arguments, True)
     (results / f"{name}-discovery.json").write_text(json.dumps(dataclasses.asdict(discovered), indent=2) + "\n")
@@ -595,11 +604,11 @@ def run_suite(
     if not discovered.tests:
         print(f"{name}: no matching tests", flush=True)
         return discovered
-    if requires_denied_microphone:
-        # Each case starts from a revoked prompt, so one case's grant cannot hide another's prompt.
+    if denied is not None:
+        # Each case starts from a revoked permission, so one case's grant cannot hide another's prompt.
         runs = []
         for test in discovered.tests:
-            with denied_microphone(adb, serial):
+            with denied_permission(adb, serial, denied.permission, denied.refused):
                 # Name each case's logs, so later cases keep earlier evidence.
                 case = f"{name}-{test.name.rpartition('.')[2]}"
                 runs.append(instrument(adb, serial, results, case, runner, {**arguments, "class": test.name}, False))
@@ -679,7 +688,7 @@ def run_locked_voice(adb: str, serial: str, results: pathlib.Path, gateway: int)
     passed = False
     try:
         shell(adb, serial, "pm", "clear", APP_PACKAGE)
-        for permission in ("BLUETOOTH_CONNECT", "POST_NOTIFICATIONS", "RECORD_AUDIO"):
+        for permission in ("BLUETOOTH_CONNECT", "POST_NOTIFICATIONS", "RECORD_AUDIO", "ACCESS_LOCAL_NETWORK"):
             shell(adb, serial, "pm", "grant", APP_PACKAGE, "android.permission." + permission)
         unlock_screen(adb, serial)
         shell(adb, serial, "logcat", "-c")
@@ -761,7 +770,7 @@ def rerun_commands(failed: dict[str, list[str]], ci: bool) -> list[str]:
         command = ["uv", "run", "--locked", "python", "scripts/android_e2e.py", "--module", module]
         if module != "locked-voice":
             # AndroidJUnitRunner's class argument takes a comma-separated list. Each suite keeps its
-            # annotation filters, so a @DeniedMicrophonePermission case still runs in its own process.
+            # annotation filters, so a DENIED_PERMISSIONS case still runs in its own process.
             command.extend(("--class", ",".join(dict.fromkeys(tests))))
         if ci:
             command.append("--ci")
@@ -782,7 +791,7 @@ def run_capture_tests(port: int, arguments: dict[str, str], serial: str, gateway
     results = new_results()
     with forward_ports(adb, serial, [port] if gateway_port is None else [port, gateway_port]):
         result = run_suite(
-            adb, serial, results, "captures", APP_RUNNER, {"baseUrl": f"http://localhost:{port}", **arguments}, False
+            adb, serial, results, "captures", APP_RUNNER, {"baseUrl": f"http://localhost:{port}", **arguments}, None
         )
         return 0 if result.passed and result.tests else 1
 
@@ -874,25 +883,27 @@ def main() -> int:
                 "productionGatewayBaseUrl": f"http://localhost:{production}",
                 **selection,
             }
-            denied = run_suite(
-                adb,
-                serial,
-                results_dir,
-                "app-microphone-denied",
-                APP_RUNNER,
-                {**arguments, "annotation": DENIED_MICROPHONE, "notAnnotation": ",".join(app_excluded)},
-                True,
-            )
-            results.append(("app", denied))
-            ensure_emulator_ipv4_route(adb, serial, 2.0)
+            for name, denied in DENIED_PERMISSIONS.items():
+                suite = run_suite(
+                    adb,
+                    serial,
+                    results_dir,
+                    f"app-{name}-denied",
+                    APP_RUNNER,
+                    {**arguments, "annotation": denied.annotation, "notAnnotation": ",".join(app_excluded)},
+                    denied,
+                )
+                results.append(("app", suite))
+                ensure_emulator_ipv4_route(adb, serial, 2.0)
+            denied_annotations = [denied.annotation for denied in DENIED_PERMISSIONS.values()]
             app = run_suite(
                 adb,
                 serial,
                 results_dir,
                 "app",
                 APP_RUNNER,
-                {**arguments, "notAnnotation": ",".join([*app_excluded, DENIED_MICROPHONE])},
-                False,
+                {**arguments, "notAnnotation": ",".join([*app_excluded, *denied_annotations])},
+                None,
             )
             results.append(("app", app))
         if module in (None, "telecom"):
@@ -904,7 +915,7 @@ def main() -> int:
                 "telecom",
                 TELECOM_RUNNER,
                 {"baseUrl": f"http://localhost:{gateway}", **telecom_excluded, **selection},
-                False,
+                None,
             )
             results.append(("telecom", telecom))
         # Last: its app data clear also clears the roles and grants that the suites above set up.

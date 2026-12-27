@@ -255,7 +255,7 @@ abstract class GoModeE2eTestBase {
                     val now = System.nanoTime()
                     if (now < nextPoll) return@waitUntil false
                     nextPoll = now + TimeUnit.MILLISECONDS.toNanos(POLL_INTERVAL_MS)
-                    js(wrapDomHelpers(condition)) == "true"
+                    jsOrNull(wrapDomHelpers(condition)) == "true"
                 }
                 true
             } catch (_: ComposeTimeoutException) {
@@ -351,7 +351,11 @@ abstract class GoModeE2eTestBase {
         return visible
     }
 
-    protected fun js(script: String): String {
+    protected fun js(script: String): String = checkNotNull(jsOrNull(script)) { "JavaScript evaluation timed out" }
+
+    // Null when the callback never comes. The API 37 image's WebView never answered a script sent while a
+    // navigation was in flight, so waitForDom, which may poll across one, treats null as not yet.
+    private fun jsOrNull(script: String): String? {
         var result: String? = null
         val latch = CountDownLatch(1)
         val view = waitForWebView()
@@ -361,7 +365,7 @@ abstract class GoModeE2eTestBase {
                 latch.countDown()
             }
         }
-        check(latch.await(JS_TIMEOUT_MS, TimeUnit.MILLISECONDS)) { "JavaScript evaluation timed out" }
+        if (!latch.await(JS_TIMEOUT_MS, TimeUnit.MILLISECONDS)) return null
         return result ?: "null"
     }
 

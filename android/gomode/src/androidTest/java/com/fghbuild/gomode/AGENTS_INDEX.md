@@ -4,6 +4,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 
 - `BackgroundModelTransferAcceptanceTest.kt`: Opt-in acceptance exercises actual background transfers, notification cancellation, and external process restart.
 - `ConcurrentServiceCatalogTest.kt`: Emulator coverage for concurrent service streams, native alerts, and retained-page tool routing.
+- `DeniedLocalNetworkPermission.kt`: Runs each local network scenario in its own instrumentation process, with access refused before.
 - `DeniedMicrophonePermission.kt`: Runs each microphone-prompt scenario from a revoked permission in its own instrumentation process.
 - `DiscardedPageRebuildTest.kt`: With Go Mode in the background, a frontend tool call rebuilds a discarded page that runs unattached and muted.
 - `DocumentationCapture.kt`: Identifies documentation captures that require explicit screenshot-runner setup.
@@ -18,6 +19,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `InvalidStoredAddressTest.kt`: A saved address that an older editor accepted, with a port WebView rejects, shows an invalid address, not a crash.
 - `LivePageCapTest.kt`: With more saved servers than the live-page cap, Go Mode keeps the cap, trims to the shown page, and runs every server's tools.
 - `LocalEmulatorOnly.kt`: Marks emulator variants and platform characterizations that only full local runs execute.
+- `LocalNetworkHintTest.kt`: With local network access refused, a service at a local network address shows the local network hint.
 - `ModelAcceptance.kt`: Excludes real model inference and large model transfers from ordinary emulator runs.
 - `ModelStorageTest.kt`: Exercises installed-size display and real background deletion of a loaded model using bounded app-owned fixtures.
 - `PublicModelDownloadAcceptanceTest.kt`: Opt-in acceptance downloads the public LFM3 artifact through native settings and Activity recreation.

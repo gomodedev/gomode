@@ -56,7 +56,7 @@ class FrontendPreparationBridgeTest {
                     }
                     compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
                         // Read both values in the same document while navigation is in flight.
-                        evaluate(
+                        evaluateOrNull(
                             view,
                             "window.authAcknowledged === true && capturedDocument !== $oldDocument",
                         ) == "true" &&
@@ -233,7 +233,7 @@ class FrontendPreparationBridgeTest {
                     fun awaitForeign() {
                         compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
                             entry.state.value.load == WebShellLoadState.Ready &&
-                                evaluate(view, "location.port") == JSONObject.quote(foreign.port.toString())
+                                evaluateOrNull(view, "location.port") == JSONObject.quote(foreign.port.toString())
                         }
                         assertFalse(entry.bearerStore.authReady.value)
                         assertFalse(entry.frontendPreparation.ready.value)
@@ -267,7 +267,7 @@ class FrontendPreparationBridgeTest {
         compose.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
             entry.state.value.load == WebShellLoadState.Ready &&
                 entry.bearerStore.authReady.value &&
-                evaluate(view, "window.authAcknowledged === true") == "true"
+                evaluateOrNull(view, "window.authAcknowledged === true") == "true"
         }
     }
 
@@ -283,7 +283,14 @@ class FrontendPreparationBridgeTest {
     private fun evaluate(
         view: WebView,
         script: String,
-    ): String {
+    ): String = checkNotNull(evaluateOrNull(view, script)) { "WebView script did not finish" }
+
+    // Null when the callback never comes. The API 37 image's WebView never answered a script sent while a
+    // navigation was in flight, so a wait across a navigation polls with this and treats null as not yet.
+    private fun evaluateOrNull(
+        view: WebView,
+        script: String,
+    ): String? {
         val done = CountDownLatch(1)
         var result = ""
         compose.runOnUiThread {
@@ -292,8 +299,7 @@ class FrontendPreparationBridgeTest {
                 done.countDown()
             }
         }
-        check(done.await(5, TimeUnit.SECONDS)) { "WebView script did not finish" }
-        return result
+        return if (done.await(5, TimeUnit.SECONDS)) result else null
     }
 
     private fun dispatcher(): Dispatcher =

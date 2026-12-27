@@ -38,7 +38,7 @@ internal class ModelFreeSpeechRule : TestRule {
                 try {
                     check(device.executeShellCommand("pm grant ${context.packageName} $permission").isBlank())
                     val provider = TestSpeechRecognitionService::class.java.name
-                    // API35 IRecognitionServiceManager.setTemporaryComponent(ComponentName), transaction 2.
+                    // API 37 IRecognitionServiceManager.setTemporaryComponent(ComponentName), transaction 2.
                     // Android expires this override after 60 seconds if instrumentation dies.
                     overrideRecognizer(device, "i32 1 s16 ${context.packageName} s16 $provider")
                     base.evaluate()
@@ -75,8 +75,8 @@ internal class ModelFreeSpeechRule : TestRule {
 }
 
 internal fun requireModelFreeSpeechEmulator(device: UiDevice) {
-    // Only the owned API35 emulator has this known framework TestApi transaction layout.
-    check(Build.VERSION.SDK_INT == 35 && device.executeShellCommand("getprop ro.kernel.qemu").trim() == "1") {
-        "Model-free speech requires the API35 emulator"
+    // Only the owned API 37 emulator has this known framework TestApi transaction layout.
+    check(Build.VERSION.SDK_INT == 37 && device.executeShellCommand("getprop ro.kernel.qemu").trim() == "1") {
+        "Model-free speech requires the API 37 emulator"
     }
 }

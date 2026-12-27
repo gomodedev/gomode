@@ -60,7 +60,7 @@ SCENARIOS = (
 # Each appearance maps to the `cmd uimode night` value that selects it.
 APPEARANCES = {"dark": "yes", "light": "no"}
 EXPECTED_FILES = frozenset(f"{name}-{appearance}.webp" for name in SCENARIOS for appearance in APPEARANCES)
-# The owned API35 stock emulator at 280dpi insets the SystemUI status bar by 42px.
+# The owned API 37 stock emulator at 280dpi insets the SystemUI status bar by 42px.
 STATUS_BAR_HEIGHT_PX = 42
 # SystemUI antialiasing can vary by a couple of RGB levels inside that inset.
 STATUS_BAR_MAXIMUM_CHANNEL_DELTA = 2

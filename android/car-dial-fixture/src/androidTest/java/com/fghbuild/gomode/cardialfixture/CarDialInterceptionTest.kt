@@ -416,8 +416,7 @@ class CarDialInterceptionTest {
             awaitVoiceClosed()
             endNativeVoice()
             assertTrue(awaitFreshGone(By.res("car_dial_end")))
-            val policy = shell("dumpsys window policy")
-            assertTrue(policy, policy.contains("showing=true") && policy.contains("secure=true"))
+            assertSecureKeyguardShowing()
         }
     }
 
@@ -445,8 +444,7 @@ class CarDialInterceptionTest {
             dial(NUMBER)
             awaitVoice("CLOUD", before)
             assertUnlockedShell()
-            val policy = shell("dumpsys window policy")
-            assertTrue(policy, policy.contains("showing=true") && policy.contains("secure=true"))
+            assertSecureKeyguardShowing()
             // Settings/Glasses must not become a route to Android permission dialogs above keyguard.
             val settings = requireNotNull(awaitFresh(By.desc("Settings")))
             settings.click()
@@ -474,8 +472,7 @@ class CarDialInterceptionTest {
             endNativeVoice()
             awaitVoiceClosed()
             assertTrue(awaitFreshGone(By.text("Voice fixture server")))
-            val after = shell("dumpsys window policy")
-            assertTrue(after, after.contains("showing=true") && after.contains("secure=true"))
+            assertSecureKeyguardShowing()
         }
     }
 
@@ -590,10 +587,10 @@ class CarDialInterceptionTest {
     }
 
     private fun withFixtureSpeechRecognizer(block: () -> Unit) {
-        // The owned image is API35. Transaction 2 is its framework TestApi's
+        // The owned image is API 37. Transaction 2 is its framework TestApi's
         // IRecognitionServiceManager.setTemporaryComponent(ComponentName):
-        // android15-release/core/java/android/speech/IRecognitionServiceManager.aidl
-        check(Build.VERSION.SDK_INT == 35) { "The temporary speech fixture requires the API35 test image" }
+        // main/core/java/android/speech/IRecognitionServiceManager.aidl
+        check(Build.VERSION.SDK_INT == 37) { "The temporary speech fixture requires the API 37 test image" }
         val scenario =
             runCatching {
                 val provider = "${context.packageName}.FixtureSpeechRecognitionService"
@@ -1248,8 +1245,14 @@ class CarDialInterceptionTest {
         // It must not be the resumed surface or contain any live hosted views above keyguard.
         val top = shell("dumpsys activity top")
         assertFalse("Cold locked launch exposed hosted views", top.contains("android.webkit.WebView{"))
+        assertSecureKeyguardShowing()
+    }
+
+    private fun assertSecureKeyguardShowing() {
+        // API 37's KeyguardServiceDelegate dump states whether the keyguard shows, but no longer whether it is secure.
         val policy = shell("dumpsys window policy")
-        assertTrue(policy, policy.contains("showing=true") && policy.contains("secure=true"))
+        assertTrue(policy, policy.contains("showing=true"))
+        assertTrue("Keyguard is not secure", context.getSystemService(KeyguardManager::class.java).isDeviceSecure)
     }
 
     private fun withSecureKeyguard(block: () -> Unit) {

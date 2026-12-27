@@ -19,7 +19,7 @@ REPOSITORY_XML_URL = "https://dl.google.com/android/repository/repository2-1.xml
 DEFAULT_SDK_ROOT = os.path.expanduser("~/.local/share/android-sdk")
 AVD_NAME = "gomode_test_stock"
 DEVICE_PROFILE = "medium_phone"
-EMULATOR_API = "android-35"
+EMULATOR_API = "android-37.2"
 EMULATOR_TAG = "google_apis"
 YES_INPUT = b"y\ny\ny\ny\ny\ny\n"
 
@@ -243,8 +243,21 @@ def _ensure_java() -> None:
         ) from exc
 
 
+def _avd_image(avd_path: str) -> str | None:
+    """Return the system image package that the AVD at avd_path boots, or None when unreadable."""
+    try:
+        with open(os.path.join(avd_path, "config.ini")) as config:
+            for line in config:
+                key, _, value = line.partition("=")
+                if key.strip() == "image.sysdir.1":
+                    return value.strip().strip("/").replace("/", ";")
+    except OSError:
+        pass
+    return None
+
+
 def _create_avd(sdkmanager: str, sdk_root: str) -> int:
-    """Create the Go Mode test AVD. Write the .ini if avdmanager doesn't."""
+    """Create the Go Mode test AVD, or recreate one on another image. Write the .ini if avdmanager doesn't."""
     avdmanager = os.path.join(os.path.dirname(sdkmanager), "avdmanager")
     if not os.path.isfile(avdmanager):
         print(f"avdmanager not found next to {sdkmanager}", file=sys.stderr)
@@ -257,7 +270,7 @@ def _create_avd(sdkmanager: str, sdk_root: str) -> int:
     os.makedirs(avd_home, exist_ok=True)
     avd_path = os.path.join(avd_home, f"{AVD_NAME}.avd")
     ini_path = os.path.join(avd_home, f"{AVD_NAME}.ini")
-    if os.path.isdir(avd_path) and os.path.isfile(ini_path):
+    if os.path.isdir(avd_path) and os.path.isfile(ini_path) and _avd_image(avd_path) == _system_image():
         return 0
 
     env = {
@@ -295,7 +308,7 @@ def _create_avd(sdkmanager: str, sdk_root: str) -> int:
 
     if not os.path.isfile(ini_path):
         parts = _system_image().split(";")
-        target = parts[1] if len(parts) > 1 else "android-35"
+        target = parts[1] if len(parts) > 1 else EMULATOR_API
         with open(ini_path, "w") as f:
             f.write(f"path={avd_path}\n")
             f.write(f"target={target}\n")
