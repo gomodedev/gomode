@@ -73,16 +73,16 @@ def microphone_denied(browser: Browser, shot: Shot) -> None:
 def settings(browser: Browser, shot: Shot) -> None:
     """Voice settings at Android's 411 dp width and 1.75 density, then at a desktop width.
 
-    The panel stops at 55% of the viewport height, so the tall viewports show the
-    whole Voice and Display sections and Credits.
+    The settings stop 4rem short of half the viewport height, so the tall viewports
+    show the whole Voice and Display sections and Credits.
     """
-    browser("set", "viewport", "411", "1900", "1.75")
+    browser("set", "viewport", "411", "2200", "1.75")
     browser("reload")
     browser("click", '[aria-label="Voice settings"]')
     browser("click", '[role="radiogroup"]:has(input[value="model:kitten-mini"]) input[value="browser"]')
     browser("eval", "document.activeElement.blur()")
     shot("web-settings", OVERLAY)
-    browser("set", "viewport", "1280", "1400")
+    browser("set", "viewport", "1280", "1700")
     shot("web-desktop-settings", OVERLAY)
 
 

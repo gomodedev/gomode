@@ -170,7 +170,8 @@
 /* ---- Audio device picker ---- */
 
 .settingsSection {
-  max-height: 55dvh;
+  /* The host reserves the panel's height: below the ~4rem toolbar, settings leave it half the viewport. */
+  max-height: calc(50dvh - 4rem);
   /* The settings end with a padded Credits row; keep only room for its focus outline. */
   padding: 0.75rem 0 0.25rem;
   margin-top: 0.5rem;

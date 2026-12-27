@@ -472,6 +472,9 @@
 
 ## Fixes
 
+- Open browser voice settings leave the host half the viewport: they scroll from 4rem short of half its height
+  instead of from 55% of it below the toolbar, which left a laptop-height host, such as 1280×800, a strip of its
+  page above the panel.
 - The Android service editor rejects an address whose port is outside 1 to 65535, such as
   `http://10.0.2.2:99999`, which crashed Go Mode once the service became active. Its error reads "Enter a valid
   http:// or https:// address." Such an address that an earlier build saved no longer crashes Go Mode at launch:
