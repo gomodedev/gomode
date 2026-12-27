@@ -39,13 +39,12 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `opus.go`: Opus decoding through the pure-Go go-opus port of libopus.
 - `opus_encoder.go`: Opus encoding through the pure-Go go-opus port of libopus.
 - `opus_test.go`: Opus codec contract tests; they run in race builds too.
-- `peer_relay_test.go`: Tests provider media whose client relays the provider's data channels, against fake Gemini Live Interactions and MOSS-Live endpoints.
 - `playback.go`: Assistant speech boundaries: byte-positioned in the paced RTP playback loop, or derived from provider-media playback reports.
 - `playback_test.go`: Tests speech completion against paced PCM frame ownership, and speech derived from provider-media playback reports.
 - `protocol.go`: Provider-neutral voice message validation, shared session policy, language and tool schemas.
 - `protocol_test.go`: Tests session policy, language handling, tool schemas, and native provider media acceptance.
 - `provider.go`: Provider-agnostic realtime gateway adapter using genai sessions.
-- `provider_test.go`: Tests provider-neutral gateway policy through genai's realtime transport.
+- `provider_test.go`: Tests provider-neutral gateway policy through genai's realtime transport, and provider media whose client relays the provider's data channels.
 - `qwenlive_smoke_test.go`: Real Qwen-Audio-Live session with provider media: Alibaba takes context, is muted by turn.cancel, is interrupted over the client's peer by a spoken request, calls a tool, and reports its usage at close.
 - `realtime.go`: Native llama.cpp realtime gateway policy with microphone-safe service updates.
 - `realtime_audio.go`: Shared incremental microphone gating for manual turns and server VAD.

@@ -11,13 +11,11 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `data/v2/config.go`: Voice gateway config v2: config.toml, voice-choices.toml, WebRTC, STUN, realtime, LLM, ASR, TTS
 - `data/v2/schema.go`: Storage schema specification for config.toml and voice-choices.toml.
 - `http.go`: HTTP handlers for the voice gateway API.
-- `http_test.go`: Tests for the voice gateway API HTTP handlers.
-- `oauth_http_test.go`: Tests OAuth access-token authorization for standalone voice gateway offers.
+- `http_test.go`: Tests for the voice gateway API HTTP handlers, their OAuth authorization, and the text session route.
 - `policy/policy.go`: Voice instruction policy: embedded instructions.txt, output language rendering
 - `policy/policy_test.go`: Tests session instruction layout: server instructions before the language, with no residual placeholders.
 - `realtime.go`: Realtime audio pipeline configuration and native llama.cpp runtime bounds.
 - `realtime_test.go`: Tests realtime pipeline defaults and native runtime bounds.
-- `text_test.go`: Tests for the text voice session HTTP route.
 - `token_issuer.go`: External voice gateway token minting and origin validation for Go Mode hosts.
 - `token_issuer_test.go`: Tests for external voice gateway token minting and origin validation.
 - `voice-choices.toml`: Voice choices and stages for the voice gateway.

@@ -4,10 +4,9 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 
 - `AGENTS.md`: MCP server, client, DTO and specification
 - `compat.go`: Supports MCP protocol revisions before 2026-07-28 for initialize-based clients.
-- `compat_ext_test.go`: Tests for the released Streamable HTTP protocol handler.
+- `compat_external_test.go`: Tests the released Streamable HTTP protocol handler and its resource subscriptions over HTTP/SSE sessions.
 - `compat_sessions.go`: Owns authenticated pre-2026-07-28 MCP sessions and subscription startup.
 - `compat_sessions_test.go`: Tests released MCP session ownership, expiry, and setup authorization.
-- `compat_stream_test.go`: Tests released MCP resource subscriptions over authenticated HTTP/SSE sessions.
 - `compat_test.go`: Tests for the released Streamable HTTP protocol handler.
 - `docs/draft-schema.ts`: Processed copy of the upstream Model Context Protocol draft TypeScript schema.
 - `mcp.go`: MCP Streamable HTTP endpoint: Handler, JSON-RPC, Registry interfaces, subscriptions, Skills extension, DTOs

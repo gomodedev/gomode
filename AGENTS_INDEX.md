@@ -22,11 +22,12 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `docs/PLAN_NATIVE_LOGIN.md`: Go Mode users sign in with any provider through their browser
 - `docs/local-voice-gateway.md`: Local voice gateway: models and the macOS path
 - `dto.go`: Go Mode service discovery DTOs shared with generated SDKs.
+- `dto_test.go`: Tests validation of Go Mode settings, tool groups, voice gateway settings, and skill frontmatter.
 - `e2e/AGENTS_INDEX.md`: end to end tests
 - `eslint.config.js`: Linting rules for Go Mode browser TypeScript and Solid components.
 - `examples/tasks/SKILL.md`: Tasks Skill
 - `handler.go`: Discovery manifest HTTP handler for Go Mode hosts.
-- `http_test.go`: Tests for Go Mode discovery validation and settings handlers.
+- `handler_test.go`: Tests for the Go Mode settings handler.
 - `httpserver/AGENTS_INDEX.md`: Reusable Go http server
 - `input.go`: Defines the input extension that sends the wearer's yes, no, and swipes to the server whose glasses content shows.
 - `input_test.go`: Tests for the input extension's targets and client capability settings.
