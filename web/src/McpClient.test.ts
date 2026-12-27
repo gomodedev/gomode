@@ -164,7 +164,7 @@ describe("configureMcpClient", () => {
   });
 
   it("routes tool requests to the selected same-origin host endpoint", async () => {
-    configureMcpClient("/api/v1/gomode/mcp", "example-frontend");
+    configureMcpClient("/api/example/v1/mcp", "example-frontend");
     let url = "";
     let init: RequestInit | undefined;
     globalThis.fetch = async (input, options) => {
@@ -176,7 +176,7 @@ describe("configureMcpClient", () => {
     };
 
     expect(await mcpClient.listTools()).toEqual([]);
-    expect(url).toBe("/api/v1/gomode/mcp");
+    expect(url).toBe("/api/example/v1/mcp");
     expect(new Headers(init?.headers).get("Mcp-Method")).toBe("tools/list");
     expect(JSON.parse(String(init?.body)).params._meta["io.modelcontextprotocol/clientInfo"].name).toBe(
       "example-frontend",
@@ -207,7 +207,7 @@ describe("configureMcpClient", () => {
   });
 
   it("accepts an absolute endpoint on the frontend origin", async () => {
-    configureMcpClient(`${window.location.origin}/api/v1/gomode/mcp`, "host");
+    configureMcpClient(`${window.location.origin}/api/example/v1/mcp`, "host");
     let url = "";
     globalThis.fetch = async (input) => {
       url = String(input);
@@ -217,7 +217,7 @@ describe("configureMcpClient", () => {
     };
 
     expect(await mcpClient.listTools()).toEqual([]);
-    expect(url).toBe("/api/v1/gomode/mcp");
+    expect(url).toBe("/api/example/v1/mcp");
   });
 
   it("rejects cross-origin endpoint values", () => {
@@ -229,7 +229,7 @@ describe("configureMcpClient", () => {
 
   it("adds the current bearer token to discovery and JSON-RPC requests", async () => {
     let token = "first";
-    configureMcpClient("/api/v1/gomode/mcp", "example-frontend", () => token);
+    configureMcpClient("/api/example/v1/mcp", "example-frontend", () => token);
     const methods: string[] = [];
     const authorizations: string[] = [];
     globalThis.fetch = async (_input, init) => {
@@ -253,7 +253,7 @@ describe("configureMcpClient", () => {
   });
 
   it("surfaces HTTP authorization failures before reading a JSON-RPC result", async () => {
-    configureMcpClient("/api/v1/gomode/mcp", "example-frontend", () => "expired");
+    configureMcpClient("/api/example/v1/mcp", "example-frontend", () => "expired");
     globalThis.fetch = async () => new Response("Unauthorized", { status: 401 });
 
     await expect(mcpClient.listTools()).rejects.toThrow("MCP tools/list returned HTTP 401");
@@ -366,7 +366,7 @@ describe("subscribeResources", () => {
   });
 
   it("streams resource notifications to the host", async () => {
-    configureMcpClient("/api/v1/gomode/mcp", "example-frontend");
+    configureMcpClient("/api/example/v1/mcp", "example-frontend");
     let init: RequestInit | undefined;
     const encoder = new TextEncoder();
     globalThis.fetch = async (_input, options) => {
@@ -475,7 +475,7 @@ describe("subscribeResources", () => {
   });
 
   it("closes active subscriptions when the host is reconfigured", async () => {
-    configureMcpClient("/api/v1/gomode/mcp", "first");
+    configureMcpClient("/api/example/v1/mcp", "first");
     let captured: AbortSignal | null | undefined;
     globalThis.fetch = async (_input, options) => {
       captured = options?.signal;
@@ -485,7 +485,7 @@ describe("subscribeResources", () => {
     // Let the subscription reach its fetch before reconfiguring.
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(captured?.aborted).toBe(false);
-    configureMcpClient("/api/v1/gomode/mcp", "second");
+    configureMcpClient("/api/example/v1/mcp", "second");
     expect(captured?.aborted).toBe(true);
   });
 });
