@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CollectionInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.collectionInfo
@@ -27,13 +28,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.text
+import com.fghbuild.gomode.ui.FailureDetails
 import com.fghbuild.gomode.ui.LocalNetworkHint
 
 /** The list shows the newest problems up to this count, like the browser's. */
 private const val MAX_SHOWN_VOICE_ISSUES = 3
 
-/** Longer problem messages are cut with "…"; TalkBack reads the full text. */
-private const val MAX_VOICE_ISSUE_CHARS = 160
+/**
+ * Longer problem messages, such as one quoting a long server label, are cut with "…"; TalkBack reads the full text.
+ * The cap leaves room for the longest catalog sentence, in German, followed by a cause.
+ */
+internal const val MAX_VOICE_ISSUE_CHARS = 240
 
 private val DismissTarget = 48.dp
 
@@ -86,13 +92,14 @@ internal fun VoiceIssueList(
                                         .testTag("gomode-voice-issue-bullet"),
                             )
                         }
-                        val cut = cutVoiceIssueMessage(issue.message)
+                        val message = issue.message.text()
+                        val cut = cutVoiceIssueMessage(message)
                         // TalkBack reads a cut message in full.
                         val full =
-                            if (cut == issue.message) {
+                            if (cut == message) {
                                 Modifier
                             } else {
-                                Modifier.semantics { contentDescription = issue.message }
+                                Modifier.semantics { contentDescription = message }
                             }
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -107,13 +114,17 @@ internal fun VoiceIssueList(
                                     Modifier.testTag("gomode-voice-issue-local-network"),
                                 )
                             }
+                            FailureDetails(issue.detail, listOf(issue.key), tag = "gomode-voice-issue-details")
                         }
                     }
                 }
             }
         }
         IconButton(onClick = onDismiss, modifier = Modifier.testTag("gomode-voice-issues-dismiss")) {
-            Icon(painterResource(R.drawable.ic_close), contentDescription = "Dismiss errors")
+            Icon(
+                painterResource(R.drawable.ic_close),
+                contentDescription = stringResource(R.string.voice_dismiss_errors),
+            )
         }
     }
 }

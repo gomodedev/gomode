@@ -2,7 +2,12 @@
 package com.fghbuild.gomode.voice
 
 import android.util.Log
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeError
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.sdk.v1.Widget
 import com.fghbuild.voicegateway.sdk.v3.ToolCall
@@ -181,8 +186,10 @@ internal abstract class ConversationVoiceSession(
             val native: Boolean,
         ) : ToolOutcome
 
+        /** The tool threw: [message] tells the model, and [error] words the failure for the user. */
         data class Failed(
             val message: String,
+            val error: ErrorDescription,
         ) : ToolOutcome
 
         /** The call's attempt or turn ended; nothing reaches the model. */
@@ -241,7 +248,7 @@ internal abstract class ConversationVoiceSession(
             voiceState.update { it.copy(activeTool = null) }
             val message = e.message ?: "Unknown error"
             Log.e(logTag, "Tool $name threw: $message", e)
-            return ToolOutcome.Failed(message)
+            return ToolOutcome.Failed(message, e.describeError())
         }
     }
 
@@ -259,7 +266,7 @@ internal abstract class ConversationVoiceSession(
     final override fun announce(text: String) {
         if (voiceState.value.failure != null) return
         if (!pendingNotifications.addAlert(text)) {
-            setError("Too many pending service alerts. Reconnect voice.")
+            setError(userText(R.string.voice_too_many_alerts))
             return
         }
         flushPendingNotifications()
@@ -312,11 +319,14 @@ internal abstract class ConversationVoiceSession(
     /** The process's voice source, whose choice lasts for one call: either end returns it to automatic. */
     protected abstract val audioInput: VoiceAudioInput
 
-    final override fun setError(message: String) {
+    final override fun setError(
+        message: UserText,
+        detail: String?,
+    ) {
         issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY, VoiceIssueKey.SERVER_NOT_READY)
-        issues.raise(VoiceIssueKey.CONNECTION, message)
+        issues.raise(VoiceIssueKey.CONNECTION, message, detail = detail)
         leaveConversation()
-        Log.e(logTag, "setError: $message")
+        Log.e(logTag, "setError: $message${detail?.let { " ($it)" }.orEmpty()}")
         stopAfterFailure()
         audioInput.choose(VoiceAudioChoice.AUTOMATIC)
         voiceState.update {

@@ -308,6 +308,11 @@
 - With several services saved, each service card in Android **Settings** has a radio button that makes it the
   active service, also during a voice session. It replaces the **Active** label. The recovery card that replaces
   the voice bar on a failed service keeps the bar's **Next server** button.
+- The Android app follows the phone's language, or its per-app language in Android settings, in English, French,
+  German, and Spanish, with the web catalogs' wording. It words each failure as the action that failed, then its
+  cause: "Could not open the service. The server is unreachable." The cause comes from the failure's type, HTTP
+  status, server error code, and Retry-After, as on the web; a server's or gateway's own text shows only under
+  **Details**. Voice reconnects show "Waiting for network…" while the phone is offline.
 
 ## Upgrading
 

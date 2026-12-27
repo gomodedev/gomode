@@ -22,7 +22,7 @@ class InvalidStoredAddressTest : GoModeE2eTestBase() {
         }
         composeRule
             .onNodeWithTag("gomode-shell-recovery-cause")
-            .assertTextEquals("The service address is not valid.")
+            .assertTextEquals("Could not open the service. The service address is not valid.")
         composeRule.onAllNodesWithTag("gomode-web-shell").assertCountEquals(0)
         composeRule.onAllNodesWithTag("gomode-shell-retry").assertCountEquals(0)
     }

@@ -92,7 +92,7 @@ class ModelInstallerTest {
                     server.enqueue(response(bytes))
                     val directory = temporary.newFolder()
                     val failure = runCatching { installModel(artifact(server), directory, client) {} }.exceptionOrNull()
-                    assertTrue(failure is ModelInstallException && failure.message.orEmpty().contains("integrity"))
+                    assertEquals(ModelDownloadFailure.INTEGRITY, (failure as? ModelInstallException)?.failure)
                     assertTrue(directory.listFiles().orEmpty().isEmpty())
                     assertArrayEquals(bytes, installModel(artifact(server), directory, client) {}.readBytes())
                 }

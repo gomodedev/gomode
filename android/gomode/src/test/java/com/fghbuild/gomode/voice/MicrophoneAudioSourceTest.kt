@@ -4,6 +4,7 @@ package com.fghbuild.gomode.voice
 import android.media.AudioRecord
 import android.system.ErrnoException
 import android.system.OsConstants
+import com.fghbuild.gomode.errors.UserText
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +37,7 @@ class MicrophoneAudioSourceTest {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
             val source = MicrophoneAudioSource(scope, VoiceAudioInput())
             val started = CompletableDeferred<Unit>()
-            val failed = CompletableDeferred<String>()
+            val failed = CompletableDeferred<UserText>()
             val failRead = AtomicBoolean()
             val recordSource =
                 object : ShadowAudioRecord.AudioRecordSource {

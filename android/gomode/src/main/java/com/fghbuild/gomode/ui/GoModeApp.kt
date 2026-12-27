@@ -12,6 +12,7 @@ import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -66,6 +68,16 @@ import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.VoiceLanguageModel
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.causeText
+import com.fghbuild.gomode.errors.describeServiceFailure
+import com.fghbuild.gomode.errors.describeStorageError
+import com.fghbuild.gomode.errors.recovers
+import com.fghbuild.gomode.errors.retry
+import com.fghbuild.gomode.errors.text
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.glasses.GlassesAction
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
@@ -73,9 +85,7 @@ import com.fghbuild.gomode.glasses.followCallOnGlasses
 import com.fghbuild.gomode.glasses.toggleMute
 import com.fghbuild.gomode.service.CatalogNotification
 import com.fghbuild.gomode.service.CatalogService
-import com.fghbuild.gomode.service.FailureCause
 import com.fghbuild.gomode.service.ServiceCatalog
-import com.fghbuild.gomode.service.ServiceFailure
 import com.fghbuild.gomode.service.ServiceMonitorState
 import com.fghbuild.gomode.service.ServiceNotificationDestination
 import com.fghbuild.gomode.service.ServiceNotificationPublisher
@@ -85,7 +95,6 @@ import com.fghbuild.gomode.service.ServiceSettingsException
 import com.fghbuild.gomode.service.alertLine
 import com.fghbuild.gomode.service.compatibilityError
 import com.fghbuild.gomode.service.serverSection
-import com.fghbuild.gomode.service.toServiceFailure
 import com.fghbuild.gomode.ui.glasses.GlassesInputsScreen
 import com.fghbuild.gomode.ui.glasses.GlassesScreen
 import com.fghbuild.gomode.ui.settings.ServiceStatus
@@ -107,6 +116,7 @@ import com.fghbuild.gomode.voice.MicrophonePermissionRecovery
 import com.fghbuild.gomode.voice.ServiceReconnectDetail
 import com.fghbuild.gomode.voice.SpeechLanguageRecovery
 import com.fghbuild.gomode.voice.TelecomCallController
+import com.fghbuild.gomode.voice.VoiceConnectStatus
 import com.fghbuild.gomode.voice.VoiceConversation
 import com.fghbuild.gomode.voice.VoiceIssueKey
 import com.fghbuild.gomode.voice.VoiceIssuesState
@@ -204,22 +214,22 @@ internal fun observeVoiceStartup(
 
 internal sealed interface ServiceBootstrapState {
     /** The failure the voice settings fetch ended with, or null while it is in flight or once it succeeded. */
-    val failure: ServiceFailure?
+    val failure: ErrorDescription?
 
     // A transient failure retries with backoff; other failures wait for a page load, network change, or user retry.
     data class Unvalidated(
-        override val failure: ServiceFailure? = null,
+        override val failure: ErrorDescription? = null,
         val transient: Boolean = false,
     ) : ServiceBootstrapState
 
     data class Ready(
         val settings: ServiceSettings,
     ) : ServiceBootstrapState {
-        override val failure: ServiceFailure? get() = null
+        override val failure: ErrorDescription? get() = null
     }
 
     data class Error(
-        override val failure: ServiceFailure,
+        override val failure: ErrorDescription,
     ) : ServiceBootstrapState
 }
 
@@ -237,6 +247,7 @@ internal fun GoModeApp(
     onTalkHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val keyguard = context.getSystemService(KeyguardManager::class.java)
     val keyguardLocked = rememberKeyguardLocked()
     val settingsRepository = shellOwner.settingsRepository
@@ -316,7 +327,7 @@ internal fun GoModeApp(
         remember(settingsEdits) {
             {
                 if (!settingsEdits.save(voiceEnabled = false, commitURL = true)) {
-                    throw IOException(settingsEdits.error ?: "Unable to save settings")
+                    throw IOException("Unable to save settings")
                 }
                 activeNativeScreen = null
             }
@@ -445,7 +456,9 @@ internal fun GoModeApp(
     val voiceState =
         when {
             carVoiceBusy && carVoiceSession == null -> {
-                controllerState.copy(connectStatus = "Connecting voice…")
+                controllerState.copy(
+                    connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting_voice)),
+                )
             }
 
             else -> {
@@ -811,13 +824,21 @@ internal fun GoModeApp(
                 scope.launch {
                     try {
                         if (!settingsEdits.save(!voiceSessionActive, commitURL = true)) {
-                            snackbarHostState.showSnackbar(settingsEdits.error ?: "Unable to save settings")
+                            snackbarHostState.showSnackbar(
+                                (settingsEdits.error ?: userText(R.string.settings_failed_save)).resolve(resources),
+                            )
                             return@launch
                         }
                         activeNativeScreen = null
                         settingsRepository.cycleService()
                     } catch (e: IOException) {
-                        snackbarHostState.showSnackbar("Unable to switch apps: ${e.message}")
+                        snackbarHostState.showSnackbar(
+                            UserText
+                                .Failure(
+                                    R.string.shell_failed_switch_server,
+                                    e.describeStorageError(),
+                                ).resolve(resources),
+                        )
                     }
                 }
             }
@@ -843,9 +864,12 @@ internal fun GoModeApp(
             }
             (localModelState as? LocalModelState.Failed)?.let { failure ->
                 Column(Modifier.fillMaxWidth().padding(12.dp).testTag("gomode-local-model-error")) {
-                    Text(failure.message)
+                    Text(failure.message.text())
                     FilledTonalIconButton(onClick = localModelOwner::retry) {
-                        Icon(painterResource(R.drawable.ic_refresh), contentDescription = "Retry local model")
+                        Icon(
+                            painterResource(R.drawable.ic_refresh),
+                            contentDescription = stringResource(R.string.shell_retry_local_model),
+                        )
                     }
                 }
             }
@@ -913,7 +937,7 @@ internal fun GoModeApp(
                         serviceMonitorState.retryReason?.let {
                             ServiceReconnectDetail(
                                 serviceLabel = catalogState[activeKey]?.label,
-                                reason = it,
+                                reason = it.causeText(resources),
                             )
                         },
                 )
@@ -994,18 +1018,18 @@ internal suspend fun fetchBootstrapState(
         if (compatibilityError == null) {
             ServiceBootstrapState.Ready(serviceSettings)
         } else {
-            ServiceBootstrapState.Error(ServiceFailure(FailureCause.INCOMPATIBLE, compatibilityError))
+            ServiceBootstrapState.Error(ErrorDescription(ErrorCause.INCOMPATIBLE, compatibilityError))
         }
     } catch (e: CancellationException) {
         throw e
     } catch (e: SerializationException) {
-        ServiceBootstrapState.Unvalidated(e.toServiceFailure())
+        ServiceBootstrapState.Unvalidated(e.describeServiceFailure())
     } catch (e: IllegalArgumentException) {
-        ServiceBootstrapState.Error(ServiceFailure(FailureCause.INVALID_ADDRESS, e.message))
+        ServiceBootstrapState.Error(ErrorDescription(ErrorCause.INVALID_ADDRESS, e.message))
     } catch (e: ServiceSettingsException) {
-        ServiceBootstrapState.Unvalidated(e.toServiceFailure(), transient = e.isTransient)
+        ServiceBootstrapState.Unvalidated(e.describeServiceFailure(), transient = e.isTransient)
     } catch (e: IOException) {
-        ServiceBootstrapState.Unvalidated(e.toServiceFailure(), transient = true)
+        ServiceBootstrapState.Unvalidated(e.describeServiceFailure(), transient = true)
     }
 
 @Composable
@@ -1065,7 +1089,7 @@ private fun GoModeContent(
             val failure = failures[entry]
             entry.key.serviceID to
                 ServiceStatus(
-                    readiness = catalogState[entry.key]?.readiness?.text,
+                    readiness = catalogState[entry.key]?.readiness?.label,
                     failure = failure,
                     localNetworkHint = failure != null && entry.key in localNetworkSuspects,
                     retryLabel = retryTargets[entry]?.label,
@@ -1148,17 +1172,17 @@ private fun GoModeContent(
 }
 
 internal enum class ServiceRetryTarget(
-    val label: String,
+    @param:StringRes val label: Int,
 ) {
-    BOOTSTRAP("Retry settings"),
-    CATALOG("Retry connection"),
-    PAGE("Reload page"),
+    BOOTSTRAP(R.string.shell_retry_settings),
+    CATALOG(R.string.shell_retry_connection),
+    PAGE(R.string.shell_reload_page),
 }
 
 /** No retry shows for a [failure] whose cause a retry cannot clear. */
 internal fun serviceRetryTarget(
     state: ServiceShellState,
-    failure: ServiceFailure?,
+    failure: ErrorDescription?,
     authReady: Boolean,
     readiness: ServiceReadiness?,
 ): ServiceRetryTarget? =
@@ -1189,8 +1213,8 @@ internal enum class ShellRecoveryRetryTarget {
  * the app.
  */
 internal data class ShellRecoveryState(
-    val summary: String,
-    val failure: ServiceFailure?,
+    val summary: UserText,
+    val failure: ErrorDescription?,
     val retryTarget: ShellRecoveryRetryTarget?,
     val pageFailed: Boolean = false,
     val localNetworkHint: Boolean = false,
@@ -1213,7 +1237,7 @@ internal fun shellRecoveryState(
             val pageFailed = state.load is WebShellLoadState.Failed
             val target = if (pageFailed) ShellRecoveryRetryTarget.WEB else ShellRecoveryRetryTarget.BOOTSTRAP
             ShellRecoveryState(
-                summary = failure.cause.summary,
+                summary = failure.serviceText(),
                 failure = failure,
                 retryTarget = target.takeIf { failure.cause.retry },
                 pageFailed = pageFailed,
@@ -1224,7 +1248,7 @@ internal fun shellRecoveryState(
 
         state.load is WebShellLoadState.Reconnecting -> {
             ShellRecoveryState(
-                summary = "Reconnecting to the service…",
+                summary = userText(R.string.shell_reconnecting),
                 failure = null,
                 retryTarget = null,
             )
@@ -1255,7 +1279,7 @@ internal fun ShellRecoveryStrip(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                recovery.summary,
+                recovery.summary.text(),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.testTag("gomode-shell-recovery-cause"),
             )
@@ -1263,27 +1287,44 @@ internal fun ShellRecoveryStrip(
                 LocalNetworkHint(onOpenAppSettings, Modifier.testTag("gomode-shell-local-network-hint"))
             }
             Text(
-                when {
-                    voiceSessionActive -> "Voice remains connected."
-                    recovery.failure?.cause?.recovers == false -> "Voice is unavailable."
-                    else -> "Voice is unavailable until the service reconnects."
-                },
+                stringResource(
+                    when {
+                        voiceSessionActive -> R.string.shell_voice_remains_connected
+                        recovery.failure?.cause?.recovers == false -> R.string.shell_voice_unavailable
+                        else -> R.string.shell_voice_unavailable_until_reconnect
+                    },
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            recovery.failure?.let { FailureDetails(it, serviceID, tag = "gomode-shell-details") }
+            recovery.failure?.let {
+                FailureDetails(
+                    it.detail,
+                    listOf(it.cause, serviceID),
+                    tag = "gomode-shell-details",
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 recovery.retryTarget?.let {
                     FilledTonalIconButton(onClick = onRetry, modifier = Modifier.testTag("gomode-shell-retry")) {
-                        Icon(painterResource(R.drawable.ic_refresh), contentDescription = "Retry service")
+                        Icon(
+                            painterResource(R.drawable.ic_refresh),
+                            contentDescription = stringResource(R.string.shell_retry_service),
+                        )
                     }
                 }
                 IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("gomode-shell-open-settings")) {
-                    Icon(painterResource(R.drawable.ic_settings), contentDescription = "Settings")
+                    Icon(
+                        painterResource(R.drawable.ic_settings),
+                        contentDescription = stringResource(R.string.shell_settings),
+                    )
                 }
                 onCycleApp?.let {
                     IconButton(onClick = it, modifier = Modifier.testTag("gomode-shell-next-app")) {
-                        Icon(painterResource(R.drawable.ic_swap_horiz), contentDescription = "Next server")
+                        Icon(
+                            painterResource(R.drawable.ic_swap_horiz),
+                            contentDescription = stringResource(R.string.shell_next_server),
+                        )
                     }
                 }
             }

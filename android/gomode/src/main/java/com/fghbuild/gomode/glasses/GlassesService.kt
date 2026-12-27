@@ -10,6 +10,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Resources
 import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
@@ -161,6 +162,7 @@ class GlassesService : Service() {
     }
 
     private fun buildNotification(notice: LinkNotice): Notification {
+        val text = notice.text(resources)
         val open =
             PendingIntent.getActivity(
                 this,
@@ -179,10 +181,10 @@ class GlassesService : Service() {
             Notification
                 .Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(notice.title)
-                .setContentText(notice.text)
+                .setContentTitle(notice.title(resources))
+                .setContentText(text)
                 // Expanded, the shade wraps the recovery step instead of cutting it.
-                .setStyle(Notification.BigTextStyle().bigText(notice.text))
+                .setStyle(Notification.BigTextStyle().bigText(text))
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -319,12 +321,13 @@ internal data class LinkNotice(
     constructor(state: GlassesState, talk: Boolean) : this(state.saved, state.link, state.batteries, talk)
 
     /** The glasses' model, such as "Even G2", until the owner reads the device it saved. */
-    val title: String get() = saved?.model ?: "Glasses"
+    fun title(resources: Resources): String = saved?.model ?: resources.getString(R.string.glasses_title)
 
     /**
      * What the user can do about the link, or its state, then each battery, such as
      * "Connected · Glasses 80%, charging · Case 55%". The glasses screen shows the same words.
      */
-    val text: String
-        get() = (listOf(link.guidance ?: link.label) + batteries.map { it.description }).joinToString(" · ")
+    fun text(resources: Resources): String =
+        (listOf(resources.getString(link.guidance ?: link.label)) + batteries.map { it.description(resources) })
+            .joinToString(" · ")
 }

@@ -24,6 +24,11 @@
 package com.fghbuild.gomode.service
 
 import android.util.Log
+import androidx.annotation.StringRes
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.describeServiceFailure
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import com.fghbuild.gomode.ui.web.FRONTEND_REBUILD_TIMEOUT_MS
@@ -73,18 +78,20 @@ import kotlinx.serialization.json.put
 
 private const val TAG = "GoModeCatalog"
 
+/** A service's readiness: [label] names it in Settings, and [modelText] names it to the language model. */
 internal enum class ServiceReadiness(
-    val text: String,
+    @param:StringRes val label: Int,
+    val modelText: String,
 ) {
-    CONNECTING("Connecting"),
+    CONNECTING(R.string.service_readiness_connecting, "Connecting"),
 
     // Hidden services load their page when selected or when voice starts.
-    NOT_LOADED("Not loaded yet"),
-    READY("Ready"),
-    RECONNECTING("Reconnecting"),
-    UNAVAILABLE("Unavailable"),
-    WAITING_FOR_PAGE("Loading page"),
-    WAITING_FOR_SIGN_IN("Sign in to connect"),
+    NOT_LOADED(R.string.service_readiness_not_loaded, "Not loaded yet"),
+    READY(R.string.service_readiness_ready, "Ready"),
+    RECONNECTING(R.string.service_readiness_reconnecting, "Reconnecting"),
+    UNAVAILABLE(R.string.service_readiness_unavailable, "Unavailable"),
+    WAITING_FOR_PAGE(R.string.service_readiness_loading_page, "Loading page"),
+    WAITING_FOR_SIGN_IN(R.string.service_readiness_sign_in, "Sign in to connect"),
 }
 
 internal data class CatalogService(
@@ -92,7 +99,7 @@ internal data class CatalogService(
     val label: String,
     val readiness: ServiceReadiness,
     // Null while a monitor reconnects by itself; its reason stays on the monitoring state.
-    val error: ServiceFailure?,
+    val error: ErrorDescription?,
     val monitoring: ServiceMonitorState,
 )
 
@@ -379,7 +386,8 @@ internal class ServiceCatalog(
         locale: String?,
         isCurrent: () -> Boolean,
     ): McpToolResult {
-        var prepared = participant.prepared ?: return catalogError("Server is not ready. ${participant.status.text}.")
+        var prepared =
+            participant.prepared ?: return catalogError("Server is not ready. ${participant.status.modelText}.")
         if (!participant.current(prepared) || !isCurrent()) return catalogError("Service authentication changed.")
         if (name == READ_RESOURCE_TOOL && prepared.mcp?.capabilities?.resources == null) {
             return catalogError("Resources are unavailable for this server.")
@@ -501,7 +509,7 @@ internal class ServiceCatalog(
         var identityGeneration = 0L
         var label = ""
         var status = ServiceReadiness.CONNECTING
-        var error: ServiceFailure? = null
+        var error: ErrorDescription? = null
         var monitoring = ServiceMonitorState()
         var prepared: PreparedService? = null
         val retry = MutableStateFlow(0)
@@ -554,7 +562,7 @@ internal class ServiceCatalog(
                         when {
                             !networkAvailable -> {
                                 status = ServiceReadiness.RECONNECTING
-                                error = ServiceFailure(FailureCause.NO_NETWORK)
+                                error = ErrorDescription(ErrorCause.NETWORK)
                                 publish()
                             }
 
@@ -712,7 +720,7 @@ internal class ServiceCatalog(
                 } catch (e: Exception) {
                     prepared = null
                     status = ServiceReadiness.RECONNECTING
-                    error = e.toServiceFailure()
+                    error = e.describeServiceFailure()
                     Log.w(TAG, "Service discovery failed (${error?.cause}): ${error?.detail}")
                     publish()
                     delay(retryMs)

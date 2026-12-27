@@ -7,8 +7,8 @@ import android.webkit.CodedWebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import com.fghbuild.gomode.service.FailureCause
-import com.fghbuild.gomode.service.ServiceFailure
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -126,7 +126,7 @@ class WebShellScreenTest {
                         if (routeReload) {
                             entry.updateLoad(
                                 WebShellLoadState.Failed(
-                                    ServiceFailure(FailureCause.UNREACHABLE),
+                                    ErrorDescription(ErrorCause.UNREACHABLE),
                                     networkFailure = true,
                                 ),
                             )
@@ -206,11 +206,11 @@ class WebShellScreenTest {
     @Test
     fun webViewErrorsMapToTheCauseTheCardStates() {
         for ((code, cause) in listOf(
-            WebViewClient.ERROR_CONNECT to FailureCause.UNREACHABLE,
-            WebViewClient.ERROR_TIMEOUT to FailureCause.UNREACHABLE,
-            WebViewClient.ERROR_FAILED_SSL_HANDSHAKE to FailureCause.CERTIFICATE,
-            WebViewClient.ERROR_BAD_URL to FailureCause.INVALID_ADDRESS,
-            WebViewClient.ERROR_REDIRECT_LOOP to FailureCause.SERVICE_ERROR,
+            WebViewClient.ERROR_CONNECT to ErrorCause.UNREACHABLE,
+            WebViewClient.ERROR_TIMEOUT to ErrorCause.UNREACHABLE,
+            WebViewClient.ERROR_FAILED_SSL_HANDSHAKE to ErrorCause.CERTIFICATE,
+            WebViewClient.ERROR_BAD_URL to ErrorCause.INVALID_ADDRESS,
+            WebViewClient.ERROR_REDIRECT_LOOP to ErrorCause.SERVER,
         )) {
             assertEquals("$code", cause, webLoadErrorCause(code))
         }

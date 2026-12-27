@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.fghbuild.gomode.data.SettingsLoadState
+import com.fghbuild.gomode.errors.text
 import com.fghbuild.gomode.glasses.GlassesService
 import com.fghbuild.gomode.service.ServiceNotificationDestination
 import com.fghbuild.gomode.service.ServiceNotificationPublisher
@@ -110,7 +111,7 @@ class MainActivity : ComponentActivity() {
                         LockedCarCall(
                             state = state,
                             voiceState = voiceState,
-                            audioProblem = issues?.message(VoiceIssueKey.AUDIO_ROUTE),
+                            audioProblem = issues?.message(VoiceIssueKey.AUDIO_ROUTE)?.text(),
                             onSelectDevice = rememberVoiceAudioSelection(session, shellOwner.settingsRepository),
                             onEnd = { carVoiceOwner.cancel(state.identity) },
                         )
@@ -287,7 +288,7 @@ internal fun LockedCarCall(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Text("Go Mode", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.labelLarge)
                     Text(
                         state.serverName,
                         modifier = Modifier.testTag("car_dial_server"),
@@ -316,7 +317,7 @@ internal fun LockedCarCall(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (voiceState.availableDevices.isNotEmpty()) {
-                                Text("Audio", style = MaterialTheme.typography.labelLarge)
+                                Text(stringResource(R.string.shell_audio), style = MaterialTheme.typography.labelLarge)
                                 AudioDevicePicker(
                                     devices = voiceState.availableDevices,
                                     selectedDeviceId = voiceState.selectedDeviceId,
@@ -326,7 +327,10 @@ internal fun LockedCarCall(
                             }
                             audioProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                             if (voiceState.transcript.isNotEmpty() || voiceState.transcriptDraft != null) {
-                                Text("Transcript", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    stringResource(R.string.shell_transcript),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
                                 TranscriptLog(
                                     entries = voiceState.transcript,
                                     draft = voiceState.transcriptDraft,

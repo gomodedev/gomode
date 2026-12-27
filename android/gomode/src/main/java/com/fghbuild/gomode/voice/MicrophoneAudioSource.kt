@@ -10,6 +10,10 @@ import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import android.util.Log
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeDeviceError
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,12 +49,12 @@ internal class MicrophoneAudioSource(
     private val deliveryLock = Any()
     private val delivery = RecognitionAudioBuffer()
     private var capture: Job? = null
-    private var onCaptureError: (String) -> Unit = {}
-    private var failure: String? = null
+    private var onCaptureError: (UserText) -> Unit = {}
+    private var failure: UserText? = null
 
     // Platform capture and pipe failures are reported to the session owner.
-    fun open(onError: (String) -> Unit): ParcelFileDescriptor {
-        check(failure == null) { failure.orEmpty() }
+    fun open(onError: (UserText) -> Unit): ParcelFileDescriptor {
+        check(failure == null) { failure.toString() }
         onCaptureError = onError
         val source = synchronized(deliveryLock) { delivery.openSource() }
         try {
@@ -73,7 +77,12 @@ internal class MicrophoneAudioSource(
                         } catch (e: Exception) {
                             synchronized(deliveryLock) { mutableRms.value = 0f }
                             withContext(Dispatchers.Main) {
-                                val message = "Microphone capture failed: ${e.message}"
+                                Log.w("GoModeMicrophone", "Microphone capture failed", e)
+                                val message =
+                                    UserText.Failure(
+                                        R.string.voice_microphone_capture_failed,
+                                        e.describeDeviceError(),
+                                    )
                                 // A terminal recognizer callback may already have retired its
                                 // error handler. Fail the next open too until the owner stops.
                                 failure = message

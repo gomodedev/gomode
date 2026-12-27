@@ -18,6 +18,10 @@ import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeDeviceError
+import com.fghbuild.gomode.errors.userText
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +59,7 @@ internal interface DeviceSpeech {
         onResult: (String) -> Unit,
         onPartial: (String) -> Unit,
         onIdle: () -> Unit,
-        onError: (String) -> Unit,
+        onError: (UserText) -> Unit,
     )
 
     /** stopListening cancels the current utterance without a result. */
@@ -65,7 +69,7 @@ internal interface DeviceSpeech {
     fun speak(
         text: String,
         onDone: () -> Unit,
-        onError: (String) -> Unit,
+        onError: (UserText) -> Unit,
     )
 
     /** stopSpeaking drops queued and in-progress speech without calling onDone. */
@@ -135,7 +139,7 @@ internal class AndroidDeviceSpeech(
     private var lastEndingAt = 0L
     private var engine: TextToSpeech? = null
     private var engineReady = false
-    private var engineFailure: String? = null
+    private var engineFailure: UserText? = null
     private val queuedSpeech = ArrayDeque<QueuedSpeech>()
     private val speechCallbacks = mutableMapOf<String, SpeechCallbacks>()
     private var utteranceCounter = 0
@@ -150,7 +154,7 @@ internal class AndroidDeviceSpeech(
 
             @Suppress("OVERRIDE_DEPRECATION") // UtteranceProgressListener requires the pre-API-21 overload.
             override fun onError(utteranceId: String?) {
-                main.post { completeSpeech(utteranceId, "Text-to-speech failed") }
+                main.post { completeSpeech(utteranceId, userText(R.string.voice_synthesis_failed)) }
             }
 
             override fun onError(
@@ -158,7 +162,7 @@ internal class AndroidDeviceSpeech(
                 errorCode: Int,
             ) {
                 Log.w(TAG, "Text-to-speech error $errorCode on $utteranceId")
-                main.post { completeSpeech(utteranceId, "Text-to-speech error $errorCode") }
+                main.post { completeSpeech(utteranceId, userText(R.string.voice_synthesis_failed_code, errorCode)) }
             }
         }
 
@@ -172,10 +176,10 @@ internal class AndroidDeviceSpeech(
                         ) {
                             configureEngine()
                         } else {
-                            "Text-to-speech is unavailable"
+                            userText(R.string.voice_synthesis_unavailable)
                         }
                     if (failure != null) {
-                        Log.w(TAG, failure)
+                        Log.w(TAG, "Text-to-speech engine failed: $failure")
                         engineFailure = failure
                         failQueuedSpeech(failure)
                         return@TextToSpeech
@@ -187,11 +191,11 @@ internal class AndroidDeviceSpeech(
     }
 
     /** Applies the language, voice, rate, and audio route to the initialized engine; returns a failure. */
-    private fun configureEngine(): String? {
-        val tts = engine ?: return "Text-to-speech is unavailable"
+    private fun configureEngine(): UserText? {
+        val tts = engine ?: return userText(R.string.voice_synthesis_unavailable)
         val languageStatus = tts.setLanguage(Locale.forLanguageTag(languageTag))
         if (languageStatus == TextToSpeech.LANG_MISSING_DATA || languageStatus == TextToSpeech.LANG_NOT_SUPPORTED) {
-            return "Text-to-speech language $languageTag is unavailable"
+            return userText(R.string.voice_synthesis_language_unavailable, languageTag)
         }
         val voice =
             tts.voices.orEmpty().firstOrNull {
@@ -200,7 +204,7 @@ internal class AndroidDeviceSpeech(
                     TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features
             }
         if (voice != null && tts.setVoice(voice) != TextToSpeech.SUCCESS) {
-            return "Text-to-speech could not use the local voice ${voice.name}"
+            return userText(R.string.voice_synthesis_voice_failed, voice.name)
         }
         tts.setSpeechRate(speechRate)
         tts.setAudioAttributes(
@@ -220,7 +224,7 @@ internal class AndroidDeviceSpeech(
         onResult: (String) -> Unit,
         onPartial: (String) -> Unit,
         onIdle: () -> Unit,
-        onError: (String) -> Unit,
+        onError: (UserText) -> Unit,
     ) {
         main.post { startListeningAttempt(onResult, onPartial, onIdle, onError, allowRecovery = true) }
     }
@@ -230,14 +234,14 @@ internal class AndroidDeviceSpeech(
         onResult: (String) -> Unit,
         onPartial: (String) -> Unit,
         onIdle: () -> Unit,
-        onError: (String) -> Unit,
+        onError: (UserText) -> Unit,
         allowRecovery: Boolean,
     ) {
         cancelListening()
         val generation = ++recognitionGeneration
         val speechRecognizer = language.recognizer()
 
-        fun recover(message: String) {
+        fun recover(message: UserText) {
             cancelListening()
             if (!allowRecovery) {
                 microphone.stop()
@@ -300,7 +304,7 @@ internal class AndroidDeviceSpeech(
                     if (generation != recognitionGeneration || !listening) return
                     language.recognitionFailed(error)
                     if (error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED) {
-                        recover("Speech recognition service disconnected")
+                        recover(userText(R.string.voice_recognition_disconnected))
                         return
                     }
                     // The service holds one session by default. A canceled session that has
@@ -321,7 +325,7 @@ internal class AndroidDeviceSpeech(
                             "Recognizer busy ${SystemClock.elapsedRealtime() - lastEndingAt} ms after " +
                                 "the previous session ended by $lastEnding; retry allowed: $allowRecovery",
                         )
-                        recover("Speech recognition is busy")
+                        recover(userText(R.string.voice_recognition_busy))
                         return
                     }
                     finishListening("error $error")
@@ -336,17 +340,15 @@ internal class AndroidDeviceSpeech(
                     onError(
                         when (error) {
                             SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
-                                "Speech language $languageTag is not installed. " +
-                                    "Download it or choose another voice mode in Settings."
+                                userText(R.string.voice_speech_language_missing, languageTag)
                             }
 
                             SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> {
-                                "Speech language $languageTag is not supported by this recognizer. " +
-                                    "Choose another language or voice mode in Settings."
+                                userText(R.string.voice_speech_language_unsupported, languageTag)
                             }
 
                             else -> {
-                                "Speech recognition error $error"
+                                userText(R.string.voice_recognition_failed, error)
                             }
                         },
                     )
@@ -397,7 +399,7 @@ internal class AndroidDeviceSpeech(
                 Runnable {
                     if (generation == recognitionGeneration && listening) {
                         Log.w(TAG, "Recognition $generation did not become ready")
-                        recover("Speech recognition did not start.")
+                        recover(userText(R.string.voice_recognition_start_failed))
                     }
                 }
             startupTimeout = timeout
@@ -406,7 +408,8 @@ internal class AndroidDeviceSpeech(
         } catch (e: Exception) {
             cancelListening()
             microphone.stop()
-            onError("Speech recognition could not start: ${e.message}")
+            Log.w(TAG, "Speech recognition could not start", e)
+            onError(UserText.Failure(R.string.voice_recognition_start_failed, e.describeDeviceError()))
         }
     }
 
@@ -459,7 +462,7 @@ internal class AndroidDeviceSpeech(
     override fun speak(
         text: String,
         onDone: () -> Unit,
-        onError: (String) -> Unit,
+        onError: (UserText) -> Unit,
     ) {
         if (text.isBlank()) {
             onDone()
@@ -485,7 +488,7 @@ internal class AndroidDeviceSpeech(
         queued.forEach { item -> speakOnMain(item.text, item.onDone, item.onError) }
     }
 
-    private fun failQueuedSpeech(message: String) {
+    private fun failQueuedSpeech(message: UserText) {
         val queued = queuedSpeech.toList()
         queuedSpeech.clear()
         queued.firstOrNull()?.onError?.invoke(message)
@@ -494,11 +497,11 @@ internal class AndroidDeviceSpeech(
     private fun speakOnMain(
         text: String,
         onDone: () -> Unit,
-        onError: (String) -> Unit,
+        onError: (UserText) -> Unit,
     ) {
         val speech = engine
         if (speech == null) {
-            onError("Text-to-speech is unavailable")
+            onError(userText(R.string.voice_synthesis_unavailable))
             return
         }
         utteranceCounter++
@@ -508,13 +511,13 @@ internal class AndroidDeviceSpeech(
         if (speech.speak(text, TextToSpeech.QUEUE_ADD, null, utteranceID) == TextToSpeech.ERROR) {
             speechCallbacks.remove(utteranceID)
             microphone.assistantSpeaking = speechCallbacks.isNotEmpty()
-            onError("Text-to-speech failed")
+            onError(userText(R.string.voice_synthesis_failed))
         }
     }
 
     private fun completeSpeech(
         utteranceId: String?,
-        error: String?,
+        error: UserText?,
     ) {
         val callbacks = utteranceId?.let { speechCallbacks.remove(it) } ?: return
         microphone.assistantSpeaking = speechCallbacks.isNotEmpty()
@@ -548,11 +551,11 @@ internal class AndroidDeviceSpeech(
     private data class QueuedSpeech(
         val text: String,
         val onDone: () -> Unit,
-        val onError: (String) -> Unit,
+        val onError: (UserText) -> Unit,
     )
 
     private data class SpeechCallbacks(
         val onDone: () -> Unit,
-        val onError: (String) -> Unit,
+        val onError: (UserText) -> Unit,
     )
 }

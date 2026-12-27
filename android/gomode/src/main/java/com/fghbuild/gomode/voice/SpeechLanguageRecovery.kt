@@ -14,8 +14,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.text
 
 @Composable
 fun SpeechLanguageRecovery(
@@ -34,36 +36,38 @@ fun SpeechLanguageRecovery(
             }
 
             SpeechLanguageState.Checking -> {
-                "Checking speech language $languageTag…"
+                stringResource(R.string.voiceui_speech_language_checking, languageTag)
             }
 
             SpeechLanguageState.Missing -> {
-                "Speech language $languageTag is not installed. Download it to use on-device recognition."
+                stringResource(R.string.voiceui_speech_language_missing, languageTag)
             }
 
             SpeechLanguageState.Pending -> {
-                "The $languageTag speech download is pending. Check again after it finishes."
+                stringResource(R.string.voiceui_speech_language_pending, languageTag)
             }
 
             is SpeechLanguageState.Downloading -> {
-                state.percent?.let { "Downloading speech language $languageTag: $it%" }
-                    ?: "Requesting speech language $languageTag…"
+                state.percent?.let { stringResource(R.string.voiceui_speech_language_downloading, languageTag, it) }
+                    ?: stringResource(R.string.voiceui_speech_language_requesting, languageTag)
             }
 
             SpeechLanguageState.Unsupported -> {
-                "This recognizer does not support $languageTag. Choose another language or Cloud voice in Settings."
+                stringResource(R.string.voiceui_speech_language_unsupported, languageTag)
             }
 
             is SpeechLanguageState.Unverified -> {
-                if (active) {
-                    "${state.message} Speech may still work."
-                } else {
-                    "${state.message} You can try voice, request a language download, or choose Cloud voice in Settings."
-                }
+                val next =
+                    if (active) {
+                        R.string.voiceui_speech_language_unverified_active
+                    } else {
+                        R.string.voiceui_speech_language_unverified_idle
+                    }
+                "${state.message.text()} ${stringResource(next)}"
             }
 
             is SpeechLanguageState.Failed -> {
-                state.message
+                state.message.text()
             }
         }
     val busy = state == SpeechLanguageState.Checking || state is SpeechLanguageState.Downloading
@@ -73,12 +77,17 @@ fun SpeechLanguageRecovery(
             FlowRow {
                 if (!busy) {
                     if (state != SpeechLanguageState.Unsupported && state != SpeechLanguageState.Pending) {
-                        TextButton(onClick = onDownload) { Text("Download language") }
+                        TextButton(onClick = onDownload) {
+                            Text(stringResource(R.string.voiceui_speech_language_download))
+                        }
                     }
-                    TextButton(onClick = onCheck) { Text("Check language") }
+                    TextButton(onClick = onCheck) { Text(stringResource(R.string.voiceui_speech_language_check)) }
                 }
                 IconButton(onClick = onSettings) {
-                    Icon(painterResource(R.drawable.ic_settings), contentDescription = "Voice settings")
+                    Icon(
+                        painterResource(R.drawable.ic_settings),
+                        contentDescription = stringResource(R.string.voiceui_voice_settings),
+                    )
                 }
             }
         }

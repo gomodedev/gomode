@@ -24,6 +24,7 @@
 package com.fghbuild.gomode.voice
 
 import com.fghbuild.gomode.data.SpeakingVoiceOwner
+import com.fghbuild.gomode.errors.UserText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -102,13 +103,15 @@ internal sealed interface VoiceIssueOrigin {
 
 internal data class VoiceIssue(
     val key: VoiceIssueKey,
-    val message: String,
+    val message: UserText,
     /** Unique per raise across the owner, so a repeated message is a new occurrence. */
     val id: Long,
     /** What a settings field's problem belongs to; null for any other problem and the device's pickers. */
     val origin: VoiceIssueOrigin? = null,
     /** Whether missing local network access may cause it, so the list shows the local network hint. */
     val localNetworkHint: Boolean = false,
+    /** A remote's own text, such as a voice gateway's error, that a collapsed Details shows; never on the glasses. */
+    val detail: String? = null,
 )
 
 internal data class VoiceIssuesState(
@@ -121,13 +124,13 @@ internal data class VoiceIssuesState(
     val listed: List<VoiceIssue>
         get() = if (settingsViews == 0) entries else entries.filterNot { it.key.settingsField }
 
-    fun message(key: VoiceIssueKey): String? = entries.firstOrNull { it.key == key }?.message
+    fun message(key: VoiceIssueKey): UserText? = entries.firstOrNull { it.key == key }?.message
 
     /** The problem of [key] that belongs to [origin]; a problem of another origin is stale. */
     fun message(
         key: VoiceIssueKey,
         origin: VoiceIssueOrigin?,
-    ): String? = entries.firstOrNull { it.key == key && it.origin == origin }?.message
+    ): UserText? = entries.firstOrNull { it.key == key && it.origin == origin }?.message
 }
 
 /** VoiceIssues holds every current voice problem of one list; any thread may call it. */
@@ -138,11 +141,12 @@ internal class VoiceIssues {
 
     fun raise(
         key: VoiceIssueKey,
-        message: String,
+        message: UserText,
         origin: VoiceIssueOrigin? = null,
         localNetworkHint: Boolean = false,
+        detail: String? = null,
     ) {
-        val issue = VoiceIssue(key, message, ids.incrementAndGet(), origin, localNetworkHint)
+        val issue = VoiceIssue(key, message, ids.incrementAndGet(), origin, localNetworkHint, detail)
         mutableState.update { current ->
             val index = current.entries.indexOfFirst { it.key == key }
             val entries =

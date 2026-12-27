@@ -11,6 +11,7 @@ import android.telecom.CallEndpoint
 import android.telecom.DisconnectCause
 import android.telecom.TelecomManager
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.errors.UserText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -50,7 +51,7 @@ class TelecomCallControllerTest {
     @Test
     fun telecomHangUpEndsVoiceWithoutAnError() {
         val ended = endCall { it.onDisconnect(DisconnectCause(DisconnectCause.LOCAL)) {} }
-        assertEquals(listOf<String?>(null), ended)
+        assertEquals(listOf<UserText?>(null), ended)
     }
 
     @Test
@@ -269,10 +270,10 @@ class TelecomCallControllerTest {
     }
 
     // endCall starts a call, lets Telecom end it through request, and returns the session's callbacks.
-    private fun endCall(request: (CallControlCallback) -> Unit): List<String?> {
+    private fun endCall(request: (CallControlCallback) -> Unit): List<UserText?> {
         shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
         val controller = TelecomCallController(context, onTelecomEnded = {})
-        val ended = mutableListOf<String?>()
+        val ended = mutableListOf<UserText?>()
         var started: Boolean? = null
         scope.launch { started = controller.start("Fixture", null) { ended += it } }
         idleUntil { started != null }

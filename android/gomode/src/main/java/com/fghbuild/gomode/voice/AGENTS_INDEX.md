@@ -47,7 +47,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `VoiceCallController.kt`: Android Telecom self-managed call boundary for a voice session.
 - `VoiceChime.kt`: Plays native voice-mode start and end notes, each as its event happens, on the glasses' buzzer or the phone.
 - `VoiceConversation.kt`: Owns voice conversation identities, scoped context streams, and gateway authorization.
-- `VoiceErrors.kt`: Fixed voice failure messages and the description of an unexpected failure.
+- `VoiceErrors.kt`: Fixed voice problems as UserText, so the shared constants that sessions and car calls compare stay one value.
 - `VoiceIssueList.kt`: Renders voice problems as one line or a bulleted list beside one X that clears them all.
 - `VoiceIssues.kt`: Owns the Android voice problem list: one entry per source key, raised and resolved by its source.
 - `VoiceOverlay.kt`: Full-width bottom shell panel composable: settings, voice controls, status, and transcript display.

@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Names the menu of audio routes. -->
+    <string name="voiceui_audio">Audio</string>
+    <string name="voiceui_cancel">Cancel</string>
+    <string name="voiceui_connect">Connect voice assistant</string>
+    <string name="voiceui_device_builtin_microphone">Built-in Mic</string>
+    <string name="voiceui_device_earpiece">Earpiece</string>
+    <!-- %1$d is Android's audio device type number. -->
+    <string name="voiceui_device_other">Device %1$d</string>
+    <string name="voiceui_device_speaker">Speaker</string>
+    <string name="voiceui_device_usb_headset">USB Headset</string>
+    <string name="voiceui_device_wired_headphones">Wired Headphones</string>
+    <string name="voiceui_device_wired_headset">Wired Headset</string>
+    <string name="voiceui_enable_microphone">Enable microphone</string>
+    <string name="voiceui_end_voice">End voice</string>
+    <string name="voiceui_glasses">Glasses</string>
+    <string name="voiceui_hide_transcript">Hide transcript</string>
+    <string name="voiceui_local_model_load_failed">Could not load the local model. Choose another local model in Settings.</string>
+    <!-- An error_ cause sentence may follow. -->
+    <string name="voiceui_local_model_not_ready">%1$s is not ready yet. Check its download in Settings.</string>
+    <string name="voiceui_local_model_prepare_failed">Could not prepare the local model.</string>
+    <string name="voiceui_local_model_runtime_unavailable">Local model native runtime is unavailable. Reinstall Go Mode with compatible LiteRT-LM libraries.</string>
+    <string name="voiceui_local_model_unload_failed">Could not unload or delete the model.</string>
+    <string name="voiceui_microphone_listening">Listening</string>
+    <!-- %1$s is the microphone mode a tap selects. -->
+    <string name="voiceui_microphone_mode_next">Microphone mode. Next: %1$s</string>
+    <string name="voiceui_microphone_mute_once">Mute once</string>
+    <string name="voiceui_microphone_mute_once_help">Muted until this reply ends.</string>
+    <string name="voiceui_microphone_muted">Muted</string>
+    <string name="voiceui_microphone_muted_help">Stays muted until you unmute.</string>
+    <string name="voiceui_microphone_off_optional">Microphone access is off. You can keep using the app without voice.</string>
+    <!-- voiceui_ strings label the native voice panel, local model downloads, and speech language setup. -->
+    <string name="voiceui_microphone_off_settings">Microphone access is off. Allow microphone access in app permissions.</string>
+    <string name="voiceui_model_bad_encoding">The download server returned an unsupported encoding.</string>
+    <string name="voiceui_model_bad_range">The download server returned an invalid range.</string>
+    <string name="voiceui_model_bad_size">The download server returned an incorrect file size.</string>
+    <string name="voiceui_model_cancel">Cancel download</string>
+    <string name="voiceui_model_changed">This model has changed. Start the download again.</string>
+    <!-- Notification channel of local model downloads. -->
+    <string name="voiceui_model_channel">Model downloads</string>
+    <!-- %1$s is a percentage, such as 42%. -->
+    <string name="voiceui_model_checking">Checking saved download · %1$s</string>
+    <!-- voiceui_model_ failures show under a local model in Settings. -->
+    <string name="voiceui_model_delete_failed">Could not delete the model.</string>
+    <string name="voiceui_model_discard_failed">Could not discard the download. Check storage.</string>
+    <!-- %1$s is a percentage, such as 42%. -->
+    <string name="voiceui_model_downloading">Downloading · %1$s</string>
+    <!-- %1$d is an HTTP status code. -->
+    <string name="voiceui_model_http_failed">Download failed (HTTP %1$d). Check your connection.</string>
+    <string name="voiceui_model_incomplete">Download interrupted. Check your connection and resume the download.</string>
+    <string name="voiceui_model_install_failed">Could not complete the download. Check storage.</string>
+    <string name="voiceui_model_integrity">The downloaded file failed its integrity check.</string>
+    <string name="voiceui_model_interrupted">Download interrupted.</string>
+    <string name="voiceui_model_not_published">This model has not been published yet.</string>
+    <!-- %1$d is an HTTP status code. -->
+    <string name="voiceui_model_release_failed">Could not resolve model release (HTTP %1$d).</string>
+    <string name="voiceui_model_schedule_failed">Could not schedule the download.</string>
+    <string name="voiceui_model_starting">Starting download…</string>
+    <!-- %1$s and %2$s are sizes, such as 2.1 GB. -->
+    <string name="voiceui_model_storage">Not enough storage. %1$s needed; %2$s available.</string>
+    <string name="voiceui_model_too_much_data">The download server returned too much data.</string>
+    <string name="voiceui_next_server">Next server</string>
+    <string name="voiceui_open_app_settings">Open app settings</string>
+    <string name="voiceui_service_reconnect_automatic">Retries automatically. No action needed.</string>
+    <string name="voiceui_service_reconnect_loading">Loading service items and notifications.</string>
+    <!-- %1$s is the service's saved label. -->
+    <string name="voiceui_service_reconnect_loading_from">Loading service items and notifications from %1$s.</string>
+    <!-- %1$s is the transport error, in English. -->
+    <string name="voiceui_service_reconnect_reason">Reason: %1$s</string>
+    <string name="voiceui_service_reconnecting">Service updates are reconnecting</string>
+    <string name="voiceui_settings">Settings</string>
+    <string name="voiceui_show_transcript">Show transcript</string>
+    <string name="voiceui_speech_language_check">Check language</string>
+    <!-- %1$d is Android's SpeechRecognizer error code. -->
+    <string name="voiceui_speech_language_check_failed">The recognizer could not check language support (error %1$d).</string>
+    <string name="voiceui_speech_language_check_timed_out">The speech language check timed out.</string>
+    <!-- %1$s is a BCP 47 language tag, such as fr-FR. -->
+    <string name="voiceui_speech_language_checking">Checking speech language %1$s…</string>
+    <string name="voiceui_speech_language_download">Download language</string>
+    <string name="voiceui_speech_language_download_failed">The recognizer could not download %1$s (error %2$d). Check your connection or choose another voice mode.</string>
+    <!-- %2$d is the completed percentage. -->
+    <string name="voiceui_speech_language_downloading">Downloading speech language %1$s: %2$d%%</string>
+    <string name="voiceui_speech_language_missing">Speech language %1$s is not installed. Download it to use on-device recognition.</string>
+    <string name="voiceui_speech_language_pending">The %1$s speech download is pending. Check again after it finishes.</string>
+    <string name="voiceui_speech_language_request_failed">The recognizer could not request %1$s.</string>
+    <string name="voiceui_speech_language_requesting">Requesting speech language %1$s…</string>
+    <!-- An error_ cause sentence may follow. -->
+    <string name="voiceui_speech_language_setup_failed">Speech language setup failed.</string>
+    <string name="voiceui_speech_language_unsupported">This recognizer does not support %1$s. Choose another language or Cloud voice in Settings.</string>
+    <!-- Follows a sentence on why the speech language could not be checked. -->
+    <string name="voiceui_speech_language_unverified_active">Speech may still work.</string>
+    <!-- Follows a sentence on why the speech language could not be checked. -->
+    <string name="voiceui_speech_language_unverified_idle">You can try voice, request a language download, or choose Cloud voice in Settings.</string>
+    <!-- %1$s is the listed language tag, %2$s the selected one. -->
+    <string name="voiceui_speech_language_variant">The recognizer lists %1$s for %2$s. Try voice or select a listed regional language in Settings.</string>
+    <string name="voiceui_tool_call_failed">The tool call failed.</string>
+    <string name="voiceui_tool_history">Recent tool calls</string>
+    <string name="voiceui_transcript">Transcript</string>
+    <string name="voiceui_transcript_assistant">Assistant:</string>
+    <string name="voiceui_transcript_reasoning">Reasoning:</string>
+    <string name="voiceui_transcript_you">You:</string>
+    <string name="voiceui_usage_cached_tokens">Cached input tokens: %1$s</string>
+    <!-- %1$s is used tokens / context window, such as 1,234 / 32,768. -->
+    <string name="voiceui_usage_context_tokens">Context tokens: %1$s</string>
+    <string name="voiceui_usage_input_tokens">Input tokens: %1$s</string>
+    <string name="voiceui_usage_not_reported">Not reported</string>
+    <string name="voiceui_usage_output_tokens">Output tokens: %1$s</string>
+    <string name="voiceui_usage_reasoning_tokens">Reasoning tokens: %1$s</string>
+    <!-- %1$s is minutes and seconds, such as 1:05. -->
+    <string name="voiceui_usage_session_time">Session time: %1$s</string>
+    <string name="voiceui_voice_settings">Voice settings</string>
+    <string name="voiceui_voice_unavailable">Voice unavailable</string>
+    <!-- A failed tool call in the transcript: the tool's name, then the failure. -->
+    <string name="voiceui_tool_failed_entry" translatable="false">[%1$s] %2$s</string>
+</resources>

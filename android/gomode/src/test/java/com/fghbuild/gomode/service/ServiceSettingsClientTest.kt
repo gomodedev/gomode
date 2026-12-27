@@ -1,6 +1,7 @@
 // Unit tests for Go Mode service settings fetching and compatibility validation.
 package com.fghbuild.gomode.service
 
+import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.ToolGroup
 import com.fghbuild.gomode.sdk.v1.VoiceGatewaySettings
@@ -65,7 +66,7 @@ class ServiceSettingsClientTest {
                 val state = fetchBootstrapState(server.url("/").toString(), ServiceSettingsClient())
 
                 assertTrue(state is ServiceBootstrapState.Unvalidated)
-                assertEquals(FailureCause.SERVICE_ERROR, state.failure?.cause)
+                assertEquals(ErrorCause.UNAUTHORIZED, state.failure?.cause)
                 assertEquals("/.well-known/gomode.json", server.takeRequest().path)
             } finally {
                 server.shutdown()
@@ -82,7 +83,7 @@ class ServiceSettingsClientTest {
                 val state = fetchBootstrapState(server.url("/").toString(), ServiceSettingsClient())
 
                 assertTrue(state is ServiceBootstrapState.Unvalidated)
-                assertEquals(FailureCause.INCOMPATIBLE, state.failure?.cause)
+                assertEquals(ErrorCause.INCOMPATIBLE, state.failure?.cause)
                 assertEquals("/.well-known/gomode.json", server.takeRequest().path)
             } finally {
                 server.shutdown()
@@ -119,7 +120,7 @@ class ServiceSettingsClientTest {
             val url = server.url("/").toString()
             server.shutdown()
             val refused = fetchBootstrapState(url, ServiceSettingsClient())
-            assertEquals(FailureCause.UNREACHABLE, refused.failure?.cause)
+            assertEquals(ErrorCause.UNREACHABLE, refused.failure?.cause)
             assertTrue(
                 refused.failure
                     ?.detail
@@ -128,7 +129,7 @@ class ServiceSettingsClientTest {
             )
             assertTrue((refused as ServiceBootstrapState.Unvalidated).transient)
             val invalid = fetchBootstrapState("service.example", ServiceSettingsClient())
-            assertEquals(FailureCause.INVALID_ADDRESS, (invalid as ServiceBootstrapState.Error).failure.cause)
+            assertEquals(ErrorCause.INVALID_ADDRESS, (invalid as ServiceBootstrapState.Error).failure.cause)
         }
 
     @Test
@@ -141,7 +142,7 @@ class ServiceSettingsClientTest {
                 server.enqueue(MockResponse().setResponseCode(200).setBody(incompatibleSettings))
                 val state = fetchBootstrapState(server.url("/").toString(), ServiceSettingsClient())
 
-                assertEquals(FailureCause.INCOMPATIBLE, (state as ServiceBootstrapState.Error).failure.cause)
+                assertEquals(ErrorCause.INCOMPATIBLE, (state as ServiceBootstrapState.Error).failure.cause)
             } finally {
                 server.shutdown()
             }

@@ -57,7 +57,6 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.createBitmap
 import com.fghbuild.gomode.sdk.v1.Display
 import com.fghbuild.gomode.sdk.v1.DisplayShape
-import com.fghbuild.gomode.voice.VOICE_LISTENING_TEXT
 import com.fghbuild.halo.msg.CircularTextLayout
 import com.fghbuild.halo.msg.LineLayout
 import com.fghbuild.halo.msg.RectangularTextLayout
@@ -86,9 +85,13 @@ private const val CLOCK_SAMPLE = "00:00"
 // Ends the first row of a status word split across two rows.
 private const val HYPHEN = "-"
 
-/** Where the voice screen draws on [display], as the header says. */
+/**
+ * Where the voice screen draws on [display], as the header says. [listening] is the localized "Listening…",
+ * the status that shows most, which sizes the status row.
+ */
 internal class GlassesVoiceImage(
     private val display: Display,
+    val listening: String,
 ) {
     private val layout = GlassesImageLayout(display)
     private val paint = whiteText(layout.text)
@@ -123,8 +126,8 @@ internal class GlassesVoiceImage(
         }
     }
 
-    // The width the status row needs for its icon and "Listening…", the status that shows most.
-    private val needed = iconSide + layout.gap + paint.measureText(VOICE_LISTENING_TEXT)
+    // The width the status row needs for its icon and "Listening…".
+    private val needed = iconSide + layout.gap + paint.measureText(listening)
 
     // The status row and its top, and whether it holds the clock too; then the clock's row, its top, and
     // its height, which are the status row's when it does.

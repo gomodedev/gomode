@@ -4,6 +4,8 @@ package com.fghbuild.gomode.glasses
 import android.bluetooth.BluetoothDevice
 import android.content.Context
 import android.graphics.Bitmap
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.sdk.v1.Display
 import com.fghbuild.gomode.sdk.v1.DisplayColorSpace
 import com.fghbuild.gomode.sdk.v1.DisplayShape
@@ -161,6 +163,7 @@ internal class HaloGlasses private constructor(
                     throw GlassesException(
                         "Go Mode supports Halo only; this device is a Brilliant Frame",
                         permanent = true,
+                        userMessage = userText(R.string.glasses_halo_only),
                     )
                 }
                 val app = HalosideApp(context, halo)

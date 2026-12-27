@@ -71,6 +71,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.LockedCarCall
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.english
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.httpError
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import com.fghbuild.voicegateway.sdk.v3.TurnState
 import org.json.JSONObject
@@ -92,7 +97,7 @@ class VoicePanelTest {
         val showStats = mutableStateOf(false)
         val large = mutableStateOf(false)
         val narrow = mutableStateOf(false)
-        val error = mutableStateOf<String?>(null)
+        val error = mutableStateOf<UserText?>(null)
         val counts =
             com.fghbuild.voicegateway.sdk.v3
                 .TokenUsage(inputTokens = 1234, outputTokens = 64, cachedTokens = 128, reasoningTokens = 8)
@@ -253,8 +258,8 @@ class VoicePanelTest {
                 "gomode-voice-transcript",
             ).performScrollToNode(hasContentDescription("Input tokens: 234"))
         composeRule.onNodeWithContentDescription("Input tokens: 234").assertIsDisplayed()
-        composeRule.runOnIdle { error.value = "Gateway offline" }
-        composeRule.onNodeWithText("Gateway offline").assertIsDisplayed()
+        composeRule.runOnIdle { error.value = userText(R.string.voice_gateway_unreachable) }
+        composeRule.onNodeWithText("Could not reach the voice gateway.").assertIsDisplayed()
         composeRule
             .onNodeWithTag(
                 "gomode-voice-transcript",
@@ -452,11 +457,11 @@ class VoicePanelTest {
         composeRule.onNodeWithTag("gomode-voice-issues").assertDoesNotExist()
         composeRule.runOnIdle {
             active.value = true
-            language.value = SpeechLanguageState.Unverified("The provider cannot check this language.")
+            language.value = SpeechLanguageState.Unverified(userText(R.string.voiceui_speech_language_check_timed_out))
         }
         composeRule
             .onNodeWithText(
-                "The provider cannot check this language. Speech may still work.",
+                "The speech language check timed out. Speech may still work.",
             ).assertIsDisplayed()
         composeRule.onNodeWithText("Download language").assertDoesNotExist()
         composeRule.onNodeWithText("Check language").assertDoesNotExist()
@@ -996,9 +1001,10 @@ class VoicePanelTest {
         val tags = listOf("gomode-web-open-settings", "gomode-next-app", "gomode-voice-audio-1", "gomode-voice-audio-2")
         val before = tags.associateWith { composeRule.onNodeWithTag(it).fetchSemanticsNode().boundsInRoot }
         for ((status, problems) in listOf(
-            VoiceState(connectStatus = "Connecting…") to emptyList(),
+            VoiceState(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting))) to emptyList(),
             VoiceState(connected = true) to emptyList(),
-            VoiceState(failure = "Speech failed") to connectionIssues("Speech failed"),
+            VoiceState(failure = userText(R.string.voice_synthesis_failed)) to
+                connectionIssues(userText(R.string.voice_synthesis_failed)),
         )) {
             composeRule.runOnIdle {
                 state.value = status.copy(availableDevices = state.value.availableDevices, selectedDeviceId = 2)
@@ -1016,7 +1022,7 @@ class VoicePanelTest {
     @Test
     fun gatewayFailureShowsTheCauseAndCanBeRetried() {
         var retries = 0
-        val error = mutableStateOf("Voice gateway unavailable (HTTP 502).")
+        val error = mutableStateOf(voiceConnectionFailed(httpError(502, null, null)))
         composeRule.setContent {
             MaterialTheme {
                 VoicePanel(
@@ -1038,13 +1044,13 @@ class VoicePanelTest {
         }
         composeRule
             .onNodeWithText(
-                "Voice gateway unavailable (HTTP 502).",
+                "Voice connection failed. The service is unavailable. Try again later.",
             ).assertIsDisplayed()
         composeRule.onNodeWithText("Voice connection unavailable").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Connect voice assistant").performClick()
         composeRule.runOnIdle { assertEquals(1, retries) }
         composeRule.runOnIdle { error.value = VOICE_TOOL_RESULT_DELIVERY_ERROR }
-        composeRule.onNodeWithText(VOICE_TOOL_RESULT_DELIVERY_ERROR).assertIsDisplayed()
+        composeRule.onNodeWithText(VOICE_TOOL_RESULT_DELIVERY_ERROR.english()).assertIsDisplayed()
         capture("delivery-error")
         composeRule.onNodeWithContentDescription("Connect voice assistant").performClick()
         composeRule.runOnIdle { assertEquals(2, retries) }
@@ -1052,7 +1058,7 @@ class VoicePanelTest {
 
     @Test
     fun longErrorUsesThePanelWidthBelowThePersistentToolbarUntilDismissed() {
-        val error = mutableStateOf<String?>(VOICE_TOOL_RESULT_DELIVERY_ERROR)
+        val error = mutableStateOf<UserText?>(VOICE_TOOL_RESULT_DELIVERY_ERROR)
         composeRule.setContent {
             val density = LocalDensity.current.density
             CompositionLocalProvider(LocalDensity provides Density(density, 2f)) {
@@ -1102,7 +1108,7 @@ class VoicePanelTest {
     fun problemsListAsOneLineOrBulletsBesideOneXAtNormalAndLargeText() {
         val fontScale = mutableStateOf(1f)
         val issues = VoiceIssues()
-        issues.raise(VoiceIssueKey.CONNECTION, "Voice gateway unavailable (HTTP 502).")
+        issues.raise(VoiceIssueKey.CONNECTION, voiceConnectionFailed(httpError(502, null, null)))
         composeRule.setContent {
             val listed by issues.state.collectAsState()
             val density = LocalDensity.current.density
@@ -1163,8 +1169,8 @@ class VoicePanelTest {
         capture("issues-one-large-text")
         composeRule.runOnIdle {
             fontScale.value = 1f
-            issues.raise(VoiceIssueKey.AUDIO_ROUTE, "Could not switch audio device")
-            issues.raise(VoiceIssueKey.GATEWAY, "llm: the model ran out of memory while answering; the call goes on.")
+            issues.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
+            issues.raise(VoiceIssueKey.GATEWAY, VOICE_TOOL_RESULT_DELIVERY_ERROR)
         }
         assertBesideX(bullets = 3)
         capture("issues-several")
@@ -1205,9 +1211,9 @@ class VoicePanelTest {
         for ((voiceState, enabled) in listOf(
             VoiceState() to false,
             VoiceState() to true,
-            VoiceState(connectStatus = "Connecting…") to true,
+            VoiceState(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting))) to true,
             VoiceState(connected = true) to true,
-            VoiceState(failure = "Voice unavailable") to false,
+            VoiceState(failure = userText(R.string.voice_synthesis_unavailable)) to false,
         )) {
             composeRule.runOnIdle {
                 state.value = voiceState
@@ -1588,7 +1594,13 @@ class VoicePanelTest {
         }
         val log = composeRule.onNodeWithTag("gomode-voice-transcript")
         log.assertIsDisplayed()
-        composeRule.runOnIdle { state.value = state.value.copy(connected = false, connectStatus = "Reconnecting") }
+        composeRule.runOnIdle {
+            state.value =
+                state.value.copy(
+                    connected = false,
+                    connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting)),
+                )
+        }
         log.assertIsDisplayed()
         composeRule.runOnIdle { state.value = state.value.copy(connected = true, connectStatus = null) }
         composeRule.onNodeWithContentDescription("End voice").performClick()
@@ -1614,9 +1626,15 @@ class VoicePanelTest {
         composeRule.onNodeWithTag("gomode-voice-usage").assertIsDisplayed()
         capture("ended-session-review")
         composeRule.onNodeWithContentDescription("Hide transcript").performClick()
-        composeRule.runOnIdle { state.value = state.value.copy(connectStatus = "Connecting") }
+        composeRule.runOnIdle {
+            state.value =
+                state.value.copy(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting)))
+        }
         log.assertIsDisplayed()
-        composeRule.runOnIdle { state.value = state.value.copy(connectStatus = null, failure = "Connection lost") }
+        composeRule.runOnIdle {
+            state.value =
+                state.value.copy(connectStatus = null, failure = userText(R.string.voice_connection_closed))
+        }
         log.assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Show transcript").assertIsDisplayed()
         capture("ended-session-hidden")
@@ -1972,7 +1990,7 @@ class VoicePanelTest {
         composeRule.setContent {
             MaterialTheme {
                 VoicePanel(
-                    voiceState = VoiceState(failure = "llm: out of memory"),
+                    voiceState = VoiceState(failure = userText(R.string.voice_model_failed)),
                     voiceEnabled = false,
                     onConnect = {},
                     onDisconnect = {},
@@ -1982,19 +2000,19 @@ class VoicePanelTest {
                     serviceReconnect = null,
                     onCycleApp = {},
                     canCycleApps = false,
-                    issues = connectionIssues("llm: out of memory"),
+                    issues = connectionIssues(userText(R.string.voice_model_failed)),
                     onDismissIssues = {},
                     onOpenAppSettings = {},
                 )
             }
         }
 
-        composeRule.onNodeWithText("llm: out of memory").assertIsDisplayed()
+        composeRule.onNodeWithText("The language model failed.").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Voice unavailable").assertIsNotEnabled()
     }
 
     // The session failure a shell lists for message, if any.
-    private fun connectionIssues(message: String?): List<VoiceIssue> =
+    private fun connectionIssues(message: UserText?): List<VoiceIssue> =
         listOfNotNull(message?.let { VoiceIssue(VoiceIssueKey.CONNECTION, it, id = 1) })
 
     private fun capture(name: String) {

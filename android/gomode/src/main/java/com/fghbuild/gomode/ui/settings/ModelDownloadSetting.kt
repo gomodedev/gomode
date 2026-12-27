@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
@@ -31,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.LocalLlmModel
+import com.fghbuild.gomode.errors.text
 import com.fghbuild.gomode.voice.ModelDownloadFormat
 import com.fghbuild.gomode.voice.ModelDownloadState
 import com.fghbuild.gomode.voice.ModelTransferStage
@@ -79,8 +81,8 @@ internal fun ModelDownloadControls(
             onDismissRequest = { confirmRemoval = false },
             // Dialogs open their own window, which does not inherit the screen's flag.
             modifier = Modifier.semantics { testTagsAsResourceId = true },
-            title = { Text("Delete ${model.label}?") },
-            text = { Text("You’ll need to download it again to use it.") },
+            title = { Text(stringResource(R.string.settings_delete_title, model.label)) },
+            text = { Text(stringResource(R.string.settings_model_delete_text)) },
             confirmButton = {
                 TextButton(
                     enabled = enabled && state is ModelDownloadState.Ready,
@@ -89,9 +91,11 @@ internal fun ModelDownloadControls(
                         onRemove()
                     },
                     modifier = Modifier.testTag("gomode-model-delete-confirm"),
-                ) { Text("Delete") }
+                ) { Text(stringResource(R.string.settings_delete)) }
             },
-            dismissButton = { TextButton(onClick = { confirmRemoval = false }) { Text("Cancel") } },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoval = false }) { Text(stringResource(R.string.settings_cancel)) }
+            },
         )
     }
     val partial =
@@ -107,55 +111,73 @@ internal fun ModelDownloadControls(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
             // The Language model picker above names the model; only the transfer size adds to it.
-            sizeLabel?.let { Text("$it download", style = MaterialTheme.typography.bodyMedium) }
+            sizeLabel?.let {
+                Text(
+                    stringResource(R.string.settings_model_download_size, it),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
             val status =
                 when (state) {
                     ModelDownloadState.Checking -> {
-                        "Checking installed model…"
+                        stringResource(R.string.settings_model_checking)
                     }
 
                     is ModelDownloadState.Queued -> {
                         if (state.retrying) {
-                            "Download interrupted · resuming automatically"
+                            stringResource(R.string.settings_model_resuming)
                         } else {
-                            "Download queued · waiting to start"
+                            stringResource(R.string.settings_model_queued)
                         }
                     }
 
                     ModelDownloadState.Cancelling -> {
-                        "Cancelling download…"
+                        stringResource(R.string.settings_model_cancelling)
                     }
 
                     is ModelDownloadState.Ready -> {
-                        state.removalError ?: "Installed · ${format.bytes(state.bytes)}" +
-                            if (state.removable) "" else " · developer-managed"
+                        state.removalError?.text() ?: stringResource(
+                            if (state.removable) {
+                                R.string.settings_model_installed
+                            } else {
+                                R.string.settings_model_installed_developer
+                            },
+                            format.bytes(state.bytes),
+                        )
                     }
 
                     ModelDownloadState.Removing -> {
-                        "Deleting model…"
+                        stringResource(R.string.settings_model_removing)
                     }
 
                     is ModelDownloadState.Missing -> {
                         if (partial > 0) {
-                            "Interrupted download · ${format.bytes(partial)} saved"
+                            stringResource(R.string.settings_model_partial, format.bytes(partial))
                         } else {
-                            "Not downloaded"
+                            stringResource(R.string.settings_model_missing)
                         }
                     }
 
                     is ModelDownloadState.Failed -> {
-                        state.message
+                        state.message.text()
                     }
 
                     is ModelDownloadState.Downloading -> {
-                        val percent = size?.let { format.percent(state.progress.bytes, it) }
                         if (size == null) {
-                            "Resolving model release…"
-                        } else if (state.progress.stage == ModelTransferStage.CHECKING) {
-                            "Checking saved download · $percent"
+                            stringResource(R.string.settings_model_resolving)
                         } else {
-                            val received = format.bytes(state.progress.bytes)
-                            "Downloading · $percent · $received of $sizeLabel"
+                            val percent = format.percent(state.progress.bytes, size)
+                            if (state.progress.stage == ModelTransferStage.CHECKING) {
+                                stringResource(R.string.settings_model_verifying, percent)
+                            } else {
+                                val received = format.bytes(state.progress.bytes)
+                                stringResource(
+                                    R.string.settings_model_downloading,
+                                    percent,
+                                    received,
+                                    format.bytes(size),
+                                )
+                            }
                         }
                     }
                 }
@@ -173,7 +195,7 @@ internal fun ModelDownloadControls(
             )
             availableBytes?.let {
                 Text(
-                    "${format.bytes(it)} available",
+                    stringResource(R.string.settings_model_storage, format.bytes(it)),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.testTag("gomode-model-storage"),
                 )
@@ -198,7 +220,10 @@ internal fun ModelDownloadControls(
                     enabled = enabled,
                     modifier = Modifier.testTag("gomode-model-delete"),
                 ) {
-                    Icon(painterResource(R.drawable.ic_delete), contentDescription = "Delete model")
+                    Icon(
+                        painterResource(R.drawable.ic_delete),
+                        contentDescription = stringResource(R.string.settings_model_delete),
+                    )
                 }
             }
             if (state is ModelDownloadState.Missing || state is ModelDownloadState.Failed) {
@@ -210,13 +235,15 @@ internal fun ModelDownloadControls(
                     Icon(
                         painterResource(R.drawable.ic_download),
                         contentDescription =
-                            if (partial > 0) {
-                                "Resume download"
-                            } else if (state is ModelDownloadState.Failed) {
-                                "Retry download"
-                            } else {
-                                "Download model"
-                            },
+                            stringResource(
+                                if (partial > 0) {
+                                    R.string.settings_model_resume
+                                } else if (state is ModelDownloadState.Failed) {
+                                    R.string.settings_model_retry
+                                } else {
+                                    R.string.settings_model_download
+                                },
+                            ),
                     )
                 }
                 if (partial > 0) {
@@ -225,7 +252,10 @@ internal fun ModelDownloadControls(
                         enabled = enabled,
                         modifier = Modifier.testTag("gomode-model-download-cancel"),
                     ) {
-                        Icon(painterResource(R.drawable.ic_cancel), contentDescription = "Discard download")
+                        Icon(
+                            painterResource(R.drawable.ic_cancel),
+                            contentDescription = stringResource(R.string.settings_model_discard),
+                        )
                     }
                 }
             }
@@ -238,7 +268,10 @@ internal fun ModelDownloadControls(
                     enabled = enabled && state != ModelDownloadState.Cancelling,
                     modifier = Modifier.testTag("gomode-model-download-cancel"),
                 ) {
-                    Icon(painterResource(R.drawable.ic_cancel), contentDescription = "Cancel download")
+                    Icon(
+                        painterResource(R.drawable.ic_cancel),
+                        contentDescription = stringResource(R.string.settings_model_cancel),
+                    )
                 }
             }
         }

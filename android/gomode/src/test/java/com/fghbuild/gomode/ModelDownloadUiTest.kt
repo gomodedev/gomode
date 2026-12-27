@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.fghbuild.gomode.data.LocalLlmModel
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.ui.settings.ModelDownloadControls
 import com.fghbuild.gomode.ui.settings.ModelLoadDiagnosticsControls
 import com.fghbuild.gomode.voice.LocalModelLoadDiagnostics
@@ -89,13 +90,13 @@ class ModelDownloadUiTest {
         compose.onNodeWithTag("gomode-model-download-status").assertTextContains("Not downloaded")
         compose.runOnIdle {
             state =
-                ModelDownloadState.Failed("Connection interrupted. Resume the download.", 10_000_000)
+                ModelDownloadState.Failed(userText(R.string.voiceui_model_incomplete), 10_000_000)
         }
         compose.onNodeWithTag("gomode-model-download").assertContentDescriptionEquals("Resume download")
         compose
             .onNodeWithTag(
                 "gomode-model-download-status",
-            ).assertTextContains("Connection interrupted. Resume the download.")
+            ).assertTextContains("Download interrupted. Check your connection and resume the download.")
         compose.onNodeWithTag("gomode-model-download").performClick()
         assertEquals(2, starts)
         compose.runOnIdle { state = ModelDownloadState.Ready(2_588_147_712, true, removalError = null) }

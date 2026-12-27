@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_add_service">Add service</string>
+    <!-- The name the user gives a saved service. -->
+    <string name="settings_alias">Alias</string>
+    <string name="settings_alias_taken">Another service uses this alias.</string>
+    <string name="settings_all_in_one">All-in-one</string>
+    <string name="settings_all_in_one_no_service">Add a service to use All-in-one.</string>
+    <string name="settings_back">Back</string>
+    <string name="settings_cancel">Cancel</string>
+    <!-- %1$s is a contact name, %2$s its phone number. -->
+    <string name="settings_car_contact">%1$s: %2$s</string>
+    <string name="settings_car_contacts">Car contacts</string>
+    <string name="settings_car_dial_add_service">Add a service first.</string>
+    <string name="settings_car_dial_allow_microphone">Allow microphone</string>
+    <string name="settings_car_dial_disable">Disable dial-to-start</string>
+    <string name="settings_car_dial_enable">Enable dial-to-start</string>
+    <string name="settings_car_dial_lost">Go Mode lost call redirection.</string>
+    <string name="settings_car_dial_microphone_denied">Allow the microphone in Android app settings.</string>
+    <string name="settings_car_dial_needs_microphone">Needs microphone access.</string>
+    <string name="settings_car_dial_no_chooser">Android could not open call-redirection selection.</string>
+    <string name="settings_car_dial_not_selected">Go Mode was not selected.</string>
+    <!-- Dial-to-start: dialing Go Mode's number from the car starts voice. -->
+    <string name="settings_car_dial_off">Dial-to-start is off.</string>
+    <string name="settings_car_dial_on">Dial-to-start is on.</string>
+    <string name="settings_car_dial_select_again">Select Go Mode again</string>
+    <string name="settings_car_dial_title">Dial from your car</string>
+    <string name="settings_car_dial_unavailable">Call redirection is unavailable on this phone.</string>
+    <string name="settings_choices_awaiting_service">Voice choices load once Go Mode reaches the service.</string>
+    <string name="settings_choices_loading">Loading voice choices…</string>
+    <string name="settings_choices_retry">Retry loading voice choices</string>
+    <string name="settings_choices_unavailable">Voice choices are unavailable.</string>
+    <string name="settings_create_contacts">Create contacts</string>
+    <string name="settings_credits">Credits</string>
+    <string name="settings_delete">Delete</string>
+    <string name="settings_delete_service">Delete service</string>
+    <!-- %1$s is the service URL. -->
+    <string name="settings_delete_service_text">Go Mode forgets %1$s on this device.</string>
+    <!-- Title of the dialog that confirms deleting a service or a model; %1$s is its name. -->
+    <string name="settings_delete_title">Delete %1$s?</string>
+    <string name="settings_device">Device</string>
+    <!-- A model load stage; follows the outcome on one line. -->
+    <string name="settings_diagnostics_conversation_creation">conversation creation</string>
+    <!-- A model load stage; follows the outcome on one line. -->
+    <string name="settings_diagnostics_engine_creation">engine creation</string>
+    <!-- A model load stage; follows the outcome on one line. -->
+    <string name="settings_diagnostics_engine_initialization">engine initialization</string>
+    <string name="settings_diagnostics_exit">Process exit (PID %1$d): %2$s · status %3$d</string>
+    <string name="settings_diagnostics_exit_memory">Exit RSS: %1$s · PSS: %2$s</string>
+    <string name="settings_diagnostics_failed">Failed</string>
+    <!-- %1$s is the failure's class name. -->
+    <string name="settings_diagnostics_failure">Failure: %1$s</string>
+    <string name="settings_diagnostics_hide">Hide model load diagnostics</string>
+    <string name="settings_diagnostics_interrupted">Interrupted</string>
+    <string name="settings_diagnostics_loading">Loading</string>
+    <string name="settings_diagnostics_memory_note">Memory values are sampled process usage; GPU allocations may be excluded.</string>
+    <string name="settings_diagnostics_minimum_available">Minimum available RAM: %1$s of %2$s</string>
+    <!-- %1$s is the model name, %2$d its context size, %3$s the inference backend, such as GPU. -->
+    <plurals name="settings_diagnostics_model">
+        <item quantity="one">%1$s · %2$d token · %3$s</item>
+        <item quantity="other">%1$s · %2$d tokens · %3$s</item>
+    </plurals>
+    <string name="settings_diagnostics_no_exit">No matching Android exit record available.</string>
+    <string name="settings_diagnostics_peak_native_heap">Peak sampled native heap: %1$s</string>
+    <string name="settings_diagnostics_peak_pss">Peak sampled PSS: %1$s</string>
+    <string name="settings_diagnostics_peak_rss">Peak sampled RSS: %1$s</string>
+    <string name="settings_diagnostics_ready">Ready</string>
+    <string name="settings_diagnostics_show">Model load diagnostics</string>
+    <string name="settings_done">Done</string>
+    <string name="settings_edit_service">Edit service</string>
+    <string name="settings_end_session_to_change">End the voice session to change voice settings.</string>
+    <string name="settings_end_session_to_edit_services">End the voice session to add or delete services.</string>
+    <string name="settings_exit_anr">App not responding</string>
+    <string name="settings_exit_crash">App crash</string>
+    <string name="settings_exit_crash_native">Native crash</string>
+    <string name="settings_exit_dependency_died">Dependency exited</string>
+    <string name="settings_exit_excessive_resource_usage">Excessive resource usage</string>
+    <string name="settings_exit_freezer">Cached app frozen</string>
+    <string name="settings_exit_initialization_failure">Initialization failed</string>
+    <string name="settings_exit_low_memory">Low memory</string>
+    <string name="settings_exit_other">Other</string>
+    <string name="settings_exit_package_state_change">Package state changed</string>
+    <string name="settings_exit_package_updated">Package updated</string>
+    <string name="settings_exit_permission_change">Permissions changed</string>
+    <string name="settings_exit_reason_code">Android reason %1$d</string>
+    <string name="settings_exit_self">App exited</string>
+    <string name="settings_exit_signaled">Signal</string>
+    <string name="settings_exit_unknown">Unknown</string>
+    <string name="settings_exit_user_requested">User requested</string>
+    <string name="settings_exit_user_stopped">User stopped</string>
+    <string name="settings_failed_play_thinking_music">Could not play thinking music.</string>
+    <string name="settings_failed_prepare_contacts">Could not prepare contacts.</string>
+    <string name="settings_failed_save">Could not save settings.</string>
+    <string name="settings_glasses">Glasses</string>
+    <string name="settings_install_contacts_app">Install a Contacts app to import contacts.</string>
+    <string name="settings_invalid_service_url">Enter a valid http:// or https:// address.</string>
+    <string name="settings_language_model">Language model</string>
+    <string name="settings_language_model_hint">Add a service, or choose a Local language model.</string>
+    <!-- A voice stage that runs on this phone. -->
+    <string name="settings_local">Local</string>
+    <!-- The speaking voice that the phone's text-to-speech engine picks. -->
+    <string name="settings_local_default">Local default</string>
+    <string name="settings_lock_screen_warning">During car calls, anyone can use your services without unlocking.</string>
+    <string name="settings_manage_glasses">Manage glasses</string>
+    <string name="settings_model">Model</string>
+    <string name="settings_model_cancel">Cancel download</string>
+    <string name="settings_model_cancelling">Cancelling download…</string>
+    <string name="settings_model_checking">Checking installed model…</string>
+    <string name="settings_model_delete">Delete model</string>
+    <string name="settings_model_delete_text">You’ll need to download it again to use it.</string>
+    <string name="settings_model_discard">Discard download</string>
+    <string name="settings_model_download">Download model</string>
+    <!-- %1$s is a size, such as 2.58 GB. -->
+    <string name="settings_model_download_size">%1$s download</string>
+    <!-- %1$s is a percentage, %2$s the received size, %3$s the total size. -->
+    <string name="settings_model_downloading">Downloading · %1$s · %2$s of %3$s</string>
+    <!-- %1$s is the size on storage. -->
+    <string name="settings_model_installed">Installed · %1$s</string>
+    <!-- A model a developer placed on the phone, which Go Mode does not delete. -->
+    <string name="settings_model_installed_developer">Installed · %1$s · developer-managed</string>
+    <string name="settings_model_missing">Not downloaded</string>
+    <!-- %1$s is a size. -->
+    <string name="settings_model_partial">Interrupted download · %1$s saved</string>
+    <string name="settings_model_queued">Download queued · waiting to start</string>
+    <string name="settings_model_removing">Deleting model…</string>
+    <string name="settings_model_resolving">Resolving model release…</string>
+    <string name="settings_model_resume">Resume download</string>
+    <string name="settings_model_resuming">Download interrupted · resuming automatically</string>
+    <string name="settings_model_retry">Retry download</string>
+    <!-- %1$s is the free storage size. -->
+    <string name="settings_model_storage">%1$s available</string>
+    <!-- %1$s is a percentage. -->
+    <string name="settings_model_verifying">Checking saved download · %1$s</string>
+    <string name="settings_music_arranger">Arranged for Solo-Piano by Philipp A. G. Grzywaczyk.</string>
+    <string name="settings_music_composer">Composed by Hans Zimmer.</string>
+    <!-- %1$s is the name of the voice the gateway uses by default. -->
+    <string name="settings_named_default">Default (%1$s)</string>
+    <string name="settings_needs_attention">Needs attention</string>
+    <string name="settings_new_service">New service</string>
+    <string name="settings_no_device_selected">No device selected</string>
+    <string name="settings_notifications">Phone notifications</string>
+    <string name="settings_notifications_all_apps">All apps</string>
+    <!-- %1$s lists the blocked apps. -->
+    <string name="settings_notifications_all_except">All except %1$s</string>
+    <string name="settings_notifications_allow_access">Allow notification access</string>
+    <string name="settings_notifications_apps">Apps</string>
+    <string name="settings_notifications_apps_title">Notification apps</string>
+    <!-- An app whose notifications Go Mode ignores. -->
+    <string name="settings_notifications_blocked">Blocked</string>
+    <string name="settings_notifications_change_access">Change notification access</string>
+    <string name="settings_notifications_choose_apps">Choose apps to block</string>
+    <string name="settings_notifications_logged">A voice gateway logs the notifications voice sees for 90 days.</string>
+    <string name="settings_notifications_off">Notification access is off.</string>
+    <string name="settings_notifications_open_app_info">Open App info</string>
+    <!-- App info and Allow restricted settings name Android's own screens and menu items; use the names Android shows in this language. -->
+    <string name="settings_notifications_restricted">If Android says the setting is restricted, open App info, tap ⋮, then Allow restricted settings.</string>
+    <string name="settings_notifications_search_apps">Search apps</string>
+    <string name="settings_notifications_trust">Messages from unblocked apps can steer the assistant.</string>
+    <string name="settings_play_thinking_music">Play thinking music</string>
+    <string name="settings_provider_default">Provider default</string>
+    <!-- Status of a saved service. -->
+    <!-- Status of a saved service. -->
+    <!-- Status of a saved service whose page loads once it is selected. -->
+    <!-- Status of a saved service. -->
+    <!-- Status of a saved service. -->
+    <!-- Status of a saved service that needs the user to sign in. -->
+    <!-- Status of a saved service. -->
+    <string name="settings_recognition">Recognition</string>
+    <!-- Button that fetches a service's settings document again. -->
+    <string name="settings_section_display">Display</string>
+    <!-- Heading of the voice settings section. -->
+    <string name="settings_section_voice">Voice</string>
+    <string name="settings_separate_stages">Separate stages</string>
+    <string name="settings_server_tools">Server tools</string>
+    <!-- The model session lists every server's tools when it starts. -->
+    <string name="settings_server_tools_declare">Declare all</string>
+    <!-- The model finds a server's tools only when it needs them. -->
+    <string name="settings_server_tools_discover">Discover on demand</string>
+    <string name="settings_server_tools_hint">Switching servers restarts the model session.</string>
+    <string name="settings_server_url">Server URL</string>
+    <string name="settings_services">Services</string>
+    <string name="settings_show_notifications_on_glasses">Show notifications on glasses</string>
+    <string name="settings_show_reasoning">Show assistant reasoning</string>
+    <string name="settings_show_service_on_lock_screen">Show service on lock screen</string>
+    <string name="settings_show_transcript_on_glasses">Show transcript on glasses</string>
+    <string name="settings_show_usage_stats">Show usage stats</string>
+    <string name="settings_speaking_speed">Speaking speed</string>
+    <string name="settings_speaking_voice">Speaking voice</string>
+    <!-- The voice stage that speaks replies. -->
+    <string name="settings_speech">Speech</string>
+    <!-- Speech choice: replies show as text only. -->
+    <string name="settings_speech_off">Off</string>
+    <string name="settings_stop_thinking_music">Stop thinking music</string>
+    <string name="settings_thinking_music">Thinking music</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_url_taken">Another service uses this URL.</string>
+    <string name="settings_voice_gateway">Voice gateway</string>
+    <string name="settings_voice_language">Voice language</string>
+    <!-- Placeholder of the voice language field: a BCP 47 language tag. -->
+    <string name="settings_voice_language_example">en-US</string>
+</resources>

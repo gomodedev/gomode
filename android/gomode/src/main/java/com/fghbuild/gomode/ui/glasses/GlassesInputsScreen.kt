@@ -1,6 +1,7 @@
 // Compose screen for trying glasses input: the latest gestures, mirrored on the glasses, a recording, and the sensors.
 package com.fghbuild.gomode.ui.glasses
 
+import android.content.res.Resources
 import android.media.MediaPlayer
 import android.util.Log
 import androidx.activity.compose.BackHandler
@@ -35,14 +36,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeDeviceError
 import com.fghbuild.gomode.glasses.GLASSES_RECORDING_SECONDS
 import com.fghbuild.gomode.glasses.GlassesGesture
 import com.fghbuild.gomode.glasses.GlassesInput
@@ -73,10 +78,13 @@ internal fun GlassesInputsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Input events") },
+                title = { Text(stringResource(R.string.glasses_input_events)) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back")
+                        Icon(
+                            painterResource(R.drawable.ic_arrow_back),
+                            contentDescription = stringResource(R.string.shell_back),
+                        )
                     }
                 },
             )
@@ -106,14 +114,14 @@ private fun InputList(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            text = "Gestures do nothing else while this screen is open. The glasses show the same list.",
+            text = stringResource(R.string.glasses_inputs_intro),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 8.dp),
         )
         MicrophoneRecorder(owner)
         if (inputs.isEmpty()) {
-            Text("No input yet. Try a gesture.", style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.glasses_inputs_empty), style = MaterialTheme.typography.bodyMedium)
         }
         inputs.forEach { InputRow(it) }
     }
@@ -141,12 +149,10 @@ private fun SensorPanel(owner: GlassesOwner) {
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .testTag("gomode-glasses-sensors"),
     ) {
-        sensors?.report?.forEach { SensorRow(it.label, sensors.reading(it) ?: NO_READING) }
+        val resources = LocalResources.current
+        sensors?.report?.forEach { SensorRow(stringResource(it.label), sensors.reading(it, resources) ?: NO_READING) }
         batteries.forEach { battery ->
-            SensorRow(
-                "${battery.part.label} battery",
-                "${battery.percent}%" + if (battery.charging) ", charging" else "",
-            )
+            SensorRow(stringResource(battery.part.title), battery.level(resources))
         }
     }
 }
@@ -178,19 +184,32 @@ private fun SensorRow(
     }
 }
 
-// The reading of [sensor] as the panel shows it; null before its first.
-private fun GlassesSensors.reading(sensor: GlassesSensor): String? =
+// The reading of [sensor] as the panel shows it, in the language of [resources]; null before its first.
+private fun GlassesSensors.reading(
+    sensor: GlassesSensor,
+    resources: Resources,
+): String? =
     when (sensor) {
-        GlassesSensor.WORN -> worn?.let { if (it) "Yes" else "No" }
+        GlassesSensor.WORN -> {
+            worn?.let { resources.getString(if (it) R.string.glasses_sensor_yes else R.string.glasses_sensor_no) }
+        }
 
-        GlassesSensor.HEAD -> headUp?.let { if (it) "Up" else "Down" }
+        GlassesSensor.HEAD -> {
+            headUp?.let { resources.getString(if (it) R.string.glasses_sensor_up else R.string.glasses_sensor_down) }
+        }
 
-        GlassesSensor.ACCELEROMETER -> acceleration?.let { "x %+.2f  y %+.2f  z %+.2f g".format(it.x, it.y, it.z) }
+        GlassesSensor.ACCELEROMETER -> {
+            acceleration?.let { resources.getString(R.string.glasses_sensor_acceleration, it.x, it.y, it.z) }
+        }
 
         // Approximate: the unit is the firmware's, roughly a tenth of a lux.
-        GlassesSensor.LIGHT -> lux?.let { "≈ %.0f lx".format(it) }
+        GlassesSensor.LIGHT -> {
+            lux?.let { resources.getString(R.string.glasses_sensor_lux, it) }
+        }
 
-        GlassesSensor.HEADING -> heading?.let { "$it°" }
+        GlassesSensor.HEADING -> {
+            heading?.let { resources.getString(R.string.glasses_sensor_heading_degrees, it) }
+        }
     }
 
 // Records the glasses' microphone to a file that adb can pull; the log names its path. Play, shown once
@@ -204,6 +223,8 @@ private fun MicrophoneRecorder(owner: GlassesOwner) {
     var recording by remember { mutableStateOf(false) }
     var recorded by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
+    val resources = LocalResources.current
+    val recordingText = stringResource(R.string.glasses_recording)
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var playbackFailure by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) { onDispose { player?.release() } }
@@ -223,17 +244,25 @@ private fun MicrophoneRecorder(owner: GlassesOwner) {
                     recording = true
                     recorded = false
                     playbackFailure = null
-                    status = "Recording…"
+                    status = recordingText
                     scope.launch {
                         status =
                             try {
                                 val seconds = recordGlassesMicrophone(glasses.microphone, file)
                                 Log.i(TAG, "Saved %.1f s of the glasses microphone to %s".format(seconds, file))
                                 recorded = seconds > 0.0
-                                if (recorded) "Saved %.1f s".format(seconds) else NO_AUDIO
+                                if (recorded) {
+                                    resources.getString(R.string.glasses_recording_saved, seconds)
+                                } else {
+                                    resources.getString(R.string.glasses_recording_no_audio)
+                                }
                             } catch (e: IOException) {
                                 Log.w(TAG, "Glasses recording failed", e)
-                                "Recording failed: ${e.message}"
+                                UserText
+                                    .Failure(
+                                        R.string.glasses_failed_record,
+                                        e.describeDeviceError(),
+                                    ).resolve(resources)
                             } finally {
                                 recording = false
                             }
@@ -243,7 +272,10 @@ private fun MicrophoneRecorder(owner: GlassesOwner) {
                 modifier = Modifier.testTag("gomode-glasses-record"),
             ) {
                 Icon(painterResource(R.drawable.ic_mic), contentDescription = null, modifier = Modifier.size(18.dp))
-                Text("Record $GLASSES_RECORDING_SECONDS s", modifier = Modifier.padding(start = 8.dp))
+                Text(
+                    stringResource(R.string.glasses_record, GLASSES_RECORDING_SECONDS),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
             }
             if (recorded) {
                 val playing = player != null
@@ -254,7 +286,7 @@ private fun MicrophoneRecorder(owner: GlassesOwner) {
                         } else {
                             playbackFailure = null
                             player =
-                                play(file) { failure ->
+                                play(file, resources) { failure ->
                                     player = null
                                     playbackFailure = failure
                                 }
@@ -264,12 +296,16 @@ private fun MicrophoneRecorder(owner: GlassesOwner) {
                 ) {
                     Icon(
                         painterResource(if (playing) R.drawable.ic_stop else R.drawable.ic_play_arrow),
-                        contentDescription = if (playing) "Stop playback" else "Play recording",
+                        contentDescription =
+                            stringResource(
+                                if (playing) R.string.glasses_stop_playback else R.string.glasses_play_recording,
+                            ),
                     )
                 }
             }
         }
-        val shown = status ?: "Connect glasses with a microphone to record it.".takeIf { microphone == null }
+        val noMicrophone = stringResource(R.string.glasses_recording_no_microphone)
+        val shown = status ?: noMicrophone.takeIf { microphone == null }
         shown?.let {
             Text(
                 text = it,
@@ -290,9 +326,11 @@ private fun MicrophoneRecorder(owner: GlassesOwner) {
 }
 
 // Starts playing [file] and returns its player, which releases itself at the end; null when it cannot
-// start. [onEnd] runs once playback ends, with the failure's description or null after the last sample.
+// start. [onEnd] runs once playback ends, with the failure in the language of [resources] or null after
+// the last sample.
 private fun play(
     file: File,
+    resources: Resources,
     onEnd: (failure: String?) -> Unit,
 ): MediaPlayer? {
     val player = MediaPlayer()
@@ -304,7 +342,7 @@ private fun play(
     player.setOnErrorListener { it, what, extra ->
         Log.w(TAG, "Glasses recording playback failed: what $what, extra $extra")
         it.release()
-        onEnd("Playback failed: error $what, $extra.")
+        onEnd(resources.getString(R.string.glasses_failed_play))
         true
     }
     return try {
@@ -314,7 +352,7 @@ private fun play(
     } catch (e: IOException) {
         Log.w(TAG, "Glasses recording playback failed", e)
         player.release()
-        onEnd("Playback failed: ${e.message}")
+        onEnd(UserText.Failure(R.string.glasses_failed_play, e.describeDeviceError()).resolve(resources))
         null
     }
 }
@@ -329,7 +367,7 @@ private fun InputRow(input: GlassesInput) {
     ) {
         Icon(painterResource(input.event.gesture.icon()), contentDescription = null)
         Text(
-            text = input.event.label,
+            text = input.event.label(LocalResources.current),
             style = MaterialTheme.typography.bodyLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -370,8 +408,6 @@ private const val TAG = "GoModeGlasses"
 
 // One file, replaced by each recording, so `adb pull` always finds the latest at the same path.
 private const val RECORDING_FILE = "glasses-microphone.wav"
-
-private const val NO_AUDIO = "No audio came from the glasses."
 
 private const val NO_READING = "—"
 

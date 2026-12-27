@@ -13,8 +13,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.IntentSender
 import android.content.pm.PackageManager
+import android.content.res.Resources
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
 import com.fghbuild.eveng2.G2ArmConnector
 import com.fghbuild.eveng2.G2Glasses
@@ -23,6 +25,9 @@ import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeDeviceError
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.sdk.v1.Display
 import com.fghbuild.gomode.sdk.v1.InputDevice
@@ -90,17 +95,19 @@ internal const val GLASSES_INPUT_HISTORY = 20
 /** The glasses connection as the glasses screen and the link notification show it. */
 internal sealed interface GlassesLink {
     /** The state in a word or two, as a screen reader says it, such as "Reconnecting". */
-    val label: String
+    @get:StringRes
+    val label: Int
         get() =
             when (this) {
-                Disconnected -> "Not connected"
-                Connecting -> "Connecting"
-                is Connected -> "Connected"
-                is Reconnecting -> "Reconnecting"
+                Disconnected -> R.string.glasses_link_disconnected
+                Connecting -> R.string.glasses_link_connecting
+                is Connected -> R.string.glasses_link_connected
+                is Reconnecting -> R.string.glasses_link_reconnecting
             }
 
     /** What the user can do about the link, or null when [label] says it all. */
-    val guidance: String?
+    @get:StringRes
+    val guidance: Int?
         get() =
             when (this) {
                 Disconnected, is Connected -> {
@@ -108,13 +115,13 @@ internal sealed interface GlassesLink {
                 }
 
                 Connecting -> {
-                    "Waiting for pairing or connection"
+                    R.string.glasses_link_waiting
                 }
 
                 is Reconnecting -> {
                     when (problem) {
-                        GlassesProblem.UNREACHABLE -> "Not reachable. Turn them on and keep them close. Retrying."
-                        GlassesProblem.UNRESPONSIVE -> "Stopped responding. Retrying."
+                        GlassesProblem.UNREACHABLE -> R.string.glasses_link_unreachable
+                        GlassesProblem.UNRESPONSIVE -> R.string.glasses_link_unresponsive
                     }
                 }
             }
@@ -132,12 +139,21 @@ internal sealed interface GlassesLink {
         val screenFit: ScreenFit,
         val input: InputDevice?,
     ) : GlassesLink {
+        // The voiceImage built last, for the status text it measured.
+        private var builtVoiceImage: GlassesVoiceImage? = null
+
         /**
-         * The voice image's layout on [display], or null when it draws no images. The connection builds it
-         * once for the owner, which draws it, and the transcript, which fits the conversation to it; both run
-         * on the main thread, as its paints measure for one thread at a time.
+         * The voice image's layout on [display], or null when it draws no images. It is built once per
+         * language of [resources], whose "Listening…" sizes its status row, for the owner, which draws it,
+         * and the transcript, which fits the conversation to it; both run on the main thread, as its paints
+         * measure for one thread at a time.
          */
-        val voiceImage: GlassesVoiceImage? = if (display.drawsImages) GlassesVoiceImage(display) else null
+        fun voiceImage(resources: Resources): GlassesVoiceImage? {
+            if (!display.drawsImages) return null
+            val listening = resources.getString(R.string.voice_activity_listening)
+            return builtVoiceImage?.takeIf { it.listening == listening }
+                ?: GlassesVoiceImage(display, listening).also { builtVoiceImage = it }
+        }
     }
 
     /** The connection ended or failed with [problem]; the owner tries again on its own. */
@@ -169,13 +185,13 @@ internal data class GlassesState(
     val saved: GlassesDevice? = null,
     val autoConnect: Boolean = false,
     // A failure that stopped scanning or prevented a connection attempt.
-    val error: String? = null,
+    val error: UserText? = null,
     // Whether GlassesOwner.toggleLogo keeps the Go Mode logo up on the glasses.
     val logoPinned: Boolean = false,
     // The connected glasses' GlassesDisplay.batteries; empty without a connection.
     val batteries: List<GlassesBattery> = emptyList(),
     // Why Android will not wake Go Mode for the saved glasses, from GlassesOwner.associate's last request.
-    val wakeProblem: String? = null,
+    val wakeProblem: UserText? = null,
     // Android's companion consent dialog, until the glasses screen launches it; see GlassesOwner.associate.
     val consent: IntentSender? = null,
 )
@@ -245,6 +261,9 @@ internal class GlassesOwner(
     val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val appContext = context.applicationContext
+
+    /** Resolves the text that the glasses show in the phone's current locale. */
+    val resources: Resources get() = appContext.resources
 
     // TODO(hardware): move off the main thread the work that skips 40 to 50 frames as a voice
     // call starts with Even G2 glasses linked; this scope's link coroutines share that thread.
@@ -448,8 +467,7 @@ internal class GlassesOwner(
                     },
                 ) {
                     if (associateJob === request) {
-                        val problem = appContext.getString(R.string.glasses_wake_problem)
-                        mutableState.update { it.copy(wakeProblem = problem) }
+                        mutableState.update { it.copy(wakeProblem = userText(R.string.glasses_wake_problem)) }
                     }
                 }
             }
@@ -699,7 +717,7 @@ internal class GlassesOwner(
     }
 
     private fun record(event: GlassesEvent) {
-        Log.i(GLASSES_LOG_TAG, "Glasses input: ${event.label}")
+        Log.i(GLASSES_LOG_TAG, "Glasses input: $event")
         val shown = GlassesInput(clock(), event)
         mutableInputs.update { (listOf(shown) + it).take(GLASSES_INPUT_HISTORY) }
     }
@@ -748,7 +766,8 @@ internal class GlassesOwner(
             scope.launch {
                 merge(halos, g2Pairs)
                     .catch { error ->
-                        mutableState.update { it.copy(scanning = false, error = error.message ?: "Scan failed") }
+                        val failure = UserText.Failure(R.string.glasses_failed_scan, error.describeDeviceError())
+                        mutableState.update { it.copy(scanning = false, error = failure) }
                     }.collect { item ->
                         val key = item.device.key()
                         mutableState.update { current ->
@@ -774,7 +793,7 @@ internal class GlassesOwner(
      */
     fun connect(device: GlassesDevice) {
         if (!hasConnectPermission()) {
-            mutableState.update { it.copy(error = "Allow Nearby devices to connect to glasses") }
+            mutableState.update { it.copy(error = userText(R.string.glasses_error_nearby_devices)) }
             return
         }
         val open: suspend (background: Boolean) -> GlassesDisplay =
@@ -787,7 +806,7 @@ internal class GlassesOwner(
                                 .adapter
                                 ?.getRemoteDevice(device.address)
                     if (bluetooth == null) {
-                        mutableState.update { it.copy(error = "Bluetooth is not available") }
+                        mutableState.update { it.copy(error = userText(R.string.glasses_error_no_bluetooth)) }
                         return
                     }
                     { background -> HaloGlasses.connect(appContext, halo, bluetooth, background) }
@@ -873,7 +892,8 @@ internal class GlassesOwner(
                 }
             if (ending.permanent) {
                 currentCoroutineContext().ensureActive()
-                mutableState.update { it.copy(link = GlassesLink.Disconnected, error = ending.message) }
+                val failure = ending.userMessage ?: UserText.Failure(R.string.glasses_failed_connect, null)
+                mutableState.update { it.copy(link = GlassesLink.Disconnected, error = failure) }
                 return
             }
             // A disconnect or a switch to other glasses cancels this link; it must not report a retry.
@@ -989,9 +1009,10 @@ internal class GlassesOwner(
         val width = glasses.description.width
         val height = glasses.description.height
         val animate = ValueAnimator.areAnimatorsEnabled()
+        val greeting = resources.getString(R.string.glasses_greeting)
         val steps =
             when (played) {
-                LogoAnimation.GREETING -> greetingSteps(images, width, height, animate)
+                LogoAnimation.GREETING -> greetingSteps(images, width, height, animate, greeting)
                 LogoAnimation.FAREWELL -> farewellSteps(images, width, height, animate)
             }
         try {
@@ -1003,7 +1024,7 @@ internal class GlassesOwner(
                 coroutineScope {
                     val waiting =
                         if (animate) {
-                            val loop = waitingSteps(images, width, height)
+                            val loop = waitingSteps(images, width, height, greeting)
                             launch {
                                 while (true) {
                                     for (step in loop) {
@@ -1038,7 +1059,7 @@ internal class GlassesOwner(
     ) = coroutineScope {
         val images = glasses as? GlassesImageDisplay
         // Image glasses with the layout of their voice image.
-        val voice = images?.let { display -> link.voiceImage?.let { display to it } }
+        val voice = images?.let { display -> link.voiceImage(resources)?.let { display to it } }
         // Counts the minutes that started while the glasses showed the voice image.
         val ticks = MutableStateFlow(0L)
         // Whether the glasses show the voice image now.
@@ -1069,7 +1090,7 @@ internal class GlassesOwner(
             }
         combine(frame, animation, notice, notification, aside) { frame, animation, notice, phone, (inputs, tick) ->
             when {
-                inputs != null -> Drawn(GlassesFrame.Text(inspectionText(inputs, glasses.screenFit)))
+                inputs != null -> Drawn(GlassesFrame.Text(inspectionText(inputs, glasses.screenFit, resources)))
                 notice != null -> Drawn(GlassesFrame.Text(notice.message), notice)
                 phone != null -> Drawn(phone.frame, notification = phone)
                 else -> drawnWithTick(animation ?: frame, tick)
@@ -1119,7 +1140,7 @@ internal class GlassesOwner(
 
     // Last, so every property notify reads exists: the glasses draw each problem the shell's voice list gains.
     init {
-        scope.launch { showVoiceIssues(voiceIssues.state, ::notify) }
+        scope.launch { showVoiceIssues(voiceIssues.state, { resources }, ::notify) }
         scope.launch {
             activeVoiceObservers
                 .map { it.isNotEmpty() }

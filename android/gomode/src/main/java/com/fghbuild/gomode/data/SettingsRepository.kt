@@ -60,6 +60,9 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.fghbuild.eveng2.G2Arm
 import com.fghbuild.eveng2.G2Pair
 import com.fghbuild.eveng2.G2Side
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeStorageError
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -387,7 +390,7 @@ sealed interface SettingsLoadState {
     data object Ready : SettingsLoadState
 
     data class Failed(
-        val message: String,
+        val message: UserText,
     ) : SettingsLoadState
 }
 
@@ -512,7 +515,12 @@ class SettingsRepository(
                 )
             }.catch {
                 emit(
-                    SettingsState(loadState = SettingsLoadState.Failed("Unable to read saved settings: ${it.message}")),
+                    SettingsState(
+                        loadState =
+                            SettingsLoadState.Failed(
+                                UserText.Failure(R.string.failed_read_settings, it.describeStorageError()),
+                            ),
+                    ),
                 )
             }.stateIn(scope, SharingStarted.Eagerly, SettingsState())
 

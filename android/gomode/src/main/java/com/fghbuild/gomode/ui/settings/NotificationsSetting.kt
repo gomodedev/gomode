@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -80,30 +81,26 @@ internal fun NotificationsSetting(
     var choosing by rememberSaveable { mutableStateOf(false) }
 
     Text(
-        "Phone notifications",
+        stringResource(R.string.settings_notifications),
         style = MaterialTheme.typography.titleMedium,
         modifier = Modifier.semantics { heading() },
     )
     Text(
-        if (granted) {
-            "A voice gateway logs the notifications voice sees for 90 days."
-        } else {
-            "Notification access is off."
-        },
+        stringResource(if (granted) R.string.settings_notifications_logged else R.string.settings_notifications_off),
         modifier = Modifier.testTag("gomode-notifications-status"),
     )
     if (granted) {
         TextButton(
             onClick = { openAccessSettings(context, component) },
             modifier = Modifier.testTag("gomode-notifications-access"),
-        ) { Text("Change notification access") }
+        ) { Text(stringResource(R.string.settings_notifications_change_access)) }
     } else {
         Button(
             onClick = { openAccessSettings(context, component) },
             modifier = Modifier.testTag("gomode-notifications-access"),
-        ) { Text("Allow notification access") }
+        ) { Text(stringResource(R.string.settings_notifications_allow_access)) }
         Text(
-            "If Android says the setting is restricted, open App info, tap ⋮, then Allow restricted settings.",
+            stringResource(R.string.settings_notifications_restricted),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -117,7 +114,7 @@ internal fun NotificationsSetting(
                 )
             },
             modifier = Modifier.testTag("gomode-notifications-app-info"),
-        ) { Text("Open App info") }
+        ) { Text(stringResource(R.string.settings_notifications_open_app_info)) }
     }
     val blockedLabels =
         remember(context, settings.notificationBlockedApps) {
@@ -128,7 +125,11 @@ internal fun NotificationsSetting(
     ListItem(
         supportingContent = {
             Text(
-                if (blockedLabels.isEmpty()) "All apps" else "All except ${blockedLabels.joinToString()}",
+                if (blockedLabels.isEmpty()) {
+                    stringResource(R.string.settings_notifications_all_apps)
+                } else {
+                    stringResource(R.string.settings_notifications_all_except, blockedLabels.joinToString())
+                },
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("gomode-notification-apps-summary"),
@@ -140,14 +141,17 @@ internal fun NotificationsSetting(
                 enabled = settings.loadState == SettingsLoadState.Ready,
                 modifier = Modifier.testTag("gomode-notification-apps"),
             ) {
-                Icon(painterResource(R.drawable.ic_settings), contentDescription = "Choose apps to block")
+                Icon(
+                    painterResource(R.drawable.ic_settings),
+                    contentDescription = stringResource(R.string.settings_notifications_choose_apps),
+                )
             }
         },
     ) {
-        Text("Apps")
+        Text(stringResource(R.string.settings_notifications_apps))
     }
     Text(
-        "Messages from unblocked apps can steer the assistant.",
+        stringResource(R.string.settings_notifications_trust),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.testTag("gomode-notification-apps-trust"),
@@ -204,13 +208,13 @@ private fun NotificationAppsDialog(
         onDismissRequest = onDismiss,
         // Dialogs open their own window, which does not inherit the screen's flag.
         modifier = Modifier.semantics { testTagsAsResourceId = true },
-        title = { Text("Notification apps") },
+        title = { Text(stringResource(R.string.settings_notifications_apps_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = filter,
                     onValueChange = { filter = it },
-                    placeholder = { Text("Search apps") },
+                    placeholder = { Text(stringResource(R.string.settings_notifications_search_apps)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("gomode-notification-apps-search"),
                 )
@@ -241,7 +245,7 @@ private fun NotificationAppsDialog(
                                     Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     if (isBlocked) {
                                         Text(
-                                            "Blocked",
+                                            stringResource(R.string.settings_notifications_blocked),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -256,7 +260,7 @@ private fun NotificationAppsDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.testTag("gomode-notification-apps-done")) {
-                Text("Done")
+                Text(stringResource(R.string.settings_done))
             }
         },
     )

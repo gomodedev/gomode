@@ -49,6 +49,7 @@
 // wearer reads each problem the phone lists, of a car call only its fixed messages.
 package com.fghbuild.gomode.glasses
 
+import android.content.res.Resources
 import android.util.Log
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.sdk.v1.Widget
@@ -64,6 +65,7 @@ import com.fghbuild.gomode.voice.VoiceIssuesState
 import com.fghbuild.gomode.voice.VoiceSessionController
 import com.fghbuild.gomode.voice.VoiceState
 import com.fghbuild.gomode.voice.heldUserContent
+import com.fghbuild.gomode.voice.shownText
 import com.fghbuild.gomode.voice.voiceActivity
 import com.fghbuild.gomode.voice.voiceStatusText
 import kotlinx.coroutines.CancellationException
@@ -112,7 +114,6 @@ internal const val GLASSES_INPUT_QUEUE = 2
 // Swipes that scroll held text: a few in a burst, which the screens take as they come.
 private const val SCROLL_BUFFER = 8
 
-private const val USER_LABEL = "You: "
 private const val ELLIPSIS = "…"
 private val WHITESPACE = Regex("\\s+")
 
@@ -134,24 +135,30 @@ private fun VoiceState.hasSpokenText(): Boolean = spokenDraft != null || transcr
  */
 internal fun glassesVoiceText(
     state: VoiceState,
+    resources: Resources,
     transcriptOn: Boolean,
     screen: GlassesLink.Connected,
     pin: GlassesPin?,
 ): GlassesFrame.Text {
-    val status = glassesStatus(state)
+    val status = glassesStatus(state, resources)
     val shownPin = pin?.takeIf { it.screen == screen }
     if (!transcriptOn) return GlassesFrame.Text("", status, pin = shownPin)
     val fits: (String) -> Boolean =
-        screen.voiceImage?.fits(status, shownPin != null)
+        screen.voiceImage(resources)?.fits(status, shownPin != null)
             ?: { screen.screenFit.fits(GlassesFrame.Text(it, status, pin = shownPin).shownText) }
-    val text = fitNewest(newestTurns(state), fits)
+    val text = fitNewest(newestTurns(state, resources), resources.getString(R.string.glasses_transcript_user, ""), fits)
     // Without words, the frame equals the status line alone, so a change that shows nothing new sends nothing.
     return GlassesFrame.Text(text, status, VoiceWords.of(state).takeIf { text.isNotEmpty() }, shownPin)
 }
 
 // The status line of [state] and its icon, as GlassesVoiceImage.kt lists them.
-private fun glassesStatus(state: VoiceState): GlassesStatus {
-    state.connectStatus?.takeUnless { state.connected }?.let { return GlassesStatus(it, R.drawable.ic_cached) }
+private fun glassesStatus(
+    state: VoiceState,
+    resources: Resources,
+): GlassesStatus {
+    state.connectStatus?.takeUnless { state.connected }?.let {
+        return GlassesStatus(it.text.resolve(resources), R.drawable.ic_cached)
+    }
     val icon =
         when (voiceActivity(state)) {
             VoiceActivity.CALLING_TOOL -> R.drawable.ic_build
@@ -161,7 +168,7 @@ private fun glassesStatus(state: VoiceState): GlassesStatus {
             VoiceActivity.MUTED -> R.drawable.ic_mic_off
             VoiceActivity.LISTENING -> R.drawable.ic_mic
         }
-    return GlassesStatus(voiceStatusText(state), icon)
+    return GlassesStatus(voiceStatusText(state, resources), icon)
 }
 
 // The source of a voice frame: what changes when the shown words do, and nothing else. A transcript
@@ -183,7 +190,10 @@ private data class VoiceWords(
 // The spoken turns of [state] from the newest, each the lines of one speaker in a row joined by spaces.
 // A gateway draft is the user's newest utterance; device recognition keeps its draft in the transcript.
 // Lazy, so a long conversation costs only the turns that fit.
-private fun newestTurns(state: VoiceState): Sequence<Pair<TranscriptSpeaker, String>> =
+private fun newestTurns(
+    state: VoiceState,
+    resources: Resources,
+): Sequence<Pair<TranscriptSpeaker, String>> =
     sequence {
         val draft = state.spokenDraft
         val spoken =
@@ -191,7 +201,7 @@ private fun newestTurns(state: VoiceState): Sequence<Pair<TranscriptSpeaker, Str
                 .asReversed()
                 .asSequence()
                 .filter { it.spoken }
-                .map { it.speaker to it.text }
+                .map { it.speaker to it.shownText(resources) }
         var speaker: TranscriptSpeaker? = null
         val parts = ArrayDeque<String>()
         for ((next, text) in listOfNotNull(draft?.let { TranscriptSpeaker.USER to it }).asSequence() + spoken) {
@@ -206,14 +216,15 @@ private fun newestTurns(state: VoiceState): Sequence<Pair<TranscriptSpeaker, Str
     }
 
 // Adds [turns], newest first, above one another while [fits] says the screen shows them whole; the
-// oldest one shown may be cut.
+// oldest one shown may be cut. The user's turns start with [userLabel], such as "You: ".
 private fun fitNewest(
     turns: Sequence<Pair<TranscriptSpeaker, String>>,
+    userLabel: String,
     fits: (String) -> Boolean,
 ): String {
     var shown = ""
     for ((speaker, text) in turns) {
-        val label = if (speaker == TranscriptSpeaker.USER) USER_LABEL else ""
+        val label = if (speaker == TranscriptSpeaker.USER) userLabel else ""
         val whole = above(label + text, shown)
         if (fits(whole)) {
             shown = whole
@@ -338,6 +349,7 @@ private fun UserContent.drawnOn(screen: GlassesLink.Connected): Boolean =
 // What the glasses show for [state], with [widget] beside the clock of a voice image.
 private fun glassesView(
     state: VoiceState,
+    resources: Resources,
     widget: GlassesWidget?,
     transcriptOn: Boolean,
     screen: GlassesLink.Connected?,
@@ -353,8 +365,8 @@ private fun glassesView(
         }
 
         phase == VoicePhase.READY -> {
-            val frame = glassesVoiceText(state, transcriptOn, screen, pin)
-            GlassesView.Voice(if (screen.voiceImage != null) frame.copy(widget = widget) else frame)
+            val frame = glassesVoiceText(state, resources, transcriptOn, screen, pin)
+            GlassesView.Voice(if (screen.voiceImage(resources) != null) frame.copy(widget = widget) else frame)
         }
 
         else -> {
@@ -500,6 +512,7 @@ internal suspend fun followCallOnGlasses(
             if (voice != null) {
                 showVoiceTranscript(
                     voice.state,
+                    glasses.resources,
                     voice.widget,
                     transcriptOn,
                     glasses.screen,
@@ -547,6 +560,7 @@ internal fun voicePhases(states: Flow<VoiceState>): Flow<VoicePhase> =
 @OptIn(ExperimentalCoroutinesApi::class) // flatMapLatest restarts a held text's screens on each change.
 internal suspend fun showVoiceTranscript(
     voice: Flow<VoiceState>,
+    resources: Resources,
     widget: StateFlow<Widget?>,
     transcriptOn: Flow<Boolean>,
     screen: Flow<GlassesLink.Connected?>,
@@ -574,7 +588,7 @@ internal suspend fun showVoiceTranscript(
             val drawn = combine(state, widget.map { it?.let(::glassesWidget) }, pin, ::Triple)
             combine(drawn, transcriptOn, glasses, answered, voicePhases(state)) { shown, on, link, held, phase ->
                 val (now, items, pinned) = shown
-                glassesView(now, items, on, link, pinned, held, phase)
+                glassesView(now, resources, items, on, link, pinned, held, phase)
             }.distinctUntilChanged()
                 .flatMapLatest { frames(it, scrolls) }
                 .conflate()
@@ -603,13 +617,14 @@ internal suspend fun showVoiceTranscript(
  */
 internal suspend fun showVoiceIssues(
     issues: Flow<VoiceIssuesState>,
+    resources: () -> Resources,
     notify: (String) -> Unit,
 ) {
     // Ids of drawn problems that still exist, whether listed or not.
     var drawn = emptySet<Long>()
     issues.collect { state ->
         val gained = state.listed.filter { it.id !in drawn && (!it.key.carCall || it.key.fixedMessage) }
-        if (gained.isNotEmpty()) notify(gained.joinToString("\n") { it.message })
+        if (gained.isNotEmpty()) notify(gained.joinToString("\n") { it.message.resolve(resources()) })
         val current = drawn + gained.map { it.id }
         drawn = state.entries.mapNotNullTo(mutableSetOf()) { entry -> entry.id.takeIf { it in current } }
     }

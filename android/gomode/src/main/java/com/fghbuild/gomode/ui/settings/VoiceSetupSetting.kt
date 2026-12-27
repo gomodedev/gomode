@@ -32,6 +32,7 @@
 package com.fghbuild.gomode.ui.settings
 
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -60,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fghbuild.gomode.R
@@ -75,9 +77,14 @@ import com.fghbuild.gomode.data.SpeechStage
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
-import com.fghbuild.gomode.service.FailureCause
-import com.fghbuild.gomode.service.ServiceFailure
-import com.fghbuild.gomode.service.toServiceFailure
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeServiceFailure
+import com.fghbuild.gomode.errors.describeStorageError
+import com.fghbuild.gomode.errors.recovers
+import com.fghbuild.gomode.errors.retry
+import com.fghbuild.gomode.errors.text
 import com.fghbuild.gomode.ui.FailureDetails
 import com.fghbuild.gomode.voice.GatewayVoiceChoices
 import com.fghbuild.gomode.voice.ResolvedVoiceSetup
@@ -112,20 +119,23 @@ private sealed interface ChoiceDiscovery {
         val choices: GatewayVoiceChoices,
     ) : ChoiceDiscovery
 
+    /** [invalid] words why the gateway's catalog failed validation; Details shows it in the current locale. */
     data class Failed(
-        val failure: ServiceFailure,
+        val failure: ErrorDescription,
+        val invalid: UserText? = null,
     ) : ChoiceDiscovery
 }
 
 /** The setup controls that own a save failure, each a settings field of the voice issue list. */
 private enum class SetupControl(
-    val noun: String,
+    /** The sentence naming the failed save; the failure's cause follows it. */
+    @param:StringRes val saveFailed: Int,
     val key: VoiceIssueKey,
 ) {
-    SETUP("voice setup", VoiceIssueKey.SAVE_SETUP_MODE),
-    RECOGNITION("recognition", VoiceIssueKey.SAVE_RECOGNITION),
-    MODEL("model", VoiceIssueKey.SAVE_LANGUAGE_MODEL),
-    SPEECH("speech", VoiceIssueKey.SAVE_SPEECH),
+    SETUP(R.string.failed_save_voice_setup, VoiceIssueKey.SAVE_SETUP_MODE),
+    RECOGNITION(R.string.failed_save_recognition, VoiceIssueKey.SAVE_RECOGNITION),
+    MODEL(R.string.failed_save_language_model, VoiceIssueKey.SAVE_LANGUAGE_MODEL),
+    SPEECH(R.string.failed_save_speech, VoiceIssueKey.SAVE_SPEECH),
 }
 
 /**
@@ -177,11 +187,11 @@ private class SetupEditor(
     val origin: VoiceIssueOrigin.Setup,
     val save: (SetupControl, suspend () -> Unit) -> Unit,
 ) {
-    fun failure(control: SetupControl): String? = issues.message(control.key, origin)
+    fun failure(control: SetupControl): UserText? = issues.message(control.key, origin)
 
     /** The resolution failure that belongs to [stage], or to the model when null. */
-    fun resolutionError(stage: SpeechStage?): String? =
-        (resolution?.exceptionOrNull() as? VoiceSetupException)?.takeIf { it.stage == stage }?.message
+    fun resolutionError(stage: SpeechStage?): UserText? =
+        (resolution?.exceptionOrNull() as? VoiceSetupException)?.takeIf { it.stage == stage }?.text
 
     fun explicit(saved: SavedVoiceSetup): SavedVoiceSetup = explicitSetup(saved, choices, noService)
 
@@ -214,7 +224,7 @@ internal fun VoiceSetupSetting(
     // The active service's settings once the shell fetched them; discovery waits for them.
     serviceSettings: ServiceSettings?,
     // The cause the active service's card states, if any.
-    serviceFailure: FailureCause?,
+    serviceFailure: ErrorCause?,
     languageSetting: @Composable () -> Unit,
     // The remaining voice settings, so the gateway's identity ends the section.
     otherSettings: @Composable () -> Unit,
@@ -252,7 +262,7 @@ internal fun VoiceSetupSetting(
         val url = voiceGatewayURL(settings.activeServiceURL, service)
         gatewayURL = url
         if (url == null) {
-            discovery = ChoiceDiscovery.Failed(ServiceFailure(FailureCause.NO_VOICE))
+            discovery = ChoiceDiscovery.Failed(ErrorDescription(ErrorCause.NO_VOICE))
             return@LaunchedEffect
         }
         try {
@@ -275,14 +285,13 @@ internal fun VoiceSetupSetting(
             throw e
         } catch (e: Exception) {
             // A catalog that fails validation is one this version cannot use.
-            val failure =
+            discovery =
                 if (e is VoiceSetupException) {
-                    ServiceFailure(FailureCause.INCOMPATIBLE, e.message)
+                    ChoiceDiscovery.Failed(ErrorDescription(ErrorCause.INCOMPATIBLE), e.text)
                 } else {
-                    e.toServiceFailure()
+                    ChoiceDiscovery.Failed(e.describeServiceFailure())
                 }
-            Log.w(TAG, "Voice choices failed (${failure.cause}): ${failure.detail}")
-            discovery = ChoiceDiscovery.Failed(failure)
+            Log.w(TAG, "Voice choices failed", e)
         }
     }
     val choices = (discovery as? ChoiceDiscovery.Ready)?.choices
@@ -340,7 +349,11 @@ internal fun VoiceSetupSetting(
                     } catch (e: Exception) {
                         // Display failed persistence under the control that made it.
                         issues.resolve(*others.toTypedArray())
-                        issues.raise(control.key, "Unable to save ${control.noun}: ${e.message}", origin)
+                        issues.raise(
+                            control.key,
+                            UserText.Failure(control.saveFailed, e.describeStorageError()),
+                            origin,
+                        )
                     } finally {
                         saving = false
                     }
@@ -355,7 +368,7 @@ internal fun VoiceSetupSetting(
         allInOneAvailable = choices?.setupChoices(VoiceSetupKind.ALL_IN_ONE).orEmpty().isNotEmpty(),
         // An unresolved followed setup has no explicit setup for a pick to save.
         enabled = editor.enabled && mode != null,
-        error = editor.failure(SetupControl.SETUP),
+        error = editor.failure(SetupControl.SETUP)?.text(),
     ) { target -> editor.edit(SetupControl.SETUP) { it.copy(preference = it.preference.copy(mode = target)) } }
     when (mode) {
         null -> {
@@ -372,7 +385,7 @@ internal fun VoiceSetupSetting(
                 // All-in-one runs on a gateway; Separate stages stays available for local speech.
                 noService -> {
                     Text(
-                        "Add a service to use All-in-one.",
+                        stringResource(R.string.settings_all_in_one_no_service),
                         modifier = Modifier.testTag("gomode-all-in-one-no-service"),
                     )
                     languageSetting()
@@ -411,7 +424,7 @@ private fun VoiceGatewayIdentity(
     version: String?,
 ) {
     Column(Modifier.fullSpan(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Voice gateway", style = MaterialTheme.typography.labelLarge)
+        Text(stringResource(R.string.settings_voice_gateway), style = MaterialTheme.typography.labelLarge)
         SelectionContainer {
             Text(
                 listOfNotNull(url, version).joinToString(" · "),
@@ -431,7 +444,11 @@ private fun SetupSegments(
     error: String?,
     onSelect: (VoiceSetupMode) -> Unit,
 ) {
-    val options = listOf(VoiceSetupMode.ALL_IN_ONE to "All-in-one", VoiceSetupMode.SEPARATE_STAGES to "Separate stages")
+    val options =
+        listOf(
+            VoiceSetupMode.ALL_IN_ONE to R.string.settings_all_in_one,
+            VoiceSetupMode.SEPARATE_STAGES to R.string.settings_separate_stages,
+        )
     // Bounded like a field, as on the web, when the grid spans a wide screen.
     Column(Modifier.fullSpan().widthIn(max = 448.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         // A label that wraps at large text sizes keeps both segments the same height.
@@ -443,7 +460,7 @@ private fun SetupSegments(
                     shape = SegmentedButtonDefaults.itemShape(index, options.size),
                     // All-in-one needs a gateway native audio model; on-device stages need none.
                     enabled = enabled && (option != VoiceSetupMode.ALL_IN_ONE || allInOneAvailable || mode == option),
-                    label = { Text(label) },
+                    label = { Text(stringResource(label)) },
                     modifier =
                         Modifier.fillMaxHeight().testTag(
                             if (option == VoiceSetupMode.ALL_IN_ONE) {
@@ -470,25 +487,28 @@ private fun SetupSegments(
 private fun DiscoveryStatus(
     discovery: ChoiceDiscovery,
     serviceID: String?,
-    serviceFailure: FailureCause?,
+    serviceFailure: ErrorCause?,
     enabled: Boolean,
     onRetry: () -> Unit,
 ) {
     when (discovery) {
         ChoiceDiscovery.Loading -> {
-            Text("Loading voice choices…", modifier = Modifier.fullSpan().testTag("gomode-voice-choices-loading"))
+            Text(
+                stringResource(R.string.settings_choices_loading),
+                modifier = Modifier.fullSpan().testTag("gomode-voice-choices-loading"),
+            )
         }
 
         // Waiting promises nothing while the card states a failure that only a change elsewhere clears.
         ChoiceDiscovery.AwaitingService -> {
             if (serviceFailure?.recovers == false) {
                 Text(
-                    "Voice choices are unavailable.",
+                    stringResource(R.string.settings_choices_unavailable),
                     modifier = Modifier.fullSpan().testTag("gomode-voice-choices-unavailable"),
                 )
             } else {
                 Text(
-                    "Voice choices load once Go Mode reaches the service.",
+                    stringResource(R.string.settings_choices_awaiting_service),
                     modifier = Modifier.fullSpan().testTag("gomode-voice-choices-awaiting-service"),
                 )
             }
@@ -499,7 +519,7 @@ private fun DiscoveryStatus(
             Column(Modifier.fullSpan()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        failure.cause.summary,
+                        UserText.Failure(R.string.failed_load_voice_choices, failure).text(),
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.weight(1f, fill = false).testTag("gomode-voice-choice-error"),
                     )
@@ -511,12 +531,16 @@ private fun DiscoveryStatus(
                         ) {
                             Icon(
                                 painterResource(R.drawable.ic_refresh),
-                                contentDescription = "Retry loading voice choices",
+                                contentDescription = stringResource(R.string.settings_choices_retry),
                             )
                         }
                     }
                 }
-                FailureDetails(failure, serviceID, tag = "gomode-voice-choice-details")
+                FailureDetails(
+                    failure.detail ?: discovery.invalid?.text(),
+                    listOf(failure.cause, serviceID),
+                    tag = "gomode-voice-choice-details",
+                )
             }
         }
 
@@ -535,10 +559,12 @@ private fun AllInOneSetting(
     val resolved = editor.resolution?.getOrNull()
     val selectedID = editor.choice?.id
     SettingsChips(
-        label = "Model",
+        label = stringResource(R.string.settings_model),
         enabled = editor.enabled,
         tag = "gomode-voice-model",
-        error = editor.failure(SetupControl.MODEL) ?: editor.resolution?.exceptionOrNull()?.message,
+        error =
+            (editor.failure(SetupControl.MODEL) ?: (editor.resolution?.exceptionOrNull() as? VoiceSetupException)?.text)
+                ?.text(),
         errorTag = "gomode-voice-model-error",
     ) {
         listed.forEach { choice ->
@@ -610,13 +636,13 @@ private fun LanguageModelPicker(editor: SetupEditor) {
     val listed = choices?.setupChoices(VoiceSetupKind.SEPARATE_STAGES).orEmpty()
     val gatewayID = editor.choice?.id ?: shown.gateway.separateStagesChoiceID
     SettingsChips(
-        label = "Language model",
+        label = stringResource(R.string.settings_language_model),
         enabled = editor.enabled,
         tag = "gomode-language-model",
-        error = editor.failure(SetupControl.MODEL) ?: editor.resolutionError(null),
+        error = (editor.failure(SetupControl.MODEL) ?: editor.resolutionError(null))?.text(),
         errorTag = "gomode-language-model-error",
         hint =
-            "Add a service, or choose a Local language model.".takeIf {
+            stringResource(R.string.settings_language_model_hint).takeIf {
                 editor.noService && languageModel == VoiceLanguageModel.GATEWAY
             },
     ) {
@@ -637,7 +663,7 @@ private fun LanguageModelPicker(editor: SetupEditor) {
                 }
             }
         }
-        Header("Local")
+        Header(stringResource(R.string.settings_local))
         LocalLlmModel.entries.forEach { model ->
             Item(
                 model.label,
@@ -691,19 +717,19 @@ private fun StagePicker(
         } ?: (models.firstOrNull { it.id == editor.shown.gateway.modelID(stage) } ?: models.firstOrNull())?.id
     val (label, key, control) =
         when (stage) {
-            SpeechStage.RECOGNITION -> Triple("Recognition", "recognition", SetupControl.RECOGNITION)
-            SpeechStage.SYNTHESIS -> Triple("Speech", "speech", SetupControl.SPEECH)
+            SpeechStage.RECOGNITION -> Triple(R.string.settings_recognition, "recognition", SetupControl.RECOGNITION)
+            SpeechStage.SYNTHESIS -> Triple(R.string.settings_speech, "speech", SetupControl.SPEECH)
         }
     val gateway = location == SpeechStageLocation.GATEWAY
     val off = stage == SpeechStage.SYNTHESIS && preference.speechOff
     SettingsChips(
-        label = label,
+        label = stringResource(label),
         enabled = editor.enabled,
         tag = "gomode-$key",
-        error = editor.failure(control) ?: editor.resolutionError(stage),
+        error = (editor.failure(control) ?: editor.resolutionError(stage))?.text(),
         errorTag = "gomode-$key-error",
     ) {
-        Item("Local", selected = !gateway && !off, tag = "gomode-$key-device") {
+        Item(stringResource(R.string.settings_local), selected = !gateway && !off, tag = "gomode-$key-device") {
             editor.edit(control) { it.copy(preference = it.preference.withStage(stage, SpeechStageLocation.DEVICE)) }
         }
         ownSpeech?.let { choice ->
@@ -732,7 +758,7 @@ private fun StagePicker(
             }
         }
         if (stage == SpeechStage.SYNTHESIS) {
-            Item("Off", selected = off, tag = "gomode-$key-off") {
+            Item(stringResource(R.string.settings_speech_off), selected = off, tag = "gomode-$key-off") {
                 editor.edit(control) { it.copy(preference = it.preference.withSpeechOff()) }
             }
         }

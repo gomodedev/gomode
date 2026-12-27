@@ -14,8 +14,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeStorageError
+import com.fghbuild.gomode.errors.text
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.voice.carContacts
 import com.fghbuild.gomode.voice.carContactsIntent
 import com.fghbuild.gomode.voice.carNumberLabel
@@ -30,10 +36,10 @@ internal fun CarCallerIDSetting(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var preparing by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    Text("Car contacts", style = MaterialTheme.typography.titleMedium)
+    var error by remember { mutableStateOf<UserText?>(null) }
+    Text(stringResource(R.string.settings_car_contacts), style = MaterialTheme.typography.titleMedium)
     for (contact in carContacts(settings)) {
-        Text("${contact.name}: ${carNumberLabel(contact.number)}")
+        Text(stringResource(R.string.settings_car_contact, contact.name, carNumberLabel(contact.number)))
     }
     Button(
         enabled = enabled && !preparing && settings.loadState == SettingsLoadState.Ready,
@@ -45,14 +51,14 @@ internal fun CarCallerIDSetting(
                 try {
                     context.startActivity(carContactsIntent(context, settings))
                 } catch (_: ActivityNotFoundException) {
-                    error = "Install a Contacts app to import contacts."
-                } catch (_: IOException) {
-                    error = "Could not prepare contacts."
+                    error = userText(R.string.settings_install_contacts_app)
+                } catch (e: IOException) {
+                    error = UserText.Failure(R.string.settings_failed_prepare_contacts, e.describeStorageError())
                 } finally {
                     preparing = false
                 }
             }
         },
-    ) { Text("Create contacts") }
-    error?.let { Text(it, modifier = Modifier.testTag("gomode-car-caller-error")) }
+    ) { Text(stringResource(R.string.settings_create_contacts)) }
+    error?.let { Text(it.text(), modifier = Modifier.testTag("gomode-car-caller-error")) }
 }

@@ -5,10 +5,10 @@ import android.net.Uri
 import android.webkit.CookieManager
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceLanguageModel
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
 import com.fghbuild.gomode.notifications.PhoneNotifications
-import com.fghbuild.gomode.service.FailureCause
 import com.fghbuild.gomode.service.ServiceCatalog
-import com.fghbuild.gomode.service.ServiceFailure
 import com.fghbuild.gomode.service.ServiceReadiness
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -210,7 +210,7 @@ class GatewayAuthorizationTest {
                     assertFalse(
                         checkNotNull(owner.execute("discover_service", args, "conversation", "en-US") { true }).isError,
                     )
-                    participant.pageUnavailable(ServiceFailure(FailureCause.PAGE_STOPPED))
+                    participant.pageUnavailable(ErrorDescription(ErrorCause.PAGE_STOPPED))
                     catalog.state.first { it[participant.key]?.readiness == ServiceReadiness.UNAVAILABLE }
                     if (replaceEndpoint) {
                         val bootstrap = participant.state.value.bootstrap as ServiceBootstrapState.Ready

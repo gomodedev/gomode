@@ -8,6 +8,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
+import com.fghbuild.gomode.english
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -38,7 +39,7 @@ class DeviceSpeechTest {
     fun `silent startup retries once and reports a second timeout`() {
         val speech = AndroidDeviceSpeech(RuntimeEnvironment.getApplication(), "en-US", "", 1f)
         val errors = mutableListOf<String>()
-        speech.startListening({}, {}, {}, errors::add)
+        speech.startListening({}, {}, {}) { errors += it.english() }
         shadowOf(Looper.getMainLooper()).idle()
         try {
             val first = checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
@@ -62,7 +63,7 @@ class DeviceSpeechTest {
         for (cancel in listOf(false, true)) {
             val speech = AndroidDeviceSpeech(RuntimeEnvironment.getApplication(), "en-US", "", 1f)
             val errors = mutableListOf<String>()
-            speech.startListening({}, {}, {}, errors::add)
+            speech.startListening({}, {}, {}) { errors += it.english() }
             shadowOf(Looper.getMainLooper()).idle()
             try {
                 val recognizer = checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
@@ -86,7 +87,7 @@ class DeviceSpeechTest {
             val speech = AndroidDeviceSpeech(RuntimeEnvironment.getApplication(), "fr-CA", "", 1f)
             val errors = mutableListOf<String>()
             try {
-                speech.startListening({}, {}, {}, errors::add)
+                speech.startListening({}, {}, {}) { errors += it.english() }
                 shadowOf(Looper.getMainLooper()).idle()
                 shadowOf(checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())).triggerOnError(code)
                 assertEquals(expected, speech.languageState.value)
@@ -104,7 +105,7 @@ class DeviceSpeechTest {
         val speech = AndroidDeviceSpeech(RuntimeEnvironment.getApplication(), "en-US", "", 1f)
         val finals = mutableListOf<String>()
         val errors = mutableListOf<String>()
-        speech.startListening(finals::add, {}, {}, errors::add)
+        speech.startListening(finals::add, {}, {}) { errors += it.english() }
         shadowOf(Looper.getMainLooper()).idle()
         try {
             val original = checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
@@ -129,7 +130,7 @@ class DeviceSpeechTest {
         val speech = AndroidDeviceSpeech(RuntimeEnvironment.getApplication(), "en-US", "", 1f)
         val finals = mutableListOf<String>()
         val errors = mutableListOf<String>()
-        speech.startListening(finals::add, {}, {}, errors::add)
+        speech.startListening(finals::add, {}, {}) { errors += it.english() }
         shadowOf(Looper.getMainLooper()).idle()
         try {
             val original = checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
@@ -177,7 +178,7 @@ class DeviceSpeechTest {
     fun `recognition service recovery is bounded and repeated failure is reported`() {
         val speech = AndroidDeviceSpeech(RuntimeEnvironment.getApplication(), "en-US", "", 1f)
         val errors = mutableListOf<String>()
-        speech.startListening({}, {}, {}, errors::add)
+        speech.startListening({}, {}, {}) { errors += it.english() }
         shadowOf(Looper.getMainLooper()).idle()
         try {
             shadowOf(checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer()))
@@ -187,7 +188,7 @@ class DeviceSpeechTest {
             shadowOf(replacement).triggerOnError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
             assertSame(replacement, ShadowSpeechRecognizer.getLatestSpeechRecognizer())
-            assertEquals(listOf("Speech recognition service disconnected"), errors)
+            assertEquals(listOf("The speech recognition service disconnected."), errors)
         } finally {
             speech.close()
             shadowOf(Looper.getMainLooper()).idle()
@@ -199,7 +200,7 @@ class DeviceSpeechTest {
         for (close in listOf(false, true)) {
             val speech = AndroidDeviceSpeech(RuntimeEnvironment.getApplication(), "en-US", "", 1f)
             val errors = mutableListOf<String>()
-            speech.startListening({}, {}, {}, errors::add)
+            speech.startListening({}, {}, {}) { errors += it.english() }
             shadowOf(Looper.getMainLooper()).idle()
             try {
                 val original = checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
@@ -353,7 +354,7 @@ class DeviceSpeechTest {
         ShadowTextToSpeech.addLanguageAvailability(Locale.US)
         val speech = AndroidDeviceSpeech(RuntimeEnvironment.getApplication(), "en-US", "en-us-x-one", 1.5f)
         val errors = mutableListOf<String>()
-        speech.speak("Hello", {}, errors::add)
+        speech.speak("Hello", {}) { errors += it.english() }
         val engine = initializeTextToSpeech()
         assertEquals(voice, engine.currentVoice)
         assertEquals("Hello", engine.lastSpokenText)
@@ -370,7 +371,7 @@ class DeviceSpeechTest {
         ShadowTextToSpeech.addLanguageAvailability(Locale.US)
         val speech = AndroidDeviceSpeech(RuntimeEnvironment.getApplication(), "en-US", "en-us-x-removed", 1f)
         val errors = mutableListOf<String>()
-        speech.speak("Hello", {}, errors::add)
+        speech.speak("Hello", {}) { errors += it.english() }
         val engine = initializeTextToSpeech()
         assertEquals("Hello", engine.lastSpokenText)
         // The language default speaks; no other installed voice substitutes for the saved one.

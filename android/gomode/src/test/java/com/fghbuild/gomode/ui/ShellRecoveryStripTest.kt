@@ -2,21 +2,26 @@
 package com.fghbuild.gomode.ui
 
 import android.content.ClipboardManager
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
-import com.fghbuild.gomode.service.FailureCause
-import com.fghbuild.gomode.service.ServiceFailure
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import com.fghbuild.gomode.ui.web.ServiceShellState
 import com.fghbuild.gomode.ui.web.WebShellLoadState
@@ -25,6 +30,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+private val CAPTURE_DIR = File("build/shell-recovery")
 
 private const val DETAIL = "failed to connect to /192.0.2.1 (port 8765) after 10000ms"
 
@@ -82,7 +92,7 @@ class ShellRecoveryStripTest {
                 ServiceShellState(
                     load =
                         WebShellLoadState.Failed(
-                            ServiceFailure(FailureCause.UNREACHABLE, DETAIL),
+                            ErrorDescription(ErrorCause.UNREACHABLE, DETAIL),
                             networkFailure = true,
                         ),
                 ),
@@ -95,7 +105,10 @@ class ShellRecoveryStripTest {
     @Test
     fun detailsExpandToTheRawErrorAndCopyIt() {
         show(failure(localNetworkHint = false), openAppSettings = true)
-        composeRule.onNodeWithTag("gomode-shell-recovery-cause").assertTextEquals("Can't reach the service.")
+        composeRule
+            .onNodeWithTag(
+                "gomode-shell-recovery-cause",
+            ).assertTextEquals("Could not open the service. The server is unreachable.")
         composeRule.onAllNodesWithText(DETAIL).assertCountEquals(0)
         composeRule.onNodeWithTag("gomode-shell-details").assertHeightIsAtLeast(48.dp).performClick()
         composeRule.onNodeWithTag("gomode-shell-details-text").assertTextEquals(DETAIL)
@@ -105,13 +118,38 @@ class ShellRecoveryStripTest {
         assertEquals(DETAIL, clipboard.primaryClip?.getItemAt(0)?.text)
     }
 
+    // A French phone reads the action and cause from the French catalog; the raw detail stays as the server wrote it.
+    @Test
+    @Config(qualifiers = "fr")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aFrenchPhoneReadsTheFailureInFrench() {
+        show(failure(localNetworkHint = false), openAppSettings = true)
+        composeRule
+            .onNodeWithTag("gomode-shell-recovery-cause")
+            .assertTextEquals("Impossible d’ouvrir le service. Le serveur est injoignable.")
+        composeRule
+            .onAllNodesWithText(
+                "La voix est indisponible jusqu’à la reconnexion du service.",
+            ).assertCountEquals(1)
+        composeRule.onNodeWithTag("gomode-shell-details").assertTextContains("Détails", substring = true).performClick()
+        composeRule.onNodeWithTag("gomode-shell-details-text").assertTextEquals(DETAIL)
+        check(CAPTURE_DIR.mkdirs() || CAPTURE_DIR.isDirectory) { "Could not create the capture directory" }
+        File(CAPTURE_DIR, "recovery-fr.png").outputStream().use {
+            composeRule
+                .onRoot()
+                .captureToImage()
+                .asAndroidBitmap()
+                .compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
     // Only a failure that may clear by itself or on Retry promises voice back.
     @Test
     fun theVoiceLineWaitsOnlyForACauseThatCanRecover() {
         val recovery = mutableStateOf(failure(localNetworkHint = false))
         show(recovery, openAppSettings = true)
         composeRule.onAllNodesWithText("Voice is unavailable until the service reconnects.").assertCountEquals(1)
-        composeRule.runOnIdle { recovery.value = failureOf(FailureCause.INCOMPATIBLE, DETAIL) }
+        composeRule.runOnIdle { recovery.value = failureOf(ErrorCause.INCOMPATIBLE, DETAIL) }
         composeRule.onAllNodesWithText("Voice is unavailable.").assertCountEquals(1)
     }
 
@@ -121,18 +159,18 @@ class ShellRecoveryStripTest {
         val recovery = mutableStateOf(failure(localNetworkHint = false))
         show(recovery, openAppSettings = true)
         composeRule.onNodeWithTag("gomode-shell-details").performClick()
-        composeRule.runOnIdle { recovery.value = failureOf(FailureCause.UNREACHABLE, "$DETAIL again") }
+        composeRule.runOnIdle { recovery.value = failureOf(ErrorCause.UNREACHABLE, "$DETAIL again") }
         composeRule.onNodeWithTag("gomode-shell-details-text").assertTextEquals("$DETAIL again")
-        composeRule.runOnIdle { recovery.value = failureOf(FailureCause.SERVICE_ERROR, "HTTP 503") }
+        composeRule.runOnIdle { recovery.value = failureOf(ErrorCause.SERVER, "HTTP 503") }
         composeRule.onAllNodesWithTag("gomode-shell-details-text").assertCountEquals(0)
     }
 
     private fun failureOf(
-        cause: FailureCause,
+        cause: ErrorCause,
         detail: String,
     ) = requireNotNull(
         shellRecoveryState(
-            ServiceShellState(load = WebShellLoadState.Failed(ServiceFailure(cause, detail))),
+            ServiceShellState(load = WebShellLoadState.Failed(ErrorDescription(cause, detail))),
             networkAvailable = true,
             localNetworkHint = false,
         ),

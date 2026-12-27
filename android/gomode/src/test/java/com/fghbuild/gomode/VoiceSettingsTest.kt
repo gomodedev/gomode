@@ -58,8 +58,8 @@ import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
-import com.fghbuild.gomode.service.FailureCause
-import com.fghbuild.gomode.service.ServiceFailure
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.settings.ServiceStatus
 import com.fghbuild.gomode.ui.settings.SettingsScreen
@@ -118,10 +118,10 @@ class VoiceSettingsTest {
             }
         }
         val fontScale = mutableStateOf(1f)
-        val serviceError = mutableStateOf<ServiceFailure?>(null)
+        val serviceError = mutableStateOf<ErrorDescription?>(null)
         var retried: String? = null
         val failure =
-            ServiceFailure(FailureCause.UNREACHABLE, "failed to connect to /192.0.2.1 (port 8765) after 10000ms")
+            ErrorDescription(ErrorCause.UNREACHABLE, "failed to connect to /192.0.2.1 (port 8765) after 10000ms")
         composeRule.setContent {
             val settings by repository.settings.collectAsState()
             val density = LocalDensity.current
@@ -138,12 +138,12 @@ class VoiceSettingsTest {
                             serviceSettings = null,
                             serviceStatus =
                                 mapOf(
-                                    readyID to ServiceStatus(readiness = "Ready"),
+                                    readyID to ServiceStatus(readiness = R.string.service_readiness_ready),
                                     loadingID to
                                         ServiceStatus(
-                                            readiness = "Loading page",
+                                            readiness = R.string.service_readiness_loading_page,
                                             failure = serviceError.value,
-                                            retryLabel = "Reload page",
+                                            retryLabel = R.string.shell_reload_page,
                                         ),
                                 ),
                             onRetryService = { retried = it },
@@ -174,7 +174,7 @@ class VoiceSettingsTest {
         composeRule.onNodeWithTag("gomode-retry-$loadingID").performScrollTo().assertIsEnabled()
         composeRule
             .onNodeWithTag("gomode-service-status-$loadingID", useUnmergedTree = true)
-            .assertTextEquals("Can't reach the service.")
+            .assertTextEquals("Could not open the service. The server is unreachable.")
         composeRule.onAllNodesWithText("Loading page").assertCountEquals(0)
     }
 
@@ -200,10 +200,10 @@ class VoiceSettingsTest {
                         mapOf(
                             id to
                                 ServiceStatus(
-                                    readiness = "Reconnecting",
-                                    failure = ServiceFailure(FailureCause.UNREACHABLE, detail),
+                                    readiness = R.string.service_readiness_reconnecting,
+                                    failure = ErrorDescription(ErrorCause.UNREACHABLE, detail),
                                     localNetworkHint = true,
-                                    retryLabel = "Retry connection",
+                                    retryLabel = R.string.shell_retry_connection,
                                 ),
                         ),
                 )
@@ -211,7 +211,7 @@ class VoiceSettingsTest {
         }
         composeRule
             .onNodeWithTag("gomode-service-status-$id", useUnmergedTree = true)
-            .assertTextEquals("Can't reach the service.")
+            .assertTextEquals("Could not open the service. The server is unreachable.")
         composeRule.onAllNodesWithText("Reconnecting").assertCountEquals(0)
         composeRule.onNodeWithTag("gomode-service-details-$id-text").assertDoesNotExist()
         composeRule.onNodeWithTag("gomode-service-details-$id").performScrollTo().performClick()

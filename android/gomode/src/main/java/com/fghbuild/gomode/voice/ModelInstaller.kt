@@ -1,6 +1,8 @@
 // Streams and resumes pinned model artifacts, publishing files only after size and SHA-256 verification.
 package com.fghbuild.gomode.voice
 
+import androidx.annotation.StringRes
+import com.fghbuild.gomode.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -29,9 +31,37 @@ internal data class ModelTransferProgress(
     val stage: ModelTransferStage,
 )
 
+/**
+ * Why a model download, removal, or discard failed, as WorkManager output data stores it: Settings words it from
+ * [text], so stored data never holds a language. [HTTP_FAILED] and [RELEASE_FAILED] take an HTTP status and
+ * [STORAGE] the needed and available bytes. Rename an entry only with a reader for its old name.
+ */
+internal enum class ModelDownloadFailure(
+    @param:StringRes val text: Int,
+) {
+    BAD_ENCODING(R.string.voiceui_model_bad_encoding),
+    BAD_RANGE(R.string.voiceui_model_bad_range),
+    BAD_SIZE(R.string.voiceui_model_bad_size),
+    CHANGED(R.string.voiceui_model_changed),
+    DELETE_FAILED(R.string.voiceui_model_delete_failed),
+    DISCARD_FAILED(R.string.voiceui_model_discard_failed),
+    HTTP_FAILED(R.string.voiceui_model_http_failed),
+    INCOMPLETE(R.string.voiceui_model_incomplete),
+    INSTALL_FAILED(R.string.voiceui_model_install_failed),
+    INTEGRITY(R.string.voiceui_model_integrity),
+    INTERRUPTED(R.string.voiceui_model_interrupted),
+    NOT_PUBLISHED(R.string.voiceui_model_not_published),
+    RELEASE_FAILED(R.string.voiceui_model_release_failed),
+    SCHEDULE_FAILED(R.string.voiceui_model_schedule_failed),
+    STORAGE(R.string.voiceui_model_storage),
+    TOO_MUCH_DATA(R.string.voiceui_model_too_much_data),
+}
+
+/** A download that cannot succeed by retrying; [httpStatus] is set for the failures that word one. */
 internal class ModelInstallException(
-    message: String,
-) : IOException(message)
+    val failure: ModelDownloadFailure,
+    val httpStatus: Int? = null,
+) : IOException(httpStatus?.let { "$failure (HTTP $it)" } ?: failure.name)
 
 internal class ModelStorageException(
     val neededBytes: Long,
@@ -133,9 +163,7 @@ internal suspend fun installModel(
                                                 val count = source.read(buffer)
                                                 if (count < 0) break
                                                 if (received + count > artifact.size) {
-                                                    throw ModelInstallException(
-                                                        "The download server returned too much data.",
-                                                    )
+                                                    throw ModelInstallException(ModelDownloadFailure.TOO_MUCH_DATA)
                                                 }
                                                 output.write(buffer, 0, count)
                                                 digest.update(buffer, 0, count)
@@ -189,10 +217,10 @@ private fun validateResponse(
     offset: Long,
 ) {
     if (response.code != 200 && response.code != 206) {
-        throw ModelInstallException("Download failed (HTTP ${response.code}). Check your connection.")
+        throw ModelInstallException(ModelDownloadFailure.HTTP_FAILED, response.code)
     }
     if (response.header("Content-Encoding").let { it != null && it != "identity" }) {
-        throw ModelInstallException("The download server returned an unsupported encoding.")
+        throw ModelInstallException(ModelDownloadFailure.BAD_ENCODING)
     }
     val expected =
         if (response.code == 206) {
@@ -202,9 +230,7 @@ private fun validateResponse(
                 range.groupValues[2].toLongOrNull() != artifact.size - 1 ||
                 range.groupValues[3].toLongOrNull() != artifact.size
             ) {
-                throw ModelInstallException(
-                    "The download server returned an invalid range.",
-                )
+                throw ModelInstallException(ModelDownloadFailure.BAD_RANGE)
             }
             artifact.size - offset
         } else {
@@ -212,7 +238,7 @@ private fun validateResponse(
         }
     val length = response.body.contentLength()
     if (length >= 0 && length != expected) {
-        throw ModelInstallException("The download server returned an incorrect file size.")
+        throw ModelInstallException(ModelDownloadFailure.BAD_SIZE)
     }
 }
 
@@ -222,11 +248,11 @@ private fun verifyModel(
     digest: MessageDigest,
 ) {
     if (partial.length() != artifact.size) {
-        throw ModelInstallException("Download interrupted. Check your connection and resume the download.")
+        throw ModelInstallException(ModelDownloadFailure.INCOMPLETE)
     }
     val actual = digest.digest().joinToString("") { "%02x".format(it) }
     if (actual != artifact.sha256) {
         check(partial.delete()) { "Unable to discard a corrupt download" }
-        throw ModelInstallException("The downloaded file failed its integrity check.")
+        throw ModelInstallException(ModelDownloadFailure.INTEGRITY)
     }
 }

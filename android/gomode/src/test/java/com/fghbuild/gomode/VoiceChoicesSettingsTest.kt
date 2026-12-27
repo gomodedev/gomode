@@ -30,8 +30,8 @@ import com.fghbuild.gomode.data.SpeechStageLocation.GATEWAY
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.data.VoiceSetupPreference
-import com.fghbuild.gomode.service.FailureCause
-import com.fghbuild.gomode.service.ServiceFailure
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.settings.ServiceStatus
 import com.fghbuild.gomode.ui.settings.SettingsScreen
@@ -477,7 +477,9 @@ class VoiceChoicesSettingsTest {
                 composeRule.runOnIdle { store.beforeWrite = { throw IOException("Fixture write failure") } }
                 pick("gomode-recognition", "gomode-recognition-model-parakeet")
                 waitForTag("gomode-recognition-error")
-                stage("gomode-recognition-error").assertTextContains("Unable to save recognition", substring = true)
+                stage(
+                    "gomode-recognition-error",
+                ).assertTextContains("Could not save the recognition.", substring = true)
                 composeRule.onNodeWithTag("gomode-speech-error").assertDoesNotExist()
                 // The voice panel lists the field's problem only while settings are closed.
                 val issues = (RuntimeEnvironment.getApplication() as GoModeApplication).voiceIssues
@@ -570,15 +572,15 @@ class VoiceChoicesSettingsTest {
                 val repository = SettingsRepository(MemoryPreferences(), settingsScope)
                 val id = repository.addService("Choices fixture", base)
                 composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
-                val cause = mutableStateOf(FailureCause.UNREACHABLE)
+                val cause = mutableStateOf(ErrorCause.UNREACHABLE)
                 show(
                     repository,
                     serviceSettings = { null },
-                    serviceStatus = { mapOf(id to ServiceStatus(failure = ServiceFailure(cause.value))) },
+                    serviceStatus = { mapOf(id to ServiceStatus(failure = ErrorDescription(cause.value))) },
                 )
                 waitForTag("gomode-voice-choices-awaiting-service")
                 composeRule.onNodeWithTag("gomode-voice-choice-error").assertDoesNotExist()
-                composeRule.runOnIdle { cause.value = FailureCause.INCOMPATIBLE }
+                composeRule.runOnIdle { cause.value = ErrorCause.INCOMPATIBLE }
                 waitForTag("gomode-voice-choices-unavailable")
                 composeRule.onNodeWithTag("gomode-voice-choices-awaiting-service").assertDoesNotExist()
                 assertEquals(0, server.discoveryRequests)
@@ -601,7 +603,10 @@ class VoiceChoicesSettingsTest {
                 )
             show(repository, serviceSettings = { voiceless })
             waitForTag("gomode-voice-choice-error")
-            composeRule.onNodeWithTag("gomode-voice-choice-error").assertTextEquals("This service offers no voice.")
+            composeRule
+                .onNodeWithTag(
+                    "gomode-voice-choice-error",
+                ).assertTextEquals("Could not load voice choices. This service offers no voice.")
             composeRule.onNodeWithTag("gomode-voice-choices-retry").assertDoesNotExist()
             composeRule.onNodeWithTag("gomode-voice-choice-details").assertDoesNotExist()
         }
@@ -623,12 +628,14 @@ class VoiceChoicesSettingsTest {
                 waitForTag("gomode-voice-choice-error")
                 composeRule
                     .onNodeWithTag("gomode-voice-choice-error")
-                    .assertTextEquals("This service does not work with this version of Go Mode.")
+                    .assertTextEquals(
+                        "Could not load voice choices. This service does not work with this version of Go Mode.",
+                    )
                 composeRule.onNodeWithTag("gomode-voice-choices-retry").assertDoesNotExist()
                 composeRule.onNodeWithTag("gomode-voice-choice-details").performScrollTo().performClick()
                 composeRule
                     .onNodeWithTag("gomode-voice-choice-details-text")
-                    .assertTextEquals("Gateway returned invalid voice choices")
+                    .assertTextEquals("The voice gateway sent invalid voice choices.")
             }
         }
 

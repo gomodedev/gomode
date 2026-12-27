@@ -3,6 +3,8 @@
 // The shell uses the first webShell.toolGroups entry and registers every tool it lists.
 package com.fghbuild.gomode.voice
 
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.service.resolveServiceURL
@@ -45,10 +47,10 @@ internal suspend fun prepareServiceMcp(
     val group =
         settings.webShell.toolGroups
             .firstOrNull()
-            ?: throw VoiceSetupException("Service does not provide MCP tools")
+            ?: throw VoiceSetupException(userText(R.string.voice_setup_no_tools))
     val endpoint = resolveServiceURL(serviceURL, group.endpoint)
     if (group.authRequired && cookieFor(endpoint).isNullOrBlank() && bearerTokenFor(endpoint).isNullOrBlank()) {
-        throw VoiceSetupException("Sign in to the hosted service before using voice")
+        throw VoiceSetupException(userText(R.string.voice_setup_sign_in))
     }
     val credentials =
         VoiceMcpCredentials(

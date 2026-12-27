@@ -44,6 +44,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
+import android.content.res.Resources
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -56,8 +57,14 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeechStageLocation
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeError
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.service.DefaultNetworkMonitor
 import com.fghbuild.gomode.service.isTransientHTTPStatus
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
@@ -153,7 +160,6 @@ internal const val RECOVERY_STABLE_MS = 30_000L
 private const val RECOVERY_INITIAL_DELAY_MS = 1_000L
 private const val RECOVERY_BACKOFF_FACTOR = 1.5
 private const val RECOVERY_MAX_DELAY_MS = 30_000L
-internal const val RECOVERY_EXHAUSTED_ERROR = "Voice connection could not be restored within 5 minutes"
 
 /** Conservative data-channel/model-safe bound for a recovery context update. */
 internal const val MAX_RECOVERY_CONTEXT_CHARS = 8_000
@@ -505,9 +511,9 @@ internal class VoiceSession(
         foreground.stop()
     }
 
-    private fun setStatus(status: String) {
-        Log.i(TAG, status)
-        voiceState.update { it.copy(connectStatus = status, failure = null) }
+    private fun setStatus(status: UserText) {
+        Log.i(TAG, "connect status $status")
+        voiceState.update { it.copy(connectStatus = VoiceConnectStatus(status), failure = null) }
     }
 
     private fun invalidateAttempt(): Long {
@@ -557,7 +563,7 @@ internal class VoiceSession(
             finishJoining()
             this.conversationID = conversation.sessionID
         } catch (e: VoiceSetupException) {
-            setError(e.message ?: "Gateway conversation is unavailable")
+            setError(e.text)
             return
         }
         // A recovery connect keeps the self-managed call, and Telecom owns call
@@ -575,7 +581,7 @@ internal class VoiceSession(
         refreshAvailableDevices()
         registerDeviceCallback()
         registerScoReceiver()
-        setStatus("Setting up WebRTC…")
+        setStatus(userText(R.string.voice_status_setting_up_webrtc))
         startNetworkMonitoring()
 
         connectJob =
@@ -586,7 +592,7 @@ internal class VoiceSession(
                         try {
                             conversation.prepare(pinnedVoice)
                         } catch (e: VoiceSetupException) {
-                            if (ownsAttempt(attempt)) setError(e.message ?: "Voice setup failed")
+                            if (ownsAttempt(attempt)) setError(e.text)
                             return@launch
                         }
                     if (!ownsAttempt(attempt)) return@launch
@@ -606,7 +612,7 @@ internal class VoiceSession(
                             if (error == null) disconnect("Telecom hang-up") else setError(error)
                         }
                     ) {
-                        setError("Could not start the voice call")
+                        setError(userText(R.string.voice_call_start_failed))
                         return@launch
                     }
                     telecomCallActive = callController.isSupported()
@@ -653,13 +659,13 @@ internal class VoiceSession(
                             retryRecovery("Network connection failed")
                         } else {
                             timing?.finishFailure(e)
-                            setError("WebRTC connection failed: ${e.message}")
+                            setError(voiceConnectionFailed(e.describeError()))
                         }
                     }
                 } catch (e: Exception) {
                     if (ownsAttempt(attempt)) {
                         timing?.finishFailure(e)
-                        setError("WebRTC connection failed: ${e.message}")
+                        setError(voiceConnectionFailed(e.describeError()))
                     }
                 }
             }
@@ -682,7 +688,7 @@ internal class VoiceSession(
                         setError(FRONTEND_NOT_READY)
                         return
                     }
-                    setStatus("Waiting for server…")
+                    setStatus(userText(R.string.voice_status_waiting_for_server))
                     sendSetupMessage(setup.systemInstruction, setup.serviceContextText, voice)
                 }
 
@@ -698,7 +704,11 @@ internal class VoiceSession(
                 }
 
                 override fun resuming(control: ControlChannel) {
-                    if (ownsAttempt(attempt) && channel === control) setStatus("Network connection lost; resuming…")
+                    if (ownsAttempt(attempt) &&
+                        channel === control
+                    ) {
+                        setStatus(userText(R.string.voice_status_reconnecting))
+                    }
                 }
 
                 override fun resumed(control: ControlChannel) {
@@ -747,7 +757,8 @@ internal class VoiceSession(
         origin: ControlChannel,
     ) {
         if (plan.remote != PeerRemote.Gateway && plan.remote != PeerRemote.Provider) {
-            setError("Unsupported voice media plan: ${plan.remote}")
+            Log.w(TAG, "Unsupported voice media plan: ${plan.remote}")
+            setError(voiceConnectionFailed(ErrorDescription(ErrorCause.INVALID_RESPONSE)))
             return
         }
         // connect() creates the factory before it opens the control channel; only close() clears it.
@@ -771,7 +782,7 @@ internal class VoiceSession(
                 rtcConfiguration(plan),
                 createPeerConnectionObserver(attempt, plan.id, providerPlan, relay),
             ) ?: run {
-                setError("Failed to create PeerConnection")
+                setError(voiceConnectionFailed(ErrorDescription(ErrorCause.UNEXPECTED)))
                 return
             }
         peerConnection = pc
@@ -823,7 +834,10 @@ internal class VoiceSession(
             }
             return
         } catch (e: IllegalStateException) {
-            if (ownsAttempt(attempt) && peerConnection === pc) setError("WebRTC offer failed: ${e.message}")
+            if (ownsAttempt(attempt) && peerConnection === pc) {
+                // WebRTC names the SDP step that failed; Details keep it.
+                setError(voiceConnectionFailed(e.describeError()), e.message)
+            }
             return
         }
         if (!ownsAttempt(attempt) || channel !== origin || peerConnection !== pc) return
@@ -1192,7 +1206,11 @@ internal class VoiceSession(
             setError(RECOVERY_EXHAUSTED_ERROR)
             return
         }
-        setStatus("$reason; reconnecting…")
+        Log.i(TAG, "$reason; reconnecting")
+        val offline = networkJob != null && networkMonitor.network.value == null
+        setStatus(
+            userText(if (offline) R.string.voice_status_waiting_for_network else R.string.voice_status_reconnecting),
+        )
         reconnectJob =
             scope.launch(start = CoroutineStart.LAZY) {
                 delay(delayMs)
@@ -1249,7 +1267,7 @@ internal class VoiceSession(
                     return@launch
                 }
                 timing?.finish(VoiceStartupOutcome.TIMED_OUT)
-                setError("Connection timed out — server did not respond")
+                setError(userText(R.string.voice_connection_timed_out))
             }
     }
 
@@ -1490,7 +1508,7 @@ internal class VoiceSession(
     private fun sendOn(
         origin: ControlChannel,
         text: String,
-        failureMessage: String,
+        failureMessage: UserText,
     ) {
         if (channel !== origin) return
         if (!origin.send(text)) {
@@ -1610,7 +1628,11 @@ internal class VoiceSession(
                         val status = json.decodeFromString(SessionStatus.serializer(), text)
                         voiceState.update {
                             it.copy(
-                                connectStatus = status.message,
+                                connectStatus =
+                                    VoiceConnectStatus(
+                                        userText(R.string.voice_status_waiting_for_server),
+                                        status.message.trim().ifEmpty { null },
+                                    ),
                                 startupProgressAtMillis = SystemClock.elapsedRealtime(),
                             )
                         }
@@ -1780,9 +1802,13 @@ internal class VoiceSession(
                     val msg = json.decodeFromString(Error.serializer(), text)
                     if (msg.recoverable) {
                         Log.w(TAG, "Recoverable gateway error: ${msg.message}")
-                        issues.raise(VoiceIssueKey.GATEWAY, msg.message)
+                        issues.raise(
+                            VoiceIssueKey.GATEWAY,
+                            userText(R.string.voice_gateway_reported),
+                            detail = msg.message,
+                        )
                     } else {
-                        setError(msg.message)
+                        setError(userText(R.string.voice_gateway_reported), msg.message)
                     }
                 }
 
@@ -1794,10 +1820,14 @@ internal class VoiceSession(
             throw e
         } catch (_: SerializationException) {
             // The exception quotes the message, whose TURN credentials must not reach the log or UI.
-            if (ownsAttempt(attempt) && channel === originChannel) setError("Invalid voice gateway message")
+            if (ownsAttempt(attempt) &&
+                channel === originChannel
+            ) {
+                setError(voiceConnectionFailed(ErrorDescription(ErrorCause.INVALID_RESPONSE)))
+            }
         } catch (e: Exception) {
             if (ownsAttempt(attempt) && channel === originChannel) {
-                setError(e.message ?: "Failed to process server message")
+                setError(voiceConnectionFailed(e.describeError()))
             }
         }
     }
@@ -1863,16 +1893,13 @@ internal class VoiceSession(
                 }
             }
         if (!speech.isAvailable()) {
-            setError("On-device speech recognition is not available")
+            setError(userText(R.string.voice_device_recognition_unavailable))
             return false
         }
         val language = speech.checkLanguage()
         if (!ownsAttempt(attempt)) return false
         if (language != SpeechLanguageState.Ready && language !is SpeechLanguageState.Unverified) {
-            setError(
-                "Speech language $languageTag is not installed. " +
-                    "Download it or choose another voice mode in Settings.",
-            )
+            setError(userText(R.string.voice_speech_language_missing, languageTag))
             return false
         }
         return true
@@ -2100,7 +2127,18 @@ internal class VoiceSession(
                 }
 
                 is ToolOutcome.Failed -> {
-                    val entry = TranscriptEntry(TranscriptSpeaker.ASSISTANT, "[$name] ${outcome.message}", final = true)
+                    val entry =
+                        TranscriptEntry(
+                            TranscriptSpeaker.ASSISTANT,
+                            "[$name] ${outcome.message}",
+                            final = true,
+                            display =
+                                userText(
+                                    R.string.voiceui_tool_failed_entry,
+                                    name,
+                                    UserText.Failure(R.string.voiceui_tool_call_failed, outcome.error),
+                                ),
+                        )
                     voiceState.update { it.copy(transcript = it.transcript + entry) }
                     gatewayToolResult(id, name, errorJson(outcome.message))
                 }
@@ -2139,7 +2177,7 @@ internal class VoiceSession(
         if (callController.isSupported()) return
         val devices =
             audioManager.availableCommunicationDevices.map { info ->
-                AudioDevice(id = info.id, type = info.type, name = audioDeviceTypeName(info.type))
+                AudioDevice(id = info.id, type = info.type, name = audioDeviceTypeName(appContext.resources, info.type))
             }
         val currentSelected = voiceState.value.selectedDeviceId
         val autoSelect =
@@ -2165,14 +2203,14 @@ internal class VoiceSession(
             audioManager.availableCommunicationDevices.firstOrNull { it.id == deviceId }
         if (info == null) {
             refreshAvailableDevices()
-            issues.raise(VoiceIssueKey.AUDIO_ROUTE, "Audio device is no longer available. Choose another device.")
+            issues.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_device_gone))
             return
         }
         if (audioManager.setCommunicationDevice(info)) {
             voiceState.update { it.copy(selectedDeviceId = deviceId) }
             issues.resolve(VoiceIssueKey.AUDIO_ROUTE)
         } else {
-            issues.raise(VoiceIssueKey.AUDIO_ROUTE, "Could not switch audio device")
+            issues.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
         }
     }
 
@@ -2292,7 +2330,12 @@ data class TranscriptEntry(
     val kind: TranscriptKind = TranscriptKind.TRANSCRIPT,
     val responseID: String? = null,
     val responseUsage: TokenUsage? = null,
+    /** What the transcript shows in place of [text], in the user's language; [text] stays English for the model. */
+    val display: UserText? = null,
 )
+
+/** The entry as the transcript shows it in [resources]' language. */
+internal fun TranscriptEntry.shownText(resources: Resources): String = display?.resolve(resources) ?: text
 
 data class AudioDevice(
     val id: Int,
@@ -2324,9 +2367,15 @@ data class ToolInvocation(
     val name: String,
 )
 
+/** The connection step in progress; [detail] is the voice gateway's own startup text, shown under it. */
+data class VoiceConnectStatus(
+    val text: UserText,
+    val detail: String? = null,
+)
+
 data class VoiceState(
     val usage: VoiceUsage? = null,
-    val connectStatus: String? = null,
+    val connectStatus: VoiceConnectStatus? = null,
     /** Latest gateway startup heartbeat, on the elapsed-realtime clock. */
     val startupProgressAtMillis: Long? = null,
     val connected: Boolean = false,
@@ -2343,7 +2392,7 @@ data class VoiceState(
      * session becomes ready. Startup timing and car calls read it as the attempt's outcome. No screen
      * shows it: the session raises the same text as the CONNECTION issue, which the list owns.
      */
-    val failure: String? = null,
+    val failure: UserText? = null,
     /** Conversation transcript log; each entry is one speaker turn. */
     val transcript: List<TranscriptEntry> = emptyList(),
     /** Ephemeral gateway hypothesis; excluded from transcript history and recovery. */
@@ -2636,18 +2685,22 @@ internal fun voiceAudioFocusRequest(onDisconnect: () -> Unit): AudioFocusRequest
             }
         }.build()
 
-private fun audioDeviceTypeName(type: Int): String =
+// The picker's name for a communication device of [type]; Bluetooth, A2DP, and USB are not translated.
+private fun audioDeviceTypeName(
+    resources: Resources,
+    type: Int,
+): String =
     when (type) {
         AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth"
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "BT A2DP"
-        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Earpiece"
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Speaker"
-        AudioDeviceInfo.TYPE_BUILTIN_MIC -> "Built-in Mic"
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> resources.getString(R.string.voiceui_device_earpiece)
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> resources.getString(R.string.voiceui_device_speaker)
+        AudioDeviceInfo.TYPE_BUILTIN_MIC -> resources.getString(R.string.voiceui_device_builtin_microphone)
         AudioDeviceInfo.TYPE_USB_DEVICE -> "USB"
-        AudioDeviceInfo.TYPE_USB_HEADSET -> "USB Headset"
-        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired Headset"
-        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Wired Headphones"
-        else -> "Device $type"
+        AudioDeviceInfo.TYPE_USB_HEADSET -> resources.getString(R.string.voiceui_device_usb_headset)
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> resources.getString(R.string.voiceui_device_wired_headset)
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> resources.getString(R.string.voiceui_device_wired_headphones)
+        else -> resources.getString(R.string.voiceui_device_other, type)
     }
 
 /** Record an admitted tool invocation without retaining its arguments or result. */

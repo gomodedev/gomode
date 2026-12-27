@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shell_reconnecting">Reconnecting to the service…</string>
+    <!-- voice_activity_ lines name what voice does now; %1$s is a tool name. -->
+    <string name="voice_activity_calling_tool">Calling tool: %1$s…</string>
+    <string name="voice_activity_listening">Listening…</string>
+    <string name="voice_activity_muted">Muted</string>
+    <string name="voice_activity_speaking">Speaking…</string>
+    <string name="voice_activity_thinking">Thinking…</string>
+    <string name="voice_activity_transcribing">Transcribing…</string>
+    <!-- voice_ problems list under the voice controls; a failed_ or voice_ action may precede an error_ cause. -->
+    <string name="voice_audio_device_gone">Audio device is no longer available. Choose another device.</string>
+    <string name="voice_audio_devices_failed">Could not list audio devices.</string>
+    <string name="voice_audio_switch_failed">Could not switch the audio device.</string>
+    <string name="voice_call_start_failed">Could not start the voice call.</string>
+    <string name="voice_connection_closed">The voice connection closed.</string>
+    <string name="voice_connection_failed">Voice connection failed.</string>
+    <string name="voice_connection_lost">Voice connection lost. Reconnecting stopped.</string>
+    <string name="voice_connection_timed_out">Voice connection timed out.</string>
+    <string name="voice_device_recognition_unavailable">On-device speech recognition is unavailable.</string>
+    <string name="voice_dismiss_errors">Dismiss errors</string>
+    <string name="voice_ended_audio_focus">Voice ended because another app took over the audio.</string>
+    <string name="voice_ended_bluetooth">Voice ended because the Bluetooth device disconnected.</string>
+    <string name="voice_ended_call">Voice ended because another call started.</string>
+    <string name="voice_ended_sign_in">Voice ended because the service sign-in changed.</string>
+    <string name="voice_gateway_reported">The voice gateway reported a problem.</string>
+    <string name="voice_gateway_unreachable">Could not reach the voice gateway.</string>
+    <string name="voice_message_delivery_failed">Could not send a voice message. Reconnect voice.</string>
+    <string name="voice_microphone_capture_failed">Microphone capture failed.</string>
+    <string name="voice_microphone_refused">Android refused the microphone while Go Mode was not on screen.</string>
+    <string name="voice_model_failed">The language model failed.</string>
+    <string name="voice_recognition_busy">Speech recognition is busy.</string>
+    <string name="voice_recognition_disconnected">The speech recognition service disconnected.</string>
+    <string name="voice_recognition_failed">Speech recognition failed (error %1$d).</string>
+    <string name="voice_recognition_start_failed">Speech recognition did not start.</string>
+    <!-- %1$s is the user's saved server label. -->
+    <string name="voice_server_not_ready">%1$s is not ready. Voice continues without its tools.</string>
+    <!-- voice_setup_ problems stop voice before it connects. -->
+    <string name="voice_setup_account_changed">Your account changed. Start a new voice conversation.</string>
+    <string name="voice_setup_auth_changed">The service sign-in changed. Try connecting again.</string>
+    <string name="voice_setup_choice_changed">The gateway voice choice changed. Start a new voice session.</string>
+    <string name="voice_setup_conversation_ended">The voice conversation ended. Connect again.</string>
+    <string name="voice_setup_conversation_replaced">Another voice conversation replaced this one.</string>
+    <string name="voice_setup_foreign_token_endpoint">The service’s voice token endpoint is on another host.</string>
+    <string name="voice_setup_frontend_not_ready">The service page is not ready. Try again once it loads.</string>
+    <string name="voice_setup_invalid_choices">The voice gateway sent invalid voice choices.</string>
+    <string name="voice_setup_model_unsupports_speech">This model does not support the selected recognition and speech. Choose another in Settings.</string>
+    <string name="voice_setup_no_recognition_models">The gateway has no recognition models. Choose Local for recognition, or an all-in-one model in Settings.</string>
+    <string name="voice_setup_no_service">Add a service in Settings to use voice.</string>
+    <string name="voice_setup_no_setup_model">The voice gateway has no model for this setup. Choose another setup in Settings.</string>
+    <string name="voice_setup_no_speech_models">The gateway has no speech models. Choose Local for speech, or an all-in-one model in Settings.</string>
+    <string name="voice_setup_no_token_endpoint">The service’s external voice gateway has no token endpoint.</string>
+    <string name="voice_setup_no_tools">This service offers no tools for voice.</string>
+    <string name="voice_setup_server_unavailable">The selected server is unavailable.</string>
+    <string name="voice_setup_session_choice_unavailable">Session voice choice is unavailable. Start a new voice session.</string>
+    <string name="voice_setup_session_model_unavailable">Session speech model is unavailable. Start a new voice session.</string>
+    <string name="voice_setup_session_voice_unavailable">Session speaking voice is unavailable. Start a new voice session.</string>
+    <string name="voice_setup_settings_changed">Voice settings changed. Try connecting again.</string>
+    <string name="voice_setup_settings_loading">Saved settings are still loading. Try again.</string>
+    <string name="voice_setup_sign_in">Sign in to the service to use voice.</string>
+    <!-- %1$s is a BCP 47 language tag, such as fr-FR. -->
+    <string name="voice_speech_language_missing">Speech language %1$s is not installed. Download it or choose another voice mode in Settings.</string>
+    <string name="voice_speech_language_unsupported">Speech language %1$s is not supported by this recognizer. Choose another language or voice mode in Settings.</string>
+    <!-- voice_status_ lines name the connection step in progress. -->
+    <string name="voice_status_checking_language">Checking speech language…</string>
+    <string name="voice_status_connecting">Connecting…</string>
+    <string name="voice_status_connecting_voice">Connecting voice…</string>
+    <!-- %1$s names the local language model. -->
+    <string name="voice_status_loading_model">Loading %1$s…</string>
+    <string name="voice_status_preparing_model">Preparing local model…</string>
+    <string name="voice_status_reconnecting">Reconnecting…</string>
+    <string name="voice_status_setting_up_webrtc">Setting up WebRTC…</string>
+    <string name="voice_status_waiting_for_network">Waiting for network…</string>
+    <string name="voice_status_waiting_for_server">Waiting for server…</string>
+    <string name="voice_synthesis_failed">Speech output failed.</string>
+    <string name="voice_synthesis_failed_code">Speech output failed (error %1$d).</string>
+    <string name="voice_synthesis_language_unavailable">Speech output in %1$s is unavailable.</string>
+    <string name="voice_synthesis_unavailable">Speech output is unavailable.</string>
+    <string name="voice_synthesis_voice_failed">Speech output could not use the voice %1$s.</string>
+    <string name="voice_too_many_alerts">Too many pending service alerts. Reconnect voice.</string>
+    <string name="voice_tool_result_delivery_failed">Could not deliver the action’s result. Reconnect voice. The action may have completed; check before repeating it.</string>
+</resources>

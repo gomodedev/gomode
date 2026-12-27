@@ -11,11 +11,16 @@ import android.os.Looper
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeakingVoiceOwner
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.english
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
@@ -118,10 +123,13 @@ class VoiceSessionLifecycleTest {
             val issues = VoiceIssues()
             val session = createCloudSession(settingsRepository(), issues = issues)
             try {
-                session.setError("session: download canceled")
+                session.setError(userText(R.string.voice_connection_failed))
                 session.disconnect("test")
-                assertEquals("session: download canceled", session.state.value.failure)
-                assertEquals("session: download canceled", issues.state.value.message(VoiceIssueKey.CONNECTION))
+                assertEquals(userText(R.string.voice_connection_failed), session.state.value.failure)
+                assertEquals(
+                    userText(R.string.voice_connection_failed),
+                    issues.state.value.message(VoiceIssueKey.CONNECTION),
+                )
                 issues.resolve(VoiceIssueKey.CONNECTION)
                 assertEquals(emptyList<VoiceIssue>(), issues.state.value.entries)
             } finally {
@@ -140,11 +148,14 @@ class VoiceSessionLifecycleTest {
                     Dispatchers.Unconfined,
                 ).launch { forwardCarIssues(MutableStateFlow(call), shell) }
             try {
-                call.raise(VoiceIssueKey.AUDIO_ROUTE, "Could not switch audio device")
+                call.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
                 val session = createCloudSession(settingsRepository(), issues = shell)
                 session.disconnect("test")
                 session.close()
-                assertEquals("Could not switch audio device", shell.state.value.message(VoiceIssueKey.CAR_AUDIO_ROUTE))
+                assertEquals(
+                    userText(R.string.voice_audio_switch_failed),
+                    shell.state.value.message(VoiceIssueKey.CAR_AUDIO_ROUTE),
+                )
                 call.resolve(VoiceIssueKey.AUDIO_ROUTE)
                 assertNull(shell.state.value.message(VoiceIssueKey.CAR_AUDIO_ROUTE))
             } finally {
@@ -185,6 +196,10 @@ class VoiceSessionLifecycleTest {
             assertTrue(peer.closed)
             assertTrue(peer.disposed)
             assertNull(session.state.value.failure)
+            assertEquals(
+                VoiceConnectStatus(userText(R.string.voice_status_waiting_for_network)),
+                session.state.value.connectStatus,
+            )
             session.disconnect("test")
             callback.onBlockedStatusChanged(ShadowNetwork.newInstance(42), false)
             runCurrent()
@@ -215,7 +230,7 @@ class VoiceSessionLifecycleTest {
                 runCurrent()
                 assertEquals(
                     "provider=$provider",
-                    if (provider) "WebRTC ICE FAILED; reconnecting…" else null,
+                    if (provider) VoiceConnectStatus(userText(R.string.voice_status_reconnecting)) else null,
                     session.state.value.connectStatus,
                 )
                 session.disconnect("test")
@@ -472,7 +487,10 @@ class VoiceSessionLifecycleTest {
                     assertFalse("Late ICE completion must not resume offer signaling", continuedToOffer)
                     assertFalse(session.state.value.connected)
                     assertNull(session.state.value.failure)
-                    assertEquals("Waiting for server", session.state.value.connectStatus)
+                    assertEquals(
+                        VoiceConnectStatus(userText(R.string.voice_status_connecting)),
+                        session.state.value.connectStatus,
+                    )
                     val records =
                         ShadowLog
                             .getLogsForTag(
@@ -500,7 +518,10 @@ class VoiceSessionLifecycleTest {
                 attachAuthorizedChannel(session, channel)
                 try {
                     invokeHandleServerMessage(session, message, channel)
-                    assertEquals("Invalid voice gateway message", session.state.value.failure)
+                    assertEquals(
+                        voiceConnectionFailed(ErrorDescription(ErrorCause.INVALID_RESPONSE)),
+                        session.state.value.failure,
+                    )
                     assertFalse(ShadowLog.getLogs().any { "secret" in it.msg.orEmpty() })
                 } finally {
                     session.close()
@@ -534,7 +555,10 @@ class VoiceSessionLifecycleTest {
                         channel,
                     )
                     assertEquals(listOf("ANSWER:answer"), peer.remoteDescriptions)
-                    assertEquals(remoteFailure?.let { "Set remote answer failed: $it" }, session.state.value.failure)
+                    assertEquals(
+                        remoteFailure?.let { voiceConnectionFailed(ErrorDescription(ErrorCause.UNEXPECTED)) },
+                        session.state.value.failure,
+                    )
                 } finally {
                     session.close()
                 }
@@ -593,7 +617,8 @@ class VoiceSessionLifecycleTest {
                     isAccessible = true
                     @Suppress("UNCHECKED_CAST") // Keep the flow exposed by the controller's read-only state.
                     val current = get(session) as MutableStateFlow<VoiceState>
-                    current.value = VoiceState(connectStatus = "Waiting for server")
+                    current.value =
+                        VoiceState(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting)))
                 }
                 try {
                     val timeout =
@@ -618,7 +643,7 @@ class VoiceSessionLifecycleTest {
                     advanceTimeBy(1)
                     ShadowSystemClock.advanceBy(Duration.ofMillis(1))
                     runCurrent()
-                    assertEquals("Connection timed out — server did not respond", session.state.value.failure)
+                    assertEquals(userText(R.string.voice_connection_timed_out), session.state.value.failure)
                     assertTrue(peer.closed && peer.disposed)
                     val terminal =
                         ShadowLog
@@ -895,7 +920,7 @@ class VoiceSessionLifecycleTest {
             assertTrue(
                 issues.state.value
                     .message(VoiceIssueKey.AUDIO_ROUTE)
-                    .orEmpty()
+                    .english()
                     .contains("no longer available"),
             )
             assertTrue(session.state.value.selectedDeviceId != Int.MAX_VALUE)
@@ -1541,7 +1566,7 @@ class VoiceSessionLifecycleTest {
             isAccessible = true
             @Suppress("UNCHECKED_CAST") // Keep the controller's exposed state flow.
             val state = get(session) as MutableStateFlow<VoiceState>
-            state.value = VoiceState(connectStatus = "Waiting for server")
+            state.value = VoiceState(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting)))
         }
     }
 

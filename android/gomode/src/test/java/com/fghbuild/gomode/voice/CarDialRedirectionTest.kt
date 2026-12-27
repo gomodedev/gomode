@@ -2,9 +2,11 @@
 package com.fghbuild.gomode.voice
 
 import android.net.Uri
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.errors.userText
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -76,7 +78,7 @@ class CarDialRedirectionTest {
         listOf(
             null,
             ready.copy(loadState = SettingsLoadState.Loading),
-            ready.copy(loadState = SettingsLoadState.Failed("Unavailable")),
+            ready.copy(loadState = SettingsLoadState.Failed(userText(R.string.failed_read_settings))),
             ready.copy(activeServiceId = ""),
             ready.copy(activeServiceId = "removed"),
             ready.copy(services = emptyList()),

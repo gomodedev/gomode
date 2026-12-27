@@ -11,6 +11,7 @@ import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
@@ -242,7 +243,7 @@ class SpeechTextFilterSessionTest {
             onResult: (String) -> Unit,
             onPartial: (String) -> Unit,
             onIdle: () -> Unit,
-            onError: (String) -> Unit,
+            onError: (UserText) -> Unit,
         ) = Unit
 
         override fun stopListening() = Unit
@@ -250,7 +251,7 @@ class SpeechTextFilterSessionTest {
         override fun speak(
             text: String,
             onDone: () -> Unit,
-            onError: (String) -> Unit,
+            onError: (UserText) -> Unit,
         ) {
             spoken.add(text)
             onDone()

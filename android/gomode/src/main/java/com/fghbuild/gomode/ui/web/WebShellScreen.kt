@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
@@ -58,8 +59,8 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.fghbuild.gomode.R
-import com.fghbuild.gomode.service.FailureCause
-import com.fghbuild.gomode.service.ServiceFailure
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
 import com.fghbuild.gomode.service.serviceOrigin
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import kotlinx.coroutines.Job
@@ -470,9 +471,9 @@ internal class ServiceWebPage(
                             loading = false
                             serviceSession.updateLoad(
                                 WebShellLoadState.Failed(
-                                    ServiceFailure(
+                                    ErrorDescription(
                                         webLoadErrorCause(error.errorCode),
-                                        "${error.description} (WebView error ${error.errorCode})",
+                                        "${error.description} (${error.errorCode})",
                                     ),
                                     networkFailure = request.method == "GET" && error.errorCode in networkLoadErrors,
                                 ),
@@ -501,7 +502,10 @@ internal class ServiceWebPage(
                         Log.w(TAG, "Service page certificate rejected: ${error.primaryError}")
                         serviceSession.updateLoad(
                             WebShellLoadState.Failed(
-                                ServiceFailure(FailureCause.CERTIFICATE, sslErrorDetail(error.primaryError)),
+                                ErrorDescription(
+                                    ErrorCause.CERTIFICATE,
+                                    sslErrorDetail(view.resources, error.primaryError),
+                                ),
                             ),
                         )
                     }
@@ -703,7 +707,7 @@ internal class ServiceWebPage(
         } else if (!visible) {
             rendererLost = true
             serviceSession.pageUnavailable(
-                ServiceFailure(FailureCause.WEBVIEW_OUTDATED, "This WebView cannot isolate hidden servers."),
+                ErrorDescription(ErrorCause.WEBVIEW_OUTDATED),
             )
             return
         }
@@ -892,7 +896,7 @@ internal sealed interface WebShellLoadState {
 
     // [networkFailure] marks a GET that failed in the network, which ServiceShellOwner may replay.
     data class Failed(
-        val failure: ServiceFailure,
+        val failure: ErrorDescription,
         val recreatePage: Boolean = false,
         val networkFailure: Boolean = false,
     ) : WebShellLoadState
@@ -910,25 +914,33 @@ private val networkLoadErrors =
         WebViewClient.ERROR_UNKNOWN,
     )
 
-internal fun webLoadErrorCause(errorCode: Int): FailureCause =
+internal fun webLoadErrorCause(errorCode: Int): ErrorCause =
     when (errorCode) {
-        in networkLoadErrors -> FailureCause.UNREACHABLE
-        WebViewClient.ERROR_FAILED_SSL_HANDSHAKE -> FailureCause.CERTIFICATE
-        WebViewClient.ERROR_BAD_URL, WebViewClient.ERROR_UNSUPPORTED_SCHEME -> FailureCause.INVALID_ADDRESS
-        else -> FailureCause.SERVICE_ERROR
+        in networkLoadErrors -> ErrorCause.UNREACHABLE
+        WebViewClient.ERROR_FAILED_SSL_HANDSHAKE -> ErrorCause.CERTIFICATE
+        WebViewClient.ERROR_BAD_URL, WebViewClient.ERROR_UNSUPPORTED_SCHEME -> ErrorCause.INVALID_ADDRESS
+        WebViewClient.ERROR_AUTHENTICATION, WebViewClient.ERROR_PROXY_AUTHENTICATION -> ErrorCause.UNAUTHORIZED
+        WebViewClient.ERROR_FILE_NOT_FOUND -> ErrorCause.NOT_FOUND
+        WebViewClient.ERROR_TOO_MANY_REQUESTS -> ErrorCause.RATE_LIMITED
+        else -> ErrorCause.SERVER
     }
 
 // Names SslError's primary error; its URL may carry credentials.
-private fun sslErrorDetail(primaryError: Int): String =
-    when (primaryError) {
-        SslError.SSL_DATE_INVALID -> "Certificate date is invalid"
-        SslError.SSL_EXPIRED -> "Certificate expired"
-        SslError.SSL_IDMISMATCH -> "Certificate host name does not match"
-        SslError.SSL_NOTYETVALID -> "Certificate is not valid yet"
-        SslError.SSL_UNTRUSTED -> "Certificate authority is not trusted"
-        else -> "Certificate is invalid"
-    } +
-        " (SslError $primaryError)"
+private fun sslErrorDetail(
+    resources: Resources,
+    primaryError: Int,
+): String {
+    val id =
+        when (primaryError) {
+            SslError.SSL_DATE_INVALID -> R.string.certificate_date_invalid
+            SslError.SSL_EXPIRED -> R.string.certificate_expired
+            SslError.SSL_IDMISMATCH -> R.string.certificate_host_mismatch
+            SslError.SSL_NOTYETVALID -> R.string.certificate_not_yet_valid
+            SslError.SSL_UNTRUSTED -> R.string.certificate_untrusted
+            else -> R.string.certificate_invalid
+        }
+    return "${resources.getString(id)} (SslError $primaryError)"
+}
 
 internal fun openNewWindowInExternalBrowser(
     parentView: WebView,

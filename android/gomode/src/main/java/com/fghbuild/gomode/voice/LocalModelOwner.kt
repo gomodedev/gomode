@@ -10,7 +10,11 @@
 package com.fghbuild.gomode.voice
 
 import android.util.Log
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.LocalLlmModel
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeError
+import com.fghbuild.gomode.errors.userText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -49,9 +53,24 @@ internal sealed interface LocalModelState {
     data object Ready : LocalModelState
 
     data class Failed(
-        val message: String,
+        val message: UserText,
     ) : LocalModelState
 }
+
+/** A local model failure that [text] words for the user; the message keeps its diagnostics for logs. */
+internal open class LocalModelException(
+    val text: UserText,
+    message: String,
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
+
+// What the user reads when preparing the local model failed with [failure].
+private fun preparationFailureText(failure: Exception): UserText =
+    when (failure) {
+        is LocalModelException -> failure.text
+        is VoiceSetupException -> failure.text
+        else -> UserText.Failure(R.string.voiceui_local_model_prepare_failed, failure.describeError())
+    }
 
 /** Prepares the selected model's engines, each created by [engineFactory], on [ioDispatcher]. */
 internal class LocalModelOwner(
@@ -134,7 +153,8 @@ internal class LocalModelOwner(
                 // Preserve a failed native cleanup handle.
                 synchronized(this) {
                     if (selection?.model == model) {
-                        mutableState.value = LocalModelState.Failed("Unable to unload or delete the model.")
+                        mutableState.value =
+                            LocalModelState.Failed(userText(R.string.voiceui_local_model_unload_failed))
                     }
                 }
                 throw failure
@@ -234,9 +254,9 @@ internal class LocalModelOwner(
                                     }
                                 }
                             } catch (e: LinkageError) {
-                                throw IllegalStateException(
-                                    "Local model native runtime is unavailable. Reinstall Go Mode with " +
-                                        "compatible LiteRT-LM libraries.",
+                                throw LocalModelException(
+                                    userText(R.string.voiceui_local_model_runtime_unavailable),
+                                    "Local model native runtime is unavailable",
                                     e,
                                 )
                             }
@@ -265,7 +285,7 @@ internal class LocalModelOwner(
                         }
                         publish(
                             request,
-                            LocalModelState.Failed(e.message ?: "Unable to prepare the local model."),
+                            LocalModelState.Failed(preparationFailureText(e)),
                         )
                         throw e
                     } finally {

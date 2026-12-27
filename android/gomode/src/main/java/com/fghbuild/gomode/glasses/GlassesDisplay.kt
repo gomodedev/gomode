@@ -4,6 +4,7 @@ package com.fghbuild.gomode.glasses
 import android.graphics.Bitmap
 import androidx.annotation.DrawableRes
 import androidx.core.graphics.scale
+import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.sdk.v1.Display
 import com.fghbuild.gomode.sdk.v1.InputDevice
 import com.fghbuild.gomode.voice.PNG_MIME_TYPE
@@ -218,13 +219,15 @@ internal fun fitImage(
 internal fun bitsPerPixel(values: Int): Int = Int.SIZE_BITS - (values - 1).countLeadingZeroBits()
 
 /**
- * Connecting to glasses or showing text on them failed. A [permanent] failure, such as a device of
- * an unsupported model, fails again on retry, so the owner stops instead of reconnecting. [problem]
- * tells the user what failed.
+ * Connecting to glasses or showing text on them failed; the message reaches only the log. A [permanent]
+ * failure, such as a device of an unsupported model, fails again on retry, so the owner stops instead of
+ * reconnecting and the glasses screen states its [userMessage]. [problem] tells the user what failed
+ * while the owner retries.
  */
 internal class GlassesException(
     message: String,
     cause: Throwable? = null,
     val permanent: Boolean = false,
     val problem: GlassesProblem = GlassesProblem.UNREACHABLE,
+    val userMessage: UserText? = null,
 ) : Exception(message, cause)

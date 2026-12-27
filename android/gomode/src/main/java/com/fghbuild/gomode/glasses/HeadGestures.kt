@@ -112,7 +112,7 @@ internal class HeadGestureDetector(
                 else -> return null
             }
         val axis = if (answer == HeadAnswer.NO) yaw else this.pitch
-        log("${answer.gesture.label} in ${axis.since(atMs)} ms")
+        log("${answer.gesture} in ${axis.since(atMs)} ms")
         quietUntilMs = atMs + DEBOUNCE_MS
         reset()
         return answer

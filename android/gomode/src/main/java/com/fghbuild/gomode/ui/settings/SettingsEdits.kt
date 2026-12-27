@@ -8,11 +8,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeStorageError
 import com.fghbuild.gomode.service.isServiceURL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -56,7 +59,7 @@ internal class SettingsEdits(
     var service by mutableStateOf<ServiceEdit?>(
         if (initialized && initial.services.isEmpty()) ServiceEdit(null, "", "") else null,
     )
-    var error by mutableStateOf<String?>(null)
+    var error by mutableStateOf<UserText?>(null)
         private set
     var services by mutableStateOf(initial.services)
         private set
@@ -220,7 +223,7 @@ internal class SettingsEdits(
                 throw e
             } catch (e: Exception) {
                 // Native persistence boundary: keep the draft and report failed writes.
-                error = "Unable to save settings: ${e.message}"
+                error = UserText.Failure(R.string.settings_failed_save, e.describeStorageError())
                 false
             }
         }

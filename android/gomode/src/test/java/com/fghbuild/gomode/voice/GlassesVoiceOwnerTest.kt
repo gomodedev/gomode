@@ -20,14 +20,14 @@ import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.SpeechStage
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
 import com.fghbuild.gomode.glasses.GLASSES_LOG_TAG
 import com.fghbuild.gomode.glasses.GlassesAction
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesMicrophoneStream
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.VoicePhase
-import com.fghbuild.gomode.service.FailureCause
-import com.fghbuild.gomode.service.ServiceFailure
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.service.credentialedHTTPClient
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -273,7 +273,7 @@ class GlassesVoiceOwnerTest {
         pages.entries.values
             .single()
             .updateLoad(
-                WebShellLoadState.Failed(ServiceFailure(FailureCause.UNREACHABLE), networkFailure = networkFailure),
+                WebShellLoadState.Failed(ErrorDescription(ErrorCause.UNREACHABLE), networkFailure = networkFailure),
             )
         runCurrent()
         assertFalse(owner.busy)

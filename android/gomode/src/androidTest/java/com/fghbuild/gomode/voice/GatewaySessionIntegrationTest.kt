@@ -17,12 +17,14 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import androidx.test.uiautomator.UiDevice
 import com.fghbuild.gomode.MainActivity
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
@@ -296,7 +298,8 @@ class GatewaySessionIntegrationTest {
                 async(start = CoroutineStart.UNDISPATCHED) {
                     withTimeout(TIMEOUT_MS) {
                         session.state.first {
-                            !it.connected && it.connectStatus?.contains("reconnecting") == true
+                            !it.connected &&
+                                it.connectStatus?.text == userText(R.string.voice_status_waiting_for_network)
                         }
                     }
                 }

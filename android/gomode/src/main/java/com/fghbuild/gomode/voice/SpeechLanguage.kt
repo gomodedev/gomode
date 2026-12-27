@@ -9,6 +9,11 @@ import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.util.Log
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeDeviceError
+import com.fghbuild.gomode.errors.userText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +22,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+
+private const val TAG = "SpeechLanguage"
 
 sealed interface SpeechLanguageState {
     data object Idle : SpeechLanguageState
@@ -36,11 +43,11 @@ sealed interface SpeechLanguageState {
     data object Unsupported : SpeechLanguageState
 
     data class Unverified(
-        val message: String,
+        val message: UserText,
     ) : SpeechLanguageState
 
     data class Failed(
-        val message: String,
+        val message: UserText,
     ) : SpeechLanguageState
 }
 
@@ -86,7 +93,7 @@ internal class AndroidSpeechLanguage(
             mutableState.value = SpeechLanguageState.Checking
             val result =
                 withTimeoutOrNull(10_000) { withRecognizer { query(it) } }
-                    ?: SpeechLanguageState.Unverified("The speech language check timed out.")
+                    ?: SpeechLanguageState.Unverified(userText(R.string.voiceui_speech_language_check_timed_out))
             mutableState.value = result
             result
         }
@@ -115,7 +122,7 @@ internal class AndroidSpeechLanguage(
 
                                     else -> {
                                         SpeechLanguageState.Unverified(
-                                            "The recognizer could not check language support (error $error).",
+                                            userText(R.string.voiceui_speech_language_check_failed, error),
                                         )
                                     }
                                 }
@@ -172,8 +179,7 @@ internal class AndroidSpeechLanguage(
                                     requestWithoutEvents(recognizer)
                                 } else {
                                     SpeechLanguageState.Failed(
-                                        "The recognizer could not download $languageTag (error $error). " +
-                                            "Check your connection or choose another voice mode.",
+                                        userText(R.string.voiceui_speech_language_download_failed, languageTag, error),
                                     )
                                 },
                             )
@@ -198,7 +204,10 @@ internal class AndroidSpeechLanguage(
             throw e
         } catch (e: Exception) {
             if (!pendingDownload) resetRecognizer()
-            SpeechLanguageState.Failed("Speech language setup failed: ${e.message}")
+            Log.w(TAG, "Speech language setup failed", e)
+            SpeechLanguageState.Failed(
+                UserText.Failure(R.string.voiceui_speech_language_setup_failed, e.describeDeviceError()),
+            )
         }
 
     // A provider may support downloads without supporting their newer event listener.
@@ -212,7 +221,8 @@ internal class AndroidSpeechLanguage(
             pendingDownload = true
             SpeechLanguageState.Pending
         } catch (e: RuntimeException) {
-            SpeechLanguageState.Failed("The recognizer could not request $languageTag: ${e.message}")
+            Log.w(TAG, "The recognizer could not request $languageTag", e)
+            SpeechLanguageState.Failed(userText(R.string.voiceui_speech_language_request_failed, languageTag))
         }
 }
 
@@ -249,8 +259,7 @@ internal fun classifySpeechLanguage(
 
         variants.isNotEmpty() -> {
             SpeechLanguageState.Unverified(
-                "The recognizer lists ${variants.sorted().first()} for $languageTag. " +
-                    "Try voice or select a listed regional language in Settings.",
+                userText(R.string.voiceui_speech_language_variant, variants.sorted().first(), languageTag),
             )
         }
 

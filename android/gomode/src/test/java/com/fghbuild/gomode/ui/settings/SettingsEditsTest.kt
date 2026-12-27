@@ -1,8 +1,12 @@
 // Tests native settings autosave validation, explicit creation, active-session guards, and failed-write recovery.
 package com.fghbuild.gomode.ui.settings
 
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.testing.MemoryPreferences
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -87,7 +91,10 @@ class SettingsEditsTest {
             store.beforeWrite = { throw IOException("Disk full") }
             assertFalse(edits.save(true, commitURL = true))
             assertEquals("fr-CA", edits.language)
-            assertTrue(edits.error.orEmpty().contains("Disk full"))
+            assertEquals(
+                UserText.Failure(R.string.settings_failed_save, ErrorDescription(ErrorCause.STORAGE)),
+                edits.error,
+            )
             assertEquals("en-US", repository.settings.value.voiceLanguageTag)
             store.beforeWrite = {}
             assertTrue(edits.save(true, commitURL = true))

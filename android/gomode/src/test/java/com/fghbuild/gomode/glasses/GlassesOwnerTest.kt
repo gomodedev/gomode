@@ -25,9 +25,13 @@ import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.G2TextPage
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.eveng2.testing.FakeG2Tone
+import com.fghbuild.gomode.GREETING
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.VOICE_LISTENING_TEXT
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.english
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.sdk.v1.Input
 import com.fghbuild.gomode.sdk.v1.InputDevice
@@ -37,7 +41,6 @@ import com.fghbuild.gomode.sdk.v1.InputSourceCapability
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.glasses.GlassesInputsScreen
 import com.fghbuild.gomode.ui.glasses.GlassesScreen
-import com.fghbuild.gomode.voice.VOICE_LISTENING_TEXT
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.ble.HaloDeviceType
 import com.fghbuild.halo.ble.HaloScannedDevice
@@ -396,7 +399,7 @@ class GlassesOwnerTest {
             advanceTimeBy(RECONNECT_MAX_DELAY_MS)
             runCurrent()
             assertEquals(GlassesLink.Disconnected, owner.state.value.link)
-            assertEquals("Go Mode supports Halo only; this device is a Brilliant Frame", owner.state.value.error)
+            assertEquals(userText(R.string.glasses_halo_only), owner.state.value.error)
             assertEquals(1, transport.connects)
             assertEquals(1, transport.disconnects)
         }
@@ -721,7 +724,7 @@ class GlassesOwnerTest {
 
             owner.updateAutoConnect(true)
             repository.settings.first { it.glassesAutoConnect }
-            assertEquals("Allow Nearby devices to connect to glasses", owner.state.value.error)
+            assertEquals(userText(R.string.glasses_error_nearby_devices), owner.state.value.error)
             assertEquals(GlassesLink.Disconnected, owner.state.value.link)
             assertEquals(0, transport.connects)
         }
@@ -733,7 +736,11 @@ class GlassesOwnerTest {
             owner.connect(G2)
             owner.state.first { it.error != null }
             assertEquals(GlassesLink.Disconnected, owner.state.value.link)
-            assertEquals("Could not use Even G2: BLUETOOTH_CONNECT", owner.state.value.error)
+            assertEquals(
+                "Could not use the Even G2. Android blocked it. Check Go Mode’s permissions.",
+                owner.state.value.error
+                    .english(),
+            )
             val attempts = firmware.attempts.size
 
             advanceTimeBy(RECONNECT_MAX_DELAY_MS)
@@ -1138,7 +1145,7 @@ class GlassesOwnerTest {
             // The typed text has ended and holds.
             advanceTimeBy(1_000)
             runCurrent()
-            assertEquals(GREETING_TEXT, firmware.shownText())
+            assertEquals(GREETING, firmware.shownText())
             advanceTimeBy(GREETING_LIMIT_MS)
             runCurrent()
             assertEquals("", firmware.shownText())
@@ -1325,7 +1332,7 @@ class GlassesOwnerTest {
         text: String,
         status: GlassesStatus,
     ) = haloImageMessages(
-        GlassesVoiceImage(HALO_DISPLAY).draw(
+        GlassesVoiceImage(HALO_DISPLAY, VOICE_LISTENING_TEXT).draw(
             context.resources,
             text,
             status,

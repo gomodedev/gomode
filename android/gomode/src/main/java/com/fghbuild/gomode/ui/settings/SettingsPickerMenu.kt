@@ -4,6 +4,7 @@
 // column; a label wider than the column wraps.
 package com.fghbuild.gomode.ui.settings
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,6 +42,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeStorageError
+import com.fghbuild.gomode.errors.text
 import com.fghbuild.gomode.voice.VoiceIssueKey
 import com.fghbuild.gomode.voice.VoiceIssueOrigin
 import com.fghbuild.gomode.voice.VoiceIssues
@@ -144,7 +148,7 @@ internal fun SettingsPicker(
  */
 internal class PickerSave(
     private val scope: CoroutineScope,
-    private val noun: String,
+    @param:StringRes private val saveFailed: Int,
     private val issues: VoiceIssues,
     private val key: VoiceIssueKey,
     private val origin: VoiceIssueOrigin?,
@@ -165,7 +169,7 @@ internal class PickerSave(
                 throw e
             } catch (e: Exception) {
                 // Display failed persistence.
-                issues.raise(key, "Unable to save $noun: ${e.message}", origin)
+                issues.raise(key, UserText.Failure(saveFailed, e.describeStorageError()), origin)
             } finally {
                 saving = false
             }
@@ -174,19 +178,19 @@ internal class PickerSave(
 }
 
 /**
- * A [PickerSave] for [noun] whose failure is the settings field [key]. It starts over when [origin]
+ * A [PickerSave] whose failure, named by [saveFailed] and then its cause, is is the settings field [key]. It starts over when [origin]
  * changes, which resolves a failure saved under another origin. A device picker has none.
  */
 @Composable
 internal fun rememberPickerSave(
-    noun: String,
+    @StringRes saveFailed: Int,
     key: VoiceIssueKey,
     origin: VoiceIssueOrigin? = null,
 ): PickerSave {
     val scope = rememberCoroutineScope()
     val issues = rememberVoiceIssues()
     LaunchedEffect(issues, key, origin) { issues.resolveStale(key, origin) }
-    return remember(scope, noun, issues, key, origin) { PickerSave(scope, noun, issues, key, origin) }
+    return remember(scope, saveFailed, issues, key, origin) { PickerSave(scope, saveFailed, issues, key, origin) }
 }
 
 /** The app's voice issue list, which settings fields raise their save failures into. */
@@ -205,3 +209,4 @@ internal fun voiceFieldIssue(
         .collectAsStateWithLifecycle()
         .value
         .message(key, origin)
+        ?.text()

@@ -7,6 +7,8 @@
 package com.fghbuild.gomode.ui.settings
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.SpeakingVoiceOwner
@@ -28,15 +30,20 @@ internal fun SpeakingVoiceSetting(
     val voices = choices.speakingVoices(settings, setup)
     val saver =
         rememberPickerSave(
-            "speaking voice",
+            R.string.failed_save_speaking_voice,
             VoiceIssueKey.SAVE_SPEAKING_VOICE,
             VoiceIssueOrigin.SpeakingVoice(setupOrigin, choices.gatewayURL, voices?.owner),
         )
     if (voices == null || voices.names.isEmpty()) return
     val selected = choices.speakingVoice(settings, voices)
-    val defaultLabel = if (voices.defaultName.isEmpty()) "Provider default" else "Default (${voices.defaultName})"
+    val defaultLabel =
+        if (voices.defaultName.isEmpty()) {
+            stringResource(R.string.settings_provider_default)
+        } else {
+            stringResource(R.string.settings_named_default, voices.defaultName)
+        }
     SettingsPicker(
-        label = "Speaking voice",
+        label = stringResource(R.string.settings_speaking_voice),
         value = selected.ifEmpty { defaultLabel },
         enabled = enabled && !saver.saving && settings.loadState == SettingsLoadState.Ready,
         tag = "gomode-speaking-voice",

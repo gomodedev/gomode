@@ -21,6 +21,7 @@ import com.fghbuild.gomode.data.LocalLlmModel
 import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceLanguageModel
+import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.frontendPreparationFixtureScript
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
@@ -746,7 +747,7 @@ class ControlledLocalConversationTest {
             onResult: (String) -> Unit,
             onPartial: (String) -> Unit,
             onIdle: () -> Unit,
-            onError: (String) -> Unit,
+            onError: (UserText) -> Unit,
         ) {
             callback = onResult
         }
@@ -764,7 +765,7 @@ class ControlledLocalConversationTest {
         override fun speak(
             text: String,
             onDone: () -> Unit,
-            onError: (String) -> Unit,
+            onError: (UserText) -> Unit,
         ) {
             onDone()
         }

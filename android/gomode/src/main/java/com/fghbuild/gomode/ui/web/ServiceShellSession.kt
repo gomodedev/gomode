@@ -60,8 +60,9 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.net.toUri
-import com.fghbuild.gomode.service.FailureCause
-import com.fghbuild.gomode.service.ServiceFailure
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.retry
 import com.fghbuild.gomode.service.isServiceURL
 import com.fghbuild.gomode.service.resolveNotificationURL
 import com.fghbuild.gomode.ui.ServiceBootstrapState
@@ -94,7 +95,7 @@ internal data class ServiceShellState(
     val attentionRequired: Boolean = false,
 ) {
     /** The failure this service shows: its page load's when that failed, else its voice settings'. */
-    val failure: ServiceFailure?
+    val failure: ErrorDescription?
         get() = (load as? WebShellLoadState.Failed)?.failure ?: bootstrap.failure
 }
 
@@ -111,8 +112,8 @@ internal class ServiceShellSession(
     // A saved address that an older editor accepted, such as one with port 99999, would crash WebView's origin
     // rules on every launch. Its service states an invalid address from the start and never requests a page or its
     // settings; the saved address stays, so Settings can edit or delete it.
-    val addressFailure: ServiceFailure? =
-        ServiceFailure(FailureCause.INVALID_ADDRESS, "Invalid service address: ${key.url}")
+    val addressFailure: ErrorDescription? =
+        ErrorDescription(ErrorCause.INVALID_ADDRESS, key.url)
             .takeUnless { key.url.isBlank() || isServiceURL(key.url) }
     private val mutableState =
         MutableStateFlow(
@@ -234,14 +235,14 @@ internal class ServiceShellSession(
         bearerStore.invalidateIdentity(accountChanged = true)
         frontendTools.clear()
         requireAttention()
-        updateLoad(WebShellLoadState.Failed(ServiceFailure(FailureCause.ACCOUNT_CHANGED)))
+        updateLoad(WebShellLoadState.Failed(ErrorDescription(ErrorCause.ACCOUNT_CHANGED)))
     }
 
     fun rendererLost() {
-        pageUnavailable(ServiceFailure(FailureCause.PAGE_STOPPED))
+        pageUnavailable(ErrorDescription(ErrorCause.PAGE_STOPPED))
     }
 
-    fun pageUnavailable(failure: ServiceFailure) {
+    fun pageUnavailable(failure: ErrorDescription) {
         frontendPreparation.navigate()
         bearerStore.invalidateIdentity()
         frontendTools.clear()

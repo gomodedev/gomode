@@ -34,6 +34,7 @@ import com.fghbuild.eveng2.testing.FakeG2Frame
 import com.fghbuild.eveng2.testing.fakeG2Scanner
 import com.fghbuild.gomode.LocalEmulatorOnly
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.VOICE_LISTENING_TEXT
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceSetupMode
@@ -406,7 +407,7 @@ class GlassesVoiceTranscriptTest {
         conversation: String,
         status: GlassesStatus,
     ): Bitmap {
-        val layout = GlassesVoiceImage(display)
+        val layout = GlassesVoiceImage(display, VOICE_LISTENING_TEXT)
         check(layout.fits(status, false)(conversation)) { "The voice image cuts \"$conversation\"" }
         val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
         return layout.draw(resources, conversation, status, glassesClock(System.currentTimeMillis()), null, null)

@@ -2,8 +2,10 @@
 package com.fghbuild.gomode.voice
 
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.media.AudioDeviceInfo
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -89,8 +91,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -102,11 +106,13 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.text
 import com.fghbuild.voicegateway.sdk.v3.TokenUsage
 import com.fghbuild.voicegateway.sdk.v3.TurnState
 import kotlinx.coroutines.launch
@@ -235,18 +241,20 @@ internal fun VoicePanel(
                 ) {
                     Text(
                         if (recovery.onRequest == null) {
-                            "Microphone access is off. Allow microphone access in app permissions."
+                            stringResource(R.string.voiceui_microphone_off_settings)
                         } else {
-                            "Microphone access is off. You can keep using the app without voice."
+                            stringResource(R.string.voiceui_microphone_off_optional)
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     FlowRow {
                         recovery.onRequest?.let { request ->
-                            TextButton(onClick = request) { Text("Enable microphone") }
+                            TextButton(onClick = request) { Text(stringResource(R.string.voiceui_enable_microphone)) }
                         }
                         // Keep settings reachable even when denial predates this activity.
-                        onOpenAppSettings?.let { TextButton(onClick = it) { Text("Open app settings") } }
+                        onOpenAppSettings?.let {
+                            TextButton(onClick = it) { Text(stringResource(R.string.voiceui_open_app_settings)) }
+                        }
                     }
                 }
             }
@@ -289,6 +297,7 @@ private fun UsagePanel(usage: VoiceUsage?) {
                 totals.reasoningTokens,
             ).isNotEmpty()
     val reported = tokensReported || totals?.sessionSeconds != null
+    val absent = stringResource(R.string.voiceui_usage_not_reported)
     Box(
         Modifier
             .fillMaxWidth()
@@ -307,7 +316,7 @@ private fun UsagePanel(usage: VoiceUsage?) {
                         } else {
                             listOf(
                                 model,
-                                "Not reported",
+                                absent,
                             ).filter(String::isNotEmpty).joinToString(" · ")
                         },
                     ),
@@ -315,17 +324,20 @@ private fun UsagePanel(usage: VoiceUsage?) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth(),
             metrics = {
-                if (tokensReported) TokenMetrics(totals)
+                if (tokensReported) TokenMetrics(totals, absent)
                 totals?.sessionSeconds?.let {
                     val time = formatSessionTime(it)
-                    UsageMetric("Session time: $time", time, R.drawable.ic_schedule)
+                    UsageMetric(stringResource(R.string.voiceui_usage_session_time, time), time, R.drawable.ic_schedule)
                 }
                 if (usage?.latest?.contextTokens != null || usage?.latest?.contextWindow != null) {
                     val context =
-                        "${formatUsageCount(
-                            usage.latest.contextTokens,
-                        )} / ${formatUsageCount(usage.latest.contextWindow)}"
-                    UsageMetric("Context tokens: $context", context, R.drawable.ic_data_usage)
+                        "${formatUsageCount(usage.latest.contextTokens, absent)} / " +
+                            formatUsageCount(usage.latest.contextWindow, absent)
+                    UsageMetric(
+                        stringResource(R.string.voiceui_usage_context_tokens, context),
+                        context,
+                        R.drawable.ic_data_usage,
+                    )
                 }
             },
         )
@@ -338,12 +350,16 @@ internal fun formatSessionTime(seconds: Double): String {
     return "%d:%02d".format(java.util.Locale.ROOT, whole / 60, whole % 60)
 }
 
-private fun formatUsageCount(value: Long?): String =
+// [absent] stands for a count the gateway did not report.
+private fun formatUsageCount(
+    value: Long?,
+    absent: String,
+): String =
     value?.let {
         java.text.NumberFormat
             .getIntegerInstance()
             .format(it)
-    } ?: "Not reported"
+    } ?: absent
 
 // Service updates resume on their own. The spinner reports the retry, and a tap reveals which
 // service feed restarted and the reason it ended without asking for an action.
@@ -353,6 +369,8 @@ private fun ServiceReconnectIndicator(detail: ServiceReconnectDetail) {
     val scope = rememberCoroutineScope()
     val tooltip = rememberTooltipState(isPersistent = true)
     val reason = serviceReconnectReasonText(detail.reason)
+    val title = stringResource(R.string.voiceui_service_reconnecting)
+    val reasonLine = stringResource(R.string.voiceui_service_reconnect_reason, reason)
 
     // Its replacement centers the tooltip on the anchor; this one aligns their start edges.
     @Suppress("DEPRECATION")
@@ -361,15 +379,20 @@ private fun ServiceReconnectIndicator(detail: ServiceReconnectDetail) {
         positionProvider = positionProvider,
         tooltip = {
             RichTooltip(
-                title = { Text("Service updates are reconnecting") },
+                title = { Text(title) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            detail.serviceLabel?.let { "Loading service items and notifications from $it." }
-                                ?: "Loading service items and notifications.",
+                            detail.serviceLabel?.let {
+                                stringResource(
+                                    R.string.voiceui_service_reconnect_loading_from,
+                                    it,
+                                )
+                            }
+                                ?: stringResource(R.string.voiceui_service_reconnect_loading),
                         )
-                        Text("Reason: $reason")
-                        Text("Retries automatically. No action needed.")
+                        Text(reasonLine)
+                        Text(stringResource(R.string.voiceui_service_reconnect_automatic))
                     }
                 },
             )
@@ -382,9 +405,9 @@ private fun ServiceReconnectIndicator(detail: ServiceReconnectDetail) {
                 Modifier
                     .testTag("gomode-service-status")
                     .semantics {
-                        contentDescription = "Service updates are reconnecting"
+                        contentDescription = title
                         // TalkBack states the cause on focus; the tooltip only repeats it.
-                        stateDescription = "Reason: $reason"
+                        stateDescription = reasonLine
                     },
         ) {
             CircularProgressIndicator(
@@ -417,7 +440,10 @@ private fun AppControls(
                 onClick = onCycleApp,
                 modifier = Modifier.testTag("gomode-next-app"),
             ) {
-                Icon(painterResource(R.drawable.ic_swap_horiz), contentDescription = "Next server")
+                Icon(
+                    painterResource(R.drawable.ic_swap_horiz),
+                    contentDescription = stringResource(R.string.voiceui_next_server),
+                )
             }
         }
     }
@@ -432,7 +458,7 @@ private fun SettingsButton(onOpenSettings: () -> Unit) {
         Box(Modifier.fillMaxSize().padding(start = 8.dp), contentAlignment = Alignment.CenterStart) {
             Icon(
                 painterResource(R.drawable.ic_settings),
-                contentDescription = "Settings",
+                contentDescription = stringResource(R.string.voiceui_settings),
                 modifier = Modifier.size(24.dp),
             )
         }
@@ -503,12 +529,14 @@ private fun VoiceToolbar(
             Icon(
                 painterResource(if (active) R.drawable.ic_call_end else R.drawable.ic_mic),
                 contentDescription =
-                    when {
-                        voiceState.connectStatus != null -> "Cancel"
-                        voiceState.connected -> "End voice"
-                        voiceEnabled -> "Connect voice assistant"
-                        else -> "Voice unavailable"
-                    },
+                    stringResource(
+                        when {
+                            voiceState.connectStatus != null -> R.string.voiceui_cancel
+                            voiceState.connected -> R.string.voiceui_end_voice
+                            voiceEnabled -> R.string.voiceui_connect
+                            else -> R.string.voiceui_voice_unavailable
+                        },
+                    ),
                 tint = if (active) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -517,7 +545,7 @@ private fun VoiceToolbar(
 
 @Composable
 private fun ConnectingStatus(
-    status: String,
+    status: VoiceConnectStatus,
     contentInset: Dp,
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
@@ -531,11 +559,20 @@ private fun ConnectingStatus(
             ),
         label = "pulseAlpha",
     )
-    Text(
-        text = status,
-        style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = contentInset, vertical = 8.dp).alpha(alpha),
-    )
+    Column(Modifier.fillMaxWidth().padding(horizontal = contentInset, vertical = 8.dp).alpha(alpha)) {
+        Text(text = status.text.text(), style = MaterialTheme.typography.bodyMedium)
+        // The gateway's own startup text, such as which models it loads, under the step it details.
+        status.detail?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("gomode-voice-connect-detail"),
+            )
+        }
+    }
 }
 
 private fun nextMicrophoneMode(mode: MicrophoneMode): MicrophoneMode =
@@ -545,26 +582,20 @@ private fun nextMicrophoneMode(mode: MicrophoneMode): MicrophoneMode =
         MicrophoneMode.MUTED -> MicrophoneMode.LISTENING
     }
 
-private fun microphoneModeLabel(mode: MicrophoneMode): String =
+@StringRes
+private fun microphoneModeLabel(mode: MicrophoneMode): Int =
     when (mode) {
-        MicrophoneMode.LISTENING -> "Listening"
-        MicrophoneMode.MUTE_ONCE -> "Mute once"
-        MicrophoneMode.MUTED -> "Muted"
+        MicrophoneMode.LISTENING -> R.string.voiceui_microphone_listening
+        MicrophoneMode.MUTE_ONCE -> R.string.voiceui_microphone_mute_once
+        MicrophoneMode.MUTED -> R.string.voiceui_microphone_muted
     }
 
-private fun microphoneModeHelp(mode: MicrophoneMode): String? =
+@StringRes
+private fun microphoneModeHelp(mode: MicrophoneMode): Int? =
     when (mode) {
-        MicrophoneMode.LISTENING -> {
-            null
-        }
-
-        MicrophoneMode.MUTE_ONCE -> {
-            "Muted until this reply ends."
-        }
-
-        MicrophoneMode.MUTED -> {
-            "Stays muted until you unmute."
-        }
+        MicrophoneMode.LISTENING -> null
+        MicrophoneMode.MUTE_ONCE -> R.string.voiceui_microphone_mute_once_help
+        MicrophoneMode.MUTED -> R.string.voiceui_microphone_muted_help
     }
 
 @Composable
@@ -572,13 +603,22 @@ private fun MicrophoneModeButton(
     mode: MicrophoneMode,
     onSelect: (MicrophoneMode) -> Unit,
 ) {
+    val description =
+        stringResource(
+            R.string.voiceui_microphone_mode_next,
+            stringResource(microphoneModeLabel(nextMicrophoneMode(mode))),
+        )
+    val state =
+        listOfNotNull(
+            stringResource(microphoneModeLabel(mode)),
+            microphoneModeHelp(mode)?.let { stringResource(it) },
+        ).joinToString(". ")
     IconButton(
         onClick = { onSelect(nextMicrophoneMode(mode)) },
         modifier =
             Modifier.testTag("gomode-microphone-mode").semantics {
-                contentDescription = "Microphone mode. Next: ${microphoneModeLabel(nextMicrophoneMode(mode))}"
-                stateDescription =
-                    listOfNotNull(microphoneModeLabel(mode), microphoneModeHelp(mode)).joinToString(". ")
+                contentDescription = description
+                stateDescription = state
             },
     ) {
         Box(Modifier.size(32.dp)) {
@@ -615,7 +655,8 @@ private fun TranscriptToggle(
     ) {
         Icon(
             painterResource(if (expanded) R.drawable.ic_close else R.drawable.ic_subtitles),
-            contentDescription = if (expanded) "Hide transcript" else "Show transcript",
+            contentDescription =
+                stringResource(if (expanded) R.string.voiceui_hide_transcript else R.string.voiceui_show_transcript),
             modifier = Modifier.size(24.dp),
         )
     }
@@ -639,6 +680,7 @@ private fun ConversationPanel(
             voiceState.activeTool == null
     val showTranscript =
         transcriptExpanded && (voiceState.transcript.isNotEmpty() || voiceState.transcriptDraft != null)
+    val transcriptDescription = stringResource(R.string.voiceui_transcript)
     if (!showStatus && voiceState.toolHistory.isEmpty() && !showTranscript && closeControl == null) return
     Column(
         modifier = Modifier.padding(bottom = 12.dp),
@@ -652,7 +694,7 @@ private fun ConversationPanel(
             ) {
                 if (showStatus) {
                     Text(
-                        text = voiceStatusText(voiceState),
+                        text = voiceStatusText(voiceState, LocalResources.current),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier =
@@ -702,7 +744,7 @@ private fun ConversationPanel(
                                     )
                                 }
                             }.onFocusChanged { onLogFocusChanged(it.isFocused) }
-                            .semantics { contentDescription = "Transcript" }
+                            .semantics { contentDescription = transcriptDescription }
                             .focusRequester(logFocus)
                             .focusable()
                             .testTag("gomode-voice-transcript"),
@@ -730,6 +772,7 @@ internal fun AudioDevicePicker(
     val input = (LocalContext.current.applicationContext as GoModeApplication).voiceAudioInput
     val glasses = input.offered.collectAsState().value != null
     val hearsGlasses = input.source.collectAsState().value is VoiceAudioSource.Stream
+    val glassesName = stringResource(R.string.voiceui_glasses)
     val routes =
         buildList {
             devices.forEach { device ->
@@ -747,7 +790,7 @@ internal fun AudioDevicePicker(
             }
             if (glasses) {
                 add(
-                    AudioRoute("glasses", R.drawable.ic_eyeglasses, "Glasses", hearsGlasses) {
+                    AudioRoute("glasses", R.drawable.ic_eyeglasses, glassesName, hearsGlasses) {
                         input.choose(VoiceAudioChoice.STREAM)
                     },
                 )
@@ -803,6 +846,7 @@ private fun AudioMenu(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val selected = routes.firstOrNull { it.selected }
+    val menuDescription = stringResource(R.string.voiceui_audio)
     Box {
         // The chevron tells the button apart from the inline route toggles it replaces.
         Surface(
@@ -813,7 +857,7 @@ private fun AudioMenu(
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             modifier =
                 Modifier.minimumInteractiveComponentSize().testTag("gomode-voice-audio-menu").semantics {
-                    contentDescription = "Audio"
+                    contentDescription = menuDescription
                     selected?.let { stateDescription = it.name }
                 },
         ) {
@@ -928,12 +972,13 @@ internal fun audioDeviceIcon(type: Int): Int =
         else -> R.drawable.ic_volume_up
     }
 
-/** Transcript heading for one entry; reasoning is labelled separately from spoken text. */
-internal fun transcriptLabel(entry: TranscriptEntry): String =
+/** Transcript heading for one entry, with its colon; reasoning is labelled separately from spoken text. */
+@StringRes
+internal fun transcriptLabel(entry: TranscriptEntry): Int =
     when {
-        entry.kind == TranscriptKind.REASONING -> "Reasoning"
-        entry.speaker == TranscriptSpeaker.USER -> "You"
-        else -> "Assistant"
+        entry.kind == TranscriptKind.REASONING -> R.string.voiceui_transcript_reasoning
+        entry.speaker == TranscriptSpeaker.USER -> R.string.voiceui_transcript_you
+        else -> R.string.voiceui_transcript_assistant
     }
 
 @Composable
@@ -985,7 +1030,7 @@ internal fun TranscriptLog(
             if (draft != null) {
                 item {
                     Text(
-                        text = "You: ${draft.text}",
+                        text = "${stringResource(R.string.voiceui_transcript_you)} ${draft.text}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.fillMaxWidth().testTag("gomode-voice-transcript-draft"),
@@ -1011,6 +1056,7 @@ private fun ToolHistory(
     val style = MaterialTheme.typography.bodySmall
     val rowHeight = with(LocalDensity.current) { style.lineHeight.toDp() }
     val rowPixels = with(LocalDensity.current) { rowHeight.roundToPx() }
+    val historyDescription = stringResource(R.string.voiceui_tool_history)
     LaunchedEffect(vertical, rowPixels) {
         var previous = vertical.value
         snapshotFlow { vertical.value to vertical.isScrollInProgress }.collect { (value, scrolling) ->
@@ -1040,7 +1086,7 @@ private fun ToolHistory(
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Icon(
             painterResource(if (activeTool != null) R.drawable.ic_build else R.drawable.ic_history),
-            contentDescription = activeTool?.let { "Calling tool: $it…" },
+            contentDescription = activeTool?.let { stringResource(R.string.voice_activity_calling_tool, it) },
             modifier = Modifier.size(rowHeight).semantics { liveRegion = LiveRegionMode.Polite },
             tint =
                 if (activeTool !=
@@ -1058,7 +1104,7 @@ private fun ToolHistory(
                 .clipToBounds()
                 .verticalScroll(vertical)
                 .horizontalScroll(horizontal)
-                .semantics { contentDescription = "Recent tool calls" }
+                .semantics { contentDescription = historyDescription }
                 .testTag("gomode-voice-tool-history"),
         ) {
             entries.forEachIndexed { index, entry ->
@@ -1095,12 +1141,13 @@ private fun TranscriptRow(
             entry.speaker == TranscriptSpeaker.USER -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.secondary
         }
+    val label = stringResource(transcriptLabel(entry))
     val text =
         buildAnnotatedString {
             withStyle(SpanStyle(color = labelColor, fontWeight = FontWeight.SemiBold)) {
-                append("${transcriptLabel(entry)}: ")
+                append("$label ")
             }
-            append(entry.text)
+            append(entry.shownText(LocalResources.current))
         }
     val counts =
         entry.responseUsage.takeIf {
@@ -1122,7 +1169,7 @@ private fun TranscriptRow(
         modifier = rowModifier.fillMaxWidth(),
         metrics =
             if (counts != null) {
-                { TokenMetrics(counts) }
+                { TokenMetrics(counts, stringResource(R.string.voiceui_usage_not_reported)) }
             } else {
                 null
             },
@@ -1130,16 +1177,23 @@ private fun TranscriptRow(
 }
 
 @Composable
-private fun TokenMetrics(counts: TokenUsage) {
-    ResponseMetric("Input", counts.inputTokens, R.drawable.ic_arrow_upward)
-    ResponseMetric("Output", counts.outputTokens, R.drawable.ic_arrow_downward)
+private fun TokenMetrics(
+    counts: TokenUsage,
+    absent: String,
+) {
+    ResponseMetric(R.string.voiceui_usage_input_tokens, counts.inputTokens, absent, R.drawable.ic_arrow_upward)
+    ResponseMetric(R.string.voiceui_usage_output_tokens, counts.outputTokens, absent, R.drawable.ic_arrow_downward)
     if (counts.cachedTokens != null || counts.reasoningTokens != null) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            counts.cachedTokens?.let { ResponseMetric("Cached input", it, R.drawable.ic_cached) }
-            counts.reasoningTokens?.let { ResponseMetric("Reasoning", it, R.drawable.ic_psychology) }
+            counts.cachedTokens?.let {
+                ResponseMetric(R.string.voiceui_usage_cached_tokens, it, absent, R.drawable.ic_cached)
+            }
+            counts.reasoningTokens?.let {
+                ResponseMetric(R.string.voiceui_usage_reasoning_tokens, it, absent, R.drawable.ic_psychology)
+            }
         }
     }
 }
@@ -1147,11 +1201,16 @@ private fun TokenMetrics(counts: TokenUsage) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ResponseMetric(
-    label: String,
+    @StringRes description: Int,
     value: Long?,
+    absent: String,
     @DrawableRes iconRes: Int,
 ) {
-    UsageMetric("$label tokens: ${formatUsageCount(value)}", value?.let { formatUsageCount(it) } ?: "—", iconRes)
+    UsageMetric(
+        stringResource(description, formatUsageCount(value, absent)),
+        value?.let { formatUsageCount(it, absent) } ?: "—",
+        iconRes,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1218,9 +1277,6 @@ private fun MicLevelIndicator(micLevel: Float = 0f) {
     }
 }
 
-// What voice says while it waits for the user, on the phone and on glasses.
-internal const val VOICE_LISTENING_TEXT = "Listening…"
-
 /** What a connected voice session does now, as its status line says it. */
 internal enum class VoiceActivity {
     CALLING_TOOL,
@@ -1246,12 +1302,15 @@ internal fun voiceActivity(state: VoiceState): VoiceActivity =
     }
 
 /** The status line of [state]'s [voiceActivity]. */
-internal fun voiceStatusText(state: VoiceState): String =
+internal fun voiceStatusText(
+    state: VoiceState,
+    resources: Resources,
+): String =
     when (voiceActivity(state)) {
-        VoiceActivity.CALLING_TOOL -> "Calling tool: ${state.activeTool}…"
-        VoiceActivity.SPEAKING -> "Speaking…"
-        VoiceActivity.TRANSCRIBING -> "Transcribing…"
-        VoiceActivity.THINKING -> "Thinking…"
-        VoiceActivity.MUTED -> "Muted"
-        VoiceActivity.LISTENING -> VOICE_LISTENING_TEXT
+        VoiceActivity.CALLING_TOOL -> resources.getString(R.string.voice_activity_calling_tool, state.activeTool)
+        VoiceActivity.SPEAKING -> resources.getString(R.string.voice_activity_speaking)
+        VoiceActivity.TRANSCRIBING -> resources.getString(R.string.voice_activity_transcribing)
+        VoiceActivity.THINKING -> resources.getString(R.string.voice_activity_thinking)
+        VoiceActivity.MUTED -> resources.getString(R.string.voice_activity_muted)
+        VoiceActivity.LISTENING -> resources.getString(R.string.voice_activity_listening)
     }

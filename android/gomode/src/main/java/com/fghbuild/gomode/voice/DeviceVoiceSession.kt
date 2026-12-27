@@ -17,8 +17,12 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceLanguageModel
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeError
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.service.DefaultNetworkMonitor
 import com.fghbuild.gomode.service.isTransientHTTPStatus
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
@@ -266,7 +270,7 @@ internal class DeviceVoiceSession(
             voiceState.update { it.copy(usage = null, toolHistory = emptyList()) }
         }
         if (!speech.isAvailable()) {
-            setError("On-device speech recognition is not available")
+            setError(userText(R.string.voice_device_recognition_unavailable))
             return
         }
         val engineType = settingsRepository.settings.value.voiceSetup.effectiveLanguageModel
@@ -278,10 +282,10 @@ internal class DeviceVoiceSession(
                 this.conversationID = conversation.sessionID
             }
         } catch (e: VoiceSetupException) {
-            setError(e.message ?: "Gateway conversation is unavailable")
+            setError(e.text)
             return
         }
-        setStatus("Checking speech language…")
+        setStatus(userText(R.string.voice_status_checking_language))
         connectJob =
             scope.launch {
                 try {
@@ -293,7 +297,7 @@ internal class DeviceVoiceSession(
                         disconnect("speech language $language")
                         return@launch
                     }
-                    setStatus("Connecting…")
+                    setStatus(userText(R.string.voice_status_connecting))
                     if (engineType != VoiceLanguageModel.LOCAL_LLM) {
                         foreground.start(
                             initialVoiceCallerName(settingsRepository.settings.value),
@@ -301,7 +305,7 @@ internal class DeviceVoiceSession(
                         )
                     }
                     if (engineType == VoiceLanguageModel.LOCAL_LLM) {
-                        setStatus("Preparing local model…")
+                        setStatus(userText(R.string.voice_status_preparing_model))
                         timing?.enter(VoiceStartupStage.MODEL)
                         preparedLocalModel = localModelOwner.acquire()
                         finishJoining()
@@ -314,7 +318,7 @@ internal class DeviceVoiceSession(
                         preparedLocalModel?.setup ?: try {
                             conversation.prepare(pinnedVoice)
                         } catch (e: VoiceSetupException) {
-                            if (ownsAttempt(attempt)) setError(e.message ?: "Voice setup failed")
+                            if (ownsAttempt(attempt)) setError(e.text)
                             return@launch
                         }
                     if (!ownsAttempt(attempt)) return@launch
@@ -330,7 +334,7 @@ internal class DeviceVoiceSession(
                             if (error == null) disconnect("Telecom hang-up") else setError(error)
                         }
                     ) {
-                        setError("Could not start the voice call")
+                        setError(userText(R.string.voice_call_start_failed))
                         return@launch
                     }
                     timing?.enter(VoiceStartupStage.TRANSPORT)
@@ -355,13 +359,18 @@ internal class DeviceVoiceSession(
                             scheduleReconnect("Network connection failed")
                         } else {
                             timing?.finishFailure(e)
-                            setError("connection: ${describeFailure(e)}")
+                            setError(voiceConnectionFailed(e.describeError()))
                         }
+                    }
+                } catch (e: LocalModelException) {
+                    if (ownsAttempt(attempt)) {
+                        timing?.finishFailure(e)
+                        setError(e.text)
                     }
                 } catch (e: Exception) {
                     if (ownsAttempt(attempt)) {
                         timing?.finishFailure(e)
-                        setError("connection: ${describeFailure(e)}")
+                        setError(voiceConnectionFailed(e.describeError()))
                     }
                 }
             }
@@ -372,7 +381,7 @@ internal class DeviceVoiceSession(
         attempt: Long,
         engine: LocalLlmEngine,
     ) {
-        setStatus("Loading ${engine.modelName}…")
+        setStatus(userText(R.string.voice_status_loading_model, engine.modelName))
         if (!ownsAttempt(attempt)) return
         // Changes since setup reach the model with its next turn.
         pendingNotifications.markContextChanged()
@@ -402,7 +411,7 @@ internal class DeviceVoiceSession(
             object : ControlEvents {
                 override fun open(control: ControlChannel) {
                     if (!ownsAttempt(attempt) || channel !== control) return
-                    setStatus("Waiting for server…")
+                    setStatus(userText(R.string.voice_status_waiting_for_server))
                     sendOn(
                         control,
                         Json.encodeToString(
@@ -428,7 +437,11 @@ internal class DeviceVoiceSession(
                 }
 
                 override fun resuming(control: ControlChannel) {
-                    if (ownsAttempt(attempt) && channel === control) setStatus("Network connection lost; resuming…")
+                    if (ownsAttempt(attempt) &&
+                        channel === control
+                    ) {
+                        setStatus(userText(R.string.voice_status_reconnecting))
+                    }
                 }
 
                 override fun resumed(control: ControlChannel) {
@@ -514,7 +527,11 @@ internal class DeviceVoiceSession(
                 micLevel = 0f,
             )
         }
-        setStatus("$reason; reconnecting…")
+        Log.i(TAG, "$reason; reconnecting")
+        val offline = networkJob != null && networkMonitor.network.value == null
+        setStatus(
+            userText(if (offline) R.string.voice_status_waiting_for_network else R.string.voice_status_reconnecting),
+        )
         reconnectJob =
             scope.launch {
                 delay(recoveryPolicy.retryDelayMs())
@@ -562,7 +579,11 @@ internal class DeviceVoiceSession(
                         val status = json.decodeFromString(SessionStatus.serializer(), text)
                         voiceState.update {
                             it.copy(
-                                connectStatus = status.message,
+                                connectStatus =
+                                    VoiceConnectStatus(
+                                        userText(R.string.voice_status_waiting_for_server),
+                                        status.message.trim().ifEmpty { null },
+                                    ),
                                 startupProgressAtMillis = SystemClock.elapsedRealtime(),
                             )
                         }
@@ -669,9 +690,13 @@ internal class DeviceVoiceSession(
                     val msg = json.decodeFromString(Error.serializer(), text)
                     if (msg.recoverable) {
                         Log.w(TAG, "Recoverable gateway error: ${msg.message}")
-                        issues.raise(VoiceIssueKey.GATEWAY, msg.message)
+                        issues.raise(
+                            VoiceIssueKey.GATEWAY,
+                            userText(R.string.voice_gateway_reported),
+                            detail = msg.message,
+                        )
                     } else {
-                        setError(msg.message)
+                        setError(userText(R.string.voice_gateway_reported), msg.message)
                     }
                 }
 
@@ -683,7 +708,7 @@ internal class DeviceVoiceSession(
             throw e
         } catch (e: Exception) {
             if (ownsAttempt(attempt) && channel === origin) {
-                setError(e.message ?: "Failed to process server message")
+                setError(voiceConnectionFailed(e.describeError()))
             }
         }
     }
@@ -730,7 +755,7 @@ internal class DeviceVoiceSession(
 
     private fun reportAttemptError(
         attempt: Long,
-        message: String,
+        message: UserText,
     ) {
         if (attempt != currentAttempt) return
         setError(message)
@@ -957,7 +982,8 @@ internal class DeviceVoiceSession(
                     throw e
                 } catch (e: Exception) {
                     if (currentTurn()) {
-                        setError("llm: ${describeFailure(e)}")
+                        // The on-device model fails without a cause users can act on; Details keep its own words.
+                        setError(userText(R.string.voice_model_failed), e.message)
                     }
                 } finally {
                     if (ownsAttempt(attempt) && localInferenceOwner == turn) {
@@ -1148,7 +1174,7 @@ internal class DeviceVoiceSession(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (ownsAttempt(attempt)) setError("connection: ${describeFailure(e)}")
+                    if (ownsAttempt(attempt)) setError(voiceConnectionFailed(e.describeError()))
                     return@withLock
                 }
                 awaitingModelTurn = false
@@ -1169,9 +1195,9 @@ internal class DeviceVoiceSession(
         flushPendingNotifications()
     }
 
-    private fun setStatus(status: String) {
-        Log.i(TAG, status)
-        voiceState.update { it.copy(connectStatus = status, failure = null) }
+    private fun setStatus(status: UserText) {
+        Log.i(TAG, "connect status $status")
+        voiceState.update { it.copy(connectStatus = VoiceConnectStatus(status), failure = null) }
     }
 
     private fun send(text: String) {
@@ -1185,7 +1211,7 @@ internal class DeviceVoiceSession(
     private fun sendOn(
         origin: ControlChannel,
         text: String,
-        failureMessage: String,
+        failureMessage: UserText,
     ) {
         if (channel !== origin) return
         val accepted =

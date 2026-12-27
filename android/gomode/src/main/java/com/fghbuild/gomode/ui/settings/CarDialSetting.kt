@@ -21,10 +21,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.voice.CarDialRedirectionService
@@ -49,7 +51,7 @@ internal fun CarDialSetting(
     var selected by remember { mutableStateOf(role.isRoleHeld(RoleManager.ROLE_CALL_REDIRECTION)) }
     var optedIn by remember { mutableStateOf(componentEnabled()) }
     var microphone by remember { mutableStateOf(microphoneGranted()) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<Int?>(null) }
 
     fun setOptIn(value: Boolean) {
         if (!value) owner.cancel()
@@ -69,14 +71,14 @@ internal fun CarDialSetting(
             selected = role.isRoleHeld(RoleManager.ROLE_CALL_REDIRECTION)
             if (!selected) {
                 setOptIn(false)
-                error = "Go Mode was not selected."
+                error = R.string.settings_car_dial_not_selected
             }
         }
     val requestMicrophone =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
             microphone = microphoneGranted()
             error =
-                if (microphone) null else "Allow the microphone in Android app settings."
+                if (microphone) null else R.string.settings_car_dial_microphone_denied
         }
     LaunchedEffect(lifecycle, context) {
         // Role-holder change listeners require privileged access. Refresh only while visible,
@@ -93,23 +95,23 @@ internal fun CarDialSetting(
     }
     val available = role.isRoleAvailable(RoleManager.ROLE_CALL_REDIRECTION)
     val saved = settings.loadState == SettingsLoadState.Ready && settings.services.isNotEmpty()
-    Text("Dial from your car", style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.settings_car_dial_title), style = MaterialTheme.typography.titleMedium)
     val status =
         when {
-            !available -> "Call redirection is unavailable on this phone."
-            !saved -> "Add a service first."
-            !microphone -> "Needs microphone access."
-            !optedIn -> "Dial-to-start is off."
-            !selected -> "Go Mode lost call redirection."
-            else -> "Dial-to-start is on."
+            !available -> R.string.settings_car_dial_unavailable
+            !saved -> R.string.settings_car_dial_add_service
+            !microphone -> R.string.settings_car_dial_needs_microphone
+            !optedIn -> R.string.settings_car_dial_off
+            !selected -> R.string.settings_car_dial_lost
+            else -> R.string.settings_car_dial_on
         }
-    Text(status, modifier = Modifier.testTag("gomode-car-dial-status"))
+    Text(stringResource(status), modifier = Modifier.testTag("gomode-car-dial-status"))
     if (!microphone) {
         TextButton(
             enabled = enabled,
             modifier = Modifier.testTag("gomode-car-dial-microphone"),
             onClick = { requestMicrophone.launch(Manifest.permission.RECORD_AUDIO) },
-        ) { Text("Allow microphone") }
+        ) { Text(stringResource(R.string.settings_car_dial_allow_microphone)) }
     }
     if (!optedIn || !selected) {
         Button(
@@ -124,11 +126,17 @@ internal fun CarDialSetting(
                         chooseRole.launch(role.createRequestRoleIntent(RoleManager.ROLE_CALL_REDIRECTION))
                     } catch (_: ActivityNotFoundException) {
                         setOptIn(false)
-                        error = "Android could not open call-redirection selection."
+                        error = R.string.settings_car_dial_no_chooser
                     }
                 }
             },
-        ) { Text(if (optedIn) "Select Go Mode again" else "Enable dial-to-start") }
+        ) {
+            Text(
+                stringResource(
+                    if (optedIn) R.string.settings_car_dial_select_again else R.string.settings_car_dial_enable,
+                ),
+            )
+        }
     }
     if (optedIn) {
         TextButton(
@@ -138,7 +146,7 @@ internal fun CarDialSetting(
                 setOptIn(false)
                 error = null
             },
-        ) { Text("Disable dial-to-start") }
+        ) { Text(stringResource(R.string.settings_car_dial_disable)) }
     }
-    error?.let { Text(it, modifier = Modifier.testTag("gomode-car-dial-error")) }
+    error?.let { Text(stringResource(it), modifier = Modifier.testTag("gomode-car-dial-error")) }
 }

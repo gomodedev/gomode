@@ -23,6 +23,7 @@
 // the service credentials.
 package com.fghbuild.gomode.voice
 
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GatewayVoiceSetup
 import com.fghbuild.gomode.data.SavedVoiceSetup
 import com.fghbuild.gomode.data.SettingsLoadState
@@ -35,6 +36,7 @@ import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.data.VoiceSetupPreference
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.service.credentialedHTTPClient
 import com.fghbuild.gomode.service.isTransientHTTPStatus
@@ -93,6 +95,8 @@ internal class GatewayConnectionException(
     val transient: Boolean,
     cause: Throwable? = null,
     val httpStatus: Int? = null,
+    /** The answer's raw Retry-After header. */
+    val retryAfter: String? = null,
 ) : IOException(message, cause)
 
 internal fun gatewayNetworkError(error: IOException): GatewayConnectionException =
@@ -125,6 +129,7 @@ internal val voiceGatewayHTTPClient =
                     message,
                     isTransientHTTPStatus(response.code),
                     httpStatus = response.code,
+                    retryAfter = response.header("Retry-After"),
                 )
             }
             response
@@ -248,26 +253,26 @@ internal data class GatewayVoiceChoices(
         }
         requireLoadedVoiceSettings(settings)
         if (gatewayURL != pinned.gatewayURL) {
-            throw VoiceSetupException("Gateway voice choice changed. Start a new voice session.")
+            throw VoiceSetupException(userText(R.string.voice_setup_choice_changed))
         }
         val choice =
             choices.firstOrNull {
                 it.id == pinned.choiceID &&
                     pinned.transport in it.transports &&
                     choiceSupportsSpeech(it, pinned.recognition, pinned.speech)
-            } ?: throw VoiceSetupException("Session voice choice is unavailable. Start a new voice session.")
+            } ?: throw VoiceSetupException(userText(R.string.voice_setup_session_choice_unavailable))
         val removedModel =
             listOf(
                 catalog.recognitionModels.orEmpty().map { it.id } to pinned.recognitionModelID,
                 catalog.synthesisModels.orEmpty().map { it.id } to pinned.synthesisModelID,
             ).any { (ids, id) -> id != null && id !in ids }
         if (removedModel) {
-            throw VoiceSetupException("Session speech model is unavailable. Start a new voice session.")
+            throw VoiceSetupException(userText(R.string.voice_setup_session_model_unavailable))
         }
         val voices =
             speakingVoices(choice, pinned.speech, pinned.synthesisModelID, settings.voiceLanguageTag)?.names.orEmpty()
         if (pinned.voiceName.isNotEmpty() && pinned.voiceName !in voices) {
-            throw VoiceSetupException("Session speaking voice is unavailable. Start a new voice session.")
+            throw VoiceSetupException(userText(R.string.voice_setup_session_voice_unavailable))
         }
         return pinned
     }
@@ -339,13 +344,9 @@ internal data class GatewayVoiceChoices(
             listed.firstOrNull { it.id == savedID }
                 ?: compatible.firstOrNull { it.id == advertised }
                 ?: compatible.firstOrNull()
-                ?: throw VoiceSetupException(
-                    "The voice gateway has no model for this setup. Choose another setup in Settings.",
-                )
+                ?: throw VoiceSetupException(userText(R.string.voice_setup_no_setup_model))
         if (choice !in compatible) {
-            throw VoiceSetupException(
-                "This model does not support the selected recognition and speech. Choose another in Settings.",
-            )
+            throw VoiceSetupException(userText(R.string.voice_setup_model_unsupports_speech))
         }
         return choice
     }
@@ -469,12 +470,14 @@ internal fun resolveSpeechModel(
     saved: GatewayVoiceSetup,
     stage: SpeechStage,
 ): String {
-    val label = if (stage == SpeechStage.RECOGNITION) "recognition" else "speech"
+    val missing =
+        if (stage == SpeechStage.RECOGNITION) {
+            R.string.voice_setup_no_recognition_models
+        } else {
+            R.string.voice_setup_no_speech_models
+        }
     return (modelIDs.firstOrNull { it == saved.modelID(stage) } ?: modelIDs.firstOrNull())
-        ?: throw VoiceSetupException(
-            "The gateway has no $label models. Choose Local for $label, or an all-in-one model in Settings.",
-            stage,
-        )
+        ?: throw VoiceSetupException(userText(missing), stage)
 }
 
 internal fun usesGatewayVoice(settings: SettingsState): Boolean =
@@ -498,7 +501,7 @@ internal suspend fun discoverVoiceChoices(
 ): GatewayVoiceChoices {
     val gatewayURL =
         voiceGatewayURL(serviceURL, serviceSettings)
-            ?: throw VoiceSetupException("Voice is not available for this service")
+            ?: throw VoiceSetupException(userText(R.string.error_no_voice))
     val headers = gatewayMetadataHeaders(serviceURL, gatewayURL, bearerTokenFor)
     val catalog = ApiClient(gatewayURL, httpClient = httpClient).voiceChoices(headers)
     return GatewayVoiceChoices(gatewayURL, supportedVoiceChoices(catalog))
@@ -595,13 +598,13 @@ private fun validateVoiceChoices(catalog: VoiceChoicesResp) {
         invalidVoices ||
         invalidSpeechModes
     ) {
-        throw VoiceSetupException("Gateway returned invalid voice choices")
+        throw VoiceSetupException(userText(R.string.voice_setup_invalid_choices))
     }
 }
 
 internal fun requireLoadedVoiceSettings(settings: SettingsState) {
     when (val state = settings.loadState) {
-        SettingsLoadState.Loading -> throw VoiceSetupException("Saved settings are still loading")
+        SettingsLoadState.Loading -> throw VoiceSetupException(userText(R.string.voice_setup_settings_loading))
         SettingsLoadState.Ready -> Unit
         is SettingsLoadState.Failed -> throw VoiceSetupException(state.message)
     }

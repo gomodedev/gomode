@@ -1,6 +1,7 @@
 // Android Telecom self-managed call boundary for a voice session.
 package com.fghbuild.gomode.voice
 
+import com.fghbuild.gomode.errors.UserText
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,7 +12,7 @@ import kotlinx.coroutines.flow.map
 internal data class CallAudioState(
     val devices: List<AudioDevice> = emptyList(),
     val selectedDeviceId: Int? = null,
-    val error: String? = null,
+    val error: UserText? = null,
     val switching: Boolean = false,
 )
 
@@ -43,7 +44,7 @@ internal interface VoiceCallController {
     suspend fun start(
         serverName: String,
         serverID: String?,
-        onTelecomDisconnect: (error: String?) -> Unit,
+        onTelecomDisconnect: (error: UserText?) -> Unit,
     ): Boolean
 
     /**
@@ -72,7 +73,7 @@ internal class NoopVoiceCallController : VoiceCallController {
     override suspend fun start(
         serverName: String,
         serverID: String?,
-        onTelecomDisconnect: (error: String?) -> Unit,
+        onTelecomDisconnect: (error: UserText?) -> Unit,
     ): Boolean = false
 
     override fun activate(onActive: () -> Unit) = onActive()

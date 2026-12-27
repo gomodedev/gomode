@@ -31,8 +31,6 @@ internal const val GREETING_STEP_MS = 80L
 // How long the final frame stays, long enough to see at a glance.
 internal const val GREETING_HOLD_MS = 1_500L
 
-internal const val GREETING_TEXT = "Go Mode connected"
-
 // The name under the ring, which says what connected.
 internal const val GREETING_LABEL = "Go Mode"
 
@@ -79,14 +77,15 @@ private val CHECK_POINTS = listOf(0.30f to 0.52f, 0.44f to 0.66f, 0.71f to 0.37f
 
 /**
  * The greeting for glasses that draw images when [images] holds, on a display of [width] by [height]
- * pixels, otherwise typed text. Without [animate], as when the user turned animations off, it is the
- * final frame alone. It lasts at most about 2.5 s.
+ * pixels, otherwise typed [greeting] text, such as "Go Mode connected". Without [animate], as when the
+ * user turned animations off, it is the final frame alone. It lasts at most about 2.5 s.
  */
 internal fun greetingSteps(
     images: Boolean,
     width: Int,
     height: Int,
     animate: Boolean,
+    greeting: String,
 ): List<GreetingStep> {
     val frames =
         if (images) {
@@ -96,9 +95,9 @@ internal fun greetingSteps(
             ring + check
         } else {
             // Typed a word piece at a time: a step per character would take as long as the hold.
-            GREETING_TEXT.indices
-                .filter { it % 2 == 1 || it == GREETING_TEXT.lastIndex }
-                .map { GlassesFrame.Text(GREETING_TEXT.substring(0, it + 1)) }
+            greeting.indices
+                .filter { it % 2 == 1 || it == greeting.lastIndex }
+                .map { GlassesFrame.Text(greeting.substring(0, it + 1)) }
         }
     val shown = if (animate) frames else frames.takeLast(1)
     return shown.mapIndexed { index, frame ->
@@ -109,13 +108,14 @@ internal fun greetingSteps(
 /**
  * The loop that follows the greeting while voice connects, on a display like [greetingSteps]'s: glasses
  * that draw images see the ring dim and a bright arc orbit it clockwise around the check mark; others
- * see dots fill a line under [GREETING_TEXT]. The caller repeats it, and shows nothing of it without
+ * see dots fill a line under [greeting]. The caller repeats it, and shows nothing of it without
  * animations.
  */
 internal fun waitingSteps(
     images: Boolean,
     width: Int,
     height: Int,
+    greeting: String,
 ): List<GreetingStep> =
     if (images) {
         val side = minOf(width, height) / 2
@@ -124,7 +124,7 @@ internal fun waitingSteps(
         }
     } else {
         (1..WAITING_DOTS).map {
-            GreetingStep(GlassesFrame.Text("$GREETING_TEXT\n${".".repeat(it)}"), WAITING_TEXT_STEP_MS)
+            GreetingStep(GlassesFrame.Text("$greeting\n${".".repeat(it)}"), WAITING_TEXT_STEP_MS)
         }
     }
 

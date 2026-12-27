@@ -12,11 +12,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.voice.VoiceIssueKey
 import com.fghbuild.gomode.voice.deviceVoiceMatchesLanguage
 import com.fghbuild.gomode.voice.installedDeviceVoices
-
-private const val LOCAL_DEFAULT = "Local default"
 
 @Composable
 internal fun DeviceSpeakingVoiceSetting(
@@ -31,12 +31,13 @@ internal fun DeviceSpeakingVoiceSetting(
     val voices = installed?.filter { deviceVoiceMatchesLanguage(it, languageTag) }
     // Until the engine lists its voices, the saved name stands for itself.
     val effective = if (voices == null) voiceName else voices.firstOrNull { it.name == voiceName }?.name.orEmpty()
-    val saver = rememberPickerSave("speaking voice", VoiceIssueKey.SAVE_DEVICE_SPEAKING_VOICE)
+    val saver = rememberPickerSave(R.string.failed_save_speaking_voice, VoiceIssueKey.SAVE_DEVICE_SPEAKING_VOICE)
+    val localDefault = stringResource(R.string.settings_local_default)
     SettingsPicker(
-        label = "Speaking voice",
+        label = stringResource(R.string.settings_speaking_voice),
         value =
             when {
-                effective.isEmpty() -> LOCAL_DEFAULT
+                effective.isEmpty() -> localDefault
                 voices == null -> voiceName
                 else -> voices.first { it.name == effective }.let(::voiceLabel)
             },
@@ -48,7 +49,7 @@ internal fun DeviceSpeakingVoiceSetting(
         items =
             listOf(
                 SettingsPickerItem(
-                    LOCAL_DEFAULT,
+                    localDefault,
                     selected = effective.isEmpty(),
                     tag = "gomode-device-speaking-voice-default",
                 ) {

@@ -36,9 +36,11 @@
 package com.fghbuild.gomode.voice
 
 import android.util.Log
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.sdk.v1.Widget
 import com.fghbuild.gomode.service.DeclaredServerTools
@@ -74,8 +76,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 import java.util.UUID
-
-internal const val FRONTEND_NOT_READY = "Frontend not ready."
 
 // Give the selected host half a second to supply advisory context; other hosts
 // update independently and never extend connection startup behind a slow peer.
@@ -154,7 +154,7 @@ internal class VoiceConversation(
         sessionID: String? = null,
     ) {
         if (recovery) {
-            if (conversation == null) throw VoiceSetupException("Gateway conversation ended. Connect again.")
+            if (conversation == null) throw VoiceSetupException(userText(R.string.voice_setup_conversation_ended))
             requireCurrent()
             return
         }
@@ -162,12 +162,12 @@ internal class VoiceConversation(
         val key = ServiceShellKey(settings.activeServiceId, settings.activeServiceURL)
         val sponsor =
             if (usesGatewayVoice(settings)) {
-                entries()[key] ?: throw VoiceSetupException("Selected server is unavailable")
+                entries()[key] ?: throw VoiceSetupException(userText(R.string.voice_setup_server_unavailable))
             } else {
                 null
             }
         if (sponsor != null && !sponsor.bearerStore.authReady.value) {
-            throw VoiceSetupException("Sign in before connecting voice")
+            throw VoiceSetupException(userText(R.string.voice_setup_sign_in))
         }
         if (sponsor != null && !frontendReadyForConnection()) throw VoiceSetupException(FRONTEND_NOT_READY)
         conversation?.lifetime?.finish()
@@ -281,7 +281,7 @@ internal class VoiceConversation(
     }
 
     private fun requireCurrent() {
-        if (!isCurrent()) throw VoiceSetupException("A conversation account changed. Start a new voice conversation.")
+        if (!isCurrent()) throw VoiceSetupException(userText(R.string.voice_setup_account_changed))
     }
 
     fun tokenFor(endpoint: String): String? {
@@ -292,7 +292,7 @@ internal class VoiceConversation(
     }
 
     suspend fun prepare(pinnedVoice: GatewayVoiceSelection?): VoiceSetup {
-        val current = conversation ?: throw VoiceSetupException("Gateway conversation ended")
+        val current = conversation ?: throw VoiceSetupException(userText(R.string.voice_setup_conversation_ended))
         requireCurrent()
         val cached = current.setup
         val setup =
@@ -324,7 +324,7 @@ internal class VoiceConversation(
                     }
                 cached.copy(service = service)
             }
-        if (conversation !== current) throw VoiceSetupException("Gateway conversation was replaced")
+        if (conversation !== current) throw VoiceSetupException(userText(R.string.voice_setup_conversation_replaced))
         requireCurrent()
         current.setup = setup
         mutableState.value =
@@ -338,7 +338,7 @@ internal class VoiceConversation(
 
     /** Setup for a new local model session in this conversation: [base] with the active server's tools. */
     fun restartLocal(base: VoiceSetup): VoiceSetup {
-        val current = conversation ?: throw VoiceSetupException("Voice conversation ended")
+        val current = conversation ?: throw VoiceSetupException(userText(R.string.voice_setup_conversation_ended))
         requireCurrent()
         return withSessionTools(current, base, gateway = false).copy(serviceContextText = contextText())
     }
@@ -484,7 +484,7 @@ internal class VoiceConversation(
             // baseline and stream rather than starting another discovery pass.
             withTimeoutOrNull(INITIAL_CONTEXT_BUDGET_MS) { snapshots.first { it[selected].contextReady() } }
         }
-        if (conversation !== current) throw VoiceSetupException("Voice conversation was replaced")
+        if (conversation !== current) throw VoiceSetupException(userText(R.string.voice_setup_conversation_replaced))
         requireCurrent()
         return contextText()
     }

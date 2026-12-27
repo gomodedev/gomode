@@ -235,7 +235,7 @@ internal fun glassesPin(
 ): GlassesPin {
     val line =
         listOf(notification.title, notification.text).map(::oneLine).filter { it.isNotEmpty() }.joinToString(SEPARATOR)
-    val image = screen.voiceImage
+    val image = screen.voiceImage(context.resources)
     if (image == null) {
         val row = cutToFit(BULLET + line) { screen.screenFit.lines(it).size <= 1 }
         return GlassesPin(row, null, screen)

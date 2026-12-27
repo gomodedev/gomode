@@ -87,15 +87,11 @@ internal suspend fun resolveHuggingFaceRelease(
                                 val release =
                                     response.use {
                                         if (it.code == 404) {
-                                            throw ModelInstallException(
-                                                "This model has not been published yet.",
-                                            )
+                                            throw ModelInstallException(ModelDownloadFailure.NOT_PUBLISHED)
                                         }
                                         if (it.code >= 500) throw IOException("Hugging Face returned HTTP ${it.code}")
                                         if (it.code != 200 && it.code != 302) {
-                                            throw ModelInstallException(
-                                                "Unable to resolve model release (HTTP ${it.code}).",
-                                            )
+                                            throw ModelInstallException(ModelDownloadFailure.RELEASE_FAILED, it.code)
                                         }
                                         HuggingFacePin(
                                             it.header("X-Repo-Commit").orEmpty(),

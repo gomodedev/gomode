@@ -4,6 +4,7 @@ package com.fghbuild.gomode.glasses
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import com.fghbuild.gomode.GREETING
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,7 +17,7 @@ import org.robolectric.annotation.GraphicsMode
 class GlassesLogoTest {
     @Test
     fun imageDisplaysGetARingThatClosesAroundACheckMarkOverTheName() {
-        val steps = greetingSteps(images = true, width = 640, height = 480, animate = true)
+        val steps = greetingSteps(images = true, width = 640, height = 480, animate = true, greeting = GREETING)
         val images = steps.map { (it.frame as GlassesFrame.Image).image }
         // The ring is half the shorter side wide; the name sits under it from the first frame.
         assertTrue(images.all { it.width == 240 && it.height > 240 })
@@ -35,18 +36,18 @@ class GlassesLogoTest {
 
     @Test
     fun textDisplaysGetTheMessageTyped() {
-        val steps = greetingSteps(images = false, width = 576, height = 288, animate = true)
+        val steps = greetingSteps(images = false, width = 576, height = 288, animate = true, greeting = GREETING)
         val texts = steps.map { (it.frame as GlassesFrame.Text).text }
         assertTrue(texts.zipWithNext().all { (a, b) -> b.startsWith(a) && b.length > a.length })
-        assertEquals(GREETING_TEXT, texts.last())
+        assertEquals(GREETING, texts.last())
         assertTrue(steps.sumOf { it.durationMs } < 10_000L)
     }
 
     @Test
     fun withoutAnimationsOnlyTheFinalFrameShows() {
-        val steps = greetingSteps(images = false, width = 576, height = 288, animate = false)
-        assertEquals(listOf(GreetingStep(GlassesFrame.Text(GREETING_TEXT), GREETING_HOLD_MS)), steps)
-        val still = greetingSteps(images = true, width = 256, height = 256, animate = false)
+        val steps = greetingSteps(images = false, width = 576, height = 288, animate = false, greeting = GREETING)
+        assertEquals(listOf(GreetingStep(GlassesFrame.Text(GREETING), GREETING_HOLD_MS)), steps)
+        val still = greetingSteps(images = true, width = 256, height = 256, animate = false, greeting = GREETING)
         assertEquals(1, still.size)
         assertTrue((still.single().frame as GlassesFrame.Image).image.height <= 256)
         assertTrue(farewellSteps(images = true, width = 256, height = 256, animate = false).isEmpty())
@@ -54,7 +55,7 @@ class GlassesLogoTest {
 
     @Test
     fun imageDisplaysSeeABrightArcOrbitTheDimmedRingAroundTheCheckMark() {
-        val steps = waitingSteps(images = true, width = 640, height = 480)
+        val steps = waitingSteps(images = true, width = 640, height = 480, greeting = GREETING)
         val images = steps.map { (it.frame as GlassesFrame.Image).image }
         // The greeting's ring, check mark and name keep their place.
         assertTrue(images.all { it.width == 240 && it.height > 240 })
@@ -74,14 +75,17 @@ class GlassesLogoTest {
 
     @Test
     fun textDisplaysSeeDotsFillALineUnderTheGreeting() {
-        val texts = waitingSteps(images = false, width = 576, height = 288).map { (it.frame as GlassesFrame.Text).text }
-        assertTrue(texts.all { it.startsWith("$GREETING_TEXT\n") })
+        val texts =
+            waitingSteps(images = false, width = 576, height = 288, greeting = GREETING).map {
+                (it.frame as GlassesFrame.Text).text
+            }
+        assertTrue(texts.all { it.startsWith("$GREETING\n") })
         assertEquals(texts.size, texts.distinct().size)
     }
 
     @Test
     fun imageDisplaysSeeTheLogoThenItsCollapseIntoALineThenADot() {
-        val still = greetingSteps(images = true, width = 640, height = 480, animate = false)
+        val still = greetingSteps(images = true, width = 640, height = 480, animate = false, greeting = GREETING)
         val logo = (still.single().frame as GlassesFrame.Image).image
         val steps = farewellSteps(images = true, width = 640, height = 480, animate = true)
         val images = steps.map { (it.frame as GlassesFrame.Image).image }

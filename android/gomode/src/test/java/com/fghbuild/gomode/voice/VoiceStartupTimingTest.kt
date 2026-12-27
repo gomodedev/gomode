@@ -1,6 +1,8 @@
 // Verifies elapsed stage attribution, overall budgets, and sealed startup outcomes with controlled monotonic time.
 package com.fghbuild.gomode.voice
 
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.userText
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -25,7 +27,10 @@ class VoiceStartupTimingTest {
     fun startupHeartbeatsExtendTheCarReadinessBudgetUntilReady() =
         runTest {
             val timing = VoiceStartupTiming(VoiceStartupSource.CAR)
-            val state = MutableStateFlow(VoiceState(connectStatus = "Server is starting voice models…"))
+            val state =
+                MutableStateFlow(
+                    VoiceState(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting))),
+                )
             val ready = async { timing.awaitConnection(state, 60_000) }
             runCurrent()
             repeat(3) {
@@ -43,7 +48,10 @@ class VoiceStartupTimingTest {
     fun startupWithoutHeartbeatsTimesOutDespiteOtherStateUpdates() =
         runTest {
             val timing = VoiceStartupTiming(VoiceStartupSource.CAR)
-            val state = MutableStateFlow(VoiceState(connectStatus = "Server is starting voice models…"))
+            val state =
+                MutableStateFlow(
+                    VoiceState(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting))),
+                )
             val result = async { runCatching { timing.awaitConnection(state, 60_000) }.exceptionOrNull() }
             runCurrent()
             repeat(2) { i ->

@@ -7,6 +7,12 @@
 package com.fghbuild.gomode.voice
 
 import android.util.Log
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeError
+import com.fghbuild.gomode.errors.httpError
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.voicegateway.sdk.v3.MessageEnvelope
 import com.fghbuild.voicegateway.sdk.v3.MessageKind
 import com.fghbuild.voicegateway.sdk.v3.SessionClose
@@ -100,15 +106,37 @@ internal fun controlSessionRequest(
         .build()
 }
 
-/** controlEndError describes a control channel that ended without the session's close. */
+/**
+ * controlEndError words a control channel that ended without the session's close: an HTTP error the gateway
+ * answered the upgrade with, a connection that got no answer, or a close.
+ */
 internal fun controlEndError(
     code: Int,
     failure: Throwable?,
     response: Response?,
-): String =
-    response?.let { gatewayHTTPError(it.code) }
-        ?: (failure as? IOException)?.let { gatewayNetworkError(it).message }
-        ?: if (code == ABNORMAL_CLOSURE) "Voice gateway unreachable." else "Voice connection closed ($code)"
+): UserText =
+    when {
+        response != null && response.code >= 400 -> {
+            voiceConnectionFailed(httpError(response.code, null, response.header("Retry-After")))
+        }
+
+        failure is IOException -> {
+            val error = failure.describeError()
+            if (error.cause == ErrorCause.UNREACHABLE) {
+                userText(R.string.voice_gateway_unreachable)
+            } else {
+                voiceConnectionFailed(error)
+            }
+        }
+
+        code == ABNORMAL_CLOSURE -> {
+            userText(R.string.voice_gateway_unreachable)
+        }
+
+        else -> {
+            userText(R.string.voice_connection_closed)
+        }
+    }
 
 /** Why a control channel ended: the gateway closed the session, or the connection dropped for good. */
 internal enum class ControlEnd { CLOSED, LOST }

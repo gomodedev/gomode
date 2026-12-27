@@ -41,6 +41,9 @@ import androidx.core.telecom.CallControlScope
 import androidx.core.telecom.CallEndpointCompat
 import androidx.core.telecom.CallsManager
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.userText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -91,7 +94,7 @@ internal class TelecomCallController(
     private var callGeneration = 0L
     private var activeCall = 0L
     private var activeServerID: String? = null
-    private var disconnectCallback: ((String?) -> Unit)? = null
+    private var disconnectCallback: ((UserText?) -> Unit)? = null
     override val isStarted: Boolean get() = activeCall != 0L
 
     // Android's audio mode and communication device during a call, which the route hold follows and the
@@ -126,7 +129,7 @@ internal class TelecomCallController(
                         .getAvailableStartingCallEndpoints()
                         .catch { error ->
                             Log.w(TAG, "Could not list audio devices", error)
-                            _audioState.update { it.copy(error = "Could not list audio devices") }
+                            _audioState.update { it.copy(error = userText(R.string.voice_audio_devices_failed)) }
                         }.collect { available ->
                             startingEndpoints = available.sortedBy(::endpointId)
                             if (activeCall == 0L) {
@@ -147,7 +150,7 @@ internal class TelecomCallController(
     override suspend fun start(
         serverName: String,
         serverID: String?,
-        onTelecomDisconnect: (error: String?) -> Unit,
+        onTelecomDisconnect: (error: UserText?) -> Unit,
     ): Boolean {
         if (!isSupported()) return false
         if (activeCall != 0L) {
@@ -285,7 +288,7 @@ internal class TelecomCallController(
         val available = if (activeCall == 0L) startingEndpoints else activeCallEndpoints()
         val endpoint = available.firstOrNull { endpointId(it) == deviceId }
         if (endpoint == null) {
-            _audioState.update { it.copy(error = "Audio device is no longer available") }
+            _audioState.update { it.copy(error = userText(R.string.voice_audio_device_gone)) }
             return
         }
         if (activeCall == 0L) {
@@ -300,7 +303,8 @@ internal class TelecomCallController(
             val result = control.requestEndpointChange(endpoint)
             if (activeCall != generation) return@launch
             if (result is CallControlResult.Error) {
-                _audioState.update { it.copy(error = "Could not switch audio device (${result.errorCode})") }
+                Log.w(TAG, "Audio device switch failed: ${result.errorCode}")
+                _audioState.update { it.copy(error = userText(R.string.voice_audio_switch_failed)) }
             } else if (liveCurrentEndpoint.value == null) {
                 preferredEndpoint = endpoint
                 publishActiveCallAudio()

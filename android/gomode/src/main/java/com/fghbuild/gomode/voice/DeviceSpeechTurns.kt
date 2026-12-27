@@ -8,6 +8,7 @@
 // and callbacks run on the main thread.
 package com.fghbuild.gomode.voice
 
+import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.voicegateway.sdk.v3.TurnState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -29,7 +30,7 @@ internal class DeviceSpeechOutput(
     private val onSpeaking: () -> Unit,
     /** The last queued fragment finished playing. */
     private val onDrained: () -> Unit,
-    private val onError: (String) -> Unit,
+    private val onError: (UserText) -> Unit,
 ) {
     private val segmenter = SentenceSegmenter()
     private val filter = SpeechTextFilter()

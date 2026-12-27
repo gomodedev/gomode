@@ -27,6 +27,7 @@ import com.fghbuild.eveng2.G2Pair
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.eveng2.testing.fakeG2Scanner
+import com.fghbuild.gomode.GREETING
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -109,7 +110,7 @@ class GlassesPairingTest {
                 // The dot says it; no status text stands beside it.
                 composeRule.onNodeWithTag("gomode-glasses-link", useUnmergedTree = true).assertDoesNotExist()
                 // The glasses greet the connection, then show the blank frame.
-                composeRule.waitUntil(TIMEOUT_MS) { firmware.shownText() == GREETING_TEXT }
+                composeRule.waitUntil(TIMEOUT_MS) { firmware.shownText() == GREETING }
                 composeRule.waitUntil(TIMEOUT_MS) { firmware.shownText() == "" }
 
                 // The input events screen lists a double tap, the glasses show the same list, and the

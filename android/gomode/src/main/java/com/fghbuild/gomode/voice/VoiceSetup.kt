@@ -16,9 +16,12 @@
 package com.fghbuild.gomode.voice
 
 import android.webkit.CookieManager
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.SpeechStage
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.service.VoiceTokenClient
@@ -30,15 +33,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import okhttp3.OkHttpClient
 
-/** VoiceSetupException reports a configuration or sign-in problem the user can act on. */
+/** VoiceSetupException reports a configuration or sign-in problem the user can act on, worded by [text]. */
 internal class VoiceSetupException(
-    message: String,
+    val text: UserText,
     /** The speech stage whose gateway model is at fault, if any. */
     val stage: SpeechStage? = null,
-) : Exception(message)
-
-/** Reports settings that changed between preparing a voice session and connecting it. */
-internal const val VOICE_SETTINGS_CHANGED = "Voice settings changed. Try connecting again."
+) : Exception(text.toString())
 
 // Foreground ownership starts at the user's connect action, before discovery can suspend.
 internal fun initialVoiceCallerName(settings: SettingsState): String =
@@ -91,18 +91,18 @@ internal suspend fun prepareVoiceSetup(
     requireCurrent()
     requireLoadedVoiceSettings(settings)
     if (settings.activeServiceURL.isBlank()) {
-        throw VoiceSetupException("Service URL is not configured")
+        throw VoiceSetupException(userText(R.string.voice_setup_no_service))
     }
     val serviceSettings = loadedServiceSettings ?: settingsClient.fetch(settings.activeServiceURL)
     val voiceGatewayURL = serviceSettings.webShell.voiceGateway.url
     if (voiceGatewayURL.isNullOrBlank()) {
-        throw VoiceSetupException("Voice is not available for this service")
+        throw VoiceSetupException(userText(R.string.error_no_voice))
     }
     val gatewayEndpointURL = resolveServiceURL(settings.activeServiceURL, voiceGatewayURL)
     val externalGateway = serviceOrigin(gatewayEndpointURL) != serviceOrigin(settings.activeServiceURL)
     val tokenEndpoint = serviceSettings.webShell.voiceGateway.tokenEndpoint
     if (externalGateway && tokenEndpoint.isNullOrBlank()) {
-        throw VoiceSetupException("External voice gateway requires a token endpoint")
+        throw VoiceSetupException(userText(R.string.voice_setup_no_token_endpoint))
     }
     val tokenEndpointURL =
         if (externalGateway) {
@@ -113,14 +113,14 @@ internal suspend fun prepareVoiceSetup(
     if (tokenEndpointURL != null &&
         serviceOrigin(tokenEndpointURL) != serviceOrigin(settings.activeServiceURL)
     ) {
-        throw VoiceSetupException("Voice token endpoint must be hosted by the service")
+        throw VoiceSetupException(userText(R.string.voice_setup_foreign_token_endpoint))
     }
     if (!externalGateway &&
         serviceSettings.webShell.voiceGateway.authRequired == true &&
         cookieFor(gatewayEndpointURL).isNullOrBlank() &&
         bearerTokenFor(gatewayEndpointURL).isNullOrBlank()
     ) {
-        throw VoiceSetupException("Sign in to the hosted service before using voice")
+        throw VoiceSetupException(userText(R.string.voice_setup_sign_in))
     }
 
     val gatewayHeaders = serviceAuthHeaders(gatewayEndpointURL, bearerTokenFor)
@@ -146,7 +146,7 @@ internal suspend fun prepareVoiceSetup(
     val selection = choices?.resolve(settings, pinnedVoice)
     requireCurrent()
     if (gatewayHeaders != serviceAuthHeaders(gatewayEndpointURL, bearerTokenFor)) {
-        throw VoiceSetupException("Service authentication changed. Try connecting again.")
+        throw VoiceSetupException(userText(R.string.voice_setup_auth_changed))
     }
     return VoiceSetup(
         serverName = serviceSettings.service,

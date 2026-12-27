@@ -1,15 +1,18 @@
 // The sensors connected glasses report and their latest readings: worn, head, accelerometer, light, and compass.
 package com.fghbuild.gomode.glasses
 
+import androidx.annotation.StringRes
+import com.fghbuild.gomode.R
+
 /** A sensor of connected glasses, with the [label] that names it on screen. */
 internal enum class GlassesSensor(
-    val label: String,
+    @param:StringRes val label: Int,
 ) {
-    WORN("Worn"),
-    HEAD("Head"),
-    ACCELEROMETER("Accelerometer"),
-    LIGHT("Light"),
-    HEADING("Heading"),
+    WORN(R.string.glasses_sensor_worn),
+    HEAD(R.string.glasses_sensor_head),
+    ACCELEROMETER(R.string.glasses_sensor_accelerometer),
+    LIGHT(R.string.glasses_sensor_light),
+    HEADING(R.string.glasses_sensor_heading),
 }
 
 /** One accelerometer sample in g along the glasses' axes: [x] forward, [y] to the wearer's left, [z] up. */

@@ -29,9 +29,6 @@ import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.MainActivity
 import com.fghbuild.gomode.R
 
-/** The session error shown when Android refuses the microphone foreground service. */
-internal const val MICROPHONE_REFUSED = "Android refused the microphone while Go Mode was not on screen"
-
 /** What keeps a voice session's process in the foreground while the session runs. */
 internal interface VoiceForeground {
     /**

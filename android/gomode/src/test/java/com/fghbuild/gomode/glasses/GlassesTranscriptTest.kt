@@ -6,6 +6,12 @@ import android.graphics.Color
 import com.fghbuild.eveng2.G2Display
 import com.fghbuild.eveng2.G2TextPage
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.VOICE_LISTENING_TEXT
+import com.fghbuild.gomode.englishResources
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.sdk.v1.Input
 import com.fghbuild.gomode.sdk.v1.InputDevice
 import com.fghbuild.gomode.sdk.v1.InputSide
@@ -21,7 +27,7 @@ import com.fghbuild.gomode.voice.TranscriptEntry
 import com.fghbuild.gomode.voice.TranscriptKind
 import com.fghbuild.gomode.voice.TranscriptSpeaker
 import com.fghbuild.gomode.voice.UserContent
-import com.fghbuild.gomode.voice.VOICE_LISTENING_TEXT
+import com.fghbuild.gomode.voice.VoiceConnectStatus
 import com.fghbuild.gomode.voice.VoiceIssueKey
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.gomode.voice.VoiceState
@@ -117,7 +123,7 @@ class GlassesTranscriptTest {
                 "You: What time is it?\nIt is noon.\nYou: What is the code word?\nThe code word is cedar.",
                 LISTENING,
             ),
-            glassesVoiceText(state, true, G2, null).copy(source = null),
+            glassesVoiceText(state, englishResources, true, G2, null).copy(source = null),
         )
     }
 
@@ -130,7 +136,7 @@ class GlassesTranscriptTest {
                 transcript = transcript +
                     TranscriptEntry(TranscriptSpeaker.USER, "Question $turn?", final = true) +
                     TranscriptEntry(TranscriptSpeaker.ASSISTANT, "Answer $turn.", final = true)
-                val frame = glassesVoiceText(active(transcript), true, screen, null)
+                val frame = glassesVoiceText(active(transcript), englishResources, true, screen, null)
                 assertTrue(frame.shownText, screen.showsWhole(frame))
                 val lines = frame.text.lines()
                 assertEquals(listOf("You: Question $turn?", "Answer $turn."), lines.takeLast(2))
@@ -156,18 +162,21 @@ class GlassesTranscriptTest {
             conversation.copy(turnState = TurnState.Thinking) to GlassesStatus("Thinking…", R.drawable.ic_psychology),
             conversation.copy(activeTool = "search") to GlassesStatus("Calling tool: search…", R.drawable.ic_build),
             conversation.copy(speaking = true) to GlassesStatus("Speaking…", R.drawable.ic_volume_up),
-            conversation.copy(connected = false, connectStatus = "Connection lost; reconnecting…") to
-                GlassesStatus("Connection lost; reconnecting…", R.drawable.ic_cached),
+            conversation.copy(
+                connected = false,
+                connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting)),
+            ) to
+                GlassesStatus("Connecting…", R.drawable.ic_cached),
         )) {
             for (screen in listOf(HALO, G2, FACECLAW)) {
                 assertEquals(
                     GlassesFrame.Text("You: What time is it?\nIt is noon.", status),
-                    glassesVoiceText(state, true, screen, null).copy(source = null),
+                    glassesVoiceText(state, englishResources, true, screen, null).copy(source = null),
                 )
                 assertEquals(
                     "the setting off shows the status alone",
                     GlassesFrame.Text("", status),
-                    glassesVoiceText(state, false, screen, null),
+                    glassesVoiceText(state, englishResources, false, screen, null),
                 )
             }
         }
@@ -177,19 +186,19 @@ class GlassesTranscriptTest {
     fun aPinOnTextGlassesIsTheFirstLineAndTheConversationFitsBelowIt() {
         val state = active((1..30).flatMap { exchange("Question $it?", "Answer $it.") }.drop(EARLIER.size))
         val pin = GlassesPin("• 250 m · Turn left", null, G2)
-        val frame = glassesVoiceText(state, true, G2, pin)
+        val frame = glassesVoiceText(state, englishResources, true, G2, pin)
         assertTrue(frame.shownText, frame.shownText.startsWith("• 250 m · Turn left\nYou: "))
         assertTrue(G2_FIT.fits(frame.shownText))
-        assertTrue(frame.text.length < glassesVoiceText(state, true, G2, null).text.length)
+        assertTrue(frame.text.length < glassesVoiceText(state, englishResources, true, G2, null).text.length)
         assertEquals(
             "the setting off shows the pin above the status alone",
             "• 250 m · Turn left\n$VOICE_LISTENING_TEXT",
-            glassesVoiceText(state, false, G2, pin).shownText,
+            glassesVoiceText(state, englishResources, false, G2, pin).shownText,
         )
         assertEquals(
             "a pin built for other glasses waits for its own",
-            glassesVoiceText(state, true, HALO, null),
-            glassesVoiceText(state, true, HALO, pin),
+            glassesVoiceText(state, englishResources, true, HALO, null),
+            glassesVoiceText(state, englishResources, true, HALO, pin),
         )
     }
 
@@ -197,8 +206,8 @@ class GlassesTranscriptTest {
     fun aFullScreenKeepsItsSourceWhenALongerStatusLineCutsItDifferently() {
         val full = active((1..30).flatMap { exchange("Question $it?", "Answer $it.") }.drop(EARLIER.size))
         // Stock Even G2 lays the status line out with the conversation; a long one wraps.
-        val listening = glassesVoiceText(full, true, G2, null)
-        val tool = glassesVoiceText(full.copy(activeTool = LONG_TOOL), true, G2, null)
+        val listening = glassesVoiceText(full, englishResources, true, G2, null)
+        val tool = glassesVoiceText(full.copy(activeTool = LONG_TOOL), englishResources, true, G2, null)
         assertNotEquals(listening.text, tool.text)
         assertEquals(listening.source, tool.source)
         for ((change, state) in listOf(
@@ -213,7 +222,7 @@ class GlassesTranscriptTest {
             assertNotEquals(
                 "$change changes the source",
                 listening.source,
-                glassesVoiceText(state, true, G2, null).source,
+                glassesVoiceText(state, englishResources, true, G2, null).source,
             )
         }
     }
@@ -226,7 +235,7 @@ class GlassesTranscriptTest {
             ).copy(transcriptDraft = TranscriptDraft(MessageKind.TranscriptDraft, "d1", "and the"))
         assertEquals(
             "You: What time is it?\nIt is noon.\nYou: and the",
-            glassesVoiceText(state, true, HALO, null).text,
+            glassesVoiceText(state, englishResources, true, HALO, null).text,
         )
     }
 
@@ -235,13 +244,13 @@ class GlassesTranscriptTest {
         val state = active(EARLIER + TranscriptEntry(TranscriptSpeaker.USER, "and the", final = false))
         assertEquals(
             "You: What time is it?\nIt is noon.\nYou: and the",
-            glassesVoiceText(state, true, HALO, null).text,
+            glassesVoiceText(state, englishResources, true, HALO, null).text,
         )
     }
 
     @Test
     fun aLongReplyKeepsItsNewestWordsAndDropsTheQuestion() {
-        val frame = glassesVoiceText(active(exchange(QUESTION, REPLY)), true, HALO, null)
+        val frame = glassesVoiceText(active(exchange(QUESTION, REPLY)), englishResources, true, HALO, null)
         val text = frame.text
         assertTrue(text, text.startsWith("…") && text.endsWith("Monday morning."))
         assertFalse(text, text.contains("You:") || text.contains('\n'))
@@ -253,7 +262,7 @@ class GlassesTranscriptTest {
     @Test
     fun aLongQuestionKeepsItsLabelAndNewestWordsAboveAShortReply() {
         for (reply in listOf("Yes.", "Yes, the plumbing first.")) {
-            val frame = glassesVoiceText(active(exchange(QUESTION, reply)), true, HALO, null)
+            val frame = glassesVoiceText(active(exchange(QUESTION, reply)), englishResources, true, HALO, null)
             val lines = frame.text.lines()
             assertEquals(2, lines.size)
             assertTrue(frame.text, lines[0].startsWith("You: …") && lines[0].endsWith("the plumbing?"))
@@ -264,7 +273,7 @@ class GlassesTranscriptTest {
 
     @Test
     fun wideCapitalsKeepTheNewestWordsThatTheirWidthLeavesRoomFor() {
-        val frame = glassesVoiceText(active(exchange(QUESTION, WIDE_REPLY)), true, HALO, null)
+        val frame = glassesVoiceText(active(exchange(QUESTION, WIDE_REPLY)), englishResources, true, HALO, null)
         val text = frame.text
         assertTrue(text, text.startsWith("…") && text.endsWith("MAMMOTH MEMORY WAVE AT NOON."))
         val kept = text.removePrefix("…")
@@ -282,7 +291,7 @@ class GlassesTranscriptTest {
             active(exchange(QUESTION, LINK_REPLY)),
             active(EARLIER).withDraft(LINK_REPLY),
         )) {
-            val frame = glassesVoiceText(state, true, HALO, null)
+            val frame = glassesVoiceText(state, englishResources, true, HALO, null)
             val text = frame.text
             val label = if (state.transcriptDraft != null) "You: …" else "…"
             assertTrue(text, text.startsWith(label) && text.endsWith("XYZ-end"))
@@ -299,10 +308,10 @@ class GlassesTranscriptTest {
     fun theLargerG2DisplayShowsTheWholeConversationAndCutsALongerOne() {
         assertEquals(
             "You: What time is it?\nIt is noon.\nYou: $QUESTION\n$REPLY",
-            glassesVoiceText(active(exchange(QUESTION, REPLY)), true, G2, null).text,
+            glassesVoiceText(active(exchange(QUESTION, REPLY)), englishResources, true, G2, null).text,
         )
         val reply = List(4) { REPLY }.joinToString(" ")
-        val frame = glassesVoiceText(active(exchange(QUESTION, reply)), true, G2, null)
+        val frame = glassesVoiceText(active(exchange(QUESTION, reply)), englishResources, true, G2, null)
         val text = frame.text
         assertTrue(text, text.startsWith("…") && text.endsWith("Monday morning.") && !text.contains("You:"))
         assertTrue(text, text.length > 2 * REPLY.length)
@@ -313,7 +322,7 @@ class GlassesTranscriptTest {
     fun g2KeepsTheNewestCharactersAndTheStatusLineWithinItsByteLimit() {
         // U+1D400 takes 4 UTF-8 bytes and is drawn 4 px wide: 520 of them fit ten lines but not 1999 bytes.
         val bold = "\uD835\uDC00"
-        val frame = glassesVoiceText(active(exchange(QUESTION, bold.repeat(520))), true, G2, null)
+        val frame = glassesVoiceText(active(exchange(QUESTION, bold.repeat(520))), englishResources, true, G2, null)
         val text = frame.shownText
         assertTrue(text.take(4), text.startsWith("…$bold") && text.endsWith("$bold\n$VOICE_LISTENING_TEXT"))
         assertTrue(text.toByteArray().size <= G2Display.MAX_TEXT_BYTES)
@@ -437,7 +446,7 @@ class GlassesTranscriptTest {
             voice.value = VoiceState()
             advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
             runCurrent()
-            voice.value = VoiceState(connectStatus = "Connecting…")
+            voice.value = VoiceState(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting)))
             advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
             runCurrent()
             assertEquals(listOf(VOICE_LISTENING_TEXT, ""), frames)
@@ -450,7 +459,7 @@ class GlassesTranscriptTest {
     @Test
     fun aSessionConnectsUntilItFirstListensOrHasWordsThenStaysReadyUntilItStops() =
         runTest {
-            val connecting = VoiceState(connectStatus = "Connecting…")
+            val connecting = VoiceState(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting)))
             val listening = active(emptyList()).copy(listening = true)
             assertEquals(
                 listOf(VoicePhase.OFF, VoicePhase.CONNECTING, VoicePhase.READY, VoicePhase.OFF),
@@ -523,6 +532,7 @@ class GlassesTranscriptTest {
                 launch {
                     showVoiceTranscript(
                         voice,
+                        englishResources,
                         NO_WIDGET,
                         MutableStateFlow(true),
                         MutableStateFlow(HALO),
@@ -543,6 +553,7 @@ class GlassesTranscriptTest {
                 launch {
                     showVoiceTranscript(
                         MutableStateFlow(active(EARLIER)),
+                        englishResources,
                         NO_WIDGET,
                         MutableStateFlow(true),
                         MutableStateFlow(HALO),
@@ -609,6 +620,7 @@ class GlassesTranscriptTest {
             backgroundScope.launch {
                 showVoiceTranscript(
                     voice,
+                    englishResources,
                     NO_WIDGET,
                     MutableStateFlow(false),
                     screen,
@@ -646,6 +658,7 @@ class GlassesTranscriptTest {
             backgroundScope.launch {
                 showVoiceTranscript(
                     MutableStateFlow(active(EARLIER)),
+                    englishResources,
                     widget,
                     MutableStateFlow(false),
                     screen,
@@ -756,15 +769,15 @@ class GlassesTranscriptTest {
     fun eachProblemTheListGainsIsShownOnceAndItsResolutionShowsNothing() =
         runTest {
             val issues = VoiceIssues()
-            issues.raise(VoiceIssueKey.CONNECTION, "Gateway unavailable")
+            issues.raise(VoiceIssueKey.CONNECTION, userText(R.string.voice_gateway_unreachable))
             val shown = mutableListOf<String>()
-            backgroundScope.launch { showVoiceIssues(issues.state) { shown += it } }
+            backgroundScope.launch { showVoiceIssues(issues.state, { englishResources }) { shown += it } }
             runCurrent()
-            issues.raise(VoiceIssueKey.AUDIO_ROUTE, "Could not switch audio device")
+            issues.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
             runCurrent()
             issues.resolve(VoiceIssueKey.CONNECTION, VoiceIssueKey.AUDIO_ROUTE)
             runCurrent()
-            assertEquals(listOf("Gateway unavailable", "Could not switch audio device"), shown)
+            assertEquals(listOf("Could not reach the voice gateway.", "Could not switch the audio device."), shown)
         }
 
     @Test
@@ -772,12 +785,12 @@ class GlassesTranscriptTest {
         runTest {
             val issues = VoiceIssues()
             val shown = mutableListOf<String>()
-            backgroundScope.launch { showVoiceIssues(issues.state) { shown += it } }
-            issues.raise(VoiceIssueKey.CONNECTION, "Gateway unavailable")
+            backgroundScope.launch { showVoiceIssues(issues.state, { englishResources }) { shown += it } }
+            issues.raise(VoiceIssueKey.CONNECTION, userText(R.string.voice_gateway_unreachable))
             runCurrent()
-            issues.raise(VoiceIssueKey.CONNECTION, "Gateway unavailable")
+            issues.raise(VoiceIssueKey.CONNECTION, userText(R.string.voice_gateway_unreachable))
             runCurrent()
-            assertEquals(listOf("Gateway unavailable", "Gateway unavailable"), shown)
+            assertEquals(listOf("Could not reach the voice gateway.", "Could not reach the voice gateway."), shown)
             assertEquals(1, issues.state.value.entries.size)
         }
 
@@ -786,14 +799,17 @@ class GlassesTranscriptTest {
         runTest {
             val issues = VoiceIssues()
             val shown = mutableListOf<String>()
-            backgroundScope.launch { showVoiceIssues(issues.state) { shown += it } }
+            backgroundScope.launch { showVoiceIssues(issues.state, { englishResources }) { shown += it } }
             val hide = issues.showSettings()
-            issues.raise(VoiceIssueKey.SAVE_SPEECH, "Unable to save speech: disk full")
+            issues.raise(
+                VoiceIssueKey.SAVE_SPEECH,
+                UserText.Failure(R.string.failed_save_speech, ErrorDescription(ErrorCause.STORAGE)),
+            )
             runCurrent()
             assertEquals(emptyList<String>(), shown)
             hide()
             runCurrent()
-            assertEquals(listOf("Unable to save speech: disk full"), shown)
+            assertEquals(listOf("Could not save the speech output. Storage on this phone is unavailable."), shown)
         }
 
     // A notice replaces the one before it, so problems gained in one change share one.
@@ -802,29 +818,43 @@ class GlassesTranscriptTest {
         runTest {
             val issues = VoiceIssues()
             val hide = issues.showSettings()
-            issues.raise(VoiceIssueKey.SAVE_SPEECH, "Unable to save speech: disk full")
-            issues.raise(VoiceIssueKey.SAVE_RECOGNITION, "Unable to save recognition: disk full")
+            issues.raise(
+                VoiceIssueKey.SAVE_SPEECH,
+                UserText.Failure(R.string.failed_save_speech, ErrorDescription(ErrorCause.STORAGE)),
+            )
+            issues.raise(
+                VoiceIssueKey.SAVE_RECOGNITION,
+                UserText.Failure(R.string.failed_save_recognition, ErrorDescription(ErrorCause.STORAGE)),
+            )
             val shown = mutableListOf<String>()
-            backgroundScope.launch { showVoiceIssues(issues.state) { shown += it } }
+            backgroundScope.launch { showVoiceIssues(issues.state, { englishResources }) { shown += it } }
             runCurrent()
             hide()
             runCurrent()
-            assertEquals(listOf("Unable to save speech: disk full\nUnable to save recognition: disk full"), shown)
+            assertEquals(
+                listOf(
+                    "Could not save the speech output. Storage on this phone is unavailable.\nCould not save the recognition. Storage on this phone is unavailable.",
+                ),
+                shown,
+            )
         }
 
     @Test
     fun openingAndClosingSettingsDoesNotRedrawAProblem() =
         runTest {
             val issues = VoiceIssues()
-            issues.raise(VoiceIssueKey.SAVE_SPEECH, "Unable to save speech: disk full")
+            issues.raise(
+                VoiceIssueKey.SAVE_SPEECH,
+                UserText.Failure(R.string.failed_save_speech, ErrorDescription(ErrorCause.STORAGE)),
+            )
             val shown = mutableListOf<String>()
-            backgroundScope.launch { showVoiceIssues(issues.state) { shown += it } }
+            backgroundScope.launch { showVoiceIssues(issues.state, { englishResources }) { shown += it } }
             runCurrent()
             val hide = issues.showSettings()
             runCurrent()
             hide()
             runCurrent()
-            assertEquals(listOf("Unable to save speech: disk full"), shown)
+            assertEquals(listOf("Could not save the speech output. Storage on this phone is unavailable."), shown)
         }
 
     @Test
@@ -832,13 +862,13 @@ class GlassesTranscriptTest {
         runTest {
             val issues = VoiceIssues()
             val shown = mutableListOf<String>()
-            backgroundScope.launch { showVoiceIssues(issues.state) { shown += it } }
-            issues.raise(VoiceIssueKey.CAR_GATEWAY, "provider detail")
-            issues.raise(VoiceIssueKey.CAR_CONNECTION, "provider failure")
+            backgroundScope.launch { showVoiceIssues(issues.state, { englishResources }) { shown += it } }
+            issues.raise(VoiceIssueKey.CAR_GATEWAY, userText(R.string.voice_gateway_reported))
+            issues.raise(VoiceIssueKey.CAR_CONNECTION, userText(R.string.voice_connection_failed))
             runCurrent()
-            issues.raise(VoiceIssueKey.CAR_AUDIO_ROUTE, "Could not switch audio device")
+            issues.raise(VoiceIssueKey.CAR_AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
             runCurrent()
-            assertEquals(listOf("Could not switch audio device"), shown)
+            assertEquals(listOf("Could not switch the audio device."), shown)
         }
 
     @Test
@@ -973,7 +1003,10 @@ class GlassesTranscriptTest {
     ): MutableList<String> {
         val frames = mutableListOf<String>()
         backgroundScope.launch {
-            showVoiceTranscript(voice, NO_WIDGET, enabled, screen, NO_PIN, inputs) { frames += it.text() }
+            showVoiceTranscript(voice, englishResources, NO_WIDGET, enabled, screen, NO_PIN, inputs) {
+                frames +=
+                    it.text()
+            }
         }
         runCurrent()
         return frames
@@ -986,7 +1019,7 @@ private fun GlassesFrame.text(): String = (this as GlassesFrame.Text).shownText
 // rows on glasses that draw images, or with the status line in one text screen.
 private fun GlassesLink.Connected.showsWhole(frame: GlassesFrame.Text): Boolean =
     if (display.drawsImages) {
-        GlassesVoiceImage(display).fits(checkNotNull(frame.status), false)(frame.text)
+        GlassesVoiceImage(display, VOICE_LISTENING_TEXT).fits(checkNotNull(frame.status), false)(frame.text)
     } else {
         screenFit.fits(frame.shownText)
     }

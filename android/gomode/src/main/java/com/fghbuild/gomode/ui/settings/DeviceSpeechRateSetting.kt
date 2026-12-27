@@ -2,6 +2,8 @@
 package com.fghbuild.gomode.ui.settings
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.DEVICE_SPEECH_RATES
 import com.fghbuild.gomode.voice.VoiceIssueKey
 
@@ -13,9 +15,9 @@ internal fun DeviceSpeechRateSetting(
     enabled: Boolean,
     save: suspend (rate: Float) -> Unit,
 ) {
-    val saver = rememberPickerSave("speaking speed", VoiceIssueKey.SAVE_DEVICE_SPEECH_RATE)
+    val saver = rememberPickerSave(R.string.failed_save_speaking_speed, VoiceIssueKey.SAVE_DEVICE_SPEECH_RATE)
     SettingsPicker(
-        label = "Speaking speed",
+        label = stringResource(R.string.settings_speaking_speed),
         value = deviceSpeechRateLabel(rate),
         enabled = enabled && !saver.saving,
         tag = "gomode-device-speech-rate",

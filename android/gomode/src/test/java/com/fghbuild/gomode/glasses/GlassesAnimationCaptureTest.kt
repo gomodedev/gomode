@@ -34,6 +34,7 @@ import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.eveng2.testing.FakeG2Frame
 import com.fghbuild.eveng2.testing.fakeG2Scanner
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.VOICE_LISTENING_TEXT
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.notifications.PhoneNotifications
@@ -41,7 +42,6 @@ import com.fghbuild.gomode.notifications.statusBarNotification
 import com.fghbuild.gomode.sdk.v1.Widget
 import com.fghbuild.gomode.sdk.v1.WidgetItem
 import com.fghbuild.gomode.testing.MemoryPreferences
-import com.fghbuild.gomode.voice.VOICE_LISTENING_TEXT
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.testing.FakeHaloTransport
 import kotlinx.coroutines.CoroutineScope

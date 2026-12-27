@@ -18,6 +18,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.fghbuild.gomode.LoadTolerantComposeRule
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.english
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -43,8 +49,16 @@ class VoiceIssueListTest {
     fun aFieldProblemOfAnotherOriginIsStale() {
         val a = VoiceIssueOrigin.Setup("a", "https://a.example", 0)
         val b = VoiceIssueOrigin.Setup("b", "https://b.example", 0)
-        issues.raise(VoiceIssueKey.SAVE_SPEAKING_VOICE, "Unable to save speaking voice: disk full", a)
-        issues.raise(VoiceIssueKey.SAVE_SPEECH, "Unable to save speech: disk full", a)
+        issues.raise(
+            VoiceIssueKey.SAVE_SPEAKING_VOICE,
+            UserText.Failure(R.string.failed_save_speaking_voice, ErrorDescription(ErrorCause.STORAGE)),
+            a,
+        )
+        issues.raise(
+            VoiceIssueKey.SAVE_SPEECH,
+            UserText.Failure(R.string.failed_save_speech, ErrorDescription(ErrorCause.STORAGE)),
+            a,
+        )
         assertEquals(null, issues.state.value.message(VoiceIssueKey.SAVE_SPEAKING_VOICE, b))
         issues.resolveStale(VoiceIssueKey.SAVE_SPEAKING_VOICE, a)
         assertEquals(2, issues.state.value.entries.size)
@@ -58,35 +72,35 @@ class VoiceIssueListTest {
 
     @Test
     fun aSingleProblemShowsAsOneLineWithoutABullet() {
-        issues.raise(VoiceIssueKey.CONNECTION, "Gateway unavailable")
+        issues.raise(VoiceIssueKey.CONNECTION, userText(R.string.voice_gateway_unreachable))
         showPanel()
         composeRule.onAllNodesWithTag("gomode-voice-issue").assertCountEquals(1)
         composeRule.onAllNodesWithTag("gomode-voice-issue-bullet", useUnmergedTree = true).assertCountEquals(0)
         composeRule
             .onNodeWithTag("gomode-voice-issue-message", useUnmergedTree = true)
-            .assertTextEquals("Gateway unavailable")
+            .assertTextEquals("Could not reach the voice gateway.")
     }
 
     @Test
     fun eachKeyShowsOneBulletAndARepeatedKeyReplacesItsBulletInPlace() {
-        issues.raise(VoiceIssueKey.CONNECTION, "Gateway unavailable")
-        issues.raise(VoiceIssueKey.AUDIO_ROUTE, "Could not switch audio device")
-        issues.raise(VoiceIssueKey.CONNECTION, "Connection timed out")
+        issues.raise(VoiceIssueKey.CONNECTION, userText(R.string.voice_gateway_unreachable))
+        issues.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
+        issues.raise(VoiceIssueKey.CONNECTION, userText(R.string.voice_connection_timed_out))
         showPanel()
         composeRule.onAllNodesWithTag("gomode-voice-issue").assertCountEquals(2)
         composeRule.onAllNodesWithTag("gomode-voice-issue-bullet", useUnmergedTree = true).assertCountEquals(2)
-        assertEquals(listOf("Connection timed out", "Could not switch audio device"), shownMessages())
+        assertEquals(listOf("Voice connection timed out.", "Could not switch the audio device."), shownMessages())
     }
 
     @Test
     fun aProblemLeavesTheListWhenItsSourceResolvesIt() {
-        issues.raise(VoiceIssueKey.CONNECTION, "Gateway unavailable")
-        issues.raise(VoiceIssueKey.GATEWAY, "llm: out of memory")
+        issues.raise(VoiceIssueKey.CONNECTION, userText(R.string.voice_gateway_unreachable))
+        issues.raise(VoiceIssueKey.GATEWAY, userText(R.string.voice_model_failed))
         showPanel()
         composeRule.onAllNodesWithTag("gomode-voice-issue-bullet", useUnmergedTree = true).assertCountEquals(2)
         issues.resolve(VoiceIssueKey.CONNECTION)
         composeRule.waitForIdle()
-        assertEquals(listOf("llm: out of memory"), shownMessages())
+        assertEquals(listOf("The language model failed."), shownMessages())
         composeRule.onAllNodesWithTag("gomode-voice-issue-bullet", useUnmergedTree = true).assertCountEquals(0)
         issues.resolve(VoiceIssueKey.GATEWAY)
         composeRule.waitForIdle()
@@ -95,13 +109,17 @@ class VoiceIssueListTest {
 
     @Test
     fun oneXClearsEveryProblemIncludingThoseBeyondTheNewestThree() {
-        issues.raise(VoiceIssueKey.CONNECTION, "Gateway unavailable")
-        issues.raise(VoiceIssueKey.GATEWAY, "llm: out of memory")
-        issues.raise(VoiceIssueKey.AUDIO_ROUTE, "Could not switch audio device")
-        issues.raise(VoiceIssueKey.CAR_CALL, "Go Mode could not start the call.")
+        issues.raise(VoiceIssueKey.CONNECTION, userText(R.string.voice_gateway_unreachable))
+        issues.raise(VoiceIssueKey.GATEWAY, userText(R.string.voice_model_failed))
+        issues.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
+        issues.raise(VoiceIssueKey.CAR_CALL, userText(R.string.voice_call_start_failed))
         showPanel()
         assertEquals(
-            listOf("llm: out of memory", "Could not switch audio device", "Go Mode could not start the call."),
+            listOf(
+                "The language model failed.",
+                "Could not switch the audio device.",
+                "Could not start the voice call.",
+            ),
             shownMessages(),
         )
         composeRule.onNodeWithTag("gomode-voice-issues-dismiss").performClick()
@@ -112,15 +130,15 @@ class VoiceIssueListTest {
 
     @Test
     fun aLongProblemIsCutWithAnEllipsisAndReadInFull() {
-        val message = "Voice gateway rejected the session: " + "reason ".repeat(40).trim()
-        issues.raise(VoiceIssueKey.CONNECTION, message)
+        val message = userText(R.string.voice_speech_language_missing, "reason ".repeat(60).trim())
+        issues.raise(VoiceIssueKey.SERVER_NOT_READY, message)
         showPanel()
         val shown = shownMessages().single()
-        assertEquals(160, shown.length)
+        assertEquals(MAX_VOICE_ISSUE_CHARS, shown.length)
         assertEquals('…', shown.last())
         composeRule
             .onNodeWithTag("gomode-voice-issue-message", useUnmergedTree = true)
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf(message)))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf(message.english())))
     }
 
     // A server's saved label of any length leaves the reason in the shown line; the capture shows it.
@@ -143,10 +161,10 @@ class VoiceIssueListTest {
 
     @Test
     fun onlyAProblemThatLocalNetworkAccessMayCauseShowsTheHint() {
-        issues.raise(VoiceIssueKey.CONNECTION, "Gateway unavailable")
+        issues.raise(VoiceIssueKey.CONNECTION, userText(R.string.voice_gateway_unreachable))
         showPanel()
         composeRule.onNodeWithTag("gomode-voice-issue-local-network").assertDoesNotExist()
-        issues.raise(VoiceIssueKey.CAR_CALL, "Service page unavailable.", localNetworkHint = true)
+        issues.raise(VoiceIssueKey.CAR_CALL, userText(R.string.voice_setup_frontend_not_ready), localNetworkHint = true)
         composeRule.waitForIdle()
         composeRule.onAllNodesWithTag("gomode-voice-issue-local-network").assertCountEquals(1)
         composeRule.onNodeWithTag("gomode-voice-issue-local-network").assertHasClickAction().performClick()
@@ -156,7 +174,7 @@ class VoiceIssueListTest {
     // Above keyguard the settings cannot open, so the shell passes no callback and the hint is plain text.
     @Test
     fun withoutACallbackTheHintOpensNothing() {
-        issues.raise(VoiceIssueKey.CAR_CALL, "Service page unavailable.", localNetworkHint = true)
+        issues.raise(VoiceIssueKey.CAR_CALL, userText(R.string.voice_setup_frontend_not_ready), localNetworkHint = true)
         showPanel(openAppSettings = false)
         composeRule.onNodeWithTag("gomode-voice-issue-message", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithTag("gomode-voice-issue-local-network").assertHasNoClickAction()
@@ -164,14 +182,17 @@ class VoiceIssueListTest {
 
     @Test
     fun aSettingsFieldProblemIsListedOnlyWhileSettingsAreHidden() {
-        issues.raise(VoiceIssueKey.SAVE_SPEECH, "Unable to save speech: disk full")
+        issues.raise(
+            VoiceIssueKey.SAVE_SPEECH,
+            UserText.Failure(R.string.failed_save_speech, ErrorDescription(ErrorCause.STORAGE)),
+        )
         val hide = issues.showSettings()
         showPanel()
         composeRule.onNodeWithTag("gomode-voice-issues").assertDoesNotExist()
         hide()
         hide()
         composeRule.waitForIdle()
-        assertEquals(listOf("Unable to save speech: disk full"), shownMessages())
+        assertEquals(listOf("Could not save the speech output. Storage on this phone is unavailable."), shownMessages())
     }
 
     private fun shownMessages(): List<String> =

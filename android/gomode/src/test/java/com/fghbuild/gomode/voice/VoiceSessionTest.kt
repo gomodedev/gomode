@@ -1,10 +1,12 @@
 // Unit tests for Go Mode voice session diagnostics and service URL resolution.
 package com.fghbuild.gomode.voice
 
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.SpeechStageLocation.DEVICE
 import com.fghbuild.gomode.data.SpeechStageLocation.GATEWAY
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.service.QUERY_TOOL
 import com.fghbuild.gomode.service.credentialedHTTPClient
 import com.fghbuild.gomode.service.serviceCatalogTools
@@ -333,10 +335,17 @@ class VoiceSessionTest {
                     TranscriptEntry(TranscriptSpeaker.USER, "first", final = true),
                     TranscriptEntry(TranscriptSpeaker.ASSISTANT, "second", final = true),
                     TranscriptEntry(TranscriptSpeaker.USER, "partial", final = false),
+                    // The model reads a failed tool call in English whatever the transcript shows.
+                    TranscriptEntry(
+                        TranscriptSpeaker.ASSISTANT,
+                        "[search] timeout",
+                        final = true,
+                        display = userText(R.string.voiceui_tool_failed_entry, "search", "délai dépassé"),
+                    ),
                 ),
             )
 
-        assertEquals("user: first\nassistant: second", context)
+        assertEquals("user: first\nassistant: second\nassistant: [search] timeout", context)
     }
 
     @Test

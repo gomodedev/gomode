@@ -33,6 +33,7 @@ import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeechStage
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.GlassesService
@@ -191,7 +192,12 @@ class GlassesGestureNoticeTest {
                 .config[SemanticsProperties.Text]
                 .joinToString("")
         val issues = (composeRule.activity.application as GoModeApplication).voiceIssues
-        assertEquals(error, issues.state.value.message(VoiceIssueKey.CONNECTION))
+        assertEquals(
+            error,
+            issues.state.value
+                .message(VoiceIssueKey.CONNECTION)
+                ?.english(),
+        )
         awaitShown(firmware, error)
     }
 

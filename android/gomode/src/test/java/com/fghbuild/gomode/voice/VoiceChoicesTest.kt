@@ -2,6 +2,7 @@
 package com.fghbuild.gomode.voice
 
 import android.webkit.CookieManager
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GatewayVoiceSetup
 import com.fghbuild.gomode.data.LocalLlmModel
 import com.fghbuild.gomode.data.SavedVoiceSetup
@@ -12,6 +13,8 @@ import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.data.VoiceSetupPreference
+import com.fghbuild.gomode.english
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.VoiceGatewaySettings
 import com.fghbuild.gomode.sdk.v1.WebShellSettings
@@ -322,7 +325,7 @@ class VoiceChoicesTest {
         assertEquals("", voiced.resolve(saved.copy(voiceLanguageTag = "en-US"), pinned = null).voiceName)
         assertEquals(
             "Session speaking voice is unavailable. Start a new voice session.",
-            assertThrows(VoiceSetupException::class.java) { composable.resolve(saved, pinned) }.message,
+            assertThrows(VoiceSetupException::class.java) { composable.resolve(saved, pinned) }.text.english(),
         )
     }
 
@@ -487,7 +490,9 @@ class VoiceChoicesTest {
         assertEquals("remote", choices.resolveSetup(otherMode).choice.id)
         assertThrows(VoiceSetupException::class.java) { choices.resolveSetup(SettingsState()) }
         assertThrows(VoiceSetupException::class.java) {
-            choices.resolveSetup(settings.copy(loadState = SettingsLoadState.Failed("read failed")))
+            choices.resolveSetup(
+                settings.copy(loadState = SettingsLoadState.Failed(userText(R.string.failed_read_settings))),
+            )
         }
     }
 
@@ -515,7 +520,7 @@ class VoiceChoicesTest {
             }
         assertEquals(
             "This model does not support the selected recognition and speech. Choose another in Settings.",
-            error.message,
+            error.text.english(),
         )
         val empty =
             assertThrows(VoiceSetupException::class.java) {
@@ -531,7 +536,7 @@ class VoiceChoicesTest {
             }
         assertEquals(
             "The voice gateway has no model for this setup. Choose another setup in Settings.",
-            empty.message,
+            empty.text.english(),
         )
     }
 
@@ -554,7 +559,7 @@ class VoiceChoicesTest {
             assertThrows(VoiceSetupException::class.java) { unlisted.resolveSetup(settings.with(gatewayStages)) }
         assertEquals(
             "The gateway has no recognition models. Choose Local for recognition, or an all-in-one model in Settings.",
-            missing.message,
+            missing.text.english(),
         )
         // Device-owned stages need no gateway model, and the text transport carries them.
         val device = unlisted.resolveSetup(settings.with(deviceStages))
@@ -610,7 +615,7 @@ class VoiceChoicesTest {
             )
         assertEquals(
             "Session speech model is unavailable. Start a new voice session.",
-            assertThrows(VoiceSetupException::class.java) { withdrawnModel.resolve(mixed, pinned) }.message,
+            assertThrows(VoiceSetupException::class.java) { withdrawnModel.resolve(mixed, pinned) }.text.english(),
         )
         val withdrawnMode =
             composable.copy(
@@ -624,7 +629,7 @@ class VoiceChoicesTest {
             )
         assertEquals(
             "Session voice choice is unavailable. Start a new voice session.",
-            assertThrows(VoiceSetupException::class.java) { withdrawnMode.resolve(mixed, pinned) }.message,
+            assertThrows(VoiceSetupException::class.java) { withdrawnMode.resolve(mixed, pinned) }.text.english(),
         )
         // An indivisible language model with gateway speech still connects over WebRTC.
         val indivisible =
@@ -666,7 +671,7 @@ class VoiceChoicesTest {
                         } catch (error: VoiceSetupException) {
                             error
                         }
-                    assertEquals("Gateway returned invalid voice choices", error?.message)
+                    assertEquals(userText(R.string.voice_setup_invalid_choices), error?.text)
                 }
             }
         }

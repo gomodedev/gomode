@@ -2,12 +2,16 @@
 package com.fghbuild.gomode.ui
 
 import android.net.Uri
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.sdk.v1.Widget
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.gomode.ui.web.completeFrontendPreparation
 import com.fghbuild.gomode.ui.web.prepareSignedInPage
 import com.fghbuild.gomode.voice.MicrophoneMode
+import com.fghbuild.gomode.voice.VoiceConnectStatus
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.gomode.voice.VoiceSessionController
 import com.fghbuild.gomode.voice.VoiceStartupSource
@@ -41,7 +45,8 @@ class PendingMicrophoneVoiceStartTest {
             val pending = PendingMicrophoneVoiceStart(page, session, timing)
             ShadowSystemClock.advanceBy(Duration.ofMillis(47))
             assertTrue(pending.connectIfCurrent(page, session))
-            session.state.value = VoiceState(connectStatus = "Connecting")
+            session.state.value =
+                VoiceState(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting)))
             observeVoiceStartup(backgroundScope, session, timing)
             runCurrent()
             assertTrue(ShadowLog.getLogsForTag("GoModeVoiceStartup").none { it.msg.contains("event=finished") })
@@ -61,7 +66,8 @@ class PendingMicrophoneVoiceStartTest {
             val timing = VoiceStartupTiming(VoiceStartupSource.MANUAL)
             timing.enter(VoiceStartupStage.TRANSPORT)
             val session = Voice()
-            session.state.value = VoiceState(connectStatus = "Connecting")
+            session.state.value =
+                VoiceState(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting)))
             observeVoiceStartup(backgroundScope, session, timing)
             runCurrent()
             ShadowSystemClock.advanceBy(Duration.ofMillis(31))
@@ -83,7 +89,8 @@ class PendingMicrophoneVoiceStartTest {
         runTest {
             val timing = VoiceStartupTiming(VoiceStartupSource.MANUAL)
             val session = Voice()
-            session.state.value = VoiceState(connectStatus = "Connecting")
+            session.state.value =
+                VoiceState(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting)))
             observeVoiceStartup(backgroundScope, session, timing)
             runCurrent()
             backgroundScope.cancel()
@@ -96,16 +103,15 @@ class PendingMicrophoneVoiceStartTest {
         }
 
     @Test
-    fun manualTransportFailureHasAFixedOutcomeWithoutLoggingProviderDetails() =
+    fun manualTransportFailureHasAFixedOutcome() =
         runTest {
             val timing = VoiceStartupTiming(VoiceStartupSource.MANUAL)
             val session = Voice()
-            session.state.value = VoiceState(failure = "Sensitive provider detail")
+            session.state.value = VoiceState(failure = userText(R.string.voice_gateway_reported))
             observeVoiceStartup(backgroundScope, session, timing)
             runCurrent()
             val records = ShadowLog.getLogsForTag("GoModeVoiceStartup").map { it.msg }
             assertTrue(records.last().contains("outcome=FAILED"))
-            assertTrue(records.none { it.contains("Sensitive") })
         }
 
     @Test
@@ -198,7 +204,10 @@ class PendingMicrophoneVoiceStartTest {
 
         override fun contextChanged() = Unit
 
-        override fun setError(message: String) = Unit
+        override fun setError(
+            message: UserText,
+            detail: String?,
+        ) = Unit
 
         override fun conversationChanged() = false
 

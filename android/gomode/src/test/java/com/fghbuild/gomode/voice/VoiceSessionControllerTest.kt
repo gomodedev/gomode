@@ -1,6 +1,7 @@
 // Tests how a service sign-in change ends voice for active and idle sessions.
 package com.fghbuild.gomode.voice
 
+import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.sdk.v1.Widget
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -48,7 +49,10 @@ class VoiceSessionControllerTest {
 
         override fun contextChanged() = Unit
 
-        override fun setError(message: String) {
+        override fun setError(
+            message: UserText,
+            detail: String?,
+        ) {
             calls += "error: $message"
         }
 

@@ -22,6 +22,7 @@ import com.fghbuild.eveng2.G2Scanner
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsRepository
@@ -29,6 +30,8 @@ import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.english
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.glasses.GlassesAction
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
@@ -259,7 +262,7 @@ class CarDialVoiceOwnerTest {
             assertEquals(
                 listOf(VoiceIssueKey.CAR_CALL to context.getString(CarDialFailure.CALL.message)),
                 shellIssues.state.value.entries
-                    .map { it.key to it.message },
+                    .map { it.key to it.message.english() },
             )
             owner.cancel(identity)
             runCurrent()
@@ -548,7 +551,7 @@ class CarDialVoiceOwnerTest {
             assertEquals(
                 listOf(Triple(VoiceIssueKey.CAR_CALL, context.getString(CarDialFailure.SERVICE.message), false)),
                 shellIssues.state.value.entries
-                    .map { Triple(it.key, it.message, it.localNetworkHint) },
+                    .map { Triple(it.key, it.message.english(), it.localNetworkHint) },
             )
         }
 
@@ -586,7 +589,7 @@ class CarDialVoiceOwnerTest {
                 assertEquals(
                     listOf(Triple(VoiceIssueKey.CAR_CALL, message, true)),
                     shellIssues.state.value.entries
-                        .map { Triple(it.key, it.message, it.localNetworkHint) },
+                        .map { Triple(it.key, it.message.english(), it.localNetworkHint) },
                 )
             } finally {
                 owner.cancel(identity)
@@ -602,7 +605,7 @@ class CarDialVoiceOwnerTest {
             assertEquals(
                 listOf(Triple(VoiceIssueKey.CAR_CALL, context.getString(CarDialFailure.SERVICE.message), false)),
                 shellIssues.state.value.entries
-                    .map { Triple(it.key, it.message, it.localNetworkHint) },
+                    .map { Triple(it.key, it.message.english(), it.localNetworkHint) },
             )
         }
 
@@ -641,9 +644,14 @@ class CarDialVoiceOwnerTest {
                 runCurrent()
                 assertNotEquals(CarDialStatus.FAILED, owner.state.value.status)
                 val call = checkNotNull(owner.session.value).issues
-                call.raise(VoiceIssueKey.GATEWAY, "provider detail")
+                call.raise(VoiceIssueKey.GATEWAY, userText(R.string.voice_gateway_reported), detail = "provider detail")
                 runCurrent()
-                assertEquals("provider detail", shellIssues.state.value.message(VoiceIssueKey.CAR_GATEWAY))
+                assertEquals(
+                    "provider detail",
+                    shellIssues.state.value.entries
+                        .single { it.key == VoiceIssueKey.CAR_GATEWAY }
+                        .detail,
+                )
 
                 owner.dismissIssues(listOf(VoiceIssueKey.CAR_GATEWAY))
                 runCurrent()
@@ -882,14 +890,14 @@ class CarDialVoiceOwnerTest {
             val sessions = MutableStateFlow<VoiceIssues?>(call)
             val shell = VoiceIssues()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { forwardCarIssues(sessions, shell) }
-            call.raise(VoiceIssueKey.AUDIO_ROUTE, "Could not switch audio device")
-            call.raise(VoiceIssueKey.GATEWAY, "provider detail")
+            call.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
+            call.raise(VoiceIssueKey.GATEWAY, userText(R.string.voice_gateway_reported), detail = "provider detail")
             // A shell session that starts or ends resolves its own keys.
             shell.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY, VoiceIssueKey.CONNECTION)
             assertEquals(
                 listOf(
-                    VoiceIssueKey.CAR_AUDIO_ROUTE to "Could not switch audio device",
-                    VoiceIssueKey.CAR_GATEWAY to "provider detail",
+                    VoiceIssueKey.CAR_AUDIO_ROUTE to userText(R.string.voice_audio_switch_failed),
+                    VoiceIssueKey.CAR_GATEWAY to userText(R.string.voice_gateway_reported),
                 ),
                 shell.state.value.entries
                     .map { it.key to it.message },
@@ -904,12 +912,12 @@ class CarDialVoiceOwnerTest {
             call.resolve(VoiceIssueKey.AUDIO_ROUTE)
             assertEquals(emptyList<VoiceIssue>(), shell.state.value.entries)
             // Each raise is a new occurrence, and an ended call takes its problems with it.
-            call.raise(VoiceIssueKey.AUDIO_ROUTE, "Could not switch audio device")
+            call.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
             val first =
                 shell.state.value.entries
                     .single()
                     .id
-            call.raise(VoiceIssueKey.AUDIO_ROUTE, "Could not switch audio device")
+            call.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
             assertTrue(
                 shell.state.value.entries
                     .single()

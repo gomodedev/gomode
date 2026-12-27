@@ -5,6 +5,7 @@ import android.content.Context
 import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
+import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
@@ -13,6 +14,8 @@ import androidx.work.WorkManager
 import androidx.work.await
 import androidx.work.workDataOf
 import com.fghbuild.gomode.data.LocalLlmModel
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.userText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -26,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -35,7 +39,7 @@ internal sealed interface ModelDownloadState {
     data class Ready(
         val bytes: Long,
         val removable: Boolean,
-        val removalError: String?,
+        val removalError: UserText?,
     ) : ModelDownloadState
 
     data object Removing : ModelDownloadState
@@ -57,7 +61,7 @@ internal sealed interface ModelDownloadState {
     ) : ModelDownloadState
 
     data class Failed(
-        val message: String,
+        val message: UserText,
         val partialBytes: Long,
     ) : ModelDownloadState
 }
@@ -183,7 +187,7 @@ internal class LocalModelDownloads(
                         publish(
                             model,
                             ModelDownloadState.Failed(
-                                "Unable to schedule the download.",
+                                userText(ModelDownloadFailure.SCHEDULE_FAILED.text),
                                 partial(model).length(),
                             ),
                         )
@@ -205,7 +209,7 @@ internal class LocalModelDownloads(
                 work
                     ?.takeIf { REMOVE_TAG in it.tags && it.state == WorkInfo.State.FAILED }
                     ?.outputData
-                    ?.getString(ERROR_KEY)
+                    ?.let(::failureText)
             return ModelDownloadState.Ready(installed.first().length(), installed.all(::isAppOwned), removalError)
         }
         val bytes = partial(model).length()
@@ -242,10 +246,7 @@ internal class LocalModelDownloads(
             }
 
             WorkInfo.State.FAILED -> {
-                ModelDownloadState.Failed(
-                    work.outputData.getString(ERROR_KEY) ?: "Download interrupted.",
-                    bytes,
-                )
+                ModelDownloadState.Failed(failureText(work.outputData), bytes)
             }
 
             WorkInfo.State.CANCELLED, WorkInfo.State.SUCCEEDED -> {
@@ -281,6 +282,32 @@ internal class LocalModelDownloads(
         }
     }
 
+    // Words the failure that ModelDownloadWorker stored. Output data without a known failure, such as the English
+    // text that earlier releases stored under "error", reads as an interrupted download.
+    private fun failureText(data: Data): UserText {
+        val failure =
+            ModelDownloadFailure.entries.firstOrNull { it.name == data.getString(FAILURE_KEY) }
+                ?: ModelDownloadFailure.INTERRUPTED
+        return when (failure) {
+            ModelDownloadFailure.HTTP_FAILED, ModelDownloadFailure.RELEASE_FAILED -> {
+                userText(failure.text, data.getInt(HTTP_STATUS_KEY, 0))
+            }
+
+            ModelDownloadFailure.STORAGE -> {
+                val format = ModelDownloadFormat(Locale.getDefault())
+                userText(
+                    failure.text,
+                    format.bytes(data.getLong(NEEDED_BYTES_KEY, 0)),
+                    format.bytes(data.getLong(AVAILABLE_BYTES_KEY, 0)),
+                )
+            }
+
+            else -> {
+                userText(failure.text)
+            }
+        }
+    }
+
     private fun publish(
         model: LocalLlmModel,
         state: ModelDownloadState,
@@ -301,7 +328,10 @@ internal class LocalModelDownloads(
         const val REMOVE_KEY = "remove"
         const val BYTES_KEY = "bytes"
         const val CHECKING_KEY = "checking"
-        const val ERROR_KEY = "error"
+        const val FAILURE_KEY = "failure"
+        const val HTTP_STATUS_KEY = "http_status"
+        const val NEEDED_BYTES_KEY = "needed_bytes"
+        const val AVAILABLE_BYTES_KEY = "available_bytes"
         private const val DOWNLOAD_TAG = "model-download"
         private const val DISCARD_TAG = "model-discard"
         private const val REMOVE_TAG = "model-remove"

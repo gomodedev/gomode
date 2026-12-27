@@ -45,6 +45,7 @@ import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.VoiceLanguageModel
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.actOnCall
 import com.fghbuild.gomode.glasses.followCallOnGlasses
@@ -223,7 +224,7 @@ internal class CarDialVoiceOwner(
                     if (it.status == CarDialStatus.FAILED) {
                         shellIssues.raise(
                             VoiceIssueKey.CAR_CALL,
-                            it.failureMessage(context),
+                            userText(it.failure.message),
                             localNetworkHint = it.localNetworkHint,
                         )
                     } else {
@@ -780,7 +781,7 @@ internal suspend fun forwardCarIssues(
                     if (forwarded.remove(own) != null) shell.resolve(car)
                 } else if (forwarded[own] != entry.id) {
                     forwarded[own] = entry.id
-                    shell.raise(car, entry.message)
+                    shell.raise(car, entry.message, detail = entry.detail)
                 }
             }
         }

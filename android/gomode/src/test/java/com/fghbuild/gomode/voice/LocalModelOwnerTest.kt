@@ -2,7 +2,11 @@
 package com.fghbuild.gomode.voice
 
 import android.app.Application
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.LocalLlmModel
+import com.fghbuild.gomode.english
+import com.fghbuild.gomode.errors.retry
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Message
@@ -252,7 +256,10 @@ class LocalModelOwnerTest {
                 }
             owner.select(LocalModelSelection("en-US", { setup() }, { true }, model = LocalLlmModel.GEMMA_4_E2B))
             testScheduler.runCurrent()
-            assertTrue((owner.state.value as LocalModelState.Failed).message.contains("in Settings"))
+            assertEquals(
+                "Could not prepare the local model. An unexpected error occurred.",
+                (owner.state.value as LocalModelState.Failed).message.english(),
+            )
             assertEquals(1, attempts)
             fail = false
             owner.modelInstalled(LocalLlmModel.GEMMA_4_E4B)
@@ -285,7 +292,7 @@ class LocalModelOwnerTest {
                 }
             owner.select(LocalModelSelection("en-US", { setup() }, { true }, model = LocalLlmModel.GEMMA_4_E2B))
             testScheduler.runCurrent()
-            assertTrue((owner.state.value as LocalModelState.Failed).message.contains("Reinstall Go Mode"))
+            assertTrue((owner.state.value as LocalModelState.Failed).message.english().contains("Reinstall Go Mode"))
             brokenRuntime = false
             owner.retry()
             testScheduler.runCurrent()
@@ -505,7 +512,10 @@ class LocalModelOwnerTest {
             first.await()
             owner.select(LocalModelSelection("fr-CA", { setup() }, { true }, model = LocalLlmModel.GEMMA_4_E2B))
             testScheduler.runCurrent()
-            assertTrue((owner.state.value as LocalModelState.Failed).message.contains("Native deletion failed"))
+            assertEquals(
+                "Could not prepare the local model. An unexpected error occurred.",
+                (owner.state.value as LocalModelState.Failed).message.english(),
+            )
             owner.retry()
             testScheduler.runCurrent()
             assertEquals(1, allocations)
@@ -530,14 +540,14 @@ class LocalModelOwnerTest {
             owner.select(
                 LocalModelSelection(
                     "en-US",
-                    { throw VoiceSetupException("Sign in to the selected service") },
+                    { throw VoiceSetupException(userText(R.string.voice_setup_sign_in)) },
                     { true },
                     model = LocalLlmModel.GEMMA_4_E2B,
                 ),
             )
             testScheduler.runCurrent()
             assertEquals(0, allocations)
-            assertTrue((owner.state.value as LocalModelState.Failed).message.contains("Sign in"))
+            assertTrue((owner.state.value as LocalModelState.Failed).message.english().contains("Sign in"))
             owner.close()
             testScheduler.runCurrent()
         }

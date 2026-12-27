@@ -44,6 +44,10 @@ import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.G2State
 import com.fghbuild.eveng2.G2TextPage
 import com.fghbuild.eveng2.G2Tone
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeDeviceError
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.sdk.v1.Display
 import com.fghbuild.gomode.sdk.v1.DisplayColorSpace
 import com.fghbuild.gomode.sdk.v1.DisplayShape
@@ -392,7 +396,40 @@ private fun G2CloseCause.toGlassesException(): GlassesException {
                 "Disconnected"
             }
         }
-    return GlassesException(message, (this as? G2CloseCause.Failed)?.error, permanent = !retryable, problem = problem)
+    // A retryable cause shows its problem while the owner retries; Stopped follows a deliberate close.
+    val userMessage =
+        when (this) {
+            is G2CloseCause.PairingFailed -> {
+                userText(
+                    if (side ==
+                        G2Side.LEFT
+                    ) {
+                        R.string.glasses_g2_left_not_paired
+                    } else {
+                        R.string.glasses_g2_right_not_paired
+                    },
+                )
+            }
+
+            is G2CloseCause.Failed -> {
+                UserText.Failure(R.string.glasses_failed_even_g2, error.describeDeviceError())
+            }
+
+            G2CloseCause.Stopped -> {
+                userText(R.string.glasses_error_disconnected)
+            }
+
+            else -> {
+                null
+            }
+        }
+    return GlassesException(
+        message,
+        (this as? G2CloseCause.Failed)?.error,
+        permanent = !retryable,
+        problem = problem,
+        userMessage = userMessage,
+    )
 }
 
 private fun G2Side.label(): String = name.lowercase()

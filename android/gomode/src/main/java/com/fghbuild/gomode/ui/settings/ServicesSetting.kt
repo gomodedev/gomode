@@ -35,6 +35,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -44,11 +45,11 @@ import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.errors.text
 import com.fghbuild.gomode.ui.FailureDetails
 import com.fghbuild.gomode.ui.LocalNetworkHint
+import com.fghbuild.gomode.ui.serviceText
 import kotlinx.coroutines.launch
-
-private const val INVALID_SERVICE_URL = "Enter a valid http:// or https:// address."
 
 /**
  * ServicesSetting lists saved services and edits each one inside its own card.
@@ -78,18 +79,25 @@ internal fun ServicesSetting(
     LaunchedEffect(voiceSessionActive) { if (voiceSessionActive) pendingDelete = null }
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Services", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(
+                stringResource(R.string.settings_services),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
             if (settings.services.isNotEmpty()) {
                 IconButton(
                     onClick = { finish { edits.editService(null) } },
                     enabled = !voiceSessionActive && (draft == null || draft.id != null),
                     modifier = Modifier.testTag("gomode-add-service"),
                 ) {
-                    Icon(painterResource(R.drawable.ic_add), contentDescription = "New service")
+                    Icon(
+                        painterResource(R.drawable.ic_add),
+                        contentDescription = stringResource(R.string.settings_new_service),
+                    )
                 }
             }
         }
-        if (voiceSessionActive) Text("End the voice session to add or delete services.")
+        if (voiceSessionActive) Text(stringResource(R.string.settings_end_session_to_edit_services))
         if (draft != null && draft.id == null) {
             ServiceEditor(
                 draft = draft,
@@ -102,7 +110,12 @@ internal fun ServicesSetting(
                         IconButton(
                             onClick = { edits.service = null },
                             modifier = Modifier.testTag("gomode-cancel-service"),
-                        ) { Icon(painterResource(R.drawable.ic_close), contentDescription = "Cancel") }
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_close),
+                                contentDescription = stringResource(R.string.settings_cancel),
+                            )
+                        }
                     }
                     IconButton(
                         onClick = { finish { if (edits.addService()) onAdded() } },
@@ -113,7 +126,12 @@ internal fun ServicesSetting(
                                 !edits.urlTaken &&
                                 settings.loadState == SettingsLoadState.Ready,
                         modifier = Modifier.testTag("gomode-create-service"),
-                    ) { Icon(painterResource(R.drawable.ic_check), contentDescription = "Add service") }
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_check),
+                            contentDescription = stringResource(R.string.settings_add_service),
+                        )
+                    }
                 },
             )
         }
@@ -130,7 +148,12 @@ internal fun ServicesSetting(
                             onClick = { finish { edits.service = null } },
                             enabled = !edits.aliasTaken && !edits.urlTaken,
                             modifier = Modifier.testTag("gomode-service-done"),
-                        ) { Icon(painterResource(R.drawable.ic_check), contentDescription = "Done") }
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_check),
+                                contentDescription = stringResource(R.string.settings_done),
+                            )
+                        }
                     },
                 )
             } else {
@@ -154,8 +177,8 @@ internal fun ServicesSetting(
             onDismissRequest = { pendingDelete = null },
             // Dialogs open their own window, which does not inherit the screen's flag.
             modifier = Modifier.semantics { testTagsAsResourceId = true },
-            title = { Text("Delete ${deleting.label}?") },
-            text = { Text("Go Mode forgets ${deleting.url} on this device.") },
+            title = { Text(stringResource(R.string.settings_delete_title, deleting.label)) },
+            text = { Text(stringResource(R.string.settings_delete_service_text, deleting.url)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -164,9 +187,11 @@ internal fun ServicesSetting(
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("gomode-confirm-delete-service"),
-                ) { Text("Delete") }
+                ) { Text(stringResource(R.string.settings_delete)) }
             },
-            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text(stringResource(R.string.settings_cancel)) }
+            },
         )
     }
 }
@@ -185,21 +210,35 @@ private fun ServiceEditor(
         border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (draft.id == null) Text("New service", style = MaterialTheme.typography.titleSmall)
+            if (draft.id ==
+                null
+            ) {
+                Text(stringResource(R.string.settings_new_service), style = MaterialTheme.typography.titleSmall)
+            }
             OutlinedTextField(
                 value = draft.label,
                 onValueChange = { edits.service = edits.service?.copy(label = it) },
                 modifier = Modifier.fillMaxWidth().testTag("gomode-service-label"),
                 singleLine = true,
-                label = { Text("Alias") },
+                label = { Text(stringResource(R.string.settings_alias)) },
                 isError = aliasTaken,
-                supportingText = if (aliasTaken) ({ Text("Another service uses this alias.") }) else null,
+                supportingText = if (aliasTaken) ({ Text(stringResource(R.string.settings_alias_taken)) }) else null,
             )
             val urlError =
                 when {
-                    draft.url.isNotBlank() && draft.normalizedURL == null -> INVALID_SERVICE_URL
-                    urlTaken -> "Another service uses this URL."
-                    else -> null
+                    draft.url.isNotBlank() && draft.normalizedURL == null -> {
+                        stringResource(
+                            R.string.settings_invalid_service_url,
+                        )
+                    }
+
+                    urlTaken -> {
+                        stringResource(R.string.settings_url_taken)
+                    }
+
+                    else -> {
+                        null
+                    }
                 }
             OutlinedTextField(
                 value = draft.url,
@@ -210,7 +249,7 @@ private fun ServiceEditor(
                         .onFocusChanged { if (!it.isFocused) commitURL() }
                         .testTag("gomode-service-url"),
                 singleLine = true,
-                label = { Text("Server URL") },
+                label = { Text(stringResource(R.string.settings_server_url)) },
                 isError = urlError != null,
                 supportingText = urlError?.let { { Text(it) } },
             )
@@ -262,14 +301,20 @@ private fun ServiceCard(
                     }
                 }
                 IconButton(onClick = onEdit, modifier = Modifier.testTag("gomode-edit-service-${service.id}")) {
-                    Icon(painterResource(R.drawable.ic_edit), contentDescription = "Edit service")
+                    Icon(
+                        painterResource(R.drawable.ic_edit),
+                        contentDescription = stringResource(R.string.settings_edit_service),
+                    )
                 }
                 IconButton(
                     onClick = onDelete,
                     enabled = deletable,
                     modifier = Modifier.testTag("gomode-delete-service-${service.id}"),
                 ) {
-                    Icon(painterResource(R.drawable.ic_delete_filled), contentDescription = "Delete service")
+                    Icon(
+                        painterResource(R.drawable.ic_delete_filled),
+                        contentDescription = stringResource(R.string.settings_delete_service),
+                    )
                 }
             }
             Column(Modifier.padding(end = 8.dp)) {
@@ -279,7 +324,7 @@ private fun ServiceCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 // One status line: the failure's cause when there is one, else the readiness.
-                val statusText = status.failure?.cause?.summary ?: status.readiness
+                val statusText = status.failure?.serviceText()?.text() ?: status.readiness?.let { stringResource(it) }
                 if (statusText != null || status.retryLabel != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         statusText?.let {
@@ -302,7 +347,7 @@ private fun ServiceCard(
                         }
                         status.retryLabel?.let {
                             IconButton(onClick = onRetry, modifier = Modifier.testTag("gomode-retry-${service.id}")) {
-                                Icon(painterResource(R.drawable.ic_refresh), contentDescription = it)
+                                Icon(painterResource(R.drawable.ic_refresh), contentDescription = stringResource(it))
                             }
                         }
                     }
@@ -322,8 +367,19 @@ private fun ServiceCard(
                         modifier = Modifier.testTag("gomode-service-local-network-hint-${service.id}"),
                     )
                 }
-                status.failure?.let { FailureDetails(it, service.id, tag = "gomode-service-details-${service.id}") }
-                if (status.needsAttention) Text("Needs attention", style = MaterialTheme.typography.bodyMedium)
+                status.failure?.let {
+                    FailureDetails(
+                        it.detail,
+                        listOf(it.cause, service.id),
+                        tag = "gomode-service-details-${service.id}",
+                    )
+                }
+                if (status.needsAttention) {
+                    Text(
+                        stringResource(R.string.settings_needs_attention),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
         }
     }

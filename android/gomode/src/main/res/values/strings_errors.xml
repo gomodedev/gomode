@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- certificate_ details name a rejected TLS certificate's problem in Details; an SslError code follows. -->
+    <string name="certificate_date_invalid">The certificate date is invalid</string>
+    <string name="certificate_expired">The certificate expired</string>
+    <string name="certificate_host_mismatch">The certificate host name does not match</string>
+    <string name="certificate_invalid">The certificate is invalid</string>
+    <string name="certificate_not_yet_valid">The certificate is not valid yet</string>
+    <string name="certificate_untrusted">The certificate authority is not trusted</string>
+    <!-- Each error_ cause is one sentence that follows the sentence naming the failed action. -->
+    <string name="error_account_changed">Your account on this service changed.</string>
+    <string name="error_certificate">The server’s certificate is not trusted.</string>
+    <string name="error_conflict">It changed in the meantime. Reload and try again.</string>
+    <!-- Labels the collapsed disclosure of a failure's raw text. -->
+    <string name="error_details">Details</string>
+    <string name="error_details_collapsed">Collapsed</string>
+    <string name="error_details_copy">Copy details</string>
+    <string name="error_details_expanded">Expanded</string>
+    <string name="error_device">The device is busy or disconnected.</string>
+    <string name="error_forbidden">Your account is not allowed to do this.</string>
+    <string name="error_incompatible">This service does not work with this version of Go Mode.</string>
+    <string name="error_invalid_address">The service address is not valid.</string>
+    <string name="error_invalid_response">The server sent an unexpected answer.</string>
+    <string name="error_network">Check your connection.</string>
+    <string name="error_no_voice">This service offers no voice.</string>
+    <string name="error_not_found">The server could not find it.</string>
+    <string name="error_page_stopped">The service page stopped.</string>
+    <string name="error_permission">Android blocked it. Check Go Mode’s permissions.</string>
+    <string name="error_rate_limited">Too many requests. Try again later.</string>
+    <!-- The server's Retry-After wait in seconds, rounded up. -->
+    <plurals name="error_rate_limited_for">
+        <item quantity="one">Too many requests. Try again in %d s.</item>
+        <item quantity="other">Too many requests. Try again in %d s.</item>
+    </plurals>
+    <string name="error_rejected">The server refused the request.</string>
+    <string name="error_server">The server failed. Try again later.</string>
+    <string name="error_storage">Storage on this phone is unavailable.</string>
+    <string name="error_timeout">The server did not answer in time.</string>
+    <string name="error_unauthorized">Sign in again.</string>
+    <string name="error_unavailable">The service is unavailable. Try again later.</string>
+    <string name="error_unexpected">An unexpected error occurred.</string>
+    <string name="error_unreachable">The server is unreachable.</string>
+    <string name="error_webview_outdated">Update Android System WebView.</string>
+    <string name="failed_load_voice_choices">Could not load voice choices.</string>
+    <!-- Each failed_ sentence names what failed; an error_ cause sentence follows it. -->
+    <string name="failed_open_service">Could not open the service.</string>
+    <string name="failed_read_settings">Could not read saved settings.</string>
+    <string name="failed_save_language_model">Could not save the language model.</string>
+    <string name="failed_save_recognition">Could not save the recognition.</string>
+    <string name="failed_save_speaking_speed">Could not save the speaking speed.</string>
+    <string name="failed_save_speaking_voice">Could not save the speaking voice.</string>
+    <string name="failed_save_speech">Could not save the speech output.</string>
+    <string name="failed_save_voice_setup">Could not save the voice setup.</string>
+</resources>

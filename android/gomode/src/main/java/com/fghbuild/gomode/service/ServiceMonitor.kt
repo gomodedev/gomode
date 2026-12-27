@@ -5,9 +5,12 @@
 // malformed JSON, or a list without it clears it. BACKGROUND_ALERTS monitors never read it.
 package com.fghbuild.gomode.service
 
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.describeServiceFailure
+import com.fghbuild.gomode.errors.retryAfterMs
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.Widget
-import com.fghbuild.mcp.sdk.v1.ApiException
 import com.fghbuild.mcp.sdk.v1.CacheScope
 import com.fghbuild.mcp.sdk.v1.JSONRPCNotification
 import com.fghbuild.mcp.sdk.v1.NotificationMethod
@@ -42,11 +45,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
-import java.time.Duration
 import java.time.Instant
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
 
 interface ServiceResourceClient {
     suspend fun serverDiscover(sessionID: String? = null): ServerDiscoverResult
@@ -83,7 +82,7 @@ data class ServiceMonitorState(
     val widget: Widget? = null,
     // Why the monitor will retry, cleared by the next successful attempt. A planned stream end and
     // a transport failure both land here because neither is a permanent service failure.
-    val retryReason: String? = null,
+    val retryReason: ErrorDescription? = null,
 ) {
     val voiceContext: String
         get() = if (retryReason != null) "" else snapshot?.voiceContext.orEmpty()
@@ -157,14 +156,14 @@ class ServiceMonitor(
                     }
 
                     is MonitorRunResult.Retry -> {
-                        _state.value = ServiceMonitorState(retryReason = "MCP subscription stream ended")
+                        _state.value = ServiceMonitorState(retryReason = STREAM_ENDED)
                         retryDelayMs = awaitRetry(retryDelayMs, delivered = result.delivered, retryAfterMs = null)
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.value = ServiceMonitorState(retryReason = e.message ?: "Service monitoring failed")
+                _state.value = ServiceMonitorState(retryReason = e.describeServiceFailure())
                 retryDelayMs = awaitRetry(retryDelayMs, delivered = false, retryAfterMs = e.retryAfterMs(Instant.now()))
             }
         }
@@ -475,26 +474,6 @@ private fun JsonObject.requiredNotificationString(
 
 private fun nextRetryDelay(delayMs: Long): Long = (delayMs * 2).coerceAtMost(MAX_RETRY_DELAY_MS)
 
-// How long the Retry-After of an HTTP error in this failure's causes asks to wait, from [now].
-// The header holds delay seconds or an HTTP date; an invalid or past value asks nothing.
-internal fun Throwable.retryAfterMs(now: Instant): Long? {
-    val value =
-        generateSequence(this) { it.cause }
-            .filterIsInstance<ApiException>()
-            .firstNotNullOfOrNull { it.retryAfter }
-            ?.trim() ?: return null
-    if (value.isNotEmpty() && value.all { it in '0'..'9' }) {
-        return value.toLongOrNull()?.takeIf { it <= Long.MAX_VALUE / 1_000 }?.times(1_000) ?: Long.MAX_VALUE
-    }
-    val at =
-        try {
-            ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()
-        } catch (_: DateTimeParseException) {
-            return null
-        }
-    return Duration.between(now, at).toMillis().takeIf { it > 0 }
-}
-
 private fun subscriptionFilter(
     plan: ServiceMonitoringPlan,
     capability: ResourcesCapability?,
@@ -554,3 +533,6 @@ private val mcpJson = Json { ignoreUnknownKeys = true }
 
 private const val INITIAL_RETRY_DELAY_MS = 1_000L
 private const val MAX_RETRY_DELAY_MS = 30_000L
+
+// The server ended the subscription stream, as it may plan to; the monitor subscribes again.
+private val STREAM_ENDED = ErrorDescription(ErrorCause.UNAVAILABLE, "MCP subscription stream ended")

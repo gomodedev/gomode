@@ -1,4 +1,4 @@
-// Collapsed disclosure of a failure's raw detail, which users running their own service read and copy to fix it.
+// States a service failure as an action and its cause, and discloses its raw detail collapsed for users who fix it.
 package com.fghbuild.gomode.ui
 
 import android.content.ClipData
@@ -25,35 +25,44 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fghbuild.gomode.R
-import com.fghbuild.gomode.service.ServiceFailure
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.UserText
 import kotlinx.coroutines.launch
 
 // A server's error text has no length bound; Copy keeps all of it.
 private const val DETAIL_MAX_LINES = 12
 
+/** The sentence that a service's failure reads as wherever the shell or Settings state it. */
+internal fun ErrorDescription.serviceText(): UserText = UserText.Failure(R.string.failed_open_service, this)
+
 /**
- * A Details control that expands to the [failure]'s detail, selectable, beside a control that copies it, or nothing
- * when the failure has no detail. Each failure surface uses it, so the shell card, a service card, and the Voice
- * section disclose detail alike. Test tags derive from [tag]: the control itself, "$tag-text", and "$tag-copy".
+ * A Details control that expands to a failure's [detail], selectable, beside a control that copies it, or nothing
+ * without detail. Each failure surface uses it, so the shell card, a service card, the Voice section, and the voice
+ * problem list disclose detail alike. It collapses again when [resetKeys] change, such as the failure's cause and
+ * service. Test tags derive from [tag]: the control itself, "$tag-text", and "$tag-copy".
  */
 @Composable
 internal fun FailureDetails(
-    failure: ServiceFailure,
-    serviceID: String?,
+    detail: String?,
+    resetKeys: List<Any?>,
     tag: String,
     modifier: Modifier = Modifier,
 ) {
-    val detail = failure.detail ?: return
-    // Keyed on the cause and the service, never the text: a retry's detail differs (a new source port) and must not
-    // collapse it, while another cause or service starts collapsed.
-    var expanded by rememberSaveable(failure.cause, serviceID) { mutableStateOf(false) }
+    if (detail == null) return
+    // Keyed on what the failure belongs to, never the text: a retry's detail differs (a new source port) and must
+    // not collapse it, while another cause or service starts collapsed.
+    var expanded by rememberSaveable(*resetKeys.toTypedArray()) { mutableStateOf(false) }
     val clipboard = LocalClipboard.current
+    val expandedText = stringResource(R.string.error_details_expanded)
+    val collapsedText = stringResource(R.string.error_details_collapsed)
+    val label = stringResource(R.string.error_details)
     val scope = rememberCoroutineScope()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         // No start padding, so the label aligns with the cause above it; the height keeps the native touch target.
@@ -62,10 +71,10 @@ internal fun FailureDetails(
             contentPadding = PaddingValues(end = 8.dp),
             modifier =
                 Modifier.heightIn(min = 48.dp).testTag(tag).semantics {
-                    stateDescription = if (expanded) "Expanded" else "Collapsed"
+                    stateDescription = if (expanded) expandedText else collapsedText
                 },
         ) {
-            Text("Details")
+            Text(label)
             Icon(
                 painterResource(if (expanded) R.drawable.ic_expand_less else R.drawable.ic_expand_more),
                 contentDescription = null,
@@ -85,11 +94,14 @@ internal fun FailureDetails(
                 }
                 IconButton(
                     onClick = {
-                        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Details", detail))) }
+                        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(label, detail))) }
                     },
                     modifier = Modifier.testTag("$tag-copy"),
                 ) {
-                    Icon(painterResource(R.drawable.ic_content_copy), contentDescription = "Copy details")
+                    Icon(
+                        painterResource(R.drawable.ic_content_copy),
+                        contentDescription = stringResource(R.string.error_details_copy),
+                    )
                 }
             }
         }

@@ -1,6 +1,7 @@
 // Tests advertised resource isolation, ordered reconciliation, stream recovery, and native alert ownership.
 package com.fghbuild.gomode.service
 
+import com.fghbuild.gomode.errors.retryAfterMs
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.ToolGroup
 import com.fghbuild.gomode.sdk.v1.WebShellSettings

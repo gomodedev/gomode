@@ -8,6 +8,7 @@
 // stops monitoring.
 package com.fghbuild.gomode.voice
 
+import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.sdk.v1.Widget
 import com.fghbuild.gomode.service.MODEL_CONTEXT_LIMIT
 import kotlinx.coroutines.flow.StateFlow
@@ -53,8 +54,14 @@ internal interface VoiceSessionController {
      */
     fun contextChanged()
 
-    /** setError ends the session with [message], which [VoiceState.failure] and the CONNECTION issue carry. */
-    fun setError(message: String)
+    /**
+     * setError ends the session with [message], which [VoiceState.failure] and the CONNECTION issue carry. [detail]
+     * is a remote's own text, such as a voice gateway's error, that the issue's Details shows.
+     */
+    fun setError(
+        message: UserText,
+        detail: String? = null,
+    )
 
     /**
      * conversationChanged reports whether the VoiceConversation of the attempt that [connect] started is

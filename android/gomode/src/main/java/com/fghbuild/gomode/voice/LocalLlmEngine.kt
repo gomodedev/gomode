@@ -5,7 +5,9 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.LocalLlmModel
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.service.boundModelContext
 import com.fghbuild.voicegateway.sdk.v3.MessageKind
 import com.fghbuild.voicegateway.sdk.v3.ToolCall
@@ -59,7 +61,10 @@ private val toolJson = GsonBuilder().serializeNulls().create()
 
 internal class LocalModelUnavailableException(
     model: LocalLlmModel,
-) : IllegalStateException("${model.label} is not ready yet. Check its download in Settings.")
+) : LocalModelException(
+        userText(R.string.voiceui_local_model_not_ready, model.label),
+        "${model.label} is not ready yet",
+    )
 
 private enum class TurnOutcome { CANCELLED, COMPLETED, FAILED, INVALIDATED }
 
@@ -178,10 +183,10 @@ internal class LiteRtLmRunner(
         val diagnostics = (context.applicationContext as GoModeApplication).modelLoadDiagnostics
         val backends = backendsFor(model)
         val failure =
-            IllegalStateException(
-                "Unable to load local model $existingPath on ${backends.joinToString { it.name }}. " +
-                    "Choose another local model in Settings. " +
-                    "See LiteRT-LM backend failures in logcat for details.",
+            LocalModelException(
+                userText(R.string.voiceui_local_model_load_failed),
+                "Unable to load local model $existingPath on ${backends.joinToString { it.name }}; " +
+                    "see the suppressed LiteRT-LM backend failures",
             )
         var initializedBackend: String? = null
         for (backend in backends) {

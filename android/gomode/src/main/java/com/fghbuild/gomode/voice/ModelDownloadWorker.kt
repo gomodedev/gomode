@@ -29,7 +29,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.IOException
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class ModelDownloadWorker(
@@ -53,7 +52,7 @@ class ModelDownloadWorker(
                 } catch (failure: Exception) {
                     // Report storage/native cleanup failure.
                     Log.w("ModelDownloadWorker", "Unable to delete model", failure)
-                    failure("Unable to delete the model.")
+                    failure(ModelDownloadFailure.DELETE_FAILED)
                 }
             } else if (inputData.getBoolean(LocalModelDownloads.DISCARD_KEY, false)) {
                 val file = downloads.partial(model)
@@ -62,7 +61,7 @@ class ModelDownloadWorker(
                 ) {
                     Result.success()
                 } else {
-                    failure("Unable to discard the download. Check storage.")
+                    failure(ModelDownloadFailure.DISCARD_FAILED)
                 }
             } else {
                 download(model)
@@ -81,7 +80,7 @@ class ModelDownloadWorker(
                     downloads.releasePin(model),
                     client,
                 )
-            if (artifact.fileName != model.fileName) return failure("This model has changed. Start the download again.")
+            if (artifact.fileName != model.fileName) return failure(ModelDownloadFailure.CHANGED)
             coroutineScope {
                 val updates = Channel<ModelTransferProgress>(Channel.CONFLATED)
                 val reporter =
@@ -125,12 +124,12 @@ class ModelDownloadWorker(
             // WorkManager retries system stops; only the explicit discard worker removes partial data.
             throw failure
         } catch (failure: ModelInstallException) {
-            return failure(checkNotNull(failure.message))
+            return failure(failure.failure, LocalModelDownloads.HTTP_STATUS_KEY to failure.httpStatus)
         } catch (failure: ModelStorageException) {
-            val format = ModelDownloadFormat(Locale.getDefault())
             return failure(
-                "Not enough storage. ${format.bytes(failure.neededBytes)} needed; " +
-                    "${format.bytes(failure.availableBytes)} available.",
+                ModelDownloadFailure.STORAGE,
+                LocalModelDownloads.NEEDED_BYTES_KEY to failure.neededBytes,
+                LocalModelDownloads.AVAILABLE_BYTES_KEY to failure.availableBytes,
             )
         } catch (_: IOException) {
             return Result.retry()
@@ -141,7 +140,7 @@ class ModelDownloadWorker(
         } catch (failure: Exception) {
             // Native background execution/storage failures need actionable recovery in Settings.
             Log.w("ModelDownloadWorker", "Unable to install model", failure)
-            return failure("Unable to complete the download. Check storage.")
+            return failure(ModelDownloadFailure.INSTALL_FAILED)
         } finally {
             client.dispatcher.executorService.shutdown()
             client.connectionPool.evictAll()
@@ -165,7 +164,11 @@ class ModelDownloadWorker(
         progress: ModelTransferProgress?,
     ): Notification {
         notifications.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Model downloads", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(
+                CHANNEL,
+                applicationContext.getString(R.string.voiceui_model_channel),
+                NotificationManager.IMPORTANCE_LOW,
+            ),
         )
         val percent = if (size > 0) ((progress?.bytes ?: 0) * 100 / size).toInt().coerceIn(0, 100) else 0
         val percentLabel =
@@ -174,9 +177,17 @@ class ModelDownloadWorker(
             ).percent(progress?.bytes ?: 0, size.coerceAtLeast(1))
         val text =
             when {
-                progress == null -> "Starting download…"
-                progress.stage == ModelTransferStage.CHECKING -> "Checking saved download · $percentLabel"
-                else -> "Downloading · $percentLabel"
+                progress == null -> {
+                    applicationContext.getString(R.string.voiceui_model_starting)
+                }
+
+                progress.stage == ModelTransferStage.CHECKING -> {
+                    applicationContext.getString(R.string.voiceui_model_checking, percentLabel)
+                }
+
+                else -> {
+                    applicationContext.getString(R.string.voiceui_model_downloading, percentLabel)
+                }
             }
         val open =
             PendingIntent.getActivity(
@@ -204,8 +215,14 @@ class ModelDownloadWorker(
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setProgress(100, percent, progress == null)
-            .addAction(Notification.Action.Builder(null, "Cancel download", cancel).build())
-            .build()
+            .addAction(
+                Notification.Action
+                    .Builder(
+                        null,
+                        applicationContext.getString(R.string.voiceui_model_cancel),
+                        cancel,
+                    ).build(),
+            ).build()
     }
 
     private fun canPostNotifications(): Boolean =
@@ -214,7 +231,17 @@ class ModelDownloadWorker(
 
     private fun notificationId(model: LocalLlmModel): Int = 3200 + model.ordinal
 
-    private fun failure(message: String): Result = Result.failure(workDataOf(LocalModelDownloads.ERROR_KEY to message))
+    // Stores the failure's name and [details] rather than text, so Settings words it in the current language.
+    private fun failure(
+        failure: ModelDownloadFailure,
+        vararg details: Pair<String, Any?>,
+    ): Result =
+        Result.failure(
+            workDataOf(
+                LocalModelDownloads.FAILURE_KEY to failure.name,
+                *details.filter { it.second != null }.toTypedArray(),
+            ),
+        )
 
     companion object {
         private const val CHANNEL = "gomode-model-downloads"

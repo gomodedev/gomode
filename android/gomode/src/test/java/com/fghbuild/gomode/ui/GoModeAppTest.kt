@@ -1,13 +1,15 @@
 // Unit tests for Go Mode shell recovery and voice account changes.
 package com.fghbuild.gomode.ui
 
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.VoiceGatewaySettings
 import com.fghbuild.gomode.sdk.v1.WebShellSettings
-import com.fghbuild.gomode.service.FailureCause
-import com.fghbuild.gomode.service.ServiceFailure
 import com.fghbuild.gomode.service.ServiceReadiness
 import com.fghbuild.gomode.ui.web.ServiceShellState
 import com.fghbuild.gomode.ui.web.WebShellLoadState
@@ -96,10 +98,13 @@ class GoModeAppTest {
             val confirmation = async { awaitVoiceAudioSelection(states, issues.state, 42) }
             yield()
             assertFalse(confirmation.isCompleted)
-            issues.raise(VoiceIssueKey.AUDIO_ROUTE, "Could not switch audio device")
+            issues.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
             states.value = states.value.copy(audioSwitching = false)
             assertFalse(confirmation.await())
-            assertEquals("Could not switch audio device", issues.state.value.message(VoiceIssueKey.AUDIO_ROUTE))
+            assertEquals(
+                userText(R.string.voice_audio_switch_failed),
+                issues.state.value.message(VoiceIssueKey.AUDIO_ROUTE),
+            )
             issues.resolve(VoiceIssueKey.AUDIO_ROUTE)
             states.value = states.value.copy(selectedDeviceId = 42)
             assertTrue(awaitVoiceAudioSelection(states, issues.state, 42))
@@ -141,12 +146,12 @@ class GoModeAppTest {
             SettingsState(voiceAudioDeviceType = type, loadState = SettingsLoadState.Ready),
         )
 
-    private val unreachable = ServiceFailure(FailureCause.UNREACHABLE, "failed to connect after 10000ms")
+    private val unreachable = ErrorDescription(ErrorCause.UNREACHABLE, "failed to connect after 10000ms")
 
     // The card states the failure the service's card in Settings states: the page's, then the voice settings'.
     @Test
     fun theCardStatesTheFailureTheServiceCardStates() {
-        val page = ServiceFailure(FailureCause.CERTIFICATE, "certificate expired")
+        val page = ErrorDescription(ErrorCause.CERTIFICATE, "certificate expired")
         val state =
             ServiceShellState(
                 bootstrap = ServiceBootstrapState.Unvalidated(unreachable, transient = true),
@@ -155,7 +160,7 @@ class GoModeAppTest {
         assertEquals(page, state.failure)
         assertEquals(
             ShellRecoveryState(
-                summary = "The service's certificate is not trusted.",
+                summary = page.serviceText(),
                 failure = page,
                 retryTarget = null,
                 pageFailed = true,
@@ -173,18 +178,18 @@ class GoModeAppTest {
     fun retryShowsOnlyForACauseARetryCanClear() {
         val cases =
             listOf(
-                ServiceBootstrapState.Error(ServiceFailure(FailureCause.INCOMPATIBLE)) to null,
-                ServiceBootstrapState.Error(ServiceFailure(FailureCause.INVALID_ADDRESS)) to null,
-                ServiceBootstrapState.Unvalidated(ServiceFailure(FailureCause.SERVICE_ERROR, "HTTP 503")) to
+                ServiceBootstrapState.Error(ErrorDescription(ErrorCause.INCOMPATIBLE)) to null,
+                ServiceBootstrapState.Error(ErrorDescription(ErrorCause.INVALID_ADDRESS)) to null,
+                ServiceBootstrapState.Unvalidated(ErrorDescription(ErrorCause.SERVER, "HTTP 503")) to
                     ShellRecoveryRetryTarget.BOOTSTRAP,
             )
         for ((bootstrap, target) in cases) {
             val recovery = shellRecoveryState(ServiceShellState(bootstrap, WebShellLoadState.Ready), true, false)
             assertEquals("$bootstrap", target, recovery?.retryTarget)
         }
-        val outdated = WebShellLoadState.Failed(ServiceFailure(FailureCause.WEBVIEW_OUTDATED))
+        val outdated = WebShellLoadState.Failed(ErrorDescription(ErrorCause.WEBVIEW_OUTDATED))
         assertNull(shellRecoveryState(ServiceShellState(load = outdated), true, false)?.retryTarget)
-        val stopped = WebShellLoadState.Failed(ServiceFailure(FailureCause.PAGE_STOPPED))
+        val stopped = WebShellLoadState.Failed(ErrorDescription(ErrorCause.PAGE_STOPPED))
         assertEquals(
             ShellRecoveryRetryTarget.WEB,
             shellRecoveryState(ServiceShellState(load = stopped), true, false)?.retryTarget,
@@ -196,7 +201,7 @@ class GoModeAppTest {
                 false,
                 false,
             )
-        assertEquals("No network connection.", offline?.summary)
+        assertEquals(ErrorCause.NETWORK, offline?.failure?.cause)
         assertNull(offline?.retryTarget)
     }
 
@@ -206,7 +211,7 @@ class GoModeAppTest {
             shellRecoveryState(ServiceShellState(load = WebShellLoadState.Reconnecting), true, false)
         assertEquals(
             ShellRecoveryState(
-                summary = "Reconnecting to the service…",
+                summary = userText(R.string.shell_reconnecting),
                 failure = null,
                 retryTarget = null,
             ),
@@ -222,7 +227,7 @@ class GoModeAppTest {
             shellRecoveryState(ServiceShellState(load = failed), true, true)?.localNetworkHint,
         )
         // A shown failure that a grant cannot fix gets no hint.
-        val answered = WebShellLoadState.Failed(ServiceFailure(FailureCause.SERVICE_ERROR, "HTTP 503"))
+        val answered = WebShellLoadState.Failed(ErrorDescription(ErrorCause.SERVER, "HTTP 503"))
         assertEquals(false, shellRecoveryState(ServiceShellState(load = answered), true, true)?.localNetworkHint)
         // The hint adds nothing where nothing failed.
         assertNull(shellRecoveryState(ServiceShellState(load = WebShellLoadState.Ready), true, true))
@@ -236,11 +241,11 @@ class GoModeAppTest {
             listOf(
                 ServiceBootstrapState.Unvalidated(unreachable, transient = true) to true,
                 ServiceBootstrapState.Unvalidated(
-                    ServiceFailure(FailureCause.SERVICE_ERROR),
+                    ErrorDescription(ErrorCause.SERVER),
                     transient = true,
                 ) to false,
-                ServiceBootstrapState.Unvalidated(ServiceFailure(FailureCause.CERTIFICATE), transient = true) to false,
-                ServiceBootstrapState.Error(ServiceFailure(FailureCause.INVALID_ADDRESS)) to false,
+                ServiceBootstrapState.Unvalidated(ErrorDescription(ErrorCause.CERTIFICATE), transient = true) to false,
+                ServiceBootstrapState.Error(ErrorDescription(ErrorCause.INVALID_ADDRESS)) to false,
                 null to false,
             )
         for ((bootstrap, expected) in bootstraps) {
@@ -249,7 +254,7 @@ class GoModeAppTest {
         val loads =
             listOf(
                 WebShellLoadState.Failed(unreachable, networkFailure = true) to true,
-                WebShellLoadState.Failed(ServiceFailure(FailureCause.CERTIFICATE)) to false,
+                WebShellLoadState.Failed(ErrorDescription(ErrorCause.CERTIFICATE)) to false,
                 WebShellLoadState.Reconnecting to true,
                 WebShellLoadState.Ready to false,
             )

@@ -11,6 +11,7 @@ import android.system.OsConstants
 import android.system.StructPollfd
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
+import com.fghbuild.gomode.errors.UserText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -68,7 +69,7 @@ class MicrophoneAudioSourceTest {
         runBlocking {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
             val source = MicrophoneAudioSource(scope, VoiceAudioInput())
-            val errors = mutableListOf<String>()
+            val errors = mutableListOf<UserText>()
             val playback =
                 AudioTrack
                     .Builder()

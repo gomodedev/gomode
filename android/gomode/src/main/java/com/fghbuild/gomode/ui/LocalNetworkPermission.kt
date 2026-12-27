@@ -40,7 +40,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.R
-import com.fghbuild.gomode.service.FailureCause
+import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.ui.web.ServiceShellState
 import com.fghbuild.gomode.ui.web.WebShellLoadState
 
@@ -125,11 +125,11 @@ internal fun LocalNetworkHint(
 
 /**
  * Whether a grant of local network access may fix this voice settings failure: a fetch that got no response, which
- * FailureCause.UNREACHABLE classifies. An HTTP status, a response that does not parse, a certificate problem, an
+ * ErrorCause.UNREACHABLE classifies. An HTTP status, a response that does not parse, a certificate problem, an
  * incompatible service, or an invalid URL is not.
  */
 internal fun ServiceBootstrapState?.mayBeLocalNetworkBlock(): Boolean =
-    (this as? ServiceBootstrapState.Unvalidated)?.failure?.cause == FailureCause.UNREACHABLE
+    (this as? ServiceBootstrapState.Unvalidated)?.failure?.cause == ErrorCause.UNREACHABLE
 
 /** Whether a grant may fix the failure a service shows: its page load's when that failed, else its voice settings'. */
 internal fun ServiceShellState.mayBeLocalNetworkBlock(): Boolean =

@@ -14,6 +14,7 @@ import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.DISPATCH_TOOL
 import com.fghbuild.gomode.service.QUERY_TOOL
@@ -504,7 +505,7 @@ class MixedSpeechSessionTest {
             onResult: (String) -> Unit,
             onPartial: (String) -> Unit,
             onIdle: () -> Unit,
-            onError: (String) -> Unit,
+            onError: (UserText) -> Unit,
         ) {
             listening.value = Listener(onResult, onPartial)
         }
@@ -516,7 +517,7 @@ class MixedSpeechSessionTest {
         override fun speak(
             text: String,
             onDone: () -> Unit,
-            onError: (String) -> Unit,
+            onError: (UserText) -> Unit,
         ) {
             spoken.add(text)
             if (!holdPlayback) onDone()

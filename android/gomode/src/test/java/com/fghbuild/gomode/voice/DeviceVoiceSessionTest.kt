@@ -9,6 +9,7 @@ import android.speech.SpeechRecognizer
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.LocalLlmModel
 import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
@@ -16,6 +17,10 @@ import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.english
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.text
+import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
@@ -182,8 +187,8 @@ class DeviceVoiceSessionTest {
                 runCurrent()
                 assertTrue(
                     session.state.value.failure
-                        .orEmpty()
-                        .contains("HTTP 401"),
+                        .english()
+                        .contains("Sign in again."),
                 )
                 advanceTimeBy(60_000)
                 runCurrent()
@@ -229,6 +234,10 @@ class DeviceVoiceSessionTest {
                 assertTrue(sockets.first().closed)
                 assertNull(session.state.value.failure)
                 assertFalse(session.state.value.connected)
+                assertEquals(
+                    VoiceConnectStatus(userText(R.string.voice_status_waiting_for_network)),
+                    session.state.value.connectStatus,
+                )
                 gateway.page.updateLoad(WebShellLoadState.Loading)
                 session.announce("Alert received during handoff")
                 callback.onBlockedStatusChanged(ShadowNetwork.newInstance(42), false)
@@ -351,7 +360,7 @@ class DeviceVoiceSessionTest {
                         ?.totals
                         ?.inputTokens,
                 )
-                session.setError("Failed")
+                session.setError(userText(R.string.voice_connection_failed))
                 assertEquals(
                     123L,
                     session.state.value.usage
@@ -497,7 +506,13 @@ class DeviceVoiceSessionTest {
                 val backend = requireNotNull(listener)
                 backend.onOpen(socket, upgradeResponse())
                 backend.onMessage(socket, """{"kind":"session.status","message":"Server is starting voice models…"}""")
-                assertEquals("Server is starting voice models…", session.state.value.connectStatus)
+                assertEquals(
+                    VoiceConnectStatus(
+                        userText(R.string.voice_status_waiting_for_server),
+                        "Server is starting voice models…",
+                    ),
+                    session.state.value.connectStatus,
+                )
                 assertFalse(session.state.value.connected)
                 val firstProgress = requireNotNull(session.state.value.startupProgressAtMillis)
                 ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
@@ -717,7 +732,7 @@ class DeviceVoiceSessionTest {
                 session.setMicrophoneMode(MicrophoneMode.LISTENING)
                 speech.microphoneRms.value = 0.02f
                 assertTrue(session.state.value.micLevel > 0.3f)
-                session.setError("Connection lost")
+                session.setError(userText(R.string.voice_connection_failed))
                 assertEquals(0f, session.state.value.micLevel)
                 speech.microphoneRms.value = 0.03f
                 assertEquals(0f, session.state.value.micLevel)
@@ -747,16 +762,16 @@ class DeviceVoiceSessionTest {
                 backend.onMessage(socket, """{"kind":"turn.status","state":"idle"}""")
                 assertTrue(speech.listening)
                 speech.languageState.value = SpeechLanguageState.Missing
-                requireNotNull(speech.errorCallback).invoke("Speech language en-US is not installed")
+                requireNotNull(speech.errorCallback).invoke(userText(R.string.voice_speech_language_missing, "en-US"))
                 assertFalse(session.state.value.connected)
                 assertNull(session.state.value.failure)
                 session.downloadSpeechLanguage()
                 assertEquals(SpeechLanguageState.Ready, speech.languageState.value)
                 assertNull(session.state.value.failure)
                 assertFalse(session.state.value.connected)
-                session.setError("Gateway unavailable")
+                session.setError(userText(R.string.voice_connection_failed))
                 session.downloadSpeechLanguage()
-                assertEquals("Gateway unavailable", session.state.value.failure)
+                assertEquals(userText(R.string.voice_connection_failed), session.state.value.failure)
             } finally {
                 session.close()
             }
@@ -806,7 +821,7 @@ class DeviceVoiceSessionTest {
                 SpeechLanguageState.Missing,
                 SpeechLanguageState.Pending,
                 SpeechLanguageState.Unsupported,
-                SpeechLanguageState.Failed("Private speech provider detail"),
+                SpeechLanguageState.Failed(userText(R.string.voiceui_speech_language_check_timed_out)),
             )) {
                 ShadowLog.clear()
                 val timing = VoiceStartupTiming(VoiceStartupSource.MANUAL)
@@ -1477,7 +1492,7 @@ class DeviceVoiceSessionTest {
             val calls = FakeVoiceCallController()
             val (session, ready) = readyGatewaySession(calls, chimes)
             ready()
-            session.setError("test failure")
+            session.setError(userText(R.string.voice_connection_failed))
             assertEquals(
                 listOf(
                     VoiceChimeNote.CONNECTING,
@@ -1681,16 +1696,22 @@ class DeviceVoiceSessionTest {
             connected.onClosing(socket, 1000, "")
             connected.onClosed(socket, 1000, "")
 
-            assertEquals("llm: out of memory", session.state.value.failure)
+            assertEquals(userText(R.string.voice_gateway_reported), session.state.value.failure)
             assertFalse(session.state.value.connected)
             assertFalse(speech.listening)
             assertTrue(socket.closed)
             session.disconnect("test")
-            assertEquals("llm: out of memory", issues.state.value.message(VoiceIssueKey.CONNECTION))
+            assertEquals(
+                userText(R.string.voice_gateway_reported),
+                issues.state.value.message(VoiceIssueKey.CONNECTION),
+            )
 
             connectGateway(session)
             assertEquals(null, session.state.value.failure)
-            assertEquals("llm: out of memory", issues.state.value.message(VoiceIssueKey.CONNECTION))
+            assertEquals(
+                userText(R.string.voice_gateway_reported),
+                issues.state.value.message(VoiceIssueKey.CONNECTION),
+            )
             val retried = requireNotNull(listener)
             retried.onOpen(socket, upgradeResponse())
             retried.onMessage(socket, """{"kind":"session.ready"}""")
@@ -1728,7 +1749,10 @@ class DeviceVoiceSessionTest {
                     assertFalse(session.state.value.connected)
                     assertNull(session.state.value.failure)
                     if (reconnects) {
-                        assertEquals("Network connection lost; reconnecting…", session.state.value.connectStatus)
+                        assertEquals(
+                            VoiceConnectStatus(userText(R.string.voice_status_reconnecting)),
+                            session.state.value.connectStatus,
+                        )
                         // The first retry waits one second.
                         advanceTimeBy(1_000)
                         runCurrent()
@@ -1767,7 +1791,10 @@ class DeviceVoiceSessionTest {
                 runCurrent()
                 // The conversation stays on its gateway session while the channel resumes it.
                 assertTrue(session.state.value.connected)
-                assertEquals("Network connection lost; resuming…", session.state.value.connectStatus)
+                assertEquals(
+                    VoiceConnectStatus(userText(R.string.voice_status_reconnecting)),
+                    session.state.value.connectStatus,
+                )
                 assertEquals(2, sockets.size)
                 listeners[1].onOpen(sockets[1], upgradeResponse())
                 runCurrent()
@@ -1817,7 +1844,13 @@ class DeviceVoiceSessionTest {
             assertTrue(session.state.value.connected)
             assertFalse(socket.closed)
             assertEquals(emptyList<TranscriptEntry>(), session.state.value.transcript)
-            assertEquals("llm: out of memory", issues.state.value.message(VoiceIssueKey.GATEWAY))
+            assertEquals(userText(R.string.voice_gateway_reported), issues.state.value.message(VoiceIssueKey.GATEWAY))
+            assertEquals(
+                "llm: out of memory",
+                issues.state.value.entries
+                    .single { it.key == VoiceIssueKey.GATEWAY }
+                    .detail,
+            )
             session.disconnect("test")
             assertEquals(null, issues.state.value.message(VoiceIssueKey.GATEWAY))
             session.close()
@@ -2574,7 +2607,7 @@ class DeviceVoiceSessionTest {
             assertEquals(LocalModelState.AwaitingDownload, owner.state.value)
             assertTrue(
                 session.state.value.failure
-                    .orEmpty()
+                    .english()
                     .contains("in Settings"),
             )
             assertTrue(speech.spoken.isEmpty())
@@ -2631,6 +2664,7 @@ class DeviceVoiceSessionTest {
                 }, { true }, model = LocalLlmModel.GEMMA_4_E2B),
             )
 
+            val issues = VoiceIssues()
             val session =
                 createSession(
                     speech = speech,
@@ -2638,6 +2672,7 @@ class DeviceVoiceSessionTest {
                     calls = calls,
                     localModelOwner = owner,
                     conversation = conversation,
+                    issues = issues,
                 )
 
             testScheduler.runCurrent()
@@ -2681,7 +2716,13 @@ class DeviceVoiceSessionTest {
             failTurn = true
             requireNotNull(speech.resultCallback)("Fail this turn")
             testScheduler.runCurrent()
-            assertEquals("llm: Local model repeated a malformed tool-call prefix", session.state.value.failure)
+            assertEquals(userText(R.string.voice_model_failed), session.state.value.failure)
+            assertEquals(
+                "Local model repeated a malformed tool-call prefix",
+                issues.state.value.entries
+                    .single { it.key == VoiceIssueKey.CONNECTION }
+                    .detail,
+            )
             assertEquals(
                 48L,
                 session.state.value.usage
@@ -3695,7 +3736,7 @@ class DeviceVoiceSessionTest {
             assertFalse(earcon.playing)
             requireNotNull(speech.resultCallback)("Again")
             thinking()
-            session.setError("Failed")
+            session.setError(userText(R.string.voice_connection_failed))
             assertFalse(earcon.playing)
             session.close()
             assertFalse(earcon.playing)
@@ -3821,7 +3862,9 @@ class DeviceVoiceSessionTest {
                 runCurrent()
                 assertEquals(
                     "Birch is not ready. Voice continues without its tools.",
-                    issues.state.value.message(VoiceIssueKey.SERVER_NOT_READY),
+                    issues.state.value
+                        .message(VoiceIssueKey.SERVER_NOT_READY)
+                        .english(),
                 )
                 session.contextChanged()
                 runCurrent()
@@ -3876,7 +3919,7 @@ class DeviceVoiceSessionTest {
         var idle: (() -> Unit)? = null
         var resultCallback: ((String) -> Unit)? = null
         var partialCallback: ((String) -> Unit)? = null
-        var errorCallback: ((String) -> Unit)? = null
+        var errorCallback: ((UserText) -> Unit)? = null
 
         override fun isAvailable(): Boolean = available
 
@@ -3884,7 +3927,7 @@ class DeviceVoiceSessionTest {
             onResult: (String) -> Unit,
             onPartial: (String) -> Unit,
             onIdle: () -> Unit,
-            onError: (String) -> Unit,
+            onError: (UserText) -> Unit,
         ) {
             listening = true
             resultCallback = onResult
@@ -3905,7 +3948,7 @@ class DeviceVoiceSessionTest {
         override fun speak(
             text: String,
             onDone: () -> Unit,
-            onError: (String) -> Unit,
+            onError: (UserText) -> Unit,
         ) {
             spoken.add(text)
             if (completeSpeechImmediately) onDone() else speechCompletions.add(onDone)
@@ -3984,7 +4027,7 @@ class DeviceVoiceSessionTest {
         var started = 0
         var activated = 0
         var endedLocal = 0
-        private var disconnectHandler: ((String?) -> Unit)? = null
+        private var disconnectHandler: ((UserText?) -> Unit)? = null
         private var telecomEnded = false
 
         override fun isSupported(): Boolean = supported
@@ -3992,7 +4035,7 @@ class DeviceVoiceSessionTest {
         override suspend fun start(
             serverName: String,
             serverID: String?,
-            onTelecomDisconnect: (error: String?) -> Unit,
+            onTelecomDisconnect: (error: UserText?) -> Unit,
         ): Boolean {
             this.serverName = serverName
             this.serverID = serverID
@@ -4030,7 +4073,7 @@ class DeviceVoiceSessionTest {
             pendingEnd = null
         }
 
-        fun telecomDisconnect(error: String? = null) {
+        fun telecomDisconnect(error: UserText? = null) {
             disconnectHandler?.invoke(error)
         }
     }

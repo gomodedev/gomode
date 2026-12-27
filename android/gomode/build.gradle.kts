@@ -54,6 +54,13 @@ android {
         compose = true
     }
 
+    // Android lists these languages in Go Mode's per-app language setting; libraries' other translations are
+    // dropped so no screen mixes languages. res/resources.properties names the default resources' language.
+    androidResources {
+        generateLocaleConfig = true
+        localeFilters += listOf("en", "fr", "de", "es")
+    }
+
     // Share the note score without bundling web source.
     sourceSets
         .getByName("main")

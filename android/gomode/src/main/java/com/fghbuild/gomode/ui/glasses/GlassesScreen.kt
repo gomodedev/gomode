@@ -56,8 +56,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -73,6 +75,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
+import com.fghbuild.gomode.errors.text
 import com.fghbuild.gomode.glasses.GlassesBattery
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
@@ -133,10 +136,13 @@ internal fun GlassesScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Glasses") },
+                title = { Text(stringResource(R.string.glasses_title)) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back")
+                        Icon(
+                            painterResource(R.drawable.ic_arrow_back),
+                            contentDescription = stringResource(R.string.shell_back),
+                        )
                     }
                 },
             )
@@ -172,12 +178,12 @@ internal fun GlassesScreen(
                     )
                 },
             ) {
-                Text("Auto-connect")
+                Text(stringResource(R.string.glasses_auto_connect))
             }
 
             state.wakeProblem?.let { problem ->
                 Text(
-                    text = problem,
+                    text = problem.text(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("gomode-glasses-wake-problem"),
@@ -186,7 +192,7 @@ internal fun GlassesScreen(
 
             state.error?.let { error ->
                 Text(
-                    text = error,
+                    text = error.text(),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.testTag("gomode-glasses-error"),
@@ -197,33 +203,33 @@ internal fun GlassesScreen(
 
             if (state.scanning) {
                 OutlinedButton(onClick = owner::stopScan, modifier = Modifier.testTag("gomode-glasses-stop-scan")) {
-                    Text("Stop scan")
+                    Text(stringResource(R.string.glasses_stop_scan))
                 }
             } else {
                 Button(
                     onClick = { withBluetooth(owner::startScan) },
                     modifier = Modifier.testTag("gomode-glasses-scan"),
                 ) {
-                    Text("Scan")
+                    Text(stringResource(R.string.glasses_scan))
                 }
             }
 
             if (!hasBluetoothPermissions) {
                 Text(
-                    text = "Bluetooth permissions are required to scan and connect.",
+                    text = stringResource(R.string.glasses_bluetooth_permissions),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Devices", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.glasses_devices), style = MaterialTheme.typography.titleMedium)
                 if (state.scanning) ScanningIndicator()
             }
             // While a scan runs, its indicator says the list may still grow.
             if (state.devices.isEmpty() && !state.scanning) {
                 Text(
-                    text = "No Halo or Even G2 found.",
+                    text = stringResource(R.string.glasses_none_found),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -234,7 +240,12 @@ internal fun GlassesScreen(
                     scanned = scanned,
                     // The saved glasses already have the connection, or are getting it; while they wait to
                     // reconnect, their row retries at once.
-                    action = if (ours && state.link is GlassesLink.Reconnecting) "Retry" else "Connect",
+                    action =
+                        if (ours && state.link is GlassesLink.Reconnecting) {
+                            stringResource(R.string.glasses_retry)
+                        } else {
+                            stringResource(R.string.glasses_connect)
+                        },
                     enabled = !ours || state.link == GlassesLink.Disconnected || state.link is GlassesLink.Reconnecting,
                     onConnect = { withBluetooth { connect(scanned.device) } },
                 )
@@ -242,7 +253,7 @@ internal fun GlassesScreen(
             if (state.devices.none { it.device is GlassesDevice.EvenG2 }) {
                 // G2Scanner: an arm stops advertising while any host is connected to it.
                 Text(
-                    text = "Even G2 appears only while no other app is connected to it.",
+                    text = stringResource(R.string.glasses_g2_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("gomode-glasses-g2-hint"),
@@ -261,7 +272,7 @@ private fun ScanningIndicator() {
         CircularProgressIndicator(strokeWidth = 2.dp, modifier = modifier.size(16.dp))
     } else {
         Text(
-            "Scanning…",
+            stringResource(R.string.glasses_scanning),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = modifier,
@@ -288,32 +299,47 @@ private fun SavedGlassesRow(
                 Row {
                     LabeledIconButton(
                         R.drawable.ic_touch_app,
-                        "Input events",
+                        stringResource(R.string.glasses_input_events),
                         "gomode-glasses-open-inputs",
                         onOpenInputs,
                     )
                     if (state.link is GlassesLink.Reconnecting) {
                         // Connecting again at once ends the wait between attempts.
-                        LabeledIconButton(R.drawable.ic_refresh, "Retry now", "gomode-glasses-retry", onConnect)
+                        LabeledIconButton(
+                            R.drawable.ic_refresh,
+                            stringResource(R.string.glasses_retry_now),
+                            "gomode-glasses-retry",
+                            onConnect,
+                        )
                     }
                     if (state.link == GlassesLink.Disconnected) {
-                        LabeledIconButton(R.drawable.ic_link, "Connect", "gomode-glasses-connect", onConnect)
+                        LabeledIconButton(
+                            R.drawable.ic_link,
+                            stringResource(R.string.glasses_connect),
+                            "gomode-glasses-connect",
+                            onConnect,
+                        )
                     } else {
                         LabeledIconButton(
                             R.drawable.ic_link_off,
-                            "Disconnect",
+                            stringResource(R.string.glasses_disconnect),
                             "gomode-glasses-disconnect",
                             owner::disconnect,
                             tint = MaterialTheme.colorScheme.error,
                         )
                     }
-                    LabeledIconButton(R.drawable.ic_delete_filled, "Forget", "gomode-glasses-forget", owner::forget)
+                    LabeledIconButton(
+                        R.drawable.ic_delete_filled,
+                        stringResource(R.string.glasses_forget),
+                        "gomode-glasses-forget",
+                        owner::forget,
+                    )
                 }
             },
         ) {
             Text(saved.model)
         }
-        val status = state.link.guidance
+        val status = state.link.guidance?.let { stringResource(it) }
         Column(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier =
@@ -329,6 +355,8 @@ private fun SavedGlassesRow(
         ) {
             val enabled = state.link is GlassesLink.Connected || state.logoPinned
             val label = saved.identity()
+            val logoAction =
+                stringResource(if (state.logoPinned) R.string.glasses_hide_logo else R.string.glasses_show_logo)
             // A double tap shows or hides the Go Mode logo on the glasses; accessibility services get
             // it as the name's click action.
             Text(
@@ -345,7 +373,7 @@ private fun SavedGlassesRow(
                         .clearAndSetSemantics {
                             text = AnnotatedString(label)
                             if (enabled) {
-                                onClick(label = if (state.logoPinned) "Hide logo" else "Show logo") {
+                                onClick(label = logoAction) {
                                     owner.toggleLogo()
                                     true
                                 }
@@ -378,7 +406,7 @@ private fun LinkDot(link: GlassesLink) {
             isSystemInDarkTheme() -> DARK_CONNECTED
             else -> LIGHT_CONNECTED
         }
-    val description = link.label
+    val description = stringResource(link.label)
     Box(
         Modifier
             .size(STATUS_DOT)
@@ -405,7 +433,8 @@ private val HEADLINE_START = 16.dp + STATUS_DOT + 16.dp
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GlassesBatteries(batteries: List<GlassesBattery>) {
-    val description = batteries.joinToString(". ") { it.description }
+    val resources = LocalResources.current
+    val description = batteries.joinToString(". ") { it.description(resources) }
     val style = MaterialTheme.typography.bodyMedium
     // The bolt is as large as the text beside it.
     val bolt = with(LocalDensity.current) { style.fontSize.toDp() }
@@ -427,7 +456,7 @@ private fun GlassesBatteries(batteries: List<GlassesBattery>) {
                     )
                 }
                 Text(
-                    "${battery.part.label} ${battery.percent}%",
+                    stringResource(battery.part.reading, battery.percent),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = style,
                     softWrap = false,

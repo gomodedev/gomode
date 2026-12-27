@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -62,6 +63,10 @@ import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.UserText
+import com.fghbuild.gomode.errors.describeDeviceError
+import com.fghbuild.gomode.errors.text
 import com.fghbuild.gomode.ui.glasses.label
 import com.fghbuild.gomode.voice.AndroidThinkingEarcon
 import kotlinx.coroutines.FlowPreview
@@ -112,14 +117,17 @@ internal fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings") },
+                title = { Text(stringResource(R.string.settings_title)) },
                 navigationIcon = {
                     if (canGoBack) {
                         IconButton(
                             onClick = { finish { onDone() } },
                             modifier = Modifier.testTag("gomode-settings-back"),
                         ) {
-                            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back")
+                            Icon(
+                                painterResource(R.drawable.ic_arrow_back),
+                                contentDescription = stringResource(R.string.settings_back),
+                            )
                         }
                     }
                 },
@@ -152,19 +160,19 @@ internal fun SettingsScreen(
             )
             edits.error?.let {
                 Text(
-                    it,
+                    it.text(),
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("gomode-settings-save-error"),
                 )
             }
             HorizontalDivider()
             (settings.loadState as? SettingsLoadState.Failed)?.message?.let {
-                Text(it, modifier = Modifier.testTag("gomode-settings-error"))
+                Text(it.text(), modifier = Modifier.testTag("gomode-settings-error"))
             }
             SettingsGrid {
-                SectionHeading("Voice")
+                SectionHeading(stringResource(R.string.settings_section_voice))
                 if (voiceSessionActive) {
-                    Text("End the voice session to change voice settings.", modifier = Modifier.fullSpan())
+                    Text(stringResource(R.string.settings_end_session_to_change), modifier = Modifier.fullSpan())
                 }
                 VoiceSetupSetting(
                     settings,
@@ -190,28 +198,28 @@ internal fun SettingsScreen(
             }
             HorizontalDivider()
             SettingsGrid {
-                SectionHeading("Display")
+                SectionHeading(stringResource(R.string.settings_section_display))
                 // Display preferences stay available during calls.
                 SwitchRow(
-                    "Show assistant reasoning",
+                    stringResource(R.string.settings_show_reasoning),
                     checked = settings.showReasoning,
                     enabled = settings.loadState == SettingsLoadState.Ready,
                     tag = "gomode-show-reasoning",
                 ) { value -> scope.launch { edits.setShowReasoning(value) } }
                 SwitchRow(
-                    "Show usage stats",
+                    stringResource(R.string.settings_show_usage_stats),
                     checked = settings.showUsageStats,
                     enabled = settings.loadState == SettingsLoadState.Ready,
                     tag = "gomode-show-usage-stats",
                 ) { value -> scope.launch { edits.setShowUsageStats(value) } }
                 SwitchRow(
-                    "Show transcript on glasses",
+                    stringResource(R.string.settings_show_transcript_on_glasses),
                     checked = settings.showTranscriptOnGlasses,
                     enabled = settings.loadState == SettingsLoadState.Ready,
                     tag = "gomode-show-transcript-on-glasses",
                 ) { value -> scope.launch { edits.setShowTranscriptOnGlasses(value) } }
                 SwitchRow(
-                    "Show notifications on glasses",
+                    stringResource(R.string.settings_show_notifications_on_glasses),
                     checked = settings.showNotificationsOnGlasses,
                     enabled = settings.loadState == SettingsLoadState.Ready,
                     tag = "gomode-show-notifications-on-glasses",
@@ -228,7 +236,7 @@ internal fun SettingsScreen(
                         onValueChange = { value -> scope.launch { edits.setShowServiceOnLockScreen(value) } },
                     ),
                 supportingContent = {
-                    Text("During car calls, anyone can use your services without unlocking.")
+                    Text(stringResource(R.string.settings_lock_screen_warning))
                 },
                 trailingContent = {
                     Switch(
@@ -238,7 +246,7 @@ internal fun SettingsScreen(
                     )
                 },
             ) {
-                Text("Show service on lock screen")
+                Text(stringResource(R.string.settings_show_service_on_lock_screen))
             }
             CarCallerIDSetting(settings, enabled = !voiceSessionActive)
             HorizontalDivider()
@@ -246,20 +254,25 @@ internal fun SettingsScreen(
                 scope.launch { edits.setNotificationAppBlocked(app, blocked) }
             }
             HorizontalDivider()
-            Text("Glasses", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.settings_glasses), style = MaterialTheme.typography.titleMedium)
             ListItem(
-                supportingContent = { Text(settings.glasses?.label() ?: "No device selected") },
+                supportingContent = {
+                    Text(settings.glasses?.label() ?: stringResource(R.string.settings_no_device_selected))
+                },
                 leadingContent = { Icon(painterResource(R.drawable.ic_bluetooth), contentDescription = null) },
                 trailingContent = {
                     IconButton(
                         onClick = { finish { onOpenGlasses() } },
                         modifier = Modifier.testTag("gomode-manage-glasses"),
                     ) {
-                        Icon(painterResource(R.drawable.ic_settings), contentDescription = "Manage glasses")
+                        Icon(
+                            painterResource(R.drawable.ic_settings),
+                            contentDescription = stringResource(R.string.settings_manage_glasses),
+                        )
                     }
                 },
             ) {
-                Text("Device")
+                Text(stringResource(R.string.settings_device))
             }
             HorizontalDivider()
             CreditsSetting(voiceSessionActive)
@@ -270,16 +283,18 @@ internal fun SettingsScreen(
 @Composable
 private fun CreditsSetting(voiceSessionActive: Boolean) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val expandedState =
+        stringResource(if (expanded) R.string.error_details_expanded else R.string.error_details_collapsed)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(
             onClick = { expanded = !expanded },
             modifier =
                 Modifier.fillMaxWidth().testTag("gomode-credits").semantics {
-                    stateDescription = if (expanded) "Expanded" else "Collapsed"
+                    stateDescription = expandedState
                 },
         ) {
             Text(
-                "Credits",
+                stringResource(R.string.settings_credits),
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Start,
@@ -291,8 +306,8 @@ private fun CreditsSetting(voiceSessionActive: Boolean) {
         }
         if (expanded) {
             ThinkingMusicPreview(enabled = !voiceSessionActive)
-            Text("Composed by Hans Zimmer.", style = MaterialTheme.typography.bodySmall)
-            Text("Arranged for Solo-Piano by Philipp A. G. Grzywaczyk.", style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.settings_music_composer), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.settings_music_arranger), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -301,12 +316,12 @@ private fun CreditsSetting(voiceSessionActive: Boolean) {
 private fun ThinkingMusicPreview(enabled: Boolean) {
     val context = LocalContext.current.applicationContext
     var playing by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<ErrorDescription?>(null) }
     val player =
         remember(context) {
             AndroidThinkingEarcon(context, preview = true) { active, error ->
                 playing = active
-                failed = error != null
+                failure = error?.describeDeviceError()
             }
         }
     DisposableEffect(player) {
@@ -317,7 +332,11 @@ private fun ThinkingMusicPreview(enabled: Boolean) {
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.setThinking(false) }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Text("Thinking music", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(
+            stringResource(R.string.settings_thinking_music),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
         OutlinedIconButton(
             onClick = { player.setThinking(!playing) },
             enabled = enabled,
@@ -325,11 +344,19 @@ private fun ThinkingMusicPreview(enabled: Boolean) {
         ) {
             Icon(
                 painterResource(if (playing) R.drawable.ic_stop else R.drawable.ic_play_arrow),
-                contentDescription = if (playing) "Stop thinking music" else "Play thinking music",
+                contentDescription =
+                    stringResource(
+                        if (playing) R.string.settings_stop_thinking_music else R.string.settings_play_thinking_music,
+                    ),
             )
         }
     }
-    if (failed) Text("Could not play thinking music.", color = MaterialTheme.colorScheme.error)
+    failure?.let {
+        Text(
+            UserText.Failure(R.string.settings_failed_play_thinking_music, it).text(),
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
 }
 
 /** A switch row whose label starts at the field-label inset; the whole row toggles. */
@@ -372,19 +399,23 @@ private fun ServerToolsSetting(
     onSelect: (ServerTools) -> Unit,
 ) {
     SettingsChips(
-        label = "Server tools",
+        label = stringResource(R.string.settings_server_tools),
         enabled = enabled,
         tag = "gomode-server-tools",
         error = null,
         errorTag = "gomode-server-tools-error",
-        hint = "Switching servers restarts the model session.".takeIf { selected == ServerTools.DECLARE },
+        hint = stringResource(R.string.settings_server_tools_hint).takeIf { selected == ServerTools.DECLARE },
     ) {
-        Item("Discover on demand", selected = selected == ServerTools.DISCOVER, tag = "gomode-server-tools-discover") {
-            onSelect(ServerTools.DISCOVER)
-        }
-        Item("Declare all", selected = selected == ServerTools.DECLARE, tag = "gomode-server-tools-declare") {
-            onSelect(ServerTools.DECLARE)
-        }
+        Item(
+            stringResource(R.string.settings_server_tools_discover),
+            selected = selected == ServerTools.DISCOVER,
+            tag = "gomode-server-tools-discover",
+        ) { onSelect(ServerTools.DISCOVER) }
+        Item(
+            stringResource(R.string.settings_server_tools_declare),
+            selected = selected == ServerTools.DECLARE,
+            tag = "gomode-server-tools-declare",
+        ) { onSelect(ServerTools.DECLARE) }
     }
 }
 
@@ -402,8 +433,9 @@ private fun VoiceLanguageSetting(
                 .toDp()
         } *
             VOICE_LANGUAGE_CHARACTERS
+    val voiceLanguage = stringResource(R.string.settings_voice_language)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Voice language", style = MaterialTheme.typography.labelLarge)
+        Text(voiceLanguage, style = MaterialTheme.typography.labelLarge)
         OutlinedTextField(
             value = edits.language,
             onValueChange = { edits.language = it },
@@ -412,10 +444,10 @@ private fun VoiceLanguageSetting(
                     .widthIn(max = maxWidth)
                     .fillMaxWidth()
                     // The label renders outside the field; its semantics carry it.
-                    .semantics { contentDescription = "Voice language" }
+                    .semantics { contentDescription = voiceLanguage }
                     .testTag("gomode-voice-language"),
             singleLine = true,
-            placeholder = { Text("en-US") },
+            placeholder = { Text(stringResource(R.string.settings_voice_language_example)) },
             isError = edits.normalizedLanguage == null,
             enabled = enabled,
         )
