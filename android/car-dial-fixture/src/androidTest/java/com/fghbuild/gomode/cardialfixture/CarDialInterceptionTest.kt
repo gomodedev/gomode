@@ -672,8 +672,8 @@ class CarDialInterceptionTest {
         try {
             val before = fixtureStats()
             dial(NUMBER)
-            awaitMicrophoneForeground()
             awaitSettingsRequest(before)
+            awaitMicrophoneForeground()
             awaitMainActivityResumed()
             assertFalse(hasFresh(By.res("car_dial_end")))
             settingsBlocked(false)
@@ -874,8 +874,8 @@ class CarDialInterceptionTest {
         try {
             val before = fixtureStats()
             dial(NUMBER)
-            awaitMicrophoneForeground()
             awaitSettingsRequest(before)
+            awaitMicrophoneForeground()
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (!activeTelecomCalls().contains("self_mng") && System.nanoTime() < deadline) {
                 Thread.sleep(50)
@@ -945,15 +945,21 @@ class CarDialInterceptionTest {
         fixtureRequest("/fixture/config", """{"settingsBlocked":$blocked}""")
     }
 
+    // The first wait after a dial, so it covers a cold start: Telecom allows the redirection 5 s, then
+    // CAR_DIAL_REQUEST_MS allows the call screen 5 s more to resume. Only then does the app ask for
+    // microphone foreground and, after that, for the settings; await the foreground after this.
     private fun awaitSettingsRequest(before: JSONObject) {
-        awaitFixture("settings request held") { it.getInt("settingsRequests") > before.getInt("settingsRequests") }
+        awaitFixture("settings request held", timeoutS = SETUP_TIMEOUT_S) {
+            it.getInt("settingsRequests") > before.getInt("settingsRequests")
+        }
     }
 
     private fun awaitFixture(
         description: String,
+        timeoutS: Long = 10,
         condition: (JSONObject) -> Boolean,
     ) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutS)
         while (System.nanoTime() < deadline) {
             if (condition(fixtureStats())) return
             Thread.sleep(50)
