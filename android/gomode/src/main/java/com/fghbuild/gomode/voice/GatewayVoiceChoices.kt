@@ -53,7 +53,8 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.Locale
 
-// Keep these messages aligned with gatewayHTTPError in web/src/VoiceSession.ts.
+// The web client classifies the same statuses in gatewayHTTPFailure in web/src/VoiceSession.ts and
+// words them in describeError in web/src/Errors.ts.
 internal fun gatewayHTTPError(status: Int): String? =
     when (status) {
         401 -> {

@@ -1,6 +1,8 @@
-// Owns the browser voice problem list: one entry per source key, raised and resolved by its source.
+// Owns the browser voice problem list: one entry per source key, each a catalog sentence and its classified cause.
 
 import { createSignal, type Accessor, type Setter } from "solid-js";
+import { describeError, errorSentence, type ErrorDescription } from "./Errors";
+import type { VoiceProblemKey, VoiceSettingsMessages } from "./VoiceMessages";
 
 /**
  * Settings fields whose problems show at their control while a settings view is shown, and in the
@@ -56,9 +58,55 @@ export interface VoiceIssueRecovery {
   run: () => Promise<void>;
 }
 
+/**
+ * What failed, as a catalog key, and why, classified from the failure's structure. A view words it in
+ * its catalog's language when it renders, so a language change applies to a shown problem.
+ */
+export interface VoiceProblem {
+  readonly action: VoiceProblemKey;
+  readonly cause: ErrorDescription | null;
+}
+
+/**
+ * A failure that names its own problem sentence, such as a setting the gateway cannot honor or a
+ * failed step of setup; cause is the underlying failure to classify, or null when the sentence is complete.
+ */
+export class VoiceFailure extends Error {
+  constructor(
+    readonly action: VoiceProblemKey,
+    cause: unknown,
+  ) {
+    super(action, cause === null ? undefined : { cause });
+    this.name = "VoiceFailure";
+  }
+}
+
+/**
+ * The problem error reports: a VoiceFailure's own sentence and cause, otherwise action with error's
+ * classified cause. A null error has no cause.
+ */
+export function voiceProblem(action: VoiceProblemKey, error: unknown): VoiceProblem {
+  if (error instanceof VoiceFailure) return voiceProblem(error.action, error.cause ?? null);
+  return { action, cause: error === null ? null : describeError(error) };
+}
+
+/** The problem's sentence in messages' language. */
+export function voiceProblemText(messages: VoiceSettingsMessages, problem: VoiceProblem): string {
+  return errorSentence(messages, messages[problem.action], problem.cause);
+}
+
+function sameProblem(a: VoiceProblem, b: VoiceProblem): boolean {
+  return (
+    a.action === b.action &&
+    a.cause?.cause === b.cause?.cause &&
+    a.cause?.retryAfterSeconds === b.cause?.retryAfterSeconds &&
+    a.cause?.detail === b.cause?.detail
+  );
+}
+
 export interface VoiceIssue {
   readonly key: VoiceIssueKey;
-  readonly message: string;
+  readonly problem: VoiceProblem;
   readonly recovery: VoiceIssueRecovery | null;
 }
 
@@ -82,7 +130,7 @@ export function voiceShellIssue(key: VoiceIssueKey): key is VoiceShellIssueKey {
  * - An entry keeps its one recovery operation, which this owner runs.
  * - A settings field problem shows at its control while any settings view is shown, and is listed
  *   otherwise. Each VoiceSettings view, in the overlay or on a host page, registers while shown.
- * - The owner depends only on Solid, so it loads without the lazy voice runtime.
+ * - The owner depends only on Solid and the error classifier, so it loads without the lazy voice runtime.
  *
  * The set of keys is closed, so the list is bounded; the overlay shows only the newest few.
  */
@@ -118,14 +166,15 @@ export class VoiceIssues {
     };
   }
 
-  raise(key: VoiceIssueKey, message: string, recovery: VoiceIssueRecovery | null): void {
+  raise(key: VoiceIssueKey, problem: VoiceProblem, recovery: VoiceIssueRecovery | null): void {
     this._setList((list) => {
       const index = list.findIndex((issue) => issue.key === key);
-      const issue = { key, message, recovery };
+      const issue = { key, problem, recovery };
       if (index < 0) return [...list, issue];
       const current = list[index];
       // Keep the entry's identity, and so its rendered element, when nothing visible changes.
-      if (current?.message === message && current.recovery?.label === recovery?.label) return list;
+      if (current !== undefined && sameProblem(current.problem, problem) && current.recovery?.label === recovery?.label)
+        return list;
       return list.map((entry, i) => (i === index ? issue : entry));
     });
   }
@@ -136,8 +185,8 @@ export class VoiceIssues {
     );
   }
 
-  message(key: VoiceIssueKey): string | null {
-    return this.list().find((issue) => issue.key === key)?.message ?? null;
+  problem(key: VoiceIssueKey): VoiceProblem | null {
+    return this.list().find((issue) => issue.key === key)?.problem ?? null;
   }
 
   /** Run the key's current recovery operation; the source resolves the key when it succeeds. */

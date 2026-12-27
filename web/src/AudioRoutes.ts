@@ -1,7 +1,7 @@
 // Owns audio device discovery, desired routes, and cancellation-bound route replacement.
 
 import type { MicrophoneInput } from "./MicrophoneInput";
-import type { VoiceIssues } from "./VoiceIssues";
+import { voiceProblem, type VoiceIssues, type VoiceProblem } from "./VoiceIssues";
 import type { SpeechLocation } from "../../sdk/voicegateway/ts/v3/types.gen";
 
 /** One browser audio input or output device. */
@@ -123,8 +123,8 @@ export class AudioRoutes {
     if (keys.length > 0) this.host.issues.resolve(...keys);
   }
 
-  private raise(key: RouteIssueKey, message: string): void {
-    if (routeIssueOwned(key, this.host.state)) this.host.issues.raise(key, message, null);
+  private raise(key: RouteIssueKey, problem: VoiceProblem): void {
+    if (routeIssueOwned(key, this.host.state)) this.host.issues.raise(key, problem, null);
   }
 
   /** Reserve routing while the transport installs its first microphone stream. */
@@ -291,8 +291,7 @@ export class AudioRoutes {
       if (curOut && !outputs.some((d) => d.deviceId === curOut)) {
         if (this.operation !== null) {
           // An output switch already owns recovery and will report its outcome.
-          if (this.operation.kind !== "output")
-            this.raise("audioOutput", "Speaker disconnected. Choose another speaker.");
+          if (this.operation.kind !== "output") this.raise("audioOutput", voiceProblem("speakerDisconnected", null));
         } else {
           await this._selectOutputDevice("", "recovery");
         }
@@ -302,8 +301,7 @@ export class AudioRoutes {
       if (curSel && !inputs.some((d) => d.deviceId === curSel)) {
         if (this.operation !== null) {
           // Preserve warnings about the other route while this switch completes.
-          if (this.operation.kind !== "input")
-            this.raise("audioInput", "Microphone disconnected. Choose another microphone.");
+          if (this.operation.kind !== "input") this.raise("audioInput", voiceProblem("microphoneDisconnected", null));
         } else {
           // Keep the displayed choice until a replacement track is working.
           await this._selectInputDevice("", "recovery");
@@ -313,7 +311,7 @@ export class AudioRoutes {
       await this.applyPending();
     } catch (error) {
       if (attempt !== this.enumeration) return;
-      this.raise("audioDevices", `Could not list audio devices: ${String(error)}`);
+      this.raise("audioDevices", voiceProblem("audioDevicesFailed", error));
     }
   }
 
@@ -395,7 +393,7 @@ export class AudioRoutes {
           return;
         }
         if (this.current(selection, connection))
-          this.raise("audioInput", `Could not switch microphone: ${String(error)}`);
+          this.raise("audioInput", voiceProblem("microphoneSwitchFailed", error));
       } finally {
         signal.removeEventListener("abort", releasePending);
         this.finish(selection);
@@ -417,7 +415,7 @@ export class AudioRoutes {
     const audio = this.host.connection()?.speaker ?? null;
     try {
       if (!("setSinkId" in HTMLMediaElement.prototype))
-        throw new Error("Use your device's sound settings to change the speaker");
+        throw new DOMException("Speaker selection is unsupported", "NotSupportedError");
       if (audio) await audio.setSinkId(deviceId);
       if ((this.host.connection()?.speaker ?? null) !== audio || selection !== this.operation) return;
       this.host.update((s) => {
@@ -433,7 +431,7 @@ export class AudioRoutes {
       }
     } catch (error) {
       if ((this.host.connection()?.speaker ?? null) === audio && selection === this.operation)
-        this.raise("audioOutput", `Could not switch speaker: ${String(error)}`);
+        this.raise("audioOutput", voiceProblem("speakerSwitchFailed", error));
     } finally {
       this.finish(selection);
     }

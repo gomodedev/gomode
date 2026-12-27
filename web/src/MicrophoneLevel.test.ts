@@ -33,13 +33,13 @@ it("retries suspended audio in the same context and prevents late activation err
   context.state = "suspended";
   context.onstatechange?.();
   expect(level).toHaveBeenLastCalledWith(0);
-  expect(error).toHaveBeenLastCalledWith(expect.stringContaining("paused"));
+  expect(error).toHaveBeenLastCalledWith({ action: "micLevelPaused", cause: null });
   meter.prepare();
   await Promise.resolve();
   poll();
   expect(error).toHaveBeenLastCalledWith(null);
   expect(level.mock.calls.at(-1)![0]).toBeGreaterThan(0.3);
-  context.resume.mockRejectedValueOnce(new Error("blocked"));
+  context.resume.mockRejectedValueOnce(new DOMException("blocked", "NotAllowedError"));
   meter.prepare();
   meter.stop(false);
   await Promise.resolve();
@@ -76,11 +76,14 @@ it("surfaces activation failure and ignores an older failure after a successful 
   meter.start({} as MediaStream, () => true);
   const context = FakeMicrophoneContext.instances[0]!;
   await Promise.resolve();
-  context.resume.mockRejectedValueOnce(new Error("blocked"));
+  context.resume.mockRejectedValueOnce(new DOMException("blocked", "NotAllowedError"));
   meter.prepare();
   await Promise.resolve();
   await Promise.resolve();
-  expect(error).toHaveBeenLastCalledWith(expect.stringContaining("blocked"));
+  expect(error).toHaveBeenLastCalledWith({
+    action: "micLevelFailed",
+    cause: expect.objectContaining({ cause: "permission" }),
+  });
   let rejectOld!: (reason: Error) => void;
   context.resume.mockReturnValueOnce(
     new Promise((_resolve, reject) => {
@@ -104,12 +107,18 @@ it("keeps graph failure visible after pending activation succeeds and clears it 
   const activation = meter.prepare();
   const context = FakeMicrophoneContext.instances[0]!;
   vi.spyOn(context, "createMediaStreamSource").mockImplementationOnce(() => {
-    throw new Error("capture graph unavailable");
+    throw new DOMException("capture graph unavailable", "NotReadableError");
   });
   meter.start({} as MediaStream, () => true);
-  expect(error).toHaveBeenLastCalledWith(expect.stringContaining("capture graph unavailable"));
+  expect(error).toHaveBeenLastCalledWith({
+    action: "micLevelFailed",
+    cause: expect.objectContaining({ cause: "device" }),
+  });
   await activation;
-  expect(error).toHaveBeenLastCalledWith(expect.stringContaining("capture graph unavailable"));
+  expect(error).toHaveBeenLastCalledWith({
+    action: "micLevelFailed",
+    cause: expect.objectContaining({ cause: "device" }),
+  });
   const retry = meter.prepare();
   meter.start({} as MediaStream, () => true);
   await retry;

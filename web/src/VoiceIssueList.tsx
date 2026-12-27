@@ -1,24 +1,20 @@
 // Renders voice problems as one line or a bulleted list with one X, without the lazy voice runtime.
 
 import { createSignal, For, Show, type Accessor } from "solid-js";
-import type { VoiceIssue, VoiceIssueKey, VoiceIssues } from "./VoiceIssues";
+import { voiceProblemText, type VoiceIssue, type VoiceIssueKey, type VoiceIssues } from "./VoiceIssues";
 import type { VoiceMessages } from "./VoiceMessages";
+import ErrorDetail from "./ErrorDetail";
 import VoiceIcon from "./VoiceIcon";
 import controls from "./VoiceControls.module.css";
 import styles from "./VoiceIssueList.module.css";
 
 /** The list shows the newest problems up to this count. */
 const MAX_SHOWN_ISSUES = 3;
-/** Longer problem messages are cut with "…"; the full text stays in the tooltip. */
-const MAX_ISSUE_CHARS = 160;
-
-function cutIssueMessage(message: string): string {
-  return message.length <= MAX_ISSUE_CHARS ? message : `${message.slice(0, MAX_ISSUE_CHARS - 1).trimEnd()}…`;
-}
 
 /**
- * One problem renders as a line; several as a bulleted list, oldest first. The X resolves every
- * shown problem. A recovery stays aria-disabled until its operation settles.
+ * One problem renders as a line; several as a bulleted list, oldest first. Each is a catalog sentence
+ * and its cause, with a remote's own text collapsed under it. The X resolves every shown problem. A
+ * recovery stays aria-disabled until its operation settles.
  */
 export default function VoiceIssueList(props: {
   owner: VoiceIssues;
@@ -49,13 +45,9 @@ export default function VoiceIssueList(props: {
     props.restoreFocus?.();
   };
   const Issue = (issue: VoiceIssue) => {
-    const message = () => issue.message || props.messages().connectionFailed;
-    const cut = () => cutIssueMessage(message());
     return (
       <>
-        <span class={styles.issueMessage} title={cut() === message() ? undefined : message()}>
-          {cut()}
-        </span>
+        <span class={styles.issueMessage}>{voiceProblemText(props.messages(), issue.problem)}</span>
         <Show when={issue.recovery}>
           {(recovery) => (
             <button
@@ -68,6 +60,7 @@ export default function VoiceIssueList(props: {
             </button>
           )}
         </Show>
+        <ErrorDetail detail={issue.problem.cause?.detail} label={props.messages().errorDetails} />
       </>
     );
   };
@@ -77,7 +70,7 @@ export default function VoiceIssueList(props: {
         <div role="alert" class={styles.issues}>
           <Show
             when={shown().length > 1}
-            fallback={<For each={shown()}>{(issue) => <p class={styles.issueLine}>{Issue(issue)}</p>}</For>}
+            fallback={<For each={shown()}>{(issue) => <div class={styles.issueLine}>{Issue(issue)}</div>}</For>}
           >
             <ul class={styles.issueList}>
               <For each={shown()}>{(issue) => <li>{Issue(issue)}</li>}</For>

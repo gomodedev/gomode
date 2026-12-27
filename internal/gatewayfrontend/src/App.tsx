@@ -66,7 +66,6 @@ export default function App() {
         toolGroup="test"
         clientName="voice-gateway-frontend"
         preparation={scope}
-        setupFailed="Voice controls could not be loaded."
       />
     </div>
   );

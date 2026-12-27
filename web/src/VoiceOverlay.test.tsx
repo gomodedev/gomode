@@ -12,9 +12,15 @@ import { installBrowserSpeech } from "../tests/browser-speech";
 import { TurnStateIdle, TurnStateThinking, TurnStateTranscribing } from "../../sdk/voicegateway/ts/v3/types.gen";
 import VoiceOverlay from "./VoiceOverlay";
 import VoiceSettings from "./VoiceSettings";
-import { defaultVoiceMessages, type VoiceMessages } from "./VoiceMessages";
+import { defaultVoiceMessages, type VoiceMessages, type VoiceProblemKey } from "./VoiceMessages";
+import { voiceMessages as frenchVoiceMessages } from "./voiceMessages/fr";
+import { RemoteError } from "./Errors";
+import { voiceProblem } from "./VoiceIssues";
 import { notifications } from "./notifications";
 import { voiceSession } from "./VoiceSession";
+
+const problem = (action: VoiceProblemKey) => voiceProblem(action, null);
+const m = defaultVoiceMessages;
 
 const connectMock = vi.spyOn(voiceSession, "connect").mockResolvedValue(undefined as never);
 const disconnectMock = vi.spyOn(voiceSession, "disconnect");
@@ -146,18 +152,16 @@ describe("VoiceOverlay status", () => {
   });
 
   it("shows a delivery failure with the existing reconnect action", async () => {
-    const message =
-      "Couldn't deliver the action's result. Reconnect voice. The action may have completed; check before repeating it.";
-    voiceSession.issues.raise("connection", message, null);
+    voiceSession.issues.raise("connection", problem("toolResultDeliveryFailed"), null);
     render(() => <VoiceOverlay />);
-    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByRole("alert")).toHaveTextContent(m.toolResultDeliveryFailed);
     await userEvent.setup().click(screen.getByRole("button", { name: "Connect voice assistant" }));
     expect(connectMock).toHaveBeenCalledOnce();
   });
   it("performs a problem's recovery and returns focus to the connect control once it resolves", async () => {
     const run = vi.fn(async () => voiceSession.issues.resolve("micLevel"));
     voiceSession.setState((s) => ({ ...s, connected: true }));
-    voiceSession.issues.raise("micLevel", "Microphone level meter is paused.", { label: "enableMicrophoneMeter", run });
+    voiceSession.issues.raise("micLevel", problem("micLevelPaused"), { label: "enableMicrophoneMeter", run });
     render(() => <VoiceOverlay />);
     await userEvent.setup().click(screen.getByRole("button", { name: "Enable level meter" }));
     expect(run).toHaveBeenCalledOnce();
@@ -168,7 +172,10 @@ describe("VoiceOverlay status", () => {
   it("keeps the recovery button when its problem persists", async () => {
     const run = vi.fn(async () => {});
     voiceSession.setState((s) => ({ ...s, connected: true }));
-    voiceSession.issues.raise("playback", "Sound could not start: NotAllowedError", { label: "enableSound", run });
+    voiceSession.issues.raise("playback", voiceProblem("playbackFailed", new DOMException("", "NotAllowedError")), {
+      label: "enableSound",
+      run,
+    });
     render(() => <VoiceOverlay />);
     const enable = screen.getByRole("button", { name: "Enable sound" });
     await userEvent.setup().click(enable);
@@ -177,47 +184,45 @@ describe("VoiceOverlay status", () => {
   });
 
   it("shows one problem as a line without a bullet", () => {
-    voiceSession.issues.raise("connection", "Voice gateway unreachable.", null);
+    voiceSession.issues.raise("connection", problem("gatewayUnreachable"), null);
     render(() => <VoiceOverlay />);
-    expect(screen.getByRole("alert")).toHaveTextContent("Voice gateway unreachable.");
+    expect(screen.getByRole("alert")).toHaveTextContent(m.gatewayUnreachable);
     expect(within(screen.getByRole("alert")).queryByRole("list")).toBeNull();
   });
 
-  it("lists several problems oldest first, newest few only, with long messages cut", () => {
-    const long = `Could not switch speaker: ${"NotAllowedError ".repeat(20)}denied`;
-    voiceSession.issues.raise("audioDevices", "Could not list audio devices", null);
-    voiceSession.issues.raise("connection", "Voice gateway unreachable.", null);
-    voiceSession.issues.raise("audioOutput", long, null);
+  it("lists several problems oldest first, newest few only, with a remote's text collapsed and bounded", async () => {
+    const remote = `Provider rejected the request: ${"quota exceeded ".repeat(200)}`;
+    voiceSession.issues.raise("audioDevices", problem("audioDevicesFailed"), null);
+    voiceSession.issues.raise("connection", problem("gatewayUnreachable"), null);
+    voiceSession.issues.raise("gateway", voiceProblem("gatewayReported", new RemoteError(remote)), null);
     render(() => <VoiceOverlay />);
     const items = () => within(screen.getByRole("alert")).getAllByRole("listitem");
-    expect(items().map((item) => item.textContent)).toEqual([
-      "Could not list audio devices",
-      "Voice gateway unreachable.",
-      expect.stringMatching(/^Could not switch speaker: .*…$/),
-    ]);
-    expect(items()[2]!.textContent!.length).toBeLessThan(long.length);
-    expect(within(items()[2]!).getByTitle(long)).toBeInTheDocument();
+    const sentence = (item: HTMLElement) => item.firstElementChild?.textContent;
+    expect(items().map(sentence)).toEqual([m.audioDevicesFailed, m.gatewayUnreachable, m.gatewayReported]);
+    const detail = within(items()[2]!).getByText(m.errorDetails);
+    expect(detail.closest("details")?.open).toBe(false);
+    await userEvent.setup().click(detail);
+    const shown = items()[2]!.querySelector("pre")!.textContent!;
+    expect(shown.startsWith("Provider rejected the request: quota exceeded")).toBe(true);
+    expect(shown.endsWith("…")).toBe(true);
+    expect(shown.length).toBeLessThan(remote.length);
 
     // Raising a listed key replaces its bullet in place; a fourth problem pushes out the oldest.
-    voiceSession.issues.raise("connection", "Voice connection timed out.", null);
-    expect(items().map((item) => item.textContent)[1]).toBe("Voice connection timed out.");
+    voiceSession.issues.raise("connection", problem("connectionTimedOut"), null);
+    expect(items().map(sentence)[1]).toBe(m.connectionTimedOut);
     expect(items()).toHaveLength(3);
-    voiceSession.issues.raise("playback", "Sound could not start", null);
-    expect(items().map((item) => item.textContent)).toEqual([
-      "Voice connection timed out.",
-      expect.stringMatching(/^Could not switch speaker/),
-      "Sound could not start",
-    ]);
+    voiceSession.issues.raise("playback", problem("playbackFailed"), null);
+    expect(items().map(sentence)).toEqual([m.connectionTimedOut, m.gatewayReported, m.playbackFailed]);
 
     // A source that resolves removes only its bullet; one remaining problem drops the list.
-    voiceSession.issues.resolve("audioDevices", "audioOutput", "playback");
+    voiceSession.issues.resolve("audioDevices", "gateway", "playback");
     expect(within(screen.getByRole("alert")).queryByRole("list")).toBeNull();
-    expect(screen.getByRole("alert")).toHaveTextContent("Voice connection timed out.");
+    expect(screen.getByRole("alert")).toHaveTextContent(m.connectionTimedOut);
   });
 
   it("dismisses every listed problem with one X and focuses the connect control", async () => {
-    voiceSession.issues.raise("connection", "Voice connection timed out.", null);
-    voiceSession.issues.raise("playback", "Sound could not start", { label: "enableSound", run: async () => {} });
+    voiceSession.issues.raise("connection", problem("connectionTimedOut"), null);
+    voiceSession.issues.raise("playback", problem("playbackFailed"), { label: "enableSound", run: async () => {} });
     render(() => <VoiceOverlay />);
     const user = userEvent.setup();
     const connect = screen.getByRole("button", { name: "Connect voice assistant" });
@@ -231,8 +236,8 @@ describe("VoiceOverlay status", () => {
     expect(screen.queryByText(/Previous errors/)).toBeNull();
 
     // A condition that still holds returns when its source meets it again.
-    voiceSession.issues.raise("connection", "Voice connection timed out.", null);
-    expect(screen.getByRole("alert")).toHaveTextContent("Voice connection timed out.");
+    voiceSession.issues.raise("connection", problem("connectionTimedOut"), null);
+    expect(screen.getByRole("alert")).toHaveTextContent(m.connectionTimedOut);
   });
 
   it("retains keyboard focus after an access request is denied and prevents duplicate requests", async () => {
@@ -373,7 +378,7 @@ describe("VoiceOverlay status", () => {
     screen.getByRole("region", { name: "Transcript" }).focus();
     batch(() => {
       voiceSession.setState((state) => ({ ...state, connectStatus: null }));
-      voiceSession.issues.raise("connection", "Connection lost", null);
+      voiceSession.issues.raise("connection", problem("connectionLost"), null);
     });
     expect(screen.queryByRole("region", { name: "Transcript" })).toBeNull();
     await waitFor(() => expect(screen.getByRole("button", { name: "Show transcript" })).toHaveFocus());
@@ -518,9 +523,9 @@ describe("VoiceOverlay status", () => {
   });
 
   it("keeps the normal start control available with an abnormal disconnect error", async () => {
-    voiceSession.issues.raise("connection", "Voice gateway unavailable (HTTP 502).", null);
+    voiceSession.issues.raise("connection", problem("gatewayUnreachable"), null);
     render(() => <VoiceOverlay />);
-    expect(screen.getByRole("alert")).toHaveTextContent("Voice gateway unavailable (HTTP 502).");
+    expect(screen.getByRole("alert")).toHaveTextContent(m.gatewayUnreachable);
     await userEvent.setup().click(screen.getByRole("button", { name: "Connect voice assistant" }));
     expect(connectMock).toHaveBeenCalledOnce();
   });
@@ -540,7 +545,7 @@ describe("VoiceOverlay status", () => {
       { connectStatus: null, connected: false },
     ]) {
       if (!state.connected && state.connectStatus === null)
-        voiceSession.issues.raise("connection", "Speech failed", null);
+        voiceSession.issues.raise("connection", problem("browserSynthesisFailed"), null);
       voiceSession.setState((s) => ({ ...s, ...state }));
       expect(screen.getByRole("button", { name: "Voice settings" })).toBe(settings);
       expect(screen.getByRole("button", { name: "Next server: Project Atlas" })).toBe(next);
@@ -550,8 +555,8 @@ describe("VoiceOverlay status", () => {
   });
 
   it("shows a settings field problem in the list while settings are closed and at its control while open", async () => {
-    const error = "The selected voice choice is unavailable";
-    voiceSession.issues.raise("choices", error, null);
+    const error = m.sessionChoiceUnavailable;
+    voiceSession.issues.raise("choices", problem("sessionChoiceUnavailable"), null);
     render(() => <VoiceOverlay />);
     const shown = () => screen.getAllByText(error).filter((el) => !el.closest("[hidden]"));
     expect(shown()).toHaveLength(1);
@@ -561,7 +566,7 @@ describe("VoiceOverlay status", () => {
     expect(within(screen.getByRole("region", { name: "Voice settings" })).getByText(error)).toBeVisible();
 
     // With settings open, the X clears only the listed problems.
-    voiceSession.issues.raise("connection", "Voice gateway unreachable.", null);
+    voiceSession.issues.raise("connection", problem("gatewayUnreachable"), null);
     expect(screen.getByRole("button", { name: "Dismiss errors" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Dismiss errors" }));
     expect(voiceSession.issues.list().map((issue) => issue.key)).toEqual(["choices"]);
@@ -569,12 +574,12 @@ describe("VoiceOverlay status", () => {
   });
 
   it("lists a failed settings save once settings close, and returns it to its control when they reopen", async () => {
-    const error = "Could not save the reasoning preference: Storage unavailable";
+    const error = "Could not save the reasoning preference. Browser storage is unavailable.";
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
     await user.click(screen.getByRole("button", { name: "Voice settings" }));
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage unavailable");
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
       await user.click(screen.getByRole("switch", { name: "Show assistant reasoning" }));
@@ -588,7 +593,10 @@ describe("VoiceOverlay status", () => {
     await user.click(screen.getByRole("button", { name: "Close voice settings" }));
     expect(shown()).toHaveLength(1);
     expect(dismiss()).toBeInTheDocument();
-    expect(voiceSession.issues.message("save.showReasoning")).toBe(error);
+    expect(voiceSession.issues.problem("save.showReasoning")).toMatchObject({
+      action: "reasoningSaveFailed",
+      cause: { cause: "storage" },
+    });
     await user.click(screen.getByRole("button", { name: "Voice settings" }));
     expect(shown()).toHaveLength(1);
     expect(screen.getByRole("switch", { name: "Show assistant reasoning" })).toHaveAccessibleDescription(error);
@@ -602,10 +610,10 @@ describe("VoiceOverlay status", () => {
   it("restores both dropdowns to the confirmed route after a failed switch", async () => {
     Object.defineProperty(HTMLMediaElement.prototype, "setSinkId", { configurable: true, value: vi.fn() });
     const input = vi.spyOn(voiceSession, "selectInputDevice").mockImplementation(async () => {
-      voiceSession.issues.raise("audioInput", "Microphone permission denied", null);
+      voiceSession.issues.raise("audioInput", problem("microphoneSwitchFailed"), null);
     });
     const output = vi.spyOn(voiceSession, "selectOutputDevice").mockImplementation(async () => {
-      voiceSession.issues.raise("audioOutput", "Speaker permission denied", null);
+      voiceSession.issues.raise("audioOutput", problem("speakerSwitchFailed"), null);
     });
     try {
       voiceSession.setState((s) => ({
@@ -620,8 +628,8 @@ describe("VoiceOverlay status", () => {
       expect(screen.getByRole("combobox", { name: "Microphone" })).toHaveValue("");
       await user.selectOptions(screen.getByRole("combobox", { name: "Speaker" }), "bt");
       expect(screen.getByRole("combobox", { name: "Speaker" })).toHaveValue("");
-      expect(screen.getByRole("alert")).toHaveTextContent("Speaker permission denied");
-      expect(screen.getByRole("alert")).toHaveTextContent("Microphone permission denied");
+      expect(screen.getByRole("alert")).toHaveTextContent(m.speakerSwitchFailed);
+      expect(screen.getByRole("alert")).toHaveTextContent(m.microphoneSwitchFailed);
     } finally {
       input.mockRestore();
       output.mockRestore();
@@ -675,9 +683,9 @@ describe("VoiceOverlay status", () => {
     await userEvent.setup().click(speaker);
     expect(screen.getByText("Use your device’s sound settings to change the speaker.")).toBeInTheDocument();
     voiceSession.setState((s) => ({ ...s, audioSwitching: "input" }));
-    voiceSession.issues.raise("audioInput", "Microphone permission denied", null);
+    voiceSession.issues.raise("audioInput", problem("microphoneSwitchFailed"), null);
     expect(screen.getByRole("combobox", { name: "Microphone" })).toBeDisabled();
-    expect(screen.getByRole("alert")).toHaveTextContent("Microphone permission denied");
+    expect(screen.getByRole("alert")).toHaveTextContent(m.microphoneSwitchFailed);
   });
 
   it("labels speaker choices and dispatches the selected output", async () => {
@@ -821,7 +829,11 @@ describe("VoiceOverlay settings", () => {
   });
 
   it("allows correcting the language after a failed connection", async () => {
-    voiceSession.issues.raise("connection", "invalid voice.language", null);
+    voiceSession.issues.raise(
+      "connection",
+      voiceProblem("gatewayReported", new RemoteError("invalid voice.language")),
+      null,
+    );
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
     await user.click(screen.getByRole("button", { name: "Voice settings" }));
@@ -882,7 +894,7 @@ describe("VoiceOverlay settings", () => {
     await user.click(screen.getByRole("button", { name: "Voice settings" }));
     await user.type(screen.getByRole("textbox"), "_invalid");
     await user.click(screen.getByRole("button", { name: "Close voice settings" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Invalid language tag");
+    expect(screen.getByRole("alert")).toHaveTextContent(m.languageTagInvalid);
     await user.click(screen.getByRole("button", { name: "Dismiss errors" }));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("textbox", { hidden: true })).toHaveValue("en-US");
@@ -915,7 +927,7 @@ describe("VoiceOverlay settings", () => {
     await user.click(chip(chips("Speech"), "browser"));
     expect(checkedValue(chips("Speech"))).toBe("browser");
     expect(screen.getByRole("textbox")).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByRole("alert")).toHaveTextContent("Invalid language tag");
+    expect(screen.getByRole("alert")).toHaveTextContent(m.languageTagInvalid);
     await user.click(screen.getByRole("button", { name: "Connect voice assistant" }));
     expect(connectMock).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox")).toHaveFocus();
@@ -926,11 +938,13 @@ describe("VoiceOverlay settings", () => {
     render(() => <VoiceOverlay />);
     await user.click(screen.getByRole("button", { name: "Voice settings" }));
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage unavailable");
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
       await user.click(chip(chips("Speech"), "browser"));
-      expect(screen.getByRole("alert")).toHaveTextContent("Storage unavailable");
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Could not save the setting. Browser storage is unavailable.",
+      );
       expect(screen.getByRole("textbox")).toHaveAttribute("aria-invalid", "false");
       await user.click(screen.getByRole("button", { name: "Connect voice assistant" }));
       expect(connectMock).toHaveBeenCalledOnce();
@@ -1094,36 +1108,27 @@ describe("VoiceOverlay connection", () => {
     expect(screen.getByRole("button", { name: "Connecter la voix" })).toBeInTheDocument();
   });
 
-  it("localizes reconnect status while keeping the server error verbatim", () => {
-    const messages: VoiceMessages = {
-      ...defaultVoiceMessages,
-      connectionFailed: "Connexion vocale échouée",
-      reconnecting: "Reconnexion…",
-    };
+  it("localizes reconnect status and a problem's sentence and cause, never a local exception's text", () => {
+    const messages: VoiceMessages = { ...defaultVoiceMessages, reconnecting: "Reconnexion…" };
     voiceSession.setState((s) => ({
       ...s,
       connectStatus: "ICE failed; reconnecting…",
       connectPhase: "reconnecting",
     }));
-    render(() => <VoiceOverlay messages={() => messages} />);
+    const [catalog, setCatalog] = createSignal(messages);
+    render(() => <VoiceOverlay messages={catalog} />);
     expect(screen.getByText("Reconnexion…")).toBeInTheDocument();
     expect(screen.queryByText(/ICE failed/)).toBeNull();
 
     voiceSession.setState((s) => ({ ...s, connectStatus: null, connectPhase: null }));
-    voiceSession.issues.raise("connection", "HTTP 401 Bearer secret-token", null);
-    expect(screen.queryByText("Connexion vocale échouée")).toBeNull();
-    expect(screen.getByText("HTTP 401 Bearer secret-token")).toBeInTheDocument();
-
-    voiceSession.issues.raise("connection", "", null);
-    expect(screen.getByRole("alert")).toHaveTextContent("Connexion vocale échouée");
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss errors" }));
+    voiceSession.issues.raise("connection", voiceProblem("connectionFailed", new Error("Bearer secret-token")), null);
+    expect(screen.getByRole("alert")).toHaveTextContent(`${m.connectionFailed} ${m.errorUnexpected}`);
+    setCatalog(frenchVoiceMessages);
+    expect(screen.getByRole("alert")).toHaveTextContent(frenchVoiceMessages.connectionFailed);
+    expect(screen.getByRole("alert")).toHaveTextContent(frenchVoiceMessages.errorUnexpected);
+    expect(screen.queryByText(/secret-token/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: frenchVoiceMessages.dismissErrors }));
     expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("keeps detailed transport errors for the default English overlay", () => {
-    voiceSession.issues.raise("connection", "Backend-specific failure Bearer secret-token", null);
-    render(() => <VoiceOverlay />);
-    expect(screen.getByText("Backend-specific failure Bearer secret-token")).toBeInTheDocument();
   });
 
   it("updates a plain reactive messages prop when the host language changes", () => {
@@ -1167,7 +1172,7 @@ describe("VoiceOverlay notifications", () => {
 const shownCount = (value: number) => value.toLocaleString().replace(/\s+/g, " ");
 
 it("discloses reported usage after disconnect with zero distinct from unavailable", async () => {
-  voiceSession.issues.raise("connection", "Gateway offline", null);
+  voiceSession.issues.raise("connection", problem("gatewayUnreachable"), null);
   voiceSession.setState((state) => ({
     ...state,
     transcript: [

@@ -7,6 +7,7 @@ import { expect, vi } from "../tests/expect";
 import { createVoiceSession } from "../tests/voice-session";
 import { FakeMicrophoneContext, microphoneFrames } from "../tests/microphone-audio";
 import { FakeRecognition, fakeSynthesis, installBrowserSpeech } from "../tests/browser-speech";
+import { HttpStatusError } from "./Errors";
 import { configureVoiceGateway, type VoiceSession } from "./VoiceSession";
 import { deferred } from "../tests/deferred";
 import { resolveBrowserVoiceEndpoints } from "./BrowserVoiceManifest";
@@ -126,7 +127,7 @@ it("recovers a browser-speech call when the network returns", async (t) => {
   window.dispatchEvent(new window.Event("offline"));
   await vi.advanceTimersByTimeAsync(60_000);
   expect(FakeWebSocket.instances).toHaveLength(1);
-  expect(session.issues.message("connection")).toBeNull();
+  expect(session.issues.problem("connection")).toBeNull();
   session.announce("Alert received during handoff");
   const preparing = deferred<string>();
   vi.mocked(mcpClient.serverInstructions).mockReturnValueOnce(preparing.promise);
@@ -149,7 +150,7 @@ it("keeps a gateway policy rejection terminal instead of reconnecting", async ()
   const socket = await readySocket();
   socket.onclose?.(new window.CloseEvent("close", { code: 1008 }));
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(session.issues.message("connection")).toBe("Voice connection closed (1008)");
+  expect(session.issues.problem("connection")?.action).toBe("connectionClosed");
   expect(FakeWebSocket.instances).toHaveLength(1);
 });
 
@@ -159,7 +160,7 @@ it("keeps an HTTP authentication rejection terminal even when the browser report
   globalThis.fetch = async () => new Response(null, { status: 401 });
   await session.connect();
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(session.issues.message("connection")).toBe("Voice authorization failed (HTTP 401).");
+  expect(session.issues.problem("connection")?.cause?.cause).toBe("unauthorized");
   expect(FakeWebSocket.instances).toHaveLength(0);
 });
 
@@ -179,13 +180,16 @@ it("retries a failed gateway fetch but preserves a programming error during reco
   ok(replacement);
   replacement.open();
   replacement.message({ kind: "session.ready" });
-  expect(session.issues.message("connection")).toBeNull();
+  expect(session.issues.problem("connection")).toBeNull();
   vi.mocked(mcpClient.serverInstructions).mockImplementationOnce(() => {
     throw new TypeError("Broken application invariant");
   });
   replacement.drop(1006);
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(session.issues.message("connection")).toBe("Broken application invariant");
+  expect(session.issues.problem("connection")).toEqual({
+    action: "connectionFailed",
+    cause: { cause: "unexpected", retryAfterSeconds: null, detail: null },
+  });
   expect(FakeWebSocket.instances).toHaveLength(2);
 });
 
@@ -213,7 +217,7 @@ it("explains a text gateway connection failure and releases the session", async 
   const socket = FakeWebSocket.instances[0];
   ok(socket);
   socket.drop(1006);
-  expect(session.issues.message("connection")).toBe("Voice gateway unreachable.");
+  expect(session.issues.problem("connection")?.action).toBe("gatewayUnreachable");
   expect(session.state.connected).toBe(false);
   expect(socket.readyState).toBe(3);
 });
@@ -228,11 +232,11 @@ it("shows model startup progress and times out when progress stops", async () =>
     vi.advanceTimersByTime(10000);
     socket.message({ kind: "session.status", message: "Server is starting voice models…" });
     expect(session.state.connectStatus).toBe("Server is starting voice models…");
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
     expect(session.state.connected).toBe(false);
   }
   vi.advanceTimersByTime(15000);
-  expect(session.issues.message("connection")).toContain("timed out");
+  expect(session.issues.problem("connection")?.action).toBe("connectionTimedOut");
 });
 
 it("clears startup progress only when ready and ignores late progress", async () => {
@@ -374,11 +378,7 @@ it("ends text voice visibly when a tool result cannot be sent", async () => {
   // The connection closed before its close event arrives; a session without a resume token
   // cannot queue the result.
   socket.readyState = 2;
-  await vi.waitFor(() =>
-    expect(session.issues.message("connection")).toBe(
-      "Couldn't deliver the action's result. Reconnect voice. The action may have completed; check before repeating it.",
-    ),
-  );
+  await vi.waitFor(() => expect(session.issues.problem("connection")?.action).toBe("toolResultDeliveryFailed"));
   expect(socket.readyState).toBe(3);
   expect(session.state.connected).toBe(false);
   expect(session.state.activeTool).toBeNull();
@@ -495,7 +495,7 @@ describe("browser voice sessions", () => {
       expect(JSON.parse(socket.sent.at(-1) ?? "{}")).toEqual(message);
     }
     fakeSynthesis.complete();
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
     expect(session.state.listening).toBe(true);
     expect(fakeSynthesis.spoken.map((entry) => entry.text)).toEqual(
       steps.flatMap(({ msg }) => (msg.kind === "assistant.text.delta" ? [msg.text] : [])),
@@ -509,7 +509,7 @@ describe("browser voice sessions", () => {
     // clock: one long advance skips timers that recognition callbacks schedule.
     for (let i = 0; i < 60; i++) await vi.advanceTimersByTimeAsync(1_000);
     expect(FakeRecognition.instances).toHaveLength(2);
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
     expect(session.state.listening).toBe(true);
     const recognition = FakeRecognition.instances.at(-1);
     ok(recognition);
@@ -520,9 +520,7 @@ describe("browser voice sessions", () => {
     expect(session.state.connected).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
     expect(session.state.connected).toBe(false);
-    expect(session.issues.message("connection")).toBe(
-      "Browser speech stopped listening. Retry or use gateway recognition.",
-    );
+    expect(session.issues.problem("connection")?.action).toBe("browserSpeechStopped");
   });
 
   it("listens once ready unless the ready flush asks for a reply", async () => {
@@ -617,7 +615,7 @@ describe("browser voice sessions", () => {
       "Actually, stop",
       "Okay.",
     ]);
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
   });
 
   it("can interrupt queued playback after generation has finished and preserves interim text across the acknowledgement", async () => {
@@ -681,7 +679,7 @@ describe("browser voice sessions", () => {
     socket.message({ kind: "assistant.text.delta", text: "Hello. " });
     await Promise.resolve();
     expect(session.state.connected).toBe(false);
-    expect(session.issues.message("connection")).toBe("Recognition unavailable");
+    expect(session.issues.problem("connection")?.action).toBe("browserSpeechDidNotStart");
     expect(fakeSynthesis.spoken).toHaveLength(0);
   });
 
@@ -859,7 +857,7 @@ describe("browser voice sessions", () => {
     ok(fresh);
     old.onend?.call(old, new Event("end") as SpeechSynthesisEvent);
     old.onerror?.call(old, { error: "synthesis-failed" } as SpeechSynthesisErrorEvent);
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
     expect(session.state.speaking).toBe(true);
     expect(fakeSynthesis.spoken.map((entry) => entry.text)).toEqual(["Old.", "Fresh."]);
     socket.message({ kind: "turn.status", state: "idle" });
@@ -876,7 +874,10 @@ describe("browser voice sessions", () => {
     const old = fakeSynthesis.spoken[0];
     ok(old);
     old.onerror?.call(old, { error: "audio-busy" } as SpeechSynthesisErrorEvent);
-    expect(session.issues.message("connection")).toContain("audio-busy");
+    expect(session.issues.problem("connection")).toMatchObject({
+      action: "browserSynthesisFailed",
+      cause: { cause: "device" },
+    });
     expect(session.state.connected).toBe(false);
     expect(socket.readyState).toBe(3);
     finishTurn(await readySocket(), "Replacement");
@@ -893,7 +894,7 @@ describe("browser voice sessions", () => {
       throw new Error("engine unavailable");
     });
     fakeSynthesis.complete();
-    expect(session.issues.message("connection")).toContain("engine unavailable");
+    expect(session.issues.problem("connection")?.action).toBe("browserSynthesisFailed");
     expect(session.state.connected).toBe(false);
     finishTurn(await readySocket(), "Fresh");
     expect(fakeSynthesis.spoken.at(-1)?.text).toBe("Fresh");
@@ -908,7 +909,7 @@ describe("browser voice sessions", () => {
     });
     socket.message({ kind: "assistant.text.delta", text: "One. Old tail" });
     await Promise.resolve();
-    expect(session.issues.message("connection")).toContain("startup failed");
+    expect(session.issues.problem("connection")?.action).toBe("browserSynthesisFailed");
     expect(session.state.transcript.at(-1)?.text).toBe("One. Old tail");
     finishTurn(await readySocket(), "Fresh");
     expect(fakeSynthesis.spoken.at(-1)?.text).toBe("Fresh");
@@ -923,7 +924,7 @@ describe("browser voice sessions", () => {
     const text = sentences.join(" ") + " ";
     socket.message({ kind: "assistant.text.delta", text });
     await Promise.resolve();
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
     expect(session.state.connected).toBe(true);
     expect(fakeSynthesis.cancel).not.toHaveBeenCalled();
     expect(fakeSynthesis.spoken.map((entry) => entry.text)).toEqual([sentences[0]]);
@@ -966,7 +967,7 @@ describe("browser voice sessions", () => {
     old.onend?.call(old, new Event("end") as SpeechSynthesisEvent);
     expect(fakeSynthesis.spoken.map((entry) => entry.text)).toEqual(["Sentence.", "Fresh reply."]);
     expect(session.state.speaking).toBe(true);
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
     fakeSynthesis.complete();
     expect(session.state.listening).toBe(true);
   });
@@ -985,7 +986,7 @@ describe("browser voice sessions", () => {
     expect(fakeSynthesis.spoken.map((entry) => entry.text)).toEqual(["First.", "Second.", "Third.", "Final tail"]);
     expect(session.state.transcript).toHaveLength(0);
     expect(session.state.connected).toBe(true);
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
     expect(session.state.listening).toBe(true);
   });
 
@@ -998,10 +999,10 @@ describe("browser voice sessions", () => {
     });
     fakeSynthesis.complete();
     expect(session.state.connected).toBe(false);
-    expect(session.issues.message("connection")).toContain("Synthesis unavailable");
+    expect(session.issues.problem("connection")?.action).toBe("browserSynthesisFailed");
     finishTurn(await readySocket(), "Fresh reply");
     expect(fakeSynthesis.spoken.at(-1)?.text).toBe("Fresh reply");
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
   });
 
   it("cancels queued fragments on disconnect without reviving capture", async () => {
@@ -1283,6 +1284,20 @@ describe("browser voice sessions", () => {
     expect(localStorage.getItem("gomode.voiceLanguage")).toBe("fr-CA");
   });
 
+  it("names a refused host authorization with its classified cause and opens no socket", async () => {
+    configureVoiceGateway("https://gateway.example", async () => {
+      throw new HttpStatusError("Voice authorization", 403, null);
+    });
+    await session.connect();
+    await vi.waitFor(() =>
+      expect(session.issues.problem("connection")).toEqual({
+        action: "authorizationFailed",
+        cause: { cause: "forbidden", retryAfterSeconds: null, detail: null },
+      }),
+    );
+    expect(FakeWebSocket.instances).toHaveLength(0);
+  });
+
   it("binds an explicitly saved local choice to the text ticket", async () => {
     const gatewayFetch = globalThis.fetch;
     globalThis.fetch = async (input, init) =>
@@ -1441,7 +1456,10 @@ describe("browser voice sessions", () => {
     socket.message({ kind: "error", message: "OutOfOrder support is unavailable", recoverable: true });
     expect(session.state.connected).toBe(true);
     expect(session.state.activeTool).toBe("items_list");
-    expect(session.issues.message("gateway")).toBe("OutOfOrder support is unavailable");
+    expect(session.issues.problem("gateway")).toMatchObject({
+      action: "gatewayReported",
+      cause: { cause: "remote", detail: "OutOfOrder support is unavailable" },
+    });
     expect(socket.readyState).toBe(1);
     finish({ isError: false, structuredContent: { items: ["late"] } });
     await Promise.resolve();
@@ -1461,8 +1479,8 @@ describe("browser voice sessions", () => {
     ok(first);
     socket.message({ kind: "error", message: "LLM failed: provider unavailable", recoverable: true });
     expect(session.state.connected).toBe(true);
-    expect(session.issues.message("connection")).toBeNull();
-    expect(session.issues.message("gateway")).toBe("LLM failed: provider unavailable");
+    expect(session.issues.problem("connection")).toBeNull();
+    expect(session.issues.problem("gateway")?.cause?.detail).toBe("LLM failed: provider unavailable");
     expect(fakeSynthesis.cancel).not.toHaveBeenCalled();
     expect(fakeSynthesis.spoken.map((entry) => entry.text)).toEqual(["First."]);
 
@@ -1486,7 +1504,7 @@ describe("browser voice sessions", () => {
     first.onend?.call(first, new Event("end") as SpeechSynthesisEvent);
     first.onerror?.call(first, { error: "synthesis-failed" } as SpeechSynthesisErrorEvent);
     expect(session.state.connected).toBe(true);
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
     expect(session.issues.list().map((issue) => issue.key)).toEqual(["gateway"]);
     expect(session.state.speaking).toBe(true);
     expect(fakeSynthesis.spoken.at(-1)?.text).toBe("Fresh.");
@@ -1548,7 +1566,7 @@ describe("browser voice sessions", () => {
     expect(chime.play).not.toHaveBeenCalled();
     await session.connect();
     vi.advanceTimersByTime(15000);
-    expect(session.issues.message("connection")).toContain("timed out");
+    expect(session.issues.problem("connection")?.action).toBe("connectionTimedOut");
   });
 });
 

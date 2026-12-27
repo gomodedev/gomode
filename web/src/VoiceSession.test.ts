@@ -21,6 +21,7 @@ import {
   type FrontendVoiceToolContext,
 } from "./FrontendVoiceTools";
 import { mcpClient } from "./McpClient";
+import { voiceProblem } from "./VoiceIssues";
 import { FakeRecognition, fakeSynthesis, installBrowserSpeech } from "../tests/browser-speech";
 
 // MCP calls are spied on; gateway signaling is exercised through fetch.
@@ -576,7 +577,7 @@ describe("VoiceSession", () => {
           localStorage.setItem(key, JSON.stringify(preference));
           finishConnection(new Response(JSON.stringify(catalog)));
           await connection;
-          expect(session.issues.message("connection")).toBeNull();
+          expect(session.issues.problem("connection")).toBeNull();
           const channel = FakeControlSocket.instances.at(-1)!;
           channel.onopen?.();
           const start = JSON.parse(channel.send.mock.calls[0]![0] as string);
@@ -667,7 +668,7 @@ describe("VoiceSession", () => {
     const session = createVoiceSession();
     try {
       await session.connect();
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
       const channel = FakeControlSocket.instances.at(-1)!;
       channel.onopen?.();
       expect(JSON.parse(channel.send.mock.calls[0]![0] as string)).toMatchObject({ recognitionModelID: "asr-a" });
@@ -698,9 +699,7 @@ describe("VoiceSession", () => {
       };
       vi.useFakeTimers();
       await failMedia(session);
-      await vi.waitFor(() =>
-        expect(session.issues.message("choices")).toContain("Session speech model is unavailable"),
-      );
+      await vi.waitFor(() => expect(session.issues.problem("choices")?.action).toBe("sessionModelUnavailable"));
       expect(ticketRequests).toHaveLength(1);
     } finally {
       session.disconnect();
@@ -717,7 +716,7 @@ describe("VoiceSession", () => {
     try {
       session.selectSpeechOutput("client");
       await session.connect();
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
       const pc = FakePeerConnection.last!;
       const channel = FakeControlSocket.instances.at(-1)!;
       const message = (value: unknown) =>
@@ -777,7 +776,7 @@ describe("VoiceSession", () => {
       const sentences = Array.from({ length: 200 }, (_, index) => `Sentence ${index} ${"word ".repeat(20)}ends.`);
       message({ kind: "assistant.text.delta", text: sentences.join(" ") + " " });
       message({ kind: "turn.status", state: "idle" });
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
       expect(fakeSynthesis.spoken).toHaveLength(1);
       for (const sentence of sentences) {
         expect(session.state.microphoneMode).toBe("muteOnce");
@@ -823,7 +822,7 @@ describe("VoiceSession", () => {
       fakeSynthesis.voices = [{ voiceURI: "chosen", name: "Chosen", lang: "en-US" } as SpeechSynthesisVoice];
       fakeSynthesis.dispatchEvent(new Event("voiceschanged"));
       expect(fakeSynthesis.spoken).toHaveLength(0);
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
       message({ kind: "assistant.text.delta", text: "Replacement answer." });
       message({ kind: "turn.status", state: "idle" });
       expect(fakeSynthesis.spoken.at(-1)?.text).toBe("Replacement answer.");
@@ -854,7 +853,7 @@ describe("VoiceSession", () => {
     try {
       session.selectSpeechInput("client");
       await session.connect();
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
       const pc = FakePeerConnection.last!;
       const channel = FakeControlSocket.instances.at(-1)!;
       const message = (value: unknown) =>
@@ -1010,7 +1009,7 @@ describe("VoiceSession", () => {
       message({ kind: "assistant.text.delta", text: "An answer." });
       message({ kind: "turn.status", state: "idle" });
       expect(session.state.connected).toBe(true);
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
       expect(fakeSynthesis.spoken.map((utterance) => utterance.text)).toEqual(["An answer."]);
     } finally {
       session.disconnect();
@@ -1025,7 +1024,7 @@ describe("VoiceSession", () => {
     const session = createVoiceSession({ chime: silentChime(), thinking: silentThinking() });
     try {
       await session.connect();
-      expect(session.issues.message("connection")).toContain("unavailable");
+      expect(session.issues.problem("connection")?.action).toBe("browserSpeechUnavailable");
       expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
     } finally {
       session.disconnect();
@@ -1079,17 +1078,17 @@ describe("VoiceSession", () => {
       await session.connect();
       const meter = FakeMicrophoneContext.instances.find((context) => context.gains.length === 0);
       ok(meter);
-      expect(session.issues.message("micLevel")).toBeNull();
+      expect(session.issues.problem("micLevel")).toBeNull();
       meter.state = "suspended";
       meter.onstatechange?.();
-      expect(session.issues.message("micLevel")).toBe("Microphone level meter is paused.");
+      expect(session.issues.problem("micLevel")?.action).toBe("micLevelPaused");
       expect(session.issues.list().find((issue) => issue.key === "micLevel")?.recovery?.label).toBe(
         "enableMicrophoneMeter",
       );
       const resumes = meter.resume.mock.calls.length;
       await session.issues.recover("micLevel");
       expect(meter.resume.mock.calls.length).toBe(resumes + 1);
-      expect(session.issues.message("micLevel")).toBeNull();
+      expect(session.issues.problem("micLevel")).toBeNull();
     } finally {
       session.disconnect();
     }
@@ -1138,12 +1137,13 @@ describe("VoiceSession", () => {
     await session.requestMicrophoneAccess();
     expect(getMedia).toHaveBeenCalledOnce();
     session.disconnect();
-    session.issues.raise("microphone", "A newer microphone failure", null);
+    const newer = voiceProblem("microphoneFailed", null);
+    session.issues.raise("microphone", newer, null);
     const stop = vi.fn();
     media.resolve({ getTracks: () => [{ stop }] } as unknown as MediaStream);
     await first;
     expect(stop).toHaveBeenCalledOnce();
-    expect(session.issues.message("microphone")).toBe("A newer microphone failure");
+    expect(session.issues.problem("microphone")).toBe(newer);
     expect(session.state.microphoneAccessPending).toBe(false);
   });
 
@@ -1166,11 +1166,13 @@ describe("VoiceSession", () => {
       expect(session.state.microphoneAccess).toBe("denied");
       expect(session.state.connectStatus).toBeNull();
       expect(FakeControlSocket.instances.at(-1)?.readyState).toBe(FakeControlSocket.CLOSED);
-      session.issues.raise("connection", "Gateway unavailable", null);
-      session.issues.raise("audioInput", "Device unavailable", null);
+      const gateway = voiceProblem("gatewaySessionUnavailable", null);
+      const device = voiceProblem("microphoneSwitchFailed", null);
+      session.issues.raise("connection", gateway, null);
+      session.issues.raise("audioInput", device, null);
       window.dispatchEvent(new window.Event("focus"));
-      expect(session.issues.message("connection")).toBe("Gateway unavailable");
-      expect(session.issues.message("audioInput")).toBe("Device unavailable");
+      expect(session.issues.problem("connection")).toBe(gateway);
+      expect(session.issues.problem("audioInput")).toBe(device);
       Object.defineProperty(status, "state", { configurable: true, value: "granted" });
       status.dispatchEvent(new Event("change"));
       expect(session.state.microphoneAccess).toBe("granted");
@@ -1215,7 +1217,7 @@ describe("VoiceSession", () => {
         { streams: [{}] } as unknown as RTCTrackEvent,
       );
       await Promise.resolve();
-      expect(session.issues.message("playback")).toContain("Autoplay blocked");
+      expect(session.issues.problem("playback")?.action).toBe("playbackFailed");
       expect(session.state.microphoneAccess).toBe("granted");
       play.mockResolvedValueOnce();
       // The bullet's action replays the same element from the gesture.
@@ -1223,7 +1225,7 @@ describe("VoiceSession", () => {
       const plays = play.mock.calls.length;
       await session.issues.recover("playback");
       expect(play.mock.calls.length).toBe(plays + 1);
-      expect(session.issues.message("playback")).toBeNull();
+      expect(session.issues.problem("playback")).toBeNull();
       let reject: (error: Error) => void = () => {};
       play.mockImplementationOnce(
         () =>
@@ -1235,7 +1237,7 @@ describe("VoiceSession", () => {
       session.disconnect();
       reject(new Error("late failure"));
       await pending;
-      expect(session.issues.message("playback")).toBeNull();
+      expect(session.issues.problem("playback")).toBeNull();
       expect(pause).toHaveBeenCalledOnce();
     } finally {
       session.disconnect();
@@ -1266,14 +1268,15 @@ describe("VoiceSession", () => {
         expect(play).toHaveBeenCalledOnce();
         online = false;
         connection.dispatchEvent(new Event("change"));
-        session.issues.raise("playback", "Current playback warning", null);
+        const warning = voiceProblem("playbackFailed", null);
+        session.issues.raise("playback", warning, null);
         if (outcome === "reject") playback.reject(new DOMException("Playback interrupted", "AbortError"));
         else playback.resolve();
         await vi.advanceTimersByTimeAsync(0);
-        expect(session.issues.message("playback")).toBe("Current playback warning");
+        expect(session.issues.problem("playback")).toBe(warning);
         await session.resumeAudio();
         expect(play).toHaveBeenCalledOnce();
-        expect(session.issues.message("connection")).toBeNull();
+        expect(session.issues.problem("connection")).toBeNull();
         expect(session.state.connectStatus).toContain("Waiting for network");
       } finally {
         playback.resolve();
@@ -1292,7 +1295,7 @@ describe("VoiceSession", () => {
     await session.connect();
     expect(session.state.connected).toBe(false);
     expect(session.state.microphoneAccess).toBe("denied");
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
     const stop = vi.fn();
     getMedia.mockResolvedValueOnce({ getTracks: () => [{ stop }] } as unknown as MediaStream);
     await session.requestMicrophoneAccess();
@@ -1348,7 +1351,7 @@ describe("VoiceSession", () => {
     Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: undefined });
     const session = createVoiceSession();
     await session.enumerateDevices();
-    expect(session.issues.message("audioDevices")).toBeNull();
+    expect(session.issues.problem("audioDevices")).toBeNull();
     expect(session.state.audioInputs).toEqual([]);
     expect(session.state.audioOutputs).toEqual([]);
   });
@@ -1479,13 +1482,13 @@ describe("VoiceSession", () => {
       expect(localStorage.getItem("gomode.voiceInputDevice")).toBe("bt-mic");
       const pc = FakePeerConnection.last;
       pc?.ontrack?.call(pc as unknown as RTCPeerConnection, { streams: [{}] } as unknown as RTCTrackEvent);
-      await vi.waitFor(() => expect(session.issues.message("audioOutput")).toContain("Speaker permission denied"));
+      await vi.waitFor(() => expect(session.issues.problem("audioOutput")?.action).toBe("speakerSwitchFailed"));
       expect(localStorage.getItem("gomode.voiceOutputDevice")).toBe("usb-out");
       sink.mockResolvedValue();
       await session.selectOutputDevice("bt-out");
       expect(localStorage.getItem("gomode.voiceOutputDevice")).toBe("bt-out");
       // The successful switch removes the failure it replaces.
-      expect(session.issues.message("audioOutput")).toBeNull();
+      expect(session.issues.problem("audioOutput")).toBeNull();
     } finally {
       session.disconnect();
       Reflect.deleteProperty(HTMLMediaElement.prototype, "setSinkId");
@@ -1673,8 +1676,8 @@ describe("VoiceSession", () => {
       await session.enumerateDevices();
       expect(session.state.selectedInputId).toBe("");
       expect(session.state.selectedOutputId).toBe("bt");
-      expect(session.issues.message("audioOutput")).toContain("Speaker permission denied");
-      expect(session.issues.message("audioInput")).toBeNull();
+      expect(session.issues.problem("audioOutput")?.action).toBe("speakerSwitchFailed");
+      expect(session.issues.problem("audioInput")).toBeNull();
     } finally {
       session.disconnect();
       Reflect.deleteProperty(HTMLMediaElement.prototype, "setSinkId");
@@ -1723,8 +1726,8 @@ describe("VoiceSession", () => {
         else speaker.resolve();
         await recovery;
         expect(kind === "input" ? session.state.selectedInputId : session.state.selectedOutputId).toBe("");
-        expect(session.issues.message("audioInput")).toBeNull();
-        expect(session.issues.message("audioOutput")).toBeNull();
+        expect(session.issues.problem("audioInput")).toBeNull();
+        expect(session.issues.problem("audioOutput")).toBeNull();
 
         // A successful switch must preserve a newer warning about the other route.
         const nextMicrophone = deferred<MediaStream>();
@@ -1739,10 +1742,8 @@ describe("VoiceSession", () => {
           nextMicrophone.resolve({ getTracks: () => [], getAudioTracks: () => [{}] } as unknown as MediaStream);
         else nextSpeaker.resolve();
         await switching;
-        expect(kind === "input" ? session.issues.message("audioOutput") : session.issues.message("audioInput")).toBe(
-          kind === "input"
-            ? "Speaker disconnected. Choose another speaker."
-            : "Microphone disconnected. Choose another microphone.",
+        expect(session.issues.problem(kind === "input" ? "audioOutput" : "audioInput")?.action).toBe(
+          kind === "input" ? "speakerDisconnected" : "microphoneDisconnected",
         );
       } finally {
         session.disconnect();
@@ -1983,7 +1984,7 @@ describe("VoiceSession", () => {
     expect(FakePeerConnection.last?.sender.replaceTrack).toHaveBeenCalledWith(outgoingMicrophoneTrack());
     expect(stop).toHaveBeenCalledOnce();
     expect(session.state.selectedInputId).toBe("");
-    expect(session.issues.message("audioInput")).toBeNull();
+    expect(session.issues.problem("audioInput")).toBeNull();
     session.disconnect();
   });
 
@@ -2000,7 +2001,7 @@ describe("VoiceSession", () => {
     await session.selectInputDevice("headset");
     expect(stop).not.toHaveBeenCalled();
     expect(session.state.selectedInputId).toBe("");
-    expect(session.issues.message("audioInput")).toContain("Permission denied");
+    expect(session.issues.problem("audioInput")?.action).toBe("microphoneSwitchFailed");
     expect(localStorage.getItem("gomode.voiceInputDevice")).toBeNull();
     expect(session.state.audioSwitching).toBeNull();
     session.disconnect();
@@ -2070,6 +2071,7 @@ describe("VoiceSession", () => {
           .mockResolvedValueOnce(stream(pendingTrack))
           .mockResolvedValue(stream(currentTrack));
         const session = createVoiceSession();
+        const currentWarning = voiceProblem("microphoneSwitchFailed", null);
         const entered = deferred<void>();
         const replacement = deferred<void>();
         let switching: Promise<void> | null = null;
@@ -2093,7 +2095,7 @@ describe("VoiceSession", () => {
           expect(outgoing.stop).not.toHaveBeenCalled();
           if (retirement === "replacement") {
             await session.connect();
-            session.issues.raise("audioInput", "Current microphone warning", null);
+            session.issues.raise("audioInput", currentWarning, null);
           } else if (retirement === "offline") {
             online = false;
             connection.dispatchEvent(new Event("change"));
@@ -2113,10 +2115,8 @@ describe("VoiceSession", () => {
           expect(gain.disconnect).toHaveBeenCalledOnce();
           expect(currentTrack.stop).not.toHaveBeenCalled();
           expect(session.state.selectedInputId).toBe("");
-          expect(session.issues.message("audioInput")).toBe(
-            retirement === "replacement" ? "Current microphone warning" : null,
-          );
-          expect(session.issues.message("connection")).toBeNull();
+          expect(session.issues.problem("audioInput")).toBe(retirement === "replacement" ? currentWarning : null);
+          expect(session.issues.problem("connection")).toBeNull();
         } finally {
           replacement.resolve();
           await switching;
@@ -2160,10 +2160,10 @@ describe("VoiceSession", () => {
         expect(pendingTrack.stop).toHaveBeenCalledOnce();
         expect(failedOutgoing.stop).toHaveBeenCalledOnce();
         expect(failedGain.disconnect).toHaveBeenCalledOnce();
-        expect(session.issues.message("audioInput")).toContain(`${failure} failed`);
+        expect(session.issues.problem("audioInput")?.action).toBe("microphoneSwitchFailed");
         expect(session.state.selectedInputId).toBe("");
         await session.selectInputDevice("headset");
-        expect(session.issues.message("audioInput")).toBeNull();
+        expect(session.issues.problem("audioInput")).toBeNull();
         expect(session.state.selectedInputId).toBe("headset");
         expect(oldTrack.stop).toHaveBeenCalledOnce();
         expect(pendingTrack.stop).toHaveBeenCalledOnce();
@@ -2255,7 +2255,7 @@ describe("VoiceSession", () => {
     expect(FakePeerConnection.instances).toHaveLength(0);
     expect(ticketRequests).toHaveLength(0);
     expect(session.state.connectStatus).toBeNull();
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
   });
 
   it("stops a late microphone stream after disconnect", async () => {
@@ -2273,7 +2273,7 @@ describe("VoiceSession", () => {
     expect(stop).toHaveBeenCalledOnce();
     expect(ticketRequests).toHaveLength(0);
     expect(session.state.connectStatus).toBeNull();
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
   });
 
   it("opens no control WebSocket for a ticket that arrives after disconnect", async () => {
@@ -2290,7 +2290,7 @@ describe("VoiceSession", () => {
     expect(FakeControlSocket.instances).toHaveLength(0);
     expect(session.state.connectStatus).toBeNull();
     expect(session.state.listening).toBe(false);
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
   });
 
   it("stops a device-switch microphone stream returned after disconnect", async () => {
@@ -2307,7 +2307,7 @@ describe("VoiceSession", () => {
 
     expect(stop).toHaveBeenCalledOnce();
     expect(session.state.connected).toBe(false);
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
   });
 
   it("mutes through a local tool without disconnecting or calling MCP", async () => {
@@ -2592,7 +2592,7 @@ describe("VoiceSession", () => {
       const current = FakeControlSocket.instances[1]!;
       current.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
       expect(session.state.connected).toBe(true);
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
       expect(retired.readyState).toBe(FakeControlSocket.CLOSED);
       expect(current.readyState).toBe(FakeControlSocket.OPEN);
     } finally {
@@ -2902,11 +2902,7 @@ describe("VoiceSession", () => {
     // The connection closed before its close event; without a resume token nothing can queue it.
     channel.readyState = FakeControlSocket.CLOSING;
     dispatchToolCall(channel, "delivery", "save");
-    await vi.waitFor(() =>
-      expect(session.issues.message("connection")).toBe(
-        "Couldn't deliver the action's result. Reconnect voice. The action may have completed; check before repeating it.",
-      ),
-    );
+    await vi.waitFor(() => expect(session.issues.problem("connection")?.action).toBe("toolResultDeliveryFailed"));
     expect(session.state.connected).toBe(false);
     expect(session.state.turnState).toBe(TurnStateIdle);
     expect(session.state.activeTool).toBeNull();
@@ -3047,7 +3043,7 @@ describe("VoiceSession", () => {
     channel.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: "session.ready" }) }));
     channel.readyState = FakeControlSocket.CLOSED;
     session.setServiceContext(new Map([["test://context", "private context"]]));
-    expect(session.issues.message("connection")).toBe("Couldn't send a voice message. Reconnect voice.");
+    expect(session.issues.problem("connection")?.action).toBe("messageDeliveryFailed");
     expect(session.state.connected).toBe(false);
     session.disconnect();
   });
@@ -3055,14 +3051,14 @@ describe("VoiceSession", () => {
   it("ends a failed session's route and gateway problems with it", async () => {
     const session = createVoiceSession({ chime: silentChime() });
     await session.connect();
-    session.issues.raise("audioOutput", "Speaker disconnected. Choose another speaker.", null);
-    session.issues.raise("gateway", "Streaming OutOfOrder support is unmeasured", null);
+    session.issues.raise("audioOutput", voiceProblem("speakerDisconnected", null), null);
+    session.issues.raise("gateway", voiceProblem("gatewayReported", null), null);
     FakeControlSocket.instances
       .at(-1)
       ?.onmessage?.(
         new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindError, message: "fatal failure" }) }),
       );
-    await vi.waitFor(() => expect(session.issues.message("connection")).toBe("fatal failure"));
+    await vi.waitFor(() => expect(session.issues.problem("connection")?.cause?.detail).toBe("fatal failure"));
     expect(session.issues.list().map((issue) => issue.key)).toEqual(["connection"]);
     session.disconnect();
   });
@@ -3073,8 +3069,8 @@ describe("VoiceSession", () => {
     try {
       vi.mocked(navigator.mediaDevices.enumerateDevices).mockRejectedValueOnce(new Error("Device list busy"));
       await session.enumerateDevices();
-      expect(session.issues.message("audioDevices")).toContain("Device list busy");
-      session.issues.raise("audioOutput", "Speaker disconnected. Choose another speaker.", null);
+      expect(session.issues.problem("audioDevices")?.action).toBe("audioDevicesFailed");
+      session.issues.raise("audioOutput", voiceProblem("speakerDisconnected", null), null);
       session.selectSpeechOutput("client");
       // The gateway microphone still needs the device list; the browser speaker owns no route.
       expect(session.issues.list().map((issue) => issue.key)).toEqual(["audioDevices"]);
@@ -3098,16 +3094,16 @@ describe("VoiceSession", () => {
         ?.onmessage?.(
           new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindError, message: failure }) }),
         );
-      await vi.waitFor(() => expect(session.issues.message("connection")).toBe(failure));
+      await vi.waitFor(() => expect(session.issues.problem("connection")?.cause?.detail).toBe(failure));
       expect(session.issues.list().map((issue) => issue.key)).toEqual(["connection"]);
     }
     await session.connect();
     // A retry keeps the failure listed until it succeeds.
-    expect(session.issues.message("connection")).toBe("second failure");
+    expect(session.issues.problem("connection")?.cause?.detail).toBe("second failure");
     FakeControlSocket.instances
       .at(-1)
       ?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
     session.disconnect();
   });
 
@@ -3153,9 +3149,9 @@ describe("VoiceSession", () => {
       }),
     );
     expect(session.state.connected).toBe(true);
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
     expect(session.state.activeTool).toBe("lookup");
-    expect(session.issues.message("gateway")).toBe("Streaming OutOfOrder support is unmeasured");
+    expect(session.issues.problem("gateway")?.cause?.detail).toBe("Streaming OutOfOrder support is unmeasured");
     expect(channel?.readyState).toBe(FakeControlSocket.OPEN);
     expect(channel?.close).not.toHaveBeenCalled();
     tool.resolve({ structuredContent: { answer: "late" } });
@@ -3255,7 +3251,7 @@ describe("VoiceSession", () => {
         : gatewayFetch(input, init);
     try {
       await session.connect();
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
       expect(ticketRequests[0]?.body).toMatchObject({ choiceID: "other" });
       expect(session.state.choiceIDs.webrtc).toBe("other");
     } finally {
@@ -3287,9 +3283,7 @@ describe("VoiceSession", () => {
     vi.useFakeTimers();
     try {
       await failMedia(session);
-      await vi.waitFor(() =>
-        expect(session.issues.message("choices")).toContain("Session voice choice is unavailable"),
-      );
+      await vi.waitFor(() => expect(session.issues.problem("choices")?.action).toBe("sessionChoiceUnavailable"));
       expect(ticketRequests).toHaveLength(1);
     } finally {
       session.disconnect();
@@ -3489,7 +3483,7 @@ describe("VoiceSession", () => {
     channel?.receive({ kind: MessageKindError, message: "session failed" });
 
     expect(channel?.close).toHaveBeenCalledWith(1000);
-    expect(session.issues.message("connection")).toBe("session failed");
+    expect(session.issues.problem("connection")?.cause?.detail).toBe("session failed");
     expect(session.state.connected).toBe(false);
     expect(channel?.readyState).toBe(FakeControlSocket.CLOSED);
     tool.resolve({ structuredContent: { answer: "late" } });
@@ -3511,10 +3505,8 @@ describe("VoiceSession", () => {
         channel.onopen?.();
         if (!answered) channel.receive({ kind: MessageKindPeerPlan, id: "plan-1", remote: "gateway" });
         await vi.advanceTimersByTimeAsync(15_000);
-        expect(session.issues.message("connection")).toBe(
-          answered
-            ? "Connection timed out — media did not connect (ICE new; gateway candidates: none)"
-            : "Connection timed out — server did not answer the media offer",
+        expect(session.issues.problem("connection")?.action).toBe(
+          answered ? "mediaNotConnected" : "connectionTimedOut",
         );
         expect(warn).toHaveBeenCalledWith("Voice media did not connect", expect.any(Object));
       } finally {
@@ -3634,7 +3626,7 @@ describe("VoiceSession", () => {
       expect(second.remoteDescriptions).toEqual([]);
       channel.receive({ kind: MessageKindPeerAnswer, planID: "plan-2", sdp: "second-answer" });
       await vi.waitFor(() => expect(second.remoteDescriptions).toEqual([{ type: "answer", sdp: "second-answer" }]));
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
     } finally {
       session.disconnect();
     }
@@ -3682,7 +3674,7 @@ describe("VoiceSession", () => {
     ok(channel);
     const peers = FakePeerConnection.instances.length;
     channel.receive({ kind: MessageKindPeerPlan, id: "plan-9", remote: "relay" });
-    await vi.waitFor(() => expect(session.issues.message("connection")).toBe("Unsupported voice media plan: relay"));
+    await vi.waitFor(() => expect(session.issues.problem("connection")?.action).toBe("connectionFailed"));
     expect(FakePeerConnection.instances).toHaveLength(peers);
   });
 
@@ -3816,7 +3808,7 @@ describe("VoiceSession", () => {
       expect(relayed()).toHaveLength(2);
       next.open();
       expect(next.send.mock.calls).toEqual([['{"n":4}']]);
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
     } finally {
       session.disconnect();
     }
@@ -3857,7 +3849,7 @@ describe("VoiceSession", () => {
       expect(closePeer).not.toHaveBeenCalled();
       channel.drop(1000);
       expect(closePeer).toHaveBeenCalled();
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
     } finally {
       session.disconnect();
     }
@@ -4007,9 +3999,7 @@ describe("VoiceSession", () => {
       try {
         await failMedia(session);
         if (row.browserError) {
-          await vi.waitFor(() =>
-            expect(session.issues.message("connection")).toContain("speaking voice is unavailable"),
-          );
+          await vi.waitFor(() => expect(session.issues.problem("connection")?.action).toBe("sessionVoiceUnavailable"));
           expect(ticketRequests).toHaveLength(1);
         } else {
           await vi.waitFor(() => expect(ticketRequests).toHaveLength(2));
@@ -4032,7 +4022,7 @@ describe("VoiceSession", () => {
     session.selectSpeakingVoice("Aoede");
     offeredVoices = ["Orus"];
     await session.connect();
-    expect(session.issues.message("connection")).toBeNull();
+    expect(session.issues.problem("connection")).toBeNull();
     expect(session.state.voiceName).toBe("");
     FakeControlSocket.instances[0]?.onopen?.();
     expect(JSON.parse(FakeControlSocket.instances[0]?.send.mock.calls[0]?.[0] as string).voice?.name).toBeUndefined();
@@ -4050,7 +4040,7 @@ describe("VoiceSession", () => {
     try {
       await session.connect();
       expect(ticketRequests).toHaveLength(0);
-      expect(session.issues.message("voiceName")).toBe("Voice storage unavailable");
+      expect(session.issues.problem("voiceName")?.action).toBe("speakingVoiceFailed");
       expect(session.state.voiceStatus).toBe("error");
     } finally {
       load.mockRestore();
@@ -4058,7 +4048,7 @@ describe("VoiceSession", () => {
     }
     await session.loadVoiceChoices();
     expect(session.state.voiceName).toBe("");
-    expect(session.issues.message("voiceName")).toBeNull();
+    expect(session.issues.problem("voiceName")).toBeNull();
   });
 
   it("saves a regional language and sends it to the gateway", async () => {
@@ -4165,7 +4155,7 @@ describe("VoiceSession", () => {
 
       await vi.advanceTimersByTimeAsync(15_000);
 
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
       ticket.resolve();
       await connect;
     } finally {
@@ -4193,13 +4183,13 @@ describe("VoiceSession", () => {
         );
         expect(session.state.connectStatus).toBe("Server is starting voice models…");
         expect(session.state.connected).toBe(false);
-        expect(session.issues.message("connection")).toBeNull();
+        expect(session.issues.problem("connection")).toBeNull();
       }
       channel?.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }));
       await vi.advanceTimersByTimeAsync(15000);
       expect(session.state.connected).toBe(true);
       expect(session.state.connectStatus).toBeNull();
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
     } finally {
       session.disconnect();
       vi.useRealTimers();
@@ -4359,12 +4349,12 @@ describe("voice network recovery", () => {
       // The connection closed before its close event; a session without a resume token cannot queue.
       channel.readyState = FakeControlSocket.CLOSING;
       session.setServiceContext(new Map([["test://context", "context"]]));
-      const failure = session.issues.message("connection");
-      expect(failure).toContain("Reconnect voice");
+      const failure = session.issues.problem("connection");
+      expect(failure?.action).toBe("messageDeliveryFailed");
       expect(warning).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(PEER_RECOVERY_MS);
       expect(FakePeerConnection.instances).toHaveLength(1);
-      expect(session.issues.message("connection")).toBe(failure);
+      expect(session.issues.problem("connection")).toBe(failure);
       expect(session.state.connected).toBe(false);
     } finally {
       session.disconnect();
@@ -4484,7 +4474,7 @@ describe("voice network recovery", () => {
       triggerIceState("failed");
       await vi.advanceTimersByTimeAsync(60_000);
       expect(FakePeerConnection.instances).toHaveLength(1);
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
       expect(session.state.connectStatus).toContain("Waiting for network");
       online = true;
       connection.dispatchEvent(new Event("change"));
@@ -4528,7 +4518,7 @@ describe("voice network recovery", () => {
       expect(stop).toHaveBeenCalledOnce();
       expect(ticketRequests).toHaveLength(0);
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
     } finally {
       session.disconnect();
       vi.useRealTimers();
@@ -4554,13 +4544,13 @@ describe("voice network recovery", () => {
       await vi.waitFor(() => expect(FakePeerConnection.instances).toHaveLength(4));
 
       // Each replacement fails as soon as it has a peer connection, before its setup timeout.
-      for (let i = 0; i < 40 && session.issues.message("connection") === null; i++) {
+      for (let i = 0; i < 40 && session.issues.problem("connection") === null; i++) {
         const peers = FakePeerConnection.instances.length;
         await failMedia(session);
         for (let waited = 0; waited < 30_000 && FakePeerConnection.instances.length === peers; waited += 500)
           await vi.advanceTimersByTimeAsync(500);
       }
-      expect(session.issues.message("connection")).toBe("Voice connection lost; stopped reconnecting after 5 minutes");
+      expect(session.issues.problem("connection")?.action).toBe("connectionLost");
       expect(FakePeerConnection.instances.length).toBeLessThan(25);
     } finally {
       session.disconnect();
@@ -4582,7 +4572,7 @@ describe("voice network recovery", () => {
       await vi.waitFor(() => expect(FakePeerConnection.instances).toHaveLength(2));
       ready();
       await vi.advanceTimersByTimeAsync(0);
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
       // The loss is reported PEER_RECOVERY_MS after media fails, still within the stable period.
       await vi.advanceTimersByTimeAsync(9_000);
       expect(session.state.conversationActive).toBe(true);
@@ -4597,7 +4587,7 @@ describe("voice network recovery", () => {
       await vi.advanceTimersByTimeAsync(30_000);
       await failMedia(session);
       await vi.waitFor(() => expect(FakePeerConnection.instances).toHaveLength(4));
-      expect(session.issues.message("connection")).toBeNull();
+      expect(session.issues.problem("connection")).toBeNull();
       expect(session.state.conversationActive).toBe(true);
       session.disconnect();
       expect(session.state.conversationActive).toBe(false);

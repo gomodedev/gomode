@@ -7,7 +7,8 @@ import { createEffect, createSignal, onCleanup } from "solid-js";
 import { expect, vi } from "../tests/expect";
 import { deferred } from "../tests/deferred";
 import { FakeAudioContext } from "../tests/thinking-audio";
-import { defaultVoiceMessages } from "./VoiceMessages";
+import { defaultVoiceMessages, type VoiceMessages } from "./VoiceMessages";
+import { voiceMessages as germanVoiceMessages } from "./voiceMessages/de";
 import BrowserVoiceShell, { type BrowserVoiceShellProps } from "./BrowserVoiceShell";
 import { HostModeProvider } from "./HostMode";
 import {
@@ -18,6 +19,7 @@ import {
 import { mcpClient } from "./McpClient";
 import { voiceSession } from "./VoiceSession";
 import { voiceIssues } from "./VoiceIssues";
+import { FrontendVoiceContextConflict } from "./FrontendVoiceContext";
 
 const originalFetch = globalThis.fetch;
 let owner: FrontendPreparation;
@@ -30,14 +32,10 @@ const manifest = {
 function mount(
   preparation: () => FrontendPreparationScope,
   options?: Partial<
-    Pick<
-      BrowserVoiceShellProps,
-      "authorize" | "mcpEndpoint" | "gatewayHeaders" | "messages" | "setupFailed" | "children"
-    >
+    Pick<BrowserVoiceShellProps, "authorize" | "mcpEndpoint" | "gatewayHeaders" | "messages" | "children">
   >,
 ) {
-  // Rest copies would freeze a getter, so setupFailed stays read through options.
-  const { children, setupFailed: _setupFailed, ...configuration } = options ?? {};
+  const { children, ...configuration } = options ?? {};
   return render(() => (
     <Router
       root={() => (
@@ -48,7 +46,6 @@ function mount(
             toolGroup="items"
             clientName="example-web"
             preparation={preparation()}
-            setupFailed={options?.setupFailed ?? "Voice setup unavailable."}
             {...configuration}
           >
             {children ?? (() => <div data-testid="voice-runtime">Runtime mounted</div>)}
@@ -297,7 +294,7 @@ it("aborts old discovery and cannot configure old MCP clients after scope replac
   expect(request.mock.calls[0]?.[0]).toBe("/mcp");
 });
 
-it("ignores discovery completing after disposal and lists the host's setup message, logging its cause", async () => {
+it("ignores discovery completing after disposal and lists the setup problem with its cause, logging it", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const delayed = deferred<Response>();
   globalThis.fetch = vi.fn<typeof globalThis.fetch>().mockReturnValue(delayed.promise);
@@ -310,8 +307,11 @@ it("ignores discovery completing after disposal and lists the host's setup messa
   expect(screen.queryByTestId("voice-runtime")).toBeNull();
   globalThis.fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ service: "wrong" }));
   mount(() => scope);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Voice setup unavailable.");
-  expect(voiceIssues.message("setup")).toBe("Voice setup unavailable.");
+  expect(await screen.findByRole("alert")).toHaveTextContent(defaultVoiceMessages.setupFailed);
+  expect(voiceIssues.problem("setup")).toEqual({
+    action: "setupFailed",
+    cause: { cause: "invalidResponse", retryAfterSeconds: null, detail: null },
+  });
   expect(errors).toHaveBeenCalledOnce();
   expect(errors.mock.calls[0]?.[1]).toBeInstanceOf(Error);
 });
@@ -564,6 +564,27 @@ it("renders one native advisory and shares keyboard-retry work without loading b
   });
 });
 
+it("words a context timeout with its cause and a concurrent update as its own problem", async () => {
+  window.history.replaceState({}, "", "/?goModeHost=1");
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const publish = vi.fn(async () => {});
+  publish.mockRejectedValueOnce(new DOMException("late", "TimeoutError"));
+  publish.mockRejectedValueOnce(new FrontendVoiceContextConflict());
+  scope = owner.createScope({ selection: () => "selected", createPublisher: () => ({ publish, dispose() {} }) });
+  scope.setTools([]);
+  scope.setDataReady(true);
+  mount(() => scope);
+  await expect(scope.prepareSession("native", new AbortController().signal)).rejects.toThrow();
+  await waitFor(() =>
+    expect(voiceIssues.problem("context")).toEqual({
+      action: "contextUnavailable",
+      cause: { cause: "timeout", retryAfterSeconds: null, detail: null },
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(voiceIssues.problem("context")).toEqual({ action: "contextChanged", cause: null }));
+});
+
 it("lists setup and context problems together before the runtime loads, and hands them to the overlay", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const publish = vi.fn(async () => {});
@@ -582,20 +603,23 @@ it("lists setup and context problems together before the runtime loads, and hand
   const items = () => screen.queryAllByRole("listitem").map((item) => item.textContent);
   await waitFor(() => expect(items()).toHaveLength(2));
   expect(items()).toEqual(
-    expect.arrayContaining([`${defaultVoiceMessages.contextUnavailable}Retry`, "Voice setup unavailable.Retry"]),
+    expect.arrayContaining([
+      `${defaultVoiceMessages.contextUnavailable}Retry`,
+      expect.stringMatching(new RegExp(`^${defaultVoiceMessages.setupFailed}.*Retry$`)),
+    ]),
   );
   expect(screen.getAllByRole("alert")).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Connect voice assistant" })).toBeNull();
   const retrySetup = screen
     .getAllByRole("listitem")
-    .find((item) => item.textContent?.startsWith("Voice setup unavailable."));
+    .find((item) => item.textContent?.startsWith(defaultVoiceMessages.setupFailed));
   fireEvent.click(within(retrySetup!).getByRole("button", { name: "Retry" }));
   await screen.findByTestId("voice-runtime");
   // The overlay lists the remaining context problem, and the shell's list is gone.
   expect(screen.getByRole("button", { name: "Connect voice assistant" })).toBeInTheDocument();
   expect(screen.getAllByRole("alert")).toHaveLength(1);
   expect(screen.getByRole("alert")).toHaveTextContent(defaultVoiceMessages.contextUnavailable);
-  expect(screen.queryByText("Voice setup unavailable.")).toBeNull();
+  expect(screen.queryByText(defaultVoiceMessages.setupFailed, { exact: false })).toBeNull();
   expect(errors).toHaveBeenCalledExactlyOnceWith("Voice setup failed", expect.any(Error));
   expect(warning).toHaveBeenCalledExactlyOnceWith("Voice context operation failed", {
     operation: "publish",
@@ -603,24 +627,22 @@ it("lists setup and context problems together before the runtime loads, and hand
   });
 });
 
-it("follows the host's setup text and restores focus after the X", async () => {
+it("words a setup network failure in the host's current catalog and restores focus after the X", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-  globalThis.fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error("Discovery unavailable"));
+  globalThis.fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new TypeError("Failed to fetch"));
   scope.setTools([]);
   scope.setDataReady(true);
-  const [text, setText] = createSignal("Voice setup unavailable.");
-  mount(() => scope, {
-    get setupFailed() {
-      return text();
-    },
-  });
-  expect(await screen.findByRole("alert")).toHaveTextContent("Voice setup unavailable.");
-  setText("Sprachsteuerung nicht verfügbar.");
-  expect(screen.getByRole("alert")).toHaveTextContent("Sprachsteuerung nicht verfügbar.");
+  const [catalog, setCatalog] = createSignal<VoiceMessages>(defaultVoiceMessages);
+  mount(() => scope, { messages: catalog });
+  expect(await screen.findByRole("alert")).toHaveTextContent(defaultVoiceMessages.errorNetwork);
+  setCatalog(germanVoiceMessages);
+  expect(screen.getByRole("alert")).toHaveTextContent(germanVoiceMessages.setupFailed);
+  expect(screen.getByRole("alert")).toHaveTextContent(germanVoiceMessages.errorNetwork);
+  expect(screen.getByRole("alert")).not.toHaveTextContent("Failed to fetch");
   const link = screen.getByRole("link", { name: "Native mode" });
   link.focus();
-  screen.getByRole("button", { name: "Dismiss errors" }).focus();
-  fireEvent.click(screen.getByRole("button", { name: "Dismiss errors" }));
+  screen.getByRole("button", { name: germanVoiceMessages.dismissErrors }).focus();
+  fireEvent.click(screen.getByRole("button", { name: germanVoiceMessages.dismissErrors }));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(link).toHaveFocus();
   expect(errors).toHaveBeenCalledExactlyOnceWith("Voice setup failed", expect.any(Error));

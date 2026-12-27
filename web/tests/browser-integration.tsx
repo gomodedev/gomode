@@ -17,13 +17,7 @@ if (root)
       <Router
         root={() => (
           <HostModeProvider>
-            <BrowserVoiceShell
-              service="example"
-              toolGroup="items"
-              clientName="example-web"
-              preparation={scope}
-              setupFailed="Voice setup unavailable."
-            />
+            <BrowserVoiceShell service="example" toolGroup="items" clientName="example-web" preparation={scope} />
           </HostModeProvider>
         )}
       />

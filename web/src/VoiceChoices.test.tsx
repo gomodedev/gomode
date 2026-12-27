@@ -231,14 +231,16 @@ describe("voice choices", () => {
     await readyModel();
     const user = userEvent.setup();
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage unavailable");
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
       await user.click(screen.getByRole("radio", { name: "All-in-one" }));
     } finally {
       save.mockRestore();
     }
-    expect(screen.getByRole("radiogroup", { name: "Voice setup" })).toHaveAccessibleDescription("Storage unavailable");
+    expect(screen.getByRole("radiogroup", { name: "Voice setup" })).toHaveAccessibleDescription(
+      "Could not save the setting. Browser storage is unavailable.",
+    );
     await user.click(chip(chips("Recognition"), "model:asr-b"));
     expect(voiceSession.state.speechModelIDs.input).toBe("asr-b");
     expect(screen.queryByRole("alert")).toBeNull();
@@ -264,7 +266,7 @@ describe("voice choices", () => {
         await waitFor(() => expect(requests).toBe(2));
         settings.resolve(new Response(JSON.stringify(independent)));
         await waitFor(() => expect(voiceSession.state.choicesStatus).toBe("idle"));
-        expect(voiceSession.issues.message("choices")).toBeNull();
+        expect(voiceSession.issues.problem("choices")).toBeNull();
         if (outcome === "cancel") voiceSession.disconnect();
         connection.resolve(
           outcome === "failure" ? new Response(null, { status: 503 }) : new Response(JSON.stringify(independent)),
@@ -275,7 +277,7 @@ describe("voice choices", () => {
         expect(checkedValue(await readyModel())).toBe("first");
         expect(screen.getByRole("radio", { name: "All-in-one" })).toBeEnabled();
         expect(allDisabled(chips("Recognition"))).toBe(false);
-        expect(voiceSession.issues.message("choices")).toBeNull();
+        expect(voiceSession.issues.problem("choices")).toBeNull();
         expect(screen.queryByRole("status")).toBeNull();
       } finally {
         audio.mockRestore();
@@ -337,12 +339,12 @@ describe("voice choices", () => {
     expect(checkedValue(select)).toBe("model:asr-a");
     expect(select).not.toHaveAttribute("aria-describedby");
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage unavailable");
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
       await userEvent.setup().click(chip(select, "model:asr-b"));
       expect(checkedValue(select)).toBe("model:asr-a");
-      expect(select).toHaveAccessibleDescription("Storage unavailable");
+      expect(select).toHaveAccessibleDescription("Could not save the setting. Browser storage is unavailable.");
     } finally {
       save.mockRestore();
     }
@@ -361,14 +363,14 @@ describe("voice choices", () => {
     expect(recognition).not.toHaveAttribute("aria-describedby");
     expect(model).not.toHaveAttribute("aria-describedby");
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage unavailable");
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
       await userEvent.setup().click(chip(recognition, "model:asr-b"));
     } finally {
       save.mockRestore();
     }
-    expect(recognition).toHaveAccessibleDescription("Storage unavailable");
+    expect(recognition).toHaveAccessibleDescription("Could not save the setting. Browser storage is unavailable.");
     expect(speech).toHaveAccessibleDescription(/no speech models/);
     expect(model).not.toHaveAttribute("aria-describedby");
     expect(screen.getAllByRole("alert")).toHaveLength(2);
@@ -429,7 +431,7 @@ describe("voice choices", () => {
           new Response(JSON.stringify({ ...independent, choices: [{ id: "a", label: "A", transports }] }));
         await session.loadVoiceChoices();
         expect(session.state.choicesStatus).toBe("error");
-        expect(session.issues.message("choices")).toContain("invalid choices");
+        expect(session.issues.problem("choices")?.cause?.cause).toBe("invalidResponse");
       }
     } finally {
       session.disconnect();
@@ -506,7 +508,7 @@ describe("voice choices", () => {
       ]) {
         globalThis.fetch = async () => new Response(JSON.stringify({ ...independent, recognitionModels }));
         await session.loadVoiceChoices();
-        expect(session.issues.message("choices")).toContain("invalid choices");
+        expect(session.issues.problem("choices")?.cause?.cause).toBe("invalidResponse");
       }
     } finally {
       session.disconnect();
@@ -546,7 +548,7 @@ describe("voice choices", () => {
       await voiceSession.loadVoiceChoices();
       expect(voiceSession.state.choicesStatus).toBe(row.error === "catalog" ? "error" : "ready");
       if (row.error === "catalog") return;
-      expect(voiceSession.issues.message("voiceName")).toBeNull();
+      expect(voiceSession.issues.problem("voiceName")).toBeNull();
       expect(voiceSession.state.voiceName).toBe(row.voice);
     });
   }
@@ -583,9 +585,7 @@ describe("voice choices", () => {
     await voiceSession.loadVoiceChoices();
     voiceSession.selectSpeechOutput("client");
     expect(voiceSession.compatibleChoices).toEqual([]);
-    expect(voiceSession.issues.message("choices")).toContain(
-      "does not support the selected recognition and speech output",
-    );
+    expect(voiceSession.issues.problem("choices")?.action).toBe("modelUnsupportsSpeech");
   });
 
   it("persists the provider-default selection across catalog updates", async () => {
@@ -615,7 +615,7 @@ describe("voice choices", () => {
     const restored = createVoiceSession();
     await restored.loadVoiceChoices();
     expect(restored.state.voiceName).toBe("");
-    expect(restored.issues.message("voiceName")).toBeNull();
+    expect(restored.issues.problem("voiceName")).toBeNull();
   });
 
   it("restores each setup and its parts model after reload and gateway replacement", async () => {
@@ -759,7 +759,8 @@ describe("voice choices", () => {
       this: Storage,
       key: string,
     ) {
-      if (key.startsWith("gomode.speakingVoice.")) throw new Error("Voice storage unavailable");
+      if (key.startsWith("gomode.speakingVoice."))
+        throw new DOMException("Voice storage unavailable", "QuotaExceededError");
       return read.call(this, key);
     });
     const prepare = vi.spyOn(voiceSession, "prepareAudio").mockImplementation(() => {});
@@ -768,10 +769,10 @@ describe("voice choices", () => {
       await readyModel();
       expect(screen.getByRole("combobox", { name: "Speaking voice" })).toBeDisabled();
       expect(screen.getByRole("combobox", { name: "Speaking voice" })).toHaveAccessibleDescription(
-        "Voice storage unavailable",
+        "Could not read the saved speaking voice. Browser storage is unavailable.",
       );
       await voiceSession.connect();
-      expect(voiceSession.issues.message("voiceName")).toBe("Voice storage unavailable");
+      expect(voiceSession.issues.problem("voiceName")?.action).toBe("speakingVoiceFailed");
       load.mockRestore();
       await userEvent.setup().click(screen.getByRole("button", { name: "Retry loading voice choices" }));
       await waitFor(() => expect(screen.getByRole("combobox", { name: "Speaking voice" })).toBeEnabled());
@@ -793,14 +794,14 @@ describe("voice choices", () => {
     render(() => <VoiceSettings />);
     await readyModel();
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Voice write failed");
+      throw new DOMException("Voice write failed", "QuotaExceededError");
     });
     try {
       await userEvent.setup().selectOptions(screen.getByRole("combobox", { name: "Speaking voice" }), "Aoede");
       expect(voiceSession.state.voiceName).toBe("");
       expect(screen.getByRole("combobox", { name: "Speaking voice" })).toHaveValue("");
       expect(screen.getByRole("combobox", { name: "Speaking voice" })).toHaveAccessibleDescription(
-        "Voice write failed",
+        "Could not save the setting. Browser storage is unavailable.",
       );
     } finally {
       save.mockRestore();
@@ -840,7 +841,10 @@ describe("voice choices", () => {
       globalThis.fetch = async () => new Response(JSON.stringify({ choices: metadata.choices, defaults }));
       await voiceSession.loadVoiceChoices();
       expect(voiceSession.state.choicesStatus).toBe("error");
-      expect(voiceSession.issues.message("choices")).toBe("The voice gateway returned invalid choices");
+      expect(voiceSession.issues.problem("choices")).toMatchObject({
+        action: "choicesFailed",
+        cause: { cause: "invalidResponse" },
+      });
     }
   });
 
@@ -869,7 +873,9 @@ describe("voice choices", () => {
     expect(screen.queryByRole("radiogroup", { name: /^(Model|Language model)$/ })).toBeNull();
     expect(screen.getByRole("radio", { name: "Separate stages" })).toBeDisabled();
     rejectRequest(new Error("Gateway offline"));
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Voice gateway unreachable."));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("Could not load voice choices. Check your connection."),
+    );
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: /^(Model|Language model)$/ })).toBeNull();
@@ -921,16 +927,21 @@ describe("voice choices", () => {
       this: Storage,
       key: string,
     ) {
-      if (key === "gomode.voiceChoice.https://voice.example.text") throw new Error("Storage unavailable");
+      if (key === "gomode.voiceChoice.https://voice.example.text")
+        throw new DOMException("Storage unavailable", "QuotaExceededError");
       return read.call(this, key);
     });
     try {
       render(() => <VoiceSettings />);
-      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Storage unavailable"));
+      await waitFor(() =>
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          "Could not load voice choices. Browser storage is unavailable.",
+        ),
+      );
       expect(screen.queryByRole("radiogroup", { name: "Language model" })).toBeNull();
       expect(screen.getByRole("button", { name: "Retry loading voice choices" })).toBeEnabled();
       await voiceSession.connect();
-      expect(voiceSession.issues.message("voiceName")).toBe("Storage unavailable");
+      expect(voiceSession.issues.problem("voiceName")?.action).toBe("speakingVoiceFailed");
       load.mockRestore();
       await userEvent.setup().click(screen.getByRole("button", { name: "Retry loading voice choices" }));
       const select = await readyModel();
@@ -979,7 +990,7 @@ describe("voice choices", () => {
     });
     const stored = localStorage.getItem("gomode.voiceSetup.https://voice.example");
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage unavailable");
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
       await userEvent.setup().click(screen.getByRole("radio", { name: "Separate stages" }));
@@ -993,7 +1004,7 @@ describe("voice choices", () => {
       ).toBe(before);
       expect(localStorage.getItem("gomode.voiceSetup.https://voice.example")).toBe(stored);
       expect(screen.getByRole("radiogroup", { name: "Voice setup" })).toHaveAccessibleDescription(
-        "Storage unavailable",
+        "Could not save the setting. Browser storage is unavailable.",
       );
       expect(screen.getByRole("radio", { name: "All-in-one" })).toBeChecked();
       expect(screen.getByRole("radio", { name: "Separate stages" })).not.toBeChecked();

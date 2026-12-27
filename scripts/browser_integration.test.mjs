@@ -94,11 +94,15 @@ test("SDK exports require an explicit protocol version", () => {
   }
 });
 
-test("shared voice catalogs have no runtime or UI dependency", async () => {
+test("shared voice and error catalogs have no runtime or UI dependency", async () => {
   const result = await build({
     absWorkingDir: root,
     entryPoints: [
+      "web/src/ErrorMessages.ts",
       "web/src/VoiceMessages.ts",
+      "web/src/errorMessages/de.ts",
+      "web/src/errorMessages/es.ts",
+      "web/src/errorMessages/fr.ts",
       "web/src/voiceMessages/de.ts",
       "web/src/voiceMessages/es.ts",
       "web/src/voiceMessages/fr.ts",
@@ -110,7 +114,11 @@ test("shared voice catalogs have no runtime or UI dependency", async () => {
     metafile: true,
   });
   assert.deepEqual(Object.keys(result.metafile.inputs).sort(), [
+    "web/src/ErrorMessages.ts",
     "web/src/VoiceMessages.ts",
+    "web/src/errorMessages/de.ts",
+    "web/src/errorMessages/es.ts",
+    "web/src/errorMessages/fr.ts",
     "web/src/voiceMessages/de.ts",
     "web/src/voiceMessages/es.ts",
     "web/src/voiceMessages/fr.ts",

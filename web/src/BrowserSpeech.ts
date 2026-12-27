@@ -1,5 +1,8 @@
 // Browser recognition and synthesis with platform-specific utterance and restart handling.
 
+import type { ErrorCause, ErrorDescription } from "./Errors";
+import { voiceProblem, type VoiceProblem } from "./VoiceIssues";
+
 /** Match a browser voice to a language without restricting its region. */
 export function browserVoiceMatchesLanguage(voice: SpeechSynthesisVoice, languageTag: string): boolean {
   return voice.lang.toLowerCase().split(/[-_]/u)[0] === languageTag.toLowerCase().split(/[-_]/u)[0];
@@ -52,13 +55,31 @@ export function browserSpeechAvoidsChimes(): boolean {
   );
 }
 
+// Web Speech reports failures as error codes rather than exceptions.
+function speechError(code: string): ErrorDescription {
+  const cause: ErrorCause =
+    code === "network"
+      ? "network"
+      : code === "not-allowed" || code === "service-not-allowed"
+        ? "permission"
+        : code === "audio-capture" || code === "audio-busy"
+          ? "device"
+          : code === "language-not-supported" ||
+              code === "language-unavailable" ||
+              code === "synthesis-unavailable" ||
+              code === "voice-unavailable"
+            ? "unsupported"
+            : "unexpected";
+  return { cause, retryAfterSeconds: null, detail: null };
+}
+
 interface SpeechCallbacks {
   nextSpeech(): string | null;
   listening(value: boolean): void;
   speaking(value: boolean): void;
   interim(text: string): void;
   final(text: string): void;
-  error(message: string, permissionDenied?: boolean): void;
+  error(problem: VoiceProblem, permissionDenied: boolean): void;
 }
 
 export class BrowserSpeech {
@@ -100,7 +121,7 @@ export class BrowserSpeech {
         this.abortTimer = null;
         if (!this.disposed && this.recognition === recognition) {
           this.wantsListening = false;
-          this.callbacks.error("Browser speech did not stop. Retry or use gateway recognition.");
+          this.callbacks.error(voiceProblem("browserSpeechDidNotStop", null), false);
         }
       }, 5000);
       recognition.abort();
@@ -180,7 +201,7 @@ export class BrowserSpeech {
       utterance.onerror = (event) => {
         if (this.utterance !== utterance || this.disposed) return;
         this.stopSpeaking();
-        this.callbacks.error(`Browser speech synthesis failed: ${event.error}`);
+        this.callbacks.error({ action: "browserSynthesisFailed", cause: speechError(event.error) }, false);
       };
       this.callbacks.speaking(true);
       // Starting capture from the callback can fail and revoke this playback.
@@ -188,7 +209,7 @@ export class BrowserSpeech {
       window.speechSynthesis.speak(utterance);
     } catch (error) {
       this.stopSpeaking();
-      this.callbacks.error(`Browser speech synthesis failed: ${String(error)}`);
+      this.callbacks.error(voiceProblem("browserSynthesisFailed", error), false);
     }
   }
 
@@ -210,7 +231,7 @@ export class BrowserSpeech {
   private startRecognition(): void {
     const Constructor = recognitionConstructor();
     if (Constructor === null) {
-      this.callbacks.error("Browser speech recognition is unavailable. Use gateway recognition.");
+      this.callbacks.error(voiceProblem("browserRecognitionUnavailable", null), false);
       return;
     }
     const recognition = new Constructor();
@@ -282,7 +303,10 @@ export class BrowserSpeech {
       if (this.recognition !== recognition || !this.accepting || !this.wantsListening) return;
       if (event.error === "no-speech") return;
       this.stopListening();
-      this.callbacks.error(`Browser speech recognition failed: ${event.error}`, event.error === "not-allowed");
+      this.callbacks.error(
+        { action: "browserRecognitionFailed", cause: speechError(event.error) },
+        event.error === "not-allowed",
+      );
     };
     recognition.onend = () => {
       if (this.recognition !== recognition) return;
@@ -308,14 +332,14 @@ export class BrowserSpeech {
     this.startupTimer = setTimeout(() => {
       if (this.recognition !== recognition || !this.wantsListening) return;
       this.stopListening();
-      this.callbacks.error("Browser speech did not start. Retry or use gateway recognition.");
+      this.callbacks.error(voiceProblem("browserSpeechDidNotStart", null), false);
     }, 5000);
     try {
       recognition.start();
     } catch (error) {
       this.recognition = null;
       this.stopListening();
-      this.callbacks.error(error instanceof Error ? error.message : "Could not start browser speech");
+      this.callbacks.error(voiceProblem("browserSpeechDidNotStart", error), false);
     }
   }
 

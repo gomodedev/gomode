@@ -1,5 +1,9 @@
 // Measures live microphone audio on a speech-sensitive scale, with gesture-owned Web Audio activation.
 
+import { voiceProblem, type VoiceProblem } from "./VoiceIssues";
+
+const PAUSED = voiceProblem("micLevelPaused", null);
+
 // Match the native meter: -60 dBFS is silence; -12 dBFS reaches full height.
 export function microphoneLevelFromRms(rms: number): number {
   return Number.isFinite(rms) && rms > 0 ? Math.max(0, Math.min(1, (20 * Math.log10(rms) + 60) / 48)) : 0;
@@ -14,7 +18,7 @@ export class MicrophoneLevel {
 
   constructor(
     private readonly onLevel: (level: number) => void,
-    private readonly onError: (error: string | null) => void,
+    private readonly onError: (problem: VoiceProblem | null) => void,
   ) {}
 
   // Invoke synchronously in the activation event, before discovery or permission awaits.
@@ -24,7 +28,7 @@ export class MicrophoneLevel {
       const context = (this.context ??= new AudioContext());
       context.onstatechange = () => {
         if (this.context === context && this.analyser !== null) {
-          this.onError(context.state === "running" ? null : "Microphone level meter is paused.");
+          this.onError(context.state === "running" ? null : PAUSED);
           if (context.state !== "running") this.onLevel(0);
         }
       };
@@ -34,14 +38,14 @@ export class MicrophoneLevel {
           // Activation alone cannot repair a failed capture graph. Its error
           // stays visible until start() successfully installs an analyser.
           if (this.context === context && this.activation === activation && this.analyser !== null)
-            this.onError(context.state === "running" ? null : "Microphone level meter is paused.");
+            this.onError(context.state === "running" ? null : PAUSED);
         })
         .catch((error: unknown) => {
           if (this.context === context && this.activation === activation)
-            this.onError(`Microphone level meter unavailable: ${String(error)}`);
+            this.onError(voiceProblem("micLevelFailed", error));
         });
     } catch (error) {
-      this.onError(`Microphone level meter unavailable: ${String(error)}`);
+      this.onError(voiceProblem("micLevelFailed", error));
       return Promise.resolve();
     }
   }
@@ -57,7 +61,7 @@ export class MicrophoneLevel {
       analyser.fftSize = 1024;
       this.source = context.createMediaStreamSource(stream);
       this.source.connect(analyser);
-      this.onError(context.state === "running" ? null : "Microphone level meter is paused.");
+      this.onError(context.state === "running" ? null : PAUSED);
       const samples = new Float32Array(analyser.fftSize);
       const poll = () => {
         if (this.analyser !== analyser) return;
@@ -74,7 +78,7 @@ export class MicrophoneLevel {
       this.frame = requestAnimationFrame(poll);
     } catch (error) {
       this.stop(true);
-      this.onError(`Microphone level meter unavailable: ${String(error)}`);
+      this.onError(voiceProblem("micLevelFailed", error));
     }
   }
 

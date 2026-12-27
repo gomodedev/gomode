@@ -8,6 +8,7 @@ import type {
   ServerDiscoverResult,
 } from "../../sdk/mcp/ts/v1/types.gen";
 import { readMcpNotificationStream } from "./McpEvents";
+import { HttpStatusError, InvalidResponseError } from "./Errors";
 import { NetworkRequestError, observeNetworkChanges } from "./NetworkChanges";
 import {
   MODEL_CONTEXT_META_KEY,
@@ -60,29 +61,6 @@ export function configureMcpClient(
   _toolCache.clear();
 }
 
-/** An MCP request the server answered with an HTTP error status. */
-export class McpHttpError extends Error {
-  readonly status: number;
-  /** How long the server's Retry-After header asks to wait, or null without a valid one. */
-  readonly retryAfterMs: number | null;
-
-  constructor(method: string, resp: Response) {
-    super(`MCP ${method} returned HTTP ${resp.status}`);
-    this.name = "McpHttpError";
-    this.status = resp.status;
-    this.retryAfterMs = retryAfterMs(resp.headers.get("Retry-After"), Date.now());
-  }
-}
-
-// A Retry-After value of delay seconds or an HTTP date, as milliseconds from now.
-function retryAfterMs(value: string | null, now: number): number | null {
-  if (value === null) return null;
-  const trimmed = value.trim();
-  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
-  const date = Date.parse(trimmed);
-  return Number.isNaN(date) ? null : Math.max(0, date - now);
-}
-
 /** The first retry waits this long; each later one MCP_RETRY_FACTOR times longer. */
 const MCP_RETRY_BASE_MS = 2000;
 const MCP_RETRY_FACTOR = 1.5;
@@ -102,7 +80,7 @@ export class McpRetryBackoff {
     if (this.failures >= MCP_MAX_RETRIES) return null;
     const delay = MCP_RETRY_BASE_MS * MCP_RETRY_FACTOR ** this.failures;
     this.failures++;
-    const requested = error instanceof McpHttpError ? (error.retryAfterMs ?? 0) : 0;
+    const requested = error instanceof HttpStatusError ? (error.retryAfterMs ?? 0) : 0;
     // setTimeout overflows past 2^31 - 1 ms and would fire at once.
     return Math.min(Math.max(delay, requested), 2 ** 31 - 1);
   }
@@ -180,7 +158,7 @@ async function mcpRequest(
     }),
     signal: opts.signal,
   });
-  if (!resp.ok) throw new McpHttpError(method, resp);
+  if (!resp.ok) throw new HttpStatusError(`MCP ${method}`, resp.status, resp.headers.get("Retry-After"));
   let rpc: { result?: unknown; error?: { code: number; message: string } };
   try {
     const decoded: unknown = await resp.json();
@@ -206,7 +184,9 @@ async function mcpRequest(
   } catch (cause) {
     if (opts.signal?.aborted || (cause instanceof Error && cause.name === "AbortError")) throw cause;
     console.warn("Invalid MCP response", cause);
-    throw new Error("Service returned an invalid MCP response. The request outcome is unknown.", { cause });
+    throw new InvalidResponseError("Service returned an invalid MCP response. The request outcome is unknown.", {
+      cause,
+    });
   }
   if (opts.signal?.aborted) throw new DOMException("Resource request retired", "AbortError");
   if (rpc.error) throw Object.assign(new Error(rpc.error.message), { code: rpc.error.code });
@@ -560,7 +540,7 @@ function subscribeMcpResources(
         return;
       }
       if (!resp.ok || resp.body === null) {
-        scheduleRetry(new McpHttpError("subscriptions/listen", resp));
+        scheduleRetry(new HttpStatusError("MCP subscriptions/listen", resp.status, resp.headers.get("Retry-After")));
         return;
       }
       let acknowledged = false;

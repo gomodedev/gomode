@@ -83,14 +83,14 @@ describe("VoiceSettings", () => {
     voiceSession.selectSpeechOutput("client");
     render(() => <VoiceSettings />);
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage unavailable");
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
       const speed = screen.getByRole("combobox", { name: "Speaking speed" });
       await user.selectOptions(speed, "1.5");
       expect(speed).toHaveValue("1");
       expect(voiceSession.state.browserSpeechRate).toBe(1);
-      expect(speed).toHaveAccessibleDescription("Storage unavailable");
+      expect(speed).toHaveAccessibleDescription("Could not save the setting. Browser storage is unavailable.");
     } finally {
       save.mockRestore();
     }
@@ -190,14 +190,14 @@ describe("VoiceSettings", () => {
     fakeSynthesis.voices = [{ name: "Samantha", lang: "en-US", voiceURI: "samantha" } as SpeechSynthesisVoice];
     render(() => <VoiceSettings />);
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage unavailable");
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
       const select = screen.getByRole("combobox", { name: "Speaking voice" });
       await user.selectOptions(select, "samantha");
       expect(select).toHaveValue("");
       expect(voiceSession.state.browserVoiceURI).toBe("");
-      expect(select).toHaveAccessibleDescription("Storage unavailable");
+      expect(select).toHaveAccessibleDescription("Could not save the setting. Browser storage is unavailable.");
     } finally {
       save.mockRestore();
     }
@@ -392,7 +392,7 @@ describe("VoiceSettings", () => {
     // Editing the other view neither clears nor reverts the failed draft.
     fireEvent.input(other, { target: { value: "en-G" } });
     expect(host).toHaveValue("en_US");
-    expect(voiceSession.issues.message("save.languageTag")).toContain("en_US");
+    expect(voiceSession.issues.problem("save.languageTag")?.action).toBe("languageTagInvalid");
     // Dismissal reverts only the view whose draft failed.
     voiceSession.issues.resolve("save.languageTag");
     expect(host).toHaveValue("en-US");
@@ -438,7 +438,7 @@ describe("VoiceSettings", () => {
     fireEvent.pointerUp(document.body);
     expect(screen.queryByRole("alert")).toBeNull();
     vi.advanceTimersByTime(0);
-    expect(input).toHaveAccessibleDescription(/en_US/);
+    expect(input).toHaveAccessibleDescription("Specify a language tag, such as en-US.");
     expect(input).toHaveAttribute("aria-invalid", "true");
   });
 
@@ -448,7 +448,7 @@ describe("VoiceSettings", () => {
     const input = screen.getByRole("textbox");
     fireEvent.input(input, { target: { value: "en_US" } });
     vi.advanceTimersByTime(1000);
-    expect(input).toHaveAccessibleDescription(/en_US/);
+    expect(input).toHaveAccessibleDescription("Specify a language tag, such as en-US.");
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(voiceSession.state.languageTag).toBe("en-US");
     fireEvent.input(input, { target: { value: "de-DE" } });
@@ -483,13 +483,15 @@ describe("VoiceSettings", () => {
   it("reports storage failures without changing the saved language", () => {
     vi.useFakeTimers();
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage unavailable");
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
       render(() => <VoiceSettings />);
       fireEvent.input(screen.getByRole("textbox"), { target: { value: "fr-CA" } });
       vi.advanceTimersByTime(1000);
-      expect(screen.getByRole("textbox")).toHaveAccessibleDescription("Storage unavailable");
+      expect(screen.getByRole("textbox")).toHaveAccessibleDescription(
+        "Could not save the setting. Browser storage is unavailable.",
+      );
       expect(voiceSession.state.languageTag).toBe("en-US");
     } finally {
       save.mockRestore();
@@ -498,7 +500,7 @@ describe("VoiceSettings", () => {
 
   it("restores the reasoning checkbox when saving the preference fails", async () => {
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage unavailable");
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
       const user = userEvent.setup();
@@ -506,7 +508,9 @@ describe("VoiceSettings", () => {
       const toggle = screen.getByRole("switch", { name: "Show assistant reasoning" });
       await user.click(toggle);
       expect(toggle).not.toBeChecked();
-      expect(toggle).toHaveAccessibleDescription("Could not save the reasoning preference: Storage unavailable");
+      expect(toggle).toHaveAccessibleDescription(
+        "Could not save the reasoning preference. Browser storage is unavailable.",
+      );
       expect(voiceSession.state.showReasoning).toBe(false);
     } finally {
       save.mockRestore();
@@ -515,7 +519,7 @@ describe("VoiceSettings", () => {
 
   it("restores the usage checkbox when saving the preference fails", async () => {
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage unavailable");
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
       const user = userEvent.setup();
@@ -523,7 +527,9 @@ describe("VoiceSettings", () => {
       const toggle = screen.getByRole("switch", { name: "Show usage stats" });
       await user.click(toggle);
       expect(toggle).not.toBeChecked();
-      expect(toggle).toHaveAccessibleDescription("Could not save the usage preference: Storage unavailable");
+      expect(toggle).toHaveAccessibleDescription(
+        "Could not save the usage preference. Browser storage is unavailable.",
+      );
       expect(voiceSession.state.showUsageStats).toBe(false);
     } finally {
       save.mockRestore();
@@ -533,7 +539,7 @@ describe("VoiceSettings", () => {
   it("shows field problems at their control when a host embeds settings, leaving the list to others while shown", async () => {
     const [visible, setVisible] = createSignal(true);
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage unavailable");
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
       const user = userEvent.setup();
@@ -541,8 +547,10 @@ describe("VoiceSettings", () => {
       const view = render(() => <VoiceSettings visible={visible()} />);
       const toggle = screen.getByRole("switch", { name: "Show usage stats" });
       await user.click(toggle);
-      expect(toggle).toHaveAccessibleDescription("Could not save the usage preference: Storage unavailable");
-      expect(voiceSession.issues.message("save.showUsageStats")).not.toBeNull();
+      expect(toggle).toHaveAccessibleDescription(
+        "Could not save the usage preference. Browser storage is unavailable.",
+      );
+      expect(voiceSession.issues.problem("save.showUsageStats")).not.toBeNull();
       expect(listed()).toEqual([]);
       setVisible(false);
       expect(listed()).toEqual(["save.showUsageStats"]);
@@ -560,20 +568,22 @@ describe("VoiceSettings", () => {
     const view = render(() => <VoiceSettings />);
     fireEvent.input(screen.getByRole("textbox"), { target: { value: "en_US" } });
     vi.advanceTimersByTime(1000);
-    expect(voiceSession.issues.message("save.languageTag")).toContain("en_US");
+    expect(voiceSession.issues.problem("save.languageTag")?.action).toBe("languageTagInvalid");
     view.unmount();
-    expect(voiceSession.issues.message("save.languageTag")).toBeNull();
+    expect(voiceSession.issues.problem("save.languageTag")).toBeNull();
   });
 
   it("restores the selected output when persistence fails", async () => {
     const user = userEvent.setup();
     render(() => <VoiceSettings />);
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage unavailable");
+      throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
       await user.click(chip(chips("Speech"), "browser"));
-      expect(chips("Speech")).toHaveAccessibleDescription("Storage unavailable");
+      expect(chips("Speech")).toHaveAccessibleDescription(
+        "Could not save the setting. Browser storage is unavailable.",
+      );
       expect(checkedValue(chips("Speech"))).toBe("model:kokoro");
       expect(voiceSession.speech).toEqual({ input: "gateway", output: "gateway" });
     } finally {

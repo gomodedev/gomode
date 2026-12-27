@@ -9,6 +9,7 @@ import {
   resolveBrowserVoiceEndpoints,
   secureVoiceOrigin,
 } from "./BrowserVoiceManifest";
+import { describeError } from "./Errors";
 
 const originalFetch = globalThis.fetch;
 const expected = { service: "example", toolGroup: "items" };
@@ -146,7 +147,7 @@ it("distinguishes missing routes/HTML fallbacks from malformed advertised JSON o
   fetch.mockResolvedValueOnce(new Response("{", { headers: { "Content-Type": "application/json" } }));
   await expect(discoverBrowserVoice(expected, controller.signal)).rejects.toThrow();
   fetch.mockResolvedValueOnce(new Response("unavailable", { status: 503 }));
-  await expect(discoverBrowserVoice(expected, controller.signal)).rejects.toThrow(/HTTP 503/);
+  await expect(discoverBrowserVoice(expected, controller.signal)).rejects.toMatchObject({ status: 503 });
   expect(fetch.mock.calls[0]?.[1]).toMatchObject({
     signal: controller.signal,
     credentials: "same-origin",
@@ -211,7 +212,6 @@ it("validates secure voice origins and exchanges scoped authorizations without l
   const auth = await fetchVoiceAuthorization("/api/voice/token", {
     service: "caic",
     method: "POST",
-    failureMessage: "Voice auth failed",
     headers: { "X-Session": "s1" },
   });
   expect(auth).toEqual({
@@ -229,14 +229,18 @@ it("validates secure voice origins and exchanges scoped authorizations without l
   });
 
   // Never leak server error bodies or accept mismatched service kinds / insecure baseURLs.
-  fetch.mockResolvedValueOnce(new Response("secret-token-body", { status: 500 }));
+  fetch.mockResolvedValueOnce(new Response("secret-token-body", { status: 429, headers: { "Retry-After": "7" } }));
+  const refused = await fetchVoiceAuthorization("/api/voice/token", { service: "caic", method: "GET" }).catch(
+    (error: unknown) => error,
+  );
+  expect(describeError(refused)).toEqual({ cause: "rateLimited", retryAfterSeconds: 7, detail: null });
+  expect(String(refused)).not.toContain("secret-token-body");
+  fetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
   await expect(
-    fetchVoiceAuthorization("/api/voice/token", {
-      service: "caic",
-      method: "GET",
-      failureMessage: "Voice auth failed",
-    }),
-  ).rejects.toThrow("Voice auth failed");
+    fetchVoiceAuthorization("/api/voice/token", { service: "caic", method: "GET" }).catch((error: unknown) =>
+      describeError(error),
+    ),
+  ).resolves.toMatchObject({ cause: "network" });
 
   for (const invalid of [
     { kind: "other", instanceID: "inst-1", baseURL: "https://caic.example", token: "tok" },
@@ -245,11 +249,9 @@ it("validates secure voice origins and exchanges scoped authorizations without l
   ]) {
     fetch.mockResolvedValueOnce(Response.json(invalid));
     await expect(
-      fetchVoiceAuthorization("/api/voice/token", {
-        service: "caic",
-        method: "GET",
-        failureMessage: "Voice auth failed",
-      }),
-    ).rejects.toThrow("Voice auth failed");
+      fetchVoiceAuthorization("/api/voice/token", { service: "caic", method: "GET" }).catch((error: unknown) =>
+        describeError(error),
+      ),
+    ).resolves.toMatchObject({ cause: "invalidResponse" });
   }
 });

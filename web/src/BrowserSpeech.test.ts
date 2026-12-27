@@ -226,7 +226,7 @@ describe("BrowserSpeech", () => {
     vi.advanceTimersByTime(30000);
     expect(callbacks.error).not.toHaveBeenCalled();
     vi.advanceTimersByTime(5000);
-    expect(callbacks.error).toHaveBeenCalledWith(expect.stringContaining("did not stop"));
+    expect(callbacks.error).toHaveBeenCalledWith({ action: "browserSpeechDidNotStop", cause: null }, false);
     speech.listen();
     expect(FakeRecognition.instances).toHaveLength(1);
   });
@@ -263,7 +263,10 @@ describe("BrowserSpeech", () => {
     FakeRecognition.instances[0]?.onerror?.({ error: "not-allowed" });
     FakeRecognition.instances[0]?.end();
     vi.advanceTimersByTime(1000);
-    expect(callbacks.error).toHaveBeenCalledWith(expect.stringContaining("not-allowed"), true);
+    expect(callbacks.error).toHaveBeenCalledWith(
+      { action: "browserRecognitionFailed", cause: expect.objectContaining({ cause: "permission" }) },
+      true,
+    );
     expect(FakeRecognition.instances).toHaveLength(1);
   });
 
@@ -272,7 +275,7 @@ describe("BrowserSpeech", () => {
     FakeRecognition.signalsStart = false;
     speech.listen();
     vi.advanceTimersByTime(5000);
-    expect(callbacks.error).toHaveBeenCalledWith(expect.stringContaining("did not start"));
+    expect(callbacks.error).toHaveBeenCalledWith({ action: "browserSpeechDidNotStart", cause: null }, false);
   });
 
   it("speaks in the selected language and ignores completion after disposal", () => {

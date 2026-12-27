@@ -427,6 +427,25 @@
 - The voice gateway no longer sends a model provider's API key when a redirect leaves the scheme, host, or port
   of the request. If a model's `server` is an `http://` URL that redirects to `https://`, set the `https://` URL.
 
+- Browser voice words every problem in the host's catalog: what failed, then its cause from the failure's
+  type, HTTP status, server error code, or `Retry-After` wait, such as "Could not load voice choices. Check
+  your connection." A voice gateway's own error text moves under a collapsed **Details**; local exception text
+  is no longer shown. Make these changes:
+  - Drop `setupFailed` from `BrowserVoiceShell` and `failureMessage` from `fetchVoiceAuthorization`. The
+    `setupFailed` and `authorizationFailed` messages in `VoiceMessages` replace them, and the cause follows
+    them. A host that overrides those keys replaces the action sentence, which must state only the action:
+    "Unable to authorize voice. Try again." would read "Unable to authorize voice. Try again. Check your
+    connection." Drop the override or reword it, such as "Could not authorize voice."
+  - `VoiceMessages` adds the shared causes (`errorNetwork`, `errorRateLimitedFor`, and the other `error*` keys)
+    and one sentence per voice problem, such as `choicesFailed` and `gatewayReported`; `connectionFailed`,
+    `reasoningSaveFailed`, and `usageSaveFailed` end with a period. A host whose own catalog spreads Go Mode's
+    `@gomodedev/gomode/web/VoiceMessages/fr`, `/de`, or `/es` gets them; a host with its own translations adds
+    them.
+  - `@gomodedev/gomode/web/ErrorMessages` exports the English `defaultErrorMessages`, and `/web/ErrorMessages/fr`,
+    `/de`, and `/es` export `errorMessages`; like the voice catalogs, they load without the voice runtime.
+    `@gomodedev/gomode/web/Errors` exports `describeError`, `errorSentence`, `HttpStatusError`, and
+    `retryAfterMs`. `McpHttpError` is gone: catch `HttpStatusError`, which keeps `status` and `retryAfterMs`.
+
 ## Fixes
 
 - An Android car call to Go Mode on a locked phone no longer crashes the app when the screen sleeps. Retitling

@@ -12,6 +12,7 @@ import {
 } from "solid-js";
 import { useSearchParams } from "@solidjs/router";
 import { encode } from "uqr";
+import { retryAfterMs } from "./Errors";
 import styles from "./DeviceLogin.module.css";
 
 // Version 1 routes; devicelogin.StartPath and its siblings in Go own the same paths.
@@ -63,6 +64,7 @@ export type DeviceLoginFailureKind =
   | "throttled";
 export interface DeviceLoginFailure {
   kind: DeviceLoginFailureKind;
+  /** The server's Retry-After wait in whole seconds, or null without one. */
   retryAfter: number | null;
 }
 interface Result {
@@ -94,9 +96,8 @@ async function request(
   } catch {
     if (response.ok) throw new Error("invalid_response");
   }
-  const retry = response.headers.get("Retry-After");
-  const retryAfter = retry !== null && /^\d+$/.test(retry) ? Number(retry) : null;
-  return { ok: response.ok, status: response.status, data, retryAfter };
+  const wait = retryAfterMs(response.headers.get("Retry-After"));
+  return { ok: response.ok, status: response.status, data, retryAfter: wait === null ? null : Math.ceil(wait / 1000) };
 }
 function errorCode(value: unknown): string | null {
   return typeof value === "object" && value !== null && "error" in value && typeof value.error === "string"

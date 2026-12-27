@@ -28,10 +28,10 @@
 //
 // Setup and context publication failures go to voiceIssues under the "setup" and "context" keys,
 // each with its Retry. Until the runtime mounts the overlay, which lists every problem, the shell
-// lists these two itself; it logs the setup failure's cause to the console. Before the runtime
-// loads, the setup entry's Retry is the only way to retry setup: after the X dismisses it, voice
-// stays unavailable until setup runs again for a new scope, readiness, or mode, or the host changes
-// its setupFailed text. The X returns focus to the element focused before the list.
+// lists these two itself; it logs the setup failure to the console and lists its classified cause.
+// Before the runtime loads, the setup entry's Retry is the only way to retry setup: after the X
+// dismisses it, voice stays unavailable until setup runs again for a new scope, readiness, or mode.
+// The X returns focus to the element focused before the list.
 
 import {
   batch,
@@ -49,8 +49,9 @@ import { useHostMode } from "./HostMode";
 import { loadBrowserVoiceRuntime } from "./BrowserVoiceSetup";
 import { discoverBrowserVoice, sameOriginVoiceEndpoint, type BrowserVoiceEndpoints } from "./BrowserVoiceManifest";
 import type { FrontendPreparationScope } from "./FrontendVoiceTools";
+import type { FrontendVoiceContextFailure } from "./FrontendVoiceContext";
 import { defaultVoiceMessages, type VoiceMessages } from "./VoiceMessages";
-import { VOICE_SHELL_ISSUE_KEYS, voiceIssues, voiceShellIssue } from "./VoiceIssues";
+import { VOICE_SHELL_ISSUE_KEYS, voiceIssues, voiceProblem, voiceShellIssue, type VoiceProblem } from "./VoiceIssues";
 import VoiceIssueList from "./VoiceIssueList";
 import styles from "./BrowserVoiceShell.module.css";
 import type { ServiceAuthorization } from "../../sdk/voicegateway/ts/v3/types.gen";
@@ -71,8 +72,6 @@ export interface BrowserVoiceShellProps {
   resourceEvents?: Accessor<readonly McpResourceNotification[] | null>;
   /** Read the host’s current localized voice catalog. */
   messages?: Accessor<VoiceMessages>;
-  /** The listed setup failure; the cause goes to the console. */
-  setupFailed: string;
   children?: (runtime: BrowserVoiceRuntime) => JSX.Element;
 }
 
@@ -101,8 +100,18 @@ interface SetupAttempt {
 
 type SetupState =
   | { kind: "inactive" }
-  | { kind: "loading" | "retrying" | "failed"; attempt: SetupAttempt }
+  | { kind: "loading" | "retrying"; attempt: SetupAttempt }
+  | { kind: "failed"; attempt: SetupAttempt; error: unknown }
   | { kind: "ready"; attempt: SetupAttempt; runtime: LoadedRuntime };
+
+// A concurrent update is its own sentence: the shared conflict cause asks for a reload, which Retry replaces.
+function contextProblem(failure: FrontendVoiceContextFailure): VoiceProblem {
+  if (failure === "concurrent-update") return voiceProblem("contextChanged", null);
+  return {
+    action: "contextUnavailable",
+    cause: failure === "timeout" ? { cause: "timeout", retryAfterSeconds: null, detail: null } : null,
+  };
+}
 
 export default function BrowserVoiceShell(props: BrowserVoiceShellProps) {
   const host = useHostMode();
@@ -169,7 +178,7 @@ export default function BrowserVoiceShell(props: BrowserVoiceShellProps) {
       return prepare().catch((error: unknown) => {
         if (!current()) return;
         console.error("Voice setup failed", error);
-        setSetup({ kind: "failed", attempt });
+        setSetup({ kind: "failed", attempt, error });
       });
     }
     void start(false);
@@ -179,10 +188,13 @@ export default function BrowserVoiceShell(props: BrowserVoiceShellProps) {
     const value = untrack(setup);
     return value.kind === "failed" ? value.attempt.retry() : Promise.resolve();
   };
-  const setupFailed = () => setup().kind === "failed" || setup().kind === "retrying";
-  // The entry follows the setup state and the host's current text; a retry keeps it in place.
+  // The entry follows the setup state; a retry keeps it, with the last failure's cause, in place.
+  let setupError: unknown = null;
   createEffect(() => {
-    if (setupFailed()) voiceIssues.raise("setup", props.setupFailed, { label: "retry", run: retry });
+    const value = setup();
+    if (value.kind === "failed") setupError = value.error;
+    if (value.kind === "failed" || value.kind === "retrying")
+      voiceIssues.raise("setup", voiceProblem("setupFailed", setupError), { label: "retry", run: retry });
     else voiceIssues.resolve("setup");
   });
   // The list vanishes with its X, so focus returns to where it came from.
@@ -194,10 +206,14 @@ export default function BrowserVoiceShell(props: BrowserVoiceShellProps) {
   };
   createEffect(
     on(
-      [() => props.preparation.contextPublication().failure !== null, () => messages().contextUnavailable],
-      ([failed, message]) => {
-        if (!failed) voiceIssues.resolve("context");
-        else voiceIssues.raise("context", message, { label: "retry", run: () => props.preparation.retryContext() });
+      () => props.preparation.contextPublication().failure,
+      (failure) => {
+        if (failure === null) voiceIssues.resolve("context");
+        else
+          voiceIssues.raise("context", contextProblem(failure), {
+            label: "retry",
+            run: () => props.preparation.retryContext(),
+          });
       },
     ),
   );

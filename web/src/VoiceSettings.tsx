@@ -26,9 +26,10 @@ import {
   type SpeechStage,
   type VoiceSetupMode,
 } from "./VoiceSession";
-import type { VoiceSettingsIssueKey } from "./VoiceIssues";
+import { voiceProblem, voiceProblemText, type VoiceProblem, type VoiceSettingsIssueKey } from "./VoiceIssues";
+import ErrorDetail from "./ErrorDetail";
 import { WebAudioThinkingEarcon } from "./ThinkingEarcon";
-import { defaultVoiceSettingsMessages, type VoiceSettingsMessages } from "./VoiceMessages";
+import { defaultVoiceSettingsMessages, type VoiceProblemKey, type VoiceSettingsMessages } from "./VoiceMessages";
 import VoiceIcon from "./VoiceIcon";
 import controls from "./VoiceControls.module.css";
 import styles from "./VoiceSettings.module.css";
@@ -78,8 +79,13 @@ export default function VoiceSettings(props: {
   createEffect(() => {
     if (props.visible !== false) onCleanup(issues.showSettings());
   });
-  const report = (key: VoiceSettingsIssueKey, error: unknown) =>
-    issues.raise(key, error instanceof Error ? error.message : String(error), null);
+  const report = (key: VoiceSettingsIssueKey, action: VoiceProblemKey, error: unknown) =>
+    issues.raise(key, voiceProblem(action, error), null);
+  // A field's problem in this view's language.
+  const problemText = (key: VoiceSettingsIssueKey) => {
+    const problem = issues.problem(key);
+    return problem === null ? null : voiceProblemText(messages(), problem);
+  };
   const [tag, setTag] = createSignal(voiceSession.state.languageTag);
   let savedTag = voiceSession.state.languageTag;
   createEffect(() => {
@@ -90,11 +96,11 @@ export default function VoiceSettings(props: {
   // Each view keeps its own draft, so the shared problem belongs to the view whose draft raised it.
   let root!: HTMLDivElement;
   const ownsLanguageError = () => languageDraftOwner() === root;
-  const languageError = () => (ownsLanguageError() ? issues.message("save.languageTag") : null);
+  const languageError = () => (ownsLanguageError() ? problemText("save.languageTag") : null);
   const failLanguage = (error: unknown) =>
     batch(() => {
       setLanguageDraftOwner(root);
-      report("save.languageTag", error);
+      report("save.languageTag", "saveFailed", error);
     });
   const clearLanguageError = () => {
     if (!untrack(ownsLanguageError)) return;
@@ -107,7 +113,7 @@ export default function VoiceSettings(props: {
   // language, the one a session uses.
   createEffect(
     on(
-      () => issues.message("save.languageTag"),
+      () => issues.problem("save.languageTag"),
       (error) => {
         if (error !== null || !untrack(ownsLanguageError)) return;
         setLanguageDraftOwner(null);
@@ -169,23 +175,21 @@ export default function VoiceSettings(props: {
   );
   // One save failure at a time among setup controls: a later successful save
   // shows that storage works again, so it clears whichever control failed.
-  const onSetupSave = (key: SetupSaveKey) => (error: string | null) =>
+  const onSetupSave = (key: SetupSaveKey) => (problem: VoiceProblem | null) =>
     batch(() => {
-      issues.resolve(...SETUP_SAVE_KEYS.filter((other) => error === null || other !== key));
-      if (error !== null) issues.raise(key, error, null);
+      issues.resolve(...SETUP_SAVE_KEYS.filter((other) => problem === null || other !== key));
+      if (problem !== null) issues.raise(key, problem, null);
     });
   const resolutionError = (stage: SpeechStage | null) =>
-    voiceSession.state.choicesStatus === "error"
-      ? null
-      : issues.message(stage === null ? "choices" : `choices.${stage}`);
+    voiceSession.state.choicesStatus === "error" ? null : problemText(stage === null ? "choices" : `choices.${stage}`);
   const speakingVoicesShown = () => voiceSession.speakingVoices.length > 0;
   // Loading and catalog failures replace the pickers with their status line; a dismissed failure keeps its retry.
   const pickersShown = () =>
     voiceSession.state.choicesStatus !== "loading" && voiceSession.state.choicesStatus !== "error";
   // Without a speaking-voice picker, the model picker owns the session's voice failure.
-  const unplacedVoiceError = () => (speakingVoicesShown() ? null : issues.message("voiceName"));
-  const modelError = () => issues.message("save.choice") ?? resolutionError(null) ?? unplacedVoiceError();
-  const speakingVoiceError = () => issues.message("save.voiceName") ?? issues.message("voiceName");
+  const unplacedVoiceError = () => (speakingVoicesShown() ? null : problemText("voiceName"));
+  const modelError = () => problemText("save.choice") ?? resolutionError(null) ?? unplacedVoiceError();
+  const speakingVoiceError = () => problemText("save.voiceName") ?? problemText("voiceName");
   const browserDescriptionId = createUniqueId();
   const speechOffHintId = createUniqueId();
   const active = () => voiceSession.state.connected || voiceSession.state.connectStatus !== null;
@@ -272,8 +276,8 @@ export default function VoiceSettings(props: {
   );
   const reasoningErrorId = createUniqueId();
   const usageErrorId = createUniqueId();
-  const reasoningError = () => issues.message("save.showReasoning");
-  const usageError = () => issues.message("save.showUsageStats");
+  const reasoningError = () => problemText("save.showReasoning");
+  const usageError = () => problemText("save.showUsageStats");
   const setupRadios: Partial<Record<VoiceSetupMode, HTMLInputElement>> = {};
   const chooseSetup = (mode: VoiceSetupMode) => {
     try {
@@ -283,7 +287,7 @@ export default function VoiceSettings(props: {
       // A native radio checks itself before change; restore the effective setup.
       for (const [option, radio] of Object.entries(setupRadios))
         radio.checked = option === voiceSession.state.setupMode;
-      onSetupSave("save.setupMode")(error instanceof Error ? error.message : String(error));
+      onSetupSave("save.setupMode")(voiceProblem("saveFailed", error));
     }
   };
   const retry = () => (
@@ -319,7 +323,7 @@ export default function VoiceSettings(props: {
               class={styles.segmented}
               role="radiogroup"
               aria-label={messages().voiceSetup}
-              aria-describedby={issues.message("save.setupMode") === null ? undefined : setupErrorId}
+              aria-describedby={issues.problem("save.setupMode") === null ? undefined : setupErrorId}
             >
               <For each={["all-in-one", "parts"] as const}>
                 {(mode) => (
@@ -350,7 +354,7 @@ export default function VoiceSettings(props: {
               </For>
             </div>
           </div>
-          <FieldError id={setupErrorId} message={issues.message("save.setupMode")} />
+          <FieldError id={setupErrorId} message={problemText("save.setupMode")} />
         </div>
         <div class={styles.fieldGrid}>
           <Switch>
@@ -361,11 +365,14 @@ export default function VoiceSettings(props: {
             </Match>
             <Match when={voiceSession.state.choicesStatus === "error"}>
               <div class={styles.statusLine}>
-                <Show when={issues.message("choices")}>
-                  {(message) => (
-                    <p class={styles.error} role="alert">
-                      {message()}
-                    </p>
+                <Show when={issues.problem("choices")}>
+                  {(problem) => (
+                    <>
+                      <p class={styles.error} role="alert">
+                        {voiceProblemText(messages(), problem())}
+                      </p>
+                      <ErrorDetail detail={problem().cause?.detail} label={messages().errorDetails} />
+                    </>
                   )}
                 </Show>
                 {retry()}
@@ -378,7 +385,7 @@ export default function VoiceSettings(props: {
                 browser={messages().browserSpeech}
                 supported={recognitionSupported}
                 disabled={active()}
-                error={issues.message("save.speechInput") ?? resolutionError("input")}
+                error={problemText("save.speechInput") ?? resolutionError("input")}
                 hint={
                   <Show when={voiceSession.state.speechInput === "client"}>
                     <p id={browserDescriptionId} class={styles.hint}>
@@ -407,7 +414,7 @@ export default function VoiceSettings(props: {
                 off={messages().speechOff}
                 supported={synthesisSupported}
                 disabled={active()}
-                error={issues.message("save.speechOutput") ?? resolutionError("output")}
+                error={problemText("save.speechOutput") ?? resolutionError("output")}
                 hint={
                   <Switch>
                     <Match when={voiceSession.state.speechOff}>
@@ -468,7 +475,7 @@ export default function VoiceSettings(props: {
               synthesisSupported
             }
           >
-            <Field label={messages().speakingVoice} for={browserVoiceId} error={issues.message("save.browserVoiceURI")}>
+            <Field label={messages().speakingVoice} for={browserVoiceId} error={problemText("save.browserVoiceURI")}>
               {(errorId) => (
                 <Picker>
                   <select
@@ -481,7 +488,7 @@ export default function VoiceSettings(props: {
                         issues.resolve("save.browserVoiceURI");
                       } catch (err) {
                         event.currentTarget.value = browserVoice();
-                        report("save.browserVoiceURI", err);
+                        report("save.browserVoiceURI", "saveFailed", err);
                       }
                     }}
                     aria-describedby={errorId()}
@@ -501,7 +508,7 @@ export default function VoiceSettings(props: {
                 </Picker>
               )}
             </Field>
-            <Field label={messages().speakingSpeed} for={speedId} error={issues.message("save.browserSpeechRate")}>
+            <Field label={messages().speakingSpeed} for={speedId} error={problemText("save.browserSpeechRate")}>
               {(errorId) => (
                 <Picker>
                   <select
@@ -514,7 +521,7 @@ export default function VoiceSettings(props: {
                         issues.resolve("save.browserSpeechRate");
                       } catch (err) {
                         event.currentTarget.value = String(voiceSession.state.browserSpeechRate);
-                        report("save.browserSpeechRate", err);
+                        report("save.browserSpeechRate", "saveFailed", err);
                       }
                     }}
                     aria-describedby={errorId()}
@@ -548,7 +555,7 @@ export default function VoiceSettings(props: {
                         issues.resolve("save.voiceName");
                       } catch (err) {
                         event.currentTarget.value = voiceSession.state.voiceName ?? "";
-                        report("save.voiceName", err);
+                        report("save.voiceName", "saveFailed", err);
                       }
                     }}
                     aria-describedby={errorId()}
@@ -595,10 +602,7 @@ export default function VoiceSettings(props: {
                     issues.resolve("save.showReasoning");
                   } catch (err) {
                     event.currentTarget.checked = !next;
-                    report(
-                      "save.showReasoning",
-                      `${messages().reasoningSaveFailed}: ${err instanceof Error ? err.message : String(err)}`,
-                    );
+                    report("save.showReasoning", "reasoningSaveFailed", err);
                   }
                 }}
               />
@@ -621,10 +625,7 @@ export default function VoiceSettings(props: {
                     issues.resolve("save.showUsageStats");
                   } catch (err) {
                     event.currentTarget.checked = !next;
-                    report(
-                      "save.showUsageStats",
-                      `${messages().usageSaveFailed}: ${err instanceof Error ? err.message : String(err)}`,
-                    );
+                    report("save.showUsageStats", "usageSaveFailed", err);
                   }
                 }}
               />
@@ -757,7 +758,7 @@ function ChipField(props: {
   retry?: JSX.Element;
   /** Saves the picked value, throwing when it cannot be saved. */
   onSelect: (value: string) => void;
-  onSave: (error: string | null) => void;
+  onSave: (problem: VoiceProblem | null) => void;
 }) {
   const name = createUniqueId();
   const labelId = createUniqueId();
@@ -796,7 +797,7 @@ function ChipField(props: {
                   } catch (err) {
                     // A native radio checks itself before change; restore the effective choice.
                     for (const radio of group.querySelectorAll("input")) radio.checked = radio.value === props.selected;
-                    props.onSave(err instanceof Error ? err.message : String(err));
+                    props.onSave(voiceProblem("saveFailed", err));
                   }
                 }}
               />
@@ -819,7 +820,7 @@ function ChoiceChips(props: {
   disabled: boolean;
   error: string | null;
   retry: JSX.Element | undefined;
-  onSave: (error: string | null) => void;
+  onSave: (problem: VoiceProblem | null) => void;
 }) {
   const selected = () => voiceSession.state.choiceIDs[voiceSession.transport] ?? "";
   // Discovery falls back from a withdrawn choice, so only an empty list leaves no chip checked.
@@ -853,7 +854,7 @@ function SpeechStageChips(props: {
   error: string | null;
   hint: JSX.Element;
   hintId?: string;
-  onSave: (error: string | null) => void;
+  onSave: (problem: VoiceProblem | null) => void;
 }) {
   const selected = () =>
     props.stage === "output" && voiceSession.state.speechOff

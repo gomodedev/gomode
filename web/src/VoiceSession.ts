@@ -5,7 +5,16 @@ import { voiceGatewayBaseURL } from "./BrowserVoiceManifest";
 import { BrowserSpeechBuffer } from "./BrowserSpeechBuffer";
 import { MicrophoneLevel } from "./MicrophoneLevel";
 import { MicrophoneInput } from "./MicrophoneInput";
-import { voiceIssues, type VoiceIssues, type VoiceIssueKey, type VoiceSettingsIssueKey } from "./VoiceIssues";
+import {
+  VoiceFailure,
+  voiceIssues,
+  voiceProblem,
+  type VoiceIssues,
+  type VoiceIssueKey,
+  type VoiceProblem,
+  type VoiceSettingsIssueKey,
+} from "./VoiceIssues";
+import { HttpStatusError, InvalidResponseError, RemoteError } from "./Errors";
 import { NetworkRequestError, observeNetworkChanges } from "./NetworkChanges";
 import { mergeVoiceUsage, type VoiceUsage } from "./VoiceUsage";
 import { ControlChannel } from "./VoiceControl";
@@ -184,38 +193,19 @@ async function gatewayFetch(
     response = await fetch(new URL(path.slice(1), baseURL).toString(), { ...init, headers });
   } catch (error: unknown) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
-    const message =
-      error instanceof DOMException && error.name === "TimeoutError"
-        ? "Voice connection timed out."
-        : "Voice gateway unreachable.";
-    throw new NetworkRequestError(message, { cause: error });
+    throw new NetworkRequestError("Voice gateway request failed", { cause: error });
   }
-  const message = gatewayHTTPError(response.status);
-  if (message !== null) {
+  if (gatewayHTTPFailure(response.status)) {
     await response.body?.cancel();
-    throw new globalThis.Error(message);
+    throw new HttpStatusError("Voice gateway", response.status, response.headers.get("Retry-After"));
   }
   return response;
 }
 
 // Classify gateway HTTP failures before the SDK tries to decode a proxy's empty
 // or HTML response as JSON. Keep application validation errors with the SDK.
-function gatewayHTTPError(status: number): string | null {
-  switch (status) {
-    case 401:
-      return `Voice authorization failed (HTTP ${status}).`;
-    case 403:
-      return "Voice access denied (HTTP 403).";
-    case 404:
-      return "Voice gateway not found (HTTP 404).";
-    case 408:
-    case 504:
-      return `Voice connection timed out (HTTP ${status}).`;
-    case 429:
-      return "Voice gateway busy (HTTP 429).";
-    default:
-      return status >= 500 ? `Voice gateway unavailable (HTTP ${status}).` : null;
-  }
+function gatewayHTTPFailure(status: number): boolean {
+  return status === 401 || status === 403 || status === 404 || status === 408 || status === 429 || status >= 500;
 }
 
 /** The configured voice gateway's absolute base URL; tracks configureVoiceGateway. */
@@ -344,9 +334,8 @@ export type SpeechSelection = Required<SpeechConfig>;
 
 export type MicrophoneMode = "listening" | "muteOnce" | "muted";
 
-const VOICE_MESSAGE_DELIVERY_ERROR = "Couldn't send a voice message. Reconnect voice.";
-const VOICE_TOOL_RESULT_DELIVERY_ERROR =
-  "Couldn't deliver the action's result. Reconnect voice. The action may have completed; check before repeating it.";
+const VOICE_MESSAGE_DELIVERY_ERROR = voiceProblem("messageDeliveryFailed", null);
+const VOICE_TOOL_RESULT_DELIVERY_ERROR = voiceProblem("toolResultDeliveryFailed", null);
 
 export function microphoneMuted(state: Pick<VoiceState, "microphoneMode">): boolean {
   return state.microphoneMode !== "listening";
@@ -430,10 +419,15 @@ const DEFAULT_VOICE_LANGUAGE = "en-US";
 
 /** Validate a BCP 47 language tag and preserve its regional variant. */
 export function normalizeVoiceLanguage(tag: string): string {
-  const normalized = Intl.getCanonicalLocales(tag.trim())[0];
-  if (!normalized || normalized === "und" || normalized.startsWith("und-")) {
-    throw new Error("Specify a language tag, such as en-US");
+  let normalized: string | undefined;
+  try {
+    normalized = Intl.getCanonicalLocales(tag.trim())[0];
+  } catch {
+    // Intl rejects a malformed tag with a RangeError.
+    throw new VoiceFailure("languageTagInvalid", null);
   }
+  if (!normalized || normalized === "und" || normalized.startsWith("und-"))
+    throw new VoiceFailure("languageTagInvalid", null);
   return normalized;
 }
 
@@ -610,18 +604,13 @@ function speechModelStorageKey(origin: string, stage: SpeechStage): string {
   return `gomode.voiceSpeechModel.${origin}.${stage}`;
 }
 
-// A recovering session keeps the selections it started with or fails with these.
-const SESSION_CHOICE_UNAVAILABLE = "Session voice choice is unavailable. Start a new voice session.";
-const SESSION_MODEL_UNAVAILABLE = "Session speech model is unavailable. Start a new voice session.";
-const SESSION_VOICE_UNAVAILABLE = "Session speaking voice is unavailable. Start a new voice session.";
-
 /** A session setup failure that a settings field owns, reported there instead of as a connection failure. */
 class SettingsFailure extends Error {
   constructor(
     readonly key: VoiceSettingsIssueKey,
-    message: string,
+    readonly problem: VoiceProblem,
   ) {
-    super(message);
+    super(problem.action);
   }
 }
 
@@ -630,10 +619,7 @@ const CHOICES_ISSUE_KEYS = ["choices", "choices.input", "choices.output"] as con
 // A saved model the gateway no longer lists falls back to its first model.
 function resolveSpeechModel(modelIDs: string[], selected: string | null, stage: SpeechStage): string {
   const id = modelIDs.find((candidate) => candidate === selected) ?? modelIDs[0];
-  if (id === undefined)
-    throw new Error(
-      `The gateway has no ${stage === "input" ? "recognition" : "speech"} models. Choose browser ${stage === "input" ? "recognition" : "speech output"} or a native audio model.`,
-    );
+  if (id === undefined) throw new VoiceFailure(stage === "input" ? "noRecognitionModels" : "noSynthesisModels", null);
   return id;
 }
 
@@ -810,7 +796,7 @@ function validateVoiceChoices(response: VoiceChoicesResp): ValidatedVoiceChoices
     new Set(value.choices.map((choice) => choice.id)).size !== value.choices.length ||
     new Set(value.defaults.map((fallback) => fallback.transport)).size !== value.defaults.length
   )
-    throw new Error("The voice gateway returned invalid choices");
+    throw new InvalidResponseError("The voice gateway returned invalid choices");
   const validated = value as ValidatedVoiceChoices;
   if (
     validated.defaults.some(
@@ -822,7 +808,7 @@ function validateVoiceChoices(response: VoiceChoicesResp): ValidatedVoiceChoices
         ),
     )
   )
-    throw new Error("The voice gateway returned invalid choices");
+    throw new InvalidResponseError("The voice gateway returned invalid choices");
   return validated;
 }
 
@@ -1194,7 +1180,7 @@ export class VoiceSession {
     const idKey = preference.mode === "all-in-one" ? "nativeChoiceID" : "partsChoiceID";
     const choices = setupChoices(this.state.choices, preference.mode);
     let id = preference[idKey];
-    let failure: string | null = null;
+    let failure: VoiceProblem | null = null;
     let failureStage: SpeechStage | null = null;
     const compatible = compatibleChoices(choices, transport, speech);
     const ready = this.state.choicesStatus === "ready";
@@ -1208,8 +1194,8 @@ export class VoiceSession {
     const choice = choices.find((choice) => choice.id === id);
     if (ready) {
       if (choice && !compatible.some((candidate) => candidate.id === id))
-        failure = "This model does not support the selected recognition and speech output.";
-      else if (id === null) failure = "The voice gateway has no model for this setup. Choose another setup.";
+        failure = voiceProblem("modelUnsupportsSpeech", null);
+      else if (id === null) failure = voiceProblem("noSetupModel", null);
     }
     preference[idKey] = id;
     const models = { input: preference.recognitionModelID, output: preference.synthesisModelID };
@@ -1224,7 +1210,7 @@ export class VoiceSession {
           );
         } catch (error) {
           if (failure === null) {
-            failure = error instanceof Error ? error.message : String(error);
+            failure = voiceProblem("choicesFailed", error);
             failureStage = stage;
           }
         }
@@ -1234,7 +1220,7 @@ export class VoiceSession {
     }
     const origin = gatewaySnapshot().url.origin;
     let name: string | null = null;
-    let voiceFailure: string | null = null;
+    let voiceFailure: VoiceProblem | null = null;
     let voiceStatus: VoiceState["voiceStatus"] = "ready";
     try {
       name = choice
@@ -1252,7 +1238,7 @@ export class VoiceSession {
     } catch (error) {
       // Storage reads can fail; the speaking voice picker reports it and offers a retry.
       if (persist) throw error;
-      voiceFailure = error instanceof Error ? error.message : String(error);
+      voiceFailure = voiceProblem("speakingVoiceFailed", error);
       voiceStatus = "error";
     }
     if (persist) localStorage.setItem(setupStorageKey(origin), JSON.stringify(preference));
@@ -1285,7 +1271,7 @@ export class VoiceSession {
     if (this._choicesVersion !== untrack(gatewayVersion) || this.state.choicesStatus !== "ready")
       throw new Error("Load voice choices before selecting a setup");
     const choices = setupChoices(this.state.choices, mode);
-    if (choices.length === 0) throw new Error("This voice setup is unavailable. Choose another setup.");
+    if (choices.length === 0) throw new VoiceFailure("setupModeUnavailable", null);
     const next = this._setupPreference();
     next.mode = mode;
     this._applySetup(next, true);
@@ -1447,7 +1433,7 @@ export class VoiceSession {
       this._update((s) => {
         s.choicesStatus = "error";
       });
-      this._reportChoices(error instanceof Error ? error.message : String(error), null);
+      this._reportChoices(voiceProblem("choicesFailed", error), null);
     }
   }
 
@@ -1556,11 +1542,10 @@ export class VoiceSession {
           compatibleChoices(choices, this.transport, this.speech).find(
             (choice) => choice.id === this._sessionChoiceID,
           ) ?? null;
-        if (choice === null) throw new Error(SESSION_CHOICE_UNAVAILABLE);
+        if (choice === null) throw new VoiceFailure("sessionChoiceUnavailable", null);
       } else {
         choice = resolveVoiceChoice({ ...metadata, choices }, this.transport, this._sessionChoiceID, this.speech);
-        if (choice === null)
-          throw new Error("The voice gateway has no model for the selected recognition and speech output");
+        if (choice === null) throw new VoiceFailure("noMatchingModel", null);
       }
       this._sessionChoiceID = choice.id;
       this._sessionComposable = choice.composable === true;
@@ -1568,7 +1553,7 @@ export class VoiceSession {
         if (!this._sessionComposable || this.speech[stage] !== "gateway") continue;
         const models = stage === "input" ? (metadata.recognitionModels ?? []) : (metadata.synthesisModels ?? []);
         const id = this._sessionSpeechModelIDs[stage];
-        if (pinned && !models.some((model) => model.id === id)) throw new Error(SESSION_MODEL_UNAVAILABLE);
+        if (pinned && !models.some((model) => model.id === id)) throw new VoiceFailure("sessionModelUnavailable", null);
         this._sessionSpeechModelIDs[stage] = resolveSpeechModel(
           models.map((model) => model.id),
           id,
@@ -1577,7 +1562,7 @@ export class VoiceSession {
       }
     } catch (error) {
       if (snapshot.version !== untrack(gatewayVersion)) throw error;
-      throw new SettingsFailure("choices", error instanceof Error ? error.message : String(error));
+      throw new SettingsFailure("choices", voiceProblem("choicesFailed", error));
     }
     const choiceID = choice.id;
     const output = this.state.speechOutput;
@@ -1591,7 +1576,7 @@ export class VoiceSession {
     );
     const offered = voices?.names ?? [];
     if (pinned && output === "gateway" && this._sessionVoiceName && !offered.includes(this._sessionVoiceName))
-      throw new Error(SESSION_VOICE_UNAVAILABLE);
+      throw new VoiceFailure("sessionVoiceUnavailable", null);
     // A saved voice the choice no longer offers falls back to the provider default.
     let name: string;
     try {
@@ -1608,7 +1593,7 @@ export class VoiceSession {
         s.voiceName = null;
         s.voiceStatus = "error";
       });
-      throw new SettingsFailure("voiceName", error instanceof Error ? error.message : String(error));
+      throw new SettingsFailure("voiceName", voiceProblem("speakingVoiceFailed", error));
     }
     this._sessionVoiceName = name;
     this._sessionPinned = true;
@@ -1726,11 +1711,7 @@ export class VoiceSession {
             },
             (error: unknown) => {
               if (!signal.aborted)
-                this.issues.raise(
-                  "microphoneProcessing",
-                  `Could not activate microphone processing: ${String(error)}`,
-                  null,
-                );
+                this.issues.raise("microphoneProcessing", voiceProblem("microphoneProcessingFailed", error), null);
             },
           )
         : Promise.resolve();
@@ -1769,7 +1750,7 @@ export class VoiceSession {
       try {
         this._restoreColdSetup(gatewaySnapshot());
       } catch (error) {
-        this._setError(error instanceof Error ? error.message : String(error));
+        this._setError(voiceProblem("connectionFailed", error));
         return;
       }
     }
@@ -1836,8 +1817,7 @@ export class VoiceSession {
       s.microphoneAccessPending = true;
     });
     try {
-      if (!navigator.mediaDevices?.getUserMedia)
-        throw new Error("Microphone access requires HTTPS and a supported browser.");
+      if (!navigator.mediaDevices?.getUserMedia) throw new VoiceFailure("microphoneUnavailable", null);
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach((track) => track.stop());
       if (signal.aborted) return;
@@ -1849,7 +1829,7 @@ export class VoiceSession {
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof DOMException && error.name === "NotAllowedError") this._microphoneDenied();
-      else this.issues.raise("microphone", `Could not enable microphone: ${String(error)}`, null);
+      else this.issues.raise("microphone", voiceProblem("microphoneFailed", error), null);
     } finally {
       this._update((s) => {
         s.microphoneAccessPending = false;
@@ -1877,7 +1857,7 @@ export class VoiceSession {
       if (this._ownsConnection(connection) && connection.speaker === audio) this.issues.resolve("playback");
     } catch (error) {
       if (this._ownsConnection(connection) && connection.speaker === audio)
-        this.issues.raise("playback", `Sound could not start: ${String(error)}`, {
+        this.issues.raise("playback", voiceProblem("playbackFailed", error), {
           label: "enableSound",
           run: () => this.resumeAudio(),
         });
@@ -1927,7 +1907,7 @@ export class VoiceSession {
         s.voiceName = null;
         s.voiceStatus = "error";
       });
-      this._failSession("voiceName", error instanceof Error ? error.message : String(error));
+      this._failSession("voiceName", voiceProblem("speakingVoiceFailed", error));
       return;
     }
     this._reconnectEnabled = true;
@@ -1962,11 +1942,11 @@ export class VoiceSession {
       (this.state.speechInput === "client" && !browserRecognitionAvailable()) ||
       (this.state.speechOutput === "client" && !this.state.speechOff && !browserSynthesisAvailable())
     ) {
-      this._setError("Browser recognition or speech output is unavailable. Use the gateway.");
+      this._setError(voiceProblem("browserSpeechUnavailable", null));
       return;
     }
     if (!this._sessionGateway) {
-      this._setError("Voice gateway session is unavailable");
+      this._setError(voiceProblem("gatewaySessionUnavailable", null));
       return;
     }
     const attempt = new VoiceConnection(this._sessionGateway);
@@ -2016,8 +1996,7 @@ export class VoiceSession {
       // Initial acquisition owns input routing too: devicechange must queue any
       // arrival until the first stream has been installed on a PeerConnection.
       const inputInstalled = this._audioRoutes.beginCapture();
-      if (!navigator.mediaDevices?.getUserMedia)
-        throw new Error("Microphone access requires HTTPS and a supported browser.");
+      if (!navigator.mediaDevices?.getUserMedia) throw new VoiceFailure("microphoneUnavailable", null);
       const micStream = await navigator.mediaDevices.getUserMedia(micConstraints);
       if (!this._ownsConnection(attempt)) {
         micStream.getTracks().forEach((track) => track.stop());
@@ -2062,15 +2041,15 @@ export class VoiceSession {
         if (e instanceof DOMException && e.name === "NotAllowedError") this._microphoneDenied();
         else if (e instanceof NetworkRequestError && (preserveTranscript || !navigator.onLine))
           this._scheduleReconnect(attempt, "Network connection failed", 1000);
-        else if (e instanceof SettingsFailure) this._failSession(e.key, e.message);
-        else this._setError(e instanceof Error ? e.message : "WebRTC connection failed");
+        else if (e instanceof SettingsFailure) this._failSession(e.key, e.problem);
+        else this._setError(voiceProblem("connectionFailed", e));
       }
     }
   }
 
   private async _connectBrowser(preserveTranscript: boolean): Promise<void> {
     if (!this._sessionGateway) {
-      this._setError("Voice gateway session is unavailable");
+      this._setError(voiceProblem("gatewaySessionUnavailable", null));
       return;
     }
     const attempt = new VoiceConnection(this._sessionGateway);
@@ -2098,7 +2077,7 @@ export class VoiceSession {
     });
     this._setStatus("setup", "Setting up browser speech…");
     if (!browserRecognitionAvailable() || !browserSynthesisAvailable()) {
-      this._setError("Browser recognition or speech output is unavailable. Use the gateway.");
+      this._setError(voiceProblem("browserSpeechUnavailable", null));
       return;
     }
     try {
@@ -2132,15 +2111,16 @@ export class VoiceSession {
       await channel.start();
       if (!this._ownsConnection(attempt)) return;
       attempt.setSetupTimer(() => {
-        if (this._ownsChannel(attempt, channel) && !this.state.connected) this._setError("Voice connection timed out.");
+        if (this._ownsChannel(attempt, channel) && !this.state.connected)
+          this._setError(voiceProblem("connectionTimedOut", null));
       });
     } catch (error) {
       if (this._ownsConnection(attempt)) {
         if (error instanceof DOMException && error.name === "NotAllowedError") this._microphoneDenied();
         else if (error instanceof NetworkRequestError && (preserveTranscript || !navigator.onLine))
           this._scheduleReconnect(attempt, "Network connection failed", 1000);
-        else if (error instanceof SettingsFailure) this._failSession(error.key, error.message);
-        else this._setError(error instanceof Error ? error.message : "Text voice connection failed");
+        else if (error instanceof SettingsFailure) this._failSession(error.key, error.problem);
+        else this._setError(voiceProblem("connectionFailed", error));
       }
     }
   }
@@ -2157,7 +2137,14 @@ export class VoiceSession {
   ): ControlChannel {
     const snapshot = attempt.gateway;
     const dial = async (): Promise<WebSocket> => {
-      const service = snapshot.serviceProvider === null ? null : await snapshot.serviceProvider();
+      let service: ServiceAuthorization | null;
+      try {
+        service = snapshot.serviceProvider === null ? null : await snapshot.serviceProvider();
+      } catch (error) {
+        // A network failure keeps its type, so the session retries it like any other.
+        if (error instanceof NetworkRequestError) throw error;
+        throw new VoiceFailure("authorizationFailed", error);
+      }
       const response = await snapshot.api.voiceSessionTicket(
         service === null ? { choiceID, transport } : { choiceID, transport, service },
       );
@@ -2179,8 +2166,7 @@ export class VoiceSession {
           return;
         }
         void this._handleMessage(text, attempt, channel).catch((error: unknown) => {
-          if (this._ownsChannel(attempt, channel))
-            this._setError(error instanceof Error ? error.message : "Voice message failed");
+          if (this._ownsChannel(attempt, channel)) this._setError(voiceProblem("connectionFailed", error));
         });
       },
       resuming: () => {
@@ -2204,7 +2190,7 @@ export class VoiceSession {
         // A policy or protocol rejection (1008, 1002) is terminal; network and server failures retry.
         else if (RETRYABLE_CLOSE_CODES.includes(code) && (this.state.connected || this._reconnectAttempts > 0))
           this._scheduleReconnect(attempt, "Network connection lost", 1000);
-        else this._setError(code === 1006 ? "Voice gateway unreachable." : `Voice connection closed (${code})`);
+        else this._setError(voiceProblem(code === 1006 ? "gatewayUnreachable" : "connectionClosed", null));
       },
     });
     attempt.channel = channel;
@@ -2470,10 +2456,10 @@ export class VoiceSession {
         this._browserUserText(text, true);
         this._send(JSON.stringify(gatewayUserMessage(text)));
       },
-      error: (message, permissionDenied) => {
+      error: (problem, permissionDenied) => {
         if (!this._ownsChannel(attempt, channel)) return;
         if (permissionDenied) this._microphoneDenied();
-        else this._setError(message);
+        else this._setError(problem);
       },
     });
     attempt.speech = speech;
@@ -2600,7 +2586,7 @@ export class VoiceSession {
   /** Send an actionable service alert; the model responds to it once its turn ends. */
   announce(text: string): void {
     if (this._pendingAlerts.length >= 64) {
-      this._setError("Too many pending service alerts. Reconnect voice.");
+      this._setError(voiceProblem("tooManyAlerts", null));
       return;
     }
     this._pendingAlerts.push(text);
@@ -2670,9 +2656,9 @@ export class VoiceSession {
     if (channel !== null) this._sendOn(channel, msg, VOICE_MESSAGE_DELIVERY_ERROR);
   }
 
-  private _sendOn(channel: ControlChannel, msg: string, failureMessage: string): void {
+  private _sendOn(channel: ControlChannel, msg: string, failure: VoiceProblem): void {
     if (channel !== this._connection?.channel) return;
-    if (!channel.send(msg)) this._setError(failureMessage);
+    if (!channel.send(msg)) this._setError(failure);
   }
 
   /** Install the successor before closing resources or publishing cleanup state. */
@@ -2732,7 +2718,7 @@ export class VoiceSession {
     this._readyAt = null;
     this._recoveryStartedAt ??= now;
     if (now - this._recoveryStartedAt >= RECOVERY_WINDOW_MS) {
-      this._setError(`Voice connection lost; stopped reconnecting after ${RECOVERY_WINDOW_MS / 60_000} minutes`);
+      this._setError(voiceProblem("connectionLost", null));
       return;
     }
     if (this._reconnectAttempts > 0)
@@ -2803,7 +2789,7 @@ export class VoiceSession {
   private _setConnectionTimeoutError(attempt: VoiceConnection): void {
     const pc = attempt.pc;
     if (pc === null) {
-      this._setError("Connection timed out — server did not respond");
+      this._setError(voiceProblem("connectionTimedOut", null));
       return;
     }
     console.warn("Voice media did not connect", {
@@ -2814,38 +2800,34 @@ export class VoiceSession {
       clientOfferCandidates: summarizeSDPCandidates(attempt.offerSDP),
       gatewayAnswerCandidates: summarizeSDPCandidates(attempt.answerSDP),
     });
-    this._setError(
-      attempt.answerSDP === ""
-        ? "Connection timed out — server did not answer the media offer"
-        : `Connection timed out — media did not connect (ICE ${pc.iceConnectionState}; gateway candidates: ${summarizeSDPCandidates(attempt.answerSDP)})`,
-    );
+    this._setError(voiceProblem(attempt.answerSDP === "" ? "connectionTimedOut" : "mediaNotConnected", null));
   }
 
   /** Report the setup's choice failure, null when it resolves; stage names the speech field that owns it. */
-  private _reportChoices(message: string | null, stage: SpeechStage | null): void {
+  private _reportChoices(problem: VoiceProblem | null, stage: SpeechStage | null): void {
     const key = stage === null ? "choices" : (`choices.${stage}` as const);
     batch(() => {
-      this.issues.resolve(...CHOICES_ISSUE_KEYS.filter((other) => message === null || other !== key));
-      if (message !== null) this.issues.raise(key, message, null);
+      this.issues.resolve(...CHOICES_ISSUE_KEYS.filter((other) => problem === null || other !== key));
+      if (problem !== null) this.issues.raise(key, problem, null);
     });
   }
 
-  private _reportVoiceName(message: string | null): void {
-    if (message === null) this.issues.resolve("voiceName");
-    else this.issues.raise("voiceName", message, null);
+  private _reportVoiceName(problem: VoiceProblem | null): void {
+    if (problem === null) this.issues.resolve("voiceName");
+    else this.issues.raise("voiceName", problem, null);
   }
 
-  private _setError(message: string): void {
-    this._failSession("connection", message);
+  private _setError(problem: VoiceProblem): void {
+    this._failSession("connection", problem);
   }
 
   /** End the session, reporting why under key; a settings field reports its own failure. */
-  private _failSession(key: VoiceIssueKey, message: string): void {
+  private _failSession(key: VoiceIssueKey, problem: VoiceProblem): void {
     batch(() => {
       this._sessionGateway?.preparation?.retireSession(this.conversationID);
       this._reconnectEnabled = false;
       this._releaseSessionIssues();
-      this.issues.raise(key, message, null);
+      this.issues.raise(key, problem, null);
       this._leaveVoiceMode();
       this._closeConnection();
       this._update((s) => {
@@ -2949,8 +2931,7 @@ export class VoiceSession {
       } else
         this._listeningWatchdog ??= setTimeout(() => {
           this._listeningWatchdog = null;
-          if (this._browserListeningStalled())
-            this._setError("Browser speech stopped listening. Retry or use gateway recognition.");
+          if (this._browserListeningStalled()) this._setError(voiceProblem("browserSpeechStopped", null));
         }, BROWSER_LISTENING_STALL_MS);
     });
   }
@@ -3108,7 +3089,8 @@ export class VoiceSession {
         s.connectStatus = msg.message;
       });
       attempt.setSetupTimer(() => {
-        if (this._ownsChannel(attempt, channel) && !this.state.connected) this._setError("Voice connection timed out.");
+        if (this._ownsChannel(attempt, channel) && !this.state.connected)
+          this._setError(voiceProblem("connectionTimedOut", null));
       });
       return;
     }
@@ -3278,10 +3260,10 @@ export class VoiceSession {
       const msg = JSON.parse(text) as GatewayError;
       if (msg.recoverable) {
         // Keep the connection and outstanding tool deliveries alive; the latest warning replaces the previous one.
-        this.issues.raise("gateway", msg.message, null);
+        this.issues.raise("gateway", voiceProblem("gatewayReported", new RemoteError(msg.message)), null);
         return;
       }
-      this._setError(msg.message);
+      this._setError(voiceProblem("gatewayReported", new RemoteError(msg.message)));
     }
   }
 

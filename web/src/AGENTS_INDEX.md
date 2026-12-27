@@ -23,6 +23,11 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `DeviceLogin.module.css`: Device login public styling tokens and touchscreen layout.
 - `DeviceLogin.test.tsx`: Tests automatic pairing and code entry, correction, recovery, server session refusals, and explicit authorization.
 - `DeviceLogin.tsx`: Shared device-code login states, actionable recovery, and accessible, host-styled pairing and approval views with a scannable address.
+- `ErrorDetail.module.css`: Collapsed failure detail: a small disclosure under the sentence, its text wrapped and bounded in height.
+- `ErrorDetail.tsx`: Collapsed technical detail of a failure, such as a remote's message, bounded so it cannot flood its region.
+- `ErrorMessages.ts`: Shared English causes of failures, independent of the classifier and the voice runtime.
+- `Errors.test.ts`: Tests failure classification per family, Retry-After waits, and complete localized cause catalogs.
+- `Errors.ts`: Classifies a failure from its structure and words its cause from an ErrorMessages catalog, never from its raw message.
 - `FrontendVoiceContext.ts`: Owns bounded conversation context publication, advisory outcomes, retries, and detached lease-release diagnostics.
 - `FrontendVoiceTools.test.ts`: Tests frontend preparation, authenticated scopes, per-invocation sessions, and dispatch retirement.
 - `FrontendVoiceTools.ts`: Binds authenticated frontend preparation, registration, native sessions, and tool dispatch to their owning records.
@@ -60,7 +65,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `VoiceIcon.tsx`: Renders shared official Material Symbols for browser voice controls.
 - `VoiceIssueList.module.css`: The voice problem list: one line, or bullets, beside one X; separate from the lazy runtime.
 - `VoiceIssueList.tsx`: Renders voice problems as one line or a bulleted list with one X, without the lazy voice runtime.
-- `VoiceIssues.ts`: Owns the browser voice problem list: one entry per source key, raised and resolved by its source.
+- `VoiceIssues.ts`: Owns the browser voice problem list: one entry per source key, each a catalog sentence and its classified cause.
 - `VoiceMessages.test.ts`: Checks complete shared catalogs and localized accessible labels without loading the voice runtime.
 - `VoiceMessages.ts`: Shared English voice catalog and derived message types, independent of the voice runtime.
 - `VoiceOverlay.module.css`: Voice overlay layout, status feedback, transcript, and device-menu positioning.
@@ -77,6 +82,9 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `deviceLoginMessages/de.ts`: German translations for the shared device login display and approval.
 - `deviceLoginMessages/es.ts`: Spanish translations for the shared device login display and approval.
 - `deviceLoginMessages/fr.ts`: French translations for the shared device login display and approval.
+- `errorMessages/de.ts`: German causes for the shared failure sentences.
+- `errorMessages/es.ts`: Spanish causes for the shared failure sentences.
+- `errorMessages/fr.ts`: French causes for the shared failure sentences.
 - `notifications.test.ts`: Tests browser notification delivery gates independently of task-event dispatch.
 - `notifications.ts`: Generic browser notification permission, delivery, dismissal, and voice suppression.
 - `voiceMessages/de.ts`: German translations for the shared voice controls and settings.

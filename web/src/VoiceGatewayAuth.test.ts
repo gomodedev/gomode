@@ -3,6 +3,7 @@
 import { afterEach, describe, it } from "node:test";
 import { expect } from "../tests/expect";
 
+import { describeError } from "./Errors";
 import { configureVoiceGateway, voiceGatewayApi } from "./VoiceSession";
 
 const originalFetch = globalThis.fetch;
@@ -13,22 +14,33 @@ afterEach(() => {
 });
 
 describe("voice gateway bearer authentication", () => {
-  it("explains an empty reverse-proxy failure without attempting JSON decoding", async () => {
+  // The failure's classified cause, which every view words in its own language.
+  const failure = (request: Promise<unknown>) =>
+    request.then(
+      () => null,
+      (error: unknown) => describeError(error),
+    );
+
+  it("classifies an empty reverse-proxy failure without attempting JSON decoding", async () => {
     globalThis.fetch = async () => new Response(null, { status: 502 });
-    await expect(voiceGatewayApi.voiceChoices()).rejects.toThrow("Voice gateway unavailable (HTTP 502).");
+    expect(await failure(voiceGatewayApi.voiceChoices())).toMatchObject({ cause: "unavailable", detail: null });
   });
 
   it("distinguishes authentication, timeout, and network failures", async () => {
     globalThis.fetch = async () => new Response("<html>Sign in</html>", { status: 401 });
-    await expect(voiceGatewayApi.voiceChoices()).rejects.toThrow("Voice authorization failed (HTTP 401).");
+    expect(await failure(voiceGatewayApi.voiceChoices())).toEqual({
+      cause: "unauthorized",
+      retryAfterSeconds: null,
+      detail: null,
+    });
     globalThis.fetch = async () => {
       throw new DOMException("expired", "TimeoutError");
     };
-    await expect(voiceGatewayApi.voiceChoices()).rejects.toThrow("Voice connection timed out.");
+    expect(await failure(voiceGatewayApi.voiceChoices())).toMatchObject({ cause: "timeout" });
     globalThis.fetch = async () => {
       throw new TypeError("Failed to fetch");
     };
-    await expect(voiceGatewayApi.voiceChoices()).rejects.toThrow("Voice gateway unreachable.");
+    expect(await failure(voiceGatewayApi.voiceChoices())).toMatchObject({ cause: "network" });
   });
 
   it("preserves structured gateway validation errors", async () => {
@@ -36,19 +48,23 @@ describe("voice gateway bearer authentication", () => {
       new Response(JSON.stringify({ error: { code: "BAD_REQUEST", message: "unknown voice choice" } }), {
         status: 400,
       });
-    await expect(voiceGatewayApi.voiceSessionTicket({ transport: "webrtc" })).rejects.toThrow("unknown voice choice");
+    expect(await failure(voiceGatewayApi.voiceSessionTicket({ transport: "webrtc" }))).toEqual({
+      cause: "rejected",
+      retryAfterSeconds: null,
+      detail: "unknown voice choice",
+    });
   });
 
-  it("explains gateway configuration, rate limits, and upstream timeouts", async () => {
-    for (const [status, message] of [
-      [403, "Voice access denied (HTTP 403)."],
-      [404, "Voice gateway not found (HTTP 404)."],
-      [429, "Voice gateway busy (HTTP 429)."],
-      [503, "Voice gateway unavailable (HTTP 503)."],
-      [504, "Voice connection timed out (HTTP 504)."],
+  it("classifies gateway configuration, rate limits, and upstream timeouts without the proxy's body", async () => {
+    for (const [status, cause] of [
+      [403, "forbidden"],
+      [404, "notFound"],
+      [429, "rateLimited"],
+      [503, "unavailable"],
+      [504, "timeout"],
     ] as const) {
-      globalThis.fetch = async () => new Response("proxy error", { status });
-      await expect(voiceGatewayApi.voiceChoices()).rejects.toThrow(message);
+      globalThis.fetch = async () => new Response("proxy error", { status, headers: { "Retry-After": "3" } });
+      expect(await failure(voiceGatewayApi.voiceChoices())).toEqual({ cause, retryAfterSeconds: 3, detail: null });
     }
   });
 
