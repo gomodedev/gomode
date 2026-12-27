@@ -5,9 +5,8 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `archive.go`: Bounded release archive readers extract only the exact executable member.
 - `archive_test.go`: Tests exact executable extraction and corrupt or ambiguous archive rejection.
 - `autoupdate.go`: Self-updater: GitHub stable releases, Config, Updater, latest version check, install, restart
-- `autoupdate_test.go`: Tests serialized HTTPS release installation and preparation failure preservation.
+- `autoupdate_test.go`: Tests serialized HTTPS release installation, and that a failed preparation or replacement preserves the running executable.
 - `platform_integration_test.go`: Exercises a running image swap and replacement-process handoff on each native OS.
-- `platform_test.go`: Tests that a failed executable replacement preserves the running image.
 - `platform_unix.go`: Unix executable replacement and process handoff after graceful shutdown.
 - `platform_windows.go`: Windows running-image replacement and process handoff after graceful shutdown.
 - `schedule.go`: Local-time maintenance schedules shared by applications and release updates.
