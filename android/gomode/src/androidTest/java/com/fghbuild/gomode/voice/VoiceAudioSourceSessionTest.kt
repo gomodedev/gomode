@@ -120,10 +120,12 @@ class VoiceAudioSourceSessionTest {
             withTimeout(TIMEOUT_MS) { input.source.first { it == VoiceAudioSource.PhoneMicrophone } }
             awaitStream { high.closes.get() == 2 }
             // Packets already in flight still arrive; after them the phone microphone carries no tone.
-            delay(500)
-            val settled = tones(fixtureStats(), 900)
-            delay(1_000)
-            assertEquals("The phone microphone must replace the ended stream", settled, tones(fixtureStats(), 900))
+            val settled = tones(awaitMicrophoneFrames(25), 900)
+            assertEquals(
+                "The phone microphone must replace the ended stream",
+                settled,
+                tones(awaitMicrophoneFrames(50), 900),
+            )
             assertNull(session.state.value.failure)
         }
 
@@ -306,6 +308,13 @@ class VoiceAudioSourceSessionTest {
         withTimeout(TIMEOUT_MS) {
             while (!predicate(fixtureStats())) delay(50)
         }
+
+    // Counts frames rather than time, so a stalled uplink cannot pass for a silent one.
+    private suspend fun awaitMicrophoneFrames(count: Int): JSONObject {
+        val target = fixtureStats().getInt("micFrames") + count
+        awaitFixture { it.getInt("micFrames") >= target }
+        return fixtureStats()
+    }
 
     private suspend fun fixtureStats(): JSONObject =
         withContext(Dispatchers.IO) {

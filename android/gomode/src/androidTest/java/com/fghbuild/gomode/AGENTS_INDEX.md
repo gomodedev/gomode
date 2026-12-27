@@ -28,7 +28,6 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `SystemUiRuleTest.kt`: Proves system shades are reset before tests and after a deliberately failing notification interaction.
 - `ThinkingMusicPreviewTest.kt`: Exercises the thinking-music preview against real audio playback and focus loss.
 - `WebShellSmokeTest.kt`: Instrumented smoke coverage for the Go Mode WebView shell.
-- `glasses/BackgroundConnectTest.kt`: Characterizes the platform Bluetooth stack: background connections to absent glasses outlast its direct-connection deadline.
 - `glasses/BackgroundGlassesLinkTest.kt`: A fake Even G2 link outlives its Activity with a foreground service whose notification's Disconnect action ends it.
 - `glasses/GlassesInputEventsTest.kt`: Exercises head gestures and microphone recording on Input Events with fake Even G2 glasses.
 - `glasses/GlassesPairingTest.kt`: Pairs fake Even G2 and Halo glasses from settings on one glasses screen, switching kinds, through the real owner.

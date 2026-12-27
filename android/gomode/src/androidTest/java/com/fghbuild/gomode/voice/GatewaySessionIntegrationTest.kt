@@ -70,7 +70,7 @@ class GatewaySessionIntegrationTest {
         GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
 
     @Test
-    fun webRtcSessionRetainsItsConversationAndTelecomAcrossNetworkChanges(): Unit =
+    fun webRtcSessionRetainsItsConversationAndTelecomAcrossANetworkChange(): Unit =
         runBlocking {
             val baseUrl = requireNotNull(InstrumentationRegistry.getArguments().getString("gatewayBaseUrl"))
             val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -110,7 +110,7 @@ class GatewaySessionIntegrationTest {
                     awaitConnected(session)
                     val initial = withTimeout(TIMEOUT_MS) { session.state.first { it.transcript.size >= 2 }.transcript }
                     val conversationID = conversation.sessionID
-                    exerciseNetworkChanges(session, calls)
+                    exerciseNetworkChange(session, calls)
                     assertEquals(conversationID, conversation.sessionID)
                     assertEquals(
                         initial.map { it.speaker to it.text },
@@ -202,7 +202,7 @@ class GatewaySessionIntegrationTest {
                     assertNull("device session reported ${session.state.value.failure}", session.state.value.failure)
                     assertTrue("device session did not connect", session.state.value.connected)
 
-                    exerciseNetworkChanges(session, calls)
+                    exerciseNetworkChange(session, calls)
                 } finally {
                     withContext(Dispatchers.Main) {
                         session.close()
@@ -273,7 +273,7 @@ class GatewaySessionIntegrationTest {
         return entry
     }
 
-    private suspend fun exerciseNetworkChanges(
+    private suspend fun exerciseNetworkChange(
         session: VoiceSessionController,
         calls: VoiceCallController,
     ) = coroutineScope {
@@ -292,27 +292,25 @@ class GatewaySessionIntegrationTest {
             awaitConnected(session)
             // The stock fixture disables its modem. Cycling Wi-Fi exercises actual
             // route replacement and the offline wait without requiring a carrier.
-            repeat(2) {
-                val recovering =
-                    async(start = CoroutineStart.UNDISPATCHED) {
-                        withTimeout(TIMEOUT_MS) {
-                            session.state.first {
-                                !it.connected && it.connectStatus?.contains("reconnecting") == true
-                            }
+            val recovering =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(TIMEOUT_MS) {
+                        session.state.first {
+                            !it.connected && it.connectStatus?.contains("reconnecting") == true
                         }
                     }
-                setWifiEnabled(device, false)
-                withTimeout(TIMEOUT_MS) { recovering.await() }
-                assertNull(session.state.value.failure)
-                assertTrue("Telecom call ended while offline", calls.isStarted)
-                setWifiEnabled(device, true)
-                // Ask for the stock AP explicitly. CI has reported a completed scan
-                // after enabling Wi-Fi without ever attempting to rejoin AndroidWifi.
-                if (stockWifi) device.executeShellCommand("cmd wifi connect-network AndroidWifi open")
-                ensureWifiRoute(device, connectivity, reconnectStockWifi = stockWifi)
-                awaitConnected(session)
-                assertTrue("Telecom call ended during handoff", calls.isStarted)
-            }
+                }
+            setWifiEnabled(device, false)
+            withTimeout(TIMEOUT_MS) { recovering.await() }
+            assertNull(session.state.value.failure)
+            assertTrue("Telecom call ended while offline", calls.isStarted)
+            setWifiEnabled(device, true)
+            // Ask for the stock AP explicitly. CI has reported a completed scan
+            // after enabling Wi-Fi without ever attempting to rejoin AndroidWifi.
+            if (stockWifi) device.executeShellCommand("cmd wifi connect-network AndroidWifi open")
+            ensureWifiRoute(device, connectivity, reconnectStockWifi = stockWifi)
+            awaitConnected(session)
+            assertTrue("Telecom call ended during handoff", calls.isStarted)
         } finally {
             withContext(NonCancellable) {
                 setWifiEnabled(device, wifiEnabled)

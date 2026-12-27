@@ -73,7 +73,7 @@ import kotlinx.coroutines.launch
 internal const val GLASSES_NOTIFICATION_MS = 20_000L
 
 /** How old a notification's post may be when the store gains it for it to count as new. */
-internal const val GLASSES_NOTIFICATION_RECENT_MS = 10_000L
+private const val GLASSES_NOTIFICATION_RECENT_MS = 10_000L
 
 /** How many new phone notifications wait for, or hold, the glasses. */
 internal const val GLASSES_NOTIFICATION_QUEUE = 3

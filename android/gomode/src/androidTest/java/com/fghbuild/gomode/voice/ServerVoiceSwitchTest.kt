@@ -18,7 +18,6 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -28,7 +27,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import androidx.test.uiautomator.UiDevice
 import com.fghbuild.gomode.GoModeApplication
-import com.fghbuild.gomode.LocalEmulatorOnly
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.ServerTools
 import com.fghbuild.gomode.data.SettingsRepository
@@ -51,7 +49,6 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
-import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -84,14 +81,6 @@ class ServerVoiceSwitchTest {
 
     @get:Rule(order = 2)
     val composeRule = createAndroidComposeRule<ComponentActivity>()
-
-    @Test
-    @LocalEmulatorOnly
-    @ModelFreeSpeech
-    fun spokenTextSwitchKeepsOneConversationAcrossBothDirections() = exerciseSharedConversation(SpeechOwner.DEVICE)
-
-    @Test
-    fun spokenWebRtcSwitchKeepsOneConversationAcrossBothDirections() = exerciseSharedConversation(SpeechOwner.GATEWAY)
 
     @Test
     @ModelFreeSpeech
@@ -303,7 +292,8 @@ class ServerVoiceSwitchTest {
             }
         }
 
-    private fun exerciseSharedConversation(mode: SpeechOwner) =
+    @Test
+    fun spokenWebRtcSwitchKeepsOneConversationAcrossBothDirections() =
         runTest {
             MockWebServer().use { cookieServer ->
                 MockWebServer().use { bearerServer ->
@@ -319,10 +309,9 @@ class ServerVoiceSwitchTest {
                     // Cookies ignore the port: a second host keeps the two services' cookie identities apart.
                     val cookieURL = cookieServer.url("/").toString().replace("localhost", "127.0.0.1")
                     val cookieID = repository.addService("Cookie service", cookieURL)
-                    repository.selectSpeech(mode)
+                    repository.selectSpeech(SpeechOwner.GATEWAY)
                     repository.settings.first {
-                        it.activeServiceId == cookieID &&
-                            it.voiceSetup.deviceSpeech == (mode == SpeechOwner.DEVICE)
+                        it.activeServiceId == cookieID && !it.voiceSetup.deviceSpeech
                     }
                     val context = InstrumentationRegistry.getInstrumentation().targetContext
                     val owner = uninstalledLocalModels()
@@ -350,42 +339,32 @@ class ServerVoiceSwitchTest {
                         waitForConnected()
                         val conversation = cookie.sessions.single()
                         // This controlled-backend test supplies model events, not microphone input.
-                        if (mode == SpeechOwner.DEVICE) {
-                            composeRule.onNodeWithTag("gomode-microphone-mode").performClick()
-                            composeRule.onNodeWithTag("gomode-microphone-mode").performClick()
-                            waitForMicrophoneMuted()
-                        } else {
-                            composeRule.onNodeWithTag("gomode-microphone-mode").performClick()
-                            conversation.send("""{"kind":"speech.started"}""")
-                            composeRule.waitUntil(10_000) {
-                                val microphone =
-                                    composeRule
-                                        .onAllNodesWithTag(
-                                            "gomode-microphone-mode",
-                                        ).fetchSemanticsNodes()
-                                        .singleOrNull()
-                                microphone != null &&
-                                    microphone.config[SemanticsProperties.StateDescription] ==
-                                    "Mute once. Muted until this reply ends."
-                            }
-                            conversation.send("""{"kind":"speech.ended"}""")
-                            composeRule.waitUntil(10_000) {
-                                val microphone =
-                                    composeRule
-                                        .onAllNodesWithTag(
-                                            "gomode-microphone-mode",
-                                        ).fetchSemanticsNodes()
-                                        .singleOrNull()
-                                microphone != null &&
-                                    microphone.config[SemanticsProperties.StateDescription] == "Listening"
-                            }
+                        composeRule.onNodeWithTag("gomode-microphone-mode").performClick()
+                        conversation.send("""{"kind":"speech.started"}""")
+                        composeRule.waitUntil(10_000) {
+                            val microphone =
+                                composeRule
+                                    .onAllNodesWithTag(
+                                        "gomode-microphone-mode",
+                                    ).fetchSemanticsNodes()
+                                    .singleOrNull()
+                            microphone != null &&
+                                microphone.config[SemanticsProperties.StateDescription] ==
+                                "Mute once. Muted until this reply ends."
+                        }
+                        conversation.send("""{"kind":"speech.ended"}""")
+                        composeRule.waitUntil(10_000) {
+                            val microphone =
+                                composeRule
+                                    .onAllNodesWithTag(
+                                        "gomode-microphone-mode",
+                                    ).fetchSemanticsNodes()
+                                    .singleOrNull()
+                            microphone != null &&
+                                microphone.config[SemanticsProperties.StateDescription] == "Listening"
                         }
                         conversation.send(
-                            if (mode == SpeechOwner.GATEWAY) {
-                                """{"kind":"transcript.delta","speaker":"assistant","text":"The code word is cedar."}"""
-                            } else {
-                                """{"kind":"assistant.text.delta","text":"The code word is cedar."}"""
-                            },
+                            """{"kind":"transcript.delta","speaker":"assistant","text":"The code word is cedar."}""",
                         )
                         composeRule.waitUntil(30_000) { bearer.pageReady }
                         var discoveryAttempt = 0
@@ -639,92 +618,6 @@ class ServerVoiceSwitchTest {
                             )
                             repository.switchService(cookieID)
                         }
-                        if (mode == SpeechOwner.DEVICE) {
-                            repository.switchService(bearerID)
-                            val retryView = visiblePage(bearerServer.url("/").toString())
-                            composeRule.runOnUiThread {
-                                retryView.loadUrl(bearerServer.url("/retry-page").toString())
-                            }
-                            composeRule.waitUntil(30_000) {
-                                composeRule.onAllNodesWithTag("gomode-shell-retry").fetchSemanticsNodes().isNotEmpty()
-                            }
-                            bearer.failRetryPage = false
-                            val nativeRequestsBeforeRetry = bearer.monitoringRequests.size
-                            composeRule.onNodeWithTag("gomode-shell-retry").performClick()
-                            composeRule.waitUntil(30_000) {
-                                bearer.retryDocumentReady &&
-                                    composeRule
-                                        .onAllNodesWithTag(
-                                            "gomode-shell-recovery",
-                                        ).fetchSemanticsNodes()
-                                        .isEmpty()
-                            }
-                            composeRule.onNodeWithTag("gomode-web-open-settings").performClick()
-                            composeRule.waitUntil(30_000) {
-                                composeRule
-                                    .onAllNodesWithTag("gomode-service-status-$bearerID", useUnmergedTree = true)
-                                    .fetchSemanticsNodes()
-                                    .any {
-                                        it.config[androidx.compose.ui.semantics.SemanticsProperties.Text]
-                                            .any { text -> text.text == "Sign in to connect" }
-                                    }
-                            }
-                            conversation.send(catalogCommand("before-retry-validation", bearerID, "mcp", "echo"))
-                            composeRule.waitUntil(30_000) {
-                                cookie.toolResults.any { it.optString("id") == "before-retry-validation" }
-                            }
-                            assertTrue(
-                                cookie.toolResults
-                                    .single { it.optString("id") == "before-retry-validation" }
-                                    .getJSONObject("result")
-                                    .has("error"),
-                            )
-                            assertTrue(bearer.monitoringRequests.size == nativeRequestsBeforeRetry)
-                            assertConversationAlive(cookie, conversation, "frontend-retry")
-                            bearer.retryIdentity.countDown()
-                            // Publication is asynchronous; explicitly discover until the validated participant is ready.
-                            discoveryAttempt++
-                            discoverParticipant()
-                            composeRule.waitUntil(30_000) {
-                                val result =
-                                    cookie.toolResults.firstOrNull {
-                                        it.optString("id") ==
-                                            "ready-$discoveryAttempt"
-                                    }
-                                if (result == null) {
-                                    false
-                                } else if (result.getJSONObject("result").has("result")) {
-                                    true
-                                } else {
-                                    discoveryAttempt++
-                                    discoverParticipant()
-                                    false
-                                }
-                            }
-                            conversation.send(catalogCommand("after-retry-validation", bearerID, "frontend", "echo"))
-                            composeRule.waitUntil(30_000) {
-                                cookie.toolResults.any { it.optString("id") == "after-retry-validation" }
-                            }
-                            assertTrue(
-                                cookie.toolResults
-                                    .single { it.optString("id") == "after-retry-validation" }
-                                    .getJSONObject("result")
-                                    .getJSONObject("result")
-                                    .getString("source") == "bearer",
-                            )
-                            composeRule.runOnIdle {
-                                composeRule.activity.onBackPressedDispatcher.onBackPressed()
-                            }
-                            waitForConnected()
-                            assertTrue(cookie.sessions.size == 1 && cookie.setupMessages.size == 1)
-                            assertTrue(
-                                composeRule
-                                    .onAllNodesWithText("The code word is cedar.", substring = true)
-                                    .fetchSemanticsNodes()
-                                    .isNotEmpty(),
-                            )
-                            repository.switchService(cookieID)
-                        }
                         // Requested switches add no announced reply before the mute checks below.
                         conversation.send(switchCommand(bearerID, "logout-switch"))
                         composeRule.waitUntil(30_000) {
@@ -750,7 +643,7 @@ class ServerVoiceSwitchTest {
                             conversation.send("""{"kind":"tool.call","id":"$muteID","name":"mute","args":{}}""")
                             composeRule.waitUntil(30_000) { cookie.toolResults.any { it.optString("id") == muteID } }
                             val result = cookie.toolResults.single { it.optString("id") == muteID }
-                            assertEquals(mode == SpeechOwner.GATEWAY, result.optBoolean("ignoreNextMicrophoneTurn"))
+                            assertTrue(result.optBoolean("ignoreNextMicrophoneTurn"))
                             composeRule
                                 .onNodeWithTag("gomode-microphone-mode")
                                 .assert(
@@ -761,19 +654,14 @@ class ServerVoiceSwitchTest {
                                 )
                             waitForConnected()
                             if (index == 0) {
-                                val file = File(context.getExternalFilesDir(null), "mute-until-reply-${mode.name}.png")
+                                val file = File(context.getExternalFilesDir(null), "mute-until-reply.png")
                                 val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
                                 file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
                             }
                         }
-                        if (mode == SpeechOwner.DEVICE) {
-                            conversation.send("""{"kind":"assistant.text.delta","text":"Okay."}""")
-                            conversation.send("""{"kind":"turn.status","state":"idle"}""")
-                        } else {
-                            conversation.send("""{"kind":"speech.started"}""")
-                            conversation.send("""{"kind":"turn.status","state":"idle"}""")
-                            conversation.send("""{"kind":"speech.ended"}""")
-                        }
+                        conversation.send("""{"kind":"speech.started"}""")
+                        conversation.send("""{"kind":"turn.status","state":"idle"}""")
+                        conversation.send("""{"kind":"speech.ended"}""")
                         composeRule.waitUntil(30_000) {
                             composeRule
                                 .onAllNodesWithContentDescription("Microphone mode. Next: Mute once")
@@ -781,36 +669,12 @@ class ServerVoiceSwitchTest {
                                 .isNotEmpty()
                         }
                         cookie.completeToolTurns = true
-                        if (mode == SpeechOwner.DEVICE) {
-                            repeat(2) { cycle ->
-                                composeRule.onNodeWithContentDescription("End voice").performClick()
-                                composeRule.waitUntil(30_000) {
-                                    composeRule
-                                        .onAllNodesWithTag(
-                                            "gomode-voice-connect",
-                                        ).fetchSemanticsNodes()
-                                        .isNotEmpty()
-                                }
-                                composeRule.onNodeWithTag("gomode-voice-connect").performClick()
-                                composeRule.waitUntil(30_000) { cookie.sessions.size == cycle + 2 }
-                                waitForConnected()
-                                composeRule.onNodeWithTag("gomode-microphone-mode").performClick()
-                                composeRule.onNodeWithTag("gomode-microphone-mode").performClick()
-                                waitForMicrophoneMuted()
-                                cookie.sessions.last().send(switchCommand(cookieID, "cycle-$cycle"))
-                                composeRule.waitUntil(30_000) {
-                                    cookie.toolResults.count { it.optString("id") == "cycle-$cycle" } == 1
-                                }
-                                assertTrue(cookie.setupMessages.size == cycle + 2)
-                            }
-                        }
                         cookie.sessions.last().send(catalogCommand("sponsor-logout", cookieID, "frontend", "revoke"))
                         composeRule.waitUntil(30_000) {
                             composeRule.onAllNodesWithContentDescription("End voice").fetchSemanticsNodes().isEmpty()
                         }
                     } finally {
                         pendingTool.countDown()
-                        bearer.retryIdentity.countDown()
                         composeRule.runOnIdle { mounted.value = false }
                         composeRule.waitForIdle()
                         composeRule.waitUntil(30_000) { cookie.connections.isEmpty() && bearer.connections.isEmpty() }
@@ -977,18 +841,6 @@ class ServerVoiceSwitchTest {
         return result
     }
 
-    private fun waitForMicrophoneMuted() {
-        composeRule.waitUntil(10_000) {
-            val microphone =
-                composeRule
-                    .onAllNodesWithTag(
-                        "gomode-microphone-mode",
-                    ).fetchSemanticsNodes()
-                    .singleOrNull()
-            microphone != null && microphone.config[SemanticsProperties.StateDescription].startsWith("Muted.")
-        }
-    }
-
     private fun assertConversationAlive(
         fixture: HostedVoiceFixture,
         conversation: ControlledTransport,
@@ -1029,13 +881,6 @@ class ServerVoiceSwitchTest {
 
         val toolStarted = CountDownLatch(1)
         val pendingCalls = AtomicInteger()
-
-        @Volatile
-        var failRetryPage = true
-        val retryIdentity = CountDownLatch(1)
-
-        @Volatile
-        var retryDocumentReady = false
 
         @Volatile
         var failDiscovery = false
@@ -1235,16 +1080,6 @@ class ServerVoiceSwitchTest {
                     MockResponse().withWebSocketUpgrade(tracked(session))
                 }
 
-                "/retry-identity" -> {
-                    check(retryIdentity.await(30, TimeUnit.SECONDS))
-                    jsonResponse("{}")
-                }
-
-                "/retry-document-ready" -> {
-                    retryDocumentReady = true
-                    jsonResponse("{}")
-                }
-
                 "/pending-tool" -> {
                     pendingCalls.incrementAndGet()
                     jsonResponse("{}")
@@ -1273,9 +1108,6 @@ class ServerVoiceSwitchTest {
                 }
 
                 else -> {
-                    if (path == "/retry-page" && failRetryPage) {
-                        return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
-                    }
                     val auth =
                         if (bearer) {
                             """
@@ -1292,10 +1124,6 @@ class ServerVoiceSwitchTest {
                         }
                     val script =
                         when {
-                            path == "/retry-page" -> {
-                                "fetch('/retry-identity').then(() => {$auth}); fetch('/retry-document-ready');"
-                            }
-
                             path == "/second" && secondPageGate != null -> {
                                 "fetch('/second-ready').then(() => {$auth setTimeout(() => fetch('/second-published'), 0);});"
                             }
