@@ -67,6 +67,7 @@ import com.fghbuild.gomode.voice.AndroidThinkingEarcon
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
+import com.fghbuild.gomode.sdk.v1.Settings as ServiceSettings
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class, FlowPreview::class)
 @Composable
@@ -77,6 +78,8 @@ internal fun SettingsScreen(
     onDone: () -> Unit,
     onOpenGlasses: () -> Unit,
     edits: SettingsEdits,
+    // The active service's settings once the shell fetched them; see VoiceSetupSetting.
+    serviceSettings: ServiceSettings?,
     bearerTokenFor: (String) -> String? = { null },
     bearerToken: String? = null,
     authEpoch: Long = 0,
@@ -170,6 +173,8 @@ internal fun SettingsScreen(
                     bearerTokenFor,
                     bearerToken,
                     authEpoch,
+                    serviceSettings,
+                    serviceStatus[settings.activeServiceId]?.failure?.cause,
                     languageSetting = {
                         VoiceLanguageSetting(
                             edits,

@@ -86,11 +86,13 @@ internal fun gatewayHTTPError(status: Int): String? =
         }
     }
 
-// Transient failures are worth retrying while recovering an established conversation.
+// Transient failures are worth retrying while recovering an established conversation. [httpStatus] is set when the
+// gateway answered, and null when the request got no answer.
 internal class GatewayConnectionException(
     message: String,
     val transient: Boolean,
     cause: Throwable? = null,
+    val httpStatus: Int? = null,
 ) : IOException(message, cause)
 
 internal fun gatewayNetworkError(error: IOException): GatewayConnectionException =
@@ -119,7 +121,11 @@ internal val voiceGatewayHTTPClient =
             val message = gatewayHTTPError(response.code)
             if (message != null) {
                 response.close()
-                throw GatewayConnectionException(message, isTransientHTTPStatus(response.code))
+                throw GatewayConnectionException(
+                    message,
+                    isTransientHTTPStatus(response.code),
+                    httpStatus = response.code,
+                )
             }
             response
         }.build()

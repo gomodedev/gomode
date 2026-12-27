@@ -16,6 +16,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.net.Network
 import android.os.SystemClock
+import android.util.Log
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
@@ -27,6 +28,7 @@ import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import com.fghbuild.gomode.ui.fetchBootstrapState
 import com.fghbuild.gomode.ui.mayBeLocalNetworkBlock
+import com.fghbuild.gomode.voice.voiceGatewayURL
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +47,10 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+private const val TAG = "GoModeShellOwner"
 
 private const val BOOTSTRAP_RETRY_INITIAL_MS = 1_000L
 private const val BOOTSTRAP_RETRY_MAX_MS = 30_000L
@@ -98,22 +103,38 @@ internal class ServiceShellOwner(
     private var uiHidden = false
     private var freezeCheck: Job? = null
 
+    private val mutableLocalNetworkSuspects = MutableStateFlow(emptySet<ServiceShellKey>())
+
     /**
-     * Whether a car call or glasses voice start that failed gets the local network hint: only while access is
-     * missing and the phone has a network. A failure while the page loads, signs in, or prepares its tools or
-     * frontend gets it when the page's own failure is one mayBeLocalNetworkBlock classifies. A failure to connect
-     * to the voice gateway always gets it: voice sessions do not classify their errors, and the hint only names a
-     * possible cause. Reads the grant only after a failure, so a start that connects pays nothing.
+     * The services whose failure missing local network access may cause: one that mayBeLocalNetworkBlock
+     * classifies, while access is missing and the phone has a network, at a host that LocalNetworkAccess.mayBlock
+     * places on the local network. The shell and Settings show the hint for these.
      */
-    fun voiceStartMayBeLocalNetworkBlock(
+    val localNetworkSuspects: StateFlow<Set<ServiceShellKey>> = mutableLocalNetworkSuspects.asStateFlow()
+
+    /**
+     * Whether a car call or glasses voice start that failed gets the local network hint, by the rule of
+     * [localNetworkSuspects]. A failure while the page loads, signs in, or prepares its tools or frontend
+     * needs the page's own failure to qualify. A failure to connect to the voice gateway needs only the
+     * gateway's host to qualify: voice sessions do not classify their errors, and the hint only names a
+     * possible cause.
+     */
+    suspend fun voiceStartMayBeLocalNetworkBlock(
         settings: SettingsState?,
         gateway: Boolean,
     ): Boolean {
         localNetworkAccess.refresh()
         if (localNetworkGranted.value || network.value == null) return false
-        if (gateway) return true
-        val key = settings?.let { ServiceShellKey(it.activeServiceId, it.activeServiceURL) } ?: return false
-        return entries[key]?.state?.value?.mayBeLocalNetworkBlock() == true
+        val key = settings?.let { ServiceShellKey(it.activeServiceId, it.activeServiceURL) } ?: return gateway
+        val state = entries[key]?.state?.value
+        if (gateway) {
+            val gatewayURL =
+                (state?.bootstrap as? ServiceBootstrapState.Ready)?.let {
+                    runCatching { voiceGatewayURL(key.url, it.settings) }.getOrNull()
+                }
+            return localNetworkAccess.mayBlock(gatewayURL ?: key.url)
+        }
+        return state?.mayBeLocalNetworkBlock() == true && localNetworkAccess.mayBlock(key.url)
     }
 
     // Cold dial construction must not start page/network work before Telecom ownership.
@@ -219,6 +240,7 @@ internal class ServiceShellOwner(
                 ) { reload, network, _ -> reload to network }.collectLatest { (reload, network) ->
                     if (network != null &&
                         entry.key.url.isNotBlank() &&
+                        entry.addressFailure == null &&
                         (previousReload != reload || entry.state.value.bootstrap !is ServiceBootstrapState.Ready)
                     ) {
                         previousReload = reload
@@ -227,12 +249,34 @@ internal class ServiceShellOwner(
                         var retryMs = BOOTSTRAP_RETRY_INITIAL_MS
                         while (true) {
                             val fetched = fetchBootstrapState(entry.key.url, settingsClient)
+                            fetched.failure?.let {
+                                Log.w(
+                                    TAG,
+                                    "Service settings fetch failed (${it.cause}): ${it.detail}",
+                                )
+                            }
                             entry.updateBootstrap(fetched)
                             if ((fetched as? ServiceBootstrapState.Unvalidated)?.transient != true) break
                             delay(retryMs)
                             retryMs = (retryMs * 2).coerceAtMost(BOOTSTRAP_RETRY_MAX_MS)
                         }
                     }
+                }
+            }
+            launch {
+                try {
+                    combine(
+                        entry.state.map { it.mayBeLocalNetworkBlock() }.distinctUntilChanged(),
+                        localNetworkGranted,
+                        networkMonitor.network.map { it != null }.distinctUntilChanged(),
+                    ) { failed, granted, online -> failed && !granted && online }
+                        .distinctUntilChanged()
+                        .collectLatest { candidate ->
+                            val suspect = candidate && localNetworkAccess.mayBlock(entry.key.url)
+                            mutableLocalNetworkSuspects.update { if (suspect) it + entry.key else it - entry.key }
+                        }
+                } finally {
+                    mutableLocalNetworkSuspects.update { it - entry.key }
                 }
             }
             launch {

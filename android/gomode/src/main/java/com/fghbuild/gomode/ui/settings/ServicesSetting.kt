@@ -1,14 +1,17 @@
 // Saved services as cards that edit in place, with unique aliases and URLs and confirmed deletion.
 package com.fghbuild.gomode.ui.settings
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -16,7 +19,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,16 +32,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.ui.FailureDetails
+import com.fghbuild.gomode.ui.LocalNetworkHint
 import kotlinx.coroutines.launch
+
+private const val INVALID_SERVICE_URL = "Enter a valid http:// or https:// address."
 
 /**
  * ServicesSetting lists saved services and edits each one inside its own card.
@@ -46,7 +56,9 @@ import kotlinx.coroutines.launch
  * A new service draft opens directly below the heading's add action. [finish] flushes the open
  * draft before running its action; [commitURL] saves a completed URL when its field loses focus.
  * While [voiceSessionActive], services cannot be added or deleted: the conversation declares the
- * saved server IDs once, when its model session starts.
+ * saved server IDs once, when its model session starts. With several services, a radio button on each card
+ * selects the active one, also during a voice session, as the voice bar's switch does; it is the way off a
+ * service whose failure hides the voice bar.
  */
 @Composable
 internal fun ServicesSetting(
@@ -64,7 +76,7 @@ internal fun ServicesSetting(
     val draft = edits.service
     // A voice session that starts while the dialog is open closes it.
     LaunchedEffect(voiceSessionActive) { if (voiceSessionActive) pendingDelete = null }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Services", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             if (settings.services.isNotEmpty()) {
@@ -124,7 +136,9 @@ internal fun ServicesSetting(
             } else {
                 ServiceCard(
                     service = service,
-                    selected = service.id == settings.activeServiceId,
+                    // A single service is active by definition, so it shows no choice.
+                    selected = (service.id == settings.activeServiceId).takeIf { settings.services.size > 1 },
+                    onSelect = { finish { edits.switchService(service.id) } },
                     status = status[service.id] ?: ServiceStatus(),
                     onRetry = { onRetry(service.id) },
                     onEdit = { finish { edits.editService(service) } },
@@ -183,7 +197,7 @@ private fun ServiceEditor(
             )
             val urlError =
                 when {
-                    draft.url.isNotBlank() && draft.normalizedURL == null -> "Use an http:// or https:// URL."
+                    draft.url.isNotBlank() && draft.normalizedURL == null -> INVALID_SERVICE_URL
                     urlTaken -> "Another service uses this URL."
                     else -> null
                 }
@@ -209,40 +223,42 @@ private fun ServiceEditor(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ServiceCard(
     service: ServiceInstance,
-    selected: Boolean,
+    // Null shows no choice.
+    selected: Boolean?,
+    onSelect: () -> Unit,
     status: ServiceStatus,
     onRetry: () -> Unit,
     onEdit: () -> Unit,
     deletable: Boolean,
     onDelete: () -> Unit,
 ) {
-    // The URL and error use the full card width; only the title and status rows hold actions.
+    // The URL and failure use the full card width; only the title and status rows hold actions.
     OutlinedCard(Modifier.fillMaxWidth().testTag("gomode-service-${service.id}")) {
         Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                FlowRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(service.label.ifBlank { service.url }, style = MaterialTheme.typography.titleSmall)
-                    if (selected) {
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ) {
-                            Text(
-                                "Active",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
+                val title = service.label.ifBlank { service.url }
+                if (selected == null) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                } else {
+                    // The radio and title select together; the label names the choice for assistive technology.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+                                .testTag("gomode-select-service-${service.id}"),
+                    ) {
+                        RadioButton(selected = selected, onClick = null)
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
                     }
                 }
                 IconButton(onClick = onEdit, modifier = Modifier.testTag("gomode-edit-service-${service.id}")) {
@@ -262,13 +278,26 @@ private fun ServiceCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (status.readiness != null || status.retryLabel != null) {
+                // One status line: the failure's cause when there is one, else the readiness.
+                val statusText = status.failure?.cause?.summary ?: status.readiness
+                if (statusText != null || status.retryLabel != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        status.readiness?.let {
+                        statusText?.let {
                             Text(
                                 it,
                                 style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f, fill = false).testTag("gomode-readiness-${service.id}"),
+                                color =
+                                    if (status.failure != null) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                modifier =
+                                    Modifier
+                                        .weight(
+                                            1f,
+                                            fill = false,
+                                        ).testTag("gomode-service-status-${service.id}"),
                             )
                         }
                         status.retryLabel?.let {
@@ -278,9 +307,22 @@ private fun ServiceCard(
                         }
                     }
                 }
-                status.error?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                if (status.localNetworkHint) {
+                    // Settings never shows above keyguard, so Android's settings for the app can open.
+                    val context = LocalContext.current
+                    LocalNetworkHint(
+                        onOpenAppSettings = {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    "package:${context.packageName}".toUri(),
+                                ),
+                            )
+                        },
+                        modifier = Modifier.testTag("gomode-service-local-network-hint-${service.id}"),
+                    )
                 }
+                status.failure?.let { FailureDetails(it, service.id, tag = "gomode-service-details-${service.id}") }
                 if (status.needsAttention) Text("Needs attention", style = MaterialTheme.typography.bodyMedium)
             }
         }

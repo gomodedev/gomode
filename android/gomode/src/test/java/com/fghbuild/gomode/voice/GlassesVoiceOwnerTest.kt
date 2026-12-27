@@ -26,6 +26,8 @@ import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesMicrophoneStream
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.VoicePhase
+import com.fghbuild.gomode.service.FailureCause
+import com.fghbuild.gomode.service.ServiceFailure
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.service.credentialedHTTPClient
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -180,7 +182,8 @@ class GlassesVoiceOwnerTest {
     @Test
     @Config(shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class])
     fun aPageThatCannotConnectWithoutLocalNetworkAccessHintsAtIt() =
-        withGlasses(activityStarted = false) { firmware, owner, _ ->
+        // A .local name needs no lookup to qualify.
+        withGlasses(activityStarted = false, serviceURL = "https://service.local") { firmware, owner, _ ->
             failPage(firmware, owner, networkFailure = true)
             assertEquals(
                 listOf(context.getString(R.string.glasses_notice_voice_unavailable_local_network)),
@@ -197,8 +200,8 @@ class GlassesVoiceOwnerTest {
             assertEquals(listOf(context.getString(R.string.glasses_notice_voice_unavailable)), notices())
         }
 
-    // A voice gateway that cannot connect gets the hint whenever access is missing: voice sessions do not
-    // classify their errors.
+    // A voice gateway on a local network host that cannot connect gets the hint whenever access is missing: voice
+    // sessions do not classify their errors.
     @Test
     @Config(shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class])
     fun aGatewayThatCannotConnectWithoutLocalNetworkAccessHintsAtIt() {
@@ -215,7 +218,7 @@ class GlassesVoiceOwnerTest {
         val gateway = TestHttp(scheduler) { throw SocketTimeoutException("connect timed out") }
         withGlasses(
             activityStarted = false,
-            serviceURL = "https://service.test/",
+            serviceURL = "https://service.local/",
             settingsClient = ServiceSettingsClient(manifest.client(credentialedHTTPClient)),
             gatewayClient = gateway.client(voiceGatewayHTTPClient),
         ) { firmware, owner, _ ->
@@ -269,7 +272,9 @@ class GlassesVoiceOwnerTest {
         assertTrue(owner.busy)
         pages.entries.values
             .single()
-            .updateLoad(WebShellLoadState.Failed("net::ERR_CONNECTION_TIMED_OUT", networkFailure = networkFailure))
+            .updateLoad(
+                WebShellLoadState.Failed(ServiceFailure(FailureCause.UNREACHABLE), networkFailure = networkFailure),
+            )
         runCurrent()
         assertFalse(owner.busy)
     }

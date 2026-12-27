@@ -11,8 +11,10 @@ import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.notifications.statusBarNotification
+import com.fghbuild.gomode.service.FailureCause
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceCatalogTest
+import com.fghbuild.gomode.service.ServiceFailure
 import com.fghbuild.gomode.service.ServiceReadiness
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -625,7 +627,7 @@ class VoiceConversationTest {
                 ) { entries }
             try {
                 owner.begin(false)
-                sponsor.pageUnavailable("Renderer unavailable")
+                sponsor.pageUnavailable(ServiceFailure(FailureCause.PAGE_STOPPED))
                 assertTrue(owner.isCurrent())
                 assertEquals(sponsorID, owner.tokenFor(sponsor.key.url))
                 participant.bearerStore.receive(
@@ -700,11 +702,11 @@ class VoiceConversationTest {
                 settleParticipant()
                 assertTrue(owner.isCurrent())
                 owner.contextText() // First readiness admits a participant absent when the call began.
-                participant.pageUnavailable("Renderer unavailable")
+                participant.pageUnavailable(ServiceFailure(FailureCause.PAGE_STOPPED))
                 assertTrue(owner.isCurrent())
                 settleParticipant()
                 assertTrue(owner.isCurrent()) // Same-account readiness survives page replacement.
-                participant.pageUnavailable("Renderer unavailable")
+                participant.pageUnavailable(ServiceFailure(FailureCause.PAGE_STOPPED))
                 cookies.setCookie(participant.key.url, "session=replacement; path=/")
                 assertTrue(owner.isCurrent()) // An unavailable participant alone does not end the call.
                 settleParticipant()

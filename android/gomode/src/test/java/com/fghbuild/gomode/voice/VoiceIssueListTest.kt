@@ -9,6 +9,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -140,24 +142,24 @@ class VoiceIssueListTest {
     }
 
     @Test
-    fun onlyAProblemThatAppSettingsMayRecoverOffersThem() {
+    fun onlyAProblemThatLocalNetworkAccessMayCauseShowsTheHint() {
         issues.raise(VoiceIssueKey.CONNECTION, "Gateway unavailable")
         showPanel()
-        composeRule.onNodeWithTag("gomode-voice-issue-app-settings").assertDoesNotExist()
-        issues.raise(VoiceIssueKey.CAR_CALL, "Service page unavailable.", appSettings = true)
+        composeRule.onNodeWithTag("gomode-voice-issue-local-network").assertDoesNotExist()
+        issues.raise(VoiceIssueKey.CAR_CALL, "Service page unavailable.", localNetworkHint = true)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithTag("gomode-voice-issue-app-settings").assertCountEquals(1)
-        composeRule.onNodeWithTag("gomode-voice-issue-app-settings").performClick()
+        composeRule.onAllNodesWithTag("gomode-voice-issue-local-network").assertCountEquals(1)
+        composeRule.onNodeWithTag("gomode-voice-issue-local-network").assertHasClickAction().performClick()
         assertEquals(1, appSettingsOpened)
     }
 
-    // Above keyguard the settings cannot open, so the shell passes no callback and the control hides.
+    // Above keyguard the settings cannot open, so the shell passes no callback and the hint is plain text.
     @Test
-    fun withoutACallbackTheAppSettingsControlHides() {
-        issues.raise(VoiceIssueKey.CAR_CALL, "Service page unavailable.", appSettings = true)
+    fun withoutACallbackTheHintOpensNothing() {
+        issues.raise(VoiceIssueKey.CAR_CALL, "Service page unavailable.", localNetworkHint = true)
         showPanel(openAppSettings = false)
         composeRule.onNodeWithTag("gomode-voice-issue-message", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithTag("gomode-voice-issue-app-settings").assertDoesNotExist()
+        composeRule.onNodeWithTag("gomode-voice-issue-local-network").assertHasNoClickAction()
     }
 
     @Test

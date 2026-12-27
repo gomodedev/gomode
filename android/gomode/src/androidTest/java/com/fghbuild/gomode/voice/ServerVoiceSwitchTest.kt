@@ -593,7 +593,7 @@ class ServerVoiceSwitchTest {
                                 }
                                 composeRule.waitUntil(30_000) {
                                     composeRule
-                                        .onAllNodesWithTag("gomode-readiness-$id", useUnmergedTree = true)
+                                        .onAllNodesWithTag("gomode-service-status-$id", useUnmergedTree = true)
                                         .fetchSemanticsNodes()
                                         .any {
                                             it.config[androidx.compose.ui.semantics.SemanticsProperties.Text]
@@ -662,7 +662,7 @@ class ServerVoiceSwitchTest {
                             composeRule.onNodeWithTag("gomode-web-open-settings").performClick()
                             composeRule.waitUntil(30_000) {
                                 composeRule
-                                    .onAllNodesWithTag("gomode-readiness-$bearerID", useUnmergedTree = true)
+                                    .onAllNodesWithTag("gomode-service-status-$bearerID", useUnmergedTree = true)
                                     .fetchSemanticsNodes()
                                     .any {
                                         it.config[androidx.compose.ui.semantics.SemanticsProperties.Text]

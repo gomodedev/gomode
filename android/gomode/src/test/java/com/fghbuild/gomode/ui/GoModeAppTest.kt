@@ -6,6 +6,8 @@ import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.VoiceGatewaySettings
 import com.fghbuild.gomode.sdk.v1.WebShellSettings
+import com.fghbuild.gomode.service.FailureCause
+import com.fghbuild.gomode.service.ServiceFailure
 import com.fghbuild.gomode.service.ServiceReadiness
 import com.fghbuild.gomode.ui.web.ServiceShellState
 import com.fghbuild.gomode.ui.web.WebShellLoadState
@@ -139,77 +141,73 @@ class GoModeAppTest {
             SettingsState(voiceAudioDeviceType = type, loadState = SettingsLoadState.Ready),
         )
 
-    @Test
-    fun bootstrapFailureTakesPriorityOverWebFailure() {
-        val recovery =
-            shellRecoveryState(
-                bootstrapError = "Unsupported service version.",
-                webLoadState = WebShellLoadState.Failed("The service took too long to respond."),
-                bootstrapFailure = null,
-                bootstrapUnreached = false,
-                localNetworkHint = null,
-            )
+    private val unreachable = ServiceFailure(FailureCause.UNREACHABLE, "failed to connect after 10000ms")
 
+    // The card states the failure the service's card in Settings states: the page's, then the voice settings'.
+    @Test
+    fun theCardStatesTheFailureTheServiceCardStates() {
+        val page = ServiceFailure(FailureCause.CERTIFICATE, "certificate expired")
+        val state =
+            ServiceShellState(
+                bootstrap = ServiceBootstrapState.Unvalidated(unreachable, transient = true),
+                load = WebShellLoadState.Failed(page),
+            )
+        assertEquals(page, state.failure)
         assertEquals(
             ShellRecoveryState(
-                title = "Could not use service",
-                message = "Unsupported service version.",
-                retryTarget = ShellRecoveryRetryTarget.BOOTSTRAP,
+                summary = "The service's certificate is not trusted.",
+                failure = page,
+                retryTarget = null,
+                pageFailed = true,
             ),
-            recovery,
+            shellRecoveryState(state, networkAvailable = true, localNetworkHint = true),
         )
+        // Without a page failure, the voice settings' failure retries the voice settings and keeps the page shown.
+        val bootstrap = shellRecoveryState(state.copy(load = WebShellLoadState.Ready), true, false)
+        assertEquals(ShellRecoveryRetryTarget.BOOTSTRAP, bootstrap?.retryTarget)
+        assertEquals(false, bootstrap?.pageFailed)
     }
 
+    // Retry shows only where it can succeed: not for a fix in Settings, an update, or a network Go Mode awaits.
     @Test
-    fun completedManifestFailureOffersRetryEvenWhenTheHostedPageLoaded() {
-        val recovery =
-            shellRecoveryState(
-                bootstrapError = null,
-                webLoadState = WebShellLoadState.Ready,
-                bootstrapFailure = "Could not fetch service settings: offline",
-                bootstrapUnreached = false,
-                localNetworkHint = null,
+    fun retryShowsOnlyForACauseARetryCanClear() {
+        val cases =
+            listOf(
+                ServiceBootstrapState.Error(ServiceFailure(FailureCause.INCOMPATIBLE)) to null,
+                ServiceBootstrapState.Error(ServiceFailure(FailureCause.INVALID_ADDRESS)) to null,
+                ServiceBootstrapState.Unvalidated(ServiceFailure(FailureCause.SERVICE_ERROR, "HTTP 503")) to
+                    ShellRecoveryRetryTarget.BOOTSTRAP,
             )
-        assertEquals(ShellRecoveryRetryTarget.BOOTSTRAP, recovery?.retryTarget)
-        assertEquals("Could not fetch service settings: offline", recovery?.message)
-    }
-
-    @Test
-    fun webFailureOffersServiceRetryAndMarksVoiceUnavailable() {
-        val recovery =
-            shellRecoveryState(
-                bootstrapError = null,
-                webLoadState = WebShellLoadState.Failed("The service took too long to respond."),
-                bootstrapFailure = null,
-                bootstrapUnreached = false,
-                localNetworkHint = null,
-            )
-
+        for ((bootstrap, target) in cases) {
+            val recovery = shellRecoveryState(ServiceShellState(bootstrap, WebShellLoadState.Ready), true, false)
+            assertEquals("$bootstrap", target, recovery?.retryTarget)
+        }
+        val outdated = WebShellLoadState.Failed(ServiceFailure(FailureCause.WEBVIEW_OUTDATED))
+        assertNull(shellRecoveryState(ServiceShellState(load = outdated), true, false)?.retryTarget)
+        val stopped = WebShellLoadState.Failed(ServiceFailure(FailureCause.PAGE_STOPPED))
         assertEquals(
-            ShellRecoveryState(
-                title = "Could not load service",
-                message = "The service took too long to respond.",
-                retryTarget = ShellRecoveryRetryTarget.WEB,
-            ),
-            recovery,
+            ShellRecoveryRetryTarget.WEB,
+            shellRecoveryState(ServiceShellState(load = stopped), true, false)?.retryTarget,
         )
+        // Without a network, the unreachable service is the missing network, which Go Mode awaits by itself.
+        val offline =
+            shellRecoveryState(
+                ServiceShellState(ServiceBootstrapState.Unvalidated(unreachable), WebShellLoadState.Ready),
+                false,
+                false,
+            )
+        assertEquals("No network connection.", offline?.summary)
+        assertNull(offline?.retryTarget)
     }
 
     @Test
     fun webReconnectSuppressesCompetingActions() {
         val recovery =
-            shellRecoveryState(
-                bootstrapError = null,
-                webLoadState = WebShellLoadState.Reconnecting,
-                bootstrapFailure = null,
-                bootstrapUnreached = false,
-                localNetworkHint = null,
-            )
-
+            shellRecoveryState(ServiceShellState(load = WebShellLoadState.Reconnecting), true, false)
         assertEquals(
             ShellRecoveryState(
-                title = "Reconnecting to service",
-                message = "Go Mode keeps trying to reach the service.",
+                summary = "Reconnecting to the service…",
+                failure = null,
                 retryTarget = null,
             ),
             recovery,
@@ -217,68 +215,32 @@ class GoModeAppTest {
     }
 
     @Test
-    fun unsupportedWebViewRequiresUpdateInsteadOfOfferingAnIneffectiveReload() {
-        val recovery =
-            shellRecoveryState(
-                bootstrapError = null,
-                webLoadState = WebShellLoadState.Failed("Update Android System WebView.", canRetry = false),
-                bootstrapFailure = null,
-                bootstrapUnreached = false,
-                localNetworkHint = null,
-            )
-        assertEquals("Update Android System WebView.", recovery?.message)
-        assertNull(recovery?.retryTarget)
-    }
-
-    @Test
-    fun whileLocalNetworkAccessIsMissingAFailureCarriesTheHint() {
-        val hint = "If this service is on your local network, allow Nearby devices."
+    fun aSuspectedServicesFailureCarriesTheHint() {
+        val failed = WebShellLoadState.Failed(unreachable, networkFailure = true)
         assertEquals(
-            ShellRecoveryState(
-                title = "Could not load service",
-                message = "net::ERR_CONNECTION_TIMED_OUT",
-                retryTarget = ShellRecoveryRetryTarget.WEB,
-                localNetworkHint = hint,
-            ),
-            shellRecoveryState(
-                bootstrapError = null,
-                webLoadState = WebShellLoadState.Failed("net::ERR_CONNECTION_TIMED_OUT", networkFailure = true),
-                bootstrapFailure = null,
-                bootstrapUnreached = false,
-                localNetworkHint = hint,
-            ),
+            true,
+            shellRecoveryState(ServiceShellState(load = failed), true, true)?.localNetworkHint,
         )
-        // A failure that a grant cannot fix gets no hint.
-        assertNull(
-            shellRecoveryState(
-                bootstrapError = null,
-                webLoadState = WebShellLoadState.Ready,
-                bootstrapFailure = "HTTP 503",
-                bootstrapUnreached = false,
-                localNetworkHint = hint,
-            )?.localNetworkHint,
-        )
+        // A shown failure that a grant cannot fix gets no hint.
+        val answered = WebShellLoadState.Failed(ServiceFailure(FailureCause.SERVICE_ERROR, "HTTP 503"))
+        assertEquals(false, shellRecoveryState(ServiceShellState(load = answered), true, true)?.localNetworkHint)
         // The hint adds nothing where nothing failed.
-        assertNull(
-            shellRecoveryState(
-                bootstrapError = null,
-                webLoadState = WebShellLoadState.Ready,
-                bootstrapFailure = null,
-                bootstrapUnreached = false,
-                localNetworkHint = hint,
-            ),
-        )
+        assertNull(shellRecoveryState(ServiceShellState(load = WebShellLoadState.Ready), true, true))
     }
 
-    // Only a failure that got no response may be a block: not one that answered, nor a WebView error that is not a
-    // network error.
+    // Only a failure that got no response may be a block: not one that answered, a certificate problem, nor a
+    // WebView error that is not a network error.
     @Test
     fun onlyAFailureThatGotNoResponseMayBeALocalNetworkBlock() {
         val bootstraps =
             listOf(
-                ServiceBootstrapState.Unvalidated("failed to connect", transient = true, noResponse = true) to true,
-                ServiceBootstrapState.Unvalidated("HTTP 503", transient = true) to false,
-                ServiceBootstrapState.Error("Invalid service URL") to false,
+                ServiceBootstrapState.Unvalidated(unreachable, transient = true) to true,
+                ServiceBootstrapState.Unvalidated(
+                    ServiceFailure(FailureCause.SERVICE_ERROR),
+                    transient = true,
+                ) to false,
+                ServiceBootstrapState.Unvalidated(ServiceFailure(FailureCause.CERTIFICATE), transient = true) to false,
+                ServiceBootstrapState.Error(ServiceFailure(FailureCause.INVALID_ADDRESS)) to false,
                 null to false,
             )
         for ((bootstrap, expected) in bootstraps) {
@@ -286,27 +248,14 @@ class GoModeAppTest {
         }
         val loads =
             listOf(
-                WebShellLoadState.Failed("net::ERR_CONNECTION_TIMED_OUT", networkFailure = true) to true,
-                WebShellLoadState.Failed("net::ERR_CERT_AUTHORITY_INVALID") to false,
+                WebShellLoadState.Failed(unreachable, networkFailure = true) to true,
+                WebShellLoadState.Failed(ServiceFailure(FailureCause.CERTIFICATE)) to false,
                 WebShellLoadState.Reconnecting to true,
                 WebShellLoadState.Ready to false,
             )
         for ((load, expected) in loads) {
             assertEquals("$load", expected, load.mayBeLocalNetworkBlock())
         }
-    }
-
-    @Test
-    fun readyServiceAndWebViewNeedNoRecoveryStrip() {
-        assertNull(
-            shellRecoveryState(
-                bootstrapError = null,
-                webLoadState = WebShellLoadState.Ready,
-                bootstrapFailure = null,
-                bootstrapUnreached = false,
-                localNetworkHint = null,
-            ),
-        )
     }
 
     @Test
@@ -320,14 +269,26 @@ class GoModeAppTest {
                 ),
             )
         val discarded = ServiceShellState(bootstrap = ready, load = WebShellLoadState.Discarded)
-        assertNull(serviceRetryTarget(discarded, authReady = false, readiness = ServiceReadiness.NOT_LOADED))
-        assertNull(serviceRetryTarget(ServiceShellState(bootstrap = ready), authReady = false, readiness = null))
+        assertNull(serviceRetryTarget(discarded, null, authReady = false, readiness = ServiceReadiness.NOT_LOADED))
+        assertNull(serviceRetryTarget(ServiceShellState(bootstrap = ready), null, authReady = false, readiness = null))
+        val failed =
+            ServiceShellState(bootstrap = ready, load = WebShellLoadState.Failed(unreachable), pageRequested = true)
         assertEquals(
             ServiceRetryTarget.PAGE,
             serviceRetryTarget(
-                ServiceShellState(bootstrap = ready, load = WebShellLoadState.Failed("offline"), pageRequested = true),
+                failed,
+                failed.failure,
                 authReady = false,
                 readiness = ServiceReadiness.WAITING_FOR_PAGE,
+            ),
+        )
+        // The card hides Retry for a cause a retry cannot clear, such as the missing network.
+        assertNull(
+            serviceRetryTarget(
+                failed,
+                failed.failure?.onNetwork(available = false),
+                authReady = false,
+                readiness = ServiceReadiness.RECONNECTING,
             ),
         )
     }

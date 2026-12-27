@@ -20,6 +20,8 @@ import android.webkit.WebViewClient
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -394,7 +396,8 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
 
         composeRule.onNodeWithText("First renamed").assertExists()
         composeRule.onNodeWithText("Second").assertExists()
-        composeRule.onNodeWithText("Active").assertExists()
+        // Adding a service made it active.
+        composeRule.onNode(isSelected() and hasText("Second")).assertExists()
 
         // Aliases are unique: a conflicting alias blocks Done until it changes.
         composeRule.onAllNodesWithContentDescription("Edit service").onFirst().performClick()

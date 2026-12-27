@@ -60,6 +60,9 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.net.toUri
+import com.fghbuild.gomode.service.FailureCause
+import com.fghbuild.gomode.service.ServiceFailure
+import com.fghbuild.gomode.service.isServiceURL
 import com.fghbuild.gomode.service.resolveNotificationURL
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -89,7 +92,11 @@ internal data class ServiceShellState(
     val shown: Boolean = false,
     val navigationURL: String? = null,
     val attentionRequired: Boolean = false,
-)
+) {
+    /** The failure this service shows: its page load's when that failed, else its voice settings'. */
+    val failure: ServiceFailure?
+        get() = (load as? WebShellLoadState.Failed)?.failure ?: bootstrap.failure
+}
 
 // Each saved service owns its entry. Entries do not create isolated cookie profiles: services on the same host
 // share WebView cookies, whatever their scheme, port, or path, since cookies are scoped by host (RFC 6265 section 8.5).
@@ -100,7 +107,20 @@ internal class ServiceShellSession(
     val bearerStore = ServiceBearerStore(key.url)
     val frontendPreparation = FrontendPreparation()
     val frontendTools = FrontendVoiceTools { isFrontendReady }
-    private val mutableState = MutableStateFlow(ServiceShellState())
+
+    // A saved address that an older editor accepted, such as one with port 99999, would crash WebView's origin
+    // rules on every launch. Its service states an invalid address from the start and never requests a page or its
+    // settings; the saved address stays, so Settings can edit or delete it.
+    val addressFailure: ServiceFailure? =
+        ServiceFailure(FailureCause.INVALID_ADDRESS, "Invalid service address: ${key.url}")
+            .takeUnless { key.url.isBlank() || isServiceURL(key.url) }
+    private val mutableState =
+        MutableStateFlow(
+            ServiceShellState(
+                bootstrap =
+                    addressFailure?.let { ServiceBootstrapState.Error(it) } ?: ServiceBootstrapState.Unvalidated(),
+            ),
+        )
     val state = mutableState.asStateFlow()
     val isFrontendReady: Boolean
         get() =
@@ -214,23 +234,20 @@ internal class ServiceShellSession(
         bearerStore.invalidateIdentity(accountChanged = true)
         frontendTools.clear()
         requireAttention()
-        updateLoad(WebShellLoadState.Failed("Shared service account changed. Reload this service to sign in again."))
+        updateLoad(WebShellLoadState.Failed(ServiceFailure(FailureCause.ACCOUNT_CHANGED)))
     }
 
     fun rendererLost() {
-        pageUnavailable("Service page stopped. Reload this page to reconnect.", canRetry = true)
+        pageUnavailable(ServiceFailure(FailureCause.PAGE_STOPPED))
     }
 
-    fun pageUnavailable(
-        message: String,
-        canRetry: Boolean = false,
-    ) {
+    fun pageUnavailable(failure: ServiceFailure) {
         frontendPreparation.navigate()
         bearerStore.invalidateIdentity()
         frontendTools.clear()
         requireAttention()
         closePage(pageGeneration)
-        updateLoad(WebShellLoadState.Failed(message, canRetry = canRetry, recreatePage = true))
+        updateLoad(WebShellLoadState.Failed(failure, recreatePage = true))
         val release = releasePage
         releasePage = null
         release?.invoke()
@@ -249,11 +266,11 @@ internal class ServiceShellSession(
     }
 
     fun requestPage() {
-        if (active) mutableState.update { it.copy(pageRequested = true) }
+        if (active && addressFailure == null) mutableState.update { it.copy(pageRequested = true) }
     }
 
     fun navigate(url: String) {
-        if (!active) return
+        if (!active || addressFailure != null) return
         val target = requireNotNull(resolveNotificationURL(key.url, url)) { "Destination is outside this service" }
         resetAutomaticRetryBudget()
         invalidatePageAuthentication()
@@ -283,7 +300,7 @@ internal class ServiceShellSession(
     fun retryWebAutomatically() = requestReload(automatic = true)
 
     private fun requestReload(automatic: Boolean) {
-        if (!active || (mutableState.value.load as? WebShellLoadState.Failed)?.canRetry == false) return
+        if (!active || (mutableState.value.load as? WebShellLoadState.Failed)?.failure?.cause?.retry == false) return
         if (automatic) {
             if (!consumeAutomaticRetry()) return
         } else {
@@ -292,7 +309,7 @@ internal class ServiceShellSession(
         invalidatePageAuthentication()
         mutableState.update { state ->
             val failure = state.load as? WebShellLoadState.Failed
-            if (failure?.canRetry == false) return@update state
+            if (failure?.failure?.cause?.retry == false) return@update state
             if (failure?.recreatePage == true) {
                 state.copy(
                     load = WebShellLoadState.Reconnecting,

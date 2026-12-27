@@ -15,6 +15,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `GoModeE2eSetupTest.kt`: Verifies device refusal precedes keyboard, persisted settings, and Activity setup.
 - `GoModeE2eTestBase.kt`: Shared prelaunch validation, settings setup, and hosted WebView e2e helpers.
 - `GoModeTestRunner.kt`: Runs instrumented tests with a local model engine that fails every test not marked @ModelAcceptance.
+- `InvalidStoredAddressTest.kt`: A saved address that an older editor accepted, with a port WebView rejects, shows an invalid address, not a crash.
 - `LivePageCapTest.kt`: With more saved servers than the live-page cap, Go Mode keeps the cap, trims to the shown page, and runs every server's tools.
 - `LocalEmulatorOnly.kt`: Marks emulator variants and platform characterizations that only full local runs execute.
 - `ModelAcceptance.kt`: Excludes real model inference and large model transfers from ordinary emulator runs.

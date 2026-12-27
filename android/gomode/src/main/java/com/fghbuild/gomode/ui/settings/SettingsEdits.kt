@@ -13,12 +13,12 @@ import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.service.isServiceURL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.net.URI
 
 @Composable
 internal fun rememberSettingsEdits(
@@ -39,10 +39,7 @@ internal data class ServiceEdit(
     val normalizedURL: String?
         get() {
             val normalized = SettingsRepository.normalizeURL(url)
-            val parsed = runCatching { URI(normalized) }.getOrNull() ?: return null
-            return normalized.takeIf {
-                parsed.scheme in listOf("http", "https") && !parsed.host.isNullOrBlank()
-            }
+            return normalized.takeIf(::isServiceURL)
         }
 }
 
@@ -156,6 +153,13 @@ internal class SettingsEdits(
             } else if (service?.id == id) {
                 service = null
             }
+            true
+        }
+
+    /** switchService makes [id] the active service, whose page Back then opens. */
+    suspend fun switchService(id: String): Boolean =
+        persist {
+            repository.switchService(id)
             true
         }
 

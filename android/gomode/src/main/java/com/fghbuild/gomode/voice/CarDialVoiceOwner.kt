@@ -49,7 +49,6 @@ import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.actOnCall
 import com.fghbuild.gomode.glasses.followCallOnGlasses
 import com.fghbuild.gomode.service.ServiceSettingsClient
-import com.fghbuild.gomode.ui.localNetworkHinted
 import com.fghbuild.gomode.ui.web.ServiceCallStage
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import kotlinx.coroutines.CancellationException
@@ -117,12 +116,8 @@ internal data class CarDialVoiceState(
     val localNetworkHint: Boolean = false,
 )
 
-/** The fixed text of [CarDialVoiceState.failure], with the local network hint it carries. */
-internal fun CarDialVoiceState.failureMessage(context: Context): String =
-    localNetworkHinted(
-        context.getString(failure.message),
-        context.getString(R.string.local_network_hint).takeIf { localNetworkHint },
-    )
+/** The fixed text of [CarDialVoiceState.failure]; its local network hint shows on its own line. */
+internal fun CarDialVoiceState.failureMessage(context: Context): String = context.getString(failure.message)
 
 // How long a request waits for its call screen to start the call. The replacement Telecom call exists
 // meanwhile, so the car shows a silent connected call until it ends.
@@ -229,7 +224,7 @@ internal class CarDialVoiceOwner(
                         shellIssues.raise(
                             VoiceIssueKey.CAR_CALL,
                             it.failureMessage(context),
-                            appSettings = it.localNetworkHint,
+                            localNetworkHint = it.localNetworkHint,
                         )
                     } else {
                         shellIssues.resolve(VoiceIssueKey.CAR_CALL)
@@ -666,7 +661,7 @@ internal class CarDialVoiceOwner(
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun fail(
+    private suspend fun fail(
         current: CarDialRequest,
         expected: CarDialAttempt,
     ) {
@@ -691,6 +686,8 @@ internal class CarDialVoiceOwner(
                     false
                 }
             }
+        // The hint may resolve the host, during which a new request can replace this one.
+        if (request !== current || attempt !== expected) return
         finish(CarDialVoiceState(current.identity, server.label, CarDialStatus.FAILED, failure, hint))
     }
 

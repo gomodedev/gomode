@@ -242,7 +242,7 @@ internal class GlassesVoiceOwner(
 
     // The notice for a start that failed, which names no provider detail. Only a resumed shell can ask for local
     // network access, so the glasses say where to allow it without claiming it as the cause.
-    private fun failureNotice(
+    private suspend fun failureNotice(
         settings: SettingsState,
         gateway: Boolean,
     ): String =

@@ -5,9 +5,10 @@
 // once a VPN route carried that subnet, and an app holding BLUETOOTH_CONNECT got the grant from a dialog that closed
 // with no input. Asking everyone once is simpler than predicting which destination needs it. The request shows only
 // while the shell is resumed, unlocked, and no car call starts or runs, so it never shows above keyguard. A refusal
-// raises nothing by itself: a failure that happens while access is missing, and that mayBeLocalNetworkBlock classifies
-// as one a grant may fix, carries a hint (localNetworkHinted), and ServiceShellOwner retries what failed once access is
-// granted.
+// raises nothing by itself: a failure that happens while access is missing, that mayBeLocalNetworkBlock classifies as
+// one a grant may fix, and whose host resolves to a local network address (LocalNetworkAccess.mayBlock) carries a
+// hint, and ServiceShellOwner retries what failed once access is granted. Only a failure resolves the host. A LAN
+// address that a VPN routes still gets the hint, which then names a cause that does not apply.
 package com.fghbuild.gomode.ui
 
 import android.Manifest
@@ -15,17 +16,31 @@ import android.annotation.SuppressLint
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.service.FailureCause
 import com.fghbuild.gomode.ui.web.ServiceShellState
 import com.fghbuild.gomode.ui.web.WebShellLoadState
 
@@ -67,12 +82,6 @@ internal fun RequestLocalNetworkAccess(
     }
 }
 
-/** [message], with the local network hint on its own line while access is missing. */
-internal fun localNetworkHinted(
-    message: String,
-    hint: String?,
-): String = if (hint == null) message else "$message\n$hint"
-
 /**
  * Whether a grant of local network access may fix this page load failure: a WebView network error, as
  * WebShellLoadState.Failed.networkFailure classifies it for ServiceShellOwner's grant recovery, or a page
@@ -82,11 +91,45 @@ internal fun WebShellLoadState.mayBeLocalNetworkBlock(): Boolean =
     this == WebShellLoadState.Reconnecting || (this as? WebShellLoadState.Failed)?.networkFailure == true
 
 /**
- * Whether a grant of local network access may fix this voice settings failure: a fetch that got no response.
- * An HTTP status, a response that does not parse, an incompatible service, or an invalid URL is not.
+ * The local network hint on its own line, which opens Android's settings for the app through
+ * [onOpenAppSettings], with its action words underlined. Null leaves plain text, as above keyguard, where those
+ * settings cannot open.
+ */
+@Composable
+internal fun LocalNetworkHint(
+    onOpenAppSettings: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val action = stringResource(R.string.local_network_hint_action)
+    val hint = stringResource(R.string.local_network_hint, action)
+    val text =
+        buildAnnotatedString {
+            val start = hint.indexOf(action)
+            append(hint)
+            // The underline marks the action words; the whole line takes the one click.
+            if (onOpenAppSettings != null && start >= 0) {
+                addStyle(SpanStyle(textDecoration = TextDecoration.Underline), start, start + action.length)
+            }
+        }
+    // The whole line takes the touch, so the link keeps a native target when it wraps or the text is short.
+    val target =
+        if (onOpenAppSettings == null) {
+            Modifier
+        } else {
+            Modifier.heightIn(min = 48.dp).clickable(onClickLabel = action, onClick = onOpenAppSettings)
+        }
+    Box(modifier.then(target), contentAlignment = Alignment.CenterStart) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/**
+ * Whether a grant of local network access may fix this voice settings failure: a fetch that got no response, which
+ * FailureCause.UNREACHABLE classifies. An HTTP status, a response that does not parse, a certificate problem, an
+ * incompatible service, or an invalid URL is not.
  */
 internal fun ServiceBootstrapState?.mayBeLocalNetworkBlock(): Boolean =
-    (this as? ServiceBootstrapState.Unvalidated)?.noResponse == true
+    (this as? ServiceBootstrapState.Unvalidated)?.failure?.cause == FailureCause.UNREACHABLE
 
 /** Whether a grant may fix the failure a service shows: its page load's when that failed, else its voice settings'. */
 internal fun ServiceShellState.mayBeLocalNetworkBlock(): Boolean =

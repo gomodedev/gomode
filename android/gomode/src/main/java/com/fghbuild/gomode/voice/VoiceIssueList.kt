@@ -10,7 +10,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -28,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.ui.LocalNetworkHint
 
 /** The list shows the newest problems up to this count, like the browser's. */
 private const val MAX_SHOWN_VOICE_ISSUES = 3
@@ -40,8 +40,8 @@ private val DismissTarget = 48.dp
 /**
  * One problem renders as a line; several as a bulleted list, oldest first. The X calls [onDismiss],
  * which resolves every problem in [issues], shown or not. The X stays beside the first line while
- * problems wrap below it. A VoiceIssue.appSettings problem offers [onOpenAppSettings] below its text,
- * unless it is null, as above keyguard, where the settings cannot open.
+ * problems wrap below it. A VoiceIssue.localNetworkHint problem shows the local network hint below its text,
+ * which opens [onOpenAppSettings] unless it is null, as above keyguard, where the settings cannot open.
  */
 @Composable
 internal fun VoiceIssueList(
@@ -101,11 +101,11 @@ internal fun VoiceIssueList(
                                 color = MaterialTheme.colorScheme.error,
                                 modifier = full.testTag("gomode-voice-issue-message"),
                             )
-                            if (issue.appSettings && onOpenAppSettings != null) {
-                                TextButton(
-                                    onClick = onOpenAppSettings,
-                                    modifier = Modifier.testTag("gomode-voice-issue-app-settings"),
-                                ) { Text("Open app settings") }
+                            if (issue.localNetworkHint) {
+                                LocalNetworkHint(
+                                    onOpenAppSettings,
+                                    Modifier.testTag("gomode-voice-issue-local-network"),
+                                )
                             }
                         }
                     }

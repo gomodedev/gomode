@@ -7,6 +7,8 @@ import android.webkit.CodedWebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.fghbuild.gomode.service.FailureCause
+import com.fghbuild.gomode.service.ServiceFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -122,7 +124,12 @@ class WebShellScreenTest {
                         val client = shadow.webViewClient
                         page.load(0)
                         if (routeReload) {
-                            entry.updateLoad(WebShellLoadState.Failed("Old route", networkFailure = true))
+                            entry.updateLoad(
+                                WebShellLoadState.Failed(
+                                    ServiceFailure(FailureCause.UNREACHABLE),
+                                    networkFailure = true,
+                                ),
+                            )
                             entry.resetAutomaticRetryBudget()
                             entry.retryWebAutomatically()
                             page.load(entry.state.value.webReloadToken)
@@ -197,19 +204,16 @@ class WebShellScreenTest {
         }
 
     @Test
-    fun timeoutMessageExplainsRecoveryAfterAutomaticRetryFails() {
-        assertEquals(
-            "The service took too long to respond.",
-            webLoadErrorMessage(WebViewClient.ERROR_TIMEOUT),
-        )
-    }
-
-    @Test
-    fun nonTimeoutMessageExplainsServiceRecovery() {
-        assertEquals(
-            "Could not connect to the service.",
-            webLoadErrorMessage(WebViewClient.ERROR_CONNECT),
-        )
+    fun webViewErrorsMapToTheCauseTheCardStates() {
+        for ((code, cause) in listOf(
+            WebViewClient.ERROR_CONNECT to FailureCause.UNREACHABLE,
+            WebViewClient.ERROR_TIMEOUT to FailureCause.UNREACHABLE,
+            WebViewClient.ERROR_FAILED_SSL_HANDSHAKE to FailureCause.CERTIFICATE,
+            WebViewClient.ERROR_BAD_URL to FailureCause.INVALID_ADDRESS,
+            WebViewClient.ERROR_REDIRECT_LOOP to FailureCause.SERVICE_ERROR,
+        )) {
+            assertEquals("$code", cause, webLoadErrorCause(code))
+        }
     }
 
     @Test

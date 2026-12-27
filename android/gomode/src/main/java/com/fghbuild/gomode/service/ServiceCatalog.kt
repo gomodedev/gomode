@@ -91,7 +91,8 @@ internal data class CatalogService(
     val key: ServiceShellKey,
     val label: String,
     val readiness: ServiceReadiness,
-    val error: String?,
+    // Null while a monitor reconnects by itself; its reason stays on the monitoring state.
+    val error: ServiceFailure?,
     val monitoring: ServiceMonitorState,
 )
 
@@ -500,7 +501,7 @@ internal class ServiceCatalog(
         var identityGeneration = 0L
         var label = ""
         var status = ServiceReadiness.CONNECTING
-        var error: String? = null
+        var error: ServiceFailure? = null
         var monitoring = ServiceMonitorState()
         var prepared: PreparedService? = null
         val retry = MutableStateFlow(0)
@@ -553,7 +554,7 @@ internal class ServiceCatalog(
                         when {
                             !networkAvailable -> {
                                 status = ServiceReadiness.RECONNECTING
-                                error = "Waiting for network"
+                                error = ServiceFailure(FailureCause.NO_NETWORK)
                                 publish()
                             }
 
@@ -564,18 +565,13 @@ internal class ServiceCatalog(
                                     } else {
                                         ServiceReadiness.UNAVAILABLE
                                     }
-                                error =
-                                    when (val bootstrap = identity.bootstrap) {
-                                        is ServiceBootstrapState.Error -> bootstrap.message
-                                        is ServiceBootstrapState.Unvalidated -> bootstrap.reason
-                                        is ServiceBootstrapState.Ready -> null
-                                    }
+                                error = identity.bootstrap.failure
                                 publish()
                             }
 
                             identity.load is WebShellLoadState.Failed -> {
                                 status = ServiceReadiness.UNAVAILABLE
-                                error = identity.load.message
+                                error = identity.load.failure
                                 publish()
                             }
 
@@ -690,7 +686,6 @@ internal class ServiceCatalog(
                             monitor.state.collect { value ->
                                 if (value.activeNotifications != null) alertsRevoked = false
                                 monitoring = if (alertsRevoked) value.copy(activeNotifications = emptyList()) else value
-                                error = value.retryReason
                                 status =
                                     if (value.retryReason == null) {
                                         ServiceReadiness.READY
@@ -717,7 +712,8 @@ internal class ServiceCatalog(
                 } catch (e: Exception) {
                     prepared = null
                     status = ServiceReadiness.RECONNECTING
-                    error = e.message ?: "Service discovery failed."
+                    error = e.toServiceFailure()
+                    Log.w(TAG, "Service discovery failed (${error?.cause}): ${error?.detail}")
                     publish()
                     delay(retryMs)
                     retryMs = (retryMs * 2).coerceAtMost(30_000L)

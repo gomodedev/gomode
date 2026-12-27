@@ -17,6 +17,7 @@ import com.fghbuild.gomode.sdk.v1.ApiException
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.ToolGroup
 import com.fghbuild.gomode.sdk.v1.VoiceGatewaySettings
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.net.URI
 
@@ -48,6 +49,17 @@ class ServiceSettingsException(
     cause: Throwable,
 ) : Exception(message, cause) {
     val isTransient: Boolean get() = isTransientHTTPStatus(statusCode)
+}
+
+/**
+ * Whether [url] is an http or https service address that OkHttp and WebView's origin rules accept. java.net.URI
+ * accepts any port number, while an origin rule with a port outside 1..65535 throws as WebView builds the page.
+ * The service editor checks each address it saves; ServiceShellSession checks saved ones, which an older editor
+ * may have accepted.
+ */
+internal fun isServiceURL(url: String): Boolean {
+    val parsed = runCatching { URI(url) }.getOrNull() ?: return false
+    return parsed.scheme in listOf("http", "https") && !parsed.host.isNullOrBlank() && url.toHttpUrlOrNull() != null
 }
 
 fun serviceOrigin(url: String): String {

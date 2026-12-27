@@ -107,8 +107,8 @@ internal data class VoiceIssue(
     val id: Long,
     /** What a settings field's problem belongs to; null for any other problem and the device's pickers. */
     val origin: VoiceIssueOrigin? = null,
-    /** Whether a permission in Android's settings for the app may recover it, so the list offers them. */
-    val appSettings: Boolean = false,
+    /** Whether missing local network access may cause it, so the list shows the local network hint. */
+    val localNetworkHint: Boolean = false,
 )
 
 internal data class VoiceIssuesState(
@@ -140,9 +140,9 @@ internal class VoiceIssues {
         key: VoiceIssueKey,
         message: String,
         origin: VoiceIssueOrigin? = null,
-        appSettings: Boolean = false,
+        localNetworkHint: Boolean = false,
     ) {
-        val issue = VoiceIssue(key, message, ids.incrementAndGet(), origin, appSettings)
+        val issue = VoiceIssue(key, message, ids.incrementAndGet(), origin, localNetworkHint)
         mutableState.update { current ->
             val index = current.entries.indexOfFirst { it.key == key }
             val entries =

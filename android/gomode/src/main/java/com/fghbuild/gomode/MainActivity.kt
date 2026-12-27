@@ -51,6 +51,7 @@ import com.fghbuild.gomode.glasses.GlassesService
 import com.fghbuild.gomode.service.ServiceNotificationDestination
 import com.fghbuild.gomode.service.ServiceNotificationPublisher
 import com.fghbuild.gomode.ui.GoModeApp
+import com.fghbuild.gomode.ui.LocalNetworkHint
 import com.fghbuild.gomode.ui.rememberVoiceAudioSelection
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import com.fghbuild.gomode.voice.AudioDevicePicker
@@ -302,6 +303,10 @@ internal fun LockedCarCall(
                         modifier = Modifier.testTag("car_dial_status"),
                         textAlign = TextAlign.Center,
                     )
+                    // Above keyguard Android's settings cannot open, so the hint is plain text.
+                    if (failed && state.localNetworkHint) {
+                        LocalNetworkHint(onOpenAppSettings = null, Modifier.testTag("car_dial_local_network_hint"))
+                    }
                     if (voiceState.availableDevices.isNotEmpty() ||
                         voiceState.transcript.isNotEmpty() ||
                         audioProblem != null

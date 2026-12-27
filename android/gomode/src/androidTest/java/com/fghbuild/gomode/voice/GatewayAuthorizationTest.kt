@@ -6,7 +6,9 @@ import android.webkit.CookieManager
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.notifications.PhoneNotifications
+import com.fghbuild.gomode.service.FailureCause
 import com.fghbuild.gomode.service.ServiceCatalog
+import com.fghbuild.gomode.service.ServiceFailure
 import com.fghbuild.gomode.service.ServiceReadiness
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -169,7 +171,7 @@ class GatewayAuthorizationTest {
                     catalog.reconcile(entries, emptyMap())
                     catalog.state.first {
                         val service = it[participant.key]
-                        check(service?.error == null) { service?.error.orEmpty() }
+                        check(service?.error == null) { "${service?.error}" }
                         service?.readiness == ServiceReadiness.READY
                     }
                     if (delayedFrontend) participant.invalidateIdentity()
@@ -208,7 +210,7 @@ class GatewayAuthorizationTest {
                     assertFalse(
                         checkNotNull(owner.execute("discover_service", args, "conversation", "en-US") { true }).isError,
                     )
-                    participant.pageUnavailable("Renderer unavailable")
+                    participant.pageUnavailable(ServiceFailure(FailureCause.PAGE_STOPPED))
                     catalog.state.first { it[participant.key]?.readiness == ServiceReadiness.UNAVAILABLE }
                     if (replaceEndpoint) {
                         val bootstrap = participant.state.value.bootstrap as ServiceBootstrapState.Ready
@@ -237,7 +239,7 @@ class GatewayAuthorizationTest {
                         catalog.state.first {
                             val service = it[participant.key]
                             if (service?.readiness == ServiceReadiness.UNAVAILABLE) return@first false
-                            check(service?.error == null) { service?.error.orEmpty() }
+                            check(service?.error == null) { "${service?.error}" }
                             service?.readiness == ServiceReadiness.READY
                         }
                     }

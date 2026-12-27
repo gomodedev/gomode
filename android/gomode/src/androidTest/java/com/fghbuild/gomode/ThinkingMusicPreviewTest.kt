@@ -50,6 +50,7 @@ class ThinkingMusicPreviewTest {
                         {},
                         {},
                         edits = rememberSettingsEdits(repository, settings),
+                        serviceSettings = null,
                     )
                 }
             }

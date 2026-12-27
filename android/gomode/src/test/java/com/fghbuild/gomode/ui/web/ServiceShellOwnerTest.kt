@@ -8,7 +8,9 @@ import android.net.ConnectivityManager
 import android.net.Uri
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.service.FailureCause
 import com.fghbuild.gomode.service.ServiceCatalogTest
+import com.fghbuild.gomode.service.ServiceFailure
 import com.fghbuild.gomode.service.ServiceReadiness
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.ServiceBootstrapState
@@ -71,16 +73,20 @@ class ServiceShellOwnerTest {
                 callback.onBlockedStatusChanged(ShadowNetwork.newInstance(41), false)
                 runCurrent()
                 assertEquals(0, entry.state.value.webReloadToken)
-                entry.updateLoad(WebShellLoadState.Failed("Connection failed", networkFailure = true))
+                entry.updateLoad(
+                    WebShellLoadState.Failed(ServiceFailure(FailureCause.UNREACHABLE), networkFailure = true),
+                )
                 runCurrent()
                 assertEquals(1, entry.state.value.webReloadToken)
-                entry.updateLoad(WebShellLoadState.Failed("Still unavailable", networkFailure = true))
+                entry.updateLoad(
+                    WebShellLoadState.Failed(ServiceFailure(FailureCause.UNREACHABLE), networkFailure = true),
+                )
                 runCurrent()
                 assertEquals(1, entry.state.value.webReloadToken)
                 callback.onBlockedStatusChanged(ShadowNetwork.newInstance(42), false)
                 runCurrent()
                 assertEquals(2, entry.state.value.webReloadToken)
-                entry.updateLoad(WebShellLoadState.Failed("Sign in again"))
+                entry.updateLoad(WebShellLoadState.Failed(ServiceFailure(FailureCause.ACCOUNT_CHANGED)))
                 callback.onBlockedStatusChanged(ShadowNetwork.newInstance(43), false)
                 runCurrent()
                 assertEquals(2, entry.state.value.webReloadToken)
@@ -115,20 +121,26 @@ class ServiceShellOwnerTest {
                         .map { snapshot -> snapshot.entries.values.singleOrNull { it.key.url.isNotBlank() } }
                         .filterNotNull()
                         .first()
-                entry.updateLoad(WebShellLoadState.Failed("Could not connect", networkFailure = true))
+                entry.updateLoad(
+                    WebShellLoadState.Failed(ServiceFailure(FailureCause.UNREACHABLE), networkFailure = true),
+                )
                 runCurrent()
                 assertEquals("no evidence yet that the service is reachable", 0, entry.state.value.webReloadToken)
                 entry.state.first { it.bootstrap is ServiceBootstrapState.Ready }
                 runCurrent()
                 assertEquals(1, entry.state.value.webReloadToken)
-                entry.updateLoad(WebShellLoadState.Failed("Still unavailable", networkFailure = true))
+                entry.updateLoad(
+                    WebShellLoadState.Failed(ServiceFailure(FailureCause.UNREACHABLE), networkFailure = true),
+                )
                 runCurrent()
                 assertEquals("one retry per validation", 1, entry.state.value.webReloadToken)
                 entry.updateLoad(WebShellLoadState.Ready)
                 entry.reloadWeb()
                 runCurrent()
                 assertEquals(2, entry.state.value.webReloadToken)
-                entry.updateLoad(WebShellLoadState.Failed("Host went down", networkFailure = true))
+                entry.updateLoad(
+                    WebShellLoadState.Failed(ServiceFailure(FailureCause.UNREACHABLE), networkFailure = true),
+                )
                 runCurrent()
                 assertEquals("a manual reload is not reachability evidence", 2, entry.state.value.webReloadToken)
                 assertEquals(2, server.requestCount)
@@ -168,7 +180,9 @@ class ServiceShellOwnerTest {
                 entry.reloadWeb()
                 runCurrent()
                 assertEquals(1, entry.state.value.webReloadToken)
-                entry.updateLoad(WebShellLoadState.Failed("Host went down", networkFailure = true))
+                entry.updateLoad(
+                    WebShellLoadState.Failed(ServiceFailure(FailureCause.UNREACHABLE), networkFailure = true),
+                )
                 runCurrent()
                 assertEquals("the earlier validation was spent by the load", 1, entry.state.value.webReloadToken)
             } finally {
@@ -202,7 +216,7 @@ class ServiceShellOwnerTest {
                     entry.state
                         .map { it.bootstrap }
                         .filterIsInstance<ServiceBootstrapState.Unvalidated>()
-                        .first { it.reason?.contains("HTTP 401") == true }
+                        .first { it.failure?.detail?.contains("HTTP 401") == true }
                 assertFalse(final.transient)
                 assertEquals(3, server.requestCount)
                 advanceTimeBy(60_000)
@@ -275,7 +289,9 @@ class ServiceShellOwnerTest {
                         .filterNotNull()
                         .first()
                 entry.state.first { (it.bootstrap as? ServiceBootstrapState.Unvalidated)?.transient == true }
-                entry.updateLoad(WebShellLoadState.Failed("Could not connect", networkFailure = true))
+                entry.updateLoad(
+                    WebShellLoadState.Failed(ServiceFailure(FailureCause.UNREACHABLE), networkFailure = true),
+                )
                 runCurrent()
                 assertEquals(0, entry.state.value.webReloadToken)
                 shadowOf(context).grantPermissions(Manifest.permission.ACCESS_LOCAL_NETWORK)

@@ -32,7 +32,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -74,7 +73,9 @@ import com.fghbuild.gomode.glasses.followCallOnGlasses
 import com.fghbuild.gomode.glasses.toggleMute
 import com.fghbuild.gomode.service.CatalogNotification
 import com.fghbuild.gomode.service.CatalogService
+import com.fghbuild.gomode.service.FailureCause
 import com.fghbuild.gomode.service.ServiceCatalog
+import com.fghbuild.gomode.service.ServiceFailure
 import com.fghbuild.gomode.service.ServiceMonitorState
 import com.fghbuild.gomode.service.ServiceNotificationDestination
 import com.fghbuild.gomode.service.ServiceNotificationPublisher
@@ -84,6 +85,7 @@ import com.fghbuild.gomode.service.ServiceSettingsException
 import com.fghbuild.gomode.service.alertLine
 import com.fghbuild.gomode.service.compatibilityError
 import com.fghbuild.gomode.service.serverSection
+import com.fghbuild.gomode.service.toServiceFailure
 import com.fghbuild.gomode.ui.glasses.GlassesInputsScreen
 import com.fghbuild.gomode.ui.glasses.GlassesScreen
 import com.fghbuild.gomode.ui.settings.ServiceStatus
@@ -201,20 +203,23 @@ internal fun observeVoiceStartup(
 }
 
 internal sealed interface ServiceBootstrapState {
-    // A transient failure retries with backoff; other reasons wait for a page load, network change, or user retry.
-    // [noResponse] marks a fetch that got no answer at all, which missing local network access may cause.
+    /** The failure the voice settings fetch ended with, or null while it is in flight or once it succeeded. */
+    val failure: ServiceFailure?
+
+    // A transient failure retries with backoff; other failures wait for a page load, network change, or user retry.
     data class Unvalidated(
-        val reason: String? = null,
+        override val failure: ServiceFailure? = null,
         val transient: Boolean = false,
-        val noResponse: Boolean = false,
     ) : ServiceBootstrapState
 
     data class Ready(
         val settings: ServiceSettings,
-    ) : ServiceBootstrapState
+    ) : ServiceBootstrapState {
+        override val failure: ServiceFailure? get() = null
+    }
 
     data class Error(
-        val message: String,
+        override val failure: ServiceFailure,
     ) : ServiceBootstrapState
 }
 
@@ -538,10 +543,7 @@ internal fun GoModeApp(
         hasService = settings.services.isNotEmpty(),
         canAsk = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && !keyguardLocked && !carVoiceBusy,
     )
-    val localNetworkGranted by (context.applicationContext as GoModeApplication)
-        .localNetworkAccess.granted
-        .collectAsStateWithLifecycle()
-    val localNetworkHint = stringResource(R.string.local_network_hint).takeUnless { localNetworkGranted }
+    val localNetworkSuspects by shellOwner.localNetworkSuspects.collectAsStateWithLifecycle()
     val networkAvailable = shellOwner.network.collectAsStateWithLifecycle().value != null
     val openAppSettings: (() -> Unit)? =
         if (keyguardLocked) {
@@ -557,11 +559,9 @@ internal fun GoModeApp(
         }
     val shellRecovery =
         shellRecoveryState(
-            localNetworkHint = localNetworkHint.takeIf { networkAvailable },
-            bootstrapError = (bootstrapState as? ServiceBootstrapState.Error)?.message,
-            bootstrapFailure = (bootstrapState as? ServiceBootstrapState.Unvalidated)?.reason,
-            bootstrapUnreached = bootstrapState.mayBeLocalNetworkBlock(),
-            webLoadState = webLoadState,
+            state = shellState,
+            networkAvailable = networkAvailable,
+            localNetworkHint = activeKey in localNetworkSuspects,
         ).takeIf { activeNativeScreen == null && activeURL.isNotBlank() }
     val voiceSessionActive = voiceState.active
     LaunchedEffect(voiceConversation, gatewayState, catalogState, activeKey, voiceState.connected) {
@@ -796,15 +796,35 @@ internal fun GoModeApp(
                             if (localSelection != null) localModelOwner.restartConversation()
                         }
                     },
-                    localNetworkHint = localNetworkHint,
+                    localNetworkSuspects = localNetworkSuspects,
                     networkAvailable = networkAvailable,
-                    // Only a page that itself failed, or reconnects, hides behind the card.
-                    hideActivePage = shellRecovery?.localNetworkHint != null && webLoadState.mayBeLocalNetworkBlock(),
+                    // A page whose load failure the card states hides behind it, so WebView's error page never
+                    // shows; so does one that reconnects while the card shows the local network hint.
+                    hideActivePage =
+                        shellRecovery?.pageFailed == true ||
+                            (shellRecovery?.localNetworkHint == true && webLoadState.mayBeLocalNetworkBlock()),
+                    // A stated failure is not progress, so no spinner turns behind it.
+                    showPageLoading = shellRecovery?.failure == null,
                 )
+            }
+            val cycleApp: () -> Unit = {
+                scope.launch {
+                    try {
+                        if (!settingsEdits.save(!voiceSessionActive, commitURL = true)) {
+                            snackbarHostState.showSnackbar(settingsEdits.error ?: "Unable to save settings")
+                            return@launch
+                        }
+                        activeNativeScreen = null
+                        settingsRepository.cycleService()
+                    } catch (e: IOException) {
+                        snackbarHostState.showSnackbar("Unable to switch apps: ${e.message}")
+                    }
+                }
             }
             shellRecovery?.let { recovery ->
                 ShellRecoveryStrip(
                     recovery = recovery,
+                    serviceID = serviceSession.key.serviceID,
                     voiceSessionActive = voiceSessionActive,
                     onRetry = {
                         when (recovery.retryTarget) {
@@ -814,6 +834,9 @@ internal fun GoModeApp(
                         }
                     },
                     onOpenSettings = { if (!keyguard.isKeyguardLocked) activeNativeScreen = NativeScreen.Settings },
+                    // The card replaces the voice panel, so it carries the panel's server switch: a service that
+                    // cannot load must not trap the user on it.
+                    onCycleApp = cycleApp.takeIf { settings.services.size > 1 },
                     onOpenAppSettings = openAppSettings,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -876,20 +899,7 @@ internal fun GoModeApp(
                     onSelectMicrophoneMode = { voiceSession.setMicrophoneMode(it) },
                     onSelectDevice = selectAudioDevice,
                     onOpenSettings = { if (!keyguard.isKeyguardLocked) activeNativeScreen = NativeScreen.Settings },
-                    onCycleApp = {
-                        scope.launch {
-                            try {
-                                if (!settingsEdits.save(!voiceSessionActive, commitURL = true)) {
-                                    snackbarHostState.showSnackbar(settingsEdits.error ?: "Unable to save settings")
-                                    return@launch
-                                }
-                                activeNativeScreen = null
-                                settingsRepository.cycleService()
-                            } catch (e: IOException) {
-                                snackbarHostState.showSnackbar("Unable to switch apps: ${e.message}")
-                            }
-                        }
-                    },
+                    onCycleApp = cycleApp,
                     canCycleApps = settings.services.size > 1,
                     issues = shownIssues,
                     onOpenAppSettings = openAppSettings,
@@ -984,22 +994,18 @@ internal suspend fun fetchBootstrapState(
         if (compatibilityError == null) {
             ServiceBootstrapState.Ready(serviceSettings)
         } else {
-            ServiceBootstrapState.Error(compatibilityError)
+            ServiceBootstrapState.Error(ServiceFailure(FailureCause.INCOMPATIBLE, compatibilityError))
         }
     } catch (e: CancellationException) {
         throw e
     } catch (e: SerializationException) {
-        ServiceBootstrapState.Unvalidated(e.message ?: "Could not parse service settings.")
+        ServiceBootstrapState.Unvalidated(e.toServiceFailure())
     } catch (e: IllegalArgumentException) {
-        ServiceBootstrapState.Error("Invalid service URL: ${e.message.orEmpty()}")
+        ServiceBootstrapState.Error(ServiceFailure(FailureCause.INVALID_ADDRESS, e.message))
     } catch (e: ServiceSettingsException) {
-        ServiceBootstrapState.Unvalidated(e.message ?: "Could not fetch service settings.", transient = e.isTransient)
+        ServiceBootstrapState.Unvalidated(e.toServiceFailure(), transient = e.isTransient)
     } catch (e: IOException) {
-        ServiceBootstrapState.Unvalidated(
-            e.message ?: "Could not fetch service settings.",
-            transient = true,
-            noResponse = true,
-        )
+        ServiceBootstrapState.Unvalidated(e.toServiceFailure(), transient = true)
     }
 
 @Composable
@@ -1020,11 +1026,12 @@ private fun GoModeContent(
     catalogState: Map<ServiceShellKey, CatalogService>,
     onRetryService: (ServiceShellKey) -> Unit,
     onAuthInvalidated: () -> Unit,
-    // Follows each service's failure that mayBeLocalNetworkBlock classifies, while local network access is missing.
-    localNetworkHint: String?,
+    // The services whose failure gets the local network hint; see ServiceShellOwner.localNetworkSuspects.
+    localNetworkSuspects: Set<ServiceShellKey>,
     networkAvailable: Boolean,
     // The recovery card names a possible local network block; the page's own error would hide that cause.
     hideActivePage: Boolean,
+    showPageLoading: Boolean,
 ) {
     val entryStates =
         serviceSessions.associateWith { entry ->
@@ -1038,27 +1045,29 @@ private fun GoModeContent(
                     .value
             }
         }
+    // The card and the shell's recovery card read one classification: the page's or voice settings' failure,
+    // else the catalog's.
+    val failures =
+        entryStates.mapValues { (entry, state) ->
+            (state.failure ?: catalogState[entry.key]?.error)?.onNetwork(networkAvailable)
+        }
     val retryTargets =
         serviceSessions.associateWith { entry ->
             serviceRetryTarget(
                 entryStates.getValue(entry),
+                failures[entry],
                 authReadiness.getValue(entry),
                 catalogState[entry.key]?.readiness,
             )
         }
     val serviceStatus =
         entryStates.entries.associate { (entry, state) ->
+            val failure = failures[entry]
             entry.key.serviceID to
                 ServiceStatus(
                     readiness = catalogState[entry.key]?.readiness?.text,
-                    error =
-                        ((state.load as? WebShellLoadState.Failed)?.message ?: catalogState[entry.key]?.error)
-                            ?.let { error ->
-                                localNetworkHinted(
-                                    error,
-                                    localNetworkHint.takeIf { networkAvailable && state.mayBeLocalNetworkBlock() },
-                                )
-                            },
+                    failure = failure,
+                    localNetworkHint = failure != null && entry.key in localNetworkSuspects,
                     retryLabel = retryTargets[entry]?.label,
                     needsAttention = state.attentionRequired,
                 )
@@ -1085,6 +1094,7 @@ private fun GoModeContent(
                 settings = settings,
                 settingsRepository = settingsRepository,
                 edits = settingsEdits,
+                serviceSettings = (entryStates[serviceSession]?.bootstrap as? ServiceBootstrapState.Ready)?.settings,
                 voiceSessionActive = voiceSessionActive,
                 serviceStatus = serviceStatus,
                 onRetryService = { id ->
@@ -1125,6 +1135,7 @@ private fun GoModeContent(
                         voiceConnected = voiceConnected,
                         showWhenLocked = showWhenLocked,
                         visible = selected && !hideActivePage,
+                        showLoading = showPageLoading,
                         reloadToken = entryState.webReloadToken,
                         serviceSession = entry,
                         onSharedAuthInvalidated = onAuthInvalidated,
@@ -1144,13 +1155,15 @@ internal enum class ServiceRetryTarget(
     PAGE("Reload page"),
 }
 
+/** No retry shows for a [failure] whose cause a retry cannot clear. */
 internal fun serviceRetryTarget(
     state: ServiceShellState,
+    failure: ServiceFailure?,
     authReady: Boolean,
     readiness: ServiceReadiness?,
 ): ServiceRetryTarget? =
     when {
-        (state.load as? WebShellLoadState.Failed)?.canRetry == false -> null
+        failure?.cause?.retry == false -> null
 
         state.bootstrap !is ServiceBootstrapState.Ready -> ServiceRetryTarget.BOOTSTRAP
 
@@ -1170,60 +1183,50 @@ internal enum class ShellRecoveryRetryTarget {
 }
 
 /**
- * A [localNetworkHint] names missing local network access as a possible cause, on its own line, beside a
- * control that opens Android's settings for the app.
+ * The shell's recovery card: a [summary] that states the cause of a [failure] or the progress of a reconnect,
+ * the raw [detail] behind Details, and a [retryTarget] only where a retry can succeed. A [localNetworkHint]
+ * names missing local network access as a possible cause on its own line, which opens Android's settings for
+ * the app.
  */
 internal data class ShellRecoveryState(
-    val title: String,
-    val message: String,
+    val summary: String,
+    val failure: ServiceFailure?,
     val retryTarget: ShellRecoveryRetryTarget?,
-    val localNetworkHint: String? = null,
+    val pageFailed: Boolean = false,
+    val localNetworkHint: Boolean = false,
 )
 
 /**
- * A [localNetworkHint], present while local network access is missing, follows only a failure that
- * mayBeLocalNetworkBlock classifies as one a grant may fix: [bootstrapUnreached] for voice settings.
+ * The failure that [state] shows, which the service's card in Settings states too, then a page that reconnects.
+ * A failure's retry reloads what failed: the page when its load failed ([ShellRecoveryState.pageFailed]), else
+ * the voice settings.
+ * [localNetworkHint] marks a service in ServiceShellOwner.localNetworkSuspects.
  */
 internal fun shellRecoveryState(
-    bootstrapError: String?,
-    webLoadState: WebShellLoadState,
-    bootstrapFailure: String?,
-    bootstrapUnreached: Boolean,
-    localNetworkHint: String?,
-): ShellRecoveryState? =
-    when {
-        bootstrapError != null -> {
+    state: ServiceShellState,
+    networkAvailable: Boolean,
+    localNetworkHint: Boolean,
+): ShellRecoveryState? {
+    val failure = state.failure?.onNetwork(networkAvailable)
+    return when {
+        failure != null -> {
+            val pageFailed = state.load is WebShellLoadState.Failed
+            val target = if (pageFailed) ShellRecoveryRetryTarget.WEB else ShellRecoveryRetryTarget.BOOTSTRAP
             ShellRecoveryState(
-                title = "Could not use service",
-                message = bootstrapError,
-                retryTarget = ShellRecoveryRetryTarget.BOOTSTRAP,
+                summary = failure.cause.summary,
+                failure = failure,
+                retryTarget = target.takeIf { failure.cause.retry },
+                pageFailed = pageFailed,
+                // The suspects follow the state asynchronously, so the shown failure must still qualify.
+                localNetworkHint = localNetworkHint && state.mayBeLocalNetworkBlock(),
             )
         }
 
-        bootstrapFailure != null -> {
+        state.load is WebShellLoadState.Reconnecting -> {
             ShellRecoveryState(
-                title = "Could not load voice settings",
-                message = bootstrapFailure,
-                retryTarget = ShellRecoveryRetryTarget.BOOTSTRAP,
-                localNetworkHint = localNetworkHint.takeIf { bootstrapUnreached },
-            )
-        }
-
-        webLoadState is WebShellLoadState.Reconnecting -> {
-            ShellRecoveryState(
-                title = "Reconnecting to service",
-                message = "Go Mode keeps trying to reach the service.",
+                summary = "Reconnecting to the service…",
+                failure = null,
                 retryTarget = null,
-                localNetworkHint = localNetworkHint.takeIf { webLoadState.mayBeLocalNetworkBlock() },
-            )
-        }
-
-        webLoadState is WebShellLoadState.Failed -> {
-            ShellRecoveryState(
-                title = "Could not load service",
-                message = webLoadState.message,
-                retryTarget = ShellRecoveryRetryTarget.WEB.takeIf { webLoadState.canRetry },
-                localNetworkHint = localNetworkHint.takeIf { webLoadState.mayBeLocalNetworkBlock() },
             )
         }
 
@@ -1231,14 +1234,18 @@ internal fun shellRecoveryState(
             null
         }
     }
+}
 
 @Composable
 internal fun ShellRecoveryStrip(
     recovery: ShellRecoveryState,
+    serviceID: String,
     voiceSessionActive: Boolean,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
-    // Null hides the control, as above keyguard, where Android's settings cannot open.
+    // Null when there is no other service to switch to.
+    onCycleApp: (() -> Unit)?,
+    // Null leaves the hint as plain text, as above keyguard, where Android's settings cannot open.
     onOpenAppSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
@@ -1247,41 +1254,37 @@ internal fun ShellRecoveryStrip(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(recovery.title, style = MaterialTheme.typography.titleMedium)
-            Text(recovery.message, style = MaterialTheme.typography.bodyMedium)
-            recovery.localNetworkHint?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.testTag("gomode-shell-local-network-hint"),
-                )
+            Text(
+                recovery.summary,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.testTag("gomode-shell-recovery-cause"),
+            )
+            if (recovery.localNetworkHint) {
+                LocalNetworkHint(onOpenAppSettings, Modifier.testTag("gomode-shell-local-network-hint"))
             }
             Text(
-                if (voiceSessionActive) {
-                    "Voice remains connected."
-                } else {
-                    "Voice is unavailable until the service reconnects."
+                when {
+                    voiceSessionActive -> "Voice remains connected."
+                    recovery.failure?.cause?.recovers == false -> "Voice is unavailable."
+                    else -> "Voice is unavailable until the service reconnects."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            recovery.failure?.let { FailureDetails(it, serviceID, tag = "gomode-shell-details") }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 recovery.retryTarget?.let {
                     FilledTonalIconButton(onClick = onRetry, modifier = Modifier.testTag("gomode-shell-retry")) {
                         Icon(painterResource(R.drawable.ic_refresh), contentDescription = "Retry service")
                     }
                 }
-                if (recovery.localNetworkHint != null && onOpenAppSettings != null) {
-                    TextButton(
-                        onClick = onOpenAppSettings,
-                        modifier = Modifier.testTag("gomode-shell-open-app-settings"),
-                    ) {
-                        Text("Open app settings")
-                    }
-                }
                 IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("gomode-shell-open-settings")) {
                     Icon(painterResource(R.drawable.ic_settings), contentDescription = "Settings")
+                }
+                onCycleApp?.let {
+                    IconButton(onClick = it, modifier = Modifier.testTag("gomode-shell-next-app")) {
+                        Icon(painterResource(R.drawable.ic_swap_horiz), contentDescription = "Next server")
+                    }
                 }
             }
         }

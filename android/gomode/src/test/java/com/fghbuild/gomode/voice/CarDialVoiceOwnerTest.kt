@@ -22,7 +22,6 @@ import com.fghbuild.eveng2.G2Scanner
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.gomode.GoModeApplication
-import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsRepository
@@ -549,7 +548,7 @@ class CarDialVoiceOwnerTest {
             assertEquals(
                 listOf(Triple(VoiceIssueKey.CAR_CALL, context.getString(CarDialFailure.SERVICE.message), false)),
                 shellIssues.state.value.entries
-                    .map { Triple(it.key, it.message, it.appSettings) },
+                    .map { Triple(it.key, it.message, it.localNetworkHint) },
             )
         }
 
@@ -583,14 +582,11 @@ class CarDialVoiceOwnerTest {
                 awaitMain { owner.state.value.status == CarDialStatus.FAILED }
                 assertEquals(CarDialFailure.VOICE, owner.state.value.failure)
                 assertTrue(owner.state.value.localNetworkHint)
-                val message =
-                    context.getString(CarDialFailure.VOICE.message) +
-                        "\n" +
-                        context.getString(R.string.local_network_hint)
+                val message = context.getString(CarDialFailure.VOICE.message)
                 assertEquals(
                     listOf(Triple(VoiceIssueKey.CAR_CALL, message, true)),
                     shellIssues.state.value.entries
-                        .map { Triple(it.key, it.message, it.appSettings) },
+                        .map { Triple(it.key, it.message, it.localNetworkHint) },
                 )
             } finally {
                 owner.cancel(identity)
@@ -606,7 +602,7 @@ class CarDialVoiceOwnerTest {
             assertEquals(
                 listOf(Triple(VoiceIssueKey.CAR_CALL, context.getString(CarDialFailure.SERVICE.message), false)),
                 shellIssues.state.value.entries
-                    .map { Triple(it.key, it.message, it.appSettings) },
+                    .map { Triple(it.key, it.message, it.localNetworkHint) },
             )
         }
 
@@ -999,7 +995,9 @@ private class DiscoveryOnlyHttp(
         TestHttp(scheduler) { request ->
             if (request.url.encodedPath == MANIFEST_PATH) 200 to MANIFEST else 503 to ""
         }
-    val url = "https://service.test/"
+
+    // A .local name qualifies for the local network hint without a lookup.
+    val url = "https://service.local/"
     val settingsClient = ServiceSettingsClient(http.client(credentialedHTTPClient))
     val gatewayClient = http.holding(voiceGatewayHTTPClient)
     val otherPaths: List<String>

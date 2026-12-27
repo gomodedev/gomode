@@ -30,7 +30,10 @@ import com.fghbuild.gomode.data.SpeechStageLocation.GATEWAY
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.data.VoiceSetupPreference
+import com.fghbuild.gomode.service.FailureCause
+import com.fghbuild.gomode.service.ServiceFailure
 import com.fghbuild.gomode.testing.MemoryPreferences
+import com.fghbuild.gomode.ui.settings.ServiceStatus
 import com.fghbuild.gomode.ui.settings.SettingsScreen
 import com.fghbuild.gomode.ui.settings.rememberSettingsEdits
 import com.fghbuild.gomode.voice.GatewayVoiceChoices
@@ -58,6 +61,7 @@ import org.robolectric.RuntimeEnvironment
 import java.io.IOException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicInteger
+import com.fghbuild.gomode.sdk.v1.Settings as ServiceSettings
 
 @RunWith(RobolectricTestRunner::class)
 class VoiceChoicesSettingsTest {
@@ -74,11 +78,14 @@ class VoiceChoicesSettingsTest {
         settingsScope.cancel()
     }
 
+    // The service settings the shell fetched, which name the fixture as the voice gateway.
     private val manifest =
-        """
-        {"service":"fixture","apiVersion":1,"webShell":{"bridgeVersion":3,
-        "toolGroups":[],"voiceGateway":{"required":false,"url":"/"}}}
-        """.trimIndent()
+        Json.decodeFromString<ServiceSettings>(
+            """
+            {"service":"fixture","apiVersion":1,"webShell":{"bridgeVersion":3,
+            "toolGroups":[],"voiceGateway":{"required":false,"url":"/"}}}
+            """.trimIndent(),
+        )
 
     // Two native audio models beside two composable language models with every stage ownership.
     private val catalog =
@@ -115,7 +122,6 @@ class VoiceChoicesSettingsTest {
                 repository.addService("Choices fixture", base)
                 composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
                 val active = mutableStateOf(false)
-                server.respond(MockResponse().setBody(manifest))
                 server.respond(MockResponse().setResponseCode(503))
                 show(repository, active = { active.value })
                 waitForTag("gomode-voice-choices-retry")
@@ -129,7 +135,6 @@ class VoiceChoicesSettingsTest {
                     composeRule.onNodeWithTag(tag).assertIsNotSelected().assertIsNotEnabled()
                 }
                 composeRule.onNodeWithTag("gomode-language-model").assertDoesNotExist()
-                server.respond(MockResponse().setBody(manifest))
                 server.respond(MockResponse().setBody(catalog))
                 composeRule.onNodeWithTag("gomode-voice-choices-retry").performScrollTo().performClick()
                 waitForTag("gomode-voice-model")
@@ -181,7 +186,7 @@ class VoiceChoicesSettingsTest {
                 composeRule.onNodeWithTag("gomode-voice-setup-all-in-one").assertIsSelected().assertIsNotEnabled()
                 composeRule.onNodeWithTag("gomode-voice-setup-separate-stages").assertIsNotEnabled()
                 composeRule.onNodeWithTag("gomode-voice-choice-mini").performScrollTo().assertIsNotEnabled()
-                assertEquals(4, server.discoveryRequests)
+                assertEquals(2, server.discoveryRequests)
             }
         }
 
@@ -195,7 +200,6 @@ class VoiceChoicesSettingsTest {
                 val repository = SettingsRepository(store, settingsScope)
                 repository.addService("Choices fixture", base)
                 composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
-                server.respond(MockResponse().setBody(manifest))
                 server.respond(MockResponse().setBody(catalog))
                 show(repository)
                 waitForTag("gomode-voice-model")
@@ -319,7 +323,6 @@ class VoiceChoicesSettingsTest {
                 repository.updateSpeechModel(base, SpeechStage.SYNTHESIS, "piper") {
                     it.copy(preference = gatewayStages)
                 }
-                server.respond(MockResponse().setBody(manifest))
                 server.respond(MockResponse().setBody(catalog))
                 show(repository)
                 waitForTag("gomode-recognition")
@@ -379,7 +382,6 @@ class VoiceChoicesSettingsTest {
                         """{"id":"kokoro","label":"Kokoro"}""",
                         """{"id":"kokoro","label":"Kokoro","voices":[{"name":"French","language":"fr"}]}""",
                     )
-                server.respond(MockResponse().setBody(manifest))
                 server.respond(MockResponse().setBody(voiced))
                 show(repository)
                 waitForTag("gomode-speaking-voice")
@@ -405,7 +407,6 @@ class VoiceChoicesSettingsTest {
                 repository.updateSavedVoiceSetup(base) { it.copy(gateway = withdrawn) }
                 val gateway = GatewayVoiceChoices(base, catalogJson.decodeFromString(catalog))
                 assertEquals("live", gateway.resolveSetup(repository.settings.value).choice.id)
-                server.respond(MockResponse().setBody(manifest))
                 server.respond(MockResponse().setBody(catalog))
                 show(repository)
                 waitForTag("gomode-voice-model")
@@ -435,7 +436,6 @@ class VoiceChoicesSettingsTest {
                 repository.updateSavedVoiceSetup(null) {
                     it.copy(preference = gatewayStages.withLanguageModel(VoiceLanguageModel.LOCAL_LLM))
                 }
-                server.respond(MockResponse().setBody(manifest))
                 server.respond(MockResponse().setResponseCode(503))
                 val shown = mutableStateOf(true)
                 show(repository, shown = { shown.value })
@@ -450,7 +450,6 @@ class VoiceChoicesSettingsTest {
                 composeRule.waitUntil {
                     composeRule.onAllNodes(hasTestTag("gomode-language-model")).fetchSemanticsNodes().isEmpty()
                 }
-                server.respond(MockResponse().setBody(manifest))
                 server.respond(MockResponse().setBody(catalog))
                 composeRule.onNodeWithTag("gomode-voice-choices-retry").performScrollTo().performClick()
                 waitForTag("gomode-language-model")
@@ -495,7 +494,6 @@ class VoiceChoicesSettingsTest {
                     issues.state.value.listed
                         .map { it.key },
                 )
-                server.respond(MockResponse().setBody(manifest))
                 server.respond(MockResponse().setBody(catalog))
                 composeRule.runOnIdle { shown.value = true }
                 waitForTag("gomode-recognition-error")
@@ -522,10 +520,13 @@ class VoiceChoicesSettingsTest {
                 val other = repository.addService("Other fixture", "http://127.0.0.1:9")
                 repository.addService("Choices fixture", base)
                 composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
-                server.respond(MockResponse().setBody(manifest))
                 server.respond(MockResponse().setBody(catalog))
                 val token = mutableStateOf<String?>("first")
-                show(repository, bearerToken = { token.value })
+                show(
+                    repository,
+                    bearerToken = { token.value },
+                    serviceSettings = { settings -> manifest.takeIf { settings.activeServiceURL == base } },
+                )
                 waitForTag("gomode-voice-model")
                 composeRule.runOnIdle { store.beforeWrite = { throw IOException("Fixture write failure") } }
                 composeRule.onNodeWithTag("gomode-speaking-voice").performScrollTo().performClick()
@@ -542,10 +543,9 @@ class VoiceChoicesSettingsTest {
                 )
                 composeRule.runOnIdle { store.beforeWrite = {} }
                 // Saves do not use the token, so a rotated one keeps both failures at their controls.
-                server.respond(MockResponse().setBody(manifest))
                 server.respond(MockResponse().setBody(catalog))
                 composeRule.runOnIdle { token.value = "rotated" }
-                composeRule.waitUntil { server.discoveryRequests >= 4 }
+                composeRule.waitUntil { server.discoveryRequests >= 2 }
                 waitForTag("gomode-speaking-voice-save-error")
                 waitForTag("gomode-voice-setup-error")
                 assertEquals(2, issues.state.value.entries.size)
@@ -556,6 +556,79 @@ class VoiceChoicesSettingsTest {
                         .isEmpty()
                 }
                 composeRule.onNodeWithTag("gomode-voice-setup-error").assertDoesNotExist()
+            }
+        }
+
+    // Until the shell has the service's settings, the section waits for them and asks the gateway nothing, unless
+    // the service's card states a failure that waiting cannot clear.
+    @Test
+    fun choicesWaitForTheShellToReachTheService() =
+        runTest {
+            gatewayFixture().use { server ->
+                server.start()
+                val base = server.url("/").toString().trimEnd('/')
+                val repository = SettingsRepository(MemoryPreferences(), settingsScope)
+                val id = repository.addService("Choices fixture", base)
+                composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
+                val cause = mutableStateOf(FailureCause.UNREACHABLE)
+                show(
+                    repository,
+                    serviceSettings = { null },
+                    serviceStatus = { mapOf(id to ServiceStatus(failure = ServiceFailure(cause.value))) },
+                )
+                waitForTag("gomode-voice-choices-awaiting-service")
+                composeRule.onNodeWithTag("gomode-voice-choice-error").assertDoesNotExist()
+                composeRule.runOnIdle { cause.value = FailureCause.INCOMPATIBLE }
+                waitForTag("gomode-voice-choices-unavailable")
+                composeRule.onNodeWithTag("gomode-voice-choices-awaiting-service").assertDoesNotExist()
+                assertEquals(0, server.discoveryRequests)
+            }
+        }
+
+    @Test
+    fun aServiceWithoutAGatewayOffersNoVoice() =
+        runTest {
+            val repository = SettingsRepository(MemoryPreferences(), settingsScope)
+            repository.addService("Voiceless", "http://192.0.2.1:8765")
+            composeRule.waitUntil {
+                repository.settings.value.activeServiceURL
+                    .isNotBlank()
+            }
+            val voiceless =
+                Json.decodeFromString<ServiceSettings>(
+                    """{"service":"fixture","apiVersion":1,"webShell":{"bridgeVersion":3,"toolGroups":[],""" +
+                        """"voiceGateway":{"required":false}}}""",
+                )
+            show(repository, serviceSettings = { voiceless })
+            waitForTag("gomode-voice-choice-error")
+            composeRule.onNodeWithTag("gomode-voice-choice-error").assertTextEquals("This service offers no voice.")
+            composeRule.onNodeWithTag("gomode-voice-choices-retry").assertDoesNotExist()
+            composeRule.onNodeWithTag("gomode-voice-choice-details").assertDoesNotExist()
+        }
+
+    // A catalog this version cannot use states that, with the validation error behind Details and no retry.
+    @Test
+    fun aGatewayFailureStatesItsCauseWithDetails() =
+        runTest {
+            gatewayFixture().use { server ->
+                server.start()
+                val base = server.url("/").toString().trimEnd('/')
+                val repository = SettingsRepository(MemoryPreferences(), settingsScope)
+                repository.addService("Choices fixture", base)
+                composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
+                server.respond(
+                    MockResponse().setBody("""{"choices":[],"defaults":[{"transport":"webrtc","id":"x"}]}"""),
+                )
+                show(repository)
+                waitForTag("gomode-voice-choice-error")
+                composeRule
+                    .onNodeWithTag("gomode-voice-choice-error")
+                    .assertTextEquals("This service does not work with this version of Go Mode.")
+                composeRule.onNodeWithTag("gomode-voice-choices-retry").assertDoesNotExist()
+                composeRule.onNodeWithTag("gomode-voice-choice-details").performScrollTo().performClick()
+                composeRule
+                    .onNodeWithTag("gomode-voice-choice-details-text")
+                    .assertTextEquals("Gateway returned invalid voice choices")
             }
         }
 
@@ -592,6 +665,8 @@ class VoiceChoicesSettingsTest {
         shown: () -> Boolean = { true },
         active: () -> Boolean = { false },
         bearerToken: () -> String? = { null },
+        serviceSettings: (SettingsState) -> ServiceSettings? = { manifest },
+        serviceStatus: () -> Map<String, ServiceStatus> = { emptyMap() },
     ) {
         composeRule.setContent {
             val settings by repository.settings.collectAsState()
@@ -605,7 +680,9 @@ class VoiceChoicesSettingsTest {
                         {},
                         {},
                         edits = edits,
+                        serviceSettings = serviceSettings(settings),
                         bearerToken = bearerToken(),
+                        serviceStatus = serviceStatus(),
                     )
                 }
             }

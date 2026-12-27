@@ -65,6 +65,7 @@ class ServiceSettingsClientTest {
                 val state = fetchBootstrapState(server.url("/").toString(), ServiceSettingsClient())
 
                 assertTrue(state is ServiceBootstrapState.Unvalidated)
+                assertEquals(FailureCause.SERVICE_ERROR, state.failure?.cause)
                 assertEquals("/.well-known/gomode.json", server.takeRequest().path)
             } finally {
                 server.shutdown()
@@ -81,6 +82,7 @@ class ServiceSettingsClientTest {
                 val state = fetchBootstrapState(server.url("/").toString(), ServiceSettingsClient())
 
                 assertTrue(state is ServiceBootstrapState.Unvalidated)
+                assertEquals(FailureCause.INCOMPATIBLE, state.failure?.cause)
                 assertEquals("/.well-known/gomode.json", server.takeRequest().path)
             } finally {
                 server.shutdown()
@@ -108,6 +110,27 @@ class ServiceSettingsClientTest {
             }
         }
 
+    // The cause comes from the failure's type; the raw text stays as the detail users running the service read.
+    @Test
+    fun `bootstrap classifies a refused connection and an invalid address`() =
+        runBlocking {
+            val server = MockWebServer()
+            server.start()
+            val url = server.url("/").toString()
+            server.shutdown()
+            val refused = fetchBootstrapState(url, ServiceSettingsClient())
+            assertEquals(FailureCause.UNREACHABLE, refused.failure?.cause)
+            assertTrue(
+                refused.failure
+                    ?.detail
+                    .orEmpty()
+                    .isNotBlank(),
+            )
+            assertTrue((refused as ServiceBootstrapState.Unvalidated).transient)
+            val invalid = fetchBootstrapState("service.example", ServiceSettingsClient())
+            assertEquals(FailureCause.INVALID_ADDRESS, (invalid as ServiceBootstrapState.Error).failure.cause)
+        }
+
     @Test
     fun `bootstrap treats fetched incompatible settings as error`() =
         runBlocking {
@@ -118,11 +141,7 @@ class ServiceSettingsClientTest {
                 server.enqueue(MockResponse().setResponseCode(200).setBody(incompatibleSettings))
                 val state = fetchBootstrapState(server.url("/").toString(), ServiceSettingsClient())
 
-                assertTrue(state is ServiceBootstrapState.Error)
-                assertEquals(
-                    "Unsupported Go Mode service API version 2. This app supports 1.",
-                    (state as ServiceBootstrapState.Error).message,
-                )
+                assertEquals(FailureCause.INCOMPATIBLE, (state as ServiceBootstrapState.Error).failure.cause)
             } finally {
                 server.shutdown()
             }

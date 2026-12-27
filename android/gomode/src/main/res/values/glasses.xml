@@ -7,7 +7,7 @@
     <string name="glasses_notice_add_service">Add a service in Go Mode to use voice</string>
     <string name="glasses_notice_voice_unavailable">Voice is not ready; check your phone</string>
     <string name="glasses_notice_allow_microphone">Allow the microphone on your phone</string>
-    <string name="glasses_notice_voice_unavailable_local_network">Voice is not ready; if the service is local, allow Nearby devices</string>
+    <string name="glasses_notice_voice_unavailable_local_network">Voice is not ready; allow Nearby devices</string>
     <string name="glasses_notice_muted">Microphone muted</string>
     <string name="glasses_notice_unmuted">Microphone on</string>
     <string name="glasses_notice_voice_off">Voice is off</string>

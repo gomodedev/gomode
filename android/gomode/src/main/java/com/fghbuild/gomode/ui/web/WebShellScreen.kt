@@ -15,6 +15,7 @@ import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Message
 import android.util.Log
 import android.view.ViewGroup
@@ -57,6 +58,8 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.service.FailureCause
+import com.fghbuild.gomode.service.ServiceFailure
 import com.fghbuild.gomode.service.serviceOrigin
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import kotlinx.coroutines.Job
@@ -69,6 +72,8 @@ import kotlinx.coroutines.launch
 internal fun WebShellScreen(
     voiceConnected: Boolean,
     visible: Boolean = true,
+    // False hides the spinner while the shell states why the page cannot load.
+    showLoading: Boolean = true,
     showWhenLocked: Boolean = false,
     reloadToken: Int,
     serviceSession: ServiceShellSession,
@@ -141,7 +146,7 @@ internal fun WebShellScreen(
             factory = { page.webView.apply { (parent as? ViewGroup)?.removeView(this) } },
             modifier = Modifier.fillMaxSize().clipToBounds(),
         )
-        if (page.loading) {
+        if (showLoading && page.loading) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).testTag("gomode-web-loading"))
         }
     }
@@ -461,12 +466,14 @@ internal class ServiceWebPage(
                             serviceSession.updateLoad(WebShellLoadState.Reconnecting)
                         } else {
                             cancelAutomaticRetry()
-                            val message = webLoadErrorMessage(error.errorCode)
                             recoveryLoadInProgress = false
                             loading = false
                             serviceSession.updateLoad(
                                 WebShellLoadState.Failed(
-                                    message,
+                                    ServiceFailure(
+                                        webLoadErrorCause(error.errorCode),
+                                        "${error.description} (WebView error ${error.errorCode})",
+                                    ),
                                     networkFailure = request.method == "GET" && error.errorCode in networkLoadErrors,
                                 ),
                             )
@@ -476,7 +483,7 @@ internal class ServiceWebPage(
                     override fun onReceivedSslError(
                         view: WebView,
                         handler: android.webkit.SslErrorHandler,
-                        error: android.net.http.SslError,
+                        error: SslError,
                     ) {
                         handler.cancel()
                         if (!serviceSession.isCurrentPage(pageGeneration) ||
@@ -491,7 +498,12 @@ internal class ServiceWebPage(
                         cancelAutomaticRetry()
                         recoveryLoadInProgress = false
                         loading = false
-                        serviceSession.updateLoad(WebShellLoadState.Failed("Service page certificate is invalid."))
+                        Log.w(TAG, "Service page certificate rejected: ${error.primaryError}")
+                        serviceSession.updateLoad(
+                            WebShellLoadState.Failed(
+                                ServiceFailure(FailureCause.CERTIFICATE, sslErrorDetail(error.primaryError)),
+                            ),
+                        )
                     }
                 }
             val hostView = this
@@ -690,7 +702,9 @@ internal class ServiceWebPage(
             WebViewCompat.setAudioMuted(webView, !visible)
         } else if (!visible) {
             rendererLost = true
-            serviceSession.pageUnavailable("This WebView cannot isolate hidden servers. Update Android System WebView.")
+            serviceSession.pageUnavailable(
+                ServiceFailure(FailureCause.WEBVIEW_OUTDATED, "This WebView cannot isolate hidden servers."),
+            )
             return
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
@@ -876,9 +890,9 @@ internal sealed interface WebShellLoadState {
     // The page was released after it loaded; requesting the page builds a fresh one.
     data object Discarded : WebShellLoadState
 
+    // [networkFailure] marks a GET that failed in the network, which ServiceShellOwner may replay.
     data class Failed(
-        val message: String,
-        val canRetry: Boolean = true,
+        val failure: ServiceFailure,
         val recreatePage: Boolean = false,
         val networkFailure: Boolean = false,
     ) : WebShellLoadState
@@ -896,12 +910,25 @@ private val networkLoadErrors =
         WebViewClient.ERROR_UNKNOWN,
     )
 
-internal fun webLoadErrorMessage(errorCode: Int): String =
-    if (errorCode == WebViewClient.ERROR_TIMEOUT) {
-        "The service took too long to respond."
-    } else {
-        "Could not connect to the service."
+internal fun webLoadErrorCause(errorCode: Int): FailureCause =
+    when (errorCode) {
+        in networkLoadErrors -> FailureCause.UNREACHABLE
+        WebViewClient.ERROR_FAILED_SSL_HANDSHAKE -> FailureCause.CERTIFICATE
+        WebViewClient.ERROR_BAD_URL, WebViewClient.ERROR_UNSUPPORTED_SCHEME -> FailureCause.INVALID_ADDRESS
+        else -> FailureCause.SERVICE_ERROR
     }
+
+// Names SslError's primary error; its URL may carry credentials.
+private fun sslErrorDetail(primaryError: Int): String =
+    when (primaryError) {
+        SslError.SSL_DATE_INVALID -> "Certificate date is invalid"
+        SslError.SSL_EXPIRED -> "Certificate expired"
+        SslError.SSL_IDMISMATCH -> "Certificate host name does not match"
+        SslError.SSL_NOTYETVALID -> "Certificate is not valid yet"
+        SslError.SSL_UNTRUSTED -> "Certificate authority is not trusted"
+        else -> "Certificate is invalid"
+    } +
+        " (SslError $primaryError)"
 
 internal fun openNewWindowInExternalBrowser(
     parentView: WebView,

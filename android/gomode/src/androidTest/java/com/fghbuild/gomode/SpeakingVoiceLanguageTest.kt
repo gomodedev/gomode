@@ -19,6 +19,7 @@ import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation.GATEWAY
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.data.VoiceSetupPreference
+import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.settings.SettingsScreen
 import com.fghbuild.gomode.ui.settings.rememberSettingsEdits
@@ -65,6 +66,8 @@ class SpeakingVoiceLanguageTest {
                 }
                 repository.updateVoiceLanguageTag("fr-FR")
             }
+            // The shell's fetch, which Settings reads.
+            val serviceSettings = runBlocking { ServiceSettingsClient().fetch(base) }
             composeRule.setContent {
                 val settings by repository.settings.collectAsState()
                 MaterialTheme {
@@ -75,6 +78,7 @@ class SpeakingVoiceLanguageTest {
                         {},
                         {},
                         edits = rememberSettingsEdits(repository, settings),
+                        serviceSettings = serviceSettings,
                     )
                 }
             }

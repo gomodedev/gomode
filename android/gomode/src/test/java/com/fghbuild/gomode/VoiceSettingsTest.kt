@@ -1,6 +1,7 @@
 // Compose tests for the voice setup without a gateway, language, display toggles, and the active-session guard.
 package com.fghbuild.gomode
 
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 import android.view.ViewGroup
@@ -30,6 +31,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -38,6 +40,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -55,6 +58,8 @@ import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.service.FailureCause
+import com.fghbuild.gomode.service.ServiceFailure
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.settings.ServiceStatus
 import com.fghbuild.gomode.ui.settings.SettingsScreen
@@ -113,9 +118,10 @@ class VoiceSettingsTest {
             }
         }
         val fontScale = mutableStateOf(1f)
-        val serviceError = mutableStateOf<String?>(null)
+        val serviceError = mutableStateOf<ServiceFailure?>(null)
         var retried: String? = null
-        val errorMessage = "The service could not be reached. Check your connection and retry."
+        val failure =
+            ServiceFailure(FailureCause.UNREACHABLE, "failed to connect to /192.0.2.1 (port 8765) after 10000ms")
         composeRule.setContent {
             val settings by repository.settings.collectAsState()
             val density = LocalDensity.current
@@ -129,13 +135,14 @@ class VoiceSettingsTest {
                             onDone = {},
                             onOpenGlasses = {},
                             edits = rememberSettingsEdits(repository, settings),
+                            serviceSettings = null,
                             serviceStatus =
                                 mapOf(
                                     readyID to ServiceStatus(readiness = "Ready"),
                                     loadingID to
                                         ServiceStatus(
                                             readiness = "Loading page",
-                                            error = serviceError.value,
+                                            failure = serviceError.value,
                                             retryLabel = "Reload page",
                                         ),
                                 ),
@@ -154,7 +161,7 @@ class VoiceSettingsTest {
             assertTrue("Service actions must not narrow the URL", url.width > screen.width * 0.8f)
             val status =
                 composeRule
-                    .onNodeWithTag("gomode-readiness-$loadingID", useUnmergedTree = true)
+                    .onNodeWithTag("gomode-service-status-$loadingID", useUnmergedTree = true)
                     .fetchSemanticsNode()
                     .boundsInRoot
             val button = retry.fetchSemanticsNode().boundsInRoot
@@ -162,13 +169,88 @@ class VoiceSettingsTest {
             retry.performClick()
             composeRule.runOnIdle { assertEquals(loadingID, retried) }
         }
-        composeRule.runOnIdle { serviceError.value = errorMessage }
+        // A failure replaces the readiness on the one status line, which keeps Retry beside it.
+        composeRule.runOnIdle { serviceError.value = failure }
         composeRule.onNodeWithTag("gomode-retry-$loadingID").performScrollTo().assertIsEnabled()
-        val error = composeRule.onNodeWithText(errorMessage).fetchSemanticsNode().boundsInRoot
-        val status = composeRule.onNodeWithTag("gomode-readiness-$loadingID").fetchSemanticsNode().boundsInRoot
-        val screen = composeRule.onNodeWithTag("gomode-settings").fetchSemanticsNode().boundsInRoot
-        assertTrue("Errors must wrap below status", error.top >= status.bottom)
-        assertTrue("Errors must stay within the screen", error.left >= screen.left && error.right <= screen.right)
+        composeRule
+            .onNodeWithTag("gomode-service-status-$loadingID", useUnmergedTree = true)
+            .assertTextEquals("Can't reach the service.")
+        composeRule.onAllNodesWithText("Loading page").assertCountEquals(0)
+    }
+
+    // The card states the cause once, its local network hint opens Android's settings for the app, and Details
+    // discloses the raw error.
+    @Test
+    fun aServiceCardShowsTheHintAndDetailsUnderItsCause() {
+        val repository = SettingsRepository(MemoryPreferences(), settingsScope)
+        val id = runBlocking { repository.addService("Printer", "http://printer.local:8765") }
+        val detail = "failed to connect to printer.local/192.168.1.5 (port 8765) after 10000ms"
+        composeRule.setContent {
+            val settings by repository.settings.collectAsState()
+            GoModeTheme {
+                SettingsScreen(
+                    settings = settings,
+                    settingsRepository = repository,
+                    edits = rememberSettingsEdits(repository, settings),
+                    serviceSettings = null,
+                    voiceSessionActive = false,
+                    onDone = {},
+                    onOpenGlasses = {},
+                    serviceStatus =
+                        mapOf(
+                            id to
+                                ServiceStatus(
+                                    readiness = "Reconnecting",
+                                    failure = ServiceFailure(FailureCause.UNREACHABLE, detail),
+                                    localNetworkHint = true,
+                                    retryLabel = "Retry connection",
+                                ),
+                        ),
+                )
+            }
+        }
+        composeRule
+            .onNodeWithTag("gomode-service-status-$id", useUnmergedTree = true)
+            .assertTextEquals("Can't reach the service.")
+        composeRule.onAllNodesWithText("Reconnecting").assertCountEquals(0)
+        composeRule.onNodeWithTag("gomode-service-details-$id-text").assertDoesNotExist()
+        composeRule.onNodeWithTag("gomode-service-details-$id").performScrollTo().performClick()
+        composeRule.onNodeWithTag("gomode-service-details-$id-text").assertTextEquals(detail)
+        composeRule.onNodeWithTag("gomode-service-local-network-hint-$id").performScrollTo().performClick()
+        val started = shadowOf(composeRule.activity).nextStartedActivity
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, started.action)
+    }
+
+    // Settings is the way off a broken service while its recovery card hides the voice bar's switch.
+    @Test
+    fun aServiceCardSelectsTheActiveService() {
+        val repository = SettingsRepository(MemoryPreferences(), settingsScope)
+        val first: String
+        val second: String
+        runBlocking {
+            first = repository.addService("Broken", "https://broken.example.net")
+            second = repository.addService("Working", "https://working.example.net")
+            repository.switchService(first)
+        }
+        composeRule.setContent {
+            val settings by repository.settings.collectAsState()
+            GoModeTheme {
+                SettingsScreen(
+                    settings = settings,
+                    settingsRepository = repository,
+                    edits = rememberSettingsEdits(repository, settings),
+                    serviceSettings = null,
+                    voiceSessionActive = false,
+                    onDone = {},
+                    onOpenGlasses = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("gomode-select-service-$first").assertIsSelected()
+        composeRule.onNodeWithTag("gomode-select-service-$second").assertIsNotSelected().performClick()
+        composeRule.waitUntil { repository.settings.value.activeServiceId == second }
+        composeRule.onNodeWithTag("gomode-select-service-$second").assertIsSelected()
+        composeRule.onNodeWithTag("gomode-select-service-$first").assertIsNotSelected()
     }
 
     @Test
@@ -184,6 +266,7 @@ class VoiceSettingsTest {
                     settings = settings,
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
+                    serviceSettings = null,
                     voiceSessionActive = active.value,
                     onDone = {},
                     onOpenGlasses = {},
@@ -218,6 +301,7 @@ class VoiceSettingsTest {
                     settings = settings,
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
+                    serviceSettings = null,
                     voiceSessionActive = active.value,
                     onDone = {},
                     onOpenGlasses = {},
@@ -248,6 +332,7 @@ class VoiceSettingsTest {
                     settings = settings,
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
+                    serviceSettings = null,
                     voiceSessionActive = active.value,
                     onDone = {},
                     onOpenGlasses = {},
@@ -279,6 +364,7 @@ class VoiceSettingsTest {
                     settings = settings,
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
+                    serviceSettings = null,
                     voiceSessionActive = active.value,
                     onDone = {},
                     onOpenGlasses = {},
@@ -309,6 +395,7 @@ class VoiceSettingsTest {
                     settings = settings,
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
+                    serviceSettings = null,
                     voiceSessionActive = active.value,
                     onDone = {},
                     onOpenGlasses = {},
@@ -339,6 +426,7 @@ class VoiceSettingsTest {
                     settings = settings,
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
+                    serviceSettings = null,
                     voiceSessionActive = active.value,
                     onDone = {},
                     onOpenGlasses = {},
@@ -584,6 +672,7 @@ class VoiceSettingsTest {
                     settings = settings,
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
+                    serviceSettings = null,
                     voiceSessionActive = active.value,
                     onDone = {},
                     onOpenGlasses = {},
@@ -634,6 +723,16 @@ class VoiceSettingsTest {
     }
 
     @Test
+    fun anAddressWithAnInvalidPortCannotBeCreated() {
+        val repository = SettingsRepository(MemoryPreferences(), settingsScope)
+        showSettings(repository) { false }
+        // Without a service, Settings opens with the new service editor.
+        composeRule.onNodeWithTag("gomode-service-url").performTextReplacement("http://10.0.2.2:99999")
+        composeRule.onNodeWithText("Enter a valid http:// or https:// address.").assertExists()
+        composeRule.onNodeWithTag("gomode-create-service").assertIsNotEnabled()
+    }
+
+    @Test
     fun backFlushesLanguageWithoutWaitingForAutosave() =
         backFlushesLanguage { composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() } }
 
@@ -664,6 +763,7 @@ class VoiceSettingsTest {
                     { closed = true },
                     {},
                     edits = rememberSettingsEdits(repository, settings),
+                    serviceSettings = null,
                 )
             }
         }
@@ -761,6 +861,7 @@ class VoiceSettingsTest {
                     settings = settings,
                     settingsRepository = repository,
                     edits = rememberSettingsEdits(repository, settings),
+                    serviceSettings = null,
                     voiceSessionActive = active(),
                     onDone = {},
                     onOpenGlasses = {},

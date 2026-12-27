@@ -77,6 +77,7 @@ class PublicModelDownloadAcceptanceTest {
                             {},
                             {},
                             edits = rememberSettingsEdits(repository, settings),
+                            serviceSettings = null,
                         )
                     }
                 }

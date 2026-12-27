@@ -274,16 +274,40 @@
   not ask again. Android blocks a connection that leaves through Wi-Fi or Ethernet to the local network
   without it, unless a VPN such as a Tailscale subnet router carries that subnet; on a Pixel, a user who
   allowed Go Mode to connect to glasses got access with no prompt. A refusal shows nothing by itself. While
-  access is off and the phone has a network, a page or voice settings load that got no response adds the line
-  "If this service is on your local network, allow Nearby devices."; a service that answered or a certificate
-  or other non-network error gets no such line. A car call and the glasses' voice gesture follow the same rule
-  while they load the service's page, and a voice gateway that fails to connect always gets the line; a
-  failure placing the call, selecting the service or reading its saved settings, at the microphone, or at the
-  speech language never does. The shell's card then replaces the service's own error page and, with the voice
-  panel's car call problem, offers **Open app settings** except above the lock screen, and the glasses show
-  "Voice is not ready; if the service is local, allow Nearby devices". Granting it reloads the services that
-  failed.
+  access is off and the phone has a network, a page or voice settings load that got no response, from a host
+  that resolves to a private, link-local, or IPv6 unique local address, has a `.local` name, or does not
+  resolve within 2 seconds, adds the line "Allow Nearby devices to reach this service on your local
+  network."; Go Mode resolves the host only after such a failure. A loopback, Tailscale (100.64.0.0/10), or
+  public address, a service that answered, and a certificate or other non-network error get no such line; a
+  LAN address that a VPN routes still gets it. A car call and the glasses' voice gesture follow the same rule
+  while they load the service's page, and a voice gateway that fails to connect gets the line by its own
+  host's address; a failure placing the call, selecting the service or reading its saved settings, at the
+  microphone, or at the speech language never does. The shell's card then replaces the service's own error
+  page. On the shell's card, each service card in **Settings**, and the voice panel's car call problem, the
+  line opens the app's settings with **Allow Nearby devices** underlined, except above the lock screen, where
+  it is plain text, as on the locked call screen; the glasses show "Voice is not ready; allow Nearby
+  devices".
+  Granting it reloads the services that failed.
   Android 13 to 16 behave as before.
+- Android states a service failure as one short cause instead of the raw error: "Can't reach the service.",
+  "The service answered with an error.", "This service does not work with this version of Go Mode.", "The
+  service address is not valid.", "No network connection.", or "The service's certificate is not trusted.", and
+  the page stopping, an account change, an outdated Android System WebView, or a service without voice. The
+  shell's recovery card, each service card in **Settings**, and the **Voice** section use the same words. A
+  collapsed **Details** control under the cause shows the raw error, such as the address, port, and timeout, and
+  copies it. **Retry** shows only where a retry can succeed: not for a missing network, which Go Mode waits for,
+  an incompatible service, an invalid address, a certificate problem, or an outdated WebView. The recovery card
+  and the service card state the same failure: the page's when it failed, else the voice settings'. A page whose
+  load failed hides behind the card, so WebView's "Webpage not available" page no longer shows. The card says
+  "Voice is unavailable until the service reconnects." only for a failure that a retry or the network's return
+  can clear, else "Voice is unavailable.". Until Go Mode has fetched the service's settings, the **Voice** section
+  says its choices load once Go Mode reaches the service, or "Voice choices are unavailable." while the service's
+  card states a failure that waiting cannot clear, and loads them from that fetch; a gateway catalog this version
+  cannot use reads as incompatible. A service card states the cause on its status line in place of its
+  readiness, and the page's spinner stops behind the recovery card once the card states a failure.
+- With several services saved, each service card in Android **Settings** has a radio button that makes it the
+  active service, also during a voice session. It replaces the **Active** label. The recovery card that replaces
+  the voice bar on a failed service keeps the bar's **Next server** button.
 
 ## Upgrading
 
@@ -448,6 +472,11 @@
 
 ## Fixes
 
+- The Android service editor rejects an address whose port is outside 1 to 65535, such as
+  `http://10.0.2.2:99999`, which crashed Go Mode once the service became active. Its error reads "Enter a valid
+  http:// or https:// address." Such an address that an earlier build saved no longer crashes Go Mode at launch:
+  its service states "The service address is not valid." without loading its page, and Settings keeps the address
+  to edit or delete.
 - An Android car call to Go Mode on a locked phone no longer crashes the app when the screen sleeps. Retitling
   the call notification no longer asks Android to grant the microphone again. When Android refuses it, the call
   screen asks again each time it resumes, and a voice session that Android still refuses ends with "Android
@@ -585,5 +614,8 @@
   contract and `gomode.Widget.Validate` for the bounds.
 - In `docs.gomode.dev/guide/android.md`, where it lists the permissions Go Mode asks for, add that on Android 17
   it asks once for Nearby devices access after the first service is saved, that a service on the phone's
-  Wi-Fi or Ethernet network needs it unless a VPN routes that network, and that failures while it is off say
-  so and offer the app's settings.
+  Wi-Fi or Ethernet network needs it unless a VPN routes that network, and that a failure to reach a local
+  network address while it is off says so, with a link to the app's settings.
+- In `docs.gomode.dev/guide/android.md`, where it describes Settings and service failures, add that each service
+  card's radio button selects the active service, that a failure shows a short cause with its raw error under
+  **Details**, and that Retry shows only where a retry can succeed.

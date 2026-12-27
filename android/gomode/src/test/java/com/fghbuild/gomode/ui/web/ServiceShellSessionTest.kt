@@ -3,6 +3,8 @@ package com.fghbuild.gomode.ui.web
 
 import android.net.Uri
 import android.webkit.WebView
+import com.fghbuild.gomode.service.FailureCause
+import com.fghbuild.gomode.service.ServiceFailure
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -20,6 +22,19 @@ import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 class ServiceShellSessionTest {
+    // An address an older editor saved, which OkHttp and WebView's origin rules reject, states an invalid address and
+    // never requests a page, which would throw while WebView builds it.
+    @Test
+    fun aSavedAddressWithAnInvalidPortStatesAnInvalidAddressWithoutAPage() {
+        val session = ServiceShellSession(ServiceShellKey("saved", "http://10.0.2.2:99999")) {}
+        val failure = session.state.value.failure
+        assertEquals(FailureCause.INVALID_ADDRESS, failure?.cause)
+        session.requestPage()
+        session.navigate("http://10.0.2.2:99999/inbox")
+        assertFalse(session.state.value.pageRequested)
+        assertNull(ServiceShellSession(ServiceShellKey("saved", "http://10.0.2.2:8765")) {}.addressFailure)
+    }
+
     @Test
     fun invalidationClearsPreparedToolsAndRejectsThePreviousIdentitySignal() {
         val invalidate =
@@ -27,7 +42,7 @@ class ServiceShellSessionTest {
                 { it.invalidateIdentity() },
                 { it.invalidateSharedIdentity() },
                 { it.invalidatePageAuthentication() },
-                { it.pageUnavailable("Unavailable") },
+                { it.pageUnavailable(ServiceFailure(FailureCause.WEBVIEW_OUTDATED)) },
             )
         for (action in invalidate) {
             val session = ServiceShellSession(ServiceShellKey("saved", "https://service.test")) {}
@@ -312,7 +327,7 @@ class ServiceShellSessionTest {
         assertEquals(1, released)
         assertFalse(session.isCurrentPage(page))
         assertFalse(session.bearerStore.authReady.value)
-        assertTrue((session.state.value.load as WebShellLoadState.Failed).canRetry)
+        assertTrue((session.state.value.load as WebShellLoadState.Failed).failure.cause.retry)
         session.reloadWeb()
         assertEquals(1, session.state.value.webViewGeneration)
         assertTrue(session.state.value.pageRequested)
@@ -336,7 +351,7 @@ class ServiceShellSessionTest {
         session.bearerStore.onNavigation(session.key.url)
         session.bearerStore.receive(origin, true, session.key.url, """{"bearerToken":"account"}""")
         val identity = session.bearerStore.identityEpoch.value
-        session.updateLoad(WebShellLoadState.Failed("Connection failed"))
+        session.updateLoad(WebShellLoadState.Failed(ServiceFailure(FailureCause.UNREACHABLE)))
         session.reloadWeb()
         assertFalse(session.bearerStore.authReady.value)
         assertNull(session.bearerStore.tokenFor(session.key.url))
@@ -357,7 +372,7 @@ class ServiceShellSessionTest {
     @Test
     fun unsupportedIsolationAndClosedEntriesCannotAllocateReplacementPages() {
         val session = ServiceShellSession(ServiceShellKey("a", "https://service.test")) {}
-        session.pageUnavailable("Update Android System WebView.")
+        session.pageUnavailable(ServiceFailure(FailureCause.WEBVIEW_OUTDATED))
         session.reloadWeb()
         assertEquals(0, session.state.value.webViewGeneration)
         assertFalse(session.state.value.pageRequested)

@@ -23,12 +23,15 @@
 // Without a service, a followed setup shows as separate stages on the device, which its first edit
 // saves.
 //
-// Choice discovery shows progress or its failure with a retry in place of pickers that need the
-// gateway; an on-device language model keeps its pickers and shows it below the Language model.
+// Choice discovery shows progress or its failure in place of pickers that need the gateway; an on-device
+// language model keeps its pickers and shows it below the Language model. A failure states its cause, with
+// Details and a retry where one can succeed. Discovery starts from the service settings that the shell fetched;
+// until the shell has them, the section says so and the service's card above states any failure.
 // A failed save shows under the control that made it until the next successful save; the voice panel
 // lists it once settings close (see VoiceIssues).
 package com.fghbuild.gomode.ui.settings
 
+import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -72,7 +75,10 @@ import com.fghbuild.gomode.data.SpeechStage
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
-import com.fghbuild.gomode.service.ServiceSettingsClient
+import com.fghbuild.gomode.service.FailureCause
+import com.fghbuild.gomode.service.ServiceFailure
+import com.fghbuild.gomode.service.toServiceFailure
+import com.fghbuild.gomode.ui.FailureDetails
 import com.fghbuild.gomode.voice.GatewayVoiceChoices
 import com.fghbuild.gomode.voice.ResolvedVoiceSetup
 import com.fghbuild.gomode.voice.VoiceIssueKey
@@ -89,10 +95,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
+import com.fghbuild.gomode.sdk.v1.Settings as ServiceSettings
+
+private const val TAG = "GoModeVoiceSetup"
 
 private sealed interface ChoiceDiscovery {
     /** No service is active, so no gateway offers choices. */
     data object Unavailable : ChoiceDiscovery
+
+    /** The shell has not fetched the active service's settings yet. */
+    data object AwaitingService : ChoiceDiscovery
 
     data object Loading : ChoiceDiscovery
 
@@ -101,7 +113,7 @@ private sealed interface ChoiceDiscovery {
     ) : ChoiceDiscovery
 
     data class Failed(
-        val message: String,
+        val failure: ServiceFailure,
     ) : ChoiceDiscovery
 }
 
@@ -199,14 +211,24 @@ internal fun VoiceSetupSetting(
     bearerTokenFor: (String) -> String?,
     bearerToken: String?,
     authEpoch: Long,
+    // The active service's settings once the shell fetched them; discovery waits for them.
+    serviceSettings: ServiceSettings?,
+    // The cause the active service's card states, if any.
+    serviceFailure: FailureCause?,
     languageSetting: @Composable () -> Unit,
     // The remaining voice settings, so the gateway's identity ends the section.
     otherSettings: @Composable () -> Unit,
 ) {
-    val identity = listOf(settings.activeServiceId, settings.activeServiceURL, bearerToken, authEpoch)
+    val identity = listOf(settings.activeServiceId, settings.activeServiceURL, bearerToken, authEpoch, serviceSettings)
     val noService = settings.activeServiceURL.isBlank()
     var discovery by remember(identity) {
-        mutableStateOf(if (noService) ChoiceDiscovery.Unavailable else ChoiceDiscovery.Loading)
+        mutableStateOf(
+            when {
+                noService -> ChoiceDiscovery.Unavailable
+                serviceSettings == null -> ChoiceDiscovery.AwaitingService
+                else -> ChoiceDiscovery.Loading
+            },
+        )
     }
     var retry by remember(identity) { mutableStateOf(0) }
     // Known once the service's discovery document loads, so a gateway whose choices fail still shows.
@@ -225,25 +247,26 @@ internal fun VoiceSetupSetting(
     val tokenProvider by rememberUpdatedState(bearerTokenFor)
     val scope = rememberCoroutineScope()
     LaunchedEffect(identity, retry) {
-        if (noService) return@LaunchedEffect
+        val service = serviceSettings ?: return@LaunchedEffect
         discovery = ChoiceDiscovery.Loading
+        val url = voiceGatewayURL(settings.activeServiceURL, service)
+        gatewayURL = url
+        if (url == null) {
+            discovery = ChoiceDiscovery.Failed(ServiceFailure(FailureCause.NO_VOICE))
+            return@LaunchedEffect
+        }
         try {
-            val service = ServiceSettingsClient().fetch(settings.activeServiceURL)
-            val url = voiceGatewayURL(settings.activeServiceURL, service)
-            gatewayURL = url
             // The version loads beside the choices, so either one failing leaves the other.
-            if (url != null) {
-                launch {
-                    gatewayVersion =
-                        try {
-                            fetchVoiceGatewayVersion(settings.activeServiceURL, url, bearerTokenFor = tokenProvider)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            // An older gateway has no info route; the URL then shows alone.
-                            null
-                        }
-                }
+            launch {
+                gatewayVersion =
+                    try {
+                        fetchVoiceGatewayVersion(settings.activeServiceURL, url, bearerTokenFor = tokenProvider)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // An older gateway has no info route; the URL then shows alone.
+                        null
+                    }
             }
             val choices = discoverVoiceChoices(settings.activeServiceURL, service, bearerTokenFor = tokenProvider)
             coroutineContext.ensureActive()
@@ -251,8 +274,15 @@ internal fun VoiceSetupSetting(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // User-visible discovery boundary.
-            discovery = ChoiceDiscovery.Failed(e.message ?: "Unable to load voice choices")
+            // A catalog that fails validation is one this version cannot use.
+            val failure =
+                if (e is VoiceSetupException) {
+                    ServiceFailure(FailureCause.INCOMPATIBLE, e.message)
+                } else {
+                    e.toServiceFailure()
+                }
+            Log.w(TAG, "Voice choices failed (${failure.cause}): ${failure.detail}")
+            discovery = ChoiceDiscovery.Failed(failure)
         }
     }
     val choices = (discovery as? ChoiceDiscovery.Ready)?.choices
@@ -318,7 +348,7 @@ internal fun VoiceSetupSetting(
             },
         )
     val status: @Composable () -> Unit = {
-        DiscoveryStatus(discovery, enabled) { retry += 1 }
+        DiscoveryStatus(discovery, settings.activeServiceId, serviceFailure, enabled) { retry += 1 }
     }
     SetupSegments(
         mode,
@@ -439,6 +469,8 @@ private fun SetupSegments(
 @Composable
 private fun DiscoveryStatus(
     discovery: ChoiceDiscovery,
+    serviceID: String?,
+    serviceFailure: FailureCause?,
     enabled: Boolean,
     onRetry: () -> Unit,
 ) {
@@ -447,20 +479,44 @@ private fun DiscoveryStatus(
             Text("Loading voice choices…", modifier = Modifier.fullSpan().testTag("gomode-voice-choices-loading"))
         }
 
-        is ChoiceDiscovery.Failed -> {
-            Row(Modifier.fullSpan(), verticalAlignment = Alignment.CenterVertically) {
+        // Waiting promises nothing while the card states a failure that only a change elsewhere clears.
+        ChoiceDiscovery.AwaitingService -> {
+            if (serviceFailure?.recovers == false) {
                 Text(
-                    discovery.message,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f, fill = false).testTag("gomode-voice-choice-error"),
+                    "Voice choices are unavailable.",
+                    modifier = Modifier.fullSpan().testTag("gomode-voice-choices-unavailable"),
                 )
-                IconButton(
-                    onClick = onRetry,
-                    enabled = enabled,
-                    modifier = Modifier.testTag("gomode-voice-choices-retry"),
-                ) {
-                    Icon(painterResource(R.drawable.ic_refresh), contentDescription = "Retry loading voice choices")
+            } else {
+                Text(
+                    "Voice choices load once Go Mode reaches the service.",
+                    modifier = Modifier.fullSpan().testTag("gomode-voice-choices-awaiting-service"),
+                )
+            }
+        }
+
+        is ChoiceDiscovery.Failed -> {
+            val failure = discovery.failure
+            Column(Modifier.fullSpan()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        failure.cause.summary,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f, fill = false).testTag("gomode-voice-choice-error"),
+                    )
+                    if (failure.cause.retry) {
+                        IconButton(
+                            onClick = onRetry,
+                            enabled = enabled,
+                            modifier = Modifier.testTag("gomode-voice-choices-retry"),
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_refresh),
+                                contentDescription = "Retry loading voice choices",
+                            )
+                        }
+                    }
                 }
+                FailureDetails(failure, serviceID, tag = "gomode-voice-choice-details")
             }
         }
 
