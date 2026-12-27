@@ -6,6 +6,8 @@ import android.app.UiAutomation
 import android.graphics.Rect
 import android.util.Log
 import android.webkit.WebView
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -203,6 +205,12 @@ abstract class GoModeE2eTestBase {
         // Let the input connection and IME settle before replacing text or navigating.
         composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { isImeVisible() }
         composeRule.onNodeWithTag(tag).performTextReplacement(text)
+        // Until the field recomposes with the text, its input buffer can hold the old one. Dismissing the
+        // keyboard makes the IME finish composing, which would write that buffer back over the text.
+        composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
+            val config = composeRule.onNodeWithTag(tag).fetchSemanticsNode().config
+            config.getOrNull(SemanticsProperties.EditableText)?.text == text
+        }
     }
 
     protected fun dismissServiceKeyboard() {

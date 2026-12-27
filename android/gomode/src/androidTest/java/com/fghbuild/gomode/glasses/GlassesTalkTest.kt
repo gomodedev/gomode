@@ -10,6 +10,7 @@ import androidx.test.rule.GrantPermissionRule
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
 import com.fghbuild.eveng2.G2Arm
 import com.fghbuild.eveng2.G2Pair
@@ -24,6 +25,7 @@ import com.fghbuild.gomode.awaitFreshObject
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.goModeSettingsDataStore
+import com.fghbuild.gomode.notifications.ShellNotifications
 import com.fghbuild.gomode.voice.ServerVoiceSwitchTest
 import com.fghbuild.halo.testing.FakeHaloTransport
 import kotlinx.coroutines.MainScope
@@ -59,6 +61,7 @@ class GlassesTalkTest {
     internal val systemUi = SystemUiRule()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val device = UiDevice.getInstance(instrumentation)
     private val context get() = instrumentation.targetContext
     private val application get() = context.applicationContext as GoModeApplication
 
@@ -101,11 +104,17 @@ class GlassesTalkTest {
                 waitFor("Go Mode finishes") { resumedActivities().isEmpty() }
                 check(fixture.sessions.isEmpty()) { "Voice started before Talk" }
 
-                val device = UiDevice.getInstance(instrumentation)
+                // The shade expands only its first notification, and a collapsed one hides its actions. Another
+                // app's notification sorts above the silent glasses one, which thus always starts collapsed.
+                ShellNotifications.post("Other", "Unrelated")
                 device.executeShellCommand("cmd statusbar expand-notifications")
-                requireNotNull(
-                    device.awaitFreshObject(instrumentation.uiAutomation, By.text("Talk"), TIMEOUT_MS),
-                ) { "The glasses notification offers no Talk" }.click()
+                tapInShade(
+                    By.res("android", "expand_button").hasAncestor(
+                        By.res("com.android.systemui", "expandableNotificationRow").hasDescendant(By.text("Even G2")),
+                    ),
+                    "The shade shows no collapsed glasses notification",
+                )
+                tapInShade(By.text("Talk"), "The glasses notification offers no Talk")
 
                 waitFor("a voice session starts", GOMODE_LOAD_TIMEOUT_MS) { fixture.sessions.isNotEmpty() }
             } finally {
@@ -115,11 +124,22 @@ class GlassesTalkTest {
                     scope.cancel()
                 }
                 context.getSystemService(NotificationManager::class.java).cancelAll()
+                ShellNotifications.cancelAll()
                 context.goModeSettingsDataStore.edit { it.clear() }
                 fixture.close()
                 server.shutdown()
             }
         }
+
+    // The shade animates as it opens and as a row expands, so find the target again once it settles.
+    private fun tapInShade(
+        target: BySelector,
+        missing: String,
+    ) {
+        requireNotNull(device.awaitFreshObject(instrumentation.uiAutomation, target, TIMEOUT_MS)) { missing }
+        device.waitForIdle()
+        requireNotNull(device.awaitFreshObject(instrumentation.uiAutomation, target, TIMEOUT_MS)) { missing }.click()
+    }
 
     private fun resumedActivities(): List<MainActivity> {
         var activities = emptyList<MainActivity>()
