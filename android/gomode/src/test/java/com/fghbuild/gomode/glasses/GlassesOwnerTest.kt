@@ -562,6 +562,26 @@ class GlassesOwnerTest {
             )
         }
 
+    // Off the head, the phone plays the chime: the wearer listens elsewhere, such as on headphones.
+    @Test
+    fun aChimeLeavesTheBuzzerWhileTheGlassesAreOffTheHead() =
+        runOwnerTest {
+            val chime = listOf(GlassesTone(523, 120))
+            firmware.revision = "Faceclaw/45"
+            firmware.worn = true
+            owner.connect(G2)
+            owner.state.first { it.link is GlassesLink.Connected }
+            runCurrent()
+            firmware.wear(false)
+            runCurrent()
+            assertFalse(owner.chime(chime))
+            runCurrent()
+            assertTrue(firmware.sounds.isEmpty())
+            firmware.wear(true)
+            runCurrent()
+            assertTrue(owner.chime(chime))
+        }
+
     @Test
     fun anEvenG2OnFaceclawFirmwareDrawsTextAndImagesOnItsWholePanel() =
         runOwnerTest {

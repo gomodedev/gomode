@@ -77,8 +77,8 @@ internal fun bluetoothVoiceConnected(audioManager: AudioManager): Flow<Boolean> 
     }.distinctUntilChanged()
         .onEach { Log.i(TAG, "Bluetooth voice device connected: $it") }
 
-// [glasses] while they are not reported off the head; glasses without a wear sensor count as worn.
-private fun whileWorn(glasses: GlassesMicrophone?): Flow<GlassesMicrophone?> {
+/** [glasses] while they are not reported off the head; glasses without a wear sensor count as worn. */
+internal fun <T : GlassesDisplay> whileWorn(glasses: T?): Flow<T?> {
     val worn = (glasses as? GlassesSensing)?.worn ?: return flowOf(glasses)
     return worn.map { state -> glasses.takeIf { state != false } }
 }

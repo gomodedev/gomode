@@ -470,9 +470,10 @@
   tools/list passes the request's `_meta`, so a host can list a tool only for the client capabilities the
   request declares, such as glasses through `mcp.ClientDisplay`. Add the parameter to each registry.
 
-- Even G2 glasses on Faceclaw firmware play the voice connection and disconnection chimes on their buzzer,
-  and the phone stays silent: two rising notes when voice starts listening, two falling notes when it ends. The Even G2
-  SDK adds `G2Connection.play(tones)` and `G2Tone`; stock firmware drops the sounds.
+- Worn Even G2 glasses on Faceclaw firmware play the voice connection and disconnection chimes on their buzzer,
+  and the phone stays silent: two rising notes when voice starts listening, two falling notes when it ends. Off
+  the head, the phone plays them on its audio route, such as Bluetooth headphones. The Even G2 SDK adds
+  `G2Connection.play(tones)` and `G2Tone`; stock firmware drops the sounds.
 - Android and the browser split each voice chime: the first note plays as soon as a start or hang-up arrives,
   such as a glasses gesture, a car dial, or the hang-up button, and the second once voice is listening or has
   fully ended, so the pause between them varies. Voice has fully ended once Telecom ended the call on Android,

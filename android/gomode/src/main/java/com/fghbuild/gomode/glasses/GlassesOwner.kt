@@ -385,10 +385,13 @@ internal class GlassesOwner(
     /** The connected glasses' sensors, or null while no connected glasses report any. */
     val sensing: StateFlow<GlassesSensing?> = mutableSensing.asStateFlow()
 
-    // The connected glasses' buzzer, while they have one.
+    // The connected glasses' buzzer, while they have one and do not report being off the head.
     @Volatile private var buzzer: GlassesBuzzer? = null
 
-    /** Plays [tones] on the connected glasses' buzzer, as a chime, and returns whether they have one. */
+    /**
+     * Plays [tones] on the connected glasses' buzzer, as a chime, and returns whether it did: glasses without a
+     * buzzer, or off the head, where the wearer would not hear it, play nothing.
+     */
     fun chime(tones: List<GlassesTone>): Boolean {
         val connected = buzzer ?: return false
         connected.play(tones)
@@ -977,6 +980,7 @@ internal class GlassesOwner(
                     }
                 val listening = launch { glasses.events.collect(::record) }
                 val recognizing = (glasses as? GlassesSensing)?.let { launch { recognizeHeadGestures(it) } }
+                val wearing = launch { whileWorn(glasses as? GlassesBuzzer).collect { buzzer = it } }
                 val metering =
                     launch {
                         glasses.batteries.collect { batteries ->
@@ -988,6 +992,7 @@ internal class GlassesOwner(
                 acting.cancel()
                 listening.cancel()
                 recognizing?.cancel()
+                wearing.cancel()
                 metering.cancel()
                 animations.cancel()
                 Log.w(GLASSES_LOG_TAG, "Glasses connection ended: ${cause.message}")

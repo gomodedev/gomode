@@ -112,7 +112,7 @@ internal class VoiceModeChime(
  * it on termination.
  *
  * Notes play in order, each after the one before ends plus a short gap, so close events stay two
- * distinct notes. Each note goes first to [glasses], the connected glasses' buzzer, which returns
+ * distinct notes. Each note goes first to [glasses], the worn glasses' buzzer, which returns
  * whether it plays it; the phone plays only a note the glasses do not, so the wearer hears one. A phone
  * note waits for a starting call's audio to reach its route ([awaitCallAudio]).
  * Either way, a note completes after its duration. close() stops every note; each still releases its

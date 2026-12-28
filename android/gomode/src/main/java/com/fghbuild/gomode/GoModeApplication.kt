@@ -105,7 +105,7 @@ class GoModeApplication :
     // Whether a starting call's audio has reached its route; Telecom calls hold it, chimes wait for it.
     internal val callAudioRoute = CallAudioRoute()
 
-    // Voice-mode chimes, which outlive the session that plays them, on the connected glasses' buzzer
+    // Voice-mode chimes, which outlive the session that plays them, on the worn glasses' buzzer
     // instead of the phone; see VoiceChimes. Chiming must not create the glasses owner.
     internal val voiceChimes =
         VoiceChimes(awaitCallAudio = callAudioRoute::awaitSettled) {
