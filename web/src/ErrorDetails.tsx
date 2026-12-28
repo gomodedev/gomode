@@ -14,7 +14,7 @@ const MAX_DETAILS_CHARS = 2000;
  * A host restyles it through these CSS custom properties, which default to Go Mode's --color-* tokens:
  * --error-details-color and --error-details-font-size for the label, --error-details-focus for its focus ring,
  * and --error-details-text-color, --error-details-text-font-size, --error-details-text-background,
- * --error-details-text-border, --error-details-text-radius, and --error-details-text-max-height for the text.
+ * --error-details-text-border, --error-details-text-radius, --error-details-text-padding, and --error-details-text-max-height for the text.
  */
 export function ErrorDetails(props: { details: string | null | undefined; messages: ErrorMessages }) {
   const text = () => {

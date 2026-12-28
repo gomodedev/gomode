@@ -7,11 +7,20 @@
   color: var(--error-details-color, var(--color-text-secondary));
 }
 
+/* The label meets the 24px target for a mouse and 44px for touch; box-sizing keeps padding inside that height. */
 .details summary {
+  box-sizing: border-box;
   width: fit-content;
-  min-height: 44px;
-  padding-block: 0.625rem;
+  min-height: 24px;
+  padding-block: 0.125rem;
   cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .details summary {
+    min-height: 44px;
+    padding-block: 0.625rem;
+  }
 }
 
 .details summary:focus-visible {
@@ -21,8 +30,8 @@
 
 .details pre {
   max-height: var(--error-details-text-max-height, 10rem);
-  padding: 0.5rem;
-  margin: 0;
+  padding: var(--error-details-text-padding, 0.5rem);
+  margin: 0.25rem 0 0;
   overflow: auto;
   font-family: ui-monospace, monospace;
   font-size: var(--error-details-text-font-size, 1em);
