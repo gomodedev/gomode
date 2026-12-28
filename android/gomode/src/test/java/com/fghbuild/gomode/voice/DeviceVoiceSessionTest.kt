@@ -200,6 +200,41 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
+    fun aNetworkThatArrivesAfterAnUnknownStartKeepsTheConnectedSession() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val sockets = mutableListOf<FakeWebSocket>()
+            val listeners = mutableListOf<WebSocketListener>()
+            val repo = settingsRepository()
+            val gateway = gateway(repo)
+            val context = RuntimeEnvironment.getApplication()
+            val connectivity = shadowOf(context.getSystemService(ConnectivityManager::class.java))
+            // Android reports no default network while it reassigns the app's requests for a new call.
+            connectivity.setActiveNetworkInfo(null)
+            val session =
+                createSession(FakeSpeech(), settingsRepo = repo, conversation = gateway.conversation) { _, listener ->
+                    listeners += listener
+                    FakeWebSocket().also { sockets += it }
+                }
+            try {
+                connectGateway(session)
+                listeners.single().onOpen(sockets.single(), upgradeResponse())
+                listeners.single().onMessage(sockets.single(), """{"kind":"session.ready"}""")
+                runCurrent()
+                assertTrue(session.state.value.connected)
+                connectivity.networkCallbacks.single().onBlockedStatusChanged(ShadowNetwork.newInstance(42), false)
+                runCurrent()
+                advanceTimeBy(10_000)
+                runCurrent()
+                assertEquals(1, sockets.size)
+                assertFalse(sockets.single().closed)
+                assertTrue(session.state.value.connected)
+            } finally {
+                session.close()
+            }
+        }
+
+    @Test
     fun gatewayWaitsOfflineAndRestoresTheSameConversationOnANewRoute() =
         runTest {
             Dispatchers.setMain(StandardTestDispatcher(testScheduler))
