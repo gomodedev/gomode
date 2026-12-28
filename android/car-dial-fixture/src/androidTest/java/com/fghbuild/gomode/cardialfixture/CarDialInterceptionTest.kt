@@ -16,6 +16,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -24,6 +25,7 @@ import android.telecom.PhoneAccount
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.util.Log
+import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -351,7 +353,7 @@ class CarDialInterceptionTest {
             assertUnlockedShell()
             requireNotNull(awaitFresh(By.desc("Settings"))).click()
             assertNotNull(awaitFresh(By.res("gomode-settings")))
-            device.sleep()
+            sleepUntilLocked()
             device.wakeUp()
             assertUnlockedShell()
             assertFalse(hasFresh(By.res("gomode-settings")))
@@ -444,7 +446,7 @@ class CarDialInterceptionTest {
                 assertUnlockedShell()
                 awaitFreshText("Tool count: 2")
                 assertEquals(before.getInt("rtcSetups") + 1, fixtureStats().getInt("rtcSetups"))
-                device.sleep()
+                sleepUntilLocked()
                 device.wakeUp()
                 assertTrue(awaitFreshGone(By.text("Voice fixture server")))
                 val hidden = awaitPageVisibility("locked-state", visible = false)
@@ -454,7 +456,7 @@ class CarDialInterceptionTest {
                 val state = awaitPageVisibility("resumed-state", visible = true)
                 assertEquals(first.getString("document"), state.getString("document"))
                 assertEquals(2, state.getInt("count"))
-                device.sleep()
+                sleepUntilLocked()
                 device.wakeUp()
                 // Browser logout revokes the native call even while its UI is behind keyguard.
                 sendBrowserTool("locked-logout", "fixture_logout")
@@ -1053,19 +1055,25 @@ class CarDialInterceptionTest {
         // Android's configured delay between sleeping and locking it.
         val delay = shell("settings put secure lock_screen_lock_after_timeout 0")
         assertTrue(delay, delay.isBlank())
+        sleepUntilLocked()
+    }
+
+    // A wake that arrives before the device is asleep can return to the page without ever locking it.
+    private fun sleepUntilLocked() {
         device.sleep()
         val keyguard = context.getSystemService(KeyguardManager::class.java)
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while ((!keyguard.isDeviceSecure || !keyguard.isKeyguardLocked || device.isScreenOn) &&
-            System.nanoTime() < deadline
-        ) {
+        val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        // isScreenOn turns false when the device starts to sleep, while SystemUI still reports the keyguard shown,
+        // hidden, then shown again. The display turns off after it settles.
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SETUP_TIMEOUT_S)
+        while (display.state != Display.STATE_OFF || !keyguard.isDeviceSecure || !keyguard.isKeyguardLocked) {
+            assertTrue(
+                "Fixture did not enter secure keyguard: display=${display.state} secure=${keyguard.isDeviceSecure} " +
+                    "locked=${keyguard.isKeyguardLocked}",
+                System.nanoTime() < deadline,
+            )
             Thread.sleep(50)
         }
-        assertTrue(
-            "Fixture did not enter secure keyguard",
-            keyguard.isDeviceSecure && keyguard.isKeyguardLocked,
-        )
-        assertFalse("Fixture display did not sleep", device.isScreenOn)
     }
 
     @Test

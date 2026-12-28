@@ -780,6 +780,7 @@ func TestRealtimeBridgeSession(t *testing.T) {
 			var dials atomic.Int32
 			starts := make(chan map[string]any, 1)
 			mic := make(chan struct{}, 1)
+			sent := make(chan struct{})
 			silence := testPCMAtRate(500, 0, 24000)
 			speech := testPCMAtRate(200, 2000, 24000)
 			pause := testPCMAtRate(500, 0, 24000)
@@ -819,6 +820,7 @@ func TestRealtimeBridgeSession(t *testing.T) {
 					}
 					writeRealtimeFixture(t, ctx, ws, string(b))
 				}
+				close(sent)
 				_, _, _ = ws.Read(ctx)
 			})
 			backend := &realtimeFixtureBackend{
@@ -857,6 +859,12 @@ func TestRealtimeBridgeSession(t *testing.T) {
 			case <-mic:
 			case <-time.After(5 * time.Second):
 				t.Fatal("microphone silence did not reach the provider")
+			}
+			// Speech ends before the trailing silence is sent; closing the session then would fail those writes.
+			select {
+			case <-sent:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the provider did not finish its output")
 			}
 			sink.waitForKind(t, voicev3.MessageKindSpeechEnded, 1)
 			want := []voicev3.MessageKind{voicev3.MessageKindSpeechStarted, voicev3.MessageKindSpeechEnded}

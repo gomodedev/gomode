@@ -269,6 +269,25 @@ def disable_device_config_sync(adb: str, serial: str) -> None:
     )
 
 
+def keep_wifi_associated(adb: str, serial: str) -> None:
+    """Keep the owned AVD on AndroidWifi when its emulated access point stalls.
+
+    By default the guest kernel leaves the access point (reason 4, inactivity) 500 ms after a probe goes
+    unanswered, bounded by probe_wait_ms, or once 2 probes are reported unacknowledged, bounded by
+    max_nullfunc_tries. A loaded CI host stalls that long, and the network change it causes reconnects whichever
+    voice session a test is running. Turning Wi-Fi off still disconnects at once. The image is userdebug, so `su` works.
+    """
+    for name, value in (("probe_wait_ms", 60_000), ("max_nullfunc_tries", 100)):
+        path = f"/sys/module/mac80211/parameters/{name}"
+        subprocess.run(
+            [adb, "-s", serial, "shell", f"su 0 sh -c 'echo {value} > {path}'"],
+            capture_output=True,
+            text=True,
+            timeout=ADB_COMMAND_SECONDS,
+            check=True,
+        )
+
+
 def disable_animations(adb: str, serial: str) -> None:
     """Disable system window, transition, and animator scales on [serial].
 

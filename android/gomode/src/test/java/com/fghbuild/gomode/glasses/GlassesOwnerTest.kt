@@ -1400,6 +1400,27 @@ class GlassesOwnerTest {
         }
 
     @Test
+    fun aMinuteThatTurnsWhileTheVoiceImageIsSentDrawsItAgainAtOnce() =
+        runOwnerTest {
+            firmware.revision = "Faceclaw/45"
+            owner.start()
+            owner.connect(G2)
+            owner.state.first { it.link is GlassesLink.Connected }
+            runCurrent()
+            val before = firmware.presented.size
+            // The firmware reads its clock as it presents a frame, within the phone's send.
+            firmware.clock = {
+                if (firmware.presented.size == before) wallClock += Duration.ofMinutes(1).toMillis()
+                wallClock
+            }
+            owner.show(GlassesFrame.Text("Hi.", LISTENING, source = 1))
+            runCurrent()
+            val (stale, current) = firmware.presented.drop(before)
+            assertTrue((0 until 480).any { y -> (0 until 640).any { x -> stale.level(x, y) != current.level(x, y) } })
+            assertEquals(before + 2, firmware.presented.size)
+        }
+
+    @Test
     fun aNoticeEndsTheGreeting() =
         runOwnerTest {
             owner.start()

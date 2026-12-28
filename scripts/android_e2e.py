@@ -320,6 +320,12 @@ def prepare_apks(adb: str, serial: str, telecom: bool, verbose: bool, skip_build
         output = shell(adb, serial, "cmd", "package", "compile", "-m", "speed", "-f", APP_PACKAGE)
         if output != "Success":
             raise RuntimeError(f"Could not compile the car-call APK: {output}")
+        # A phone's first launch is never a dial: enabling dial-to-start requires opening the app. The first
+        # launch after an install loads the app uncached, which alone took most of that deadline in CI.
+        output = shell(adb, serial, "am", "start", "-W", "-n", APP_PACKAGE + "/.MainActivity")
+        if "Status: ok" not in output:
+            raise RuntimeError(f"Could not open the app before the car-call tests: {output}")
+        shell(adb, serial, "am", "force-stop", APP_PACKAGE)
 
 
 @contextlib.contextmanager

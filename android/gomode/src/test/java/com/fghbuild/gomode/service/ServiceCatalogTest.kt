@@ -815,6 +815,8 @@ class ServiceCatalogTest {
             Fixture("withdrawn").use { fixture ->
                 fixture.scopedItems = true
                 fixture.supportsSubscriptions = true
+                // The withdrawal follows the subscription, which the monitor opens while it still reads the items.
+                fixture.blockContextSubscription = true
                 fixture.withdrawItemsForSession = "conversation-one"
                 val entry = fixture.entry("a")
                 val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
@@ -866,6 +868,7 @@ class ServiceCatalogTest {
                             )
                         }
                     assertTrue(catalog.contextText(focused).contains("same"))
+                    fixture.releaseContextSubscription.countDown()
                     val withdrawn =
                         contexts.first {
                             it[entry.key]?.resources?.none { resource ->
@@ -884,6 +887,7 @@ class ServiceCatalogTest {
                     assertFalse(unreported.contains(FIXTURE_CONTEXT_URI))
                     assertTrue(fixture.requestSessions.count { it == "resources/list" to "conversation-one" } >= 2)
                 } finally {
+                    fixture.releaseContextSubscription.countDown()
                     lifetime.cancelAndJoin()
                     catalog.close()
                     entry.close()

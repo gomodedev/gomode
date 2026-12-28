@@ -556,6 +556,8 @@
 
 ## Fixes
 
+- During voice, the clock on Android glasses no longer stays a minute behind when the minute turns while an
+  image is being sent.
 - An Android service whose notification or context stream fails now shows the cause beside **Reconnecting** in
   Settings and tells it to the voice model, and returns to **Ready** once the service answers again. A service
   with nothing to read stayed **Reconnecting** until Go Mode restarted.

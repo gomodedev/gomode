@@ -1052,7 +1052,8 @@ internal class GlassesOwner(
     // it last sent and sends nothing for output that equals it, the same text or the same pixels, since a
     // frame that changes in ways the glasses do not show, such as its source, would otherwise send a whole
     // image again. The voice image shows the time, so while the glasses show it, and only then, a ticker
-    // draws it again as each minute starts; a blank display or any other screen wakes nothing.
+    // draws it again as each minute starts, or at once when one started during the send; a blank display or
+    // any other screen wakes nothing.
     private suspend fun drawFrames(
         glasses: GlassesDisplay,
         link: GlassesLink.Connected,
@@ -1060,13 +1061,16 @@ internal class GlassesOwner(
         val images = glasses as? GlassesImageDisplay
         // Image glasses with the layout of their voice image.
         val voice = images?.let { display -> link.voiceImage(resources)?.let { display to it } }
-        // Counts the minutes that started while the glasses showed the voice image.
+        // Counts the redraws of the voice image that a new minute called for.
         val ticks = MutableStateFlow(0L)
-        // Whether the glasses show the voice image now.
-        val voiceShown = MutableStateFlow(false)
+        // The minute that the voice image on the glasses shows, counted from the epoch, or null without one.
+        val voiceMinute = MutableStateFlow<Long?>(null)
         launch {
-            voiceShown.collectLatest { shown ->
-                while (shown) {
+            voiceMinute.collectLatest { minute ->
+                if (minute == null) return@collectLatest
+                // Sending an image takes long enough for the minute to turn before the glasses show it.
+                if (clock() / MINUTE_MS != minute) ticks.update { it + 1 }
+                while (true) {
                     delay(MINUTE_MS - clock() % MINUTE_MS)
                     ticks.update { it + 1 }
                 }
@@ -1097,17 +1101,18 @@ internal class GlassesOwner(
             }
         }.distinctUntilChanged()
             .collect { (shown, drawnNotice, drawnNotification) ->
-                var drewVoice = false
+                var drawnMinute: Long? = null
                 when (shown) {
                     is GlassesFrame.Text -> {
                         val status = shown.status
                         if (status != null && voice != null) {
                             val (display, layout) = voice
-                            val time = glassesClock(clock())
+                            val now = clock()
+                            val time = glassesClock(now)
                             val image =
                                 layout.draw(appContext.resources, shown.text, status, time, shown.pin, shown.widget)
                             send(GlassesFrame.Image(image)) { display.showImage(image) }
-                            drewVoice = true
+                            drawnMinute = now / MINUTE_MS
                         } else {
                             send(GlassesFrame.Text(shown.shownText)) { glasses.showText(shown.shownText) }
                         }
@@ -1122,7 +1127,7 @@ internal class GlassesOwner(
                         }
                     }
                 }
-                voiceShown.value = drewVoice
+                voiceMinute.value = drawnMinute
                 drawnNotice?.let(::noticeDrawn)
                 drawnNotification?.drawn?.complete(Unit)
             }
@@ -1181,7 +1186,7 @@ private class ShownNotification(
 )
 
 // A frame the connection draws, the notice or phone notification it shows, if any, and for the voice
-// image, which shows the time, the minutes counted while it showed, so each one draws it again.
+// image, which shows the time, the redraws that new minutes called for, so each one draws it again.
 private data class Drawn(
     val frame: GlassesFrame,
     val notice: Notice? = null,

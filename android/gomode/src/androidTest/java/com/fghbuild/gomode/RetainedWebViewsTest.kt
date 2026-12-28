@@ -3,8 +3,10 @@ package com.fghbuild.gomode
 
 import android.Manifest
 import android.app.KeyguardManager
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.SystemClock
+import android.view.Display
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -226,6 +228,12 @@ class RetainedWebViewsTest {
             composeRule.runOnUiThread { composeRule.activity.setShowWhenLocked(true) }
             device.executeShellCommand("locksettings set-disabled false")
             device.sleep()
+            // A wake that arrives before the device is asleep returns to the page without ever locking it.
+            val display =
+                composeRule.activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+            composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
+                display.state == Display.STATE_OFF && keyguard.isKeyguardLocked
+            }
             device.wakeUp()
             composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
                 keyguard.isKeyguardLocked &&
