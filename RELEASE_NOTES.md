@@ -599,6 +599,11 @@
   A full-screen call notification on the new **Car calls** channel opens the call screen over the lock screen
   and screensaver; Go Mode now declares `USE_FULL_SCREEN_INTENT`. A call screen that does not start within
   5 s ends the call, where the car stayed connected to silence for 10 s.
+- With a Bluetooth headset or car connected, "Hey Even" and the glasses' double tap start voice while another app
+  is open on an unlocked phone. Android showed only a call notification there, and the call ended silently after
+  5 s unless you tapped it. This needs the glasses' companion association, which Go Mode asks for when you connect
+  them on the **Glasses** screen. When the call screen still does not open, the glasses say how to start voice from
+  the phone.
 - An Android car call to Go Mode no longer stays hidden behind an empty phone app screen. When the phone app was
   not running, it could open its own call screen after Go Mode's, for the dial that Go Mode had already taken
   over. Go Mode now returns to the front once, within 8 s of the dial, unless the user left it or a phone call

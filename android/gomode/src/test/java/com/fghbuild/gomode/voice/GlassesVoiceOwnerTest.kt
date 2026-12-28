@@ -16,6 +16,7 @@ import com.fghbuild.eveng2.G2Scanner
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.MainActivity
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
@@ -50,6 +51,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -69,7 +71,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowSystemClock
 import java.net.SocketTimeoutException
+import java.time.Duration
 
 private val G2_PAIR =
     G2Pair(
@@ -151,6 +155,7 @@ class GlassesVoiceOwnerTest {
 
     // A Bluetooth headset makes voice hear the phone, which Android silences in the background; a call that
     // opens the call screen gains it. The gesture needs no call redirection role, which these tests never hold.
+    // The call's notification alone opens no screen on an unlocked phone, so the gesture launches it too.
     @Test
     @Config(shadows = [ShadowTransactionalTelecomManager::class])
     fun theWakeWordWithABluetoothHeadsetStartsACall() =
@@ -164,7 +169,27 @@ class GlassesVoiceOwnerTest {
             assertEquals(CarDialStatus.WAITING, calls.state.value.status)
             assertEquals("Saved server", calls.state.value.serverName)
             assertEquals(Notification.CATEGORY_CALL, callScreen()?.category)
+            val screen = shadowOf(context).nextStartedActivity
+            assertEquals(MainActivity::class.java.name, screen?.component?.className)
+            assertEquals(calls.state.value.identity, screen?.getStringExtra(MainActivity.EXTRA_CAR_REQUEST))
             assertEquals(emptyList<String>(), notices())
+        }
+
+    // Android drops the launch without a companion association, and nobody taps the notification.
+    @Test
+    @Config(shadows = [ShadowTransactionalTelecomManager::class])
+    fun aCallWhoseScreenNeverOpensSaysHowToStartVoice() =
+        withGlasses(activityStarted = false) { firmware, _, _ ->
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+            (context as GoModeApplication).voiceAudioInput.bluetoothConnected(true)
+            firmware.sayWakeWord()
+            runCurrent()
+            assertTrue(calls.isBusy)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(CAR_DIAL_REQUEST_MS))
+            advanceTimeBy(251)
+            assertFalse(calls.isBusy)
+            assertNull(callScreen())
+            assertEquals(listOf(context.getString(R.string.glasses_notice_open_app)), notices())
         }
 
     // Without the microphone permission, CarDialVoiceOwner refuses the call, and the notice points at Go Mode.

@@ -29,7 +29,7 @@
 // because a Bluetooth voice device, such as a headset or a car, is connected (GlassesVoiceOwner.kt). Its
 // request takes the same path from the full-screen call notification on; it needs the microphone permission
 // and Telecom, but neither the redirection role nor CarDialRedirectionService, which only a dial passes
-// through.
+// through. When its call screen does not open in time, the glasses say how to start voice from the phone.
 package com.fghbuild.gomode.voice
 
 import android.Manifest
@@ -54,6 +54,7 @@ import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.glasses.GlassesOwner
+import com.fghbuild.gomode.glasses.GlassesService
 import com.fghbuild.gomode.glasses.actOnCall
 import com.fghbuild.gomode.glasses.followCallOnGlasses
 import com.fghbuild.gomode.service.ServiceSettingsClient
@@ -354,6 +355,7 @@ internal class CarDialVoiceOwner(
                         attempt?.pageIdentityEpoch?.let { epoch ->
                             page == null || page.bearerStore.identityEpoch.value != epoch
                         } == true
+                    val expired = !next.starting && SystemClock.elapsedRealtime() >= next.expiresAt
                     val reason =
                         when {
                             !eligible(origin) -> "$origin eligibility lost"
@@ -362,13 +364,17 @@ internal class CarDialVoiceOwner(
                             hadHandsFree && !handsFree && !audioInput.phoneChosen -> "last hands-free device lost"
                             pageRevoked -> "service identity changed"
                             session.value?.conversationChanged() == true -> "conversation changed"
-                            !next.starting && SystemClock.elapsedRealtime() >= next.expiresAt -> "request expired"
+                            expired -> "request expired"
                             else -> null
                         }
                     if (reason != null) {
                         Log.i("GoModeCarDial", "Car call ends: $reason")
                         // CoroutineScope.cancel(String) would cancel only this watcher.
                         this@CarDialVoiceOwner.cancel(next.identity)
+                        // The call's notification is gone, so the notice points at what still starts voice.
+                        if (expired && next.origin == VoiceCallOrigin.GLASSES) {
+                            glasses.notify(context.getString(GlassesService.backgroundVoiceNotice(context, true)))
+                        }
                         break
                     }
                     delay(250)

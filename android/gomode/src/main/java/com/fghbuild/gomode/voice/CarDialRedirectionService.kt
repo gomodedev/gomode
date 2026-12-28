@@ -24,7 +24,6 @@
 // disconnect ends startup.
 package com.fghbuild.gomode.voice
 
-import android.content.Intent
 import android.net.Uri
 import android.os.Process
 import android.os.SystemClock
@@ -32,7 +31,6 @@ import android.telecom.CallRedirectionService
 import android.telecom.PhoneAccountHandle
 import android.util.Log
 import com.fghbuild.gomode.GoModeApplication
-import com.fghbuild.gomode.MainActivity
 import com.fghbuild.gomode.data.MAX_CAR_CALLER_SLOT
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsLoadState
@@ -99,14 +97,7 @@ class CarDialRedirectionService : CallRedirectionService() {
                         // binding grants background Activity eligibility; cancelCall unbinds.
                         // The replacement call is registered before network/auth/model work.
                         try {
-                            startActivity(
-                                Intent(this@CarDialRedirectionService, MainActivity::class.java)
-                                    .putExtra(MainActivity.EXTRA_CAR_REQUEST, identity)
-                                    .addFlags(
-                                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                                            Intent.FLAG_ACTIVITY_SINGLE_TOP,
-                                    ),
-                            )
+                            startActivity(callScreenIntent(this@CarDialRedirectionService, identity))
                             launched = true
                         } catch (error: android.content.ActivityNotFoundException) {
                             Log.w("GoModeCarDial", "Native call surface unavailable", error)

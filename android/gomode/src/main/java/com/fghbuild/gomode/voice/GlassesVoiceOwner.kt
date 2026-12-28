@@ -34,6 +34,8 @@
 //   The next AudioRecord peaked at 31702, and Telecom kept its delegation.
 // - Through CarDialVoiceOwner's call screen, "Hey Even" reached a connected session in 1.5 to 1.8 s, the reply
 //   played on the car, and both the car's hang-up and the glasses' double tap ended the call.
+// - Unlocked with another app in front, SystemUI showed that notification as a heads-up only, no Activity
+//   opened, and the call expired.
 //
 // So the gesture starts one of two kinds of voice. While voice hears the glasses' microphone, which it does
 // unless a Bluetooth headset is connected (GlassesVoiceMicrophone.kt), this owner runs a background session
@@ -44,10 +46,14 @@
 // retained WebViews without pixels and stay behind the lock screen. The glasses show the transcript and take
 // nods, shakes, mute, and the gesture that ends the call. A session that the shell starts on screen replaces
 // it. While voice hears the phone because a Bluetooth voice device, such as a headset or a car, is connected,
-// CarDialVoiceOwner starts voice in a call instead, as for a car dial: its full-screen call notification opens
-// the call screen, which gains the microphone, and the reply plays on the headset. That notification is not a
-// CallStyle one; VoiceService's CallStyle notification, posted when the call screen starts the session's
-// foreground, is what keeps Telecom's delegation, so the call screen must start within Telecom's 5 s window.
+// CarDialVoiceOwner starts voice in a call instead, as for a car dial: the call screen gains the microphone,
+// and the reply plays on the headset. Its full-screen call notification opens that screen over a locked or
+// dreaming phone, and this owner launches it over another app on an unlocked one. Android allows that launch
+// from the background only while Go Mode has a companion association (GlassesCompanion.kt) and targets API 37
+// or lower. Otherwise it drops the launch without an exception, the heads-up waits for a tap, and the glasses
+// show a notice once the request expires. The call notification is not a CallStyle one; VoiceService's CallStyle
+// notification, posted when the call screen starts the session's foreground, is what keeps Telecom's
+// delegation, so the call screen must start within Telecom's 5 s window.
 // Every other case keeps a notice on the glasses: no active service; voice hearing the phone without a
 // Bluetooth device, as with glasses that have no microphone or are off the head; and a call that
 // CarDialVoiceOwner refuses.
@@ -179,11 +185,16 @@ internal class GlassesVoiceOwner(
         return true
     }
 
-    // Asks for a call to [server]; returns whether CarDialVoiceOwner accepted it.
+    // Asks for a call to [server] and opens its call screen; returns whether CarDialVoiceOwner accepted it.
     private fun requestCall(server: ServiceInstance): Boolean {
-        val accepted = calls.value.request(server, VoiceCallOrigin.GLASSES) != null
-        Log.i(GLASSES_LOG_TAG, "Glasses voice asks for a call: ${if (accepted) "accepted" else "refused"}")
-        return accepted
+        val identity = calls.value.request(server, VoiceCallOrigin.GLASSES)
+        Log.i(GLASSES_LOG_TAG, "Glasses voice asks for a call: ${if (identity != null) "accepted" else "refused"}")
+        if (identity == null) return false
+        // TODO: before raising targetSdk to 38, replace this launch. Android's RESTRICT_COMPANION_BAL (change
+        // 525133623, BackgroundActivityStartController) then ends the companion exemption that allows it, and
+        // glasses calls over another app expire again. Check with "Hey Even", a headset, and another app in front.
+        context.startActivity(callScreenIntent(context, identity))
+        return true
     }
 
     private fun start(settings: SettingsState) {
