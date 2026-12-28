@@ -15,6 +15,7 @@
     <string name="call_screen_failed_speech_language">Idioma de reconocimiento no disponible.</string>
     <string name="call_screen_failed_tools">Herramientas del servicio no disponibles.</string>
     <string name="call_screen_failed_voice">Error de conexión de voz.</string>
+    <string name="glasses_associate">Permitir</string>
     <string name="glasses_auto_connect">Conexión automática</string>
     <string name="glasses_battery_case">Estuche %1$d %%</string>
     <string name="glasses_battery_case_title">Batería del estuche</string>
@@ -113,7 +114,7 @@
     <string name="glasses_talk">Hablar</string>
     <string name="glasses_title">Gafas</string>
     <string name="glasses_transcript_user">Tú: %1$s</string>
-    <string name="glasses_wake_problem">Estas gafas solo se vuelven a conectar mientras Go Mode está abierto, porque no se concedió el permiso de dispositivo complementario de Android. Para volver a solicitarlo, desconéctelas y conéctelas.</string>
+    <string name="glasses_unassociated">Es posible que estas gafas no se vuelvan a conectar ni inicien la voz si Go Mode no está abierto, porque falta el permiso de dispositivo complementario de Android.</string>
     <string name="local_network_hint">%1$s para acceder a este servicio en su red local.</string>
     <string name="local_network_hint_action">Permita Dispositivos cercanos</string>
     <string name="service_alerts_notification_channel">Alertas de Go Mode</string>

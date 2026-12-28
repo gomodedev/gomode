@@ -611,6 +611,9 @@
   5 s unless you tapped it. This needs the glasses' companion association, which Go Mode asks for when you connect
   them on the **Glasses** screen. When the call screen still does not open, the glasses say how to start voice from
   the phone.
+- The Android **Glasses** screen says when connected glasses lack Android's companion permission, and **Allow** asks
+  for it. Reinstalling Go Mode could restore the saved glasses without it: they connected, but could neither wake Go
+  Mode nor open its call screen over another app, and nothing said so.
 - An Android car call to Go Mode no longer stays hidden behind an empty phone app screen. When the phone app was
   not running, it could open its own call screen after Go Mode's, for the dial that Go Mode had already taken
   over. Go Mode now returns to the front once, within 8 s of the dial, unless the user left it or a phone call

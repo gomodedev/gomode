@@ -162,12 +162,11 @@ internal fun SettingsScreen(
                 Text(
                     it.text(),
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("gomode-settings-save-error"),
                 )
             }
             HorizontalDivider()
             (settings.loadState as? SettingsLoadState.Failed)?.message?.let {
-                Text(it.text(), modifier = Modifier.testTag("gomode-settings-error"))
+                Text(it.text())
             }
             SettingsGrid {
                 SectionHeading(stringResource(R.string.settings_section_voice))

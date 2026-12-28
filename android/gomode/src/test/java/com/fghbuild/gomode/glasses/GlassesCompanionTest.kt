@@ -30,7 +30,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -125,6 +125,7 @@ class GlassesCompanionTest {
             assertSame(consent, owner.state.value.consent)
             owner.consentLaunched()
             assertNull(owner.state.value.consent)
+            assertFalse("Offered while Android asks", owner.state.value.unassociated)
 
             companionShadow.addAssociation(HALO_ADDRESS)
             val association = companions.myAssociations.single()
@@ -134,7 +135,7 @@ class GlassesCompanionTest {
             // The next connect finds the association and asks nothing.
             connect(HALO)
             assertSame(request, companionShadow.lastAssociationRequest)
-            assertNull(owner.state.value.wakeProblem)
+            assertFalse(owner.state.value.unassociated)
         }
 
     @Test
@@ -145,8 +146,27 @@ class GlassesCompanionTest {
             assertNull(companionShadow.lastAssociationRequest)
         }
 
+    // A reinstall restores the saved glasses from a backup without their association, and auto-connect asks nothing.
     @Test
-    fun aRefusedAssociationSaysWhyAndLeavesTheConnection() =
+    fun savedGlassesWithoutAnAssociationOfferItUntilAndroidGrantsIt() =
+        runCompanionTest {
+            bond(HALO_ADDRESS)
+            save(HALO, autoConnect = true)
+            owner.start()
+            owner.state.first { it.link is GlassesLink.Connected && it.saved == HALO }
+            assertNull(companionShadow.lastAssociationRequest)
+            assertTrue(owner.state.value.unassociated)
+
+            owner.associate(HALO)
+            runCurrent()
+            assertFalse(owner.state.value.unassociated)
+            companionShadow.addAssociation(HALO_ADDRESS)
+            companionShadow.lastAssociationCallback.onAssociationCreated(companions.myAssociations.single())
+            assertFalse(owner.state.value.unassociated)
+        }
+
+    @Test
+    fun aRefusedAssociationIsOfferedAgainAndLeavesTheConnection() =
         runCompanionTest {
             bond(HALO_ADDRESS)
             owner.start()
@@ -154,10 +174,11 @@ class GlassesCompanionTest {
 
             companionShadow.lastAssociationCallback.onFailure("Canceled")
             assertTrue(owner.state.value.link is GlassesLink.Connected)
-            assertNotNull(owner.state.value.wakeProblem)
+            assertTrue(owner.state.value.unassociated)
 
             owner.forget()
-            assertNull(owner.state.value.wakeProblem)
+            awaitSaved(null)
+            assertFalse(owner.state.value.unassociated)
         }
 
     @Test
@@ -171,9 +192,15 @@ class GlassesCompanionTest {
             owner.disconnect()
             val consent = PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE).intentSender
             callback.onAssociationPending(consent)
-            callback.onFailure("Canceled")
             assertNull(owner.state.value.consent)
-            assertNull(owner.state.value.wakeProblem)
+
+            // A late refusal of that request leaves the next one running.
+            connect(HALO)
+            val next = companionShadow.lastAssociationCallback
+            callback.onFailure("Canceled")
+            assertFalse(owner.state.value.unassociated)
+            next.onAssociationPending(consent)
+            assertSame(consent, owner.state.value.consent)
         }
 
     @Test

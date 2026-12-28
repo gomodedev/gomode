@@ -20,8 +20,9 @@ import com.fghbuild.gomode.data.GlassesDevice
 /**
  * Associates the saved glasses with Go Mode through [CompanionDeviceManager] and observes their presence,
  * so that Android binds [GlassesCompanionService] when they come back and lets Go Mode start its
- * foreground service from the background. [GlassesOwner] owns it: the user's connect asks for the
- * association, and the owner keeps only the saved glasses' association.
+ * foreground service and open its call screen from the background. [GlassesOwner] owns it: the user's
+ * connect asks for the association, the glasses screen offers it while it is [missing], and the owner keeps
+ * only the saved glasses' association.
  *
  * Android's associations are the only record; matching is by the address of [companionAddress]. An Even G2
  * pair has one association, by its left arm, since both arms turn on together; one consent dialog per
@@ -45,8 +46,8 @@ internal class GlassesCompanion(
     private val executor = context.mainExecutor
     private val bluetooth = context.getSystemService(BluetoothManager::class.java)
 
-    /** Whether Android has an association for [device]. */
-    fun associated(device: GlassesDevice): Boolean = find(device) != null
+    /** Whether Android supports associations and has none for [device]. */
+    fun missing(device: GlassesDevice): Boolean = manager != null && find(device) == null
 
     /** Whether the association [associationId] is [device]'s. */
     fun matches(
@@ -56,21 +57,23 @@ internal class GlassesCompanion(
 
     /**
      * Asks Android to associate [device], whose consent dialog [launchConsent] shows from the visible
-     * Activity, then observes its presence. [onFailure] runs when Android refuses, the user declines, or the
-     * request fails; the log has Android's reason. Asks nothing unless the device is bonded or connected.
+     * Activity, then observes its presence. [onEnd] runs once the request ends: Android associated the device,
+     * the user declined, or the request failed, for which the log has Android's reason. Asks nothing, and ends
+     * at once, unless the device is bonded or connected.
      */
     fun associate(
         device: GlassesDevice,
         launchConsent: (IntentSender) -> Unit,
-        onFailure: () -> Unit,
+        onEnd: () -> Unit,
     ) {
-        val manager = manager ?: return
+        val manager = manager ?: return onEnd()
         val address = device.companionAddress
         if (!matchable(address)) {
             Log.i(
                 GLASSES_LOG_TAG,
                 "Companion association skipped for $address: Android knows no bond or connection to it",
             )
+            onEnd()
             return
         }
         val request =
@@ -100,12 +103,13 @@ internal class GlassesCompanion(
                 override fun onAssociationCreated(associationInfo: AssociationInfo) {
                     Log.i(GLASSES_LOG_TAG, "Companion association created: ${associationInfo.describe()}")
                     observe(manager, associationInfo)
+                    onEnd()
                 }
 
                 override fun onFailure(error: CharSequence?) {
                     val reason = error?.toString().orEmpty().ifBlank { "unknown error" }
                     Log.w(GLASSES_LOG_TAG, "Companion association failed for $address: $reason")
-                    onFailure()
+                    onEnd()
                 }
             },
         )

@@ -148,7 +148,7 @@ internal fun WebShellScreen(
             modifier = Modifier.fillMaxSize().clipToBounds(),
         )
         if (showLoading && page.loading) {
-            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).testTag("gomode-web-loading"))
+            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         }
     }
 }

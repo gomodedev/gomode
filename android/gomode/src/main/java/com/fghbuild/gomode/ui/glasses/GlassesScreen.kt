@@ -72,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
@@ -118,6 +119,10 @@ internal fun GlassesScreen(
             owner.consentLaunched()
             consentLauncher.launch(IntentSenderRequest.Builder(consent).build())
         }
+    }
+    LifecycleResumeEffect(owner) {
+        owner.updateUnassociated()
+        onPauseOrDispose {}
     }
     val connect = { device: GlassesDevice ->
         owner.connect(device)
@@ -181,13 +186,20 @@ internal fun GlassesScreen(
                 Text(stringResource(R.string.glasses_auto_connect))
             }
 
-            state.wakeProblem?.let { problem ->
+            // Android's dialog finds the glasses only while they are connected; connecting them asks by itself.
+            if (saved != null && state.unassociated && state.link is GlassesLink.Connected) {
                 Text(
-                    text = problem.text(),
+                    text = stringResource(R.string.glasses_unassociated),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("gomode-glasses-wake-problem"),
+                    modifier = Modifier.testTag("gomode-glasses-unassociated"),
                 )
+                OutlinedButton(
+                    onClick = { owner.associate(saved) },
+                    modifier = Modifier.testTag("gomode-glasses-associate"),
+                ) {
+                    Text(stringResource(R.string.glasses_associate))
+                }
             }
 
             state.error?.let { error ->

@@ -15,6 +15,7 @@
     <string name="call_screen_failed_speech_language">Sprache der Spracherkennung nicht verfügbar.</string>
     <string name="call_screen_failed_tools">Werkzeuge des Dienstes nicht verfügbar.</string>
     <string name="call_screen_failed_voice">Sprachverbindung fehlgeschlagen.</string>
+    <string name="glasses_associate">Erlauben</string>
     <string name="glasses_auto_connect">Automatisch verbinden</string>
     <string name="glasses_battery_case">Etui %1$d %%</string>
     <string name="glasses_battery_case_title">Akku des Etuis</string>
@@ -113,7 +114,7 @@
     <string name="glasses_talk">Sprechen</string>
     <string name="glasses_title">Brille</string>
     <string name="glasses_transcript_user">Sie: %1$s</string>
-    <string name="glasses_wake_problem">Diese Brille verbindet sich nur bei geöffnetem Go Mode neu, da die Android-Berechtigung für verknüpfte Geräte nicht erteilt wurde. Um erneut zu fragen, trennen Sie sie und verbinden Sie sie wieder.</string>
+    <string name="glasses_unassociated">Diese Brille kann sich ohne geöffnetes Go Mode möglicherweise nicht neu verbinden oder Sprache starten, da die Android-Berechtigung für verknüpfte Geräte fehlt.</string>
     <string name="local_network_hint">%1$s, um diesen Dienst in Ihrem lokalen Netzwerk zu erreichen.</string>
     <string name="local_network_hint_action">Erlauben Sie Geräte in der Nähe</string>
     <string name="service_alerts_notification_channel">Go Mode-Warnungen</string>

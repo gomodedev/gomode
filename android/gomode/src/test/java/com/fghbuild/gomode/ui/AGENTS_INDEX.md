@@ -6,6 +6,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `LocalNetworkPermissionTest.kt`: Tests that the shell asks for local network access once a service is saved, only where it may, and never
 - `PendingMicrophoneVoiceStartTest.kt`: Verifies timed microphone permission starts cannot authorize unprepared or replacement frontend identities.
 - `ShellRecoveryStripTest.kt`: Tests the shell's recovery card: Details disclosure, the voice line by cause, the local network hint, and the server switch.
+- `glasses/GlassesAssociationOfferTest.kt`: Tests the glasses screen's offer to restore a missing companion association.
 - `settings/DialSettingTest.kt`: Tests dial-to-start prerequisites, role selection, and role loss without Android's dialogs.
 - `settings/NotificationsSettingTest.kt`: Tests the notification setting: access state on resume, Android's grant pages, and the app blocklist.
 - `settings/SettingsEditsTest.kt`: Tests native settings autosave validation, explicit creation, active-session guards, and failed-write recovery.

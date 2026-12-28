@@ -15,6 +15,7 @@
     <string name="call_screen_failed_speech_language">Langue de reconnaissance indisponible.</string>
     <string name="call_screen_failed_tools">Outils du service indisponibles.</string>
     <string name="call_screen_failed_voice">Échec de la connexion vocale.</string>
+    <string name="glasses_associate">Autoriser</string>
     <string name="glasses_auto_connect">Connexion automatique</string>
     <string name="glasses_battery_case">Étui %1$d %%</string>
     <string name="glasses_battery_case_title">Batterie de l’étui</string>
@@ -113,7 +114,7 @@
     <string name="glasses_talk">Parler</string>
     <string name="glasses_title">Lunettes</string>
     <string name="glasses_transcript_user">Vous : %1$s</string>
-    <string name="glasses_wake_problem">Ces lunettes se reconnectent seulement quand Go Mode est ouvert, car l’autorisation d’appareil associé d’Android n’a pas été accordée. Pour la redemander, déconnectez-les puis connectez-les.</string>
+    <string name="glasses_unassociated">Ces lunettes peuvent ne pas se reconnecter ni lancer la voix si Go Mode n’est pas ouvert, car l’autorisation d’appareil associé d’Android est manquante.</string>
     <string name="local_network_hint">%1$s pour joindre ce service sur votre réseau local.</string>
     <string name="local_network_hint_action">Autorisez Appareils à proximité</string>
     <string name="service_alerts_notification_channel">Alertes Go Mode</string>

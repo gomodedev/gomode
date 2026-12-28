@@ -16,6 +16,8 @@
     <string name="call_screen_failed_speech_language">Speech language unavailable.</string>
     <string name="call_screen_failed_tools">Service tools unavailable.</string>
     <string name="call_screen_failed_voice">Voice connection failed.</string>
+    <!-- Asks Android for the permission that glasses_unassociated says is missing. -->
+    <string name="glasses_associate">Allow</string>
     <string name="glasses_auto_connect">Auto-connect</string>
     <!-- glasses_battery_ readings name a battery and its level in percent. -->
     <string name="glasses_battery_case">Case %1$d%%</string>
@@ -132,8 +134,8 @@
     <string name="glasses_title">Glasses</string>
     <!-- Starts the user's line of the conversation on the glasses; %1$s is what the user said. -->
     <string name="glasses_transcript_user">You: %1$s</string>
-    <!-- On the glasses screen when the user declines the companion association, or Android refuses it. -->
-    <string name="glasses_wake_problem">These glasses reconnect only while Go Mode is open, since Android’s companion permission was not granted. To ask again, disconnect them and connect.</string>
+    <!-- On the glasses screen, above glasses_associate, while Android has no companion association for the connected glasses. -->
+    <string name="glasses_unassociated">These glasses may not reconnect or start voice unless Go Mode is open, since Android’s companion permission is missing.</string>
     <!-- Follows a service, voice, or call failure while Android 17's local network access is missing. %1$s is local_network_hint_action. -->
     <string name="local_network_hint">%1$s to reach this service on your local network.</string>
     <!-- Names Android's Nearby devices permission as Android's Settings names it. -->
