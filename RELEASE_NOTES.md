@@ -611,6 +611,9 @@
   5 s unless you tapped it. This needs the glasses' companion association, which Go Mode asks for when you connect
   them on the **Glasses** screen. When the call screen still does not open, the glasses say how to start voice from
   the phone.
+- "Hey Even", the glasses' double tap, and the notification's **Talk** start voice while Android **Settings** is
+  open. Go Mode saves the pending edits, closes **Settings**, and starts voice; the glasses used to ask you to
+  close it first.
 - The Android **Glasses** screen says when connected glasses lack Android's companion permission, and **Allow** asks
   for it. Reinstalling Go Mode could restore the saved glasses without it: they connected, but could neither wake Go
   Mode nor open its call screen over another app, and nothing said so.

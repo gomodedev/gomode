@@ -80,6 +80,27 @@ class SettingsEditsTest {
             repository.settings.first { it.services.single().url == "https://other.test" }
         }
 
+    // The shell starts voice on what the settings show as soon as save returns.
+    @Test
+    fun saveReturnsOnceTheSettingsShowTheSavedValues() =
+        runTest {
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
+            val id = repository.addService("First", "https://example.test")
+            val initial = repository.settings.first { it.activeServiceId == id }
+            val edits = SettingsEdits(repository, initial, this)
+            edits.editService(initial.services.single())
+            edits.service = edits.service?.copy(label = "Renamed", url = "https://other.test")
+            assertTrue(edits.save(true, commitURL = true))
+            val service =
+                repository.settings.value.services
+                    .single()
+            assertEquals("Renamed", service.label)
+            assertEquals("https://other.test", service.url)
+            edits.language = "fr-CA"
+            assertTrue(edits.save(true, commitURL = true))
+            assertEquals("fr-CA", repository.settings.value.voiceLanguageTag)
+        }
+
     @Test
     fun failedWritesKeepTheDraftForRetryAndReportTheError() =
         runTest {

@@ -37,7 +37,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `glasses/GlassesInputEventsTest.kt`: Exercises head gestures and microphone recording on Input Events with fake Even G2 glasses.
 - `glasses/GlassesPairingTest.kt`: Pairs fake Even G2 and Halo glasses from settings on one glasses screen, switching kinds, through the real owner.
 - `glasses/GlassesScreenTest.kt`: Glasses screen from native settings: scan, auto-connect, retry, and Halo and Even G2 links outliving their Activity.
-- `glasses/GlassesTalkTest.kt`: With Go Mode finished, Talk in a fake Even G2 link's notification, tapped in the shade, starts a voice session.
+- `glasses/GlassesTalkTest.kt`: Talk in a fake Even G2 link's notification, tapped in the shade, starts voice with Go Mode finished or in Settings.
 - `glasses/PhoneNotificationsOnGlassesTest.kt`: Unblocked shell notifications show on fake Even G2 glasses while the setting is on, with a bullet or icon.
 - `glasses/ScanningFakeHalo.kt`: A fake Halo transport whose scan reports one Halo, since the emulator has no glasses to scan.
 - `notifications/NotificationCaptureTest.kt`: Grants notification access through the shell and checks capture follows the app blocklist and the grant.
@@ -50,7 +50,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `voice/DialServerSwitchTest.kt`: Exercises call-owned conversations across services, live item focus withdrawal, and frontend tools.
 - `voice/GatewayAuthorizationTest.kt`: Emulator regressions for conversation authorization scoped to resolved MCP endpoints across page and catalog replacement.
 - `voice/GatewaySessionIntegrationTest.kt`: Exercises real WebRTC and text gateway sessions, network recovery, and Telecom with controlled server responses.
-- `voice/GlassesGestureNoticeTest.kt`: Checks the notices fake Even G2 glasses show: why a gesture's action cannot act, and voice errors.
+- `voice/GlassesGestureTest.kt`: Fake Even G2 glasses' gestures: starting voice from Settings, notices of why an action cannot act, and voice errors.
 - `voice/GlassesVoiceTranscriptTest.kt`: Voice over WebRTC with fake Halo and Even G2 glasses: the voice screen and tool content on them, and their gestures.
 - `voice/Lfm3ModelAcceptanceTest.kt`: Exercises the custom LFM3 bundle with real tool calls, conversation reset and long-context retrieval.
 - `voice/LocalToolValidationTest.kt`: Verifies JSON Schema resources, reference resolution, and exact numeric validation on Android.

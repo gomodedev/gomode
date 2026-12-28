@@ -19,6 +19,7 @@ import com.fghbuild.gomode.errors.describeStorageError
 import com.fghbuild.gomode.service.isServiceURL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -108,6 +109,10 @@ internal class SettingsEdits(
         }
     }
 
+    /**
+     * save writes the valid drafts, an address only with [commitURL] and the language only with [voiceEnabled].
+     * It returns once the repository's settings show them, so a caller can start what depends on them.
+     */
     suspend fun save(
         voiceEnabled: Boolean,
         commitURL: Boolean,
@@ -122,11 +127,18 @@ internal class SettingsEdits(
                 val targetURL = if (commitURL && url != null && !urlTaken) url else saved.url
                 if (saved.label != label || saved.url != targetURL) {
                     repository.updateService(saved.id, label, targetURL)
+                    // updateService normalizes both, and an older release may have saved either as typed.
+                    val storedLabel = SettingsRepository.serviceLabel(label)
+                    val storedURL = SettingsRepository.normalizeURL(targetURL)
+                    awaitSaved { state ->
+                        state.services.any { it.id == saved.id && it.label == storedLabel && it.url == storedURL }
+                    }
                 }
             }
             val tag = normalizedLanguage
             if (voiceEnabled && tag != null && tag != repository.settings.value.voiceLanguageTag) {
                 repository.updateVoiceLanguageTag(tag)
+                awaitSaved { it.voiceLanguageTag == tag }
             }
             true
         }
@@ -210,6 +222,11 @@ internal class SettingsEdits(
             repository.updateNotificationBlockedApp(packageName, blocked)
             true
         }
+
+    // The settings flow can also end in a read failure, which never shows the saved values.
+    private suspend fun awaitSaved(saved: (SettingsState) -> Boolean) {
+        repository.settings.first { it.loadState != SettingsLoadState.Ready || saved(it) }
+    }
 
     private suspend fun persist(block: suspend () -> Boolean): Boolean =
         mutex.withLock {

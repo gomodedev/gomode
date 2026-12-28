@@ -1,4 +1,4 @@
-// Checks the notices fake Even G2 glasses show: why a gesture's action cannot act, and voice errors.
+// Fake Even G2 glasses' gestures: starting voice from Settings, notices of why an action cannot act, and voice errors.
 package com.fghbuild.gomode.voice
 
 import android.Manifest
@@ -13,6 +13,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
@@ -67,7 +69,7 @@ private const val VOICE_SESSION = "/api/voicegateway/v3/voice/session"
 
 // The microphone stays as the suite left it: granted by the cases that need it, revoked for the
 // microphone prompt by the denied-microphone suite.
-class GlassesGestureNoticeTest {
+class GlassesGestureTest {
     @get:Rule(order = 0)
     val permissions: GrantPermissionRule =
         GrantPermissionRule.grant(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.BLUETOOTH_CONNECT)
@@ -126,14 +128,29 @@ class GlassesGestureNoticeTest {
             awaitShown(firmware, context.getString(R.string.glasses_notice_add_service))
         }
 
+    // The language typed just before the gesture replaces the voice session, so voice must start on the new one.
     @Test
-    fun aDoubleTapInSettingsAsksToCloseThem() =
-        withGoMode { firmware, _ ->
+    fun aDoubleTapInSettingsSavesThemClosesThemAndStartsVoice() {
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+            context.packageName,
+            Manifest.permission.RECORD_AUDIO,
+        )
+        withGoMode { firmware, fixture ->
             composeRule.onNodeWithContentDescription("Settings").performClick()
-            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("gomode-voice-language").performScrollTo().performTextReplacement("fr-CA")
             firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
-            awaitShown(firmware, context.getString(R.string.glasses_notice_close_settings))
+            composeRule.waitUntil(TIMEOUT_MS) { fixture.setupMessages.isNotEmpty() }
+            composeRule.onNodeWithTag("gomode-settings").assertDoesNotExist()
+            assertEquals("fr-CA", repository.settings.value.voiceLanguageTag)
+            assertEquals(
+                "fr-CA",
+                fixture.setupMessages
+                    .single()
+                    .getJSONObject("voice")
+                    .getString("language"),
+            )
         }
+    }
 
     @Test
     @DeniedMicrophonePermission

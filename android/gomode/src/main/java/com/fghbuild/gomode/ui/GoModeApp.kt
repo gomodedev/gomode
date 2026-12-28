@@ -149,9 +149,9 @@ import kotlinx.serialization.SerializationException
 import java.io.IOException
 import com.fghbuild.gomode.sdk.v1.Settings as ServiceSettings
 
-// How long a Talk request waits for the shell it opened to load before reporting why voice cannot start;
-// as long as a voice call's startup.
-private const val TALK_READY_TIMEOUT_MS = 60_000L
+// How long a request for voice waits for the shell to resume, then to load, before reporting why voice cannot
+// start; as long as a voice call's startup.
+private const val VOICE_READY_TIMEOUT_MS = 60_000L
 
 private enum class NativeScreen {
     Settings,
@@ -673,22 +673,16 @@ internal fun GoModeApp(
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val closeSettingsNotice = stringResource(R.string.glasses_notice_close_settings)
     val addServiceNotice = stringResource(R.string.glasses_notice_add_service)
     val voiceUnavailableNotice = stringResource(R.string.glasses_notice_voice_unavailable)
     val allowMicrophoneNotice = stringResource(R.string.glasses_notice_allow_microphone)
     val voiceOffNotice = stringResource(R.string.glasses_notice_voice_off)
-    // Starts voice as the glasses' voice gesture asks, or says on the glasses why it cannot. GlassesVoiceOwner
-    // takes the gesture first while no Activity is started.
+    // Starts voice, or says on the glasses why it cannot. Leaving Settings discards its drafts, so the callers
+    // save them first; see startVoiceWhenReady.
     val startVoice = {
         when {
             activeURL.isBlank() -> {
                 glassesOwner.notify(addServiceNotice)
-            }
-
-            // Settings hides the voice button, and leaving it would discard its drafts.
-            activeNativeScreen == NativeScreen.Settings -> {
-                glassesOwner.notify(closeSettingsNotice)
             }
 
             !voiceAvailable -> {
@@ -701,9 +695,67 @@ internal fun GoModeApp(
             }
         }
     }
+    // Whether startVoice can act on what this composition shows: start voice, or report why it cannot. A loaded
+    // service without a gateway has no voice to wait for unless a selected local model can still become ready:
+    // one that awaits its download or failed to load cannot.
+    val localModelCannotBecomeReady =
+        localModelState == LocalModelState.AwaitingDownload || localModelState is LocalModelState.Failed
+    val noVoiceRoute =
+        bootstrapState is ServiceBootstrapState.Ready &&
+            !configuredVoiceAvailable &&
+            (localSelection == null || localModelCannotBecomeReady)
+    val voiceStartReady =
+        settings.loadState == SettingsLoadState.Ready &&
+            activeNativeScreen != NativeScreen.Settings &&
+            (activeURL.isBlank() || voiceAvailable || shellRecovery != null || noVoiceRoute)
+    val currentVoiceStartReady by rememberUpdatedState(voiceStartReady)
+    val currentSettings by rememberUpdatedState(settings)
+    val currentStartVoice by rememberUpdatedState(startVoice)
+    val currentVoiceSession by rememberUpdatedState(manualVoiceSession)
+    // Closes Settings as its Back does, then starts voice. A saved language replaces the voice session and a
+    // saved address replaces the page, so it waits, at most VOICE_READY_TIMEOUT_MS, for the shell to show the
+    // saved settings. Opening Settings again meanwhile withdraws the request; another request changes nothing.
+    var voiceStartPending by remember { mutableStateOf(false) }
+    val startVoiceWhenReady: suspend () -> Unit = start@{
+        if (voiceStartPending) return@start
+        voiceStartPending = true
+        try {
+            if (activeNativeScreen == NativeScreen.Settings) {
+                if (!settingsEdits.save(voiceEnabled = true, commitURL = true)) {
+                    glassesOwner.notify(
+                        (settingsEdits.error ?: userText(R.string.settings_failed_save)).resolve(resources),
+                    )
+                    return@start
+                }
+                activeNativeScreen = null
+            }
+            withTimeoutOrNull(VOICE_READY_TIMEOUT_MS) {
+                snapshotFlow {
+                    activeNativeScreen == NativeScreen.Settings ||
+                        (currentVoiceStartReady && currentSettings == settingsRepository.settings.value)
+                }.first { it }
+            }
+            if (activeNativeScreen != NativeScreen.Settings &&
+                !currentVoiceSession.state.value.started &&
+                !voiceCallOwner.state.value.status.busy
+            ) {
+                currentStartVoice()
+            }
+        } finally {
+            voiceStartPending = false
+        }
+    }
+    // The glasses' voice gesture. GlassesVoiceOwner takes it first while no Activity is started.
+    val requestVoice: () -> Unit = {
+        if (voiceStartPending || activeNativeScreen == NativeScreen.Settings) {
+            scope.launch { startVoiceWhenReady() }
+        } else {
+            startVoice()
+        }
+    }
     val toggleVoice = {
         // VoiceCallOwner takes the action that ends its call first, also while this shell is stopped.
-        if (manualVoiceSession.state.value.started) disconnectVoice("glasses gesture") else startVoice()
+        if (manualVoiceSession.state.value.started) disconnectVoice("glasses gesture") else requestVoice()
     }
     // VoiceCallOwner takes a mute of its call first.
     val glassesAction = { action: GlassesAction ->
@@ -717,7 +769,7 @@ internal fun GoModeApp(
             }
 
             GlassesAction.START_VOICE -> {
-                if (!manualVoiceSession.state.value.started) startVoice()
+                if (!manualVoiceSession.state.value.started) requestVoice()
             }
 
             GlassesAction.TOGGLE_VOICE -> {
@@ -727,37 +779,14 @@ internal fun GoModeApp(
     }
     val currentGlassesAction by rememberUpdatedState(glassesAction)
     LaunchedEffect(glassesOwner) { glassesOwner.actions.collect { currentGlassesAction(it) } }
-    // The glasses notification's Talk opens this shell to start voice; see GlassesService. It waits for
-    // the resumed shell to be able to start voice, or to report why it cannot, for at most
-    // TALK_READY_TIMEOUT_MS, and never ends a session that is already starting. A loaded service without
-    // a gateway has no voice to wait for unless a selected local model can still become ready: one that
-    // awaits its download or failed to load cannot. Open Settings drafts fail the request at once with a
-    // notice that names them, rather than starting the microphone whenever Settings closes.
-    val localModelCannotBecomeReady =
-        localModelState == LocalModelState.AwaitingDownload || localModelState is LocalModelState.Failed
-    val noVoiceRoute =
-        bootstrapState is ServiceBootstrapState.Ready &&
-            !configuredVoiceAvailable &&
-            (localSelection == null || localModelCannotBecomeReady)
-    val talkReady =
-        settings.loadState == SettingsLoadState.Ready &&
-            (
-                activeURL.isBlank() ||
-                    voiceAvailable ||
-                    shellRecovery != null ||
-                    noVoiceRoute ||
-                    activeNativeScreen == NativeScreen.Settings
-            )
-    val currentTalkReady by rememberUpdatedState(talkReady)
-    val currentStartVoice by rememberUpdatedState(startVoice)
-    val currentVoiceSession by rememberUpdatedState(manualVoiceSession)
+    // The glasses notification's Talk opens this shell to start voice; see GlassesService. It never ends a
+    // session that is already starting.
     LaunchedEffect(talkRequested) {
         if (!talkRequested) return@LaunchedEffect
-        withTimeoutOrNull(TALK_READY_TIMEOUT_MS) {
+        withTimeoutOrNull(VOICE_READY_TIMEOUT_MS) {
             lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
-            snapshotFlow { currentTalkReady }.first { it }
         }
-        if (!currentVoiceSession.state.value.started && !voiceCallOwner.state.value.status.busy) currentStartVoice()
+        startVoiceWhenReady()
         onTalkHandled()
     }
     val density = LocalDensity.current

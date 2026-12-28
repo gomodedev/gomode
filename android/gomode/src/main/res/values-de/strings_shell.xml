@@ -75,7 +75,6 @@
     <string name="glasses_none_found">Keine Halo oder Even G2 gefunden.</string>
     <string name="glasses_notice_add_service">Fügen Sie in Go Mode einen Dienst hinzu, um Sprache zu nutzen</string>
     <string name="glasses_notice_allow_microphone">Erlauben Sie das Mikrofon auf dem Telefon</string>
-    <string name="glasses_notice_close_settings">Schließen Sie die Einstellungen auf dem Telefon, um Sprache zu starten</string>
     <string name="glasses_notice_muted">Mikrofon stumm</string>
     <string name="glasses_notice_open_app">Öffnen Sie Go Mode auf dem Telefon, um Sprache zu starten</string>
     <string name="glasses_notice_talk">Tippen Sie in der Go Mode-Benachrichtigung auf Sprechen</string>

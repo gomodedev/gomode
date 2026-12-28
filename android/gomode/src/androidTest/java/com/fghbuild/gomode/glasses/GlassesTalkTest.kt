@@ -1,4 +1,4 @@
-// With Go Mode finished, Talk in a fake Even G2 link's notification, tapped in the shade, starts a voice session.
+// Talk in a fake Even G2 link's notification, tapped in the shade, starts voice with Go Mode finished or in Settings.
 package com.fghbuild.gomode.glasses
 
 import android.Manifest
@@ -25,6 +25,7 @@ import com.fghbuild.gomode.awaitFreshObject
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.goModeSettingsDataStore
+import com.fghbuild.gomode.hasFreshObject
 import com.fghbuild.gomode.notifications.ShellNotifications
 import com.fghbuild.gomode.voice.ServerVoiceSwitchTest
 import com.fghbuild.halo.testing.FakeHaloTransport
@@ -67,6 +68,30 @@ class GlassesTalkTest {
 
     @Test
     fun theNotificationsTalkStartsVoiceAfterTheActivityFinished() =
+        withGoModeLinked { scenario, fixture ->
+            scenario.close()
+            waitFor("Go Mode finishes") { resumedActivities().isEmpty() }
+            check(fixture.sessions.isEmpty()) { "Voice started before Talk" }
+            tapTalk()
+            waitFor("a voice session starts", GOMODE_LOAD_TIMEOUT_MS) { fixture.sessions.isNotEmpty() }
+        }
+
+    @Test
+    fun theNotificationsTalkClosesSettingsAndStartsVoice() =
+        withGoModeLinked { _, fixture ->
+            tap(By.desc("Settings"), "Go Mode shows no Settings button")
+            val settings = By.res("gomode-settings")
+            waitFor("Settings opens") { device.hasFreshObject(instrumentation.uiAutomation, settings) }
+            check(fixture.sessions.isEmpty()) { "Voice started before Talk" }
+            tapTalk()
+            waitFor("a voice session starts", GOMODE_LOAD_TIMEOUT_MS) { fixture.sessions.isNotEmpty() }
+            waitFor("Settings closes") { !device.hasFreshObject(instrumentation.uiAutomation, settings) }
+        }
+
+    // Links fake glasses while Go Mode shows, which starts the link's service, then runs [body].
+    private fun withGoModeLinked(
+        body: (ActivityScenario<MainActivity>, ServerVoiceSwitchTest.HostedVoiceFixture) -> Unit,
+    ) {
         runBlocking {
             context.goModeSettingsDataStore.edit { it.clear() }
             val fixture = ServerVoiceSwitchTest.HostedVoiceFixture(bearer = false)
@@ -96,27 +121,12 @@ class GlassesTalkTest {
                 owner.start()
             }
             try {
-                // A connect while Go Mode shows starts the link's service; closing the scenario finishes Go Mode.
-                ActivityScenario.launch(MainActivity::class.java).use {
-                    instrumentation.runOnMainSync { owner.connect(GlassesDevice.EvenG2(PAIR)) }
-                    withTimeout(TIMEOUT_MS) { owner.state.first { it.link is GlassesLink.Connected } }
-                }
-                waitFor("Go Mode finishes") { resumedActivities().isEmpty() }
-                check(fixture.sessions.isEmpty()) { "Voice started before Talk" }
-
-                // The shade expands only its first notification, and a collapsed one hides its actions. Another
-                // app's notification sorts above the silent glasses one, which thus always starts collapsed.
-                ShellNotifications.post("Other", "Unrelated")
-                device.executeShellCommand("cmd statusbar expand-notifications")
-                tapInShade(
-                    By.res("android", "expand_button").hasAncestor(
-                        By.res("com.android.systemui", "expandableNotificationRow").hasDescendant(By.text("Even G2")),
-                    ),
-                    "The shade shows no collapsed glasses notification",
-                )
-                tapInShade(By.text("Talk"), "The glasses notification offers no Talk")
-
-                waitFor("a voice session starts", GOMODE_LOAD_TIMEOUT_MS) { fixture.sessions.isNotEmpty() }
+                // Not closed here: ActivityScenario tracks its Activity by intent, which Talk replaces, so its
+                // close would time out. The finally block finishes the Activity instead.
+                val scenario = ActivityScenario.launch(MainActivity::class.java)
+                instrumentation.runOnMainSync { owner.connect(GlassesDevice.EvenG2(PAIR)) }
+                withTimeout(TIMEOUT_MS) { owner.state.first { it.link is GlassesLink.Connected } }
+                body(scenario, fixture)
             } finally {
                 val shown = resumedActivities()
                 instrumentation.runOnMainSync {
@@ -130,9 +140,24 @@ class GlassesTalkTest {
                 server.shutdown()
             }
         }
+    }
+
+    private fun tapTalk() {
+        // The shade expands only its first notification, and a collapsed one hides its actions. Another
+        // app's notification sorts above the silent glasses one, which thus always starts collapsed.
+        ShellNotifications.post("Other", "Unrelated")
+        device.executeShellCommand("cmd statusbar expand-notifications")
+        tap(
+            By.res("android", "expand_button").hasAncestor(
+                By.res("com.android.systemui", "expandableNotificationRow").hasDescendant(By.text("Even G2")),
+            ),
+            "The shade shows no collapsed glasses notification",
+        )
+        tap(By.text("Talk"), "The glasses notification offers no Talk")
+    }
 
     // The shade animates as it opens and as a row expands, so find the target again once it settles.
-    private fun tapInShade(
+    private fun tap(
         target: BySelector,
         missing: String,
     ) {
