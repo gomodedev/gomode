@@ -571,6 +571,8 @@
 
 ## Fixes
 
+- On Android 17, voice with the phone's speech recognition no longer sometimes restarts its connection while it
+  starts, which added about a second. Registering the call made the network look new to Go Mode.
 - MCP `tools/call` responses no longer drop sibling fields from `content[0].text` when a multi-field structured
   output includes a `"result"`, `"error"`, or `"content"` string field: only single-field text wrappers
   (`TextOutput`, `ErrorOutput`, `{"content": "..."}`) and `{"title": "...", "content": "..."}` unwrap to plain

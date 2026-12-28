@@ -330,6 +330,8 @@ internal class DeviceVoiceSession(
                     }
                     foreground.start(setup.serverName, microphoneRefused(attempt))
                     if (preparedLocalModel == null) gatewaySetup = setup
+                    // Before the call registers: Android 17 then briefly reports no default network (VoiceNetwork.kt).
+                    if (engineType == VoiceLanguageModel.GATEWAY) startNetworkMonitoring()
                     if (!callController.isStarted &&
                         callController.isSupported() &&
                         !callController.start(setup.serverName, setup.serverID) { error ->
@@ -342,7 +344,6 @@ internal class DeviceVoiceSession(
                     timing?.enter(VoiceStartupStage.TRANSPORT)
                     if (engineType == VoiceLanguageModel.GATEWAY) {
                         pinnedVoice = setup.voice
-                        startNetworkMonitoring()
                         if (preserveTranscript) startReadinessTimeout(attempt)
                         openControl(attempt, setup, timing)
                     } else {

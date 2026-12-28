@@ -236,6 +236,33 @@ class DeviceVoiceSessionTest {
             }
         }
 
+    // Android 17 re-files the app's network requests when the call registers, then reports the same network again.
+    @Test
+    fun theCallRegistrationsNetworkGapKeepsTheConnectingSession() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val sockets = mutableListOf<FakeWebSocket>()
+            val manager = RuntimeEnvironment.getApplication().getSystemService(ConnectivityManager::class.java)
+            val connectivity = shadowOf(manager)
+            val wifi = requireNotNull(manager.activeNetwork)
+            val session =
+                createSession(
+                    FakeSpeech(),
+                    calls = FakeVoiceCallController(onStart = { connectivity.setActiveNetworkInfo(null) }),
+                ) { _, _ -> FakeWebSocket().also { sockets += it } }
+            try {
+                connectGateway(session)
+                connectivity.networkCallbacks.single().onBlockedStatusChanged(wifi, false)
+                runCurrent()
+                advanceTimeBy(10_000)
+                runCurrent()
+                assertEquals(1, sockets.size)
+                assertFalse(sockets.single().closed)
+            } finally {
+                session.close()
+            }
+        }
+
     @Test
     fun aTransientTokenAnswerDuringRecoveryReconnects() =
         runTest {
@@ -4139,6 +4166,7 @@ class DeviceVoiceSessionTest {
         private val startResult: Boolean = true,
         private val answerActivation: Boolean = true,
         private val answerEnd: Boolean = true,
+        private val onStart: () -> Unit = {},
     ) : VoiceCallController {
         val audio = MutableStateFlow(CallAudioState())
         override val audioState = audio
@@ -4166,6 +4194,7 @@ class DeviceVoiceSessionTest {
             this.serverName = serverName
             this.serverID = serverID
             started++
+            onStart()
             telecomEnded = false
             disconnectHandler = { error ->
                 telecomEnded = true

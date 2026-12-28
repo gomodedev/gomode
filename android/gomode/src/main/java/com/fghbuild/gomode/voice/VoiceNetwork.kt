@@ -1,9 +1,11 @@
 // Decides what a voice session's default network events mean, for both the WebRTC and the device speech session.
 //
-// A session can start its monitor with no network while it is connected: the device speech session starts it just
-// after its Telecom call registers, which makes Android 17 re-file the app's network requests for its call policy
-// (AppOptInDefaultNetworkController in logcat). The first network the monitor then reports carries the connected
-// session already, so it is no change. A start with no network is logged so a capture shows when this happens.
+// Android 17 re-files the app's network requests for its call policy when a Telecom call registers or ends
+// (AppOptInDefaultNetworkController in logcat), and getActiveNetwork() returned null for about 40 ms on an emulator
+// whose Wi-Fi stayed up. A monitor started in that gap takes the network's return for a change and restarts a
+// connecting session, so sessions start their monitor before they register their call. A previous call's end can still
+// cause a start with no network; the first network the monitor then reports carries a connected session already, so
+// it is no change. A start with no network is logged so a capture shows when this happens.
 package com.fghbuild.gomode.voice
 
 import android.util.Log
