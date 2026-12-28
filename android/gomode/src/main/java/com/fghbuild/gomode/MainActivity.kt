@@ -84,6 +84,14 @@ class MainActivity : ComponentActivity() {
     private var showServiceOnLockScreen by mutableStateOf(false)
     private var userLeft = false
 
+    // Whether the display was on since the last resume. A call screen can resume, and be covered, before the
+    // display that it turns on is on.
+    private var displayWasOn = false
+
+    // Whether the display went off, by the power button or its timeout, while this screen was in front.
+    private var sleptInFront = false
+    private val displayOn get() = getSystemService(PowerManager::class.java).isInteractive
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -158,6 +166,7 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 // Keyguard dismissal can settle after resume or its unlock broadcast.
                 while (isActive) {
+                    if (displayOn) displayWasOn = true
                     updateCarSurface()
                     delay(250)
                 }
@@ -194,22 +203,25 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         userLeft = false
+        displayWasOn = displayOn
         startCarCall()
     }
 
-    // Android skips this when an Activity starts with FLAG_ACTIVITY_NO_USER_ACTION, as call screens do.
+    override fun onPause() {
+        super.onPause()
+        sleptInFront = displayWasOn && !displayOn
+    }
+
+    // Android skips this when an Activity starts with FLAG_ACTIVITY_NO_USER_ACTION, as call screens do. It
+    // does call this when it pauses a screen that it just started with the display off, which no user left.
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        userLeft = true
+        userLeft = displayOn
     }
 
     override fun onStop() {
         super.onStop()
-        val covered =
-            !userLeft &&
-                !isFinishing &&
-                !isChangingConfigurations &&
-                getSystemService(PowerManager::class.java).isInteractive
+        val covered = !userLeft && !sleptInFront && !isFinishing && !isChangingConfigurations
         if (!covered || !carVoiceOwner.returnsToFront()) return
         Log.i("GoModeCarDial", "Another screen covered the car call; returning to the front")
         startActivity(

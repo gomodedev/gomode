@@ -211,6 +211,18 @@ class CarDialInterceptionTest {
         assertTrue("Default dialer $dialer did not start", shell("pidof $dialer").isNotBlank())
     }
 
+    // Keeps the dialer's own call screen, which can turn the display on first, out of the way.
+    private fun withoutDefaultDialer(block: () -> Unit) {
+        val dialer = shell("cmd role get-role-holders ${RoleManager.ROLE_DIALER}").trim()
+        val disabled = shell("pm disable-user --user 0 $dialer")
+        try {
+            assertTrue(disabled, disabled.contains("disabled-user"))
+            block()
+        } finally {
+            shell("pm enable $dialer")
+        }
+    }
+
     // Makes the dialer cold-start for the next dial, so that it opens its call screen after Go Mode's.
     private fun stopDefaultDialer() {
         val dialer = shell("cmd role get-role-holders ${RoleManager.ROLE_DIALER}").trim()
@@ -500,6 +512,66 @@ class CarDialInterceptionTest {
             endNativeVoice()
             awaitVoiceClosed()
         }
+    }
+
+    // The dialer can also open its call screen after Go Mode's but before the display is on; both then stop
+    // with the display off. The dialer did so in 1 of 26 runs, so a fixture screen takes its place here.
+    @Test
+    @LocalEmulatorOnly
+    fun aCallScreenThatOpensBeforeTheDisplayTurnsOnDoesNotCoverTheCall() {
+        prepareVoice("CLOUD")
+        withoutDefaultDialer {
+            withSecureKeyguard {
+                val before = fixtureStats()
+                dialUntilCallScreenResumes(NUMBER)
+                context.startActivity(
+                    Intent(context, FixtureActivity::class.java)
+                        .putExtra(FixtureActivity.EXTRA_SHOW_WHEN_LOCKED, true)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
+                )
+                awaitVoice("CLOUD", before)
+                assertNotNull(awaitFresh(By.res("car_dial_end")))
+                assertLockedNativeSurface()
+                endNativeVoice()
+                awaitVoiceClosed()
+            }
+        }
+    }
+
+    // A display that the user turns off during a call must not come back on: Go Mode was in front, not covered.
+    @Test
+    @LocalEmulatorOnly
+    fun turningTheDisplayOffDuringALockedCallKeepsItOff() {
+        prepareVoice("CLOUD")
+        withSecureKeyguard {
+            val before = fixtureStats()
+            dial(NUMBER)
+            assertNotNull(awaitFresh(By.res("car_dial_end"), timeoutMs = SETUP_TIMEOUT_S * 1_000))
+            val slept = shell("date +%s.%3N").trim()
+            device.sleep()
+            // Go Mode returns, if it does, before Android records the stop.
+            awaitCallScreenStopped()
+            val log = shell("logcat -d -T $slept -s GoModeCarDial:I")
+            assertFalse(log, log.contains("returning to the front"))
+            assertFalse("The call turned the display back on", device.isScreenOn)
+            device.wakeUp()
+            awaitVoice("CLOUD", before)
+            assertLockedNativeSurface()
+            endNativeVoice()
+            awaitVoiceClosed()
+        }
+    }
+
+    // Returns as soon as Go Mode's resumed call screen starts the call.
+    private fun dialUntilCallScreenResumes(number: String) {
+        val now = shell("date +%s.%3N").trim()
+        val log =
+            instrumentation.uiAutomation.executeShellCommand(
+                "timeout $SETUP_TIMEOUT_S logcat -T $now -m 1 -e preparation: -s GoModeCarDial:I",
+            )
+        dial(number)
+        val started = ParcelFileDescriptor.AutoCloseInputStream(log).bufferedReader().use { it.readText() }
+        assertTrue("Go Mode did not start the call: $started", started.contains("Car voice preparation"))
     }
 
     @Test
@@ -1270,6 +1342,19 @@ class CarDialInterceptionTest {
             Thread.sleep(50)
         }
         throw AssertionError("Duplicate dial did not finish through Telecom")
+    }
+
+    private fun awaitCallScreenStopped() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        var activities: String
+        do {
+            activities = shell("dumpsys activity activities")
+            val screen =
+                activities.split("* Hist ").drop(1).firstOrNull { "$APP/.MainActivity" in it.lineSequence().first() }
+            if (screen?.contains("state=STOPPED") == true) return
+            Thread.sleep(50)
+        } while (System.nanoTime() < deadline)
+        throw AssertionError("The call screen did not stop: $activities")
     }
 
     private fun assertLockedNativeSurface() {

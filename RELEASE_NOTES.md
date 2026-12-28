@@ -504,7 +504,7 @@
 - An Android car call to Go Mode no longer stays hidden behind an empty phone app screen. When the phone app was
   not running, it could open its own call screen after Go Mode's, for the dial that Go Mode had already taken
   over. Go Mode now returns to the front once, within 8 s of the dial, unless the user left it or a phone call
-  rings.
+  rings. It also returns, and turns the display on, when the phone app covered it before the display was on.
 - An Android car call connects faster and stays on the car's audio. Go Mode registers its call right after it answers
   Telecom, before the call screen opens, so Bluetooth accepts the car's call audio: Bluetooth refused it, the
   car could report a failed Bluetooth connection, and Android's audio blocked for up to 3.5 s. On a Pixel 11 Pro,
