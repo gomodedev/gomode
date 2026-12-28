@@ -50,6 +50,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `VoiceErrors.kt`: Fixed voice problems as UserText, so the shared constants that sessions and car calls compare stay one value.
 - `VoiceIssueList.kt`: Renders voice problems as one line or a bulleted list beside one X that clears them all.
 - `VoiceIssues.kt`: Owns the Android voice problem list: one entry per source key, raised and resolved by its source.
+- `VoiceNetwork.kt`: Decides what a voice session's default network events mean, for both the WebRTC and the device speech session.
 - `VoiceOverlay.kt`: Full-width bottom shell panel composable: settings, voice controls, status, and transcript display.
 - `VoiceService.kt`: Foreground service that keeps voice active while using the microphone.
 - `VoiceSession.kt`: Manages Go Mode voice gateway sessions via WebRTC, service MCP tools, and Android audio routing.

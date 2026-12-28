@@ -1179,23 +1179,16 @@ internal class VoiceSession(
 
     private fun startNetworkMonitoring() {
         if (networkJob != null) return
-        networkMonitor.start()
+        // The gateway replans media that a moved control WebSocket's network change broke.
         networkJob =
-            scope.launch {
-                var previous = networkMonitor.network.value
-                networkMonitor.network.collect { network ->
-                    if (network != previous) {
-                        previous = network
-                        // A ready session moves to a new control WebSocket and keeps its conversation; the
-                        // gateway replans media that the change broke.
-                        if (network != null && channel?.reconnect() == true) return@collect
-                        scheduleReconnect(
-                            if (network == null) "Waiting for network" else "Network changed",
-                            if (network == null) ICE_DISCONNECTED_GRACE_MS else 0L,
-                        )
-                    }
-                }
-            }
+            scope.followVoiceNetwork(
+                networkMonitor,
+                TAG,
+                connected = { voiceState.value.connected },
+                moveControl = { channel?.reconnect() == true },
+                onLost = { scheduleReconnect("Waiting for network", ICE_DISCONNECTED_GRACE_MS) },
+                onChanged = { scheduleReconnect("Network changed", 0L) },
+            )
     }
 
     private fun stopNetworkMonitoring() {

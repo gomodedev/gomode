@@ -479,26 +479,15 @@ internal class DeviceVoiceSession(
 
     private fun startNetworkMonitoring() {
         if (networkJob != null) return
-        networkMonitor.start()
         networkJob =
-            scope.launch {
-                var previous = networkMonitor.network.value
-                // The monitor starts just after the Telecom call registers, which makes Android 17 re-file the
-                // app's network requests for its call policy; it can then start with no network. The first one
-                // it reports then carries a connected session already.
-                var seen = previous != null
-                networkMonitor.network.collect { network ->
-                    if (network != previous) {
-                        val arrived = !seen && voiceState.value.connected
-                        previous = network
-                        seen = true
-                        if (arrived) return@collect
-                        // A ready session moves to a new control WebSocket and keeps its conversation.
-                        if (network != null && channel?.reconnect() == true) return@collect
-                        scheduleReconnect(if (network == null) "Waiting for network" else "Network changed")
-                    }
-                }
-            }
+            scope.followVoiceNetwork(
+                networkMonitor,
+                TAG,
+                connected = { voiceState.value.connected },
+                moveControl = { channel?.reconnect() == true },
+                onLost = { scheduleReconnect("Waiting for network") },
+                onChanged = { scheduleReconnect("Network changed") },
+            )
     }
 
     private fun stopNetworkMonitoring() {
