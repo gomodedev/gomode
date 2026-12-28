@@ -872,7 +872,7 @@ describe("voice choices", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: /^(Model|Language model)$/ })).toBeNull();
     expect(screen.getByRole("radio", { name: "Separate stages" })).toBeDisabled();
-    rejectRequest(new Error("Gateway offline"));
+    rejectRequest(new TypeError("Failed to fetch"));
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent("Could not load voice choices. Check your connection."),
     );

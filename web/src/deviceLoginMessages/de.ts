@@ -3,6 +3,7 @@
 import { formatCountdown, type DeviceLoginMessages } from "../DeviceLogin";
 
 export const deviceLoginMessages: DeviceLoginMessages = {
+  locale: "de",
   starting: "Code wird erstellt…",
   instructions:
     "Scannen Sie auf einem Gerät, auf dem Sie angemeldet sind, den QR-Code, oder öffnen Sie diese Adresse und geben Sie den Gerätecode ein.",
@@ -30,14 +31,9 @@ export const deviceLoginMessages: DeviceLoginMessages = {
   changeAccount: "Anderes Konto verwenden",
   newCode: "Neuen Code erstellen",
   checkSignIn: "Anmeldung prüfen",
-  throttled: (seconds) =>
-    seconds === null
-      ? "Zu viele Versuche. Warten Sie zehn Minuten, bevor Sie einen Code erstellen."
-      : `Zu viele Versuche. Warten Sie ${seconds} Sekunden, bevor Sie einen Code erstellen.`,
-  approvalThrottled: (seconds) =>
-    seconds === null
-      ? "Zu viele Versuche. Warten Sie zehn Minuten, bevor Sie den Code erneut prüfen."
-      : `Zu viele Versuche. Warten Sie ${seconds} Sekunden, bevor Sie den Code erneut prüfen.`,
+  throttled: (wait) => `Zu viele Versuche. Warten Sie ${wait ?? "zehn Minuten"}, bevor Sie einen Code erstellen.`,
+  approvalThrottled: (wait) =>
+    `Zu viele Versuche. Warten Sie ${wait ?? "zehn Minuten"}, bevor Sie den Code erneut prüfen.`,
   audit: "Die Anmeldung konnte nicht protokolliert werden. Erstellen Sie einen neuen Code.",
   approvalAudit: "Ihre Genehmigung konnte nicht protokolliert werden. Prüfen Sie den Code vor dem Genehmigen erneut.",
   session: "Die Sitzung konnte nicht erstellt werden. Erstellen Sie einen neuen Code.",

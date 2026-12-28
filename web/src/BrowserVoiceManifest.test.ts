@@ -233,12 +233,31 @@ it("validates secure voice origins and exchanges scoped authorizations without l
   const refused = await fetchVoiceAuthorization("/api/voice/token", { service: "example", method: "GET" }).catch(
     (error: unknown) => error,
   );
-  expect(describeError(refused)).toEqual({ cause: "rateLimited", retryAfterSeconds: 7, detail: null });
+  expect(describeError(refused, null)).toEqual({
+    cause: "rateLimited",
+    statement: null,
+    server: { status: 429, code: null, message: null, details: null, requestId: null, retryAfterSeconds: 7 },
+    detail: null,
+  });
   expect(String(refused)).not.toContain("secret-token-body");
+  // The host's error model and request ID reach the details.
+  fetch.mockResolvedValueOnce(
+    Response.json(
+      { error: { code: "FORBIDDEN", message: "voice is off for this account" } },
+      { status: 403, headers: { "X-Request-ID": "r1" } },
+    ),
+  );
+  const forbidden = await fetchVoiceAuthorization("/api/voice/token", { service: "example", method: "GET" }).catch(
+    (error: unknown) => error,
+  );
+  expect(describeError(forbidden, null)).toMatchObject({
+    cause: "forbidden",
+    server: { status: 403, code: "FORBIDDEN", message: "voice is off for this account", requestId: "r1" },
+  });
   fetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
   await expect(
     fetchVoiceAuthorization("/api/voice/token", { service: "example", method: "GET" }).catch((error: unknown) =>
-      describeError(error),
+      describeError(error, null),
     ),
   ).resolves.toMatchObject({ cause: "network" });
 
@@ -250,7 +269,7 @@ it("validates secure voice origins and exchanges scoped authorizations without l
     fetch.mockResolvedValueOnce(Response.json(invalid));
     await expect(
       fetchVoiceAuthorization("/api/voice/token", { service: "example", method: "GET" }).catch((error: unknown) =>
-        describeError(error),
+        describeError(error, null),
       ),
     ).resolves.toMatchObject({ cause: "invalidResponse" });
   }

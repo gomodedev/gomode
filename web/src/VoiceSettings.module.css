@@ -459,7 +459,8 @@
 }
 
 .statusLine {
-  /* Discovery status replaces the pickers across the whole grid. */
+  /* Discovery status replaces the pickers across the whole grid; a failure's details wrap below it. */
+  flex-wrap: wrap;
   grid-column: 1 / -1;
   min-height: 3rem;
   font-size: 1rem;

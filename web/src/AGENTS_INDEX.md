@@ -25,9 +25,9 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `DeviceLogin.tsx`: Shared device-code login states, actionable recovery, and accessible, host-styled pairing and approval views with a scannable address.
 - `ErrorDetail.module.css`: Collapsed failure detail: a small disclosure under the sentence, its text wrapped and bounded in height.
 - `ErrorDetail.tsx`: Collapsed technical detail of a failure, such as a remote's message, bounded so it cannot flood its region.
-- `ErrorMessages.ts`: Shared English causes of failures, independent of the classifier and the voice runtime.
-- `Errors.test.ts`: Tests failure classification per family, Retry-After waits, and complete localized cause catalogs.
-- `Errors.ts`: Classifies a failure from its structure and words its cause from an ErrorMessages catalog, never from its raw message.
+- `ErrorMessages.ts`: Shared English causes of failures and the technical details' labels, independent of the classifier and the voice runtime.
+- `Errors.test.ts`: Tests failure classification per family, host wording, technical details, Retry-After waits, and the catalogs.
+- `Errors.ts`: Classifies any thrown value from its structure and words it "<Action>. <Cause>." with collapsed technical details.
 - `FrontendVoiceContext.ts`: Owns bounded conversation context publication, advisory outcomes, retries, and detached lease-release diagnostics.
 - `FrontendVoiceTools.test.ts`: Tests frontend preparation, authenticated scopes, per-invocation sessions, and dispatch retirement.
 - `FrontendVoiceTools.ts`: Binds authenticated frontend preparation, registration, native sessions, and tool dispatch to their owning records.

@@ -5,7 +5,7 @@ import { expect, vi } from "../tests/expect";
 
 import type { ResourcesReadParams, SubscriptionsListenParams } from "../../sdk/mcp/ts/v1/types.gen";
 
-import { HttpStatusError } from "./Errors";
+import { ResponseError } from "./Errors";
 import { configureMcpClient, mcpClient, McpRetryBackoff } from "./McpClient";
 
 const originalFetch = globalThis.fetch;
@@ -256,7 +256,7 @@ describe("configureMcpClient", () => {
     configureMcpClient("/api/example/v1/mcp", "example-frontend", () => "expired");
     globalThis.fetch = async () => new Response("Unauthorized", { status: 401 });
 
-    await expect(mcpClient.listTools()).rejects.toThrow("MCP tools/list returned HTTP 401");
+    await expect(mcpClient.listTools()).rejects.toMatchObject({ status: 401, code: "UNKNOWN" });
   });
 });
 
@@ -349,9 +349,8 @@ describe("subscribeResources", () => {
     const stopped = vi.fn();
     const subscription = mcpClient.subscribeResources({ resourcesListChanged: true, onStopped: stopped }, () => {});
     t.after(() => subscription.close());
-    const flush = async () => {
-      for (let i = 0; i < 5; i++) await Promise.resolve();
-    };
+    // Reading each rejected answer's body settles within one macrotask; setImmediate is not mocked.
+    const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
     await flush();
     for (let retry = 0; retry < 8; retry++) {
       expect(stopped).not.toHaveBeenCalled();
@@ -502,7 +501,7 @@ describe("McpRetryBackoff", () => {
   });
 
   it("waits at least as long as Retry-After asks", () => {
-    const throttled = (value: string) => new HttpStatusError("MCP tools/list", 429, value);
+    const throttled = (value: string) => new ResponseError(429, "UNKNOWN", undefined, value, null);
     expect(new McpRetryBackoff().next(throttled("60"))).toBe(60_000);
     // A shorter request keeps the exponential delay.
     expect(new McpRetryBackoff().next(throttled("1"))).toBe(2000);

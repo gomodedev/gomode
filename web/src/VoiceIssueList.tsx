@@ -1,7 +1,7 @@
 // Renders voice problems as one line or a bulleted list with one X, without the lazy voice runtime.
 
 import { createSignal, For, Show, type Accessor } from "solid-js";
-import { voiceProblemText, type VoiceIssue, type VoiceIssueKey, type VoiceIssues } from "./VoiceIssues";
+import { voiceProblemMessage, type VoiceIssue, type VoiceIssueKey, type VoiceIssues } from "./VoiceIssues";
 import type { VoiceMessages } from "./VoiceMessages";
 import ErrorDetail from "./ErrorDetail";
 import VoiceIcon from "./VoiceIcon";
@@ -45,9 +45,10 @@ export default function VoiceIssueList(props: {
     props.restoreFocus?.();
   };
   const Issue = (issue: VoiceIssue) => {
+    const message = () => voiceProblemMessage(props.messages(), issue.problem);
     return (
       <>
-        <span class={styles.issueMessage}>{voiceProblemText(props.messages(), issue.problem)}</span>
+        <span class={styles.issueMessage}>{message().text}</span>
         <Show when={issue.recovery}>
           {(recovery) => (
             <button
@@ -60,7 +61,7 @@ export default function VoiceIssueList(props: {
             </button>
           )}
         </Show>
-        <ErrorDetail detail={issue.problem.cause?.detail} label={props.messages().errorDetails} />
+        <ErrorDetail detail={message().details} label={props.messages().errorDetails} />
       </>
     );
   };

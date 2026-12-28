@@ -8,8 +8,8 @@ import type {
   ServerDiscoverResult,
 } from "../../sdk/mcp/ts/v1/types.gen";
 import { readMcpNotificationStream } from "./McpEvents";
-import { HttpStatusError, InvalidResponseError } from "./Errors";
-import { NetworkRequestError, observeNetworkChanges } from "./NetworkChanges";
+import { fetchServer, InvalidResponseError, ResponseError, responseError, retryAfterMs } from "./Errors";
+import { observeNetworkChanges } from "./NetworkChanges";
 import {
   MODEL_CONTEXT_META_KEY,
   MAX_MODEL_RESOURCES,
@@ -80,7 +80,7 @@ export class McpRetryBackoff {
     if (this.failures >= MCP_MAX_RETRIES) return null;
     const delay = MCP_RETRY_BASE_MS * MCP_RETRY_FACTOR ** this.failures;
     this.failures++;
-    const requested = error instanceof HttpStatusError ? (error.retryAfterMs ?? 0) : 0;
+    const requested = error instanceof ResponseError ? (retryAfterMs(error.retryAfter) ?? 0) : 0;
     // setTimeout overflows past 2^31 - 1 ms and would fire at once.
     return Math.min(Math.max(delay, requested), 2 ** 31 - 1);
   }
@@ -94,13 +94,7 @@ async function authenticatedFetch(path: string, init?: RequestInit): Promise<Res
   const headers = new Headers(init?.headers);
   const token = await bearerTokenProvider?.();
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  try {
-    return await fetch(path, { ...init, headers });
-  } catch (error) {
-    if (error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError"))
-      throw new NetworkRequestError(error.message, { cause: error });
-    throw error;
-  }
+  return fetchServer(path, { ...init, headers });
 }
 
 function configuredEndpoint(): string {
@@ -158,7 +152,7 @@ async function mcpRequest(
     }),
     signal: opts.signal,
   });
-  if (!resp.ok) throw new HttpStatusError(`MCP ${method}`, resp.status, resp.headers.get("Retry-After"));
+  if (!resp.ok) throw await responseError(resp);
   let rpc: { result?: unknown; error?: { code: number; message: string } };
   try {
     const decoded: unknown = await resp.json();
@@ -539,8 +533,13 @@ function subscribeMcpResources(
         await resp.body?.cancel();
         return;
       }
-      if (!resp.ok || resp.body === null) {
-        scheduleRetry(new HttpStatusError("MCP subscriptions/listen", resp.status, resp.headers.get("Retry-After")));
+      if (!resp.ok) {
+        const failure = await responseError(resp);
+        if (current()) scheduleRetry(failure);
+        return;
+      }
+      if (resp.body === null) {
+        scheduleRetry(new InvalidResponseError("MCP subscriptions/listen returned no body"));
         return;
       }
       let acknowledged = false;

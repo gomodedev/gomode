@@ -481,8 +481,8 @@
 
 - Browser voice words every problem in the host's catalog: what failed, then its cause from the failure's
   type, HTTP status, server error code, or `Retry-After` wait, such as "Could not load voice choices. Check
-  your connection." A voice gateway's own error text moves under a collapsed **Details**; local exception text
-  is no longer shown. Make these changes:
+  your connection." A voice gateway's own error text, a server's error code and message, and a local
+  exception's text show under a collapsed **Details**. Make these changes:
   - Drop `setupFailed` from `BrowserVoiceShell` and `failureMessage` from `fetchVoiceAuthorization`. The
     `setupFailed` and `authorizationFailed` messages in `VoiceMessages` replace them, and the cause follows
     them. A host that overrides those keys replaces the action sentence, which must state only the action:
@@ -495,8 +495,8 @@
     them.
   - `@gomodedev/gomode/web/ErrorMessages` exports the English `defaultErrorMessages`, and `/web/ErrorMessages/fr`,
     `/de`, and `/es` export `errorMessages`; like the voice catalogs, they load without the voice runtime.
-    `@gomodedev/gomode/web/Errors` exports `describeError`, `errorSentence`, `HttpStatusError`, and
-    `retryAfterMs`. `McpHttpError` is gone: catch `HttpStatusError`, which keeps `status` and `retryAfterMs`.
+    `@gomodedev/gomode/web/Errors` exports the error model below. `McpHttpError` is gone: an MCP HTTP failure is
+    a `ResponseError`, which keeps `status`, `code`, `details`, `retryAfter`, and `requestId`.
 
 - Browser voice words each connection step in the host's catalog, also without a `messages` prop, and shows the
   step browser speech is in: "Setting up browser speech…" no longer reads "Setting up WebRTC…". A voice
@@ -505,6 +505,44 @@
   `waitingForNetwork` message. `VoiceState.connectStatus` is a `VoiceConnectStatus`, a catalog `key` with the
   gateway's `detail`, and `connectPhase` is gone. A host whose catalog spreads Go Mode's gets the message; a host
   with its own translations adds it.
+
+- `@gomodedev/gomode/web/Errors` is the one error model for Go Mode and its hosts. It recognizes any apisdkgen
+  `APIError` by its fields, so a host's SDK errors classify without an adapter, and it words every failure
+  "<Action>. <Cause>." with collapsed technical details: the server's code and message and the request ID, the
+  HTTP status of a body that is not the error model, or a remote's text. An unexpected local Error shows
+  "Name: message" under the collapsed details, so a secret in a library's message becomes visible there. A 429
+  reads "Too many requests. Try again in 2 minutes." in the catalog's language, a lost connection while the
+  browser is offline reads "The browser is offline.", and a 413 reads "The request is too large for the
+  server." Browser voice discovery, voice authorization, the voice gateway, and MCP keep the server's code,
+  message, and request ID in the details at every status. To adopt it in a host:
+  - `describeError(error, classify)` takes an `ErrorClassifier` for the host's own Error classes, or `null`. A
+    classifier returns `describeStatement(sentence, detail)` for a cause the host already worded, such as a
+    translated client-side check, `describeCause(cause, detail)` for a generic one, or `null`.
+  - `errorMessage(action, description, messages, codeCause)` returns `{ text, details }`. `action` is the
+    translated action sentence, such as "Could not save.". `codeCause` returns the host's sentence for a
+    server error code, reading its `details` and `retryAfterSeconds`, or `null` to fall back to the generic
+    cause of the HTTP status.
+  - Throw `CauseError` for a cause already worded for users; its message becomes the cause, with no classifier.
+  - Send requests through `fetchServer(input, init)`, also as a generated client's `fetchFn`. It rejects with
+    `NetworkRequestError` when the connection fails, at request time or while the body streams, so a lost
+    connection reads as one rather than as an unexpected `TypeError`. `NetworkRequestError` moved from
+    `/web/NetworkChanges` to `/web/Errors`.
+  - For a route outside a generated client, throw `await responseError(response)`. Its `ResponseError` reads the
+    error model, `Retry-After`, and `X-Request-ID` like an SDK call, and drops any other body. `isAPIError(error)`
+    recognizes it and any SDK's `APIError`; use it where the host checks `instanceof APIError`.
+  - Create each generated client with `validatedClient(createApiClient, fetchServer)`. Since apisdkgen v0.5.3 a
+    client rejects a successful answer that fails its validation with a plain `TypeError`; through
+    `validatedClient` it reads "The server sent an unexpected answer." instead of an unexpected error.
+  - `retryAfterSeconds(value)` reads a `Retry-After` value as whole seconds, at least 1, and
+    `formatWait(seconds, locale)` words a wait in its largest whole unit.
+  - Show `details` collapsed under `text`, labeled with the catalog's `errorDetails`.
+  - Spread `defaultErrorMessages` or `/web/ErrorMessages/fr`, `/de`, or `/es` for the generic causes;
+    `errorLocale` sets the language of the wait.
+- `DeviceLoginDisplay` and `DeviceLoginApproval` word a throttled wait in its largest unit: "Wait 10 minutes"
+  instead of "Wait 600 seconds". `DeviceLoginMessages` adds `locale`, the catalog's language tag, and
+  `throttled` and `approvalThrottled` take the worded wait, such as "10 minutes", or `null` without one. A host
+  that spreads Go Mode's `DeviceLoginMessages/fr`, `/de`, or `/es` gets them; a host with its own catalog adds
+  `locale` and rewords both functions.
 
 ## Fixes
 

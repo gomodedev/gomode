@@ -19,6 +19,7 @@ import {
 import { mcpClient } from "./McpClient";
 import { voiceSession } from "./VoiceSession";
 import { voiceIssues } from "./VoiceIssues";
+import { describeCause } from "./Errors";
 import { FrontendVoiceContextConflict } from "./FrontendVoiceContext";
 
 const originalFetch = globalThis.fetch;
@@ -314,7 +315,7 @@ it("ignores discovery completing after disposal and lists the setup problem with
   expect(await screen.findByRole("alert")).toHaveTextContent(defaultVoiceMessages.setupFailed);
   expect(voiceIssues.problem("setup")).toEqual({
     action: "setupFailed",
-    cause: { cause: "invalidResponse", retryAfterSeconds: null, detail: null },
+    cause: describeCause("invalidResponse", null),
   });
   expect(errors).toHaveBeenCalledOnce();
   expect(errors.mock.calls[0]?.[1]).toBeInstanceOf(Error);
@@ -323,7 +324,7 @@ it("ignores discovery completing after disposal and lists the setup problem with
 it("retries setup once while retaining the focused recovery controls and current translation", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const retried = deferred<Response>();
-  const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValueOnce(new Error("Discovery unavailable"));
+  const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValueOnce(new TypeError("Failed to fetch"));
   fetch.mockImplementationOnce(() => retried.promise);
   globalThis.fetch = fetch;
   scope.setTools([]);
@@ -582,7 +583,7 @@ it("words a context timeout with its cause and a concurrent update as its own pr
   await waitFor(() =>
     expect(voiceIssues.problem("context")).toEqual({
       action: "contextUnavailable",
-      cause: { cause: "timeout", retryAfterSeconds: null, detail: null },
+      cause: describeCause("timeout", null),
     }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -596,7 +597,7 @@ it("lists setup and context problems together before the runtime loads, and hand
   scope = owner.createScope({ selection: () => "selected", createPublisher: () => ({ publish, dispose() {} }) });
   scope.setTools([]);
   scope.setDataReady(true);
-  const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValueOnce(new Error("Discovery unavailable"));
+  const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValueOnce(new TypeError("Failed to fetch"));
   fetch.mockImplementation(async (url) =>
     String(url).endsWith("/gomode.json") ? Response.json(manifest) : Response.json({ choices: [], defaults: [] }),
   );

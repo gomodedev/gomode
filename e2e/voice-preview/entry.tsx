@@ -21,7 +21,8 @@ document.documentElement.lang = translated ?? "en";
 
 // The Android documentation fixture advertises the same gateway, choices, and version, so both platforms'
 // captures compare. ?choices=loading keeps discovery pending; ?choices=error fails it, as an unreachable gateway
-// does. The preview never connects, so the gateway needs no server.
+// does; ?choices=refused answers with the gateway's error model, whose code, message, and request ID show under
+// Details. The preview never connects, so the gateway needs no server.
 configureVoiceGateway("http://localhost:3479/", null);
 const choicesScene = new URLSearchParams(location.search).get("choices");
 const json = (body: unknown) =>
@@ -33,6 +34,13 @@ window.fetch = (input, init) => {
   if (!url.endsWith("/voice/choices")) return originalFetch(input, init);
   if (choicesScene === "loading") return new Promise<Response>(() => {});
   if (choicesScene === "error") return Promise.reject(new TypeError("Failed to fetch"));
+  if (choicesScene === "refused")
+    return Promise.resolve(
+      Response.json(
+        { error: { code: "VOICE_BRIDGE_UNAVAILABLE", message: "The voice bridge is restarting." } },
+        { status: 503, headers: { "X-Request-ID": "preview-request-1" } },
+      ),
+    );
   return json(voiceChoices);
 };
 

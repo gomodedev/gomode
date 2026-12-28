@@ -7,7 +7,7 @@ import { expect, vi } from "../tests/expect";
 import { createVoiceSession } from "../tests/voice-session";
 import { FakeMicrophoneContext, microphoneFrames } from "../tests/microphone-audio";
 import { FakeRecognition, fakeSynthesis, installBrowserSpeech } from "../tests/browser-speech";
-import { HttpStatusError } from "./Errors";
+import { describeCause, responseError } from "./Errors";
 import { configureVoiceGateway, type VoiceSession } from "./VoiceSession";
 import { deferred } from "../tests/deferred";
 import { resolveBrowserVoiceEndpoints } from "./BrowserVoiceManifest";
@@ -188,7 +188,7 @@ it("retries a failed gateway fetch but preserves a programming error during reco
   await vi.advanceTimersByTimeAsync(60_000);
   expect(session.issues.problem("connection")).toEqual({
     action: "connectionFailed",
-    cause: { cause: "unexpected", retryAfterSeconds: null, detail: null },
+    cause: describeCause("unexpected", "TypeError: Broken application invariant"),
   });
   expect(FakeWebSocket.instances).toHaveLength(2);
 });
@@ -1212,7 +1212,13 @@ describe("browser voice sessions", () => {
     const gatewayFetch = globalThis.fetch;
     globalThis.fetch = (input, init) =>
       String(input) === "/.well-known/gomode.json"
-        ? Promise.resolve(new Response(JSON.stringify({ service: "Home Server" })))
+        ? Promise.resolve(
+            Response.json({
+              service: "Home Server",
+              apiVersion: 1,
+              webShell: { bridgeVersion: 3, toolGroups: [], voiceGateway: { url: "/", required: false } },
+            }),
+          )
         : gatewayFetch(input, init);
     try {
       await readySocket();
@@ -1289,13 +1295,13 @@ describe("browser voice sessions", () => {
 
   it("names a refused host authorization with its classified cause and opens no socket", async () => {
     configureVoiceGateway("https://gateway.example", async () => {
-      throw new HttpStatusError("Voice authorization", 403, null);
+      throw await responseError(new Response(null, { status: 403 }));
     });
     await session.connect();
     await vi.waitFor(() =>
-      expect(session.issues.problem("connection")).toEqual({
+      expect(session.issues.problem("connection")).toMatchObject({
         action: "authorizationFailed",
-        cause: { cause: "forbidden", retryAfterSeconds: null, detail: null },
+        cause: { cause: "forbidden", server: { status: 403, code: null } },
       }),
     );
     expect(FakeWebSocket.instances).toHaveLength(0);

@@ -136,7 +136,8 @@ from wrapping filter chips, and each speech stage includes Browser alongside the
 configured models. Wide panels place the stages side by side, followed by the
 short fields; narrow panels stack them. Switching setups retains each
 one. Add `choices=loading` or `choices=error` for pending or failed discovery,
-and use `?state=locked` for a session started after discovery. Seed a removed
+or `choices=refused` for a gateway error whose code and request ID show under
+**Details**, and use `?state=locked` for a session started after discovery. Seed a removed
 saved stage, such as `gomode.voiceSpeechModel.<origin>.input`, to check that its
 picker shows the first listed model without an error.
 

@@ -1,8 +1,7 @@
 // Validates browser voice discovery and credential-bearing endpoints before runtime configuration.
 
 import type { ServiceAuthorization } from "../../sdk/voicegateway/ts/v3/types.gen.ts";
-import { HttpStatusError, InvalidResponseError } from "./Errors";
-import { NetworkRequestError } from "./NetworkChanges";
+import { fetchServer, InvalidResponseError, NetworkRequestError, responseError } from "./Errors";
 
 export interface BrowserVoiceEndpoints {
   gatewayURL: string;
@@ -122,32 +121,25 @@ export function secureVoiceOrigin(value: string): string {
 }
 
 /** Exchanges host credentials at a same-origin token endpoint for a validated ServiceAuthorization.
- *  Failures are a NetworkRequestError, an HttpStatusError, or an InvalidResponseError, and
- *  intentionally omit response bodies, which may contain credentials. */
+ *  Failures are a NetworkRequestError, a ResponseError, or an InvalidResponseError. A ResponseError
+ *  keeps only the host's error model; any other body is dropped, since it may contain credentials. */
 export async function fetchVoiceAuthorization(
   endpoint: string,
   options: VoiceAuthorizationOptions,
 ): Promise<ServiceAuthorization> {
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
-      method: options.method,
-      ...(options.headers !== undefined ? { headers: options.headers } : {}),
-      cache: "no-store",
-      credentials: "same-origin",
-      redirect: "error",
-    });
-  } catch (error) {
-    throw new NetworkRequestError("Voice authorization request failed", { cause: error });
-  }
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new HttpStatusError("Voice authorization", response.status, response.headers.get("Retry-After"));
-  }
+  const response = await fetchServer(endpoint, {
+    method: options.method,
+    ...(options.headers !== undefined ? { headers: options.headers } : {}),
+    cache: "no-store",
+    credentials: "same-origin",
+    redirect: "error",
+  });
+  if (!response.ok) throw await responseError(response);
   let raw: unknown;
   try {
     raw = await response.json();
-  } catch {
+  } catch (error) {
+    if (error instanceof NetworkRequestError) throw error;
     throw new InvalidResponseError("Invalid voice authorization");
   }
   const value = record(raw);
@@ -181,21 +173,14 @@ export async function discoverBrowserVoice(
   expected: BrowserVoiceService,
   signal: AbortSignal,
 ): Promise<BrowserVoiceEndpoints | null> {
-  let response: Response;
-  try {
-    response = await fetch("/.well-known/gomode.json", {
-      cache: "no-store",
-      credentials: "same-origin",
-      redirect: "error",
-      signal,
-    });
-  } catch (error) {
-    if (signal.aborted) throw error;
-    throw new NetworkRequestError("Go Mode discovery failed", { cause: error });
-  }
+  const response = await fetchServer("/.well-known/gomode.json", {
+    cache: "no-store",
+    credentials: "same-origin",
+    redirect: "error",
+    signal,
+  });
   if (response.status === 404) return null;
-  if (!response.ok)
-    throw new HttpStatusError("Go Mode discovery", response.status, response.headers.get("Retry-After"));
+  if (!response.ok) throw await responseError(response);
   if (!response.headers.get("content-type")?.toLowerCase().includes("application/json")) return null;
   const manifest: unknown = await response.json();
   signal.throwIfAborted();

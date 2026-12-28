@@ -1125,7 +1125,7 @@ describe("VoiceOverlay connection", () => {
     expect(screen.queryByText(frenchVoiceMessages.settingUpBrowserSpeech)).toBeNull();
   });
 
-  it("localizes reconnect status and a problem's sentence and cause, never a local exception's text", () => {
+  it("localizes reconnect status and a problem's sentence and cause, keeping a local exception's text in the details", () => {
     const messages: VoiceMessages = { ...defaultVoiceMessages, reconnecting: "Reconnexion…" };
     voiceSession.setState((s) => ({
       ...s,
@@ -1140,9 +1140,10 @@ describe("VoiceOverlay connection", () => {
     voiceSession.issues.raise("connection", voiceProblem("connectionFailed", new Error("Bearer secret-token")), null);
     expect(screen.getByRole("alert")).toHaveTextContent(`${m.connectionFailed} ${m.errorUnexpected}`);
     setCatalog(frenchVoiceMessages);
-    expect(screen.getByRole("alert")).toHaveTextContent(frenchVoiceMessages.connectionFailed);
-    expect(screen.getByRole("alert")).toHaveTextContent(frenchVoiceMessages.errorUnexpected);
-    expect(screen.queryByText(/secret-token/)).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Échec de la connexion vocale. Une erreur inattendue s’est produite.",
+    );
+    expect(screen.getByText("Error: Bearer secret-token").closest("details")?.open).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: frenchVoiceMessages.dismissErrors }));
     expect(screen.queryByRole("alert")).toBeNull();
   });

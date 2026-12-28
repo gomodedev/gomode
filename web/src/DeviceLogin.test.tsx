@@ -302,11 +302,11 @@ describe("device login", () => {
   it("offers an explicit retry after a throttled lookup", async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(Response.json({ error: "rate_limited" }, { status: 429, headers: { "Retry-After": "60" } }));
+      .mockResolvedValue(Response.json({ error: "rate_limited" }, { status: 429, headers: { "Retry-After": "600" } }));
     globalThis.fetch = fetch;
     renderApproval({}, "/device");
     fireEvent.input(screen.getByRole("textbox", { name: "Device code" }), { target: { value: code.user_code } });
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Wait 60 seconds"));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Wait 10 minutes before"));
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
   it("lets touch keyboards delete across inserted separators in either direction", () => {

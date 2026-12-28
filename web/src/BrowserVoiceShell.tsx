@@ -50,6 +50,7 @@ import { loadBrowserVoiceRuntime } from "./BrowserVoiceSetup";
 import { discoverBrowserVoice, sameOriginVoiceEndpoint, type BrowserVoiceEndpoints } from "./BrowserVoiceManifest";
 import type { FrontendPreparationScope } from "./FrontendVoiceTools";
 import type { FrontendVoiceContextFailure } from "./FrontendVoiceContext";
+import { describeCause } from "./Errors";
 import { defaultVoiceMessages, type VoiceMessages } from "./VoiceMessages";
 import { VOICE_SHELL_ISSUE_KEYS, voiceIssues, voiceProblem, voiceShellIssue, type VoiceProblem } from "./VoiceIssues";
 import VoiceIssueList from "./VoiceIssueList";
@@ -109,7 +110,7 @@ function contextProblem(failure: FrontendVoiceContextFailure): VoiceProblem {
   if (failure === "concurrent-update") return voiceProblem("contextChanged", null);
   return {
     action: "contextUnavailable",
-    cause: failure === "timeout" ? { cause: "timeout", retryAfterSeconds: null, detail: null } : null,
+    cause: failure === "timeout" ? describeCause("timeout", null) : null,
   };
 }
 

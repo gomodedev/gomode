@@ -18,20 +18,22 @@ describe("voice gateway bearer authentication", () => {
   const failure = (request: Promise<unknown>) =>
     request.then(
       () => null,
-      (error: unknown) => describeError(error),
+      (error: unknown) => describeError(error, null),
     );
 
-  it("classifies an empty reverse-proxy failure without attempting JSON decoding", async () => {
+  it("classifies an empty reverse-proxy failure by its status", async () => {
     globalThis.fetch = async () => new Response(null, { status: 502 });
-    expect(await failure(voiceGatewayApi.voiceChoices())).toMatchObject({ cause: "unavailable", detail: null });
+    expect(await failure(voiceGatewayApi.voiceChoices())).toMatchObject({
+      cause: "unavailable",
+      server: { status: 502, code: null, message: null },
+    });
   });
 
   it("distinguishes authentication, timeout, and network failures", async () => {
     globalThis.fetch = async () => new Response("<html>Sign in</html>", { status: 401 });
-    expect(await failure(voiceGatewayApi.voiceChoices())).toEqual({
+    expect(await failure(voiceGatewayApi.voiceChoices())).toMatchObject({
       cause: "unauthorized",
-      retryAfterSeconds: null,
-      detail: null,
+      server: { status: 401, code: null, message: null, retryAfterSeconds: null },
     });
     globalThis.fetch = async () => {
       throw new DOMException("expired", "TimeoutError");
@@ -48,10 +50,21 @@ describe("voice gateway bearer authentication", () => {
       new Response(JSON.stringify({ error: { code: "BAD_REQUEST", message: "unknown voice choice" } }), {
         status: 400,
       });
-    expect(await failure(voiceGatewayApi.voiceSessionTicket({ transport: "webrtc" }))).toEqual({
+    expect(await failure(voiceGatewayApi.voiceSessionTicket({ transport: "webrtc" }))).toMatchObject({
       cause: "rejected",
-      retryAfterSeconds: null,
-      detail: "unknown voice choice",
+      server: { status: 400, code: "BAD_REQUEST", message: "unknown voice choice" },
+    });
+  });
+
+  it("keeps a gateway error's code, message, and request ID at any status", async () => {
+    globalThis.fetch = async () =>
+      Response.json(
+        { error: { code: "UNAUTHORIZED", message: "token expired" } },
+        { status: 401, headers: { "X-Request-ID": "r1" } },
+      );
+    expect(await failure(voiceGatewayApi.voiceChoices())).toMatchObject({
+      cause: "unauthorized",
+      server: { status: 401, code: "UNAUTHORIZED", message: "token expired", requestId: "r1" },
     });
   });
 
@@ -64,7 +77,10 @@ describe("voice gateway bearer authentication", () => {
       [504, "timeout"],
     ] as const) {
       globalThis.fetch = async () => new Response("proxy error", { status, headers: { "Retry-After": "3" } });
-      expect(await failure(voiceGatewayApi.voiceChoices())).toEqual({ cause, retryAfterSeconds: 3, detail: null });
+      expect(await failure(voiceGatewayApi.voiceChoices())).toMatchObject({
+        cause,
+        server: { status, code: null, message: null, retryAfterSeconds: 3 },
+      });
     }
   });
 

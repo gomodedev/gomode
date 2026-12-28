@@ -12,7 +12,7 @@ import {
 } from "solid-js";
 import { useSearchParams } from "@solidjs/router";
 import { encode } from "uqr";
-import { retryAfterMs } from "./Errors";
+import { formatWait, retryAfterSeconds } from "./Errors";
 import styles from "./DeviceLogin.module.css";
 
 // Version 1 routes; devicelogin.StartPath and its siblings in Go own the same paths.
@@ -96,8 +96,8 @@ async function request(
   } catch {
     if (response.ok) throw new Error("invalid_response");
   }
-  const wait = retryAfterMs(response.headers.get("Retry-After"));
-  return { ok: response.ok, status: response.status, data, retryAfter: wait === null ? null : Math.ceil(wait / 1000) };
+  const retryAfter = retryAfterSeconds(response.headers.get("Retry-After"));
+  return { ok: response.ok, status: response.status, data, retryAfter };
 }
 function errorCode(value: unknown): string | null {
   return typeof value === "object" && value !== null && "error" in value && typeof value.error === "string"
@@ -254,6 +254,8 @@ export function createDeviceLogin(options: DeviceLoginOptions) {
 }
 
 export interface DeviceLoginMessages {
+  /** The catalog's BCP 47 language tag, which words a server's wait, such as "2 minutes". */
+  locale: string;
   starting: string;
   instructions: string;
   qrCode: string;
@@ -279,8 +281,9 @@ export interface DeviceLoginMessages {
   changeAccount: string;
   newCode: string;
   checkSignIn: string;
-  throttled: (seconds: number | null) => string;
-  approvalThrottled: (seconds: number | null) => string;
+  /** wait is the server's Retry-After wait in words, such as "2 minutes", or null without one. */
+  throttled: (wait: string | null) => string;
+  approvalThrottled: (wait: string | null) => string;
   audit: string;
   approvalAudit: string;
   session: string;
@@ -293,12 +296,18 @@ export interface DeviceLoginMessages {
   disabled: string;
   network: string;
 }
+// The server's wait in messages' language, or null without one.
+function waitText(messages: DeviceLoginMessages, seconds: number | null): string | null {
+  return seconds === null ? null : formatWait(seconds, messages.locale);
+}
+
 /** Formats remaining seconds as m:ss for the remaining message. */
 export function formatCountdown(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 export const defaultDeviceLoginMessages: DeviceLoginMessages = {
+  locale: "en",
   starting: "Creating a code…",
   instructions:
     "On a device where you are signed in, scan the QR code, or open this address and enter the device code.",
@@ -326,14 +335,8 @@ export const defaultDeviceLoginMessages: DeviceLoginMessages = {
   changeAccount: "Use another account",
   newCode: "Create a new code",
   checkSignIn: "Check sign-in",
-  throttled: (seconds) =>
-    seconds === null
-      ? "Too many attempts. Wait ten minutes before creating a new code."
-      : `Too many attempts. Wait ${seconds} seconds before creating a new code.`,
-  approvalThrottled: (seconds) =>
-    seconds === null
-      ? "Too many attempts. Wait ten minutes before checking the code again."
-      : `Too many attempts. Wait ${seconds} seconds before checking the code again.`,
+  throttled: (wait) => `Too many attempts. Wait ${wait ?? "ten minutes"} before creating a new code.`,
+  approvalThrottled: (wait) => `Too many attempts. Wait ${wait ?? "ten minutes"} before checking the code again.`,
   audit: "Sign-in could not be recorded. Create a new code.",
   approvalAudit: "Your approval could not be recorded. Check the code again before approving.",
   session: "A session could not be completed. Create a new code.",
@@ -391,7 +394,7 @@ export function DeviceLoginDisplay(props: { options: DeviceLoginOptions; message
     const problem = login.failure();
     if (login.state() !== "error" || !problem)
       return login.state() === "idle" ? "" : m()[login.state() as Exclude<DeviceLoginState, "idle">];
-    if (problem.kind === "throttled") return m().throttled(problem.retryAfter);
+    if (problem.kind === "throttled") return m().throttled(waitText(m(), problem.retryAfter));
     if (
       problem.kind === "audit" ||
       problem.kind === "session" ||
@@ -560,7 +563,7 @@ export function DeviceLoginApproval(props: {
     if (code().replaceAll("-", "").length > 12) return m().tooLong;
     const issue = problem();
     if (!issue) return state() === "approved" ? m().approvalApproved : "";
-    if (issue.kind === "throttled") return m().approvalThrottled(issue.retryAfter);
+    if (issue.kind === "throttled") return m().approvalThrottled(waitText(m(), issue.retryAfter));
     if (issue.kind === "audit") return m().approvalAudit;
     if (issue.kind === "delivery") return m().approvalDelivery;
     if (issue.kind === "network") return m().approvalNetwork;

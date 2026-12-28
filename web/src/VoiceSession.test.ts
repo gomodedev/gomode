@@ -1330,7 +1330,13 @@ describe("VoiceSession", () => {
           new MessageEvent("message", { data: JSON.stringify({ kind: MessageKindSessionReady }) }),
         );
         if (late) session.disconnect();
-        discovery.resolve(new Response(JSON.stringify({ service: "My Server" })));
+        discovery.resolve(
+          Response.json({
+            service: "My Server",
+            apiVersion: 1,
+            webShell: { bridgeVersion: 3, toolGroups: [], voiceGateway: { url: "/", required: false } },
+          }),
+        );
         if (!late) {
           await vi.waitFor(() => expect(mediaSession.metadata?.title).toBe("My Server"));
           expect(mediaSession.playbackState).toBe("playing");

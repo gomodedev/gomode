@@ -14,8 +14,8 @@ import {
   type VoiceProblem,
   type VoiceSettingsIssueKey,
 } from "./VoiceIssues";
-import { HttpStatusError, InvalidResponseError, RemoteError } from "./Errors";
-import { NetworkRequestError, observeNetworkChanges } from "./NetworkChanges";
+import { fetchServer, InvalidResponseError, NetworkRequestError, RemoteError, validatedClient } from "./Errors";
+import { observeNetworkChanges } from "./NetworkChanges";
 import { mergeVoiceUsage, type VoiceUsage } from "./VoiceUsage";
 import { ControlChannel } from "./VoiceControl";
 import type { VoiceStatusKey } from "./VoiceMessages";
@@ -189,24 +189,7 @@ async function gatewayFetch(
     const token = await bearerProvider?.();
     if (token) headers.set("Authorization", `Bearer ${token}`);
   }
-  let response: Response;
-  try {
-    response = await fetch(new URL(path.slice(1), baseURL).toString(), { ...init, headers });
-  } catch (error: unknown) {
-    if (error instanceof DOMException && error.name === "AbortError") throw error;
-    throw new NetworkRequestError("Voice gateway request failed", { cause: error });
-  }
-  if (gatewayHTTPFailure(response.status)) {
-    await response.body?.cancel();
-    throw new HttpStatusError("Voice gateway", response.status, response.headers.get("Retry-After"));
-  }
-  return response;
-}
-
-// Classify gateway HTTP failures before the SDK tries to decode a proxy's empty
-// or HTML response as JSON. Keep application validation errors with the SDK.
-function gatewayHTTPFailure(status: number): boolean {
-  return status === 401 || status === 403 || status === 404 || status === 408 || status === 429 || status >= 500;
+  return fetchServer(new URL(path.slice(1), baseURL).toString(), { ...init, headers });
 }
 
 /** The configured voice gateway's absolute base URL; tracks configureVoiceGateway. */
@@ -216,7 +199,7 @@ export function configuredVoiceGatewayURL(): string {
 }
 
 // Late-bound API for callers outside VoiceSession; session operations use a pinned client.
-export const voiceGatewayApi = voicegatewaySDK.createApiClient((path, init) =>
+export const voiceGatewayApi = validatedClient(voicegatewaySDK.createApiClient, (path, init) =>
   gatewayFetch(
     gatewayBaseURL ?? window.location.origin + "/",
     gatewayBearerTokenProvider,
@@ -247,7 +230,9 @@ function gatewaySnapshot(): GatewaySnapshot {
     serviceProvider,
     bearerProvider,
     preparation: sessionPreparation,
-    api: voicegatewaySDK.createApiClient((path, init) => gatewayFetch(url.href, bearerProvider, headers, path, init)),
+    api: validatedClient(voicegatewaySDK.createApiClient, (path, init) =>
+      gatewayFetch(url.href, bearerProvider, headers, path, init),
+    ),
   };
 }
 
@@ -2877,7 +2862,7 @@ export class VoiceSession {
     if (!("mediaSession" in navigator) || typeof MediaMetadata === "undefined") return;
     try {
       // The caller is the host service, even when it uses an external voice gateway.
-      const settings = await createGoModeClient().getSettings();
+      const settings = await validatedClient(createGoModeClient, fetchServer).getSettings();
       if (!this._ownsConnection(attempt) || !this.state.conversationActive) return;
       if (typeof settings.service !== "string" || settings.service.trim() === "") {
         throw new Error("Go Mode service name is missing");

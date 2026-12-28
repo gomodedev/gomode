@@ -26,7 +26,7 @@ import {
   type SpeechStage,
   type VoiceSetupMode,
 } from "./VoiceSession";
-import { voiceProblem, voiceProblemText, type VoiceProblem, type VoiceSettingsIssueKey } from "./VoiceIssues";
+import { voiceProblem, voiceProblemMessage, type VoiceProblem, type VoiceSettingsIssueKey } from "./VoiceIssues";
 import ErrorDetail from "./ErrorDetail";
 import { WebAudioThinkingEarcon } from "./ThinkingEarcon";
 import { defaultVoiceSettingsMessages, type VoiceProblemKey, type VoiceSettingsMessages } from "./VoiceMessages";
@@ -84,7 +84,12 @@ export default function VoiceSettings(props: {
   // A field's problem in this view's language.
   const problemText = (key: VoiceSettingsIssueKey) => {
     const problem = issues.problem(key);
-    return problem === null ? null : voiceProblemText(messages(), problem);
+    return problem === null ? null : voiceProblemMessage(messages(), problem).text;
+  };
+  // The catalog failure's sentence beside its retry, and its details on their own row below.
+  const choicesMessage = () => {
+    const problem = issues.problem("choices");
+    return problem === null ? null : voiceProblemMessage(messages(), problem);
   };
   const [tag, setTag] = createSignal(voiceSession.state.languageTag);
   let savedTag = voiceSession.state.languageTag;
@@ -365,17 +370,15 @@ export default function VoiceSettings(props: {
             </Match>
             <Match when={voiceSession.state.choicesStatus === "error"}>
               <div class={styles.statusLine}>
-                <Show when={issues.problem("choices")}>
-                  {(problem) => (
-                    <>
-                      <p class={styles.error} role="alert">
-                        {voiceProblemText(messages(), problem())}
-                      </p>
-                      <ErrorDetail detail={problem().cause?.detail} label={messages().errorDetails} />
-                    </>
+                <Show when={choicesMessage()}>
+                  {(message) => (
+                    <p class={styles.error} role="alert">
+                      {message().text}
+                    </p>
                   )}
                 </Show>
                 {retry()}
+                <ErrorDetail detail={choicesMessage()?.details} label={messages().errorDetails} />
               </div>
             </Match>
             <Match when={voiceSession.state.setupMode === "parts"}>

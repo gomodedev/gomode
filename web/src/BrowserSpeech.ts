@@ -1,6 +1,6 @@
 // Browser recognition and synthesis with platform-specific utterance and restart handling.
 
-import type { ErrorCause, ErrorDescription } from "./Errors";
+import { describeCause, type ErrorCause, type ErrorDescription } from "./Errors";
 import { voiceProblem, type VoiceProblem } from "./VoiceIssues";
 
 /** Match a browser voice to a language without restricting its region. */
@@ -70,7 +70,7 @@ function speechError(code: string): ErrorDescription {
               code === "voice-unavailable"
             ? "unsupported"
             : "unexpected";
-  return { cause, retryAfterSeconds: null, detail: null };
+  return describeCause(cause, null);
 }
 
 interface SpeechCallbacks {

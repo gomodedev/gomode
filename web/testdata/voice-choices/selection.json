@@ -1,7 +1,6 @@
 {
   "selection": [
     { "name": "omitted catalog", "catalog": {}, "voice": "" },
-    { "name": "null catalog", "catalog": { "voices": null }, "voice": "" },
     { "name": "empty catalog", "catalog": { "voices": [] }, "voice": "" },
     { "name": "catalog without preference", "catalog": { "voices": [{ "name": "Kore" }, { "name": "Orus" }] }, "voice": "" },
     { "name": "saved provider default", "catalog": { "voices": [{ "name": "Kore" }, { "name": "Orus" }] }, "savedVoice": "", "voice": "" },

@@ -1,7 +1,7 @@
 // Owns the browser voice problem list: one entry per source key, each a catalog sentence and its classified cause.
 
 import { createSignal, type Accessor, type Setter } from "solid-js";
-import { describeError, errorSentence, type ErrorDescription } from "./Errors";
+import { describeError, errorMessage, type ErrorDescription, type ErrorMessage } from "./Errors";
 import type { VoiceProblemKey, VoiceSettingsMessages } from "./VoiceMessages";
 
 /**
@@ -87,21 +87,17 @@ export class VoiceFailure extends Error {
  */
 export function voiceProblem(action: VoiceProblemKey, error: unknown): VoiceProblem {
   if (error instanceof VoiceFailure) return voiceProblem(error.action, error.cause ?? null);
-  return { action, cause: error === null ? null : describeError(error) };
+  return { action, cause: error === null ? null : describeError(error, null) };
 }
 
-/** The problem's sentence in messages' language. */
-export function voiceProblemText(messages: VoiceSettingsMessages, problem: VoiceProblem): string {
-  return errorSentence(messages, messages[problem.action], problem.cause);
+/** The problem's sentence and technical details in messages' language. */
+export function voiceProblemMessage(messages: VoiceSettingsMessages, problem: VoiceProblem): ErrorMessage {
+  return errorMessage(messages[problem.action], problem.cause, messages, null);
 }
 
+// A description is plain data that describeError builds in one field order.
 function sameProblem(a: VoiceProblem, b: VoiceProblem): boolean {
-  return (
-    a.action === b.action &&
-    a.cause?.cause === b.cause?.cause &&
-    a.cause?.retryAfterSeconds === b.cause?.retryAfterSeconds &&
-    a.cause?.detail === b.cause?.detail
-  );
+  return a.action === b.action && JSON.stringify(a.cause) === JSON.stringify(b.cause);
 }
 
 export interface VoiceIssue {
