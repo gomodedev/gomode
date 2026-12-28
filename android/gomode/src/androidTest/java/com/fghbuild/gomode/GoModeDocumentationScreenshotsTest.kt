@@ -2,6 +2,7 @@
 package com.fghbuild.gomode
 
 import android.Manifest
+import android.graphics.Bitmap
 import android.os.Environment
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.key
@@ -49,6 +50,10 @@ import java.io.File
 import java.net.URL
 
 private const val SETTLE_CHECK_INTERVAL_MS = 100L
+
+// Status bar of the 720-pixel-wide capture profile: icons end left of the battery, inside the 42-pixel inset.
+private const val STATUS_ICONS_END_PX = 624
+private const val STATUS_ICONS_HEIGHT_PX = 42
 
 // Documentation-range addresses for the glasses the fake transports report.
 private const val CAPTURE_HALO_ADDRESS = "00:00:5E:00:53:05"
@@ -350,6 +355,28 @@ class GoModeDocumentationScreenshotsTest : GoModeE2eTestBase() {
         }
     }
 
+    /**
+     * Whether the status bar shows only the app's flat background where SystemUI draws icons, between
+     * the middle of the screen and the battery.
+     */
+    private fun statusIconsHidden(): Boolean {
+        val screen =
+            checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()) {
+                "Could not read the status bar"
+            }
+        val bitmap = screen.copy(Bitmap.Config.ARGB_8888, false)
+        screen.recycle()
+        try {
+            val left = bitmap.width / 2
+            val width = STATUS_ICONS_END_PX - left
+            val pixels = IntArray(width * STATUS_ICONS_HEIGHT_PX)
+            bitmap.getPixels(pixels, 0, width, left, 0, width, STATUS_ICONS_HEIGHT_PX)
+            return pixels.all { it == pixels[0] }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     private fun capture(
         device: UiDevice,
         directory: File,
@@ -393,17 +420,9 @@ class GoModeDocumentationScreenshotsTest : GoModeE2eTestBase() {
             device.executeShellCommand("am broadcast -a com.android.systemui.demo -e command $command")
         }
         // SystemUI applies icon_blacklist and demo commands asynchronously; a cold first scene once
-        // drew the demo Wi-Fi icon. Every Wi-Fi view, demo or real, reports HIDDEN once the slot is blocked.
-        val wifiStates = Regex("WifiView\\(slot='wifi', isCollecting=\\w+, visibleState=(\\w+)")
-        val systemUiCommand = "dumpsys activity service com.android.systemui/.SystemUIService"
-        composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
-            val states =
-                wifiStates
-                    .findAll(device.executeShellCommand(systemUiCommand))
-                    .map { it.groupValues[1] }
-                    .toList()
-            states.isNotEmpty() && states.all { it == "HIDDEN" }
-        }
+        // drew the demo Wi-Fi icon. SystemUI draws its icons with Compose and dumps no state for them,
+        // so wait for the pixels.
+        composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { statusIconsHidden() }
         device.waitForIdle()
         check(device.executeShellCommand(controllerCommand).contains("isInDemoMode=true")) {
             "SystemUI demo mode was reset before capturing $name"
