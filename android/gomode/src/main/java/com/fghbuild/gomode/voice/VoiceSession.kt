@@ -20,7 +20,7 @@
 // control WebSocket and keeps the conversation. A peer whose ICE fails after session.ready waits
 // PEER_RECOVERY_MS for the gateway's next plan, then starts a new session; before session.ready, or
 // when the plan's remote is the provider, whose connection the gateway does not see, it starts one
-// at once. A recorder or player that fails and stays stopped also starts a new
+// at once. A recorder or player that the session uses and that stays stopped also starts a new
 // session, whose peer opens both again.
 //
 // A session whose setup has speech off (VoiceSetupPreference.speechOff) pins it when it starts, so
@@ -400,6 +400,8 @@ internal class VoiceSession(
 
     // The factory's audio device module, kept to mute provider output after the receiver measures it.
     private var audioDeviceModule: AudioDeviceModule? = null
+    private val recorderRecovery = RecorderRecovery()
+    private val playerRecovery = PlayerRecovery()
     private var rtcAudioSource: org.webrtc.AudioSource? = null
     private var localAudioTrack: org.webrtc.AudioTrack? = null
     private var micLevelJob: Job? = null
@@ -1201,9 +1203,6 @@ internal class VoiceSession(
         networkMonitor.close()
     }
 
-    private val recorderRecovery = RecorderRecovery()
-    private val playerRecovery = PlayerRecovery()
-
     // Starts the session over, whose new peer connection opens the recorder and player again, when one fails and
     // stays stopped, as when Android's audio server restarts while the call starts. The call would otherwise stay
     // connected but deaf or silent. WebRTC may try a failed start again within the same peer connection, so the
@@ -1211,11 +1210,28 @@ internal class VoiceSession(
     private abstract inner class AudioRecovery(
         private val exhausted: UserText,
     ) {
+        private var stopped = false
         private var pending: Job? = null
 
+        /** Whether the session uses this audio; unused audio may stay stopped until it does. */
+        protected open fun needed(): Boolean = true
+
         fun abandon() {
+            stopped = false
             pending?.cancel()
             pending = null
+        }
+
+        fun recoverIfNeeded() {
+            // An ended session keeps its peer connection until the final usage arrives.
+            if (!stopped || !needed() || pending != null || channel == null || peerConnection == null) return
+            pending =
+                scope.launch {
+                    // Past RECOVERY_STABLE_MS, a session without audio would count as recovered.
+                    delay(recoveryPolicy.retryDelayMs().coerceAtMost(RECOVERY_STABLE_MS / 2))
+                    pending = null
+                    if (channel != null && needed()) scheduleReconnect("Audio stayed stopped", 0L, exhausted)
+                }
         }
 
         protected fun started() {
@@ -1224,16 +1240,9 @@ internal class VoiceSession(
 
         protected fun failed(message: String) {
             scope.launch {
-                // An ended session keeps its peer connection until the final usage arrives.
-                if (channel == null || peerConnection == null || pending != null) return@launch
                 Log.w(TAG, "Audio failed: $message")
-                pending =
-                    scope.launch {
-                        // Past RECOVERY_STABLE_MS, a session without audio would count as recovered.
-                        delay(recoveryPolicy.retryDelayMs().coerceAtMost(RECOVERY_STABLE_MS / 2))
-                        pending = null
-                        if (channel != null) scheduleReconnect("Audio stayed stopped", 0L, exhausted)
-                    }
+                stopped = true
+                recoverIfNeeded()
             }
         }
     }
@@ -1260,6 +1269,9 @@ internal class VoiceSession(
         AudioRecovery(userText(R.string.voice_playback_failed)),
         JavaAudioDeviceModule.AudioTrackErrorCallback,
         JavaAudioDeviceModule.AudioTrackStateCallback {
+        // The player also measures a provider's speech for peer.playback, heard or not; see playRemoteAudio.
+        override fun needed(): Boolean = gatewayPlays || providerPlan
+
         override fun onWebRtcAudioTrackInitError(message: String) = failed(message)
 
         override fun onWebRtcAudioTrackStartError(
@@ -2153,6 +2165,7 @@ internal class VoiceSession(
      */
     private fun followHearing() {
         speechOutput?.silence(hearsStream())
+        playerRecovery.recoverIfNeeded()
         if (clientSpeech) return
         if (clientCancellation == ClientCancellation.NONE) {
             if (remoteAudioTrack != null) {

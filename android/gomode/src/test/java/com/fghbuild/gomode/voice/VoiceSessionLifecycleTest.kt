@@ -225,11 +225,7 @@ class VoiceSessionLifecycleTest {
             val session = createCloudSession(settingsRepository())
             val peer = RecordingPeerConnection()
             attachWaitingPeer(session, peer)
-            VoiceSession::class.java.getDeclaredField("channel").apply {
-                isAccessible = true
-                val events = IgnoredControlEvents
-                set(session, ControlChannel(CoroutineScope(Dispatchers.Main), { error("not dialed") }, events))
-            }
+            attachUndialedChannel(session)
             // The route is known before the call starts, so its arrival does not count as a network change.
             val monitor =
                 VoiceSession::class.java.getDeclaredField("networkMonitor").run {
@@ -1514,6 +1510,54 @@ class VoiceSessionLifecycleTest {
                 session.close()
             }
         }
+
+    // Nothing plays while voice hears a stream, so a stopped player costs the conversation only once voice needs it.
+    @Test
+    fun aFailedPlayerStartsOverOnlyOnceTheReplyPlays() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val input = (RuntimeEnvironment.getApplication() as GoModeApplication).voiceAudioInput
+            val stream =
+                object : VoiceAudioSource.Stream {
+                    override fun open(
+                        sink: PcmSink,
+                        onEnd: () -> Unit,
+                    ) = AutoCloseable {}
+                }
+            val session = createCloudSession(settingsRepository())
+            try {
+                val peer = RecordingPeerConnection()
+                attachWaitingPeer(session, peer)
+                attachUndialedChannel(session)
+                input.offer(stream)
+                runCurrent()
+                val player =
+                    VoiceSession::class.java.getDeclaredField("playerRecovery").run {
+                        isAccessible = true
+                        get(session) as JavaAudioDeviceModule.AudioTrackErrorCallback
+                    }
+                player.onWebRtcAudioTrackInitError("Initialization of audio track failed.")
+                advanceTimeBy(60_000)
+                runCurrent()
+                assertFalse("An unheard reply must not cost the conversation", peer.closed)
+                input.offer(null)
+                advanceTimeBy(VoiceRecoveryPolicy().retryDelayMs() + 1)
+                runCurrent()
+                assertTrue("The reply must play again", peer.closed)
+            } finally {
+                input.offer(null)
+                session.disconnect("test")
+                session.close()
+            }
+        }
+
+    private fun attachUndialedChannel(session: VoiceSession) {
+        VoiceSession::class.java.getDeclaredField("channel").apply {
+            isAccessible = true
+            val events = IgnoredControlEvents
+            set(session, ControlChannel(CoroutineScope(Dispatchers.Main), { error("not dialed") }, events))
+        }
+    }
 
     private class RecordingAudioTrack : org.webrtc.AudioTrack(1L) {
         var microphoneEnabled = true
