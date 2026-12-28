@@ -86,7 +86,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `errorMessages/es.ts`: Spanish causes for the shared failure sentences.
 - `errorMessages/fr.ts`: French causes for the shared failure sentences.
 - `notifications.test.ts`: Tests browser notification delivery gates independently of task-event dispatch.
-- `notifications.ts`: Generic browser notification permission, delivery, dismissal, and voice suppression.
+- `notifications.ts`: Generic browser notification permission, delivery, dismissal, and suppression by visible pages and voice.
 - `voiceMessages/de.ts`: German translations for the shared voice controls and settings.
 - `voiceMessages/es.ts`: Spanish translations for the shared voice controls and settings.
 - `voiceMessages/fr.ts`: French translations for the shared voice controls and settings.

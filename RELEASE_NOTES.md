@@ -321,9 +321,16 @@
   cause: "Could not open the service. The server is unreachable." The cause comes from the failure's type, HTTP
   status, server error code, and Retry-After, as on the web; a server's or gateway's own text shows only under
   **Details**. Voice reconnects show "Waiting for network…" while the phone is offline.
+- Browser notifications close when their page becomes visible, and a hidden page shows none while another page of
+  the same origin is visible, once the host calls `notifications.followPage()`. An alert carries a `body`, and
+  selecting it runs its `open` callback, so a host can show the alert's subject.
 
 ## Upgrading
 
+- `notifications.notify` takes a `BrowserAlert`: replace `notify(id, title, tag, options)` with
+  `notify(id, { title, body, tag, open }, options)`, with `null` for no `body` or `open`. It dismisses the
+  notification shown under `id` even when it shows no new one. Call `notifications.followPage()` once per page and
+  the function it returns on sign-out, in place of host code that dismisses notifications.
 - Device login serves version 1 of its wire API at fixed paths: `devicelogin.StartPath`, `PollPath`,
   `LookupPath`, and `ApprovePath`, under `/api/devicelogin/v1/`. Register each with `"POST "` and the matching
   `Server` method in place of host-chosen paths, and exempt `PollPath`, not a host path, from response
