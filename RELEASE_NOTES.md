@@ -115,10 +115,10 @@
   double tap on Even G2 glasses with Go Mode in the background starts Android voice in a call, where the
   glasses used to say to open Go Mode or tap **Talk**. The phone wakes to Go Mode's call screen above the lock
   screen, replies play on the headset, and a hang-up on the headset or car, or the glasses' end gesture, ends
-  it. On an unlocked phone in use, a call notification shows instead; tap it within 5 seconds to start voice.
-  It needs neither **Dial from your car** nor the call redirection role. Without a Bluetooth device, the
-  glasses still show their notice when voice cannot hear them. The notification channel that opens the call
-  screen is renamed **Call screen**, from **Car calls**.
+  it. On an unlocked phone in use, the call screen opens over the current app; without the glasses' companion
+  association, a call notification shows instead: tap it within 5 seconds to start voice. It needs neither
+  **Dial from your car** nor the call redirection role. Without a Bluetooth device, the glasses still show
+  their notice when voice cannot hear them.
 - On Faceclaw firmware, a double tap on Even G2 glasses that shows nothing starts or ends voice, as a double
   tap on Go Mode's page does, and the stock dashboard no longer opens. While Go Mode is linked, its page stays
   open with nothing drawn, so on a pair the double tap reached it directly. Should the glasses show no Go Mode
@@ -571,9 +571,9 @@
   `locale` and rewords both functions.
 
 - Android renames the settings and components that named only the car, since glasses start calls too. After
-  updating, enable **Dial from your car** again and reapply any change to the **Call screen** notification
-  channel. Go Mode assigns each service's contact number again, in the order the services are listed: compare
-  them under **Car contacts** with those in the phone's contacts, and create the contacts again if they differ.
+  updating, enable **Dial from your car** again. Go Mode assigns each service's contact number again, in the
+  order the services are listed: compare them under **Car contacts** with those in the phone's contacts, and
+  create the contacts again if they differ.
 - The Android lock screen access warning reads "During calls, anyone can use your services without unlocking.":
   it covers calls started from the glasses, not only from a car.
 
@@ -604,7 +604,7 @@
   screen asks again each time it resumes, and a voice session that Android still refuses ends with "Android
   refused the microphone while Go Mode was not on screen"; a car call shows "Microphone unavailable."
 - An Android car call to Go Mode starts on a phone showing its screensaver, such as one charging in the car.
-  A full-screen call notification on the new **Car calls** channel opens the call screen over the lock screen
+  A full-screen call notification on the new **Call screen** channel opens the call screen over the lock screen
   and screensaver; Go Mode now declares `USE_FULL_SCREEN_INTENT`. A call screen that does not start within
   5 s ends the call, where the car stayed connected to silence for 10 s.
 - With a Bluetooth headset or car connected, "Hey Even" and the glasses' double tap start voice while another app
@@ -691,6 +691,3 @@
 
 - In `docs.gomode.dev/guide/android.md`, where it describes "Hey Even", add that stock firmware briefly shows its
   Even AI screen. Hold that sentence until a pair on stock firmware shows it.
-- In `docs.gomode.dev/guide/android.md`, under **Dial from your car**, "Show service on lock screen shows the hosted
-  service above the lock screen during car calls." becomes "... during calls, from a dial or the glasses.", and
-  "During a locked car call" becomes "During a call on a locked phone".
