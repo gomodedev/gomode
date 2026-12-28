@@ -283,8 +283,10 @@ class ServiceMonitor(
         contextOrdering.keys.retainAll(advertised)
         _state.update { state ->
             val previous = state.snapshot?.resources.orEmpty()
+            // A listed discovery is the reconnect: a plan that reads nothing publishes no later read that clears it.
             state.copy(
                 resources = advertised,
+                retryReason = null,
                 notifications = emptyList(),
                 widget = state.widget.takeIf { plan.widgetResourceURI != null },
                 activeNotifications =

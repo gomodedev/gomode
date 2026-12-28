@@ -694,8 +694,8 @@ internal class ServiceCatalog(
                             monitor.state.collect { value ->
                                 if (value.activeNotifications != null) alertsRevoked = false
                                 monitoring = if (alertsRevoked) value.copy(activeNotifications = emptyList()) else value
-                                // TODO: Set error to value.retryReason, as the discovery failure below sets its
-                                // own, so that RECONNECTING states the monitor's cause in Settings and to the model.
+                                // A reconnecting monitor states its cause, as a failed discovery below does.
+                                error = value.retryReason
                                 status =
                                     if (value.retryReason == null) {
                                         ServiceReadiness.READY

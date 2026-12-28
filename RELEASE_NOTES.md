@@ -503,6 +503,9 @@
 
 ## Fixes
 
+- An Android service whose notification or context stream fails now shows the cause beside **Reconnecting** in
+  Settings and tells it to the voice model, and returns to **Ready** once the service answers again. A service
+  with nothing to read stayed **Reconnecting** until Go Mode restarted.
 - Open browser voice settings leave the host half the viewport: they scroll from 4rem short of half its height
   instead of from 55% of it below the toolbar, which left a laptop-height host, such as 1280×800, a strip of its
   page above the panel.

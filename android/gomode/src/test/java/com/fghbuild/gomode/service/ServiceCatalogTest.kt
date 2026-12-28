@@ -10,6 +10,7 @@ import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.ToolGroup
@@ -110,6 +111,28 @@ class ServiceCatalogTest {
                     assertTrue(catalog.isReady(entry.key))
                     assertTrue(catalog.authorization(entry.key) !== originalAuthority)
                     assertEquals(originalIdentity, entry.bearerStore.identityEpoch.value)
+                } finally {
+                    catalog.close()
+                    entry.close()
+                }
+            }
+        }
+
+    @Test
+    fun aReconnectingMonitorStatesItsCauseUntilItRecovers() =
+        runTest {
+            Fixture("Monitor").use { fixture ->
+                fixture.failResources = true
+                val entry = fixture.entry("monitor")
+                val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                try {
+                    catalog.reconcile(mapOf(entry.key to entry), emptyMap())
+                    val reconnecting =
+                        catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.RECONNECTING }
+                    assertEquals(ErrorCause.UNAVAILABLE, reconnecting.getValue(entry.key).error?.cause)
+                    fixture.failResources = false
+                    val ready = catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.READY }
+                    assertNull(ready.getValue(entry.key).error)
                 } finally {
                     catalog.close()
                     entry.close()
@@ -2103,6 +2126,8 @@ class ServiceCatalogTest {
         var contextText = """{"consultés":["demo://watched"],"_meta":"ordinary content"}"""
         var minimum = 1
         var failDiscovery = false
+
+        @Volatile var failResources = false
         var blockCall = false
         var blockToolsList = false
         val toolsListEntered = CountDownLatch(1)
@@ -2154,6 +2179,7 @@ class ServiceCatalogTest {
                             }
                         }
                         if (method == "server/discover" && failDiscovery) return MockResponse().setResponseCode(503)
+                        if (failResources && method.startsWith("resources/")) return MockResponse().setResponseCode(503)
                         if (!supportsResources && method.startsWith("resources/")) {
                             return jsonResponse(
                                 """{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Unsupported resource method"}}""",
