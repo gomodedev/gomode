@@ -116,6 +116,8 @@ internal fun LocalNetworkHint(
         if (onOpenAppSettings == null) {
             Modifier
         } else {
+            // TODO: Pass role = Role.Button, or expose the action words as a LinkAnnotation, so that TalkBack
+            // announces the line as an action and not as plain text.
             Modifier.heightIn(min = 48.dp).clickable(onClickLabel = action, onClick = onOpenAppSettings)
         }
     Box(modifier.then(target), contentAlignment = Alignment.CenterStart) {

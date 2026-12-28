@@ -146,6 +146,9 @@ internal fun Throwable.describeError(): ErrorDescription {
                 is SSLHandshakeException, is SSLPeerUnverifiedException -> ErrorCause.CERTIFICATE
 
                 // A service's answer that this build cannot parse stays so until Go Mode or the service updates.
+                // TODO: Classify an HTML page, such as a captive portal's or a sign-in proxy's, apart from
+                // INCOMPATIBLE with a cause that says to sign in to the network. Check it with a service behind a
+                // proxy that answers its API routes with a sign-in page.
                 is SerializationException -> ErrorCause.INCOMPATIBLE
 
                 is VoiceTokenException -> ErrorCause.INVALID_RESPONSE
@@ -219,6 +222,9 @@ internal fun retryAfterMs(
         }
     return Duration.between(now, at).toMillis().takeIf { it > 0 }
 }
+
+// TODO: Offer Retry for CERTIFICATE and INCOMPATIBLE: the service's owner can renew a certificate or update the
+// service without any change on the phone, and today only a restart or a Settings change loads it again.
 
 /**
  * Whether a retry of a service request that failed this way can succeed with no change in Go Mode: the server may
