@@ -116,6 +116,11 @@ version 1.
   `TODO: delete vN once the first release tag that writes vN+1 is more than 90 days old.`
 - Data that nothing rewrites keeps its vN reader with no marker.
 
+## Node.js tools
+
+Run Node.js tools with `pnpm exec`, such as `pnpm exec tsc`. It uses the version that `devEngines` in `package.json`
+pins; `npx` refuses to run under any other.
+
 ## Python tools
 
 Run Python tools and repository scripts with `uv run --locked`.
