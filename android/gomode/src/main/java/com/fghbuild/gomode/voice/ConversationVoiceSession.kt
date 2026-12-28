@@ -20,6 +20,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.serialization.json.JsonElement
@@ -42,6 +43,10 @@ import java.util.concurrent.atomic.AtomicLong
  * Attempts: each connect starts an attempt; a callback acts only while its attempt owns the session,
  * and starting another cancels the tool work of earlier ones. Gateway tool calls of the current attempt
  * hold back context updates until they end or tool.cancel stops them.
+ *
+ * Audio devices: once a Bluetooth voice device or the glasses' microphone was there for voice, the
+ * disconnection of the last one ends voice, so a conversation never moves to the phone's speaker by itself;
+ * see [followAudioDevices].
  */
 internal abstract class ConversationVoiceSession(
     protected val settingsRepository: SettingsRepository,
@@ -318,6 +323,37 @@ internal abstract class ConversationVoiceSession(
 
     /** The process's voice source, whose choice lasts for one call: either end returns it to automatic. */
     protected abstract val audioInput: VoiceAudioInput
+
+    /**
+     * Ends voice when its last hands-free device disconnects, until cancelled. While the other one stays, voice
+     * moves to it. A pick of the phone keeps voice there, and so does taking the glasses off, until they
+     * disconnect. Glasses count once they offered their microphone while voice was on.
+     */
+    protected suspend fun followAudioDevices() {
+        var hadBluetooth = false
+        var hadGlasses = false
+        combine(audioInput.bluetooth, audioInput.streamConnected, audioInput.offered, ::Triple)
+            .collect { (bluetooth, glasses, stream) ->
+                val lostBluetooth = hadBluetooth && !bluetooth
+                val lostGlasses = hadGlasses && !glasses
+                hadBluetooth = bluetooth
+                hadGlasses = glasses && (stream != null || (hadGlasses && role != Role.NONE))
+                if (role == Role.NONE || audioInput.phoneChosen) return@collect
+                when {
+                    lostGlasses && bluetooth -> routeToBluetooth()
+                    stream != null -> Unit
+                    lostBluetooth -> setError(VOICE_BLUETOOTH_LOST_ERROR)
+                    lostGlasses -> setError(VOICE_GLASSES_LOST_ERROR)
+                }
+            }
+    }
+
+    // The route can still be the speaker that the user picked before the glasses.
+    private fun routeToBluetooth() {
+        val audio = voiceState.value
+        val devices = audio.availableDevices.filter { it.bluetooth }
+        if (devices.none { it.id == audio.selectedDeviceId }) devices.firstOrNull()?.let { selectAudioDevice(it.id) }
+    }
 
     final override fun setError(
         message: UserText,

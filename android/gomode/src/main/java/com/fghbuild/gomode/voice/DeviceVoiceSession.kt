@@ -209,6 +209,7 @@ internal class DeviceVoiceSession(
     private var remoteTurnActive = false
 
     init {
+        scope.launch { followAudioDevices() }
         scope.launch {
             launch { issues.followAudioRoute(callController.audioState) }
             callController.audioState.collect { audio ->

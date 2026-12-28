@@ -79,6 +79,7 @@ import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import com.fghbuild.voicegateway.sdk.v3.TurnState
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -90,6 +91,13 @@ import kotlin.math.abs
 class VoicePanelTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    // A route that a test picks would hold into the next test's call.
+    @After
+    fun forgetPickedRoute() =
+        (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as GoModeApplication)
+            .voiceAudioInput
+            .choose(VoiceAudioChoice.AUTOMATIC)
 
     @Test
     @OptIn(ExperimentalTestApi::class)
@@ -1354,6 +1362,7 @@ class VoicePanelTest {
                         listOf(
                             AudioDevice(1, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, "Earpiece"),
                             AudioDevice(2, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "Speaker"),
+                            AudioDevice(3, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, "Headset"),
                         ),
                     selectedDeviceId = 1,
                 ),
@@ -1399,6 +1408,14 @@ class VoicePanelTest {
             assertEquals(1, selected)
             assertEquals(VoiceAudioSource.PhoneMicrophone, input.source.value)
             glasses.assertIsOff()
+            // A pick of the headset lasts only as long as the headset: voice then hears the glasses.
+            composeRule.runOnIdle { input.bluetoothConnected(true) }
+            composeRule.onNodeWithTag("gomode-voice-audio-3").performClick()
+            assertEquals(3, selected)
+            assertEquals(VoiceAudioSource.PhoneMicrophone, input.source.value)
+            composeRule.runOnIdle { input.bluetoothConnected(false) }
+            assertEquals(stream, input.source.value)
+            composeRule.onNodeWithTag("gomode-voice-audio-1").performClick()
             // The menu offers the glasses too.
             composeRule.runOnIdle { width.value = 280.dp }
             composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertDoesNotExist()
@@ -1411,8 +1428,8 @@ class VoicePanelTest {
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Glasses"))
         } finally {
             composeRule.runOnIdle {
-                input.choose(VoiceAudioChoice.AUTOMATIC)
                 input.offer(null)
+                input.bluetoothConnected(false)
             }
         }
     }

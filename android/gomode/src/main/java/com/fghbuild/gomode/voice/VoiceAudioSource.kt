@@ -4,7 +4,9 @@
 // microphone, which followGlassesMicrophone offers while they are worn) unless a Bluetooth voice device is
 // connected, and the phone microphone otherwise; VoiceSession routes the phone path to Bluetooth. The voice
 // panel can pick the stream or the phone, during a call or before one (VoiceAudioChoice); a call's end returns
-// the choice to automatic (ConversationVoiceSession). Device recognition (MicrophoneAudioSource) and the WebRTC
+// the choice to automatic (ConversationVoiceSession). It also reports whether the glasses and a Bluetooth voice
+// device are connected: ConversationVoiceSession ends voice when the last one disconnects, rather than moving it
+// to the phone's speaker. Device recognition (MicrophoneAudioSource) and the WebRTC
 // microphone track (RtcStreamCapture) both follow the selection, so a change during a conversation replaces
 // the source under a running recognizer or peer connection.
 //
@@ -66,7 +68,7 @@ internal enum class VoiceAudioChoice {
     /** The offered stream while there is one. */
     STREAM,
 
-    /** The phone microphone, routed to the selected communication device. */
+    /** The phone microphone, kept when Bluetooth or the stream disconnects. */
     PHONE,
 }
 
@@ -74,6 +76,9 @@ internal enum class VoiceAudioChoice {
 internal class VoiceAudioInput {
     private val lock = Any()
     private val offeredStream = MutableStateFlow<VoiceAudioSource.Stream?>(null)
+    private val streamConnectedState = MutableStateFlow(false)
+
+    @Volatile
     private var choice = VoiceAudioChoice.AUTOMATIC
     private val bluetoothState = MutableStateFlow(false)
     private val selected = MutableStateFlow<VoiceAudioSource>(VoiceAudioSource.PhoneMicrophone)
@@ -87,12 +92,23 @@ internal class VoiceAudioInput {
     /** The stream voice can hear now, such as worn glasses' microphone, or null. */
     val offered: StateFlow<VoiceAudioSource.Stream?> = offeredStream.asStateFlow()
 
+    /** Whether the device that offers streams is connected, even while it offers none, as glasses off the head do. */
+    val streamConnected: StateFlow<Boolean> = streamConnectedState.asStateFlow()
+
+    /** Whether the user picked the phone itself, which no disconnection changes. */
+    val phoneChosen: Boolean get() = choice == VoiceAudioChoice.PHONE
+
     /** Offers [stream] in place of the previous one, or withdraws it when null. */
     fun offer(stream: VoiceAudioSource.Stream?) =
         synchronized(lock) {
             offeredStream.value = stream
             select()
         }
+
+    /** Reports [streamConnected]; the caller withdraws the stream itself. */
+    fun streamConnected(connected: Boolean) {
+        streamConnectedState.value = connected
+    }
 
     /** Whether a Bluetooth voice device is connected, which the automatic choice prefers to a stream. */
     fun bluetoothConnected(connected: Boolean) =

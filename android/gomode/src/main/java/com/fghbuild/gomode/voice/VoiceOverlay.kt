@@ -783,7 +783,9 @@ internal fun AudioDevicePicker(
                         device.name,
                         selected = !hearsGlasses && device.id == selectedDeviceId,
                     ) {
-                        if (glasses) input.choose(VoiceAudioChoice.PHONE)
+                        // The automatic choice hears the Bluetooth device, and the glasses once it disconnects.
+                        val automatic = device.bluetooth && input.bluetooth.value
+                        input.choose(if (automatic) VoiceAudioChoice.AUTOMATIC else VoiceAudioChoice.PHONE)
                         onSelect(device.id)
                     },
                 )

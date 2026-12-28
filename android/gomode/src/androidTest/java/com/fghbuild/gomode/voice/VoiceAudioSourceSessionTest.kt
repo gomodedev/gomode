@@ -41,9 +41,7 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestRule
@@ -130,7 +128,7 @@ class VoiceAudioSourceSessionTest {
         }
 
     @Test
-    fun webRtcHearsTheGlassesMicrophoneAndKeepsTheCallOnThePhoneWhileTheyReconnect() =
+    fun webRtcHearsTheGlassesMicrophoneAndEndsWhenTheyDisconnect() =
         withSession(SpeechStageLocation.GATEWAY) { session ->
             awaitState(session) { it.turnState == TurnState.Idle && !it.speaking && it.transcript.size >= 2 }
             val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -159,25 +157,17 @@ class VoiceAudioSourceSessionTest {
                 }
             try {
                 withContext(Dispatchers.Main) { owner.connect(GlassesDevice.EvenG2(G2_PAIR)) }
-                val first = withTimeout(TIMEOUT_MS) { input.source.first { it is GlassesMicrophoneStream } }
+                withTimeout(TIMEOUT_MS) { input.source.first { it is GlassesMicrophoneStream } }
                 // Only a voice reader collects the microphone: the peer connection opened the glasses' stream.
                 awaitStream { firmware.microphone }
 
                 firmware.link(G2Side.RIGHT).drop(status = 8)
-                withTimeout(TIMEOUT_MS) { input.source.first { it == VoiceAudioSource.PhoneMicrophone } }
-                assertNull(session.state.value.failure)
-                assertTrue(session.state.value.connected)
-
-                // A reconnection offers a new microphone, which the call hears again. A direct connection
-                // stands in for the background one, which waits for the emulator's Bluetooth adapter.
-                withContext(Dispatchers.Main) { owner.connect(GlassesDevice.EvenG2(G2_PAIR)) }
-                val second = withTimeout(TIMEOUT_MS) { input.source.first { it is GlassesMicrophoneStream } }
-                assertNotSame(first, second)
-                awaitStream { firmware.requests.count { it.kind == "microphone" && it.text == "on" } == 2 }
-                assertNull(session.state.value.failure)
+                val ended = withTimeout(TIMEOUT_MS) { session.state.first { !it.connected } }
+                assertEquals(VOICE_GLASSES_LOST_ERROR, ended.failure)
             } finally {
                 speaking.cancel()
                 withContext(Dispatchers.Main) { glassesScope.cancel() }
+                input.streamConnected(false)
             }
         }
 

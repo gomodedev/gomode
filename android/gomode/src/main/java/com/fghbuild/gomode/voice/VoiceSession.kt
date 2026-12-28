@@ -482,6 +482,7 @@ internal class VoiceSession(
                 .distinctUntilChanged()
                 .collect { followHearing() }
         }
+        scope.launch { followAudioDevices() }
         if (callController.isSupported()) {
             scope.launch {
                 launch { issues.followAudioRoute(callController.audioState) }
@@ -2319,18 +2320,7 @@ internal class VoiceSession(
                 }
 
                 override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                    val selectedId = voiceState.value.selectedDeviceId
-                    val lostBt =
-                        selectedId != null &&
-                            removedDevices?.any {
-                                it.id == selectedId && it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-                            } == true
-                    if (lostBt && !telecomOwnsCall) {
-                        Log.i(TAG, "Selected Bluetooth device removed, disconnecting")
-                        setError(VOICE_BLUETOOTH_LOST_ERROR)
-                    } else {
-                        refreshAvailableDevices()
-                    }
+                    refreshAvailableDevices()
                 }
             }
         deviceCallback = cb

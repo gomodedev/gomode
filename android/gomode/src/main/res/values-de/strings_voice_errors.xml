@@ -20,6 +20,7 @@
     <string name="voice_ended_audio_focus">Die Sprachsitzung wurde beendet, weil eine andere App die Audiowiedergabe übernommen hat.</string>
     <string name="voice_ended_bluetooth">Die Sprachsitzung wurde beendet, weil das Bluetooth-Gerät getrennt wurde.</string>
     <string name="voice_ended_call">Die Sprachsitzung wurde beendet, weil ein anderer Anruf begonnen hat.</string>
+    <string name="voice_ended_glasses">Die Sprachsitzung wurde beendet, weil die Brille getrennt wurde.</string>
     <string name="voice_ended_sign_in">Die Sprachsitzung wurde beendet, weil sich die Anmeldung beim Dienst geändert hat.</string>
     <string name="voice_gateway_reported">Das Sprach-Gateway hat ein Problem gemeldet.</string>
     <string name="voice_gateway_unreachable">Das Sprach-Gateway ist nicht erreichbar.</string>

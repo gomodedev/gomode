@@ -20,6 +20,7 @@
     <string name="voice_ended_audio_focus">La voix s’est arrêtée, car une autre application a pris le contrôle de l’audio.</string>
     <string name="voice_ended_bluetooth">La voix s’est arrêtée, car l’appareil Bluetooth s’est déconnecté.</string>
     <string name="voice_ended_call">La voix s’est arrêtée, car un autre appel a commencé.</string>
+    <string name="voice_ended_glasses">La voix s’est arrêtée, car les lunettes se sont déconnectées.</string>
     <string name="voice_ended_sign_in">La voix s’est arrêtée, car la connexion au service a changé.</string>
     <string name="voice_gateway_reported">La passerelle vocale a signalé un problème.</string>
     <string name="voice_gateway_unreachable">Impossible de joindre la passerelle vocale.</string>

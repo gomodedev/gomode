@@ -1436,6 +1436,66 @@ class DeviceVoiceSessionTest {
             }
         }
 
+    // Each case starts voice with [bluetooth] and worn glasses as given, then runs its steps; the failure that
+    // ended voice is expected, or null while voice goes on.
+    @Test
+    fun `voice ends when its last hands-free device disconnects`() =
+        runTest {
+            val input = (RuntimeEnvironment.getApplication() as GoModeApplication).voiceAudioInput
+            val stream =
+                object : VoiceAudioSource.Stream {
+                    override fun open(
+                        sink: PcmSink,
+                        onEnd: () -> Unit,
+                    ) = AutoCloseable {}
+                }
+            val headsetOff = { input.bluetoothConnected(false) }
+            val takenOff = { input.offer(null) }
+            val glassesOff = {
+                input.offer(null)
+                input.streamConnected(false)
+            }
+            val pickPhone = { input.choose(VoiceAudioChoice.PHONE) }
+
+            suspend fun failureAfter(
+                bluetooth: Boolean,
+                glasses: Boolean,
+                vararg steps: () -> Unit,
+            ): UserText? {
+                input.bluetoothConnected(bluetooth)
+                input.offer(stream.takeIf { glasses })
+                input.streamConnected(glasses)
+                val calls = FakeVoiceCallController()
+                val (session, ready) = readyGatewaySession(calls, VoiceChimeTest.RecordingVoiceChimePlayer())
+                ready()
+                runCurrent()
+                steps.forEach {
+                    it()
+                    runCurrent()
+                }
+                val state = session.state.value
+                assertEquals(state.failure == null, state.connected)
+                assertEquals(if (state.failure == null) 0 else 1, calls.endedLocal)
+                session.close()
+                return state.failure
+            }
+            try {
+                assertEquals(VOICE_BLUETOOTH_LOST_ERROR, failureAfter(true, false, headsetOff))
+                assertEquals(VOICE_GLASSES_LOST_ERROR, failureAfter(false, true, glassesOff))
+                assertNull(failureAfter(true, true, headsetOff))
+                assertNull(failureAfter(true, true, glassesOff))
+                assertEquals(VOICE_GLASSES_LOST_ERROR, failureAfter(true, true, headsetOff, glassesOff))
+                assertEquals(VOICE_BLUETOOTH_LOST_ERROR, failureAfter(true, true, glassesOff, headsetOff))
+                assertNull(failureAfter(false, true, takenOff))
+                assertEquals(VOICE_GLASSES_LOST_ERROR, failureAfter(false, true, takenOff, glassesOff))
+                assertNull(failureAfter(true, false, pickPhone, headsetOff))
+            } finally {
+                input.choose(VoiceAudioChoice.AUTOMATIC)
+                glassesOff()
+                headsetOff()
+            }
+        }
+
     // Telecom switches the audio route as the call becomes active, which swallowed a chime played before.
     @Test
     fun `the connection chime waits until Telecom has the call active`() =
