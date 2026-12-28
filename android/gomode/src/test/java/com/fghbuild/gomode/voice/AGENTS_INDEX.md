@@ -1,15 +1,14 @@
-# Voice unit tests: sessions, car dialing, device speech, local models, MCP, microphone, WebRTC, tools
+# Voice unit tests: sessions, dialing, device speech, local models, MCP, microphone, WebRTC, tools
 
 Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
 
 - `CallAudioRouteTest.kt`: Tests the call-audio hold that phone chimes wait on: release and ownership.
-- `CarCallerIDTest.kt`: Tests reserved car contact numbers and Android HFP address sanitization.
-- `CarDialRedirectionServiceTest.kt`: Verifies cold local settings get a bounded redirection budget and service destruction cancels the wait.
-- `CarDialRedirectionTest.kt`: Verifies exact caller-identifier matching without converting ordinary dialing into Go Mode calls.
-- `CarDialVoiceOwnerTest.kt`: Tests bounded dial authority, duplicate suppression, Activity replacement, role revocation, and startup deadlines.
+- `ContactNumbersTest.kt`: Tests reserved contact numbers and Android HFP address sanitization.
 - `ControlChannelTest.kt`: Tests the control WebSocket channel: its upgrade request, resume, replay, and the close codes that end it.
 - `DeviceSpeechTest.kt`: Tests Android recognition partial-result requests, revisions, callback isolation, and the saved local voice.
 - `DeviceVoiceSessionTest.kt`: Unit tests for the on-device text voice session state machine and helpers.
+- `DialRedirectionServiceTest.kt`: Verifies cold local settings get a bounded redirection budget and service destruction cancels the wait.
+- `DialRedirectionTest.kt`: Verifies exact caller-identifier matching without converting ordinary dialing into Go Mode calls.
 - `GlassesVoiceOwnerTest.kt`: Tests which glasses voice gestures start background voice, which leave the shell, and the notices of the rest.
 - `HuggingFaceModelReleaseTest.kt`: Verifies immutable Hugging Face release discovery, retry pinning, and rejected or cancelled metadata requests.
 - `Lfm3ReplyTest.kt`: Tests XML argument types, malformed-call rejection, and speech isolation for LFM3.
@@ -39,6 +38,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `ToolCallValidatorTest.kt`: Tests advertised tool-schema constraints, exact numbers, dialects, and fail-closed schema preparation.
 - `VoiceAudioFocusTest.kt`: Tests voice session audio focus policy and callback wiring.
 - `VoiceAudioSourceTest.kt`: Tests that voice hears the offered stream unless Bluetooth or the call's pick overrides it; readers follow.
+- `VoiceCallOwnerTest.kt`: Tests bounded dial authority, duplicate suppression, Activity replacement, role revocation, and startup deadlines.
 - `VoiceChimeTest.kt`: Tests native voice-mode chime notes, their order, session lifecycle transitions, and stopping them with their owner.
 - `VoiceChoicesTest.kt`: Tests gateway setup resolution with the web rules, credential boundaries, withdrawn selections, and setup ownership.
 - `VoiceConversationTest.kt`: Tests gateway sponsorship, setup/recovery pinning, and synchronous multi-server identity admission.

@@ -96,7 +96,7 @@ class GlassesVoiceOwnerTest {
     private lateinit var pages: ServiceShellOwner
 
     // The call owner that the gestures ask while voice hears a headset, which withGlasses builds.
-    private lateinit var calls: CarDialVoiceOwner
+    private lateinit var calls: VoiceCallOwner
 
     // Main's, which runTest adopts, so test HTTP clients answer in the test's time.
     private val scheduler = TestCoroutineScheduler()
@@ -166,12 +166,12 @@ class GlassesVoiceOwnerTest {
             runCurrent()
             assertEquals(emptyList<GlassesAction>(), shell)
             assertFalse(owner.busy)
-            assertEquals(CarDialStatus.WAITING, calls.state.value.status)
+            assertEquals(VoiceCallStatus.WAITING, calls.state.value.status)
             assertEquals("Saved server", calls.state.value.serverName)
             assertEquals(Notification.CATEGORY_CALL, callScreen()?.category)
             val screen = shadowOf(context).nextStartedActivity
             assertEquals(MainActivity::class.java.name, screen?.component?.className)
-            assertEquals(calls.state.value.identity, screen?.getStringExtra(MainActivity.EXTRA_CAR_REQUEST))
+            assertEquals(calls.state.value.identity, screen?.getStringExtra(MainActivity.EXTRA_CALL_REQUEST))
             assertEquals(emptyList<String>(), notices())
         }
 
@@ -185,14 +185,14 @@ class GlassesVoiceOwnerTest {
             firmware.sayWakeWord()
             runCurrent()
             assertTrue(calls.isBusy)
-            ShadowSystemClock.advanceBy(Duration.ofMillis(CAR_DIAL_REQUEST_MS))
+            ShadowSystemClock.advanceBy(Duration.ofMillis(CALL_REQUEST_MS))
             advanceTimeBy(251)
             assertFalse(calls.isBusy)
             assertNull(callScreen())
             assertEquals(listOf(context.getString(R.string.glasses_notice_open_app)), notices())
         }
 
-    // Without the microphone permission, CarDialVoiceOwner refuses the call, and the notice points at Go Mode.
+    // Without the microphone permission, VoiceCallOwner refuses the call, and the notice points at Go Mode.
     @Test
     @Config(shadows = [ShadowTransactionalTelecomManager::class])
     fun aRefusedCallKeepsTheNotice() =
@@ -412,7 +412,7 @@ class GlassesVoiceOwnerTest {
             other.cancel()
         }
 
-    // A car call claims voice before its session exists; its own handler, not this owner, takes the gesture.
+    // A voice call claims voice before its session exists; its own handler, not this owner, takes the gesture.
     @Test
     fun whileACallStartsTheShellTakesTheGesture() =
         withGlasses(activityStarted = false) { firmware, owner, shell ->
@@ -486,7 +486,7 @@ class GlassesVoiceOwnerTest {
             val input = (context as GoModeApplication).voiceAudioInput
             val model = uninstalledLocalModels()
             calls =
-                CarDialVoiceOwner(
+                VoiceCallOwner(
                     context,
                     repository,
                     lazyOf(model),

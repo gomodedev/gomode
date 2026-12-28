@@ -2,7 +2,7 @@
 //
 // The voice setup has two parts. VOICE_SETUP is device-wide: the setup mode, where recognition and
 // speech run, the language model kind, and the device speech speed. These pick the session (WebRTC,
-// text, or an on-device engine) before any gateway is discovered; car dials and on-device engines
+// text, or an on-device engine) before any gateway is discovered; dials and on-device engines
 // need no loaded service. GATEWAY_VOICE_SETUPS holds, per normalized gateway URL, one choice per
 // mode and the recognition and synthesis model IDs, so a mode switch restores the other mode's
 // selection. LOCAL_LLM_MODEL names the local model variant. SPEAKING_VOICES stays keyed by gateway
@@ -43,7 +43,7 @@
 //
 // A JSON value that no longer decodes, such as an enum value a release removed, or that breaks its
 // invariants, reads as that key's default and logs the key name; other keys load as saved, and the
-// next write of that setting replaces it. The JSON keys are SERVICES, CAR_CALLER_SLOTS,
+// next write of that setting replaces it. The JSON keys are SERVICES, CONTACT_SLOTS,
 // EVEN_G2_PAIR, SPEAKING_VOICES, SYNTHESIS_VOICES, VOICE_SETUP, GATEWAY_VOICE_SETUPS, and the
 // former VOICE_CHOICES. Only a store that cannot be read at all fails the load.
 package com.fghbuild.gomode.data
@@ -382,7 +382,7 @@ enum class LocalLlmModel(
 
 const val DEFAULT_VOICE_LANGUAGE_TAG = "en-US"
 
-internal const val MAX_CAR_CALLER_SLOT = 99
+internal const val MAX_CONTACT_SLOT = 99
 
 sealed interface SettingsLoadState {
     data object Loading : SettingsLoadState
@@ -430,7 +430,7 @@ data class SettingsState(
     val speakingVoices: Map<String, Map<String, String>> = emptyMap(),
     /** Saved voices per normalized gateway URL and synthesis model ID. */
     val synthesisVoices: Map<String, Map<String, String>> = emptyMap(),
-    val carCallerSlots: Map<String, Int> = emptyMap(),
+    val contactSlots: Map<String, Int> = emptyMap(),
     val showServiceOnLockScreen: Boolean = false,
     /** Package names whose notifications Go Mode does not capture. */
     val notificationBlockedApps: Set<String> = emptySet(),
@@ -451,7 +451,7 @@ class SettingsRepository(
 
     private object Keys {
         val SERVICES = stringPreferencesKey("SERVICES")
-        val CAR_CALLER_SLOTS = stringPreferencesKey("CAR_CALLER_SLOTS")
+        val CONTACT_SLOTS = stringPreferencesKey("CONTACT_SLOTS")
         val SHOW_SERVICE_ON_LOCK_SCREEN = booleanPreferencesKey("SHOW_SERVICE_ON_LOCK_SCREEN")
         val ACTIVE_SERVICE_ID = stringPreferencesKey("ACTIVE_SERVICE_ID")
         val GLASSES_KIND = stringPreferencesKey("GLASSES_KIND")
@@ -484,7 +484,7 @@ class SettingsRepository(
             // Persist assignments before publishing Ready, including for existing installations.
             .onStart {
                 rewriteLegacySettings()
-                dataStore.edit(::assignCarCallerSlots)
+                dataStore.edit(::assignContactSlots)
             }.map { prefs ->
                 val services = decodeServices(prefs)
                 val activeId = prefs[Keys.ACTIVE_SERVICE_ID] ?: services.firstOrNull()?.id ?: ""
@@ -496,7 +496,7 @@ class SettingsRepository(
                     gatewayVoiceSetups = decodeGatewayVoiceSetups(prefs),
                     speakingVoices = decodeVoices(prefs, Keys.SPEAKING_VOICES),
                     synthesisVoices = decodeVoices(prefs, Keys.SYNTHESIS_VOICES),
-                    carCallerSlots = decodeCarCallerSlots(prefs),
+                    contactSlots = decodeContactSlots(prefs),
                     showServiceOnLockScreen = prefs[Keys.SHOW_SERVICE_ON_LOCK_SCREEN] ?: false,
                     glasses = decodeGlasses(prefs),
                     glassesAutoConnect = prefs[Keys.HALO_AUTO_CONNECT] ?: false,
@@ -541,7 +541,7 @@ class SettingsRepository(
             require(!aliasTaken(services, id, service.label)) { "Another service is named ${service.label}" }
             require(!urlTaken(services, id, normalizedURL)) { "Another service uses $normalizedURL" }
             prefs[Keys.SERVICES] = json.encodeToString(services + service)
-            assignCarCallerSlots(prefs)
+            assignContactSlots(prefs)
             prefs[Keys.ACTIVE_SERVICE_ID] = id
         }
         return id
@@ -578,7 +578,7 @@ class SettingsRepository(
             val services = decodeServices(prefs)
             require(services.any { it.id == id }) { "Unknown service ID: $id" }
             prefs[Keys.SERVICES] = json.encodeToString(services.filter { it.id != id })
-            assignCarCallerSlots(prefs)
+            assignContactSlots(prefs)
             if (prefs[Keys.ACTIVE_SERVICE_ID] == id) prefs.remove(Keys.ACTIVE_SERVICE_ID)
         }
     }
@@ -785,28 +785,28 @@ class SettingsRepository(
     // Each saved server keeps its slot; a removed server frees its slot for the next new one, and
     // the car's next contact sync picks up the change. Exhaustion only disables fixed-server
     // contacts; services and the generic Go Mode shortcut remain available.
-    private fun assignCarCallerSlots(prefs: MutablePreferences) {
+    private fun assignContactSlots(prefs: MutablePreferences) {
         val servers = decodeServices(prefs)
         val ids = servers.mapTo(HashSet()) { it.id }
-        val slots = decodeCarCallerSlots(prefs).filterKeys { it in ids }.toMutableMap()
+        val slots = decodeContactSlots(prefs).filterKeys { it in ids }.toMutableMap()
         val used = slots.values.toMutableSet()
         for (server in servers) {
             if (server.id.isBlank() || server.id in slots) continue
-            val slot = (1..MAX_CAR_CALLER_SLOT).firstOrNull { it !in used } ?: break
+            val slot = (1..MAX_CONTACT_SLOT).firstOrNull { it !in used } ?: break
             slots[server.id] = slot
             used.add(slot)
         }
-        prefs[Keys.CAR_CALLER_SLOTS] = json.encodeToString(slots)
+        prefs[Keys.CONTACT_SLOTS] = json.encodeToString(slots)
     }
 
-    private fun decodeCarCallerSlots(prefs: Preferences): Map<String, Int> =
-        decodeOrNull(prefs, Keys.CAR_CALLER_SLOTS) { encoded ->
+    private fun decodeContactSlots(prefs: Preferences): Map<String, Int> =
+        decodeOrNull(prefs, Keys.CONTACT_SLOTS) { encoded ->
             val slots = json.decodeFromString<Map<String, Int>>(encoded)
             require(
                 slots.keys.none(String::isBlank) &&
-                    slots.values.all { it in 1..MAX_CAR_CALLER_SLOT } &&
+                    slots.values.all { it in 1..MAX_CONTACT_SLOT } &&
                     slots.values.toSet().size == slots.size,
-            ) { "Invalid saved car contact assignments" }
+            ) { "Invalid saved contact slots" }
             slots
         } ?: emptyMap()
 

@@ -1,0 +1,1249 @@
+// Exercises call redirection through Telecom with a separate app process and controlled phone account.
+//
+// Check these by hand on a phone when a change touches them; no test here covers them:
+// - Hang up while a locked call still connects, then dial again: no late call starts, and the second dial connects.
+// - Dial an unreachable server while locked: the error shows, and End dismisses it without unlocking.
+// - Press power within 8 s of a locked call's start, to turn the display off: Go Mode must not turn it back on, as
+//   it does when a late dialer covers its call screen. The call goes on.
+// - Force-stop the dialer, open Go Mode and dial within a few seconds: Go Mode's call ends up in front of the
+//   dialer's screen.
+// - Dial with a second server active, and dial one server's own number: each opens its page.
+// - Dial again during a call: no second session starts.
+// - Allow the microphone and enable dial-to-start through Android's own dialogs, then give the role to another app:
+//   the open settings page offers "Select Go Mode again".
+package com.fghbuild.gomode.dialfixture
+
+import android.Manifest
+import android.app.KeyguardManager
+import android.app.role.RoleManager
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.telecom.PhoneAccount
+import android.telecom.PhoneAccountHandle
+import android.telecom.TelecomManager
+import android.util.Log
+import android.view.Display
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.rule.GrantPermissionRule
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.UiDevice
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestRule
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.junit.runners.model.MultipleFailureException
+import org.junit.runners.model.Statement
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
+import java.util.Base64
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.regex.Pattern
+
+@RunWith(AndroidJUnit4::class)
+class DialInterceptionTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val device = UiDevice.getInstance(instrumentation)
+    private val telecom = context.getSystemService(TelecomManager::class.java)
+    private val component = ComponentName(context, FixtureConnectionService::class.java)
+    private val account = PhoneAccountHandle(component, "controlled-managed-call")
+    private val selfManagedAccount = PhoneAccountHandle(component, "controlled-self-managed-call")
+    private var previousRoleHolders = emptyList<String>()
+    private var originalSettings: String? = null
+    private var originalComponentState = PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+    private var hadMicrophonePermission = false
+    private var previousCall = ""
+    private var snapshotCaptured = false
+    private var currentTestName = "unknown"
+
+    // Device changes that a test still has to undo, oldest first; guarded by itself.
+    private val restorations = mutableListOf<() -> Unit>()
+
+    // Outside fixture setup/teardown: refused devices cannot reach either
+    // setup mutations or teardown with snapshots that were never initialized.
+    @get:Rule(order = 0)
+    val deviceRule: TestRule =
+        DialFixtureDeviceRule(::shell) {
+            context.getSystemService(KeyguardManager::class.java).isDeviceSecure
+        }
+
+    @get:Rule(order = 1)
+    val recognitionPermission: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO)
+
+    // Order 2 wraps order 3 so failure diagnostics capture the live UI before tearDown kills the app.
+    @get:Rule(order = 2)
+    val fixtureLifecycleRule: TestRule =
+        TestRule { base, description ->
+            object : Statement() {
+                override fun evaluate() {
+                    currentTestName = description.methodName
+                    val failures = mutableListOf<Throwable>()
+                    try {
+                        setUp()
+                        base.evaluate()
+                    } catch (failure: Throwable) {
+                        failures += failure
+                    } finally {
+                        try {
+                            tearDown()
+                        } catch (cleanup: Throwable) {
+                            failures += cleanup
+                        }
+                    }
+                    MultipleFailureException.assertEmpty(failures)
+                }
+            }
+        }
+
+    @get:Rule(order = 3)
+    val failureDiagnosticsRule: TestRule =
+        object : TestWatcher() {
+            override fun failed(
+                e: Throwable,
+                description: Description,
+            ) {
+                captureFailureDiagnostics("${description.testClass.simpleName}_${description.methodName}")
+            }
+        }
+
+    private fun setUp() {
+        previousRoleHolders =
+            shell("cmd role get-role-holders ${RoleManager.ROLE_CALL_REDIRECTION}")
+                .lines()
+                .map(String::trim)
+                .filter(String::isNotBlank)
+        originalComponentState =
+            context.packageManager.getComponentEnabledSetting(
+                ComponentName(APP, "$APP.voice.DialRedirectionService"),
+            )
+        hadMicrophonePermission =
+            context.packageManager.checkPermission(Manifest.permission.RECORD_AUDIO, APP) ==
+            PackageManager.PERMISSION_GRANTED
+        originalSettings = shell("run-as $APP sh -c 'test ! -f $SETTINGS || base64 $SETTINGS'").ifBlank { null }
+        snapshotCaptured = true
+        warmDefaultDialer()
+        // Settings preparation owns the initial process reclamation as well.
+        writeSettings(includeServer = true)
+        // Pure routing tests must not accidentally launch voice if an earlier test/run granted mic.
+        instrumentation.uiAutomation.revokeRuntimePermission(APP, Manifest.permission.RECORD_AUDIO)
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.CALL_PHONE)
+        telecom.registerPhoneAccount(
+            PhoneAccount
+                .builder(account, "Controlled managed calls")
+                .setCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER)
+                .setSupportedUriSchemes(listOf(PhoneAccount.SCHEME_TEL))
+                .build(),
+        )
+        // CAPABILITY_SELF_MANAGED is deprecated in API 37 in favor of transactional calls,
+        // but this fixture verifies that a ConnectionService self-managed call bypasses redirection.
+        @Suppress("DEPRECATION")
+        val selfManagedCapability = PhoneAccount.CAPABILITY_SELF_MANAGED
+        telecom.registerPhoneAccount(
+            PhoneAccount
+                .builder(selfManagedAccount, "Controlled self-managed calls")
+                .setCapabilities(selfManagedCapability)
+                .setSupportedUriSchemes(listOf("gomode"))
+                .build(),
+        )
+        shell("cmd telecom set-phone-account-enabled ${component.flattenToString()} ${account.id} 0")
+        shell("run-as $APP pm enable $REDIRECTION")
+        shell("cmd role add-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $APP")
+        assertEquals(APP, shell("cmd role get-role-holders ${RoleManager.ROLE_CALL_REDIRECTION}").trim())
+    }
+
+    private fun tearDown() {
+        if (!snapshotCaptured) return
+        val pending = synchronized(restorations) { restorations.reversed() }
+        val failures = pending.mapNotNull { runCatching { restoreOnce(it) }.exceptionOrNull() }
+        MultipleFailureException.assertEmpty(
+            failures + listOfNotNull(runCatching(::restoreFixture).exceptionOrNull()),
+        )
+    }
+
+    private fun restoreFixture() {
+        shell("cmd role remove-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $APP")
+        // Observe owner cancellation before restoring a previous role/component selection.
+        shell("run-as $APP am stopservice --user 0 -n $APP/.voice.VoiceService")
+        val releaseDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (activeTelecomCalls().contains("self_mng") && System.nanoTime() < releaseDeadline) Thread.sleep(100)
+        // Changing the component kills the app. Android restarts a process killed with its Activity on screen,
+        // and killApp can then find it gone at first and running at the end.
+        wakeAndDismissKeyguard()
+        if (shell("pidof $APP").isNotBlank()) vacateForeground()
+        restoreComponentState(REDIRECTION, originalComponentState)
+        previousRoleHolders.forEach {
+            shell("cmd role add-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $it")
+        }
+        killApp()
+        if (hadMicrophonePermission) {
+            instrumentation.uiAutomation.grantRuntimePermission(APP, Manifest.permission.RECORD_AUDIO)
+        } else {
+            instrumentation.uiAutomation.revokeRuntimePermission(APP, Manifest.permission.RECORD_AUDIO)
+        }
+        val saved = originalSettings
+        if (saved == null) {
+            shell("run-as $APP rm -f $SETTINGS")
+        } else {
+            restoreSettings(saved)
+        }
+        telecom.unregisterPhoneAccount(account)
+        telecom.unregisterPhoneAccount(selfManagedAccount)
+        FixtureConnectionService.connections.clear()
+    }
+
+    // Telecom binds the default dialer's InCallService when a dial is placed. A cold dialer
+    // process took 2.4 s to bind on a CI emulator, after redirection had canceled the dial; the
+    // Google Dialer then opened an in-call screen for that ended call and kept it above Go Mode.
+    // Go Mode returns to the front then; aCallScreenThatOpensBeforeTheDisplayTurnsOn covers that. The others keep
+    // the ordinary order: a running dialer binds within tens of milliseconds, before redirection answers.
+    private fun warmDefaultDialer() {
+        val dialer = telecom.defaultDialerPackage ?: return
+        if (shell("pidof $dialer").isNotBlank()) return
+        context.startActivity(Intent(Intent.ACTION_DIAL).setPackage(dialer).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        assertNotNull("Default dialer $dialer did not start", awaitFresh(By.pkg(dialer)))
+        device.pressHome()
+    }
+
+    // Runs [block], then [restore]. A timed-out test leaves its thread, which can stay blocked in [block], and
+    // runs tearDown on another one; tearDown then restores in its place.
+    private fun restoringAfter(
+        restore: () -> Unit,
+        block: () -> Unit,
+    ) {
+        synchronized(restorations) { restorations += restore }
+        val scenario = runCatching(block)
+        val restoration = runCatching { restoreOnce(restore) }
+        // Report both failures if cleanup fails after the scenario already failed.
+        MultipleFailureException.assertEmpty(
+            listOfNotNull(scenario.exceptionOrNull(), restoration.exceptionOrNull()),
+        )
+    }
+
+    // Holds the lock while it restores, so that tearDown waits for a restoration that already runs.
+    private fun restoreOnce(restore: () -> Unit) =
+        synchronized(restorations) { if (restorations.remove(restore)) restore() }
+
+    // Keeps the dialer's own call screen, which can turn the display on first, out of the way.
+    private fun withoutDefaultDialer(block: () -> Unit) {
+        val dialer = requireNotNull(telecom.defaultDialerPackage) { "The image has no default dialer" }
+        restoringAfter({ shell("pm enable $dialer") }) {
+            val disabled = shell("pm disable-user --user 0 $dialer")
+            assertTrue(disabled, disabled.contains("disabled-user"))
+            block()
+        }
+    }
+
+    private fun restoreComponentState(
+        name: String,
+        state: Int,
+    ) {
+        val command =
+            when (state) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> "enable"
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED -> "disable"
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER -> "disable-user"
+                else -> "default-state"
+            }
+        shell("run-as $APP pm $command $name")
+    }
+
+    @Test
+    fun coldSecureKeyguardExchangesCloudOpusInBothDirections() {
+        prepareVoice("CLOUD")
+        withSecureKeyguard {
+            val before = fixtureStats()
+            dial(NUMBER)
+            awaitVoice("CLOUD", before)
+            assertLockedNativeSurface()
+            assertNotNull(awaitFresh(By.textContains("Your service is ready.")))
+            assertTrue(hasFresh(By.textContains("How is the service doing?")))
+            assertNotNull(
+                awaitFresh(
+                    By.res(Pattern.compile("gomode-voice-audio-[0-9]+")),
+                ),
+            )
+            assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "locked-call-transcript.png")))
+            endNativeVoice()
+            awaitVoiceClosed()
+        }
+    }
+
+    @Test
+    @LocalEmulatorOnly
+    fun optedInWarmCallKeepsTheOrdinaryServiceVisibleAcrossUnlockAndRelock() {
+        writeSettings(includeServer = true, url = fixtureURL(), showServiceOnLockScreen = true)
+        instrumentation.uiAutomation.grantRuntimePermission(APP, Manifest.permission.RECORD_AUDIO)
+        context.startActivity(
+            Intent().setClassName(APP, "$APP.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        assertUnlockedShell()
+        withSecureKeyguard {
+            val before = fixtureStats()
+            dial(NUMBER)
+            awaitVoice("CLOUD", before)
+            assertUnlockedShell()
+            assertSecureKeyguardShowing()
+            // Settings/Glasses must not become a route to Android permission dialogs above keyguard.
+            val settings = requireNotNull(awaitFresh(By.desc("Settings")))
+            settings.click()
+            device.waitForIdle()
+            assertFalse(hasFresh(By.res("gomode-settings")))
+            assertFalse(hasFresh(By.desc("Manage glasses")))
+            assertUnlockedShell()
+            val shown = browserTool("locked-normal-ui", "fixture_echo")
+            assertTrue(shown.getBoolean("visible"))
+            awaitFreshText("Tool count: 1")
+            assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "locked-service-ui.png")))
+            unlockFixtureKeyguard()
+            assertUnlockedShell()
+            requireNotNull(awaitFresh(By.desc("Settings"))).click()
+            assertNotNull(awaitFresh(By.res("gomode-settings")))
+            sleepUntilLocked()
+            device.wakeUp()
+            assertUnlockedShell()
+            assertFalse(hasFresh(By.res("gomode-settings")))
+            val relocked = browserTool("relocked-normal-ui", "fixture_state")
+            assertTrue(relocked.getBoolean("visible"))
+            assertEquals(shown.getString("document"), relocked.getString("document"))
+            endNativeVoice()
+            awaitVoiceClosed()
+            assertTrue(awaitFreshGone(By.text("Voice fixture server")))
+            assertSecureKeyguardShowing()
+        }
+    }
+
+    // The dialer can also open its call screen after Go Mode's but before the display is on; both then stop
+    // with the display off. The dialer did so in 1 of 26 runs, so a fixture screen takes its place here.
+    @Test
+    @LocalEmulatorOnly
+    fun aCallScreenThatOpensBeforeTheDisplayTurnsOnDoesNotCoverTheCall() {
+        prepareVoice("CLOUD")
+        withoutDefaultDialer {
+            withSecureKeyguard {
+                val before = fixtureStats()
+                dialUntilCallScreenResumes(NUMBER)
+                context.startActivity(
+                    Intent(context, FixtureActivity::class.java)
+                        .putExtra(FixtureActivity.EXTRA_SHOW_WHEN_LOCKED, true)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
+                )
+                awaitVoice("CLOUD", before)
+                assertNotNull(awaitFresh(By.res("call_screen_end")))
+                assertLockedNativeSurface()
+                endNativeVoice()
+                awaitVoiceClosed()
+            }
+        }
+    }
+
+    // Returns as soon as Go Mode's resumed call screen starts the call.
+    private fun dialUntilCallScreenResumes(number: String) {
+        val now = "%.3f".format(Locale.ROOT, System.currentTimeMillis() / 1000.0)
+        val log =
+            instrumentation.uiAutomation.executeShellCommand(
+                "timeout $SETUP_TIMEOUT_S logcat -T $now -m 1 -e preparation: -s GoModeCall:I",
+            )
+        dial(number)
+        val started = ParcelFileDescriptor.AutoCloseInputStream(log).bufferedReader().use { it.readText() }
+        assertTrue("Go Mode did not start the call: $started", started.contains("Call preparation"))
+    }
+
+    @Test
+    fun coldLockedBrowserToolMutationsSurviveUnlockAndActivityRecreation() {
+        prepareVoice("CLOUD", "${fixtureURL()}/?server=locked")
+        withSecureKeyguard {
+            val before = fixtureStats()
+            dial(NUMBER)
+            awaitVoice("CLOUD", before)
+            assertLockedNativeSurface()
+            val first = browserTool("locked-first", "fixture_echo")
+            assertEquals(1, first.getInt("count"))
+            assertFalse(first.getBoolean("visible"))
+            assertTrue(first.getBoolean("connected"))
+            assertTrue(first.getString("url").contains("server=locked"))
+            assertLockedNativeSurface()
+            unlockFixtureKeyguard()
+            assertUnlockedShell()
+            awaitFreshText("Tool count: 1")
+            device.setOrientationLeft()
+            try {
+                assertUnlockedShell()
+                val second = browserTool("unlocked-second", "fixture_echo")
+                assertEquals(first.getString("document"), second.getString("document"))
+                assertEquals(2, second.getInt("count"))
+                assertTrue(second.getBoolean("visible"))
+                assertTrue(second.getBoolean("connected"))
+                device.setOrientationNatural()
+                assertUnlockedShell()
+                awaitFreshText("Tool count: 2")
+                assertEquals(before.getInt("rtcSetups") + 1, fixtureStats().getInt("rtcSetups"))
+                sleepUntilLocked()
+                device.wakeUp()
+                assertTrue(awaitFreshGone(By.text("Voice fixture server")))
+                val hidden = awaitPageVisibility("locked-state", visible = false)
+                assertEquals(first.getString("document"), hidden.getString("document"))
+                unlockFixtureKeyguard()
+                assertUnlockedShell()
+                val state = awaitPageVisibility("resumed-state", visible = true)
+                assertEquals(first.getString("document"), state.getString("document"))
+                assertEquals(2, state.getInt("count"))
+                sleepUntilLocked()
+                device.wakeUp()
+                // Browser logout revokes the native call even while its UI is behind keyguard.
+                sendBrowserTool("locked-logout", "fixture_logout")
+                awaitVoiceClosed()
+            } finally {
+                device.unfreezeRotation()
+            }
+        }
+    }
+
+    @Test
+    fun coldLockedDeviceSpeechDispatchesTheHostedBrowserTool() {
+        prepareVoice("DEVICE")
+        withFixtureSpeechRecognizer {
+            withSecureKeyguard {
+                val before = fixtureStats()
+                val recognizerStarts = FixtureSpeechRecognitionService.startCount
+                dial(NUMBER)
+                awaitVoice("DEVICE", before)
+                // The fixture recognizer never speaks, so connecting must send no model turn.
+                val connected = fixtureStats()
+                assertEquals(
+                    "Connecting sent a model turn: $connected",
+                    before.getInt("textTurns"),
+                    connected.getInt("textTurns"),
+                )
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (FixtureSpeechRecognitionService.startCount <= recognizerStarts && System.nanoTime() < deadline) {
+                    Thread.sleep(50)
+                }
+                assertTrue(
+                    "Android did not start the fixture recognizer",
+                    FixtureSpeechRecognitionService.startCount > recognizerStarts,
+                )
+                assertLockedNativeSurface()
+                val result = browserTool("locked-device", "fixture_echo")
+                assertEquals(1, result.getInt("count"))
+                assertFalse(result.getBoolean("visible"))
+                assertTrue(result.getBoolean("connected"))
+                endNativeVoice()
+                awaitVoiceClosed()
+            }
+        }
+    }
+
+    private fun withFixtureSpeechRecognizer(block: () -> Unit) {
+        // The owned image is API 37. Transaction 2 is its framework TestApi's
+        // IRecognitionServiceManager.setTemporaryComponent(ComponentName):
+        // main/core/java/android/speech/IRecognitionServiceManager.aidl
+        check(Build.VERSION.SDK_INT == 37) { "The temporary speech fixture requires the API 37 test image" }
+        val scenario =
+            runCatching {
+                val provider = "${context.packageName}.FixtureSpeechRecognitionService"
+                val result = shell("service call speech_recognition 2 i32 1 s16 ${context.packageName} s16 $provider")
+                assertTrue(result, result.contains("Parcel(NULL)"))
+                block()
+            }
+        val restoration =
+            runCatching {
+                val result = shell("service call speech_recognition 2 i32 0")
+                assertTrue(result, result.contains("Parcel(NULL)"))
+            }
+        // Android also expires this test override after 60 seconds if instrumentation dies.
+        MultipleFailureException.assertEmpty(listOfNotNull(scenario.exceptionOrNull(), restoration.exceptionOrNull()))
+    }
+
+    private fun sendBrowserTool(
+        id: String,
+        tool: String,
+        serverID: String = FIRST_SERVER_ID,
+    ) {
+        fixtureRequest(
+            "/fixture/tool",
+            JSONObject()
+                .apply {
+                    put("id", id)
+                    put("name", "dispatch_service_tool")
+                    put(
+                        "args",
+                        JSONObject().apply {
+                            put("server_id", serverID)
+                            put("kind", "frontend")
+                            put("tool", tool)
+                            put("arguments", JSONObject())
+                        },
+                    )
+                }.toString(),
+        )
+    }
+
+    private fun browserTool(
+        id: String,
+        tool: String,
+        serverID: String = FIRST_SERVER_ID,
+    ): JSONObject {
+        sendBrowserTool(id, tool, serverID)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (System.nanoTime() < deadline) {
+            val results = fixtureStats().optJSONArray("toolResults")
+            for (index in 0 until (results?.length() ?: 0)) {
+                val result = requireNotNull(results).getJSONObject(index)
+                if (result.getString("id") == id) {
+                    val value = result.getJSONObject("result")
+                    assertFalse("Browser tool failed: $value", value.has("error"))
+                    return value.getJSONObject("result")
+                }
+            }
+            Thread.sleep(100)
+        }
+        throw AssertionError("No browser result for $id: ${fixtureStats()}")
+    }
+
+    // The page learns its visibility from Activity lifecycle callbacks, which can follow the window change.
+    private fun awaitPageVisibility(
+        id: String,
+        visible: Boolean,
+    ): JSONObject {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        var probe = 0
+        while (true) {
+            val state = browserTool("$id-${probe++}", "fixture_state")
+            if (state.getBoolean("visible") == visible) return state
+            if (System.nanoTime() >= deadline) throw AssertionError("Page visibility did not become $visible: $state")
+        }
+    }
+
+    @Test
+    fun coldUnlockedDialShowsHostedServerAndControlsTheSameCall() {
+        prepareVoice("CLOUD")
+        val before = fixtureStats()
+        dial(NUMBER)
+        awaitVoice("CLOUD", before)
+        assertUnlockedShell()
+
+        fun microphone(nextMode: String): androidx.test.uiautomator.UiObject2 {
+            awaitFresh(By.desc("Microphone mode. Next: $nextMode"))?.let { return it }
+            device.dumpWindowHierarchy(File(context.getExternalFilesDir(null), "microphone-mode.xml"))
+            device.takeScreenshot(File(context.getExternalFilesDir(null), "microphone-mode.png"))
+            throw AssertionError("Microphone control did not offer $nextMode")
+        }
+        for (nextMode in listOf("Mute once", "Muted", "Listening")) microphone(nextMode).click()
+        microphone("Mute once")
+        device.setOrientationLeft()
+        try {
+            assertUnlockedShell()
+            assertNotNull(awaitFresh(By.desc("End voice")))
+            assertEquals(before.getInt("rtcSetups") + 1, fixtureStats().getInt("rtcSetups"))
+            endNativeVoice()
+            awaitVoiceClosed()
+            // Returning to normal controls must start a new manual call rather
+            // than reconnecting a disposed call-owned controller.
+            val manualBefore = fixtureStats()
+            requireNotNull(awaitFresh(By.desc("Connect voice assistant"))).click()
+            awaitVoice("CLOUD", manualBefore)
+            endNativeVoice()
+            awaitVoiceClosed()
+        } finally {
+            device.unfreezeRotation()
+        }
+    }
+
+    // AndroidComposeViewAccessibilityDelegateCompat.isEnabled$ui() returns false under
+    // UiAutomation when no AccessibilityService is enabled, so Compose skips
+    // TYPE_WINDOW_CONTENT_CHANGED events and AccessibilityInteractionClient keeps serving
+    // stale cached nodes (and WebView updates asynchronously). Clear the cache on every poll.
+    // Returns the first of [selectors] found on a pass.
+    private fun awaitFresh(
+        vararg selectors: BySelector,
+        timeoutMs: Long = 5_000,
+    ): androidx.test.uiautomator.UiObject2? {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        do {
+            instrumentation.uiAutomation.clearCache()
+            selectors.firstNotNullOfOrNull { device.findObject(it) }?.let { return it }
+            Thread.sleep(50)
+        } while (System.nanoTime() < deadline)
+        return null
+    }
+
+    private fun awaitFreshGone(
+        selector: BySelector,
+        timeoutMs: Long = 5_000,
+    ): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        do {
+            instrumentation.uiAutomation.clearCache()
+            if (!device.hasObject(selector)) return true
+            Thread.sleep(50)
+        } while (System.nanoTime() < deadline)
+        return false
+    }
+
+    private fun hasFresh(selector: BySelector): Boolean {
+        instrumentation.uiAutomation.clearCache()
+        return device.hasObject(selector)
+    }
+
+    private fun findFresh(selector: BySelector): androidx.test.uiautomator.UiObject2? {
+        instrumentation.uiAutomation.clearCache()
+        return device.findObject(selector)
+    }
+
+    private fun captureFailureDiagnostics(label: String) {
+        runCatching {
+            val dir = File(context.getExternalFilesDir(null), "failure-diagnostics").apply { mkdirs() }
+            val safe = label.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            instrumentation.uiAutomation.clearCache()
+            device.dumpWindowHierarchy(File(dir, "$safe.xml"))
+            device.takeScreenshot(File(dir, "$safe.png"))
+        }.onFailure { error ->
+            Log.w("DialTestDiagnostics", "Could not capture failure diagnostics for $label", error)
+        }
+    }
+
+    private fun awaitFreshText(text: String) {
+        assertNotNull("$text not shown; visible: ${visibleText()}", awaitFresh(By.text(text)))
+    }
+
+    // SystemUI can verify the PIN and finish its bouncer-to-gone transition yet
+    // never run the keyguard exit animation, leaving the keyguard locked. Seen
+    // on CI when a launcher relaunch's CLOSE transition overlapped the unlock.
+    // Dismiss again then, entering the PIN only if SystemUI asks for it again.
+    private fun unlockFixtureKeyguard() {
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        val pinEntry = By.res("com.android.systemui", "pinEntry")
+        shell("wm dismiss-keyguard")
+        assertNotNull("PIN entry did not appear", awaitFresh(pinEntry))
+        for (attempt in 1..3) {
+            if (attempt > 1) {
+                Log.w("DialTestDiagnostics", "Keyguard still locked after PIN; dismissing again ($attempt)")
+                shell("wm dismiss-keyguard")
+            }
+            if (awaitFresh(pinEntry, timeoutMs = 2_000) != null) {
+                PROBE_PIN.forEach { device.pressKeyCode(KeyEvent.KEYCODE_0 + it.digitToInt()) }
+                device.pressEnter()
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (keyguard.isKeyguardLocked && System.nanoTime() < deadline) Thread.sleep(50)
+            if (!keyguard.isKeyguardLocked) return
+        }
+        throw AssertionError("PIN entry did not unlock keyguard")
+    }
+
+    private fun assertUnlockedShell() {
+        if (awaitFresh(By.text("Voice fixture server"), timeoutMs = 15_000) == null) {
+            throw AssertionError("Hosted server not visible; visible: ${visibleText()}")
+        }
+        assertFalse(hasFresh(By.res("call_screen_end")))
+        awaitMainActivityResumed()
+    }
+
+    // The redirection service starts MainActivity while the dialer's in-call
+    // screen is still resuming, so Android may briefly resume the dialer first.
+    private fun awaitMainActivityResumed() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        var activities: String
+        do {
+            activities = shell("dumpsys activity activities")
+            if (activities.lines().any { it.contains("topResumedActivity=") && it.contains("MainActivity") }) return
+            Thread.sleep(50)
+        } while (System.nanoTime() < deadline)
+        throw AssertionError("MainActivity did not resume: $activities")
+    }
+
+    @Test
+    fun losingRoleDuringVoiceEndsMicrophoneAndTransport() {
+        // Emulator SpeechRecognizer can end DEVICE mode with language-unavailable
+        // before the role is revoked. Exercise this provider-independent owner gate
+        // with stable cloud media; locked text startup has its own transport test.
+        prepareVoice("CLOUD")
+        val before = fixtureStats()
+        dial(NUMBER)
+        awaitVoice("CLOUD", before)
+        shell("cmd role remove-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $APP")
+        assertEquals("", shell("cmd role get-role-holders ${RoleManager.ROLE_CALL_REDIRECTION}").trim())
+        awaitVoiceClosed()
+    }
+
+    @Test
+    fun unavailableHostKeepsOriginalDialCanceledAndReleasesMicrophone() {
+        prepareVoice("CLOUD", "http://localhost:1")
+        val before = fixtureStats()
+        dial(NUMBER)
+        assertNotNull(
+            "Native failure was not displayed",
+            awaitFresh(By.text("Service page unavailable."), timeoutMs = SETUP_TIMEOUT_S * 1_000),
+        )
+        awaitVoiceClosed()
+        assertTrue(FixtureConnectionService.connections.isEmpty())
+        assertEquals(before.getInt("rtcOffers"), fixtureStats().getInt("rtcOffers"))
+    }
+
+    private fun prepareVoice(
+        mode: String,
+        url: String = fixtureURL(),
+    ) {
+        writeSettings(includeServer = true, mode = mode, url = url)
+        instrumentation.uiAutomation.grantRuntimePermission(APP, Manifest.permission.RECORD_AUDIO)
+    }
+
+    private fun fixtureURL(): String =
+        requireNotNull(
+            InstrumentationRegistry.getArguments().getString("baseUrl"),
+        ) { "Run make android-e2e to supply the controlled gateway fixture" }
+
+    private fun fixtureStats(): JSONObject = JSONObject(fixtureRequest("/fixture/stats"))
+
+    private fun fixtureRequest(
+        path: String,
+        body: String? = null,
+    ): String {
+        val connection = URI(fixtureURL() + path).toURL().openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 3_000
+            connection.readTimeout = 3_000
+            if (body != null) {
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.use { it.write(body.toByteArray()) }
+            }
+            check(connection.responseCode == 200) { "Fixture HTTP ${connection.responseCode}" }
+            return connection.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    // TODO: The DEVICE branch proves a live session from fixture counters (textSetups, textActive).
+    // It used to require a model turn, which only the removed connect greeting produced; the
+    // fixture recognizer never speaks. Both are gateway internals. Prefer user-visible evidence:
+    // e.g. have FixtureSpeechRecognitionService return one utterance and assert its transcript and
+    // reply appear in the voice panel, so the test covers a real exchange again.
+    private fun awaitVoice(
+        mode: String,
+        before: JSONObject,
+    ) {
+        // Telecom routing, ICE and DTLS share the emulator with a loaded host, so
+        // the setup budget is generous; the media evidence below has its own.
+        val connectedDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SETUP_TIMEOUT_S)
+        while (!voiceConnected() && System.nanoTime() < connectedDeadline) {
+            Thread.sleep(100)
+        }
+        if (!voiceConnected()) {
+            throw AssertionError("${voiceFailureSummary()}\n${voiceFailureDiagnostics(before)}")
+        }
+        awaitMicrophoneForeground()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        var stats = fixtureStats()
+        while (System.nanoTime() < deadline) {
+            stats = fixtureStats()
+            val complete =
+                if (mode == "DEVICE") {
+                    // Connecting sends no model turn; an active text session is the evidence.
+                    stats.getInt("textSetups") == before.getInt("textSetups") + 1 && stats.getInt("textActive") == 1
+                } else {
+                    // A call whose audio failed at its start sets up again; tests that need one setup assert it.
+                    stats.getInt("rtcSetups") > before.getInt("rtcSetups") &&
+                        stats.getInt("micFrames") >= before.getInt("micFrames") + 5 &&
+                        stats.getInt("assistantPackets") >= before.getInt("assistantPackets") + 5 &&
+                        stats.getInt("receiverReports") > before.getInt("receiverReports")
+                }
+            if (complete) {
+                // DEVICE mode has no RTC uplink; its frame counter holds only earlier sessions.
+                if (mode != "DEVICE") assertTwentyMillisecondMicFrames(stats)
+                return
+            }
+            Thread.sleep(100)
+        }
+        throw AssertionError(
+            "No real $mode media/turn evidence: before=$before after=$stats\n${voiceFailureDiagnostics(before)}",
+        )
+    }
+
+    // The gateway's microphone clock and downlink budget assume 20ms uplink
+    // frames, which libwebrtc takes from ptime rather than from a minimum packet
+    // time. One 20ms frame decodes to 960 samples at the fixture's 48kHz rate.
+    private fun assertTwentyMillisecondMicFrames(stats: JSONObject) {
+        val counts = stats.optJSONObject("micFrameSamples") ?: JSONObject()
+        val sizes = counts.keys().asSequence().associateWith { counts.getInt(it) }
+        assertEquals(
+            "microphone frame sizes at the 48kHz decode rate: $sizes",
+            "960",
+            sizes.maxByOrNull { it.value }?.key,
+        )
+    }
+
+    // Reads a fresh tree; see awaitFresh. On CI the cached voice button kept the "Cancel" description
+    // of the connecting phase for 50 s, beside a fresh "Listening…" that only a connected session shows.
+    private fun voiceConnected(): Boolean =
+        hasFresh(By.res("call_screen_status").text("Voice connected")) ||
+            hasFresh(By.desc("End voice"))
+
+    // Names the stage a voice start stopped at: the app's startup records and session
+    // log, the fixture counters, and Telecom's record of the latest call.
+    private fun voiceFailureDiagnostics(before: JSONObject): String {
+        val log =
+            shell(
+                "logcat -d -s GoModeCall:V GoModeVoiceStartup:V GoModeVoiceSession:V " +
+                    "GoModeDeviceVoice:V GoModeTelecom:V " +
+                    // libwebrtc's network enumeration, socket binding and candidate gathering.
+                    "android_network_monitor.cc:V basic_port_allocator.cc:V " +
+                    "basic_packet_socket_factory.cc:V physical_socket_server.cc:V *:S",
+            )
+        val call = latestCallRecord(shell("dumpsys telecom")).take(4_000)
+        instrumentation.uiAutomation.clearCache()
+        val windows = ByteArrayOutputStream().also { device.dumpWindowHierarchy(it) }.toString()
+        return "fixture before=$before\nfixture after=${fixtureStats()}\napp log:\n$log\nTelecom call:\n$call\n" +
+            "windows:\n$windows"
+    }
+
+    private fun voiceStatusText(): String = findFresh(By.res("call_screen_status"))?.text ?: "no status"
+
+    // Tells a missing Go Mode window apart from a session that did not connect, and names the app
+    // process's last voice session record. Each test starts a fresh process, so its PID scopes the log.
+    private fun voiceFailureSummary(): String {
+        val pid = shell("pidof $APP").trim()
+        val record =
+            if (pid.isEmpty()) {
+                "app process not running"
+            } else {
+                shell("logcat -d --pid=$pid -s GoModeVoiceSession:V GoModeDeviceVoice:V *:S")
+                    .lineSequence()
+                    .map { it.substringAfter(": ", "") }
+                    .lastOrNull { it.isNotBlank() && !it.startsWith("ICE candidate") }
+                    ?: "none"
+            }
+        val window = if (hasFresh(By.pkg(APP))) "status: ${voiceStatusText()}" else "Go Mode window not showing"
+        return "Voice did not connect; $window; last voice record: $record"
+    }
+
+    private fun awaitMicrophoneForeground() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline) {
+            val services = shell("dumpsys activity services $APP")
+            if (services.contains("isForeground=true") && services.contains("types=0x00000080")) return
+            Thread.sleep(50)
+        }
+        throw AssertionError("Voice did not obtain microphone foreground ownership")
+    }
+
+    private fun endNativeVoice() {
+        // Telecom can reject a duplicate before redirection and show an informational
+        // dialog over the still-live native call surface. Dismiss only its OK button.
+        findFresh(By.res("android", "button1").text("OK"))?.click()
+        // The replacement call can register before the call screen or the shell's voice bar draws.
+        val end = awaitFresh(By.res("call_screen_end"), By.desc("Cancel"), By.desc("End voice"))
+        requireNotNull(end) { "Voice End control unavailable" }.click()
+    }
+
+    private fun awaitVoiceClosed() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (System.nanoTime() < deadline) {
+            val stats = fixtureStats()
+            val foreground = shell("dumpsys activity services $APP").contains("isForeground=true")
+            if (!foreground &&
+                stats.getInt("textActive") == 0 &&
+                stats.getInt("rtcActive") == 0 &&
+                !activeTelecomCalls().contains("self_mng")
+            ) {
+                return
+            }
+            Thread.sleep(100)
+        }
+        throw AssertionError(
+            "Voice ownership survived teardown: ${fixtureStats()} ${shell(
+                "dumpsys activity services $APP",
+            )} ${activeTelecomCalls()}",
+        )
+    }
+
+    private fun activeTelecomCalls(): String = shell("dumpsys telecom").substringBefore("mCallAudioManager:")
+
+    private fun assertLockedNativeSurface() {
+        val activities = shell("dumpsys activity activities")
+        assertTrue(
+            activities,
+            activities.lines().any {
+                it.contains("topResumedActivity=") &&
+                    it.contains("MainActivity")
+            },
+        )
+        // A previous MainActivity can remain as a stopped task record after process death.
+        // It must not be the resumed surface or contain any live hosted views above keyguard.
+        val top = shell("dumpsys activity top")
+        assertFalse("Cold locked launch exposed hosted views", top.contains("android.webkit.WebView{"))
+        assertSecureKeyguardShowing()
+    }
+
+    private fun assertSecureKeyguardShowing() {
+        // API 37's KeyguardServiceDelegate dump states whether the keyguard shows, but no longer whether it is secure.
+        val policy = shell("dumpsys window policy")
+        assertTrue(policy, policy.contains("showing=true"))
+        assertTrue("Keyguard is not secure", context.getSystemService(KeyguardManager::class.java).isDeviceSecure)
+    }
+
+    private fun withSecureKeyguard(block: () -> Unit) {
+        val disabled = shell("locksettings get-disabled").trim()
+        val lockDelay = shell("settings get secure lock_screen_lock_after_timeout").trim()
+        check(lockDelay == "null" || lockDelay.toLongOrNull() != null) { "Unexpected keyguard lock delay: $lockDelay" }
+        val restore = {
+            shell("locksettings clear --old $PROBE_PIN")
+            shell("locksettings set-disabled $disabled")
+            shell(
+                if (lockDelay == "null") {
+                    "settings delete secure lock_screen_lock_after_timeout"
+                } else {
+                    "settings put secure lock_screen_lock_after_timeout $lockDelay"
+                },
+            )
+            assertEquals(lockDelay, shell("settings get secure lock_screen_lock_after_timeout").trim())
+            wakeAndDismissKeyguard()
+        }
+        restoringAfter(restore) {
+            try {
+                enterSecureKeyguard()
+                block()
+            } catch (failure: Throwable) {
+                captureFailureDiagnostics("${currentTestName}_locked")
+                throw failure
+            }
+        }
+    }
+
+    private fun enterSecureKeyguard() {
+        val pin = shell("locksettings set-pin $PROBE_PIN")
+        assertTrue(pin, pin.contains("set to"))
+        shell("locksettings set-disabled false")
+        // The fixture needs an immediately locked display, independent of
+        // Android's configured delay between sleeping and locking it.
+        val delay = shell("settings put secure lock_screen_lock_after_timeout 0")
+        assertTrue(delay, delay.isBlank())
+        sleepUntilLocked()
+    }
+
+    // A wake that arrives before the device is asleep can return to the page without ever locking it.
+    private fun sleepUntilLocked() {
+        device.sleep()
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        // isScreenOn turns false when the device starts to sleep, while SystemUI still reports the keyguard shown,
+        // hidden, then shown again. The display turns off after it settles.
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SETUP_TIMEOUT_S)
+        while (display.state != Display.STATE_OFF || !keyguard.isDeviceSecure || !keyguard.isKeyguardLocked) {
+            assertTrue(
+                "Fixture did not enter secure keyguard: display=${display.state} secure=${keyguard.isDeviceSecure} " +
+                    "locked=${keyguard.isKeyguardLocked}",
+                System.nanoTime() < deadline,
+            )
+            Thread.sleep(50)
+        }
+    }
+
+    private fun visibleText(): String {
+        val text = mutableListOf<String>()
+
+        fun collect(node: AccessibilityNodeInfo) {
+            node.text?.toString()?.let(text::add)
+            repeat(node.childCount) { index -> node.getChild(index)?.let(::collect) }
+        }
+        instrumentation.uiAutomation.clearCache()
+        instrumentation.uiAutomation.rootInActiveWindow?.let(::collect)
+        return text.joinToString()
+    }
+
+    @Test
+    fun presentationSeparatorsMatchButOtherNumbersRetainTheirAccountAndAddress() {
+        // setUp reclaimed the process, so this also proves cancellation from a cold start.
+        // Telecom's completed call log independently proves it, rather than a PID that may
+        // disappear after the short-lived service replies.
+        dial("+1 (867) 555-01.01")
+        awaitCanceledCall()
+        assertTrue(FixtureConnectionService.connections.isEmpty())
+        // DialRedirectionTest owns which numbers match; one ordinary number and one
+        // near miss prove Telecom keeps the original address and account.
+        listOf("5550123", "${NUMBER}9").forEach { number ->
+            dial(number)
+            val request = FixtureConnectionService.connections.poll(5, TimeUnit.SECONDS)
+            requireNotNull(request) { "Telecom did not pass through $number" }
+            assertEquals(Uri.fromParts("tel", number, null), request.address)
+            assertEquals(account, request.accountHandle)
+        }
+    }
+
+    @Test
+    fun removedServerCancelsGenericDialPassesThroughItsNumberAndOwnCallDoesNotReenterRedirection() {
+        writeSettings(includeServer = false)
+        dial(GENERIC_NUMBER)
+        awaitCanceledCall()
+        assertTrue(FixtureConnectionService.connections.isEmpty())
+        assertFalse(activeTelecomCalls().contains("self_mng"))
+        assertFalse(hasFresh(By.res("call_screen_status")))
+        dial(NUMBER)
+        val request = FixtureConnectionService.connections.poll(5, TimeUnit.SECONDS)
+        requireNotNull(request) { "Removed server identifier was intercepted" }
+        assertEquals(NUMBER, request.address.schemeSpecificPart)
+        assertEquals(account, request.accountHandle)
+        // Reproduce the display timeout between calls: HOME alone would leave the
+        // previous Activity TOP_SLEEPING and therefore ineligible for am kill.
+        device.sleep()
+        writeSettings(includeServer = true)
+        val ownAddress = Uri.fromParts("gomode", NUMBER, null)
+        telecom.placeCall(
+            ownAddress,
+            Bundle().apply {
+                putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, selfManagedAccount)
+            },
+        )
+        val own = FixtureConnectionService.connections.poll(5, TimeUnit.SECONDS)
+        requireNotNull(own) { "Self-managed call did not reach its connection service" }
+        assertEquals(ownAddress, own.address)
+        assertEquals(selfManagedAccount, own.accountHandle)
+        assertFalse(own.accountHandle == account)
+    }
+
+    private fun dial(number: String) {
+        FixtureConnectionService.connections.clear()
+        previousCall = latestCallRecord(shell("dumpsys telecom"))
+        telecom.placeCall(
+            Uri.fromParts("tel", number, null),
+            Bundle().apply {
+                putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, account)
+            },
+        )
+    }
+
+    private fun awaitCanceledCall() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SETUP_TIMEOUT_S)
+        var dump = ""
+        while (System.nanoTime() < deadline) {
+            dump = shell("dumpsys telecom")
+            val current = latestCallRecord(dump)
+            if (callRecordID(current) != callRecordID(previousCall) &&
+                current.contains("REDIRECTION_COMPLETED_USER") &&
+                current.contains("Code: (CANCELED)")
+            ) {
+                assertFalse(
+                    "Android's redirection response deadline expired",
+                    current.contains("REDIRECTION_TIMED_OUT_USER"),
+                )
+                assertFalse("A canceled dial reached a connection service", current.contains("START_CONNECTION"))
+                return
+            }
+            Thread.sleep(50)
+        }
+        throw AssertionError("No new Telecom cancellation found:\n${latestCallRecord(dump)}")
+    }
+
+    private fun latestCallRecord(dump: String): String = dump.substringAfterLast("CallTC@")
+
+    private fun callRecordID(record: String): String = record.substringBefore(' ')
+
+    // A binding also lives while ActivityManager starts the process for it ("Pending") or
+    // waits to restart a killed service for it ("Restarting"). Both list the binding as
+    // requested=false and the UID as cached or nonexistent, as if Telecom had unbound.
+    private fun hasActiveRedirectionBinding(dump: String): Boolean {
+        val bound =
+            dump.contains(REDIRECTION) &&
+                (dump.contains("requested=true") || dump.contains("hasBound=true"))
+        val awaitingProcess =
+            dump.lines().map(String::trim).any { line ->
+                (line.startsWith("* Pending ServiceRecord{") || line.startsWith("* Restarting ServiceRecord{")) &&
+                    line.contains(REDIRECTION)
+            }
+        return bound || awaitingProcess
+    }
+
+    private fun wakeAndDismissKeyguard() {
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        check(!keyguard.isDeviceSecure) {
+            "Restore the fixture-owned secure keyguard before dismissing it"
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        do {
+            device.wakeUp()
+            // A wake request can return during a pending sleep/keyguard transition.
+            // Reissue dismissal until Android confirms it, rather than waiting after
+            // a single request that the transition may have ignored.
+            shell("wm dismiss-keyguard")
+            if (device.isScreenOn && !keyguard.isKeyguardLocked) return
+            Thread.sleep(50)
+        } while (System.nanoTime() < deadline)
+        assertTrue("Fixture cleanup did not wake the display", device.isScreenOn)
+        assertFalse("Fixture cleanup did not dismiss keyguard", keyguard.isKeyguardLocked)
+    }
+
+    private fun killApp() {
+        wakeAndDismissKeyguard()
+        // Most calls follow an earlier reclamation: setUp after tearDown, then a test's own
+        // settings. A gone process has no Activity slot to vacate or service to stop; the
+        // Telecom and binding checks below still run, since a pending bind can restart it.
+        if (shell("pidof $APP").isNotBlank()) vacateForeground()
+        // `cmd telecom` reaches the same service as /system/bin/telecom without starting a
+        // VM through app_process, which costs over a second on the emulator.
+        // Phone ConnectionService callbacks and placeCall return before Telecom finishes
+        // unbinding and updating process importance. Reclaiming during that transition can
+        // leave an old binding pending while a following test changes components/settings.
+        shell("cmd telecom wait-on-handlers")
+        val uid = context.packageManager.getApplicationInfo(APP, PackageManager.ApplicationInfoFlags.of(0)).uid
+        val settleDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+        var services = ""
+        var calls = ""
+        var uidState = ""
+        while (System.nanoTime() < settleDeadline) {
+            services = shell("dumpsys activity services $APP")
+            calls = activeTelecomCalls()
+            uidState = shell("am get-uid-state $uid").trim()
+            val processState = uidState.substringBefore(' ').toIntOrNull()
+            // Cached ConnectionRecord indexes and inactive ServiceRecords can outlive
+            // unbinding. Only a requested, bound, pending, or restarting service owns this
+            // transition; see hasActiveRedirectionBinding.
+            val bound = hasActiveRedirectionBinding(services)
+            val ownedCall = calls.lines().any { it.contains("[Call id=") && it.contains(APP) }
+            // ActivityManager's cached states start at 16; 20 is nonexistent. Wait for
+            // actual cached/gone importance rather than guessing from a hidden window.
+            if (!bound &&
+                !ownedCall &&
+                !services.contains("isForeground=true") &&
+                processState != null &&
+                processState >= 16
+            ) {
+                break
+            }
+            Thread.sleep(100)
+        }
+        assertFalse(
+            "Telecom retained redirection binding:\n$services",
+            hasActiveRedirectionBinding(services),
+        )
+        assertFalse(
+            "Owned call survived teardown:\n$calls",
+            calls.lines().any {
+                it.contains("[Call id=") &&
+                    it.contains(APP)
+            },
+        )
+        assertTrue(
+            "App did not become cached or gone: $uidState",
+            (uidState.substringBefore(' ').toIntOrNull() ?: 0) >= 16,
+        )
+        // Model ordinary background process reclamation. Repeated SIGKILL of a service
+        // process makes Android throttle later binds as repeated crashes instead.
+        // Telecom can unbind before the process it started attaches. ActivityManager reports its UID
+        // as cached but ignores am kill until the process attaches, so reissue it.
+        shell("am kill $APP")
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (shell("pidof $APP").isNotBlank() && System.nanoTime() < deadline) {
+            Thread.sleep(100)
+            shell("am kill $APP")
+        }
+        assertTrue("Go Mode did not leave the foreground", shell("pidof $APP").isBlank())
+    }
+
+    private fun vacateForeground() {
+        findFresh(By.res("call_screen_end"))?.click()
+        // HOME retains the previous app in LAST_ACTIVITY, where am kill cannot
+        // reclaim it. Use the fixture's own UID: system-UID Settings does not
+        // reliably replace Android's previous-app slot.
+        context.startActivity(
+            Intent(context, FixtureActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            ),
+        )
+        assertNotNull(awaitFresh(By.res("android", "text1").text("Dial test")))
+        device.pressHome()
+        shell("run-as $APP am stopservice --user 0 -n $APP/.voice.VoiceService")
+    }
+
+    private fun writeSettings(
+        includeServer: Boolean,
+        mode: String = "CLOUD",
+        url: String = "https://fixture.invalid",
+        showServiceOnLockScreen: Boolean = false,
+    ) {
+        killApp()
+        val file = File(context.cacheDir, "dial.preferences_pb")
+        file.delete()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val store = PreferenceDataStoreFactory.create(scope = scope) { file }
+        runBlocking {
+            store.edit {
+                it[stringPreferencesKey("SERVICES")] =
+                    if (includeServer) {
+                        """[{"id":"$FIRST_SERVER_ID","label":"Dial fixture","url":"$url"}]"""
+                    } else {
+                        "[]"
+                    }
+                it[stringPreferencesKey("ACTIVE_SERVICE_ID")] = FIRST_SERVER_ID
+                it[stringPreferencesKey("VOICE_MODE")] = mode
+                it[booleanPreferencesKey("SHOW_SERVICE_ON_LOCK_SCREEN")] = showServiceOnLockScreen
+            }
+        }
+        scope.cancel()
+        restoreSettings(Base64.getEncoder().encodeToString(file.readBytes()))
+    }
+
+    private fun restoreSettings(encoded: String) {
+        shell("run-as $APP mkdir -p files/datastore")
+        val compact = encoded.filterNot(Char::isWhitespace)
+        shell("printf '%s' '$compact' | base64 -d | run-as $APP sh -c 'cat > $SETTINGS'")
+    }
+
+    private fun shell(command: String): String {
+        // UiAutomation executes commands directly, without shell metacharacter handling.
+        val descriptors = instrumentation.uiAutomation.executeShellCommandRwe("sh")
+        ParcelFileDescriptor.AutoCloseOutputStream(descriptors[1]).bufferedWriter().use {
+            it.write(command)
+            it.newLine()
+        }
+        val output = ParcelFileDescriptor.AutoCloseInputStream(descriptors[0]).bufferedReader().use { it.readText() }
+        val error = ParcelFileDescriptor.AutoCloseInputStream(descriptors[2]).bufferedReader().use { it.readText() }
+        return output + error
+    }
+
+    companion object {
+        private const val APP = "com.fghbuild.gomode"
+        private const val REDIRECTION = "$APP/.voice.DialRedirectionService"
+        private const val PROBE_PIN = "1234"
+        private const val SETTINGS = "files/datastore/gomode_settings.preferences_pb"
+
+        // Telecom routing, ICE and DTLS share the emulator with a loaded host. Every first wait after a
+        // dial uses it: the app's process may start first, and Telecom's own 5 s runs only from its binding.
+        private const val SETUP_TIMEOUT_S = 45L
+
+        // First allocated fixed-server slot; the generic shortcut has its own reserved number.
+        private const val NUMBER = "+18675550101"
+        private const val GENERIC_NUMBER = "+18675550100"
+        private const val FIRST_SERVER_ID = "00000000-0000-0000-0000-000000000001"
+    }
+}

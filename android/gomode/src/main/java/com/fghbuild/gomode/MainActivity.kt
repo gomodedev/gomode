@@ -1,4 +1,4 @@
-// Hosts the ordinary shell, authorized car calls, the glasses notification's Talk, and notification navigation.
+// Hosts the ordinary shell, authorized voice calls, the glasses notification's Talk, and notification navigation.
 package com.fghbuild.gomode
 
 import android.app.KeyguardManager
@@ -58,9 +58,9 @@ import com.fghbuild.gomode.ui.LocalNetworkHint
 import com.fghbuild.gomode.ui.rememberVoiceAudioSelection
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import com.fghbuild.gomode.voice.AudioDevicePicker
-import com.fghbuild.gomode.voice.CarDialStatus
-import com.fghbuild.gomode.voice.CarDialVoiceState
 import com.fghbuild.gomode.voice.TranscriptLog
+import com.fghbuild.gomode.voice.VoiceCallState
+import com.fghbuild.gomode.voice.VoiceCallStatus
 import com.fghbuild.gomode.voice.VoiceIssueKey
 import com.fghbuild.gomode.voice.VoiceState
 import com.fghbuild.gomode.voice.failureMessage
@@ -76,11 +76,11 @@ class MainActivity : ComponentActivity() {
     // Set by the glasses notification's Talk until the shell handles it: it starts voice, or reports why it
     // cannot. See GlassesService.isTalkRequest.
     private var talkRequested by mutableStateOf(false)
-    private val carVoiceOwner get() = (application as GoModeApplication).carDialVoiceOwner
+    private val voiceCallOwner get() = (application as GoModeApplication).voiceCallOwner
     private val callAttachment = Any()
-    private var carRequest: String? = null
-    private var lockedCarCall by mutableStateOf(false)
-    private var startingCarCall by mutableStateOf(false)
+    private var callRequest: String? = null
+    private var lockedCall by mutableStateOf(false)
+    private var startingCall by mutableStateOf(false)
     private var showServiceOnLockScreen by mutableStateOf(false)
     private var userLeft = false
 
@@ -95,7 +95,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        attachCarRequest(intent.getStringExtra(EXTRA_CAR_REQUEST) ?: savedInstanceState?.getString(EXTRA_CAR_REQUEST))
+        attachCallRequest(
+            intent.getStringExtra(EXTRA_CALL_REQUEST) ?: savedInstanceState?.getString(EXTRA_CALL_REQUEST),
+        )
         if (savedInstanceState?.getBoolean("notificationHandled") != true) {
             notificationDestination = ServiceNotificationPublisher.destination(intent)
         }
@@ -108,9 +110,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             GoModeTheme {
                 when {
-                    lockedCarCall && !showServiceOnLockScreen -> {
-                        val state by carVoiceOwner.state.collectAsStateWithLifecycle()
-                        val session by carVoiceOwner.session.collectAsStateWithLifecycle()
+                    lockedCall && !showServiceOnLockScreen -> {
+                        val state by voiceCallOwner.state.collectAsStateWithLifecycle()
+                        val session by voiceCallOwner.session.collectAsStateWithLifecycle()
                         val voiceState = session?.state?.collectAsStateWithLifecycle()?.value ?: VoiceState()
                         // The call's own list: its route problems are Go Mode's fixed text.
                         val issues =
@@ -119,16 +121,16 @@ class MainActivity : ComponentActivity() {
                                 ?.state
                                 ?.collectAsStateWithLifecycle()
                                 ?.value
-                        LockedCarCall(
+                        LockedCall(
                             state = state,
                             voiceState = voiceState,
                             audioProblem = issues?.message(VoiceIssueKey.AUDIO_ROUTE)?.text(),
                             onSelectDevice = rememberVoiceAudioSelection(session, shellOwner.settingsRepository),
-                            onEnd = { carVoiceOwner.cancel(state.identity) },
+                            onEnd = { voiceCallOwner.cancel(state.identity) },
                         )
                     }
 
-                    startingCarCall -> {
+                    startingCall -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
@@ -159,15 +161,15 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             // Revoke the window grant even while this Activity is paused or the display is asleep.
-            combine(carVoiceOwner.state, shellOwner.settingsRepository.settings) { _, _ -> Unit }
-                .collect { updateCarSurface() }
+            combine(voiceCallOwner.state, shellOwner.settingsRepository.settings) { _, _ -> Unit }
+                .collect { updateCallSurface() }
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 // Keyguard dismissal can settle after resume or its unlock broadcast.
                 while (isActive) {
                     if (displayOn) displayWasOn = true
-                    updateCarSurface()
+                    updateCallSurface()
                     delay(250)
                 }
             }
@@ -177,8 +179,8 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        attachCarRequest(intent.getStringExtra(EXTRA_CAR_REQUEST))
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) startCarCall()
+        attachCallRequest(intent.getStringExtra(EXTRA_CALL_REQUEST))
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) startCall()
         notificationDestination = ServiceNotificationPublisher.destination(intent)
         modelDownloadRequested = intent.getBooleanExtra(EXTRA_MODEL_DOWNLOAD, false)
         if (GlassesService.isTalkRequest(intent)) talkRequested = true
@@ -196,7 +198,7 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean("notificationHandled", notificationDestination == null)
         outState.putBoolean("modelDownloadHandled", !modelDownloadRequested)
         GlassesService.saveTalkRequest(outState, talkRequested)
-        outState.putString(EXTRA_CAR_REQUEST, carRequest)
+        outState.putString(EXTRA_CALL_REQUEST, callRequest)
         super.onSaveInstanceState(outState)
     }
 
@@ -204,7 +206,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         userLeft = false
         displayWasOn = displayOn
-        startCarCall()
+        startCall()
     }
 
     override fun onPause() {
@@ -222,8 +224,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         val covered = !userLeft && !sleptInFront && !isFinishing && !isChangingConfigurations
-        if (!covered || !carVoiceOwner.returnsToFront()) return
-        Log.i("GoModeCarDial", "Another screen covered the car call; returning to the front")
+        if (!covered || !voiceCallOwner.returnsToFront()) return
+        Log.i("GoModeCall", "Another screen covered the voice call; returning to the front")
         startActivity(
             Intent(this, MainActivity::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
@@ -233,92 +235,95 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        carVoiceOwner.detach(carRequest, callAttachment, isChangingConfigurations)
+        voiceCallOwner.detach(callRequest, callAttachment, isChangingConfigurations)
         super.onDestroy()
     }
 
-    private fun attachCarRequest(identity: String?) {
+    private fun attachCallRequest(identity: String?) {
         // MainActivity is exported. The nonce only attaches authority already granted
         // by call redirection in this process; arbitrary intents cannot start voice.
-        intent.removeExtra(EXTRA_CAR_REQUEST)
-        if (!carVoiceOwner.attach(identity, callAttachment)) return
-        carRequest = identity
+        intent.removeExtra(EXTRA_CALL_REQUEST)
+        if (!voiceCallOwner.attach(identity, callAttachment)) return
+        callRequest = identity
         val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
-        val hideHostedContent = locked && !lockedCarCall
-        lockedCarCall = locked
+        val hideHostedContent = locked && !lockedCall
+        lockedCall = locked
         val settings = (application as GoModeApplication).settingsRepository.settings.value
         showServiceOnLockScreen = settings.loadState == SettingsLoadState.Ready && settings.showServiceOnLockScreen
-        startingCarCall = true
+        startingCall = true
         // A warm shell may still contain hosted pixels until Compose applies its
         // locked surface. Hide those before making this window eligible above keyguard.
         if (hideHostedContent) window.decorView.visibility = View.INVISIBLE
-        setShowWhenLocked(lockedCarCall || showServiceOnLockScreen)
-        setTurnScreenOn(lockedCarCall)
+        setShowWhenLocked(lockedCall || showServiceOnLockScreen)
+        setTurnScreenOn(lockedCall)
     }
 
-    private fun startCarCall() {
-        carRequest?.let { carVoiceOwner.start(it, callAttachment) }
-        updateCarSurface()
+    private fun startCall() {
+        callRequest?.let { voiceCallOwner.start(it, callAttachment) }
+        updateCallSurface()
     }
 
-    private fun updateCarSurface() {
-        val state = carVoiceOwner.state.value
+    private fun updateCallSurface() {
+        val state = voiceCallOwner.state.value
         val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
-        val wasAboveKeyguard = lockedCarCall || showServiceOnLockScreen
+        val wasAboveKeyguard = lockedCall || showServiceOnLockScreen
         val wasShowingService = showServiceOnLockScreen
-        if (lockedCarCall && !locked) {
-            lockedCarCall = false
+        if (lockedCall && !locked) {
+            lockedCall = false
             setTurnScreenOn(false)
         }
         val settings = (application as GoModeApplication).settingsRepository.settings.value
-        showServiceOnLockScreen = carVoiceOwner.isBusy &&
+        showServiceOnLockScreen = voiceCallOwner.isBusy &&
             settings.loadState == SettingsLoadState.Ready &&
             settings.showServiceOnLockScreen
         if (locked && wasShowingService && !showServiceOnLockScreen) window.decorView.visibility = View.INVISIBLE
-        if (state.status == CarDialStatus.IDLE) {
-            lockedCarCall = false
+        if (state.status == VoiceCallStatus.IDLE) {
+            lockedCall = false
             setTurnScreenOn(false)
         }
-        updateCarStartup(state)
-        val aboveKeyguard = lockedCarCall || showServiceOnLockScreen
+        updateCallStartup(state)
+        val aboveKeyguard = lockedCall || showServiceOnLockScreen
         if (wasAboveKeyguard != aboveKeyguard) {
             if (locked && !aboveKeyguard) window.decorView.visibility = View.INVISIBLE
             setShowWhenLocked(aboveKeyguard)
         }
     }
 
-    private fun updateCarStartup(state: CarDialVoiceState) {
-        val identity = carRequest ?: return
-        if (state.identity != identity || state.status == CarDialStatus.IDLE || state.status == CarDialStatus.FAILED) {
-            startingCarCall = false
-            if (lockedCarCall && state.status == CarDialStatus.FAILED) return
-            lockedCarCall = false
-            setTurnScreenOn(false)
-            carRequest = null
-        } else if ((!lockedCarCall || showServiceOnLockScreen) &&
-            carVoiceOwner.releaseToShell(identity, callAttachment)
+    private fun updateCallStartup(state: VoiceCallState) {
+        val identity = callRequest ?: return
+        if (state.identity != identity ||
+            state.status == VoiceCallStatus.IDLE ||
+            state.status == VoiceCallStatus.FAILED
         ) {
-            carRequest = null
-            startingCarCall = false
+            startingCall = false
+            if (lockedCall && state.status == VoiceCallStatus.FAILED) return
+            lockedCall = false
+            setTurnScreenOn(false)
+            callRequest = null
+        } else if ((!lockedCall || showServiceOnLockScreen) &&
+            voiceCallOwner.releaseToShell(identity, callAttachment)
+        ) {
+            callRequest = null
+            startingCall = false
         }
     }
 
     companion object {
-        internal const val EXTRA_CAR_REQUEST = "car_dial_request"
+        internal const val EXTRA_CALL_REQUEST = "call_request"
         internal const val EXTRA_MODEL_DOWNLOAD = "model_download"
     }
 }
 
 // Keep hosted content behind keyguard while exposing the current call and its audio controls.
 @Composable
-internal fun LockedCarCall(
-    state: CarDialVoiceState,
+internal fun LockedCall(
+    state: VoiceCallState,
     voiceState: VoiceState,
     audioProblem: String?,
     onSelectDevice: (Int) -> Unit,
     onEnd: () -> Unit,
 ) {
-    val failed = state.status == CarDialStatus.FAILED
+    val failed = state.status == VoiceCallStatus.FAILED
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
         Box(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), contentAlignment = Alignment.Center) {
             ElevatedCard(Modifier.widthIn(max = 360.dp).fillMaxWidth().semantics { testTagsAsResourceId = true }) {
@@ -330,22 +335,21 @@ internal fun LockedCarCall(
                     Text(stringResource(R.string.app_name), style = MaterialTheme.typography.labelLarge)
                     Text(
                         state.serverName,
-                        modifier = Modifier.testTag("car_dial_server"),
                         style = MaterialTheme.typography.headlineSmall,
                         textAlign = TextAlign.Center,
                     )
                     Text(
                         when (state.status) {
-                            CarDialStatus.CONNECTED -> stringResource(R.string.car_dial_connected)
-                            CarDialStatus.FAILED -> state.failureMessage(LocalContext.current)
-                            else -> stringResource(R.string.car_dial_connecting)
+                            VoiceCallStatus.CONNECTED -> stringResource(R.string.call_screen_connected)
+                            VoiceCallStatus.FAILED -> state.failureMessage(LocalContext.current)
+                            else -> stringResource(R.string.call_screen_connecting)
                         },
-                        modifier = Modifier.testTag("car_dial_status"),
+                        modifier = Modifier.testTag("call_screen_status"),
                         textAlign = TextAlign.Center,
                     )
                     // Above keyguard Android's settings cannot open, so the hint is plain text.
                     if (failed && state.localNetworkHint) {
-                        LocalNetworkHint(onOpenAppSettings = null, Modifier.testTag("car_dial_local_network_hint"))
+                        LocalNetworkHint(onOpenAppSettings = null)
                     }
                     if (voiceState.availableDevices.isNotEmpty() ||
                         voiceState.transcript.isNotEmpty() ||
@@ -380,7 +384,7 @@ internal fun LockedCarCall(
                     }
                     Button(
                         onClick = onEnd,
-                        modifier = Modifier.fillMaxWidth().testTag("car_dial_end"),
+                        modifier = Modifier.fillMaxWidth().testTag("call_screen_end"),
                         colors =
                             if (failed) {
                                 ButtonDefaults.buttonColors()
@@ -396,7 +400,7 @@ internal fun LockedCarCall(
                             contentDescription = null,
                             modifier = Modifier.padding(end = 8.dp),
                         )
-                        Text(stringResource(if (failed) R.string.car_dial_dismiss else R.string.car_dial_end))
+                        Text(stringResource(if (failed) R.string.call_screen_dismiss else R.string.call_screen_end))
                     }
                 }
             }

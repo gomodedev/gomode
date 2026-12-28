@@ -269,7 +269,7 @@ class GlassesGestureNoticeTest {
                         glasses,
                         app.voiceIssues,
                         app.activityStarted,
-                        lazy { app.carDialVoiceOwner },
+                        lazy { app.voiceCallOwner },
                     )
                 }
             try {

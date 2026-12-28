@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Go Mode</string>
-    <string name="car_dial_channel_name">Écran d’appel</string>
-    <string name="car_dial_connected">Voix connectée</string>
-    <string name="car_dial_connecting">Connexion de la voix…</string>
-    <string name="car_dial_dismiss">Fermer</string>
-    <string name="car_dial_end">Arrêter la voix</string>
-    <string name="car_dial_failed_call">Impossible de démarrer l’appel.</string>
-    <string name="car_dial_failed_frontend">La page du service n’est pas prête.</string>
-    <string name="car_dial_failed_microphone">Microphone indisponible.</string>
-    <string name="car_dial_failed_service">Page du service indisponible.</string>
-    <string name="car_dial_failed_settings">Impossible de charger les paramètres.</string>
-    <string name="car_dial_failed_sign_in">La connexion au service n’est pas prête.</string>
-    <string name="car_dial_failed_speech_language">Langue de reconnaissance indisponible.</string>
-    <string name="car_dial_failed_tools">Outils du service indisponibles.</string>
-    <string name="car_dial_failed_voice">Échec de la connexion vocale.</string>
+    <string name="call_screen_channel_name">Écran d’appel</string>
+    <string name="call_screen_connected">Voix connectée</string>
+    <string name="call_screen_connecting">Connexion de la voix…</string>
+    <string name="call_screen_dismiss">Fermer</string>
+    <string name="call_screen_end">Arrêter la voix</string>
+    <string name="call_screen_failed_call">Impossible de démarrer l’appel.</string>
+    <string name="call_screen_failed_frontend">La page du service n’est pas prête.</string>
+    <string name="call_screen_failed_microphone">Microphone indisponible.</string>
+    <string name="call_screen_failed_service">Page du service indisponible.</string>
+    <string name="call_screen_failed_settings">Impossible de charger les paramètres.</string>
+    <string name="call_screen_failed_sign_in">La connexion au service n’est pas prête.</string>
+    <string name="call_screen_failed_speech_language">Langue de reconnaissance indisponible.</string>
+    <string name="call_screen_failed_tools">Outils du service indisponibles.</string>
+    <string name="call_screen_failed_voice">Échec de la connexion vocale.</string>
     <string name="glasses_auto_connect">Connexion automatique</string>
     <string name="glasses_battery_case">Étui %1$d %%</string>
     <string name="glasses_battery_case_title">Batterie de l’étui</string>

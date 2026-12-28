@@ -70,7 +70,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import com.fghbuild.gomode.GoModeApplication
-import com.fghbuild.gomode.LockedCarCall
+import com.fghbuild.gomode.LockedCall
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.english
 import com.fghbuild.gomode.errors.UserText
@@ -1457,8 +1457,8 @@ class VoicePanelTest {
         var ended = false
         composeRule.setContent {
             GoModeTheme {
-                LockedCarCall(
-                    state = CarDialVoiceState("call", "Example service", CarDialStatus.CONNECTED),
+                LockedCall(
+                    state = VoiceCallState("call", "Example service", VoiceCallStatus.CONNECTED),
                     voiceState = state.value,
                     audioProblem = null,
                     onSelectDevice = { requested = it },
@@ -1486,7 +1486,7 @@ class VoicePanelTest {
         }
         composeRule.onNodeWithTag("gomode-voice-audio-2").assertIsOn()
         composeRule.onNodeWithText("You: Switch to the car.").assertIsDisplayed()
-        composeRule.onNodeWithTag("car_dial_end").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("call_screen_end").assertIsDisplayed().performClick()
         assertTrue(ended)
     }
 

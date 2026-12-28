@@ -32,7 +32,7 @@ class LocalNetworkPermissionTest {
     @Test
     fun theShellAsksOnceWhenAServiceIsSavedAndItMayAsk() {
         render()
-        // Neither a shell without a service, nor one above keyguard or during a car call, asks.
+        // Neither a shell without a service, nor one above keyguard or during a voice call, asks.
         hasService.value = true
         composeRule.waitForIdle()
         assertNull(shadowOf(activity).lastRequestedPermission)

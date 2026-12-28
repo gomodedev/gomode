@@ -24,9 +24,9 @@ import java.time.Duration
 class VoiceStartupTimingTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun startupHeartbeatsExtendTheCarReadinessBudgetUntilReady() =
+    fun startupHeartbeatsExtendTheCallReadinessBudgetUntilReady() =
         runTest {
-            val timing = VoiceStartupTiming(VoiceStartupSource.CAR)
+            val timing = VoiceStartupTiming(VoiceStartupSource.DIAL)
             val state =
                 MutableStateFlow(
                     VoiceState(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting))),
@@ -47,7 +47,7 @@ class VoiceStartupTimingTest {
     @Test
     fun startupWithoutHeartbeatsTimesOutDespiteOtherStateUpdates() =
         runTest {
-            val timing = VoiceStartupTiming(VoiceStartupSource.CAR)
+            val timing = VoiceStartupTiming(VoiceStartupSource.DIAL)
             val state =
                 MutableStateFlow(
                     VoiceState(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting))),
@@ -66,7 +66,7 @@ class VoiceStartupTimingTest {
 
     @Test
     fun stageDurationsAndRemainingOverallBudgetUseMonotonicTime() {
-        val timing = VoiceStartupTiming(VoiceStartupSource.CAR)
+        val timing = VoiceStartupTiming(VoiceStartupSource.DIAL)
         timing.enter(VoiceStartupStage.MICROPHONE)
         ShadowSystemClock.advanceBy(Duration.ofMillis(7))
         timing.startDeadline(60_000)
@@ -89,7 +89,7 @@ class VoiceStartupTimingTest {
 
     @Test
     fun timeoutRetainsItsWaitStageAndLateCallbacksCannotReviveIt() {
-        val timing = VoiceStartupTiming(VoiceStartupSource.CAR)
+        val timing = VoiceStartupTiming(VoiceStartupSource.DIAL)
         timing.startDeadline(60_000)
         timing.enter(VoiceStartupStage.FRONTEND)
         ShadowSystemClock.advanceBy(Duration.ofMillis(60_001))

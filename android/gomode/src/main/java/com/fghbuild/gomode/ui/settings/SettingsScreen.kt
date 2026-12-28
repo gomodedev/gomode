@@ -226,7 +226,7 @@ internal fun SettingsScreen(
                 ) { value -> scope.launch { edits.setShowNotificationsOnGlasses(value) } }
             }
             HorizontalDivider()
-            CarDialSetting(settings, enabled = !voiceSessionActive)
+            DialSetting(settings, enabled = !voiceSessionActive)
             ListItem(
                 modifier =
                     Modifier.testTag("gomode-show-service-on-lock-screen").toggleable(
@@ -248,7 +248,7 @@ internal fun SettingsScreen(
             ) {
                 Text(stringResource(R.string.settings_show_service_on_lock_screen))
             }
-            CarCallerIDSetting(settings, enabled = !voiceSessionActive)
+            CarContactsSetting(settings, enabled = !voiceSessionActive)
             HorizontalDivider()
             NotificationsSetting(settings) { app, blocked ->
                 scope.launch { edits.setNotificationAppBlocked(app, blocked) }

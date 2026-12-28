@@ -50,7 +50,7 @@ private val PAIR =
     )
 
 /**
- * Takes the microphone foreground while visible, as a car call's screen does. Links fake Even G2 glasses
+ * Takes the microphone foreground while visible, as a voice call's screen does. Links fake Even G2 glasses
  * through the app's own glasses wiring while visible, as a user connect does, then finishes, so the scenario runs with no Activity and no instrumentation. It logs "SCENARIO <step>" under
  * [TAG] and waits for the host to create filesDir/locked-voice/<step>: "ready" once the host locked the
  * screen, "talking" once the host inspected the running call. It ends with "SCENARIO passed" or
@@ -60,7 +60,7 @@ class LockedVoiceScenarioActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val gateway = requireNotNull(intent.getStringExtra("gatewayBaseUrl")) { "gatewayBaseUrl is missing" }
-        // Asked while this Activity starts, so Android grants the microphone, as it does a car call's screen.
+        // Asked while this Activity starts, so Android grants the microphone, as it does a voice call's screen.
         val visible = VoiceForegroundLease(this)
         visible.start("Fixture") {
             Log.e(TAG, "SCENARIO failed", IllegalStateException("Android refused the visible Activity's microphone"))

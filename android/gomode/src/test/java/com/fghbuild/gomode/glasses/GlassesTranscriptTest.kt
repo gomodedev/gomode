@@ -858,15 +858,15 @@ class GlassesTranscriptTest {
         }
 
     @Test
-    fun aCarCallShowsOnlyItsFixedMessages() =
+    fun aCallShowsOnlyItsFixedMessages() =
         runTest {
             val issues = VoiceIssues()
             val shown = mutableListOf<String>()
             backgroundScope.launch { showVoiceIssues(issues.state, { englishResources }) { shown += it } }
-            issues.raise(VoiceIssueKey.CAR_GATEWAY, userText(R.string.voice_gateway_reported))
-            issues.raise(VoiceIssueKey.CAR_CONNECTION, userText(R.string.voice_connection_failed))
+            issues.raise(VoiceIssueKey.CALL_GATEWAY, userText(R.string.voice_gateway_reported))
+            issues.raise(VoiceIssueKey.CALL_CONNECTION, userText(R.string.voice_connection_failed))
             runCurrent()
-            issues.raise(VoiceIssueKey.CAR_AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
+            issues.raise(VoiceIssueKey.CALL_AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
             runCurrent()
             assertEquals(listOf("Could not switch the audio device."), shown)
         }

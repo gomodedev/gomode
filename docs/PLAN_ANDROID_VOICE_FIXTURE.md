@@ -20,6 +20,6 @@ service authorization and more text conversation frames.
 - **Depends on:** gateway-auth
 - **Scope:** The fixture's text session and an instrumented test: a second user
   message and a gateway `error` frame. Fixture tool calls already round-trip
-  through `/fixture/tool` in `CarDialInterceptionTest`.
+  through `/fixture/tool` in `DialInterceptionTest`.
 - **Verify:** Each case asserts the session's observed state, such as transcript
   entries or the error text, rather than that the app survived.

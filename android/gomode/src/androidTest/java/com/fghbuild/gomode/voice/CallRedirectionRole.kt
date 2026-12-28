@@ -1,4 +1,4 @@
-// Makes the app Android's call redirection app for one test, which car calls require.
+// Makes the app Android's call redirection app for one test, which dials to Go Mode require.
 package com.fghbuild.gomode.voice
 
 import android.app.role.RoleManager
@@ -12,7 +12,7 @@ internal fun RestoreRule.holdCallRedirectionRole(
     context: Context,
     device: UiDevice,
 ) {
-    val component = ComponentName(context, CarDialRedirectionService::class.java)
+    val component = ComponentName(context, DialRedirectionService::class.java)
     val originalEnabled = context.packageManager.getComponentEnabledSetting(component)
     val role = RoleManager.ROLE_CALL_REDIRECTION
     val previousHolders =

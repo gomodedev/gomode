@@ -105,7 +105,7 @@ class SettingsRepositoryTest {
             }
             val repository = open(store)
             val initial = repository.awaitSettings("initial slot migration") { it.loadState == SettingsLoadState.Ready }
-            assertEquals(mapOf("home" to 1, "work" to 2), initial.carCallerSlots)
+            assertEquals(mapOf("home" to 1, "work" to 2), initial.contactSlots)
             repository.updateService("home", "Renamed", "https://new.example")
             store.edit {
                 it[stringPreferencesKey("SERVICES")] =
@@ -115,7 +115,7 @@ class SettingsRepositoryTest {
                 open(store).awaitSettings("restored slot migration") {
                     it.loadState == SettingsLoadState.Ready
                 }
-            assertEquals(initial.carCallerSlots, restored.carCallerSlots)
+            assertEquals(initial.contactSlots, restored.contactSlots)
             assertEquals(listOf("work", "home"), restored.services.map { it.id })
         }
 
@@ -123,11 +123,11 @@ class SettingsRepositoryTest {
     fun `a removed server's slot goes to the next new server`() =
         runTest {
             val store = MemoryPreferences()
-            store.edit { it[stringPreferencesKey("CAR_CALLER_SLOTS")] = """{"removed":1}""" }
+            store.edit { it[stringPreferencesKey("CONTACT_SLOTS")] = """{"removed":1}""" }
             val repository = open(store)
             val id = repository.addService("New", "https://new.example")
-            val state = repository.awaitSettings("new server allocation") { id in it.carCallerSlots }
-            assertEquals(mapOf(id to 1), state.carCallerSlots)
+            val state = repository.awaitSettings("new server allocation") { id in it.contactSlots }
+            assertEquals(mapOf(id to 1), state.contactSlots)
         }
 
     @Test
@@ -145,8 +145,8 @@ class SettingsRepositoryTest {
                 repository.awaitSettings("server with exhausted registry") {
                     it.activeServiceId == id
                 }
-            assertEquals(99, state.carCallerSlots.size)
-            assertFalse(id in state.carCallerSlots)
+            assertEquals(99, state.contactSlots.size)
+            assertFalse(id in state.contactSlots)
             assertEquals("https://new.example", state.activeServiceURL)
         }
 
@@ -183,17 +183,17 @@ class SettingsRepositoryTest {
         }
 
     @Test
-    fun `removing the active service activates the first remaining one and frees its car slot`() =
+    fun `removing the active service activates the first remaining one and frees its contact slot`() =
         runTest {
             val repository = open()
             val first = repository.addService("First", "https://first.example")
             val second = repository.addService("Second", "https://second.example")
-            val slots = repository.awaitSettings("second active") { it.activeServiceId == second }.carCallerSlots
+            val slots = repository.awaitSettings("second active") { it.activeServiceId == second }.contactSlots
             repository.removeService(second)
             val state = repository.awaitSettings("second removed") { it.services.size == 1 }
             assertEquals(first, state.activeServiceId)
             assertEquals("https://first.example", state.activeServiceURL)
-            assertEquals(slots - second, state.carCallerSlots)
+            assertEquals(slots - second, state.contactSlots)
             repository.removeService(first)
             val empty = repository.awaitSettings("all removed") { it.services.isEmpty() }
             assertEquals("", empty.activeServiceURL)
@@ -348,16 +348,16 @@ class SettingsRepositoryTest {
             val rows =
                 listOf(
                     Row("SERVICES", """[{"label":"Home"}]""") {
-                        // No saved server keeps a car slot.
+                        // No saved server keeps a contact slot.
                         it.copy(
                             services = emptyList(),
                             activeServiceId = "",
                             activeServiceURL = "",
-                            carCallerSlots = emptyMap(),
+                            contactSlots = emptyMap(),
                         )
                     },
                     // Rebuilt from the saved servers.
-                    Row("CAR_CALLER_SLOTS", """{"home":1,"work":1}""") { it },
+                    Row("CONTACT_SLOTS", """{"home":1,"work":1}""") { it },
                     Row("EVEN_G2_PAIR", """{"id":"S110L"}""") { it.copy(glasses = null) },
                     Row("SPEAKING_VOICES", "invalid JSON") { it.copy(speakingVoices = emptyMap()) },
                     Row("SYNTHESIS_VOICES", """{"https://gw.example":"French"}""") {
@@ -452,14 +452,14 @@ class SettingsRepositoryTest {
             gatewayVoiceSetups = mapOf("https://gw.example" to GatewayVoiceSetup(separateStagesChoiceID = "remote")),
             speakingVoices = mapOf("https://gw.example" to mapOf("live" to "Kore")),
             synthesisVoices = mapOf("https://gw.example" to mapOf("kokoro" to "French")),
-            carCallerSlots = mapOf("home" to 1),
+            contactSlots = mapOf("home" to 1),
             loadState = SettingsLoadState.Ready,
         )
 
     // Saves a readable value for each JSON key.
     private fun saveValidSettings(prefs: MutablePreferences) {
         prefs[stringPreferencesKey("SERVICES")] = """[{"id":"home","label":"Home","url":"https://home.example"}]"""
-        prefs[stringPreferencesKey("CAR_CALLER_SLOTS")] = """{"home":1}"""
+        prefs[stringPreferencesKey("CONTACT_SLOTS")] = """{"home":1}"""
         prefs[stringPreferencesKey("GLASSES_KIND")] = "EVEN_G2"
         prefs[stringPreferencesKey("EVEN_G2_PAIR")] =
             """{"id":"S110L","left":{"address":"00:11:22:33:55:01","name":"Even G2_7_L_335501"},""" +
@@ -555,11 +555,11 @@ class SettingsRepositoryTest {
             var writes = 0
             store.beforeWrite = { writes++ }
             assertFormerSettingsRead(open(store).awaitSettings("migrated", loaded))
-            // One rewrite, then the car slot assignment.
+            // One rewrite, then the contact slot assignment.
             assertEquals(2, writes)
             val prefs = store.data.first()
             assertEquals(
-                setOf("VOICE_SETUP", "GATEWAY_VOICE_SETUPS", "LOCAL_LLM_MODEL", "CAR_CALLER_SLOTS"),
+                setOf("VOICE_SETUP", "GATEWAY_VOICE_SETUPS", "LOCAL_LLM_MODEL", "CONTACT_SLOTS"),
                 prefs.asMap().keys.mapTo(HashSet()) { it.name },
             )
             assertEquals("LFM_3_1_7B_64K", prefs[stringPreferencesKey("LOCAL_LLM_MODEL")])

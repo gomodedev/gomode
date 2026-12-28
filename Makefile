@@ -3,16 +3,16 @@
 .PHONY: android-e2e android-e2e-apks android-e2e-ci android-lint android-push android-sdk android-start-emulator android-stop-emulator android-test benchmark build custom-gcl fix frontend-build git-hooks help lint-variants screenshots-update test test-smoke upgrade verify
 
 ANDROID_LINT_TASKS := \
-	:car-dial-fixture:ktlintCheck \
+	:dial-fixture:ktlintCheck \
 	:even-g2-sdk:ktlintCheck \
 	:gomode:ktlintCheck \
 	:halo-sdk:ktlintCheck
 
 # Android lint needs compiled classes, so keep it with build-dependent checks.
 ANDROID_TEST_TASKS := \
-	:car-dial-fixture:assembleDebug \
-	:car-dial-fixture:assembleDebugAndroidTest \
-	:car-dial-fixture:lintDebug \
+	:dial-fixture:assembleDebug \
+	:dial-fixture:assembleDebugAndroidTest \
+	:dial-fixture:lintDebug \
 	:even-g2-sdk:assembleDebug \
 	:even-g2-sdk:assembleDebugAndroidTest \
 	:even-g2-sdk:createDebugUnitTestCoverageReport \
@@ -35,8 +35,8 @@ ANDROID_TEST_TASKS := \
 
 # The app and Telecom fixture APKs that android-e2e-ci installs.
 ANDROID_E2E_APK_TASKS := \
-	:car-dial-fixture:assembleDebug \
-	:car-dial-fixture:assembleDebugAndroidTest \
+	:dial-fixture:assembleDebug \
+	:dial-fixture:assembleDebugAndroidTest \
 	:gomode:assembleDebug \
 	:gomode:assembleDebugAndroidTest
 
@@ -122,7 +122,7 @@ fix: custom-gcl node_modules/.modules.yaml
 	@uv run --locked ruff format scripts >/dev/null
 	@files=$$(git ls-files '*.sh' 'scripts/hooks/*'); [ -z "$$files" ] || go tool shfmt -w $$files
 	@./scripts/android-checks.sh \
-		:car-dial-fixture:ktlintFormat \
+		:dial-fixture:ktlintFormat \
 		:even-g2-sdk:ktlintFormat \
 		:gomode:ktlintFormat \
 		:halo-sdk:ktlintFormat \

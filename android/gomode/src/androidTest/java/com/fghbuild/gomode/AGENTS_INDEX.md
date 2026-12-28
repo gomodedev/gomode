@@ -43,11 +43,11 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `notifications/NotificationCaptureTest.kt`: Grants notification access through the shell and checks capture follows the app blocklist and the grant.
 - `notifications/ShellNotifications.kt`: Posts and cancels notifications as com.android.shell, and grants Go Mode's notification listener, for emulator tests.
 - `service/ServiceResourcesContextTest.kt`: Exercises opaque server model context and native resource ownership through actual MCP reads.
-- `voice/CallRedirectionRole.kt`: Makes the app Android's call redirection app for one test, which car calls require.
-- `voice/CarCallerContactTest.kt`: Exercises batch car-contact import through Android's real Contacts app.
-- `voice/CarDialServerSwitchTest.kt`: Exercises car-owned conversations across services, live item focus withdrawal, and frontend tools.
+- `voice/CallRedirectionRole.kt`: Makes the app Android's call redirection app for one test, which dials to Go Mode require.
+- `voice/CarContactsTest.kt`: Exercises batch car-contact import through Android's real Contacts app.
 - `voice/ControlledLocalConversationTest.kt`: Controlled-inference emulator tests for one local conversation across retained servers and preparation focus changes.
 - `voice/ControlledRtcGateway.kt`: Controlled local WebRTC gateway for continuity tests using the production Android control WebSocket.
+- `voice/DialServerSwitchTest.kt`: Exercises call-owned conversations across services, live item focus withdrawal, and frontend tools.
 - `voice/GatewayAuthorizationTest.kt`: Emulator regressions for conversation authorization scoped to resolved MCP endpoints across page and catalog replacement.
 - `voice/GatewaySessionIntegrationTest.kt`: Exercises real WebRTC and text gateway sessions, network recovery, and Telecom with controlled server responses.
 - `voice/GlassesGestureNoticeTest.kt`: Checks the notices fake Even G2 glasses show: why a gesture's action cannot act, and voice errors.

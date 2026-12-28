@@ -6,7 +6,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `src/androidTest/java/com/fghbuild/gomode/AGENTS_INDEX.md`: Instrumented tests: WebView shell, frontend bridge, service catalog, glasses, models, voice, screenshots
 - `src/debug/java/com/fghbuild/gomode/glasses/LockedVoiceScenarioActivity.kt`: Drives the glasses voice gesture on a locked phone outside instrumentation, for scripts/android_e2e.py.
 - `src/main/java/com/fghbuild/gomode/GoModeApplication.kt`: Keeps native shell owners across Activity replacement without initializing unused owners during shutdown.
-- `src/main/java/com/fghbuild/gomode/MainActivity.kt`: Hosts the ordinary shell, authorized car calls, the glasses notification's Talk, and notification navigation.
+- `src/main/java/com/fghbuild/gomode/MainActivity.kt`: Hosts the ordinary shell, authorized voice calls, the glasses notification's Talk, and notification navigation.
 - `src/main/java/com/fghbuild/gomode/data/GlassesDevice.kt`: The glasses Go Mode connects to: a Halo by address, or an Even G2 pair by both arms.
 - `src/main/java/com/fghbuild/gomode/data/SettingsRepository.kt`: Persisted Go Mode service-instance settings backed by DataStore preferences.
 - `src/main/java/com/fghbuild/gomode/errors/Errors.kt`: Classifies a failure from its type, HTTP status, server error code, and Retry-After, never from its message.
@@ -16,7 +16,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `src/main/java/com/fghbuild/gomode/notifications/PhoneNotifications.kt`: Holds the active notifications of every unblocked app, in memory only, while notification access lasts.
 - `src/main/java/com/fghbuild/gomode/service/AGENTS_INDEX.md`: Service catalog: discovery, network monitor, alerts, model resources, credentials, voice tokens
 - `src/main/java/com/fghbuild/gomode/ui/AGENTS_INDEX.md`: Compose UI: app root, native settings, glasses screens, WebView shell, frontend preparation, theme
-- `src/main/java/com/fghbuild/gomode/voice/AGENTS_INDEX.md`: Voice sessions, gateway control, device speech, local LLM models, car dialing, tools, microphone, audio cues
+- `src/main/java/com/fghbuild/gomode/voice/AGENTS_INDEX.md`: Voice sessions, gateway control, device speech, local LLM models, dialing, tools, microphone, audio cues
 - `src/test/java/com/fghbuild/gomode/CoroutineDumpConfigurer.kt`: Lets a Robolectric test's runTest timeout print every live coroutine and where it suspended.
 - `src/test/java/com/fghbuild/gomode/EnglishText.kt`: Resolves UserText in the unit tests' default English resources, for assertions on what users read.
 - `src/test/java/com/fghbuild/gomode/LoadTolerantComposeRule.kt`: Robolectric Compose rule whose wall-time waits tolerate a starved host.
@@ -31,5 +31,5 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `src/test/java/com/fghbuild/gomode/notifications/StatusBarNotifications.kt`: Builds the StatusBarNotification Android would deliver for another app's post, for Robolectric tests.
 - `src/test/java/com/fghbuild/gomode/service/AGENTS_INDEX.md`: Service unit tests: catalog, monitor, network route, notifications, resources, settings, voice tokens
 - `src/test/java/com/fghbuild/gomode/ui/AGENTS_INDEX.md`: UI unit tests: app recovery, settings, WebView shell sessions, frontend voice tools, media permissions
-- `src/test/java/com/fghbuild/gomode/voice/AGENTS_INDEX.md`: Voice unit tests: sessions, car dialing, device speech, local models, MCP, microphone, WebRTC, tools
+- `src/test/java/com/fghbuild/gomode/voice/AGENTS_INDEX.md`: Voice unit tests: sessions, dialing, device speech, local models, MCP, microphone, WebRTC, tools
 - `src/testFixtures/java/com/fghbuild/gomode/AGENTS_INDEX.md`: Shared test fixtures: HTTP responses, memory preferences, catalog routing, frontend preparation, models

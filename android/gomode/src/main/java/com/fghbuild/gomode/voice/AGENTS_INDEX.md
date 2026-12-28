@@ -1,18 +1,17 @@
-# Voice sessions, gateway control, device speech, local LLM models, car dialing, tools, microphone, audio cues
+# Voice sessions, gateway control, device speech, local LLM models, dialing, tools, microphone, audio cues
 
 Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
 
 - `CallAudioRoute.kt`: Tells phone-played sounds whether Go Mode's call audio has reached the route Telecom chose.
-- `CarCallScreenAlert.kt`: Full-screen call notification that opens the car call screen over a locked, sleeping, or dreaming phone.
-- `CarCallerID.kt`: Stable Bluetooth call identifiers and display formatting for car contacts.
+- `CallScreen.kt`: Full-screen call notification that opens the call screen over a locked, sleeping, or dreaming phone.
 - `CarContactsProvider.kt`: Shares only exported car contact cards with Android's contact importer.
-- `CarDialRedirectionService.kt`: Starts native voice for exact server or last-server dials when the user enables call redirection.
-- `CarDialVoiceOwner.kt`: Owns system-dial requests, native startup, live voice context, and call lifetime across Activity replacement.
+- `ContactNumbers.kt`: Stable Bluetooth call identifiers and display formatting for car contacts.
 - `ControlChannel.kt`: The native end of a voice gateway control WebSocket: counts messages and resumes a dropped connection.
 - `ConversationVoiceSession.kt`: Joins a voice session to its VoiceConversation: attempts, tool dispatch, pending context, and teardown.
 - `DeviceSpeech.kt`: On-device speech recognition and synthesis for client-owned voice stages.
 - `DeviceSpeechTurns.kt`: Device speech parts shared by text and WebRTC sessions: streamed synthesis, thinking music, and recognition drafts.
 - `DeviceVoiceSession.kt`: Owns device speech and routes text turns to the selected local engine or voice gateway.
+- `DialRedirectionService.kt`: Starts native voice for exact server or last-server dials when the user enables call redirection.
 - `GatewayVoiceChoices.kt`: Discovers gateway voice choices, names a gateway request without an answer, and resolves the saved setup.
 - `GlassesVoiceOwner.kt`: Starts voice from the glasses' voice gesture while no Go Mode Activity is started, including on a locked phone.
 - `HuggingFaceModelRelease.kt`: Resolves a published Hugging Face file once and retains its immutable download pin across worker retries.
@@ -45,9 +44,10 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `ToolCallValidator.kt`: Validates native tool arguments against advertised JSON Schemas without changing values or fetching references.
 - `VoiceAudioSource.kt`: The PCM source voice hears: the phone microphone by default, or a stream such as glasses' microphones.
 - `VoiceCallController.kt`: Android Telecom self-managed call boundary for a voice session.
+- `VoiceCallOwner.kt`: Owns call requests from dials and the glasses, native startup, live voice context, and call lifetime across
 - `VoiceChime.kt`: Plays native voice-mode start and end notes, each as its event happens, on the glasses' buzzer or the phone.
 - `VoiceConversation.kt`: Owns voice conversation identities, scoped context streams, and gateway authorization.
-- `VoiceErrors.kt`: Fixed voice problems as UserText, so the shared constants that sessions and car calls compare stay one value.
+- `VoiceErrors.kt`: Fixed voice problems as UserText, so the shared constants that sessions and voice calls compare stay one value.
 - `VoiceIssueList.kt`: Renders voice problems as one line or a bulleted list beside one X that clears them all.
 - `VoiceIssues.kt`: Owns the Android voice problem list: one entry per source key, raised and resolved by its source.
 - `VoiceNetwork.kt`: Decides what a voice session's default network events mean, for both the WebRTC and the device speech session.

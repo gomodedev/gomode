@@ -43,10 +43,10 @@
 // An input the shown content does not take scrolls held text, a swipe as GlassesScroll maps it, or
 // does nothing, a nod or shake.
 //
-// A voice owner calls showVoiceTranscript for the session it owns; the shell and car-dial owners never
+// A voice owner calls showVoiceTranscript for the session it owns; the shell and call owners never
 // run active sessions at once. An idle session sends nothing, so it cannot clear the glasses while the
 // other owner's session runs. GlassesOwner calls showVoiceIssues on the shell's problem list, so the
-// wearer reads each problem the phone lists, of a car call only its fixed messages.
+// wearer reads each problem the phone lists, of a voice call only its fixed messages.
 package com.fghbuild.gomode.glasses
 
 import android.content.res.Resources
@@ -611,7 +611,7 @@ internal suspend fun showVoiceTranscript(
 /**
  * Passes the problems that the list of [issues] gains to [notify] as one notice, the current ones
  * included, so the glasses show what the phone lists; a notice replaces the one before it, so problems
- * gained together share it, one per line. A car call's problem shows only in a fixed message. A
+ * gained together share it, one per line. A voice call's problem shows only in a fixed message. A
  * problem raised again is a new occurrence and shows again; one that resolves, is dismissed, or is
  * only hidden while settings show it at its control sends nothing. Returns only when cancelled.
  */
@@ -623,7 +623,7 @@ internal suspend fun showVoiceIssues(
     // Ids of drawn problems that still exist, whether listed or not.
     var drawn = emptySet<Long>()
     issues.collect { state ->
-        val gained = state.listed.filter { it.id !in drawn && (!it.key.carCall || it.key.fixedMessage) }
+        val gained = state.listed.filter { it.id !in drawn && (!it.key.call || it.key.fixedMessage) }
         if (gained.isNotEmpty()) notify(gained.joinToString("\n") { it.message.resolve(resources()) })
         val current = drawn + gained.map { it.id }
         drawn = state.entries.mapNotNullTo(mutableSetOf()) { entry -> entry.id.takeIf { it in current } }

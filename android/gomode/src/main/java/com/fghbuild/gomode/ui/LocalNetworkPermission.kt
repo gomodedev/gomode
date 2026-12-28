@@ -4,7 +4,7 @@
 // through, not by its destination. A host on the Wi-Fi subnet was blocked through Wi-Fi and reachable with no grant
 // once a VPN route carried that subnet, and an app holding BLUETOOTH_CONNECT got the grant from a dialog that closed
 // with no input. Asking everyone once is simpler than predicting which destination needs it. The request shows only
-// while the shell is resumed, unlocked, and no car call starts or runs, so it never shows above keyguard. A refusal
+// while the shell is resumed, unlocked, and no voice call starts or runs, so it never shows above keyguard. A refusal
 // raises nothing by itself: a failure that happens while access is missing, that mayBeLocalNetworkBlock classifies as
 // one a grant may fix, and whose host resolves to a local network address (LocalNetworkAccess.mayBlock) carries a
 // hint, and ServiceShellOwner retries what failed once access is granted. Only a failure resolves the host. A LAN

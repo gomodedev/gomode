@@ -34,7 +34,7 @@ jobs:
             android/gomode/build/reports/lint-results-debug.xml
             android/gomode/build/reports/tests/
             android/gomode/build/test-results/
-            android/car-dial-fixture/build/reports/
+            android/dial-fixture/build/reports/
             android/evenG2/build/reports/tests/
             android/evenG2/build/test-results/
             android/halo/build/reports/tests/
@@ -60,7 +60,7 @@ jobs:
         with:
           name: android-e2e-apks
           path: |
-            android/car-dial-fixture/build/outputs/apk/
+            android/dial-fixture/build/outputs/apk/
             android/gomode/build/outputs/apk/
           if-no-files-found: error
           retention-days: 1

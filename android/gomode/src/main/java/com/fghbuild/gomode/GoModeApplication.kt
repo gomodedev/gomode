@@ -28,13 +28,13 @@ import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.service.LocalNetworkAccess
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.gomode.voice.CallAudioRoute
-import com.fghbuild.gomode.voice.CarDialVoiceOwner
 import com.fghbuild.gomode.voice.GlassesVoiceOwner
 import com.fghbuild.gomode.voice.LocalLlmEngine
 import com.fghbuild.gomode.voice.LocalModelDownloads
 import com.fghbuild.gomode.voice.LocalModelLoadDiagnostics
 import com.fghbuild.gomode.voice.LocalModelOwner
 import com.fghbuild.gomode.voice.VoiceAudioInput
+import com.fghbuild.gomode.voice.VoiceCallOwner
 import com.fghbuild.gomode.voice.VoiceChimes
 import com.fghbuild.gomode.voice.VoiceForegrounds
 import com.fghbuild.gomode.voice.VoiceIssues
@@ -161,9 +161,9 @@ class GoModeApplication :
     private val serviceShellOwnerDelegate =
         lazy { ServiceShellOwner(this, settingsRepository, ::connectedGlassesExtensions) }
     internal val serviceShellOwner by serviceShellOwnerDelegate
-    private val carDialVoiceOwnerDelegate =
+    private val voiceCallOwnerDelegate =
         lazy {
-            CarDialVoiceOwner(
+            VoiceCallOwner(
                 this,
                 settingsRepository,
                 localModelOwnerDelegate,
@@ -172,7 +172,7 @@ class GoModeApplication :
                 voiceIssues,
             )
         }
-    internal val carDialVoiceOwner by carDialVoiceOwnerDelegate
+    internal val voiceCallOwner by voiceCallOwnerDelegate
 
     private class Glasses(
         val owner: GlassesOwner,
@@ -239,7 +239,7 @@ class GoModeApplication :
             owner,
             voiceIssues,
             activityStarted,
-            carDialVoiceOwnerDelegate,
+            voiceCallOwnerDelegate,
         )
     }
 
@@ -265,7 +265,7 @@ class GoModeApplication :
 
     override fun onTerminate() {
         if (modelLoadDiagnosticsDelegate.isInitialized()) modelLoadDiagnostics.close()
-        if (carDialVoiceOwnerDelegate.isInitialized()) carDialVoiceOwner.close()
+        if (voiceCallOwnerDelegate.isInitialized()) voiceCallOwner.close()
         if (glassesDelegate.isInitialized()) glassesVoiceOwner.close()
         if (serviceShellOwnerDelegate.isInitialized()) serviceShellOwner.close()
         if (modelDownloadsDelegate.isInitialized()) modelDownloads.close()

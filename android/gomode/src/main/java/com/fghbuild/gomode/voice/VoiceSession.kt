@@ -427,7 +427,7 @@ internal class VoiceSession(
     /** True while Telecom owns the call; SCO teardown is then not a hang-up. */
     private var telecomCallActive = false
 
-    // Telecom reports hang-ups for a call it holds, including one that an owner such as a car dial
+    // Telecom reports hang-ups for a call it holds, including one that an owner such as a dial
     // registered before this session adopts it; Bluetooth audio teardowns then are not hang-ups.
     private val telecomOwnsCall get() = telecomCallActive || callController.isStarted
     private val microphoneMeter = RtcMicrophoneLevel()
@@ -2460,7 +2460,7 @@ data class VoiceState(
     val turnState: TurnState = TurnState.Idle,
     /**
      * Why the last attempt ended, set by setError and cleared when the next attempt starts or the
-     * session becomes ready. Startup timing and car calls read it as the attempt's outcome. No screen
+     * session becomes ready. Startup timing and voice calls read it as the attempt's outcome. No screen
      * shows it: the session raises the same text as the CONNECTION issue, which the list owns.
      */
     val failure: UserText? = null,

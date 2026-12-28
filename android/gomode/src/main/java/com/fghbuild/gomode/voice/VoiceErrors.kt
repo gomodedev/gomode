@@ -1,4 +1,4 @@
-// Fixed voice problems as UserText, so the shared constants that sessions and car calls compare stay one value.
+// Fixed voice problems as UserText, so the shared constants that sessions and voice calls compare stay one value.
 package com.fghbuild.gomode.voice
 
 import com.fghbuild.gomode.R

@@ -67,7 +67,7 @@ internal suspend fun prepareServiceMcp(
             glasses = glassesExtensions,
             bearerTokenProvider = credentials::bearerForRequest,
         )
-    // Stateless requests: one round trip instead of two, which a cold car dial on cellular pays in full.
+    // Stateless requests: one round trip instead of two, which a cold dial on cellular pays in full.
     val (discovery, tools) =
         coroutineScope {
             val discovery = async { client.serverDiscover(sessionID) }

@@ -336,7 +336,7 @@ internal class GlassesOwner(
     // Open inspectInputs handles; main thread only.
     private val inspections = MutableStateFlow(0)
 
-    // A manual or car voice observer can be replaced independently of the others.
+    // A manual or call voice observer can be replaced independently of the others.
     // Each observer's VoicePhase, for observers whose session is not off.
     private val activeVoiceObservers = MutableStateFlow(emptyMap<Any, VoicePhase>())
 
@@ -597,7 +597,7 @@ internal class GlassesOwner(
 
     /**
      * Offers each action to [owner]'s [handler] before [actions]; it returns whether it acted on the action.
-     * Work that outlives every Activity, such as a car call or voice started from the glasses, ends
+     * Work that outlives every Activity, such as a voice call or voice started from the glasses, ends
      * through it. Handlers see each action in the order their owners took them, until one acts. Null
      * removes [owner]'s handler.
      */

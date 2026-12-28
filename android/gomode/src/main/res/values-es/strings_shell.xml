@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Go Mode</string>
-    <string name="car_dial_channel_name">Pantalla de llamada</string>
-    <string name="car_dial_connected">Voz conectada</string>
-    <string name="car_dial_connecting">Conectando la voz…</string>
-    <string name="car_dial_dismiss">Cerrar</string>
-    <string name="car_dial_end">Finalizar la voz</string>
-    <string name="car_dial_failed_call">No se pudo iniciar la llamada.</string>
-    <string name="car_dial_failed_frontend">La página del servicio no está lista.</string>
-    <string name="car_dial_failed_microphone">Micrófono no disponible.</string>
-    <string name="car_dial_failed_service">Página del servicio no disponible.</string>
-    <string name="car_dial_failed_settings">No se pudieron cargar los ajustes.</string>
-    <string name="car_dial_failed_sign_in">El inicio de sesión no está listo.</string>
-    <string name="car_dial_failed_speech_language">Idioma de reconocimiento no disponible.</string>
-    <string name="car_dial_failed_tools">Herramientas del servicio no disponibles.</string>
-    <string name="car_dial_failed_voice">Error de conexión de voz.</string>
+    <string name="call_screen_channel_name">Pantalla de llamada</string>
+    <string name="call_screen_connected">Voz conectada</string>
+    <string name="call_screen_connecting">Conectando la voz…</string>
+    <string name="call_screen_dismiss">Cerrar</string>
+    <string name="call_screen_end">Finalizar la voz</string>
+    <string name="call_screen_failed_call">No se pudo iniciar la llamada.</string>
+    <string name="call_screen_failed_frontend">La página del servicio no está lista.</string>
+    <string name="call_screen_failed_microphone">Micrófono no disponible.</string>
+    <string name="call_screen_failed_service">Página del servicio no disponible.</string>
+    <string name="call_screen_failed_settings">No se pudieron cargar los ajustes.</string>
+    <string name="call_screen_failed_sign_in">El inicio de sesión no está listo.</string>
+    <string name="call_screen_failed_speech_language">Idioma de reconocimiento no disponible.</string>
+    <string name="call_screen_failed_tools">Herramientas del servicio no disponibles.</string>
+    <string name="call_screen_failed_voice">Error de conexión de voz.</string>
     <string name="glasses_auto_connect">Conexión automática</string>
     <string name="glasses_battery_case">Estuche %1$d %%</string>
     <string name="glasses_battery_case_title">Batería del estuche</string>

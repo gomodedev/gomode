@@ -20,10 +20,10 @@ internal data class CarContact(
 
 internal fun carContacts(settings: SettingsState): List<CarContact> =
     buildList {
-        add(CarContact("Go Mode", GO_MODE_CAR_NUMBER, "https://gomode.dev"))
+        add(CarContact("Go Mode", GO_MODE_NUMBER, "https://gomode.dev"))
         for (server in settings.services) {
-            val slot = settings.carCallerSlots[server.id] ?: continue
-            add(CarContact(server.label, carCallerNumber(slot), server.url))
+            val slot = settings.contactSlots[server.id] ?: continue
+            add(CarContact(server.label, contactNumber(slot), server.url))
         }
     }
 
@@ -51,7 +51,7 @@ internal suspend fun carContactsIntent(
                         .replace(";", "\\;")
                         .replace(",", "\\,")
                 writer.write("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:$escaped\r\nN:$escaped;;;;\r\n")
-                writer.write("TEL;TYPE=VOICE:${carNumberLabel(number)}\r\nNOTE:Created by Go Mode\r\n")
+                writer.write("TEL;TYPE=VOICE:${contactNumberLabel(number)}\r\nNOTE:Created by Go Mode\r\n")
                 // URL is a URI value; encode unsafe characters without changing its delimiters.
                 writer.write("URL:${Uri.encode(website, ":/?#[]@!$&'()*+,;=%")}\r\nEND:VCARD\r\n")
             }

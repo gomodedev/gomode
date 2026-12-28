@@ -113,7 +113,7 @@ internal class ServiceShellOwner(
     val localNetworkSuspects: StateFlow<Set<ServiceShellKey>> = mutableLocalNetworkSuspects.asStateFlow()
 
     /**
-     * Whether a car call or glasses voice start that failed gets the local network hint, by the rule of
+     * Whether a voice call or glasses voice start that failed gets the local network hint, by the rule of
      * [localNetworkSuspects]. A failure while the page loads, signs in, or prepares its tools or frontend
      * needs the page's own failure to qualify. A failure to connect to the voice gateway needs only the
      * gateway's host to qualify: voice sessions do not classify their errors, and the hint only names a

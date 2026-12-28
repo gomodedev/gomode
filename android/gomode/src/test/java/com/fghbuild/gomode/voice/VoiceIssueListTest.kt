@@ -113,7 +113,7 @@ class VoiceIssueListTest {
         issues.raise(VoiceIssueKey.CONNECTION, userText(R.string.voice_gateway_unreachable))
         issues.raise(VoiceIssueKey.GATEWAY, userText(R.string.voice_model_failed))
         issues.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
-        issues.raise(VoiceIssueKey.CAR_CALL, userText(R.string.voice_call_start_failed))
+        issues.raise(VoiceIssueKey.CALL, userText(R.string.voice_call_start_failed))
         showPanel()
         assertEquals(
             listOf(
@@ -181,7 +181,7 @@ class VoiceIssueListTest {
         issues.raise(VoiceIssueKey.CONNECTION, userText(R.string.voice_gateway_unreachable))
         showPanel()
         composeRule.onNodeWithTag("gomode-voice-issue-local-network").assertDoesNotExist()
-        issues.raise(VoiceIssueKey.CAR_CALL, userText(R.string.voice_setup_frontend_not_ready), localNetworkHint = true)
+        issues.raise(VoiceIssueKey.CALL, userText(R.string.voice_setup_frontend_not_ready), localNetworkHint = true)
         composeRule.waitForIdle()
         composeRule.onAllNodesWithTag("gomode-voice-issue-local-network").assertCountEquals(1)
         composeRule.onNodeWithTag("gomode-voice-issue-local-network").assertHasClickAction().performClick()
@@ -191,7 +191,7 @@ class VoiceIssueListTest {
     // Above keyguard the settings cannot open, so the shell passes no callback and the hint is plain text.
     @Test
     fun withoutACallbackTheHintOpensNothing() {
-        issues.raise(VoiceIssueKey.CAR_CALL, userText(R.string.voice_setup_frontend_not_ready), localNetworkHint = true)
+        issues.raise(VoiceIssueKey.CALL, userText(R.string.voice_setup_frontend_not_ready), localNetworkHint = true)
         showPanel(openAppSettings = false)
         composeRule.onNodeWithTag("gomode-voice-issue-message", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithTag("gomode-voice-issue-local-network").assertHasNoClickAction()

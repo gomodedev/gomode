@@ -132,13 +132,13 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
 
 APP_PACKAGE = "com.fghbuild.gomode"
 APP_RUNNER = APP_PACKAGE + ".test/" + APP_PACKAGE + ".GoModeTestRunner"
-TELECOM_PACKAGE = "com.fghbuild.gomode.cardialfixture"
+TELECOM_PACKAGE = "com.fghbuild.gomode.dialfixture"
 TELECOM_RUNNER = TELECOM_PACKAGE + ".test/androidx.test.runner.AndroidJUnitRunner"
 # The instrumentation sources of each --module that --class resolves simple class names against. Each
 # test class lives in a file of its name, in the directory of its package.
 TEST_SOURCES = {
     "app": ROOT / "android" / "gomode" / "src" / "androidTest" / "java",
-    "telecom": ROOT / "android" / "car-dial-fixture" / "src" / "androidTest" / "java",
+    "telecom": ROOT / "android" / "dial-fixture" / "src" / "androidTest" / "java",
 }
 EXCLUDED = [APP_PACKAGE + ".DocumentationCapture", APP_PACKAGE + ".ModelAcceptance"]
 RECORD_AUDIO = "android.permission.RECORD_AUDIO"
@@ -157,7 +157,7 @@ TEST_TIMEOUT_SECONDS = 300
 # A hang outside the test method, such as in a rule, escapes the runner's timeout. Past this
 # limit the script stops the instrumentation process and reports the running test.
 WATCHDOG_SECONDS = TEST_TIMEOUT_SECONDS + 60
-# How long the car-call tests wait for a freshly booted device to finish its startup work, and the idle CPU share
+# How long the dial tests wait for a freshly booted device to finish its startup work, and the idle CPU share
 # that ends the wait.
 IDLE_TIMEOUT_SECONDS = 120
 IDLE_CPU_FRACTION = 0.8
@@ -316,12 +316,12 @@ def wait_for_idle_device(adb: str, serial: str) -> None:
                 return
         previous = ticks
         time.sleep(1)
-    print(f"Device still busy after {IDLE_TIMEOUT_SECONDS}s; car-call tests may miss Telecom's deadline", flush=True)
+    print(f"Device still busy after {IDLE_TIMEOUT_SECONDS}s; dial tests may miss Telecom's deadline", flush=True)
 
 
 def prepare_apks(adb: str, serial: str, telecom: bool, verbose: bool, skip_build: bool) -> None:
     """Build unless skipped, then install each APK independently so completed installs survive retry."""
-    modules = ["gomode", "car-dial-fixture"] if telecom else ["gomode"]
+    modules = ["gomode", "dial-fixture"] if telecom else ["gomode"]
     apk_paths = [
         ROOT / "android" / path
         for module in modules
@@ -345,12 +345,12 @@ def prepare_apks(adb: str, serial: str, telecom: bool, verbose: bool, skip_build
         # Telecom's fixed five-second redirection deadline includes cold app startup.
         output = shell(adb, serial, "cmd", "package", "compile", "-m", "speed", "-f", APP_PACKAGE)
         if output != "Success":
-            raise RuntimeError(f"Could not compile the car-call APK: {output}")
+            raise RuntimeError(f"Could not compile the dial fixture APK: {output}")
         # A phone's first launch is never a dial: enabling dial-to-start requires opening the app. The first
         # launch after an install loads the app uncached, which alone took most of that deadline in CI.
         output = shell(adb, serial, "am", "start", "-W", "-n", APP_PACKAGE + "/.MainActivity")
         if "Status: ok" not in output:
-            raise RuntimeError(f"Could not open the app before the car-call tests: {output}")
+            raise RuntimeError(f"Could not open the app before the dial tests: {output}")
         shell(adb, serial, "am", "force-stop", APP_PACKAGE)
         # Startup work after a boot slowed the first dial past that deadline in CI.
         wait_for_idle_device(adb, serial)

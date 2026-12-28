@@ -108,7 +108,6 @@ import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.gomode.ui.web.ServiceShellState
 import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.WebShellScreen
-import com.fghbuild.gomode.voice.CarDialStatus
 import com.fghbuild.gomode.voice.DeviceVoiceSession
 import com.fghbuild.gomode.voice.LocalModelOwner
 import com.fghbuild.gomode.voice.LocalModelSelection
@@ -117,6 +116,7 @@ import com.fghbuild.gomode.voice.MicrophonePermissionRecovery
 import com.fghbuild.gomode.voice.ServiceReconnectDetail
 import com.fghbuild.gomode.voice.SpeechLanguageRecovery
 import com.fghbuild.gomode.voice.TelecomCallController
+import com.fghbuild.gomode.voice.VoiceCallStatus
 import com.fghbuild.gomode.voice.VoiceConnectStatus
 import com.fghbuild.gomode.voice.VoiceConversation
 import com.fghbuild.gomode.voice.VoiceIssueKey
@@ -150,7 +150,7 @@ import java.io.IOException
 import com.fghbuild.gomode.sdk.v1.Settings as ServiceSettings
 
 // How long a Talk request waits for the shell it opened to load before reporting why voice cannot start;
-// as long as a car call's startup.
+// as long as a voice call's startup.
 private const val TALK_READY_TIMEOUT_MS = 60_000L
 
 private enum class NativeScreen {
@@ -254,11 +254,11 @@ internal fun GoModeApp(
     val settingsRepository = shellOwner.settingsRepository
     shellOwner.start()
     val shellSnapshot by shellOwner.state.collectAsStateWithLifecycle()
-    val carVoiceOwner = (context.applicationContext as GoModeApplication).carDialVoiceOwner
+    val voiceCallOwner = (context.applicationContext as GoModeApplication).voiceCallOwner
     val voiceIssues = (context.applicationContext as GoModeApplication).voiceIssues
-    val carVoiceState by carVoiceOwner.state.collectAsStateWithLifecycle()
-    val carVoiceSession by carVoiceOwner.session.collectAsStateWithLifecycle()
-    val carVoiceBusy = carVoiceState.status.busy
+    val voiceCallState by voiceCallOwner.state.collectAsStateWithLifecycle()
+    val voiceCallSession by voiceCallOwner.session.collectAsStateWithLifecycle()
+    val voiceCallBusy = voiceCallState.status.busy
     LaunchedEffect(glassesOwner) { glassesOwner.start() }
     val glassesState by glassesOwner.state.collectAsStateWithLifecycle()
 
@@ -267,15 +267,15 @@ internal fun GoModeApp(
     val settingsEdits = rememberSettingsEdits(settingsRepository, settings)
     val settingsClient = remember { ServiceSettingsClient() }
     var activeNativeScreen by remember { mutableStateOf<NativeScreen?>(null) }
-    LaunchedEffect(carVoiceState.identity, carVoiceState.status) {
+    LaunchedEffect(voiceCallState.identity, voiceCallState.status) {
         // A warm shell can still be showing Settings when the native call returns to it.
-        if (carVoiceBusy) activeNativeScreen = null
+        if (voiceCallBusy) activeNativeScreen = null
     }
     LaunchedEffect(keyguardLocked) {
         if (keyguardLocked) activeNativeScreen = null
     }
-    LaunchedEffect(modelDownloadRequested, keyguardLocked, carVoiceBusy) {
-        if (modelDownloadRequested && !keyguardLocked && !carVoiceBusy) {
+    LaunchedEffect(modelDownloadRequested, keyguardLocked, voiceCallBusy) {
+        if (modelDownloadRequested && !keyguardLocked && !voiceCallBusy) {
             activeNativeScreen = NativeScreen.Settings
             onModelDownloadHandled()
         }
@@ -360,9 +360,9 @@ internal fun GoModeApp(
                 null
             }
         }
-    DisposableEffect(localModelOwner, localSelection, carVoiceBusy) {
-        if (!carVoiceBusy) localModelOwner.select(localSelection)
-        onDispose { if (!carVoiceBusy) localModelOwner.clearSelection(localSelection) }
+    DisposableEffect(localModelOwner, localSelection, voiceCallBusy) {
+        if (!voiceCallBusy) localModelOwner.select(localSelection)
+        onDispose { if (!voiceCallBusy) localModelOwner.clearSelection(localSelection) }
     }
     val localModelState by key(localModelOwner) { localModelOwner.state.collectAsStateWithLifecycle() }
     val voiceCallController =
@@ -411,7 +411,7 @@ internal fun GoModeApp(
                 )
             }
         }
-    // CarDialVoiceOwner feeds the glasses from its own session, including while this shell shows it.
+    // VoiceCallOwner feeds the glasses from its own session, including while this shell shows it.
     LaunchedEffect(manualVoiceSession, glassesOwner) {
         followCallOnGlasses(
             flowOf(manualVoiceSession),
@@ -420,14 +420,14 @@ internal fun GoModeApp(
         )
     }
     DisposableEffect(manualVoiceSession) {
-        carVoiceOwner.registerManualSession(manualVoiceSession)
+        voiceCallOwner.registerManualSession(manualVoiceSession)
         onDispose {
             manualStartup?.finish(VoiceStartupOutcome.CANCELED)
-            carVoiceOwner.unregisterManualSession(manualVoiceSession)
+            voiceCallOwner.unregisterManualSession(manualVoiceSession)
             manualVoiceSession.close()
         }
     }
-    val voiceSession = carVoiceSession ?: manualVoiceSession
+    val voiceSession = voiceCallSession ?: manualVoiceSession
     val deviceVoiceSession = voiceSession as? DeviceVoiceSession
     val speechLanguageState =
         deviceVoiceSession?.let { session ->
@@ -456,7 +456,7 @@ internal fun GoModeApp(
     val controllerState by key(voiceSession) { voiceSession.state.collectAsStateWithLifecycle() }
     val voiceState =
         when {
-            carVoiceBusy && carVoiceSession == null -> {
+            voiceCallBusy && voiceCallSession == null -> {
                 controllerState.copy(
                     connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting_voice)),
                 )
@@ -467,7 +467,7 @@ internal fun GoModeApp(
             }
         }
     val voiceIssuesState by voiceIssues.state.collectAsStateWithLifecycle()
-    // Above keyguard, only Go Mode's own messages show; provider text, a car call's included, waits for the unlock.
+    // Above keyguard, only Go Mode's own messages show; provider text, a voice call's included, waits for the unlock.
     val shownIssues = voiceIssuesState.listed.filter { !keyguardLocked || it.key.fixedMessage }
     LaunchedEffect(voiceState.connected) { shellOwner.setVoiceConnected(voiceState.connected) }
     val selectAudioDevice = rememberVoiceAudioSelection(voiceSession, settingsRepository)
@@ -537,7 +537,7 @@ internal fun GoModeApp(
             if (!granted && rationale) microphoneHadExplicitDenial = true
             if (granted) {
                 microphoneHadExplicitDenial = false
-                if (!carVoiceBusy &&
+                if (!voiceCallBusy &&
                     (localSelection != null || bearerStore.authReady.value) &&
                     (activeURL.isBlank() || serviceSession.isFrontendReady)
                 ) {
@@ -555,7 +555,7 @@ internal fun GoModeApp(
         .collectAsStateWithLifecycle()
     RequestLocalNetworkAccess(
         hasService = settings.services.isNotEmpty(),
-        canAsk = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && !keyguardLocked && !carVoiceBusy,
+        canAsk = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && !keyguardLocked && !voiceCallBusy,
     )
     val localNetworkSuspects by shellOwner.localNetworkSuspects.collectAsStateWithLifecycle()
     val networkAvailable = shellOwner.network.collectAsStateWithLifecycle().value != null
@@ -579,7 +579,7 @@ internal fun GoModeApp(
         ).takeIf { activeNativeScreen == null && activeURL.isNotBlank() }
     val voiceSessionActive = voiceState.active
     LaunchedEffect(voiceConversation, gatewayState, catalogState, activeKey, voiceState.connected) {
-        if (!carVoiceBusy && gatewayState != null) {
+        if (!voiceCallBusy && gatewayState != null) {
             if (voiceSession.conversationChanged()) {
                 voiceSession.endForSignInChange()
                 if (localSelection != null) localModelOwner.restartConversation()
@@ -597,7 +597,7 @@ internal fun GoModeApp(
                 shellRecovery == null &&
                 (notificationDestination == null || notificationDestination.source == activeKey),
         configuredServices = serviceKeys.toSet().takeIf { settings.loadState == SettingsLoadState.Ready },
-        voiceSessionActive = !carVoiceBusy && voiceSessionActive,
+        voiceSessionActive = !voiceCallBusy && voiceSessionActive,
         onVoiceNotification = { event ->
             val notification = event.notification
             val line = alertLine(notification.title, notification.text, notification.itemId)
@@ -615,7 +615,7 @@ internal fun GoModeApp(
         activeURL.isBlank() ||
             (frontendReady && authReady && webLoadState == WebShellLoadState.Ready)
     val voiceAvailable =
-        carVoiceBusy ||
+        voiceCallBusy ||
             voiceSessionActive ||
             (
                 frontendVoiceAvailable &&
@@ -630,7 +630,7 @@ internal fun GoModeApp(
         val timing = VoiceStartupTiming(VoiceStartupSource.MANUAL)
         manualStartup = timing
         activeNativeScreen = null
-        carVoiceOwner.cancel()
+        voiceCallOwner.cancel()
         (context.applicationContext as GoModeApplication).glassesVoiceOwner.end("on-screen voice")
         prepareAllPages = true
         // Manual starts are enabled only after these prerequisites.
@@ -660,13 +660,13 @@ internal fun GoModeApp(
             timing.finish(VoiceStartupOutcome.FAILED)
         }
     }
-    // Reads the car call's live state: a glasses gesture can end voice while this shell is stopped and its
+    // Reads the voice call's live state: a glasses gesture can end voice while this shell is stopped and its
     // composed state is stale.
     val disconnectVoice = { reason: String ->
         connectAfterMicPermission?.timing?.finish(VoiceStartupOutcome.CANCELED)
         connectAfterMicPermission = null
-        if (carVoiceOwner.state.value.status != CarDialStatus.IDLE) {
-            carVoiceOwner.cancel()
+        if (voiceCallOwner.state.value.status != VoiceCallStatus.IDLE) {
+            voiceCallOwner.cancel()
         } else {
             manualStartup?.finish(VoiceStartupOutcome.CANCELED)
             manualVoiceSession.disconnect(reason)
@@ -702,10 +702,10 @@ internal fun GoModeApp(
         }
     }
     val toggleVoice = {
-        // CarDialVoiceOwner takes the action that ends its call first, also while this shell is stopped.
+        // VoiceCallOwner takes the action that ends its call first, also while this shell is stopped.
         if (manualVoiceSession.state.value.started) disconnectVoice("glasses gesture") else startVoice()
     }
-    // CarDialVoiceOwner takes a mute of its call first.
+    // VoiceCallOwner takes a mute of its call first.
     val glassesAction = { action: GlassesAction ->
         when (action) {
             GlassesAction.TOGGLE_MUTE -> {
@@ -757,7 +757,7 @@ internal fun GoModeApp(
             lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
             snapshotFlow { currentTalkReady }.first { it }
         }
-        if (!currentVoiceSession.state.value.started && !carVoiceOwner.state.value.status.busy) currentStartVoice()
+        if (!currentVoiceSession.state.value.started && !voiceCallOwner.state.value.status.busy) currentStartVoice()
         onTalkHandled()
     }
     val density = LocalDensity.current
@@ -804,7 +804,7 @@ internal fun GoModeApp(
                     catalogState = catalogState,
                     onRetryService = serviceCatalog::retry,
                     onAuthInvalidated = {
-                        if (!carVoiceBusy && manualVoiceSession.conversationChanged()) {
+                        if (!voiceCallBusy && manualVoiceSession.conversationChanged()) {
                             manualVoiceSession.endForSignInChange()
                             if (localSelection != null) localModelOwner.restartConversation()
                         }
@@ -929,8 +929,8 @@ internal fun GoModeApp(
                     onOpenAppSettings = openAppSettings,
                     onDismissIssues = {
                         val keys = shownIssues.map { it.key }
-                        carVoiceOwner.dismissIssues(keys)
-                        if (carVoiceState.status == CarDialStatus.FAILED) carVoiceOwner.cancel()
+                        voiceCallOwner.dismissIssues(keys)
+                        if (voiceCallState.status == VoiceCallStatus.FAILED) voiceCallOwner.cancel()
                         voiceIssues.resolve(*keys.toTypedArray())
                     },
                     serviceReconnect =

@@ -116,7 +116,7 @@ class VoiceChimeTest {
         assertEquals(1, completed)
     }
 
-    // A glasses gesture or car dial announces its start before its session exists. Its session's start
+    // A glasses gesture or dial announces its start before its session exists. Its session's start
     // plays no second note; a start that fails before any session ends with the end notes.
     @Test
     fun anAnnouncedStartIsTakenOverByTheSessionOrEndedWhenAbandoned() {

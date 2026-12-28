@@ -154,7 +154,7 @@ internal class TelecomCallController(
     ): Boolean {
         if (!isSupported()) return false
         if (activeCall != 0L) {
-            // A car dial registers its call while its page and MCP tools prepare. Its voice controller
+            // A dial registers its call while its page and MCP tools prepare. Its voice controller
             // adopts that same call once Telecom accepted it, rather than making a second one.
             if (activeServerID != serverID || controlScope == null) return false
             disconnectCallback = onTelecomDisconnect
@@ -168,7 +168,7 @@ internal class TelecomCallController(
         activeServerID = serverID
         disconnectCallback = onTelecomDisconnect
         val ready = CompletableDeferred<Boolean>()
-        // Dispatched, though a cold car dial then queues addCall behind the call screen's creation, about
+        // Dispatched, though a cold dial then queues addCall behind the call screen's creation, about
         // 0.3 s on a Pixel 11 Pro with Android 17. Undispatched, the call sometimes reached Telecom before it
         // unbound the dialer from the cancelled attempt; the dialer stayed bound for the whole call, and
         // its call screen covered Go Mode's on a sleeping phone, which stopped the page.
@@ -183,7 +183,7 @@ internal class TelecomCallController(
                                     voiceCallAddress(
                                         serverID,
                                         (context.applicationContext as GoModeApplication)
-                                            .settingsRepository.settings.value.carCallerSlots,
+                                            .settingsRepository.settings.value.contactSlots,
                                     ),
                                 direction = CallAttributesCompat.DIRECTION_OUTGOING,
                                 callType = CallAttributesCompat.CALL_TYPE_AUDIO_CALL,

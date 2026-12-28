@@ -1210,9 +1210,9 @@ class GlassesOwnerTest {
             connectSavedGlasses()
             val halo = transport.halos.single()
             val manual = MutableStateFlow(false)
-            val car = MutableStateFlow(false)
+            val call = MutableStateFlow(false)
             backgroundScope.launch { owner.trackVoice(manual.map(::readyWhile)) }
-            backgroundScope.launch { owner.trackVoice(car.map(::readyWhile)) }
+            backgroundScope.launch { owner.trackVoice(call.map(::readyWhile)) }
             runCurrent()
             manual.value = true
             runCurrent()
@@ -1221,21 +1221,21 @@ class GlassesOwnerTest {
             assertEquals(Shown.Clear, halo.shown().last())
 
             val running = halo.messages.size
-            car.value = true
+            call.value = true
             finishGreeting()
             assertEquals(running, halo.messages.size)
 
             manual.value = false
             finishGreeting()
             assertEquals(running, halo.messages.size)
-            car.value = false
+            call.value = false
             runCurrent()
             assertNotEquals(Shown.Clear, halo.shown().last())
             finishGreeting()
             assertEquals(Shown.Clear, halo.shown().last())
 
             val ended = halo.messages.size
-            car.value = true
+            call.value = true
             runCurrent()
             assertNotEquals(ended, halo.messages.size)
         }

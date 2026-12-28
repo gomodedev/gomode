@@ -569,6 +569,13 @@
   that spreads Go Mode's `DeviceLoginMessages/fr`, `/de`, or `/es` gets them; a host with its own catalog adds
   `locale` and rewords both functions.
 
+- Android renames the settings and components that named only the car, since glasses start calls too. After
+  updating, enable **Dial from your car** again and reapply any change to the **Call screen** notification
+  channel. Go Mode assigns each service's contact number again, in the order the services are listed: compare
+  them under **Car contacts** with those in the phone's contacts, and create the contacts again if they differ.
+- The Android lock screen access warning reads "During calls, anyone can use your services without unlocking.":
+  it covers calls started from the glasses, not only from a car.
+
 ## Fixes
 
 - On Android 17, voice with the phone's speech recognition no longer sometimes restarts its connection while it
@@ -677,3 +684,6 @@
 
 - In `docs.gomode.dev/guide/android.md`, where it describes "Hey Even", add that stock firmware briefly shows its
   Even AI screen. Hold that sentence until a pair on stock firmware shows it.
+- In `docs.gomode.dev/guide/android.md`, under **Dial from your car**, "Show service on lock screen shows the hosted
+  service above the lock screen during car calls." becomes "... during calls, from a dial or the glasses.", and
+  "During a locked car call" becomes "During a call on a locked phone".

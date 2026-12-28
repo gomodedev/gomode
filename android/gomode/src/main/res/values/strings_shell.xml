@@ -1,21 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Go Mode</string>
-    <!-- car_dial_ strings show on the locked car call screen and its notification; car_dial_failed_ name what stopped the call. -->
-    <string name="car_dial_channel_name">Call screen</string>
-    <string name="car_dial_connected">Voice connected</string>
-    <string name="car_dial_connecting">Connecting voice…</string>
-    <string name="car_dial_dismiss">Dismiss</string>
-    <string name="car_dial_end">End voice</string>
-    <string name="car_dial_failed_call">Could not start the call.</string>
-    <string name="car_dial_failed_frontend">Frontend not ready.</string>
-    <string name="car_dial_failed_microphone">Microphone unavailable.</string>
-    <string name="car_dial_failed_service">Service page unavailable.</string>
-    <string name="car_dial_failed_settings">Could not load settings.</string>
-    <string name="car_dial_failed_sign_in">Sign-in not ready.</string>
-    <string name="car_dial_failed_speech_language">Speech language unavailable.</string>
-    <string name="car_dial_failed_tools">Service tools unavailable.</string>
-    <string name="car_dial_failed_voice">Voice connection failed.</string>
+    <!-- call_screen_ strings show on the locked call screen and its notification; call_screen_failed_ name what stopped the call. -->
+    <string name="call_screen_channel_name">Call screen</string>
+    <string name="call_screen_connected">Voice connected</string>
+    <string name="call_screen_connecting">Connecting voice…</string>
+    <string name="call_screen_dismiss">Dismiss</string>
+    <string name="call_screen_end">End voice</string>
+    <string name="call_screen_failed_call">Could not start the call.</string>
+    <string name="call_screen_failed_frontend">Frontend not ready.</string>
+    <string name="call_screen_failed_microphone">Microphone unavailable.</string>
+    <string name="call_screen_failed_service">Service page unavailable.</string>
+    <string name="call_screen_failed_settings">Could not load settings.</string>
+    <string name="call_screen_failed_sign_in">Sign-in not ready.</string>
+    <string name="call_screen_failed_speech_language">Speech language unavailable.</string>
+    <string name="call_screen_failed_tools">Service tools unavailable.</string>
+    <string name="call_screen_failed_voice">Voice connection failed.</string>
     <string name="glasses_auto_connect">Auto-connect</string>
     <!-- glasses_battery_ readings name a battery and its level in percent. -->
     <string name="glasses_battery_case">Case %1$d%%</string>
@@ -134,7 +134,7 @@
     <string name="glasses_transcript_user">You: %1$s</string>
     <!-- On the glasses screen when the user declines the companion association, or Android refuses it. -->
     <string name="glasses_wake_problem">These glasses reconnect only while Go Mode is open, since Android’s companion permission was not granted. To ask again, disconnect them and connect.</string>
-    <!-- Follows a service, voice, or car call failure while Android 17's local network access is missing. %1$s is local_network_hint_action. -->
+    <!-- Follows a service, voice, or call failure while Android 17's local network access is missing. %1$s is local_network_hint_action. -->
     <string name="local_network_hint">%1$s to reach this service on your local network.</string>
     <!-- Names Android's Nearby devices permission as Android's Settings names it. -->
     <string name="local_network_hint_action">Allow Nearby devices</string>
@@ -147,7 +147,7 @@
     <string name="service_readiness_reconnecting">Reconnecting</string>
     <string name="service_readiness_sign_in">Sign in to connect</string>
     <string name="service_readiness_unavailable">Unavailable</string>
-    <!-- Heads the audio device picker on the locked car call screen. -->
+    <!-- Heads the audio device picker on the locked call screen. -->
     <string name="shell_audio">Audio</string>
     <string name="shell_back">Back</string>
     <!-- shell_failed_ sentences name what failed; an error_ cause sentence may follow. -->

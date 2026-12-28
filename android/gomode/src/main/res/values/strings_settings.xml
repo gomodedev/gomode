@@ -11,21 +11,6 @@
     <!-- %1$s is a contact name, %2$s its phone number. -->
     <string name="settings_car_contact">%1$s: %2$s</string>
     <string name="settings_car_contacts">Car contacts</string>
-    <string name="settings_car_dial_add_service">Add a service first.</string>
-    <string name="settings_car_dial_allow_microphone">Allow microphone</string>
-    <string name="settings_car_dial_disable">Disable dial-to-start</string>
-    <string name="settings_car_dial_enable">Enable dial-to-start</string>
-    <string name="settings_car_dial_lost">Go Mode lost call redirection.</string>
-    <string name="settings_car_dial_microphone_denied">Allow the microphone in Android app settings.</string>
-    <string name="settings_car_dial_needs_microphone">Needs microphone access.</string>
-    <string name="settings_car_dial_no_chooser">Android could not open call-redirection selection.</string>
-    <string name="settings_car_dial_not_selected">Go Mode was not selected.</string>
-    <!-- Dial-to-start: dialing Go Mode's number from the car starts voice. -->
-    <string name="settings_car_dial_off">Dial-to-start is off.</string>
-    <string name="settings_car_dial_on">Dial-to-start is on.</string>
-    <string name="settings_car_dial_select_again">Select Go Mode again</string>
-    <string name="settings_car_dial_title">Dial from your car</string>
-    <string name="settings_car_dial_unavailable">Call redirection is unavailable on this phone.</string>
     <string name="settings_choices_awaiting_service">Voice choices load once Go Mode reaches the service.</string>
     <string name="settings_choices_loading">Loading voice choices…</string>
     <string name="settings_choices_retry">Retry loading voice choices</string>
@@ -66,6 +51,21 @@
     <string name="settings_diagnostics_peak_rss">Peak sampled RSS: %1$s</string>
     <string name="settings_diagnostics_ready">Ready</string>
     <string name="settings_diagnostics_show">Model load diagnostics</string>
+    <string name="settings_dial_add_service">Add a service first.</string>
+    <string name="settings_dial_allow_microphone">Allow microphone</string>
+    <string name="settings_dial_disable">Disable dial-to-start</string>
+    <string name="settings_dial_enable">Enable dial-to-start</string>
+    <string name="settings_dial_lost">Go Mode lost call redirection.</string>
+    <string name="settings_dial_microphone_denied">Allow the microphone in Android app settings.</string>
+    <string name="settings_dial_needs_microphone">Needs microphone access.</string>
+    <string name="settings_dial_no_chooser">Android could not open call-redirection selection.</string>
+    <string name="settings_dial_not_selected">Go Mode was not selected.</string>
+    <!-- Dial-to-start: dialing Go Mode's number from the car starts voice. -->
+    <string name="settings_dial_off">Dial-to-start is off.</string>
+    <string name="settings_dial_on">Dial-to-start is on.</string>
+    <string name="settings_dial_select_again">Select Go Mode again</string>
+    <string name="settings_dial_title">Dial from your car</string>
+    <string name="settings_dial_unavailable">Call redirection is unavailable on this phone.</string>
     <string name="settings_done">Done</string>
     <string name="settings_edit_service">Edit service</string>
     <string name="settings_end_session_to_change">End the voice session to change voice settings.</string>
@@ -100,7 +100,7 @@
     <string name="settings_local">Local</string>
     <!-- The speaking voice that the phone's text-to-speech engine picks. -->
     <string name="settings_local_default">Local default</string>
-    <string name="settings_lock_screen_warning">During car calls, anyone can use your services without unlocking.</string>
+    <string name="settings_lock_screen_warning">During calls, anyone can use your services without unlocking.</string>
     <string name="settings_manage_glasses">Manage glasses</string>
     <string name="settings_model">Model</string>
     <string name="settings_model_cancel">Cancel download</string>

@@ -30,13 +30,13 @@ import com.fghbuild.halo.msg.ClickType
 
 /** What a bound glasses gesture asks the shell to do. */
 internal enum class GlassesAction {
-    // Start voice unless voice or a car call starts or runs.
+    // Start voice unless voice or a call starts or runs.
     START_VOICE,
 
     // Mute the microphone of the running voice until unmuted, or unmute it.
     TOGGLE_MUTE,
 
-    // Start voice, or end the running voice or car call.
+    // Start voice, or end the running voice or call.
     TOGGLE_VOICE,
 }
 
@@ -118,7 +118,7 @@ internal fun haloAction(click: ClickType): GlassesAction? =
     if (click == ClickType.SINGLE) GlassesAction.TOGGLE_VOICE else null
 
 /**
- * Acts on [action] for a call that starts or runs, as the car call and the background glasses call do: the
+ * Acts on [action] for a call that starts or runs, as VoiceCallOwner and GlassesVoiceOwner do: the
  * voice toggle [end]s it, the start of voice does nothing, and the mute action toggles the microphone of its
  * [session], once it exists; a mute before then does nothing.
  */

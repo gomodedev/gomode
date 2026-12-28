@@ -1,4 +1,4 @@
-// Tests which services ServiceShellOwner marks for the local network hint, and the host a car call's gateway
+// Tests which services ServiceShellOwner marks for the local network hint, and the host a voice call's gateway
 // failure checks. Hosts are .local names or IP literals, and a fake settings client answers, so nothing looks up
 // DNS.
 package com.fghbuild.gomode.ui.web
@@ -90,7 +90,7 @@ class LocalNetworkSuspectsTest {
         assertFalse(runBlocking { access.mayBlock("http://203.0.113.1:8765/") })
     }
 
-    // A car call whose gateway fails checks the gateway's host, not the service's.
+    // A voice call whose gateway fails checks the gateway's host, not the service's.
     @Test
     fun aGatewayFailureChecksTheGatewayHost() {
         for ((gateway, expected) in listOf("http://192.168.1.5:9000" to true, "/" to false)) {

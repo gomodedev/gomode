@@ -32,7 +32,7 @@
 // - A full-screen CATEGORY_CALL CallStyle notification, posted from that background wake, woke the phone from
 //   its screensaver and opened an Activity above the lock screen, a background start that SystemUI allowed.
 //   The next AudioRecord peaked at 31702, and Telecom kept its delegation.
-// - Through CarDialVoiceOwner's call screen, "Hey Even" reached a connected session in 1.5 to 1.8 s, the reply
+// - Through VoiceCallOwner's call screen, "Hey Even" reached a connected session in 1.5 to 1.8 s, the reply
 //   played on the car, and both the car's hang-up and the glasses' double tap ended the call.
 // - Unlocked with another app in front, SystemUI showed that notification as a heads-up only, no Activity
 //   opened, and the call expired.
@@ -42,11 +42,11 @@
 // with gateway recognition only. It ends when voice stops hearing the glasses, so it never captures the phone
 // microphone, which Android would unsilence once an Activity starts, and it registers no Telecom call, which
 // unsilenced the microphone on the API 35 emulator. Like any session that starts hearing the glasses, it plays
-// nothing (VoiceAudioSource.kt). It shows nothing on the phone: as in car calls, hosted pages load in their
+// nothing (VoiceAudioSource.kt). It shows nothing on the phone: as in voice calls, hosted pages load in their
 // retained WebViews without pixels and stay behind the lock screen. The glasses show the transcript and take
 // nods, shakes, mute, and the gesture that ends the call. A session that the shell starts on screen replaces
 // it. While voice hears the phone because a Bluetooth voice device, such as a headset or a car, is connected,
-// CarDialVoiceOwner starts voice in a call instead, as for a car dial: the call screen gains the microphone,
+// VoiceCallOwner starts voice in a call instead, as for a dial: the call screen gains the microphone,
 // and the reply plays on the headset. Its full-screen call notification opens that screen over a locked or
 // dreaming phone, and this owner launches it over another app on an unlocked one. Android allows that launch
 // from the background only while Go Mode has a companion association (GlassesCompanion.kt) and targets API 37
@@ -56,7 +56,7 @@
 // delegation, so the call screen must start within Telecom's 5 s window.
 // Every other case keeps a notice on the glasses: no active service; voice hearing the phone without a
 // Bluetooth device, as with glasses that have no microphone or are off the head; and a call that
-// CarDialVoiceOwner refuses.
+// VoiceCallOwner refuses.
 package com.fghbuild.gomode.voice
 
 import android.Manifest
@@ -135,7 +135,7 @@ internal class GlassesVoiceOwner(
     private val issues: VoiceIssues,
     private val activityStarted: StateFlow<Boolean>,
     // Built at the first gesture that needs a call.
-    private val calls: Lazy<CarDialVoiceOwner>,
+    private val calls: Lazy<VoiceCallOwner>,
     // Unit tests pass a client that answers in test time.
     private val gatewayHTTPClient: OkHttpClient = voiceGatewayHTTPClient,
 ) : AutoCloseable {
@@ -185,7 +185,7 @@ internal class GlassesVoiceOwner(
         return true
     }
 
-    // Asks for a call to [server] and opens its call screen; returns whether CarDialVoiceOwner accepted it.
+    // Asks for a call to [server] and opens its call screen; returns whether VoiceCallOwner accepted it.
     private fun requestCall(server: ServiceInstance): Boolean {
         val identity = calls.value.request(server, VoiceCallOrigin.GLASSES)
         Log.i(GLASSES_LOG_TAG, "Glasses voice asks for a call: ${if (identity != null) "accepted" else "refused"}")

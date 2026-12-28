@@ -154,7 +154,7 @@ internal fun WebShellScreen(
 }
 
 // One actual page survives Activity replacement. Only an attached visible shell can
-// launch native prompts; background car tools use the same document without pixels.
+// launch native prompts; background call tools use the same document without pixels.
 // Hiding a page mutes it and stops its media capture; it also pauses the page, except one built to
 // replace a discarded page before it is first attached (see ServiceShellSession).
 @SuppressLint("SetJavaScriptEnabled")

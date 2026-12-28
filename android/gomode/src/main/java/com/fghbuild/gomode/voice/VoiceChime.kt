@@ -118,7 +118,7 @@ internal class VoiceModeChime(
  * Either way, a note completes after its duration. close() stops every note; each still releases its
  * track and runs its completion, so no session keeps audio focus.
  *
- * An owner that prepares before its session exists, such as a glasses gesture or a car dial, plays the
+ * An owner that prepares before its session exists, such as a glasses gesture or a dial, plays the
  * start command's note through [startRequested]; the session's own [VoiceChimeNote.CONNECTING] then
  * plays nothing. Notes start, release their track, and complete on the main thread; rendering,
  * building, and starting the track, which calls the audio server, run on backgroundDispatcher,

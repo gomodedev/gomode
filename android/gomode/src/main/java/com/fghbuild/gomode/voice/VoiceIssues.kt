@@ -16,11 +16,11 @@
 // derives a problem from state raises only when the message changes.
 //
 // GoModeApplication.voiceIssues is the shell's list: the shell's sessions, the settings screen, and
-// CarDialVoiceOwner raise into it, the voice panel shows it, and the glasses mirror it. Each key has
-// one writer. Each car call session raises into its own list, and CarDialVoiceOwner forwards it
-// under the CAR_ keys, so a shell session that starts or ends never resolves a car call's problem.
+// VoiceCallOwner raise into it, the voice panel shows it, and the glasses mirror it. Each key has
+// one writer. Each call session raises into its own list, and VoiceCallOwner forwards it
+// under the CALL_ keys, so a shell session that starts or ends never resolves a voice call's problem.
 // Provider text must not reach the glasses or a screen above keyguard: both show only fixedMessage
-// keys of a car call. The set of keys is closed, so the list is bounded.
+// keys of a voice call. The set of keys is closed, so the list is bounded.
 package com.fghbuild.gomode.voice
 
 import com.fghbuild.gomode.data.SpeakingVoiceOwner
@@ -35,31 +35,31 @@ import java.util.concurrent.atomic.AtomicLong
  * The source of a problem; for a settings field, the field. [settingsField] keys show at their
  * control while settings are shown. [fixedMessage] keys carry only Go Mode's own text and the user's
  * saved server labels, never a provider's or the platform's, so a surface above keyguard may show
- * them. [carCall] keys hold a car call's problems, which the glasses draw only when they are
+ * them. [call] keys hold a voice call's problems, which the glasses draw only when they are
  * [fixedMessage].
  */
 internal enum class VoiceIssueKey(
     val settingsField: Boolean = false,
     val fixedMessage: Boolean = false,
-    val carCall: Boolean = false,
+    val call: Boolean = false,
 ) {
     /** The call's audio route: a device that left, or a switch or listing that failed. */
     AUDIO_ROUTE(fixedMessage = true),
 
-    /** A car call that could not start, as CarDialFailure names it. */
-    CAR_CALL(fixedMessage = true, carCall = true),
+    /** A voice call that could not start, as VoiceCallFailure names it. */
+    CALL(fixedMessage = true, call = true),
 
-    /** The car call session's [AUDIO_ROUTE]. */
-    CAR_AUDIO_ROUTE(fixedMessage = true, carCall = true),
+    /** The call session's [AUDIO_ROUTE]. */
+    CALL_AUDIO_ROUTE(fixedMessage = true, call = true),
 
-    /** The car call session's [CONNECTION], in the provider's words. */
-    CAR_CONNECTION(carCall = true),
+    /** The call session's [CONNECTION], in the provider's words. */
+    CALL_CONNECTION(call = true),
 
-    /** The car call session's [GATEWAY], in the provider's words. */
-    CAR_GATEWAY(carCall = true),
+    /** The call session's [GATEWAY], in the provider's words. */
+    CALL_GATEWAY(call = true),
 
-    /** The car call session's [SERVER_NOT_READY]. */
-    CAR_SERVER_NOT_READY(fixedMessage = true, carCall = true),
+    /** The call session's [SERVER_NOT_READY]. */
+    CALL_SERVER_NOT_READY(fixedMessage = true, call = true),
 
     /** The failure that ended the session. */
     CONNECTION,

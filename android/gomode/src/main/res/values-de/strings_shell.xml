@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Go Mode</string>
-    <string name="car_dial_channel_name">Anrufbildschirm</string>
-    <string name="car_dial_connected">Sprachverbindung hergestellt</string>
-    <string name="car_dial_connecting">Sprachverbindung wird hergestellt…</string>
-    <string name="car_dial_dismiss">Schließen</string>
-    <string name="car_dial_end">Sprache beenden</string>
-    <string name="car_dial_failed_call">Der Anruf konnte nicht gestartet werden.</string>
-    <string name="car_dial_failed_frontend">Die Seite des Dienstes ist nicht bereit.</string>
-    <string name="car_dial_failed_microphone">Mikrofon nicht verfügbar.</string>
-    <string name="car_dial_failed_service">Seite des Dienstes nicht verfügbar.</string>
-    <string name="car_dial_failed_settings">Die Einstellungen konnten nicht geladen werden.</string>
-    <string name="car_dial_failed_sign_in">Die Anmeldung ist nicht bereit.</string>
-    <string name="car_dial_failed_speech_language">Sprache der Spracherkennung nicht verfügbar.</string>
-    <string name="car_dial_failed_tools">Werkzeuge des Dienstes nicht verfügbar.</string>
-    <string name="car_dial_failed_voice">Sprachverbindung fehlgeschlagen.</string>
+    <string name="call_screen_channel_name">Anrufbildschirm</string>
+    <string name="call_screen_connected">Sprachverbindung hergestellt</string>
+    <string name="call_screen_connecting">Sprachverbindung wird hergestellt…</string>
+    <string name="call_screen_dismiss">Schließen</string>
+    <string name="call_screen_end">Sprache beenden</string>
+    <string name="call_screen_failed_call">Der Anruf konnte nicht gestartet werden.</string>
+    <string name="call_screen_failed_frontend">Die Seite des Dienstes ist nicht bereit.</string>
+    <string name="call_screen_failed_microphone">Mikrofon nicht verfügbar.</string>
+    <string name="call_screen_failed_service">Seite des Dienstes nicht verfügbar.</string>
+    <string name="call_screen_failed_settings">Die Einstellungen konnten nicht geladen werden.</string>
+    <string name="call_screen_failed_sign_in">Die Anmeldung ist nicht bereit.</string>
+    <string name="call_screen_failed_speech_language">Sprache der Spracherkennung nicht verfügbar.</string>
+    <string name="call_screen_failed_tools">Werkzeuge des Dienstes nicht verfügbar.</string>
+    <string name="call_screen_failed_voice">Sprachverbindung fehlgeschlagen.</string>
     <string name="glasses_auto_connect">Automatisch verbinden</string>
     <string name="glasses_battery_case">Etui %1$d %%</string>
     <string name="glasses_battery_case_title">Akku des Etuis</string>

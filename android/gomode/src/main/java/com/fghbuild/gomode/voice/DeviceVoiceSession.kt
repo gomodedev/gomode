@@ -1280,7 +1280,7 @@ internal class DeviceVoiceSession(
         return attempt
     }
 
-    // An attempt also ends once the conversation's owner withdraws authority, as a car call does when its
+    // An attempt also ends once the conversation's owner withdraws authority, as a voice call does when its
     // page stops being ready.
     override fun ownsAttempt(attempt: Long): Boolean = super.ownsAttempt(attempt) && conversation.hasAuthority()
 }

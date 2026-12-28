@@ -7,10 +7,10 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `LocalNetworkPermission.kt`: Asks once for local network access on Android 17 and later, as soon as a service is saved.
 - `glasses/GlassesInputsScreen.kt`: Compose screen for trying glasses input: the latest gestures, mirrored on the glasses, a recording, and the sensors.
 - `glasses/GlassesScreen.kt`: Compose glasses screen: scans for Halo and Even G2, connects, forgets, and sets auto-connect through GlassesOwner.
-- `settings/CarCallerIDSetting.kt`: Imports the last-server and all saved-server Bluetooth contacts together.
-- `settings/CarDialSetting.kt`: Offers explicit system call-redirection selection and reports its current prerequisites.
+- `settings/CarContactsSetting.kt`: Imports the last-server and all saved-server Bluetooth contacts together.
 - `settings/DeviceSpeakingVoiceSetting.kt`: Local speaking-voice dropdown: the engine default first, then installed voices of the voice language.
 - `settings/DeviceSpeechRateSetting.kt`: Device speaking-speed dropdown with the web's speed steps and persistence errors.
+- `settings/DialSetting.kt`: Offers explicit system call-redirection selection and reports its current prerequisites.
 - `settings/ModelDownloadSetting.kt`: Shows local-model downloads, storage, confirmed deletion and load diagnostics in native settings.
 - `settings/ModelLoadDiagnosticsSetting.kt`: Discloses persisted model-load timing, sampled memory and correlated Android exit diagnostics.
 - `settings/NotificationsSetting.kt`: Shows notification access, opens Android's grant page, and picks the apps whose notifications Go Mode skips.

@@ -140,16 +140,16 @@ class VoiceSessionLifecycleTest {
             }
         }
 
-    // A shell session resolves its own route and gateway keys when it starts and ends, never a car call's.
+    // A shell session resolves its own route and gateway keys when it starts and ends, never a voice call's.
     @Test
-    fun aShellSessionThatStartsOrEndsKeepsACarCallsRouteProblem() =
+    fun aShellSessionThatStartsOrEndsKeepsACallsRouteProblem() =
         runTest {
             val shell = VoiceIssues()
             val call = VoiceIssues()
             val forwarding =
                 CoroutineScope(
                     Dispatchers.Unconfined,
-                ).launch { forwardCarIssues(MutableStateFlow(call), shell) }
+                ).launch { forwardCallIssues(MutableStateFlow(call), shell) }
             try {
                 call.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
                 val session = createCloudSession(settingsRepository(), issues = shell)
@@ -157,10 +157,10 @@ class VoiceSessionLifecycleTest {
                 session.close()
                 assertEquals(
                     userText(R.string.voice_audio_switch_failed),
-                    shell.state.value.message(VoiceIssueKey.CAR_AUDIO_ROUTE),
+                    shell.state.value.message(VoiceIssueKey.CALL_AUDIO_ROUTE),
                 )
                 call.resolve(VoiceIssueKey.AUDIO_ROUTE)
-                assertNull(shell.state.value.message(VoiceIssueKey.CAR_AUDIO_ROUTE))
+                assertNull(shell.state.value.message(VoiceIssueKey.CALL_AUDIO_ROUTE))
             } finally {
                 forwarding.cancel()
             }
@@ -650,13 +650,13 @@ class VoiceSessionLifecycleTest {
         }
 
     @Test
-    fun setupTimeoutSealsTheActualFailureCauseForCarAndManualObservers() =
+    fun setupTimeoutSealsTheActualFailureCauseForCallAndManualObservers() =
         runTest {
             Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-            for (source in listOf(VoiceStartupSource.CAR, VoiceStartupSource.MANUAL)) {
+            for (source in listOf(VoiceStartupSource.DIAL, VoiceStartupSource.MANUAL)) {
                 ShadowLog.clear()
                 val timing = VoiceStartupTiming(source)
-                if (source == VoiceStartupSource.CAR) timing.startDeadline(60_000)
+                if (source == VoiceStartupSource.DIAL) timing.startDeadline(60_000)
                 timing.enter(VoiceStartupStage.TRANSPORT)
                 val session =
                     createCloudSession(

@@ -655,10 +655,10 @@ class GlassesVoiceTranscriptTest {
         }
     }
 
-    // The car-dial owner feeds the glasses from the call it owns, on its own; Go Mode only hosts the page.
+    // The call owner feeds the glasses from the call it owns, on its own; Go Mode only hosts the page.
     @Test
-    fun aCarDialCallShowsItsTranscriptOnEvenG2AndDeclaresTheG2Display() =
-        connectedCarDialCall { call ->
+    fun aDialedCallShowsItsTranscriptOnEvenG2AndDeclaresTheG2Display() =
+        connectedCall { call ->
             val gateway = call.fixture.sessions.single()
             gateway.send(
                 """{"kind":"transcript.delta","speaker":"user","text":"What is the code word?"}""",
@@ -689,7 +689,7 @@ class GlassesVoiceTranscriptTest {
                     },
             )
 
-            composeRule.runOnUiThread { call.carDial.cancel() }
+            composeRule.runOnUiThread { call.callOwner.cancel() }
             composeRule.waitUntil(TIMEOUT_MS) { call.firmware.shownText() == "" }
             assertEquals(
                 GlassesLink.Connected(
@@ -706,19 +706,19 @@ class GlassesVoiceTranscriptTest {
 
     // Telecom owns a released call's hang-up, so the call outlives the shell; a double tap still ends it.
     @Test
-    fun aDoubleTapEndsACarDialCallThatOutlivesTheShell() =
-        connectedCarDialCall { call ->
+    fun aDoubleTapEndsADialedCallThatOutlivesTheShell() =
+        connectedCall { call ->
             releaseToShellAndUnmountIt(call)
             call.firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
-            composeRule.waitUntil(TIMEOUT_MS) { call.carDial.state.value.status == CarDialStatus.IDLE }
+            composeRule.waitUntil(TIMEOUT_MS) { call.callOwner.state.value.status == VoiceCallStatus.IDLE }
             composeRule.waitUntil(TIMEOUT_MS) { call.firmware.shownText() == "" }
         }
 
-    // Without the shell, nothing but the car-dial owner acts on the glasses: an action it left would
+    // Without the shell, nothing but the call owner acts on the glasses: an action it left would
     // say on the glasses that voice is off.
     @Test
-    fun onFaceclawFirmwareALongPressMutesACarDialCallThatOutlivesTheShell() =
-        connectedCarDialCall(revision = "Faceclaw/45") { call ->
+    fun onFaceclawFirmwareALongPressMutesADialedCallThatOutlivesTheShell() =
+        connectedCall(revision = "Faceclaw/45") { call ->
             releaseToShellAndUnmountIt(call)
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             call.firmware.systemInput(G2Side.RIGHT, G2InputEvent.LONG_PRESS, G2InputEvent.SOURCE_RIGHT_TEMPLE)
@@ -727,35 +727,35 @@ class GlassesVoiceTranscriptTest {
                     .lastOrNull()
                     ?.lines == listOf(context.getString(R.string.glasses_notice_muted))
             }
-            val voice = checkNotNull(call.carDial.session.value)
+            val voice = checkNotNull(call.callOwner.session.value)
             assertEquals(MicrophoneMode.MUTED, voice.state.value.microphoneMode)
-            assertEquals(CarDialStatus.CONNECTED, call.carDial.state.value.status)
+            assertEquals(VoiceCallStatus.CONNECTED, call.callOwner.state.value.status)
         }
 
     // Hands the call to the shell, as Telecom's released call does, then removes the shell.
-    private fun releaseToShellAndUnmountIt(call: CarDialCall) {
-        composeRule.runOnUiThread { check(call.carDial.releaseToShell(call.identity, call.activity)) }
+    private fun releaseToShellAndUnmountIt(call: ConnectedCall) {
+        composeRule.runOnUiThread { check(call.callOwner.releaseToShell(call.identity, call.activity)) }
         composeRule.runOnIdle { call.mounted.value = false }
         composeRule.waitForIdle()
-        assertEquals(CarDialStatus.CONNECTED, call.carDial.state.value.status)
+        assertEquals(VoiceCallStatus.CONNECTED, call.callOwner.state.value.status)
     }
 
-    private class CarDialCall(
+    private class ConnectedCall(
         val fixture: ServerVoiceSwitchTest.HostedVoiceFixture,
         val firmware: FakeG2Firmware,
         val glasses: GlassesOwner,
-        val carDial: CarDialVoiceOwner,
+        val callOwner: VoiceCallOwner,
         val identity: String,
         val activity: Any,
         // Whether GoModeApp, which hosts the service page, stays composed.
         val mounted: MutableState<Boolean>,
     )
 
-    // Connects a fake Even G2, starts a car-dial call to a hosted service, and runs [body] once it
+    // Connects a fake Even G2, starts a dialed call to a hosted service, and runs [body] once it
     // connects; the shell hosts the service page whose frontend the call waits for.
-    private fun connectedCarDialCall(
+    private fun connectedCall(
         revision: String? = null,
-        body: (CarDialCall) -> Unit,
+        body: (ConnectedCall) -> Unit,
     ) = runBlocking {
         MockWebServer().use { server ->
             val fixture = ServerVoiceSwitchTest.HostedVoiceFixture(bearer = false)
@@ -786,8 +786,8 @@ class GlassesVoiceTranscriptTest {
                 )
             val models = uninstalledLocalModels()
             val shellOwner = ServiceShellOwner(context, repository, glasses::connectedExtensions)
-            val carDial =
-                CarDialVoiceOwner(
+            val callOwner =
+                VoiceCallOwner(
                     context,
                     repository,
                     lazyOf(models),
@@ -813,18 +813,18 @@ class GlassesVoiceTranscriptTest {
                 val activity = Any()
                 val identity =
                     composeRule.runOnUiThread {
-                        val identity = requireNotNull(carDial.request(service, VoiceCallOrigin.DIAL))
-                        check(carDial.attach(identity, activity))
-                        carDial.start(identity, activity)
+                        val identity = requireNotNull(callOwner.request(service, VoiceCallOrigin.DIAL))
+                        check(callOwner.attach(identity, activity))
+                        callOwner.start(identity, activity)
                         identity
                     }
                 composeRule.waitUntil(TIMEOUT_MS) {
-                    fixture.sessions.size == 1 && carDial.state.value.status == CarDialStatus.CONNECTED
+                    fixture.sessions.size == 1 && callOwner.state.value.status == VoiceCallStatus.CONNECTED
                 }
-                body(CarDialCall(fixture, firmware, glasses, carDial, identity, activity, mounted))
+                body(ConnectedCall(fixture, firmware, glasses, callOwner, identity, activity, mounted))
             } finally {
                 composeRule.runOnUiThread {
-                    carDial.close()
+                    callOwner.close()
                     glassesScope.cancel()
                     shellOwner.close()
                 }
