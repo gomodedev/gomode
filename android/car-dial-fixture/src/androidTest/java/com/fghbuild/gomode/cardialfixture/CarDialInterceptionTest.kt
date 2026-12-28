@@ -72,6 +72,9 @@ class CarDialInterceptionTest {
     private var nativeOnboarding = false
     private var currentTestName = "unknown"
 
+    // Device changes that a test still has to undo, oldest first; guarded by itself.
+    private val restorations = mutableListOf<() -> Unit>()
+
     // Outside fixture setup/teardown: refused devices cannot reach either
     // setup mutations or teardown with snapshots that were never initialized.
     @get:Rule(order = 0)
@@ -170,6 +173,14 @@ class CarDialInterceptionTest {
 
     private fun tearDown() {
         if (!snapshotCaptured) return
+        val pending = synchronized(restorations) { restorations.reversed() }
+        val failures = pending.mapNotNull { runCatching { restoreOnce(it) }.exceptionOrNull() }
+        MultipleFailureException.assertEmpty(
+            failures + listOfNotNull(runCatching(::restoreFixture).exceptionOrNull()),
+        )
+    }
+
+    private fun restoreFixture() {
         if (hasFresh(By.text("Set as default"))) device.pressBack()
         shell("cmd role remove-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $APP")
         // Observe owner cancellation before restoring a previous role/component selection.
@@ -211,15 +222,32 @@ class CarDialInterceptionTest {
         assertTrue("Default dialer $dialer did not start", shell("pidof $dialer").isNotBlank())
     }
 
+    // Runs [block], then [restore]. A timed-out test leaves its thread, which can stay blocked in [block], and
+    // runs tearDown on another one; tearDown then restores in its place.
+    private fun restoringAfter(
+        restore: () -> Unit,
+        block: () -> Unit,
+    ) {
+        synchronized(restorations) { restorations += restore }
+        val scenario = runCatching(block)
+        val restoration = runCatching { restoreOnce(restore) }
+        // Report both failures if cleanup fails after the scenario already failed.
+        MultipleFailureException.assertEmpty(
+            listOfNotNull(scenario.exceptionOrNull(), restoration.exceptionOrNull()),
+        )
+    }
+
+    // Holds the lock while it restores, so that tearDown waits for a restoration that already runs.
+    private fun restoreOnce(restore: () -> Unit) =
+        synchronized(restorations) { if (restorations.remove(restore)) restore() }
+
     // Keeps the dialer's own call screen, which can turn the display on first, out of the way.
     private fun withoutDefaultDialer(block: () -> Unit) {
         val dialer = shell("cmd role get-role-holders ${RoleManager.ROLE_DIALER}").trim()
-        val disabled = shell("pm disable-user --user 0 $dialer")
-        try {
+        restoringAfter({ shell("pm enable $dialer") }) {
+            val disabled = shell("pm disable-user --user 0 $dialer")
             assertTrue(disabled, disabled.contains("disabled-user"))
             block()
-        } finally {
-            shell("pm enable $dialer")
         }
     }
 
@@ -1384,51 +1412,51 @@ class CarDialInterceptionTest {
         val disabled = shell("locksettings get-disabled").trim()
         val lockDelay = shell("settings get secure lock_screen_lock_after_timeout").trim()
         check(lockDelay == "null" || lockDelay.toLongOrNull() != null) { "Unexpected keyguard lock delay: $lockDelay" }
-        val scenario =
-            runCatching {
-                val pin = shell("locksettings set-pin $PROBE_PIN")
-                assertTrue(pin, pin.contains("set to"))
-                shell("locksettings set-disabled false")
-                // The fixture needs an immediately locked display, independent of
-                // Android's configured delay between sleeping and locking it.
-                val delay = shell("settings put secure lock_screen_lock_after_timeout 0")
-                assertTrue(delay, delay.isBlank())
-                device.sleep()
-                val keyguard = context.getSystemService(KeyguardManager::class.java)
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                while ((!keyguard.isDeviceSecure || !keyguard.isKeyguardLocked || device.isScreenOn) &&
-                    System.nanoTime() < deadline
-                ) {
-                    Thread.sleep(50)
-                }
-                assertTrue(
-                    "Fixture did not enter secure keyguard",
-                    keyguard.isDeviceSecure && keyguard.isKeyguardLocked,
-                )
-                assertFalse("Fixture display did not sleep", device.isScreenOn)
-                block()
-            }
-        if (scenario.isFailure) {
-            captureFailureDiagnostics("${currentTestName}_locked")
+        val restore = {
+            shell("locksettings clear --old $PROBE_PIN")
+            shell("locksettings set-disabled $disabled")
+            shell(
+                if (lockDelay == "null") {
+                    "settings delete secure lock_screen_lock_after_timeout"
+                } else {
+                    "settings put secure lock_screen_lock_after_timeout $lockDelay"
+                },
+            )
+            assertEquals(lockDelay, shell("settings get secure lock_screen_lock_after_timeout").trim())
+            wakeAndDismissKeyguard()
         }
-        val restoration =
-            runCatching {
-                shell("locksettings clear --old $PROBE_PIN")
-                shell("locksettings set-disabled $disabled")
-                shell(
-                    if (lockDelay == "null") {
-                        "settings delete secure lock_screen_lock_after_timeout"
-                    } else {
-                        "settings put secure lock_screen_lock_after_timeout $lockDelay"
-                    },
-                )
-                assertEquals(lockDelay, shell("settings get secure lock_screen_lock_after_timeout").trim())
-                wakeAndDismissKeyguard()
+        restoringAfter(restore) {
+            try {
+                enterSecureKeyguard()
+                block()
+            } catch (failure: Throwable) {
+                captureFailureDiagnostics("${currentTestName}_locked")
+                throw failure
             }
-        // Report both failures if cleanup fails after the scenario already failed.
-        MultipleFailureException.assertEmpty(
-            listOfNotNull(scenario.exceptionOrNull(), restoration.exceptionOrNull()),
+        }
+    }
+
+    private fun enterSecureKeyguard() {
+        val pin = shell("locksettings set-pin $PROBE_PIN")
+        assertTrue(pin, pin.contains("set to"))
+        shell("locksettings set-disabled false")
+        // The fixture needs an immediately locked display, independent of
+        // Android's configured delay between sleeping and locking it.
+        val delay = shell("settings put secure lock_screen_lock_after_timeout 0")
+        assertTrue(delay, delay.isBlank())
+        device.sleep()
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while ((!keyguard.isDeviceSecure || !keyguard.isKeyguardLocked || device.isScreenOn) &&
+            System.nanoTime() < deadline
+        ) {
+            Thread.sleep(50)
+        }
+        assertTrue(
+            "Fixture did not enter secure keyguard",
+            keyguard.isDeviceSecure && keyguard.isKeyguardLocked,
         )
+        assertFalse("Fixture display did not sleep", device.isScreenOn)
     }
 
     @Test

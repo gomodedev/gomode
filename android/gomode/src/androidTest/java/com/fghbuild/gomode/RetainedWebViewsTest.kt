@@ -4,6 +4,7 @@ package com.fghbuild.gomode
 import android.Manifest
 import android.app.KeyguardManager
 import android.net.Uri
+import android.os.SystemClock
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -47,6 +48,9 @@ class RetainedWebViewsTest {
 
     @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @get:Rule(order = 2)
+    val restore = RestoreRule()
 
     @Test
     fun hiddenPagePublishesAuthAndToolsWithoutTakingFocusOrOpeningDialogs() {
@@ -209,54 +213,53 @@ class RetainedWebViewsTest {
             waitForFixture(view)
             evaluate(view, "navigator.mediaDevices.getUserMedia({audio:true}).then(s => window.liveStream = s); true;")
             composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { evaluate(view, "Boolean(window.liveStream)") == "true" }
-            try {
-                composeRule.runOnUiThread { composeRule.activity.setShowWhenLocked(true) }
-                device.executeShellCommand("locksettings set-disabled false")
-                device.sleep()
+            restore.undoLater {
+                device.executeShellCommand("locksettings set-disabled $disabled")
                 device.wakeUp()
-                composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
-                    keyguard.isKeyguardLocked &&
-                        evaluate(view, "goModeHost.isPageVisible()") == "true" &&
-                        evaluate(view, "goModeHost.isMediaAllowed()") == "false"
+                device.executeShellCommand("wm dismiss-keyguard")
+                val deadline = SystemClock.elapsedRealtime() + GOMODE_DEFAULT_TIMEOUT_MS
+                while (keyguard.isKeyguardLocked) {
+                    check(SystemClock.elapsedRealtime() < deadline) { "The lock screen did not go" }
+                    Thread.sleep(50)
                 }
-                composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
-                    evaluate(view, "window.liveStream.getTracks().every(t => t.readyState === 'ended')") == "true"
-                }
-                var decision = "pending"
-                composeRule.runOnUiThread {
-                    requireNotNull(view.webChromeClient).onPermissionRequest(
-                        object : PermissionRequest() {
-                            override fun getOrigin(): Uri = Uri.parse(server.url("/").toString())
+            }
+            composeRule.runOnUiThread { composeRule.activity.setShowWhenLocked(true) }
+            device.executeShellCommand("locksettings set-disabled false")
+            device.sleep()
+            device.wakeUp()
+            composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
+                keyguard.isKeyguardLocked &&
+                    evaluate(view, "goModeHost.isPageVisible()") == "true" &&
+                    evaluate(view, "goModeHost.isMediaAllowed()") == "false"
+            }
+            composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
+                evaluate(view, "window.liveStream.getTracks().every(t => t.readyState === 'ended')") == "true"
+            }
+            var decision = "pending"
+            composeRule.runOnUiThread {
+                requireNotNull(view.webChromeClient).onPermissionRequest(
+                    object : PermissionRequest() {
+                        override fun getOrigin(): Uri = Uri.parse(server.url("/").toString())
 
-                            override fun getResources(): Array<String> = arrayOf(RESOURCE_AUDIO_CAPTURE)
+                        override fun getResources(): Array<String> = arrayOf(RESOURCE_AUDIO_CAPTURE)
 
-                            override fun grant(resources: Array<String>) {
-                                decision = "granted"
-                            }
+                        override fun grant(resources: Array<String>) {
+                            decision = "granted"
+                        }
 
-                            override fun deny() {
-                                decision = "denied"
-                            }
-                        },
-                    )
-                }
-                assertEquals("denied", decision)
-                evaluate(
-                    view,
-                    "navigator.mediaDevices.getUserMedia({audio:true}).catch(e => window.lockedError = e.name); true;",
+                        override fun deny() {
+                            decision = "denied"
+                        }
+                    },
                 )
-                composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
-                    evaluate(view, "window.lockedError === 'NotAllowedError'") == "true"
-                }
-            } finally {
-                try {
-                    device.executeShellCommand("locksettings set-disabled $disabled")
-                    device.wakeUp()
-                    device.executeShellCommand("wm dismiss-keyguard")
-                    composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { !keyguard.isKeyguardLocked }
-                } finally {
-                    composeRule.runOnUiThread { composeRule.activity.setShowWhenLocked(false) }
-                }
+            }
+            assertEquals("denied", decision)
+            evaluate(
+                view,
+                "navigator.mediaDevices.getUserMedia({audio:true}).catch(e => window.lockedError = e.name); true;",
+            )
+            composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
+                evaluate(view, "window.lockedError === 'NotAllowedError'") == "true"
             }
         }
     }

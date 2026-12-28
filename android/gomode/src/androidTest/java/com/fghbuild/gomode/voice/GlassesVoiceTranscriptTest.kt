@@ -2,9 +2,6 @@
 package com.fghbuild.gomode.voice
 
 import android.Manifest
-import android.app.role.RoleManager
-import android.content.ComponentName
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -34,6 +31,7 @@ import com.fghbuild.eveng2.testing.FakeG2Frame
 import com.fghbuild.eveng2.testing.fakeG2Scanner
 import com.fghbuild.gomode.LocalEmulatorOnly
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.RestoreRule
 import com.fghbuild.gomode.VOICE_LISTENING_TEXT
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
@@ -99,6 +97,9 @@ class GlassesVoiceTranscriptTest {
 
     @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @get:Rule(order = 2)
+    val restore = RestoreRule()
 
     @Test
     fun glassesShowTheDraftThenTheExchangeWithoutReasoningAndClearWhenVoiceEnds() =
@@ -795,19 +796,9 @@ class GlassesVoiceTranscriptTest {
                     VoiceIssues(),
                 )
             val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-            val role = RoleManager.ROLE_CALL_REDIRECTION
-            val previousHolders =
-                device.executeShellCommand("cmd role get-role-holders $role").lines().filter(String::isNotBlank)
-            val component = ComponentName(context, CarDialRedirectionService::class.java)
-            val originalEnabled = context.packageManager.getComponentEnabledSetting(component)
             val mounted = mutableStateOf(true)
             try {
-                context.packageManager.setComponentEnabledSetting(
-                    component,
-                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                    PackageManager.DONT_KILL_APP,
-                )
-                device.executeShellCommand("cmd role add-role-holder $role ${context.packageName}")
+                restore.holdCallRedirectionRole(context, device)
                 composeRule.runOnUiThread { glasses.connect(GlassesDevice.EvenG2(G2_PAIR)) }
                 withTimeout(TIMEOUT_MS) { glasses.state.first { it.link is GlassesLink.Connected } }
                 composeRule.setContent {
@@ -839,13 +830,6 @@ class GlassesVoiceTranscriptTest {
                 }
                 models.close()
                 fixture.close()
-                device.executeShellCommand("cmd role remove-role-holder $role ${context.packageName}")
-                previousHolders.forEach { device.executeShellCommand("cmd role add-role-holder $role $it") }
-                context.packageManager.setComponentEnabledSetting(
-                    component,
-                    originalEnabled,
-                    PackageManager.DONT_KILL_APP,
-                )
             }
         }
     }

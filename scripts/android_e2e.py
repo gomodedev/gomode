@@ -166,10 +166,13 @@ LOCKED_VOICE_NAME = APP_PACKAGE + ".glasses.LockedVoiceScenarioActivity#lockedVo
 LOCKED_VOICE_STEP = re.compile(r"GoModeLockedVoice: SCENARIO (ready|talking|passed|failed)$")
 LOCKED_VOICE_PIN = "1234"
 LOCKED_VOICE_TIMEOUT_SECONDS = 180
+SILENCE_TIMEOUT_SECONDS = 10
 # Where the app finds model weights; see selectedModelPaths in LocalLlmEngine.kt. Any file there
 # lets a test that selects the local language model load real weights.
 DEVICE_MODEL_DIRECTORY = "/data/local/tmp/llm"
 APP_MODEL_DIRECTORIES = ("no_backup/models", "files/models")
+# Logcat's default buffers, and the events buffer, whose wm_* lines record each Activity's pause, resume, and stop.
+LOGCAT = ("logcat", "-b", "main,system,crash,events")
 # Logcat lines of a LiteRT-LM model load; only LiteRtLmRunner records LocalModelLoad diagnostics.
 MODEL_LOAD = re.compile(r"LocalModelLoad: local_load |liblitertlm_jni\.so|Initialized Google AI Edge LiteRT-LM")
 # AndroidJUnitRunner's status codes for an error and a failure. The watchdog and the locked-voice
@@ -499,10 +502,10 @@ def instrument(
             clear_device_external_files(adb, serial, target)
             # The ring buffer holds seconds of a loaded emulator; stream the whole run so a
             # failure in an early test keeps its evidence.
-            shell(adb, serial, "logcat", "-c")
+            shell(adb, serial, *LOGCAT, "-c")
             logcat = stack.enter_context((results / f"{name}-logcat.log").open("w"))
             reader = subprocess.Popen(
-                [adb, "-s", serial, "logcat", "-v", "threadtime"], stdout=logcat, stderr=subprocess.STDOUT
+                [adb, "-s", serial, *LOGCAT, "-v", "threadtime"], stdout=logcat, stderr=subprocess.STDOUT
             )
             stack.callback(reader.wait)
             stack.callback(reader.terminate)
@@ -663,7 +666,16 @@ def locked_voice_check(adb: str, serial: str, results: pathlib.Path, step: str) 
     if uid is None:
         raise RuntimeError("Could not read the app's uid")
     window = shell(adb, serial, "dumpsys", "window")
-    audio = shell(adb, serial, "dumpsys", "audio")
+    # At talking, Android silences the background call's phone recorder; see RtcStreamCapture.kt. It did so
+    # about 3.4 s after the recorder started, which can be after the call reaches talking.
+    deadline = time.monotonic() + SILENCE_TIMEOUT_SECONDS
+    while True:
+        audio = shell(adb, serial, "dumpsys", "audio")
+        recorders = [line for line in audio.splitlines() if f"uid:{uid[1]} " in line and "silenced:" in line]
+        silenced = bool(recorders) and all("silenced:true" in line for line in recorders)
+        if step != "talking" or silenced or time.monotonic() >= deadline:
+            break
+        time.sleep(0.2)
     services = shell(adb, serial, "dumpsys", "activity", "services", APP_PACKAGE)
     processes = shell(adb, serial, "dumpsys", "activity", "processes", APP_PACKAGE)
     dumps = (("window", window), ("audio", audio), ("services", services), ("processes", processes))
@@ -674,11 +686,8 @@ def locked_voice_check(adb: str, serial: str, results: pathlib.Path, step: str) 
     # At ready, the scenario still holds the microphone service it took while visible, and checks it itself.
     if step != "ready" and "VoiceService" in services:
         raise RuntimeError(f"VoiceService runs at {step}")
-    if step == "talking":
-        # Android opens the background call's phone recorder silenced; see RtcStreamCapture.kt.
-        recorders = [line for line in audio.splitlines() if f"uid:{uid[1]} " in line and "silenced:" in line]
-        if not recorders or any("silenced:true" not in line for line in recorders):
-            raise RuntimeError(f"The call's phone recorder is not silenced: {recorders}")
+    if step == "talking" and not silenced:
+        raise RuntimeError(f"The call's phone recorder is not silenced: {recorders}")
 
 
 def run_locked_voice(adb: str, serial: str, results: pathlib.Path, gateway: int) -> InstrumentationResult:
@@ -691,11 +700,11 @@ def run_locked_voice(adb: str, serial: str, results: pathlib.Path, gateway: int)
         for permission in ("BLUETOOTH_CONNECT", "POST_NOTIFICATIONS", "RECORD_AUDIO", "ACCESS_LOCAL_NETWORK"):
             shell(adb, serial, "pm", "grant", APP_PACKAGE, "android.permission." + permission)
         unlock_screen(adb, serial)
-        shell(adb, serial, "logcat", "-c")
+        shell(adb, serial, *LOGCAT, "-c")
         with (
             logcat_path.open("w") as logcat,
             subprocess.Popen(
-                [adb, "-s", serial, "logcat", "-v", "threadtime"], stdout=logcat, stderr=subprocess.STDOUT
+                [adb, "-s", serial, *LOGCAT, "-v", "threadtime"], stdout=logcat, stderr=subprocess.STDOUT
             ) as reader,
         ):
             try:

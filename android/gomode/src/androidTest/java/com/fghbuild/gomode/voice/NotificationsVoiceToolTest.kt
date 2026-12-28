@@ -53,8 +53,9 @@ class NotificationsVoiceToolTest {
     @After
     fun tearDown() {
         ShellNotifications.disallowListener()
-        ShellNotifications.cancelAll()
         ShellNotifications.block(false)
+        // Last: it throws when a notification stays.
+        ShellNotifications.cancelAll()
     }
 
     @Test

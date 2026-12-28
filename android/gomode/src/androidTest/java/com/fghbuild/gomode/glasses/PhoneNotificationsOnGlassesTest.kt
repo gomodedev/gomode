@@ -73,9 +73,10 @@ class PhoneNotificationsOnGlassesTest {
     @After
     fun tearDown() {
         disallowListener()
-        cancelAll()
         block(false)
         setting(true)
+        // Last: it throws when a notification stays.
+        cancelAll()
     }
 
     @Test

@@ -42,6 +42,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
@@ -52,6 +53,9 @@ import java.util.regex.Pattern
 
 @RunWith(AndroidJUnit4::class)
 class WebShellSmokeTest : GoModeE2eTestBase() {
+    @get:Rule(order = 4)
+    val restore = RestoreRule()
+
     // The real prompt pauses the Activity and answers before it resumes; the page stays visible under it.
     // The emulator camera cannot open in WebView, so the microphone covers the shared camera and
     // microphone path.
@@ -215,40 +219,37 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
         check(original in setOf("auto", "custom_bedtime", "custom_schedule", "no", "yes")) {
             "Unexpected night mode: $original"
         }
-        try {
-            device.executeShellCommand("cmd uimode night no")
-            openWebShell()
-            waitForHostedFrontend()
-            waitForDom("the hosted light palette is applied") {
-                "getComputedStyle(document.documentElement).backgroundColor === 'rgb(242, 246, 243)'"
-            }
-            tapDomElement("#save-note")
-            waitForText("Saved to your field notes.")
-
-            device.executeShellCommand("cmd uimode night yes")
-            waitForHostedFrontend()
-            waitForDom("the hosted dark palette is applied") {
-                "getComputedStyle(document.documentElement).backgroundColor === 'rgb(16, 27, 27)'"
-            }
-            composeRule.onNodeWithTag("gomode-web-open-settings").performClick()
-            composeRule.onNodeWithTag("gomode-settings").assertExists()
-            device.executeShellCommand("cmd uimode night no")
-            composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
-                composeRule.runOnUiThread {
-                    val mode = composeRule.activity.resources.configuration.uiMode
-                    mode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_NO
-                }
-            }
-            composeRule.onNodeWithTag("gomode-settings").assertExists()
-            pressActivityBack()
-            waitForHostedFrontend()
-            waitForDom("the retained page returns to the hosted light palette") {
-                "getComputedStyle(document.documentElement).backgroundColor === 'rgb(242, 246, 243)'"
-            }
-            assertEquals("\"Saved to your field notes.\"", js("document.querySelector('#note-status').textContent"))
-        } finally {
-            device.executeShellCommand("cmd uimode night $original")
+        restore.undoLater { device.executeShellCommand("cmd uimode night $original") }
+        device.executeShellCommand("cmd uimode night no")
+        openWebShell()
+        waitForHostedFrontend()
+        waitForDom("the hosted light palette is applied") {
+            "getComputedStyle(document.documentElement).backgroundColor === 'rgb(242, 246, 243)'"
         }
+        tapDomElement("#save-note")
+        waitForText("Saved to your field notes.")
+
+        device.executeShellCommand("cmd uimode night yes")
+        waitForHostedFrontend()
+        waitForDom("the hosted dark palette is applied") {
+            "getComputedStyle(document.documentElement).backgroundColor === 'rgb(16, 27, 27)'"
+        }
+        composeRule.onNodeWithTag("gomode-web-open-settings").performClick()
+        composeRule.onNodeWithTag("gomode-settings").assertExists()
+        device.executeShellCommand("cmd uimode night no")
+        composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
+            composeRule.runOnUiThread {
+                val mode = composeRule.activity.resources.configuration.uiMode
+                mode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_NO
+            }
+        }
+        composeRule.onNodeWithTag("gomode-settings").assertExists()
+        pressActivityBack()
+        waitForHostedFrontend()
+        waitForDom("the retained page returns to the hosted light palette") {
+            "getComputedStyle(document.documentElement).backgroundColor === 'rgb(242, 246, 243)'"
+        }
+        assertEquals("\"Saved to your field notes.\"", js("document.querySelector('#note-status').textContent"))
     }
 
     @Test

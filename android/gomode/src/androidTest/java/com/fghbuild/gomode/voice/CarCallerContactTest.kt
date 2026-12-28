@@ -23,6 +23,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
+import com.fghbuild.gomode.RestoreRule
 import com.fghbuild.gomode.awaitTouchable
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsLoadState
@@ -35,8 +36,11 @@ import org.junit.Test
 import java.util.UUID
 
 class CarCallerContactTest {
-    @get:Rule
+    @get:Rule(order = 0)
     val composeRule = createComposeRule()
+
+    @get:Rule(order = 1)
+    val restore = RestoreRule()
 
     @Test
     fun oneButtonImportsGenericAndEverySavedServerContact() {
@@ -78,80 +82,7 @@ class CarCallerContactTest {
             .onNodeWithText(
                 "${second.label}: +1-867-555-0199",
             ).assertTextEquals("${second.label}: +1-867-555-0199")
-        try {
-            composeRule.onNodeWithTag("gomode-car-create-contacts").performClick()
-            // Some Contacts apps confirm the destination account before importing.
-            // Keep queued launch work moving while polling the external Contacts app.
-            val deadline = System.currentTimeMillis() + 20_000
-            while (saved.size < expected.size && System.currentTimeMillis() < deadline) {
-                composeRule.mainClock.advanceTimeByFrame()
-                clickExternalAction(device, instrumentation.uiAutomation, By.text("Import"))
-                clickExternalAction(device, instrumentation.uiAutomation, By.text("Device"))
-                clickExternalAction(
-                    device,
-                    instrumentation.uiAutomation,
-                    By.res("com.android.permissioncontroller", "permission_allow_button"),
-                )
-                instrumentation.uiAutomation.adoptShellPermissionIdentity(android.Manifest.permission.READ_CONTACTS)
-                try {
-                    resolver
-                        .query(
-                            Phone.CONTENT_URI,
-                            arrayOf(Phone.NUMBER, Phone.DISPLAY_NAME, Phone.RAW_CONTACT_ID),
-                            null,
-                            null,
-                            null,
-                        ).use { cursor ->
-                            while (cursor != null && cursor.moveToNext()) {
-                                if (cursor.getLong(2) !in existing) {
-                                    val number = PhoneNumberUtils.stripSeparators(cursor.getString(0))
-                                    saved[number] = cursor.getString(1)
-                                    importedIDs[number] = cursor.getLong(2)
-                                }
-                            }
-                        }
-                } finally {
-                    instrumentation.uiAutomation.dropShellPermissionIdentity()
-                }
-                if (saved.size < expected.size) Thread.sleep(100)
-            }
-            assertEquals(expected, saved)
-            val websites =
-                mapOf(
-                    "+18675550100" to "https://gomode.dev",
-                    "+18675550101" to "https://first.example/path?a=1&b=2",
-                    "+18675550199" to "https://second.example",
-                )
-            instrumentation.uiAutomation.adoptShellPermissionIdentity(android.Manifest.permission.READ_CONTACTS)
-            try {
-                for ((number, id) in importedIDs) {
-                    val details = mutableMapOf<String, String>()
-                    resolver
-                        .query(
-                            Data.CONTENT_URI,
-                            arrayOf(Data.MIMETYPE, Data.DATA1),
-                            "${Data.RAW_CONTACT_ID} = ? AND ${Data.MIMETYPE} IN (?, ?)",
-                            arrayOf(id.toString(), Note.CONTENT_ITEM_TYPE, Website.CONTENT_ITEM_TYPE),
-                            null,
-                        ).use { cursor ->
-                            while (cursor != null &&
-                                cursor.moveToNext()
-                            ) {
-                                details[cursor.getString(0)] = cursor.getString(1)
-                            }
-                        }
-                    assertEquals(
-                        mapOf(
-                            Note.CONTENT_ITEM_TYPE to "Created by Go Mode",
-                            Website.CONTENT_ITEM_TYPE to websites[number],
-                        ),
-                        details,
-                    )
-                }
-            } finally {
-                instrumentation.uiAutomation.dropShellPermissionIdentity()
-            }
-        } finally {
+        restore.undoLater {
             instrumentation.uiAutomation.adoptShellPermissionIdentity(
                 android.Manifest.permission.READ_CONTACTS,
                 android.Manifest.permission.WRITE_CONTACTS,
@@ -190,6 +121,78 @@ class CarCallerContactTest {
                     device.executeShellCommand("am force-stop $contactsPackage")
                 }
             }
+        }
+        composeRule.onNodeWithTag("gomode-car-create-contacts").performClick()
+        // Some Contacts apps confirm the destination account before importing.
+        // Keep queued launch work moving while polling the external Contacts app.
+        val deadline = System.currentTimeMillis() + 20_000
+        while (saved.size < expected.size && System.currentTimeMillis() < deadline) {
+            composeRule.mainClock.advanceTimeByFrame()
+            clickExternalAction(device, instrumentation.uiAutomation, By.text("Import"))
+            clickExternalAction(device, instrumentation.uiAutomation, By.text("Device"))
+            clickExternalAction(
+                device,
+                instrumentation.uiAutomation,
+                By.res("com.android.permissioncontroller", "permission_allow_button"),
+            )
+            instrumentation.uiAutomation.adoptShellPermissionIdentity(android.Manifest.permission.READ_CONTACTS)
+            try {
+                resolver
+                    .query(
+                        Phone.CONTENT_URI,
+                        arrayOf(Phone.NUMBER, Phone.DISPLAY_NAME, Phone.RAW_CONTACT_ID),
+                        null,
+                        null,
+                        null,
+                    ).use { cursor ->
+                        while (cursor != null && cursor.moveToNext()) {
+                            if (cursor.getLong(2) !in existing) {
+                                val number = PhoneNumberUtils.stripSeparators(cursor.getString(0))
+                                saved[number] = cursor.getString(1)
+                                importedIDs[number] = cursor.getLong(2)
+                            }
+                        }
+                    }
+            } finally {
+                instrumentation.uiAutomation.dropShellPermissionIdentity()
+            }
+            if (saved.size < expected.size) Thread.sleep(100)
+        }
+        assertEquals(expected, saved)
+        val websites =
+            mapOf(
+                "+18675550100" to "https://gomode.dev",
+                "+18675550101" to "https://first.example/path?a=1&b=2",
+                "+18675550199" to "https://second.example",
+            )
+        instrumentation.uiAutomation.adoptShellPermissionIdentity(android.Manifest.permission.READ_CONTACTS)
+        try {
+            for ((number, id) in importedIDs) {
+                val details = mutableMapOf<String, String>()
+                resolver
+                    .query(
+                        Data.CONTENT_URI,
+                        arrayOf(Data.MIMETYPE, Data.DATA1),
+                        "${Data.RAW_CONTACT_ID} = ? AND ${Data.MIMETYPE} IN (?, ?)",
+                        arrayOf(id.toString(), Note.CONTENT_ITEM_TYPE, Website.CONTENT_ITEM_TYPE),
+                        null,
+                    ).use { cursor ->
+                        while (cursor != null &&
+                            cursor.moveToNext()
+                        ) {
+                            details[cursor.getString(0)] = cursor.getString(1)
+                        }
+                    }
+                assertEquals(
+                    mapOf(
+                        Note.CONTENT_ITEM_TYPE to "Created by Go Mode",
+                        Website.CONTENT_ITEM_TYPE to websites[number],
+                    ),
+                    details,
+                )
+            }
+        } finally {
+            instrumentation.uiAutomation.dropShellPermissionIdentity()
         }
     }
 

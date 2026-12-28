@@ -9,6 +9,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.Description
 import org.junit.runner.RunWith
@@ -16,6 +17,9 @@ import org.junit.runners.model.Statement
 
 @RunWith(AndroidJUnit4::class)
 class GoModeE2eSetupTest {
+    @get:Rule
+    val restore = RestoreRule()
+
     @Test
     fun refusedDeviceDoesNotChangeSettingsOrLaunchActivity() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -39,24 +43,7 @@ class GoModeE2eSetupTest {
                     launched = true
                 }
             }
-        try {
-            preferences.parentFile?.mkdirs()
-            preferences.writeText("persisted settings must survive refusal")
-            device.executeShellCommand("settings put secure show_ime_with_hard_keyboard 0")
-            try {
-                suite.clearSettingsRule
-                    .apply(
-                        launch,
-                        Description.createTestDescription(javaClass, "refusal"),
-                    ).evaluate()
-                fail("The device guard must refuse before setup")
-            } catch (error: IllegalStateException) {
-                assertSame(refusal, error)
-            }
-            assertFalse("inner permission and Activity rules must not run", launched)
-            assertEquals("0", device.executeShellCommand("settings get secure show_ime_with_hard_keyboard").trim())
-            assertEquals("persisted settings must survive refusal", preferences.readText())
-        } finally {
+        restore.undoLater {
             if (previousPreferences == null) {
                 preferences.delete()
             } else {
@@ -68,5 +55,21 @@ class GoModeE2eSetupTest {
                 device.executeShellCommand("settings put secure show_ime_with_hard_keyboard $previousKeyboard")
             }
         }
+        preferences.parentFile?.mkdirs()
+        preferences.writeText("persisted settings must survive refusal")
+        device.executeShellCommand("settings put secure show_ime_with_hard_keyboard 0")
+        try {
+            suite.clearSettingsRule
+                .apply(
+                    launch,
+                    Description.createTestDescription(javaClass, "refusal"),
+                ).evaluate()
+            fail("The device guard must refuse before setup")
+        } catch (error: IllegalStateException) {
+            assertSame(refusal, error)
+        }
+        assertFalse("inner permission and Activity rules must not run", launched)
+        assertEquals("0", device.executeShellCommand("settings get secure show_ime_with_hard_keyboard").trim())
+        assertEquals("persisted settings must survive refusal", preferences.readText())
     }
 }

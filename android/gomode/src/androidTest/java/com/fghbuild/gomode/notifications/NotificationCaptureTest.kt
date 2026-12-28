@@ -31,8 +31,9 @@ class NotificationCaptureTest {
     @After
     fun tearDown() {
         disallowListener()
-        cancelAll()
         block(false)
+        // Last: it throws when a notification stays.
+        cancelAll()
     }
 
     @Test
