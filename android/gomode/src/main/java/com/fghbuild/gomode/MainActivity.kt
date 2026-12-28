@@ -5,6 +5,8 @@ import android.app.KeyguardManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.os.PowerManager
+import android.util.Log
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -80,6 +82,7 @@ class MainActivity : ComponentActivity() {
     private var lockedCarCall by mutableStateOf(false)
     private var startingCarCall by mutableStateOf(false)
     private var showServiceOnLockScreen by mutableStateOf(false)
+    private var userLeft = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -190,7 +193,31 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        userLeft = false
         startCarCall()
+    }
+
+    // Android skips this when an Activity starts with FLAG_ACTIVITY_NO_USER_ACTION, as call screens do.
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        userLeft = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val covered =
+            !userLeft &&
+                !isFinishing &&
+                !isChangingConfigurations &&
+                getSystemService(PowerManager::class.java).isInteractive
+        if (!covered || !carVoiceOwner.returnsToFront()) return
+        Log.i("GoModeCarDial", "Another screen covered the car call; returning to the front")
+        startActivity(
+            Intent(this, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            ),
+        )
     }
 
     override fun onDestroy() {

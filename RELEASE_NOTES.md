@@ -501,6 +501,10 @@
   A full-screen call notification on the new **Car calls** channel opens the call screen over the lock screen
   and screensaver; Go Mode now declares `USE_FULL_SCREEN_INTENT`. A call screen that does not start within
   5 s ends the call, where the car stayed connected to silence for 10 s.
+- An Android car call to Go Mode no longer stays hidden behind an empty phone app screen. When the phone app was
+  not running, it could open its own call screen after Go Mode's, for the dial that Go Mode had already taken
+  over. Go Mode now returns to the front once, within 8 s of the dial, unless the user left it or a phone call
+  rings.
 - An Android car call connects faster and stays on the car's audio. Go Mode registers its call right after it answers
   Telecom, before the call screen opens, so Bluetooth accepts the car's call audio: Bluetooth refused it, the
   car could report a failed Bluetooth connection, and Android's audio blocked for up to 3.5 s. On a Pixel 11 Pro,

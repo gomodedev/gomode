@@ -34,6 +34,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
@@ -124,6 +125,11 @@ internal fun CarDialVoiceState.failureMessage(context: Context): String = contex
 // meanwhile, so the car shows a silent connected call until it ends.
 internal const val CAR_DIAL_REQUEST_MS = 5_000L
 
+// How long after a dial the call screen may return from under another screen. A cold dialer process took
+// 2.4 s to open its own on a CI emulator. Android allows an app without a visible window to start an
+// Activity for about 10 s after its last one started.
+internal const val CAR_DIAL_COVER_MS = 8_000L
+
 private class CarDialRequest(
     val server: ServiceInstance,
     val identity: String,
@@ -132,9 +138,11 @@ private class CarDialRequest(
     // Whether Telecom accepted [call].
     val registered: Deferred<Boolean>,
 ) {
-    val expiresAt = SystemClock.elapsedRealtime() + CAR_DIAL_REQUEST_MS
+    val requestedAt = SystemClock.elapsedRealtime()
+    val expiresAt = requestedAt + CAR_DIAL_REQUEST_MS
     var activity: Any? = null
     var starting = false
+    var returned = false
 }
 
 private class CarDialAttempt(
@@ -382,6 +390,26 @@ internal class CarDialVoiceOwner(
             return false
         }
         current.activity = null
+        return true
+    }
+
+    /**
+     * Whether the call screen, which another screen just covered without the user leaving it, returns to
+     * the front. Android opens the dialer's call screen for the attempt that redirection cancels. A dialer
+     * whose process was not running opens it after Go Mode's, for a call that already ended, and can leave
+     * it blank above the running car call. Holds once for each request, shortly after the dial, so Go Mode
+     * never contends for the screen, and never while a phone call rings.
+     */
+    fun returnsToFront(): Boolean {
+        val current = request ?: return false
+        if (current.returned ||
+            !mutableState.value.status.busy ||
+            SystemClock.elapsedRealtime() >= current.requestedAt + CAR_DIAL_COVER_MS ||
+            context.getSystemService(AudioManager::class.java).mode == AudioManager.MODE_RINGTONE
+        ) {
+            return false
+        }
+        current.returned = true
         return true
     }
 

@@ -9,6 +9,7 @@ import android.app.role.RoleManager
 import android.bluetooth.BluetoothManager
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Looper
 import android.os.Process
@@ -382,6 +383,25 @@ class CarDialVoiceOwnerTest {
             owner.start(revoked, activity)
             assertFalse(owner.isBusy)
             assertFalse(owner.attach(revoked, Any()))
+        }
+
+    // A dialer that starts late covers the call screen; a ringing phone or the user's later choice keeps the screen.
+    @Test
+    fun aCoveredCallScreenReturnsOnceShortlyAfterTheDialUnlessThePhoneRings() =
+        runTest {
+            val audio = context.getSystemService(AudioManager::class.java)
+            assertFalse("No car call runs", owner.returnsToFront())
+            val first = owner.request(server)
+            audio.mode = AudioManager.MODE_RINGTONE
+            assertFalse("A phone call rings", owner.returnsToFront())
+            audio.mode = AudioManager.MODE_NORMAL
+            assertTrue(owner.returnsToFront())
+            assertFalse("The screen already returned", owner.returnsToFront())
+            owner.cancel(first)
+            val second = owner.request(server)
+            assertNotNull(second)
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(9))
+            assertFalse("The dial is too old", owner.returnsToFront())
         }
 
     @Test

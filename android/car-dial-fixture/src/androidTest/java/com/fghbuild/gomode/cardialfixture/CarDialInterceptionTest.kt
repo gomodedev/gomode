@@ -201,13 +201,21 @@ class CarDialInterceptionTest {
     // Telecom binds the default dialer's InCallService when a dial is placed. A cold dialer
     // process took 2.4 s to bind on a CI emulator, after redirection had canceled the dial; the
     // Google Dialer then opened an in-call screen for that ended call and kept it above Go Mode.
-    // A running dialer binds within tens of milliseconds, before redirection answers.
+    // Go Mode returns to the front then; the aLateDialerCallScreen tests cover that. The other tests keep
+    // the ordinary order: a running dialer binds within tens of milliseconds, before redirection answers.
     private fun warmDefaultDialer() {
         val dialer = shell("cmd role get-role-holders ${RoleManager.ROLE_DIALER}").trim()
         if (dialer.isEmpty() || shell("pidof $dialer").isNotBlank()) return
         shell("am start -W -a android.intent.action.DIAL -p $dialer")
         device.pressHome()
         assertTrue("Default dialer $dialer did not start", shell("pidof $dialer").isNotBlank())
+    }
+
+    // Makes the dialer cold-start for the next dial, so that it opens its call screen after Go Mode's.
+    private fun stopDefaultDialer() {
+        val dialer = shell("cmd role get-role-holders ${RoleManager.ROLE_DIALER}").trim()
+        shell("am force-stop $dialer")
+        assertTrue("Default dialer $dialer still runs", shell("pidof $dialer").isBlank())
     }
 
     private fun restoreComponentState(
@@ -474,6 +482,38 @@ class CarDialInterceptionTest {
             assertTrue(awaitFreshGone(By.text("Voice fixture server")))
             assertSecureKeyguardShowing()
         }
+    }
+
+    @Test
+    @LocalEmulatorOnly
+    fun aLateDialerCallScreenDoesNotCoverALockedCall() {
+        prepareVoice("CLOUD")
+        shell("am start -W -n $APP/.MainActivity")
+        assertUnlockedShell()
+        withSecureKeyguard {
+            val before = fixtureStats()
+            stopDefaultDialer()
+            dial(NUMBER)
+            awaitVoice("CLOUD", before)
+            assertNotNull(awaitFresh(By.res("car_dial_end")))
+            assertLockedNativeSurface()
+            endNativeVoice()
+            awaitVoiceClosed()
+        }
+    }
+
+    @Test
+    fun aLateDialerCallScreenDoesNotCoverAnUnlockedCall() {
+        prepareVoice("CLOUD")
+        shell("am start -W -n $APP/.MainActivity")
+        assertUnlockedShell()
+        val before = fixtureStats()
+        stopDefaultDialer()
+        dial(NUMBER)
+        awaitVoice("CLOUD", before)
+        assertUnlockedShell()
+        endNativeVoice()
+        awaitVoiceClosed()
     }
 
     @Test
