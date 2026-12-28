@@ -157,6 +157,10 @@ TEST_TIMEOUT_SECONDS = 300
 # A hang outside the test method, such as in a rule, escapes the runner's timeout. Past this
 # limit the script stops the instrumentation process and reports the running test.
 WATCHDOG_SECONDS = TEST_TIMEOUT_SECONDS + 60
+# How long the car-call tests wait for a freshly booted device to finish its startup work, and the idle CPU share
+# that ends the wait.
+IDLE_TIMEOUT_SECONDS = 120
+IDLE_CPU_FRACTION = 0.8
 # DeviceVoiceSession logs this when the platform recognizer lacks the language. On the emulator only
 # the controlled recognizer that ModelFreeSpeechRule installs has it.
 SPEECH_LANGUAGE_FAILURE = re.compile(r"Voice ended: speech language \S+")
@@ -293,6 +297,28 @@ def gradle(arguments: list[str], verbose: bool, environment: dict[str, str]) -> 
     subprocess.run(["./gradlew", *arguments, log], cwd=ROOT / "android", env=gradle_env, check=True)
 
 
+def wait_for_idle_device(adb: str, serial: str) -> None:
+    """Wait for the CPU to be mostly idle for three seconds, or report that it never was.
+
+    Android reports a completed boot about 20 seconds before its startup work ends.
+    """
+    started = time.monotonic()
+    previous: list[int] | None = None
+    idle_samples = 0
+    while time.monotonic() - started < IDLE_TIMEOUT_SECONDS:
+        # user nice system idle iowait irq softirq steal; the guest fields after them repeat user and nice.
+        ticks = [int(value) for value in shell(adb, serial, "head", "-n", "1", "/proc/stat").split()[1:9]]
+        if previous is not None:
+            spent = [now - before for now, before in zip(ticks, previous, strict=True)]
+            idle_samples = idle_samples + 1 if spent[3] >= IDLE_CPU_FRACTION * sum(spent) else 0
+            if idle_samples == 3:
+                print(f"Device idle after {time.monotonic() - started:.1f}s", flush=True)
+                return
+        previous = ticks
+        time.sleep(1)
+    print(f"Device still busy after {IDLE_TIMEOUT_SECONDS}s; car-call tests may miss Telecom's deadline", flush=True)
+
+
 def prepare_apks(adb: str, serial: str, telecom: bool, verbose: bool, skip_build: bool) -> None:
     """Build unless skipped, then install each APK independently so completed installs survive retry."""
     modules = ["gomode", "car-dial-fixture"] if telecom else ["gomode"]
@@ -326,6 +352,8 @@ def prepare_apks(adb: str, serial: str, telecom: bool, verbose: bool, skip_build
         if "Status: ok" not in output:
             raise RuntimeError(f"Could not open the app before the car-call tests: {output}")
         shell(adb, serial, "am", "force-stop", APP_PACKAGE)
+        # Startup work after a boot slowed the first dial past that deadline in CI.
+        wait_for_idle_device(adb, serial)
 
 
 @contextlib.contextmanager
