@@ -71,6 +71,39 @@ class MicrophoneAudioSourceTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun `microphone that fails once delivers audio again without an error`() =
+        runTest {
+            Dispatchers.setMain(Dispatchers.Unconfined)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+            val source = MicrophoneAudioSource(scope, VoiceAudioInput())
+            val failed = AtomicBoolean()
+            ShadowAudioRecord.setSourceProvider {
+                object : ShadowAudioRecord.AudioRecordSource {
+                    override fun readInByteArray(
+                        buffer: ByteArray,
+                        offset: Int,
+                        size: Int,
+                        blocking: Boolean,
+                    ): Int {
+                        if (failed.compareAndSet(false, true)) return AudioRecord.ERROR_DEAD_OBJECT
+                        buffer.fill(7, offset, offset + size)
+                        return size
+                    }
+                }
+            }
+            try {
+                source.open { error("Unexpected capture failure: $it") }
+                withContext(Dispatchers.Default) { withTimeout(5_000) { source.rms.first { it > 0f } } }
+            } finally {
+                source.stop()
+                scope.cancel()
+                ShadowAudioRecord.clearSource()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun `recognizer audio follows the selected stream and returns to the microphone when it ends`() =
         runTest {
             Dispatchers.setMain(Dispatchers.Unconfined)

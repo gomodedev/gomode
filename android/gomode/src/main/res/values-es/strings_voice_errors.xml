@@ -25,6 +25,7 @@
     <string name="voice_gateway_unreachable">No se pudo contactar con la pasarela de voz.</string>
     <string name="voice_message_delivery_failed">No se pudo enviar un mensaje de voz. Vuelva a conectar la voz.</string>
     <string name="voice_microphone_capture_failed">La captura del micrófono falló.</string>
+    <string name="voice_playback_failed">La reproducción de voz falló.</string>
     <string name="voice_microphone_refused">Android rechazó el micrófono porque Go Mode no estaba en pantalla.</string>
     <string name="voice_model_failed">El modelo de lenguaje falló.</string>
     <string name="voice_recognition_busy">El reconocimiento de voz está ocupado.</string>

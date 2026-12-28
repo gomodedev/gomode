@@ -7,6 +7,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -30,6 +31,13 @@ import java.io.FileInputStream
 import kotlin.coroutines.CoroutineContext
 
 private const val RETAINED_AUDIO_BYTES = 16_000
+
+// Android's audio server restarts in about 0.4 s on the API 37.2 emulator, and fails each recorder meanwhile.
+private const val REOPEN_DELAY_MS = 500L
+private const val REOPEN_ATTEMPTS = 3
+
+// A recorder that ran this long before it failed gets every reopen attempt again.
+private const val STABLE_CAPTURE_MS = 10_000L
 
 // Capture follows the selected VoiceAudioSource across recognizer restarts: the phone microphone
 // through an echo-cancelled AudioRecord, or a stream. Capture never waits for recognition. A slow or
@@ -67,7 +75,7 @@ internal class MicrophoneAudioSource(
                                 val sink = RecognitionSink(coroutineContext)
                                 input.source.collectLatest { source ->
                                     when (source) {
-                                        VoiceAudioSource.PhoneMicrophone -> record(sink)
+                                        VoiceAudioSource.PhoneMicrophone -> recordReopening(sink)
                                         is VoiceAudioSource.Stream -> input.read(source, sink)
                                     }
                                 }
@@ -130,6 +138,26 @@ internal class MicrophoneAudioSource(
                 gain.processPcm(pcm, count)
                 delivery.append(pcm, count)
                 meter.append(pcm, count)?.let { mutableRms.value = it }
+            }
+        }
+    }
+
+    // Opens the microphone again after a failure, and reports one that persists.
+    private suspend fun recordReopening(sink: PcmSink) {
+        var reopens = 0
+        while (true) {
+            val startedAt = SystemClock.elapsedRealtime()
+            try {
+                record(sink)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (SystemClock.elapsedRealtime() - startedAt >= STABLE_CAPTURE_MS) reopens = 0
+                if (reopens == REOPEN_ATTEMPTS) throw e
+                reopens++
+                Log.w("GoModeMicrophone", "Microphone capture failed; reopening ($reopens of $REOPEN_ATTEMPTS)", e)
+                synchronized(deliveryLock) { mutableRms.value = 0f }
+                delay(REOPEN_DELAY_MS)
             }
         }
     }

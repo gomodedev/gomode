@@ -572,6 +572,9 @@
   it rejects these origins until the first download completes, usually within seconds.
 - A voice gateway request to a model provider fails at once when the provider's `Retry-After` exceeds the
   60-second retry budget or the request deadline. It slept first, then failed.
+- An Android voice call opens its microphone and speaker again when Android could not start them or stopped them,
+  such as when its audio server restarts. The call stayed connected, but heard nothing. It shows its reconnecting
+  status meanwhile, and ends with "Microphone capture failed." or "Voice playback failed." when they keep failing.
 
 ## Documentation updates
 

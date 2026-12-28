@@ -20,7 +20,8 @@
 // control WebSocket and keeps the conversation. A peer whose ICE fails after session.ready waits
 // PEER_RECOVERY_MS for the gateway's next plan, then starts a new session; before session.ready, or
 // when the plan's remote is the provider, whose connection the gateway does not see, it starts one
-// at once.
+// at once. A recorder or player that fails and stays stopped also starts a new
+// session, whose peer opens both again.
 //
 // A session whose setup has speech off (VoiceSetupPreference.speechOff) pins it when it starts, so
 // a later settings change waits for the next session. It owns speech as device speech does, so the
@@ -636,7 +637,14 @@ internal class VoiceSession(
                             if (debuggable) Logging.Severity.LS_INFO else Logging.Severity.LS_WARNING,
                         )
                         // The factory builds this same module when given none; holding it lets provider output mute.
-                        val adm = JavaAudioDeviceModule.builder(appContext).createAudioDeviceModule()
+                        val adm =
+                            JavaAudioDeviceModule
+                                .builder(appContext)
+                                .setAudioRecordErrorCallback(recorderRecovery)
+                                .setAudioRecordStateCallback(recorderRecovery)
+                                .setAudioTrackErrorCallback(playerRecovery)
+                                .setAudioTrackStateCallback(playerRecovery)
+                                .createAudioDeviceModule()
                         audioDeviceModule = adm
                         pcFactory =
                             PeerConnectionFactory
@@ -1193,9 +1201,83 @@ internal class VoiceSession(
         networkMonitor.close()
     }
 
+    private val recorderRecovery = RecorderRecovery()
+    private val playerRecovery = PlayerRecovery()
+
+    // Starts the session over, whose new peer connection opens the recorder and player again, when one fails and
+    // stays stopped, as when Android's audio server restarts while the call starts. The call would otherwise stay
+    // connected but deaf or silent. WebRTC may try a failed start again within the same peer connection, so the
+    // recovery waits first, and a start cancels it. WebRTC calls back on its own threads.
+    private abstract inner class AudioRecovery(
+        private val exhausted: UserText,
+    ) {
+        private var pending: Job? = null
+
+        fun abandon() {
+            pending?.cancel()
+            pending = null
+        }
+
+        protected fun started() {
+            scope.launch { abandon() }
+        }
+
+        protected fun failed(message: String) {
+            scope.launch {
+                // An ended session keeps its peer connection until the final usage arrives.
+                if (channel == null || peerConnection == null || pending != null) return@launch
+                Log.w(TAG, "Audio failed: $message")
+                pending =
+                    scope.launch {
+                        // Past RECOVERY_STABLE_MS, a session without audio would count as recovered.
+                        delay(recoveryPolicy.retryDelayMs().coerceAtMost(RECOVERY_STABLE_MS / 2))
+                        pending = null
+                        if (channel != null) scheduleReconnect("Audio stayed stopped", 0L, exhausted)
+                    }
+            }
+        }
+    }
+
+    private inner class RecorderRecovery :
+        AudioRecovery(userText(R.string.voice_microphone_capture_failed)),
+        JavaAudioDeviceModule.AudioRecordErrorCallback,
+        JavaAudioDeviceModule.AudioRecordStateCallback {
+        override fun onWebRtcAudioRecordInitError(message: String) = failed(message)
+
+        override fun onWebRtcAudioRecordStartError(
+            code: JavaAudioDeviceModule.AudioRecordStartErrorCode,
+            message: String,
+        ) = failed(message)
+
+        override fun onWebRtcAudioRecordError(message: String) = failed(message)
+
+        override fun onWebRtcAudioRecordStart() = started()
+
+        override fun onWebRtcAudioRecordStop() = Unit
+    }
+
+    private inner class PlayerRecovery :
+        AudioRecovery(userText(R.string.voice_playback_failed)),
+        JavaAudioDeviceModule.AudioTrackErrorCallback,
+        JavaAudioDeviceModule.AudioTrackStateCallback {
+        override fun onWebRtcAudioTrackInitError(message: String) = failed(message)
+
+        override fun onWebRtcAudioTrackStartError(
+            code: JavaAudioDeviceModule.AudioTrackStartErrorCode,
+            message: String,
+        ) = failed(message)
+
+        override fun onWebRtcAudioTrackError(message: String) = failed(message)
+
+        override fun onWebRtcAudioTrackStart() = started()
+
+        override fun onWebRtcAudioTrackStop() = Unit
+    }
+
     private fun scheduleReconnect(
         reason: String,
         delayMs: Long,
+        exhausted: UserText = RECOVERY_EXHAUSTED_ERROR,
     ) {
         val attempt = currentAttempt
         if (reconnectJob != null) {
@@ -1203,7 +1285,7 @@ internal class VoiceSession(
             reconnectJob?.cancel()
         }
         if (!recoveryPolicy.schedule()) {
-            setError(RECOVERY_EXHAUSTED_ERROR)
+            setError(exhausted)
             return
         }
         Log.i(TAG, "$reason; reconnecting")
@@ -1408,6 +1490,8 @@ internal class VoiceSession(
     private fun releasePeer() {
         peerRecoveryJob?.cancel()
         peerRecoveryJob = null
+        recorderRecovery.abandon()
+        playerRecovery.abandon()
         planID = null
         if (providerPlan) audioDeviceModule?.setSpeakerMute(false)
         providerPlan = false

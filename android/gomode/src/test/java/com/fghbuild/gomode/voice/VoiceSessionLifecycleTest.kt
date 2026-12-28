@@ -22,6 +22,7 @@ import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.ErrorDescription
 import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.notifications.PhoneNotifications
+import com.fghbuild.gomode.service.DefaultNetworkMonitor
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -88,6 +89,7 @@ import org.webrtc.NativePeerConnectionFactory
 import org.webrtc.PeerConnection
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
+import org.webrtc.audio.JavaAudioDeviceModule
 import java.lang.reflect.InvocationTargetException
 import java.net.InetAddress
 import java.time.Duration
@@ -207,6 +209,55 @@ class VoiceSessionLifecycleTest {
             assertEquals(VoiceRecoveryPolicy().retryDelayMs(), policy.retryDelayMs())
             assertNull(session.state.value.connectStatus)
             assertTrue(connectivity.networkCallbacks.isEmpty())
+            session.close()
+        }
+
+    // Media can connect after the recorder failed to start, and WebRTC may start the recorder on a second try. Only a
+    // recorder that stays stopped leaves the call deaf.
+    @Test
+    fun aFailedRecorderStartsOverUnlessWebRtcStartsItAgain() {
+        for (restarted in listOf(false, true)) recorderFailure(restarted)
+    }
+
+    private fun recorderFailure(restarted: Boolean) =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val session = createCloudSession(settingsRepository())
+            val peer = RecordingPeerConnection()
+            attachWaitingPeer(session, peer)
+            VoiceSession::class.java.getDeclaredField("channel").apply {
+                isAccessible = true
+                val events = IgnoredControlEvents
+                set(session, ControlChannel(CoroutineScope(Dispatchers.Main), { error("not dialed") }, events))
+            }
+            // The route is known before the call starts, so its arrival does not count as a network change.
+            val monitor =
+                VoiceSession::class.java.getDeclaredField("networkMonitor").run {
+                    isAccessible = true
+                    get(session) as DefaultNetworkMonitor
+                }
+            monitor.start()
+            shadowOf(RuntimeEnvironment.getApplication().getSystemService(ConnectivityManager::class.java))
+                .networkCallbacks
+                .single()
+                .onBlockedStatusChanged(ShadowNetwork.newInstance(41), false)
+            val observer = peerObserver(session, provider = false)
+            val recorder =
+                VoiceSession::class.java.getDeclaredField("recorderRecovery").run {
+                    isAccessible = true
+                    get(session)
+                }
+            (recorder as JavaAudioDeviceModule.AudioRecordErrorCallback)
+                .onWebRtcAudioRecordInitError("AudioRecord.getMinBufferSize failed: -2")
+            if (restarted) (recorder as JavaAudioDeviceModule.AudioRecordStateCallback).onWebRtcAudioRecordStart()
+            runCurrent()
+            observer.onIceConnectionChange(PeerConnection.IceConnectionState.CONNECTED)
+            runCurrent()
+            assertFalse(peer.closed)
+            advanceTimeBy(VoiceRecoveryPolicy().retryDelayMs() + 1)
+            runCurrent()
+            assertEquals("restarted=$restarted", !restarted, peer.closed)
+            session.disconnect("test")
             session.close()
         }
 

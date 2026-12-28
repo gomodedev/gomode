@@ -25,6 +25,7 @@
     <string name="voice_gateway_unreachable">Das Sprach-Gateway ist nicht erreichbar.</string>
     <string name="voice_message_delivery_failed">Eine Sprachnachricht konnte nicht gesendet werden. Stellen Sie die Sprachverbindung wieder her.</string>
     <string name="voice_microphone_capture_failed">Die Mikrofonaufnahme ist fehlgeschlagen.</string>
+    <string name="voice_playback_failed">Die Sprachwiedergabe ist fehlgeschlagen.</string>
     <string name="voice_microphone_refused">Android hat das Mikrofon verweigert, weil Go Mode nicht auf dem Bildschirm war.</string>
     <string name="voice_model_failed">Das Sprachmodell ist fehlgeschlagen.</string>
     <string name="voice_recognition_busy">Die Spracherkennung ist belegt.</string>
