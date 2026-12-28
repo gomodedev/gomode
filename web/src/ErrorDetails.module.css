@@ -7,20 +7,13 @@
   color: var(--error-details-color, var(--color-text-secondary));
 }
 
-/* The label meets the 24px target for a mouse and 44px for touch; box-sizing keeps padding inside that height. */
+/* The label meets the 24px minimum target on every pointer, keeping error boxes compact on phones. */
 .details summary {
   box-sizing: border-box;
   width: fit-content;
   min-height: 24px;
   padding-block: 0.125rem;
   cursor: pointer;
-}
-
-@media (pointer: coarse) {
-  .details summary {
-    min-height: 44px;
-    padding-block: 0.625rem;
-  }
 }
 
 .details summary:focus-visible {

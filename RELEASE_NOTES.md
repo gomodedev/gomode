@@ -557,10 +557,10 @@
   - Show `details` collapsed under `text` with `<ErrorDetails details={message.details} messages={catalog} />`
     from `@gomodedev/gomode/web/ErrorDetails`, which labels it with the catalog's `errorDetails`, cuts it at 2000
     characters, and renders nothing without details. It takes the full width of a wrapping flex row; its label is
-    24 px tall for a mouse and 44 px for touch. Restyle it
-    through `--error-details-color`, `--error-details-font-size`, `--error-details-focus`, and the
-    `--error-details-text-*` properties `color`, `font-size`, `background`, `border`, `radius`,
-    `padding`, and `max-height`; they default to Go Mode's `--color-*` tokens. Delete a host's own copy of the disclosure.
+    24 px tall on every pointer. Restyle it through `--error-details-color`, `--error-details-font-size`,
+    `--error-details-focus`, and the `--error-details-text-*` properties `color`, `font-size`, `background`,
+    `border`, `radius`, `padding`, and `max-height`; they default to Go Mode's `--color-*` tokens. Delete a host's
+    own copy of the disclosure.
   - Spread `defaultErrorMessages` or `/web/ErrorMessages/fr`, `/de`, or `/es` for the generic causes;
     `errorLocale` sets the language of the wait.
 - `DeviceLoginDisplay` and `DeviceLoginApproval` word a throttled wait in its largest unit: "Wait 10 minutes"
