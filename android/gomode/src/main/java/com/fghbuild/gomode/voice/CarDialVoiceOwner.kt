@@ -144,7 +144,9 @@ internal const val CAR_DIAL_REQUEST_MS = 5_000L
 
 // How long after a dial the call screen may return from under another screen. A cold dialer process took
 // 2.4 s to open its own on a CI emulator. Android allows an app without a visible window to start an
-// Activity for about 10 s after its last one started.
+// Activity for 10 s after it created or finished one, and not once the user went home since (AOSP
+// BackgroundLaunchProcessController). A dial that reuses an open MainActivity renews neither, so Android can then
+// block the return and leave the dialer's screen in front; the call's notification still opens Go Mode.
 internal const val CAR_DIAL_COVER_MS = 8_000L
 
 private class CarDialRequest(

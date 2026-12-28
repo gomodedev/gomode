@@ -5,6 +5,7 @@
 // - Dial an unreachable server while locked: the error shows, and End dismisses it without unlocking.
 // - Press power within 8 s of a locked call's start, to turn the display off: Go Mode must not turn it back on, as
 //   it does when a late dialer covers its call screen. The call goes on.
+// - Force-stop the dialer, open Go Mode and dial at once: Go Mode's call ends up in front of the dialer's screen.
 // - Dial with a second server active, and dial one server's own number: each opens its page.
 // - Dial again during a call: no second session starts.
 package com.fghbuild.gomode.cardialfixture
@@ -215,7 +216,7 @@ class CarDialInterceptionTest {
     // Telecom binds the default dialer's InCallService when a dial is placed. A cold dialer
     // process took 2.4 s to bind on a CI emulator, after redirection had canceled the dial; the
     // Google Dialer then opened an in-call screen for that ended call and kept it above Go Mode.
-    // Go Mode returns to the front then; the aLateDialerCallScreen tests cover that. The other tests keep
+    // Go Mode returns to the front then; aCallScreenThatOpensBeforeTheDisplayTurnsOn covers that. The others keep
     // the ordinary order: a running dialer binds within tens of milliseconds, before redirection answers.
     private fun warmDefaultDialer() {
         val dialer = shell("cmd role get-role-holders ${RoleManager.ROLE_DIALER}").trim()
@@ -252,13 +253,6 @@ class CarDialInterceptionTest {
             assertTrue(disabled, disabled.contains("disabled-user"))
             block()
         }
-    }
-
-    // Makes the dialer cold-start for the next dial, so that it opens its call screen after Go Mode's.
-    private fun stopDefaultDialer() {
-        val dialer = shell("cmd role get-role-holders ${RoleManager.ROLE_DIALER}").trim()
-        shell("am force-stop $dialer")
-        assertTrue("Default dialer $dialer still runs", shell("pidof $dialer").isBlank())
     }
 
     private fun restoreComponentState(
@@ -401,20 +395,6 @@ class CarDialInterceptionTest {
         dial(number)
         val started = ParcelFileDescriptor.AutoCloseInputStream(log).bufferedReader().use { it.readText() }
         assertTrue("Go Mode did not start the call: $started", started.contains("Car voice preparation"))
-    }
-
-    @Test
-    fun aLateDialerCallScreenDoesNotCoverAnUnlockedCall() {
-        prepareVoice("CLOUD")
-        shell("am start -W -n $APP/.MainActivity")
-        assertUnlockedShell()
-        val before = fixtureStats()
-        stopDefaultDialer()
-        dial(NUMBER)
-        awaitVoice("CLOUD", before)
-        assertUnlockedShell()
-        endNativeVoice()
-        awaitVoiceClosed()
     }
 
     @Test
