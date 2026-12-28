@@ -576,7 +576,37 @@ def instrument(
     if not discovery and not result.passed:
         pull_device_external_files(adb, serial, target, results / f"{name}-device-files")
         explain_speech_language_failure(results / f"{name}-logcat.log")
+        for test in tests:
+            if test.status in FAILED_STATUSES:
+                print_failure_diagnostics(results, name, test.name)
     return result
+
+
+def print_failure_diagnostics(results: pathlib.Path, name: str, test: str) -> None:
+    """Write [test]'s own logcat lines beside the run's logcat and name them with its screenshot and hierarchy.
+
+    The slice runs from TestRunner's "started" line to its "finished" line, which follows the failure capture,
+    or to the end of the log when the watchdog stopped the test.
+    """
+    owner, _, method = test.partition("#")
+    runner_name = f"{method}({owner})"
+    found = False
+    sliced = results / f"{name}-failures" / f"{owner.rpartition('.')[2]}_{method}-logcat.log"
+    sliced.parent.mkdir(parents=True, exist_ok=True)
+    with (results / f"{name}-logcat.log").open(errors="replace") as lines, sliced.open("w") as out:
+        for line in lines:
+            if not found and f"TestRunner: started: {runner_name}" in line:
+                found = True
+            if found:
+                out.write(line)
+                if f"TestRunner: finished: {runner_name}" in line:
+                    break
+    if not found:
+        sliced.unlink()
+    # captureFailureDiagnostics names the capture after the test class's simple name and the method.
+    capture = results / f"{name}-device-files" / "failure-diagnostics" / f"{owner.rpartition('.')[2]}_{method}"
+    paths = [str(path) for path in (sliced, capture.with_suffix(".png"), capture.with_suffix(".xml")) if path.exists()]
+    print(f"Diagnostics for {test}:", *(paths or ["none captured"]), sep="\n  ", file=sys.stderr, flush=True)
 
 
 def explain_speech_language_failure(logcat: pathlib.Path) -> None:
@@ -789,9 +819,23 @@ def rerun_commands(failed: dict[str, list[str]], ci: bool) -> list[str]:
 
 
 def new_results() -> pathlib.Path:
-    """Create the directory that holds one run's logs and results."""
+    """Create the directory that holds one run's logs and results, with the checkout's revision in revision.txt."""
     RESULTS_ROOT.mkdir(parents=True, exist_ok=True)
-    return pathlib.Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=RESULTS_ROOT))
+    results = pathlib.Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=RESULTS_ROOT))
+    (results / "revision.txt").write_text(checkout_revision() + "\n")
+    return results
+
+
+def checkout_revision() -> str:
+    """Return HEAD, suffixed with -dirty when tracked files differ from it, so a comparison names what it ran.
+
+    With --skip-build, the installed APKs may predate it.
+    """
+
+    def git(*arguments: str) -> str:
+        return subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+
+    return git("rev-parse", "HEAD") + ("-dirty" if git("status", "--porcelain", "--untracked-files=no") else "")
 
 
 def run_capture_tests(port: int, arguments: dict[str, str], serial: str, gateway_port: int | None = None) -> int:
@@ -940,7 +984,7 @@ def main() -> int:
         print("A model-free run loaded a local model:", *loads, sep="\n  ", file=sys.stderr)
     print(
         f"Android model-free run: {count} tests in {time.monotonic() - started:.2f}s; "
-        f"passed={passed}; results: {results_dir}",
+        f"passed={passed}; revision {(results_dir / 'revision.txt').read_text().strip()}; results: {results_dir}",
         flush=True,
     )
     failed: dict[str, list[str]] = {}
