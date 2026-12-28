@@ -301,9 +301,16 @@ class GatewaySessionIntegrationTest {
         setWifiEnabled(device, true)
         stockWifi = hasStockWifiConfig(device)
         ensureWifiRoute(device, connectivity, reconnectStockWifi = stockWifi)
+        // The emulator's modem simulator brings its cellular network back within VoiceSession's offline grace
+        // once Wi-Fi drops, so the session would move to it without ever waiting. Mobile data stays off while
+        // Wi-Fi cycles, which exercises route replacement and the offline wait.
+        val mobileData = device.executeShellCommand("settings get global mobile_data").trim() == "1"
+        restore.undoLater { if (mobileData) device.executeShellCommand("svc data enable") }
+        device.executeShellCommand("svc data disable")
+        withTimeout(TIMEOUT_MS) {
+            while (hasCellularNetwork(connectivity)) delay(50)
+        }
         awaitConnected(session)
-        // The stock fixture disables its modem. Cycling Wi-Fi exercises actual
-        // route replacement and the offline wait without requiring a carrier.
         val recovering =
             async(start = CoroutineStart.UNDISPATCHED) {
                 withTimeout(TIMEOUT_MS) {
@@ -393,6 +400,13 @@ class GatewaySessionIntegrationTest {
         }
         return true
     }
+
+    private fun hasCellularNetwork(connectivity: ConnectivityManager): Boolean =
+        // allNetworks also lists networks that are not the default one; a callback would need its own lifetime.
+        @Suppress("DEPRECATION")
+        connectivity.allNetworks.any {
+            connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        }
 
     private fun hasWifiRoute(connectivity: ConnectivityManager): Boolean {
         val network = connectivity.activeNetwork ?: return false
