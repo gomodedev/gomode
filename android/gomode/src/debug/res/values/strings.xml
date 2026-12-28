@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- A debug build's test probe; users never see it. -->
-    <string name="car_dial_launch_probe" translatable="false">Go Mode platform launch probe</string>
-</resources>

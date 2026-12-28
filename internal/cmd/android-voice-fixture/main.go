@@ -48,7 +48,6 @@ type fixture struct {
 	mu       sync.Mutex
 	stats    fixtureStats
 	peers    map[string]*mediaPeer
-	settings gate
 	frontend gate
 	// control is the most recent control WebSocket and rtc whether it carries
 	// a WebRTC session.
@@ -80,7 +79,6 @@ func (f *fixture) waitLocked(r *http.Request, g *gate) bool {
 }
 
 func (f *fixture) routes() http.Handler {
-	f.settings = newGate()
 	f.frontend = newGate()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
@@ -181,18 +179,6 @@ func (f *fixture) settingsDocument() gomode.Settings {
 }
 
 func (f *fixture) handleSettings(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	f.stats.SettingsRequests++
-	served := f.waitLocked(r, &f.settings)
-	if served {
-		f.stats.SettingsServed++
-	} else {
-		f.stats.SettingsAbandoned++
-	}
-	f.mu.Unlock()
-	if !served {
-		return
-	}
 	f.log.InfoContext(r.Context(), "settings", "path", r.URL.Path)
 	f.writeJSON(w, f.settingsDocument())
 }
@@ -639,9 +625,6 @@ func (f *fixture) handleConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.mu.Lock()
-	if cfg.SettingsBlocked != nil {
-		f.settings.setLocked(*cfg.SettingsBlocked)
-	}
 	if cfg.FrontendBlocked != nil {
 		f.frontend.setLocked(*cfg.FrontendBlocked)
 	}

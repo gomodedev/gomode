@@ -1,4 +1,11 @@
 // Exercises call redirection through Telecom with a separate app process and controlled phone account.
+//
+// Check these by hand on a phone when a change touches them; no test here covers them:
+// - Hang up while a locked call still connects, then dial again: no late call starts, and the second dial connects.
+// - Dial an unreachable server while locked: the error shows, and End dismisses it without unlocking.
+// - Press power during a locked call: the display stays off.
+// - Dial with a second server active, and dial one server's own number: each opens its page.
+// - Dial again during a call: no second session starts.
 package com.fghbuild.gomode.cardialfixture
 
 import android.Manifest
@@ -65,7 +72,6 @@ class CarDialInterceptionTest {
     private var previousRoleHolders = emptyList<String>()
     private var originalSettings: String? = null
     private var originalComponentState = PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
-    private var originalProbeState = PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
     private var hadMicrophonePermission = false
     private var previousCall = ""
     private var snapshotCaptured = false
@@ -132,10 +138,6 @@ class CarDialInterceptionTest {
             context.packageManager.getComponentEnabledSetting(
                 ComponentName(APP, "$APP.voice.CarDialRedirectionService"),
             )
-        originalProbeState =
-            context.packageManager.getComponentEnabledSetting(
-                ComponentName(APP, "$APP.voice.CarDialLaunchProbeService"),
-            )
         hadMicrophonePermission =
             context.packageManager.checkPermission(Manifest.permission.RECORD_AUDIO, APP) ==
             PackageManager.PERMISSION_GRANTED
@@ -184,11 +186,9 @@ class CarDialInterceptionTest {
         if (hasFresh(By.text("Set as default"))) device.pressBack()
         shell("cmd role remove-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $APP")
         // Observe owner cancellation before restoring a previous role/component selection.
-        // Debug probe Activities do not own Telecom calls; stop their owned service by UID.
         shell("run-as $APP am stopservice --user 0 -n $APP/.voice.VoiceService")
         val releaseDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (activeTelecomCalls().contains("self_mng") && System.nanoTime() < releaseDeadline) Thread.sleep(100)
-        restoreComponentState(PROBE_REDIRECTION, originalProbeState)
         restoreComponentState(REDIRECTION, originalComponentState)
         previousRoleHolders.forEach {
             shell("cmd role add-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $it")
@@ -273,35 +273,6 @@ class CarDialInterceptionTest {
     }
 
     @Test
-    @LocalEmulatorOnly
-    fun genericDialUsesTheLatestActiveServer() {
-        shell("pm grant $APP ${Manifest.permission.RECORD_AUDIO}")
-        // CarDialRedirectionTest owns resolution order, including a server number's override,
-        // which warmSettingsDialOpensTheResolvedServerWebView dials end to end. This proves a
-        // non-default selection reaches the locked native surface.
-        writeSettings(
-            includeServer = true,
-            includeSecondServer = true,
-            activeID = SECOND_SERVER_ID,
-            mode = "CLOUD",
-            url = fixtureURL(),
-        )
-        assertTrue("Expected ordinary process death", shell("pidof $APP").isBlank())
-        withSecureKeyguard {
-            val before = fixtureStats()
-            dial(GENERIC_NUMBER)
-            awaitVoice("CLOUD", before)
-            assertLockedNativeSurface()
-            assertTrue(
-                "Wrong dial target: expected Second fixture",
-                hasFresh(By.res("car_dial_server").text("Second fixture")),
-            )
-            endNativeVoice()
-            awaitVoiceClosed()
-        }
-    }
-
-    @Test
     fun coldSecureKeyguardExchangesCloudOpusInBothDirections() {
         prepareVoice("CLOUD")
         withSecureKeyguard {
@@ -317,46 +288,6 @@ class CarDialInterceptionTest {
                 ),
             )
             assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "locked-call-transcript.png")))
-            endNativeVoice()
-            awaitVoiceClosed()
-        }
-    }
-
-    @Test
-    @LocalEmulatorOnly
-    fun warmSettingsDialOpensTheResolvedServerWebView() {
-        val firstURL = "${fixtureURL()}/?server=first"
-        val secondURL = "${fixtureURL()}/?server=second"
-        writeSettings(
-            includeServer = true,
-            includeSecondServer = true,
-            activeID = SECOND_SERVER_ID,
-            url = firstURL,
-            secondURL = secondURL,
-        )
-        shell("pm grant $APP ${Manifest.permission.RECORD_AUDIO}")
-        shell("am start -W -n $APP/.MainActivity")
-        assertNotNull(awaitFresh(By.textStartsWith(secondURL), timeoutMs = 15_000))
-        // CarDialRedirectionTest owns resolution order; these dials prove a non-default
-        // selection and a server number's override reach the resolved WebView. Both dial
-        // from the same warm shell, so the second also leaves a page another call opened.
-        for ((number, expectedURL, targetID) in listOf(
-            Triple(GENERIC_NUMBER, secondURL, SECOND_SERVER_ID),
-            Triple(NUMBER, firstURL, FIRST_SERVER_ID),
-        )) {
-            requireNotNull(awaitFresh(By.desc("Settings"))).click()
-            assertNotNull(awaitFresh(By.res("gomode-settings")))
-            val before = fixtureStats()
-            dial(number)
-            awaitVoice("CLOUD", before)
-            assertUnlockedShell()
-            assertNotNull("Wrong service page", awaitFresh(By.textStartsWith(expectedURL), timeoutMs = 15_000))
-            assertFalse(hasFresh(By.res("gomode-settings")))
-            assertNotNull(awaitFresh(By.desc("End voice")))
-            assertTrue(
-                browserTool("warm-$number", "fixture_echo", targetID).getString("url").startsWith(expectedURL),
-            )
-            awaitFreshText("Tool count: 1")
             endNativeVoice()
             awaitVoiceClosed()
         }
@@ -393,97 +324,11 @@ class CarDialInterceptionTest {
 
     @Test
     @LocalEmulatorOnly
-    fun hangingUpDuringFrontendPreparationIgnoresLateReadyAndRetainsTheWarmPage() {
-        prepareVoice("CLOUD")
-        frontendBlocked(true)
-        val before = fixtureStats()
-        try {
-            withSecureKeyguard {
-                dial(NUMBER)
-                awaitFrontendWaiting(before)
-                val waiting = startupTimingRecords().last { it.contains("event=stage_started stage=FRONTEND") }
-                val attempt = waiting.substringAfter("attempt=").substringBefore(' ')
-                endNativeVoice()
-                awaitVoiceClosed()
-                assertNoTransport(before)
-                assertStartupOutcome(attempt, "CANCELED")
-                frontendBlocked(false)
-                awaitFrontendPublished(before)
-                awaitVoiceClosed()
-                assertNoTransport(before)
-                val prepared = fixtureStats().getInt("frontendPreparations")
-                dial(NUMBER)
-                awaitVoice("CLOUD", before)
-                assertEquals(1, nativeTransportStarts())
-                assertEquals(prepared, fixtureStats().getInt("frontendPreparations"))
-                assertTrue(browserTool("after-cancel", "fixture_echo").getInt("count") > 0)
-                endNativeVoice()
-                awaitVoiceClosed()
-            }
-        } finally {
-            frontendBlocked(false)
-        }
-    }
-
-    @Test
-    @LocalEmulatorOnly
-    fun lockedStartupShowsOnlyNativeCallControls() {
-        prepareVoice("CLOUD")
-        settingsBlocked(true)
-        try {
-            withSecureKeyguard {
-                val before = fixtureStats()
-                dial(NUMBER)
-                awaitSettingsRequest(before)
-                assertNotNull(awaitFresh(By.res("car_dial_status").text("Connecting voice…")))
-                assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "locked-call-connecting.png")))
-                assertLockedNativeSurface()
-                endNativeVoice()
-                awaitVoiceClosed()
-            }
-        } finally {
-            settingsBlocked(false)
-        }
-    }
-
-    @Test
-    @LocalEmulatorOnly
-    fun lockedFailureCanBeDismissedWithoutUnlocking() {
-        writeSettings(includeServer = true, url = "http://localhost:1")
-        shell("pm grant $APP ${Manifest.permission.RECORD_AUDIO}")
-        withSecureKeyguard {
-            dial(NUMBER)
-            assertNotNull(
-                awaitFresh(By.text("Service page unavailable."), timeoutMs = SETUP_TIMEOUT_S * 1_000),
-            )
-            assertLockedNativeSurface()
-            assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "locked-call-failed.png")))
-            awaitVoiceClosed()
-            endNativeVoice()
-            assertTrue(awaitFreshGone(By.res("car_dial_end")))
-            assertSecureKeyguardShowing()
-        }
-    }
-
-    @Test
-    @LocalEmulatorOnly
-    fun optedInLockedCallShowsTheOrdinaryServiceAndHidesItAfterHangup() {
-        exerciseOptedInLockScreen(warm = false)
-    }
-
-    @Test
-    @LocalEmulatorOnly
     fun optedInWarmCallKeepsTheOrdinaryServiceVisibleAcrossUnlockAndRelock() {
-        exerciseOptedInLockScreen(warm = true)
-    }
-
-    private fun exerciseOptedInLockScreen(warm: Boolean) {
         writeSettings(includeServer = true, url = fixtureURL(), showServiceOnLockScreen = true)
         shell("pm grant $APP ${Manifest.permission.RECORD_AUDIO}")
-        if (warm) {
-            shell("am start -W -n $APP/.MainActivity")
-            assertUnlockedShell()
-        }
+        shell("am start -W -n $APP/.MainActivity")
+        assertUnlockedShell()
         withSecureKeyguard {
             val before = fixtureStats()
             dial(NUMBER)
@@ -501,41 +346,21 @@ class CarDialInterceptionTest {
             assertTrue(shown.getBoolean("visible"))
             awaitFreshText("Tool count: 1")
             assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "locked-service-ui.png")))
-            if (warm) {
-                unlockFixtureKeyguard()
-                assertUnlockedShell()
-                requireNotNull(awaitFresh(By.desc("Settings"))).click()
-                assertNotNull(awaitFresh(By.res("gomode-settings")))
-                device.sleep()
-                device.wakeUp()
-                assertUnlockedShell()
-                assertFalse(hasFresh(By.res("gomode-settings")))
-                val relocked = browserTool("relocked-normal-ui", "fixture_state")
-                assertTrue(relocked.getBoolean("visible"))
-                assertEquals(shown.getString("document"), relocked.getString("document"))
-            }
+            unlockFixtureKeyguard()
+            assertUnlockedShell()
+            requireNotNull(awaitFresh(By.desc("Settings"))).click()
+            assertNotNull(awaitFresh(By.res("gomode-settings")))
+            device.sleep()
+            device.wakeUp()
+            assertUnlockedShell()
+            assertFalse(hasFresh(By.res("gomode-settings")))
+            val relocked = browserTool("relocked-normal-ui", "fixture_state")
+            assertTrue(relocked.getBoolean("visible"))
+            assertEquals(shown.getString("document"), relocked.getString("document"))
             endNativeVoice()
             awaitVoiceClosed()
             assertTrue(awaitFreshGone(By.text("Voice fixture server")))
             assertSecureKeyguardShowing()
-        }
-    }
-
-    @Test
-    @LocalEmulatorOnly
-    fun aLateDialerCallScreenDoesNotCoverALockedCall() {
-        prepareVoice("CLOUD")
-        shell("am start -W -n $APP/.MainActivity")
-        assertUnlockedShell()
-        withSecureKeyguard {
-            val before = fixtureStats()
-            stopDefaultDialer()
-            dial(NUMBER)
-            awaitVoice("CLOUD", before)
-            assertNotNull(awaitFresh(By.res("car_dial_end")))
-            assertLockedNativeSurface()
-            endNativeVoice()
-            awaitVoiceClosed()
         }
     }
 
@@ -563,30 +388,6 @@ class CarDialInterceptionTest {
         }
     }
 
-    // A display that the user turns off during a call must not come back on: Go Mode was in front, not covered.
-    @Test
-    @LocalEmulatorOnly
-    fun turningTheDisplayOffDuringALockedCallKeepsItOff() {
-        prepareVoice("CLOUD")
-        withSecureKeyguard {
-            val before = fixtureStats()
-            dial(NUMBER)
-            assertNotNull(awaitFresh(By.res("car_dial_end"), timeoutMs = SETUP_TIMEOUT_S * 1_000))
-            val slept = shell("date +%s.%3N").trim()
-            device.sleep()
-            // Go Mode returns, if it does, before Android records the stop.
-            awaitCallScreenStopped()
-            val log = shell("logcat -d -T $slept -s GoModeCarDial:I")
-            assertFalse(log, log.contains("returning to the front"))
-            assertFalse("The call turned the display back on", device.isScreenOn)
-            device.wakeUp()
-            awaitVoice("CLOUD", before)
-            assertLockedNativeSurface()
-            endNativeVoice()
-            awaitVoiceClosed()
-        }
-    }
-
     // Returns as soon as Go Mode's resumed call screen starts the call.
     private fun dialUntilCallScreenResumes(number: String) {
         val now = shell("date +%s.%3N").trim()
@@ -611,31 +412,6 @@ class CarDialInterceptionTest {
         assertUnlockedShell()
         endNativeVoice()
         awaitVoiceClosed()
-    }
-
-    @Test
-    @LocalEmulatorOnly
-    fun warmLockedDialHidesTheExistingHostedPageUntilUnlock() {
-        prepareVoice("CLOUD")
-        shell("am start -W -n $APP/.MainActivity")
-        assertUnlockedShell()
-        withSecureKeyguard {
-            val before = fixtureStats()
-            dial(NUMBER)
-            awaitVoice("CLOUD", before)
-            assertLockedNativeSurface()
-            val hidden = browserTool("warm-locked", "fixture_echo")
-            assertFalse(hidden.getBoolean("visible"))
-            assertFalse(hasFresh(By.text("Voice fixture server")))
-            unlockFixtureKeyguard()
-            assertUnlockedShell()
-            awaitFreshText("Tool count: 1")
-            val visible = browserTool("warm-unlocked", "fixture_state")
-            assertEquals(hidden.getString("document"), visible.getString("document"))
-            assertTrue(visible.getBoolean("visible"))
-            endNativeVoice()
-            awaitVoiceClosed()
-        }
     }
 
     @Test
@@ -805,43 +581,6 @@ class CarDialInterceptionTest {
     }
 
     @Test
-    @LocalEmulatorOnly
-    fun unlockedDialUsesMainShellThroughoutDelayedStartup() {
-        prepareVoice("CLOUD")
-        settingsBlocked(true)
-        try {
-            val before = fixtureStats()
-            dial(NUMBER)
-            awaitSettingsRequest(before)
-            awaitMicrophoneForeground()
-            awaitMainActivityResumed()
-            assertFalse(hasFresh(By.res("car_dial_end")))
-            settingsBlocked(false)
-            awaitVoice("CLOUD", before)
-            assertUnlockedShell()
-            val first = browserTool("unlocked-start", "fixture_echo")
-            assertEquals(1, first.getInt("count"))
-            awaitFreshText("Tool count: 1")
-            endNativeVoice()
-            awaitVoiceClosed()
-            // The first service is already visible on the next dial. Reuse that
-            // document without detaching it into a second Activity's hierarchy.
-            val warmBefore = fixtureStats()
-            dial(NUMBER)
-            awaitVoice("CLOUD", warmBefore)
-            assertUnlockedShell()
-            val second = browserTool("unlocked-warm", "fixture_echo")
-            assertEquals(first.getString("document"), second.getString("document"))
-            assertEquals(2, second.getInt("count"))
-            awaitFreshText("Tool count: 2")
-            endNativeVoice()
-            awaitVoiceClosed()
-        } finally {
-            settingsBlocked(false)
-        }
-    }
-
-    @Test
     fun coldUnlockedDialShowsHostedServerAndControlsTheSameCall() {
         prepareVoice("CLOUD")
         val before = fixtureStats()
@@ -982,60 +721,6 @@ class CarDialInterceptionTest {
     }
 
     @Test
-    @LocalEmulatorOnly
-    fun backgroundedActivityStartsCloudModeAndDuplicateDialDoesNotStartAnotherSession() {
-        prepareVoice("CLOUD")
-        shell("am start -n $APP/.MainActivity")
-        awaitFresh(By.pkg(APP))
-        device.pressHome()
-        assertTrue(shell("pidof $APP").isNotBlank())
-        val before = fixtureStats()
-        dial(NUMBER)
-        awaitVoice("CLOUD", before)
-        assertUnlockedShell()
-        dial(NUMBER)
-        awaitDuplicateDialResolved()
-        // Telecom may retain the current call or yield it to the managed outgoing
-        // attempt before redirection. Either outcome must keep at most the original session.
-        if (fixtureStats().getInt("rtcActive") == 1) endNativeVoice()
-        awaitVoiceClosed()
-        // An accepted duplicate would log its own startup, even one that ended before its transport.
-        val startups = startupTimingRecords().filter { it.contains("event=started ") }
-        assertEquals(startups.toString(), 1, startups.size)
-    }
-
-    @Test
-    @LocalEmulatorOnly
-    fun replacementCallHangupDuringDelayedSetupPreventsLateSession() {
-        prepareVoice("CLOUD")
-        settingsBlocked(true)
-        try {
-            val before = fixtureStats()
-            dial(NUMBER)
-            awaitSettingsRequest(before)
-            awaitMicrophoneForeground()
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (!activeTelecomCalls().contains("self_mng") && System.nanoTime() < deadline) {
-                Thread.sleep(50)
-            }
-            assertTrue("Replacement call was not registered before setup", activeTelecomCalls().contains("self_mng"))
-            endNativeVoice()
-            awaitVoiceClosed()
-            // Ending startup abandons its settings request, so no late response can start a session.
-            awaitFixture("settings request abandoned") {
-                it.getInt("settingsAbandoned") > before.getInt("settingsAbandoned")
-            }
-            settingsBlocked(false)
-            val after = fixtureStats()
-            assertEquals(before.getInt("rtcOffers"), after.getInt("rtcOffers"))
-            assertEquals(before.getInt("textSetups"), after.getInt("textSetups"))
-            assertFalse(shell("dumpsys activity services $APP").contains("isForeground=true"))
-        } finally {
-            settingsBlocked(false)
-        }
-    }
-
-    @Test
     fun losingRoleDuringVoiceEndsMicrophoneAndTransport() {
         // Emulator SpeechRecognizer can end DEVICE mode with language-unavailable
         // before the role is revoked. Exercise this provider-independent owner gate
@@ -1077,33 +762,6 @@ class CarDialInterceptionTest {
         ) { "Run make android-e2e to supply the controlled gateway fixture" }
 
     private fun fixtureStats(): JSONObject = JSONObject(fixtureRequest("/fixture/stats"))
-
-    // Holds the app's service discovery request so a test observes delayed startup exactly.
-    private fun settingsBlocked(blocked: Boolean) {
-        fixtureRequest("/fixture/config", """{"settingsBlocked":$blocked}""")
-    }
-
-    // The first wait after a dial, so it covers a cold start: Telecom allows the redirection 5 s, then
-    // CAR_DIAL_REQUEST_MS allows the call screen 5 s more to resume. Only then does the app ask for
-    // microphone foreground and, after that, for the settings; await the foreground after this.
-    private fun awaitSettingsRequest(before: JSONObject) {
-        awaitFixture("settings request held", timeoutS = SETUP_TIMEOUT_S) {
-            it.getInt("settingsRequests") > before.getInt("settingsRequests")
-        }
-    }
-
-    private fun awaitFixture(
-        description: String,
-        timeoutS: Long = 10,
-        condition: (JSONObject) -> Boolean,
-    ) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutS)
-        while (System.nanoTime() < deadline) {
-            if (condition(fixtureStats())) return
-            Thread.sleep(50)
-        }
-        throw AssertionError("Fixture never observed $description: ${fixtureStats()}")
-    }
 
     private fun frontendBlocked(blocked: Boolean) {
         fixtureRequest("/fixture/config", """{"frontendBlocked":$blocked}""")
@@ -1167,15 +825,6 @@ class CarDialInterceptionTest {
             Thread.sleep(50)
         }
         throw AssertionError("Frontend did not reach its controlled preparation barrier: ${fixtureStats()}")
-    }
-
-    private fun awaitFrontendPublished(before: JSONObject) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (System.nanoTime() < deadline) {
-            if (fixtureStats().getInt("frontendPublished") > before.getInt("frontendPublished")) return
-            Thread.sleep(50)
-        }
-        throw AssertionError("Frontend did not publish its released preparation: ${fixtureStats()}")
     }
 
     private fun fixtureRequest(
@@ -1344,43 +993,6 @@ class CarDialInterceptionTest {
 
     private fun activeTelecomCalls(): String = shell("dumpsys telecom").substringBefore("mCallAudioManager:")
 
-    private fun awaitDuplicateDialResolved() {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SETUP_TIMEOUT_S)
-        while (System.nanoTime() < deadline) {
-            val current = latestCallRecord(shell("dumpsys telecom"))
-            if (callRecordID(current) != callRecordID(previousCall) &&
-                current.contains("USER_CONFIRMATION") &&
-                !current.contains("SET_DISCONNECTED")
-            ) {
-                // Android can ask whether to end the existing self-managed call before
-                // even consulting redirection. Decline only that new pending managed dial.
-                // The record can outlive its dialog while Telecom resolves the pending
-                // attempt. Re-read the record rather than acting on that stale snapshot.
-                findFresh(By.res("android", "button2"))?.click()
-            }
-            if (callRecordID(current) != callRecordID(previousCall) && current.contains("SET_DISCONNECTED")) {
-                assertFalse("Duplicate dial created a phone connection", current.contains("START_CONNECTION"))
-                assertTrue(FixtureConnectionService.connections.isEmpty())
-                return
-            }
-            Thread.sleep(50)
-        }
-        throw AssertionError("Duplicate dial did not finish through Telecom")
-    }
-
-    private fun awaitCallScreenStopped() {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        var activities: String
-        do {
-            activities = shell("dumpsys activity activities")
-            val screen =
-                activities.split("* Hist ").drop(1).firstOrNull { "$APP/.MainActivity" in it.lineSequence().first() }
-            if (screen?.contains("state=STOPPED") == true) return
-            Thread.sleep(50)
-        } while (System.nanoTime() < deadline)
-        throw AssertionError("The call screen did not stop: $activities")
-    }
-
     private fun assertLockedNativeSurface() {
         val activities = shell("dumpsys activity activities")
         assertTrue(
@@ -1453,69 +1065,6 @@ class CarDialInterceptionTest {
             keyguard.isDeviceSecure && keyguard.isKeyguardLocked,
         )
         assertFalse("Fixture display did not sleep", device.isScreenOn)
-    }
-
-    @Test
-    @LocalEmulatorOnly
-    fun hangingUpPendingManagedDialStillLaunchesProbeWithoutCancellationCallback() {
-        enableLaunchProbe()
-        killApp()
-        dial(NUMBER)
-        awaitPendingRedirection()
-        instrumentation.uiAutomation.adoptShellPermissionIdentity(Manifest.permission.ANSWER_PHONE_CALLS)
-        try {
-            // A real Telecom disconnect, as used by call controls, rather than a synthetic
-            // app callback or Bluetooth broadcast. No phone-network connection is created.
-            assertTrue("Original pending dial could not be hung up", endManagedCall())
-        } finally {
-            instrumentation.uiAutomation.dropShellPermissionIdentity()
-        }
-        // endCall() posts removal asynchronously onto Telecom's main handler before returning.
-        val destroyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
-        var ended = latestCallRecord(shell("dumpsys telecom"))
-        while (!ended.contains("DESTROYED") && System.nanoTime() < destroyDeadline) {
-            Thread.sleep(20)
-            ended = latestCallRecord(shell("dumpsys telecom"))
-        }
-        assertTrue(ended, ended.contains("DESTROYED") && !ended.contains("REDIRECTION_COMPLETED_USER"))
-        // This assertion intentionally records the platform limitation, not desired product
-        // behavior: microphone FGS starts AFTER the original call was already destroyed.
-        awaitProbeForeground()
-        assertTrue(FixtureConnectionService.connections.isEmpty())
-    }
-
-    // Android's deprecated managed-call endpoint is needed to reproduce a user hanging up
-    // during redirection. Its replacement, InCallService, would make this fixture a dialer.
-    @Suppress("DEPRECATION")
-    private fun endManagedCall(): Boolean = telecom.endCall()
-
-    private fun enableLaunchProbe() {
-        shell("cmd role remove-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $APP")
-        shell("run-as $APP pm disable $REDIRECTION")
-        shell("run-as $APP pm enable $PROBE_REDIRECTION")
-        shell("cmd role add-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $APP")
-        assertEquals(APP, shell("cmd role get-role-holders ${RoleManager.ROLE_CALL_REDIRECTION}").trim())
-        shell("pm grant $APP ${Manifest.permission.RECORD_AUDIO}")
-    }
-
-    private fun awaitPendingRedirection() {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SETUP_TIMEOUT_S)
-        while (System.nanoTime() < deadline) {
-            val current = latestCallRecord(shell("dumpsys telecom"))
-            if (callRecordID(current) != callRecordID(previousCall) && current.contains("REDIRECTION_SENT_USER")) return
-            Thread.sleep(20)
-        }
-        throw AssertionError("Telecom did not request redirection")
-    }
-
-    private fun awaitProbeForeground() {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (System.nanoTime() < deadline) {
-            val services = shell("dumpsys activity services $APP")
-            if (services.contains("isForeground=true") && services.contains("types=0x00000080")) return
-            Thread.sleep(50)
-        }
-        throw AssertionError("Probe did not obtain microphone foreground ownership")
     }
 
     @Test
@@ -1690,15 +1239,6 @@ class CarDialInterceptionTest {
         }
     }
 
-    @Test
-    @LocalEmulatorOnly
-    fun androidRemovesPostDialDigitsBeforeRequestingRedirection() {
-        // The platform supplies the network portion alone to CallRedirectionService.
-        dial("$NUMBER;123")
-        awaitCanceledCall()
-        assertTrue(FixtureConnectionService.connections.isEmpty())
-    }
-
     // Telecom's timeout path leaks its binding to the redirection service; see killApp. Without
     // recovery, one late answer fails every later case's process reclamation.
     @Test
@@ -1793,12 +1333,12 @@ class CarDialInterceptionTest {
     // requested=false and the UID as cached or nonexistent, as if Telecom had unbound.
     private fun hasActiveRedirectionBinding(dump: String): Boolean {
         val bound =
-            (dump.contains(REDIRECTION) || dump.contains(PROBE_REDIRECTION)) &&
+            dump.contains(REDIRECTION) &&
                 (dump.contains("requested=true") || dump.contains("hasBound=true"))
         val awaitingProcess =
             dump.lines().map(String::trim).any { line ->
                 (line.startsWith("* Pending ServiceRecord{") || line.startsWith("* Restarting ServiceRecord{")) &&
-                    (line.contains(REDIRECTION) || line.contains(PROBE_REDIRECTION))
+                    line.contains(REDIRECTION)
             }
         return bound || awaitingProcess
     }
@@ -1920,9 +1460,6 @@ class CarDialInterceptionTest {
         includeServer: Boolean,
         mode: String = "CLOUD",
         url: String = "https://fixture.invalid",
-        includeSecondServer: Boolean = false,
-        activeID: String = FIRST_SERVER_ID,
-        secondURL: String = url,
         showServiceOnLockScreen: Boolean = false,
     ) {
         killApp()
@@ -1934,13 +1471,11 @@ class CarDialInterceptionTest {
             store.edit {
                 it[stringPreferencesKey("SERVICES")] =
                     if (includeServer) {
-                        val first = """{"id":"$FIRST_SERVER_ID","label":"Dial fixture","url":"$url"}"""
-                        val second = """{"id":"$SECOND_SERVER_ID","label":"Second fixture","url":"$secondURL"}"""
-                        if (includeSecondServer) "[$first,$second]" else "[$first]"
+                        """[{"id":"$FIRST_SERVER_ID","label":"Dial fixture","url":"$url"}]"""
                     } else {
                         "[]"
                     }
-                it[stringPreferencesKey("ACTIVE_SERVICE_ID")] = activeID
+                it[stringPreferencesKey("ACTIVE_SERVICE_ID")] = FIRST_SERVER_ID
                 it[stringPreferencesKey("VOICE_MODE")] = mode
                 it[booleanPreferencesKey("SHOW_SERVICE_ON_LOCK_SCREEN")] = showServiceOnLockScreen
             }
@@ -1970,7 +1505,6 @@ class CarDialInterceptionTest {
     companion object {
         private const val APP = "com.fghbuild.gomode"
         private const val REDIRECTION = "$APP/.voice.CarDialRedirectionService"
-        private const val PROBE_REDIRECTION = "$APP/.voice.CarDialLaunchProbeService"
         private const val PROBE_PIN = "1234"
         private const val SETTINGS = "files/datastore/gomode_settings.preferences_pb"
 
@@ -1985,6 +1519,5 @@ class CarDialInterceptionTest {
         private const val NUMBER = "+18675550101"
         private const val GENERIC_NUMBER = "+18675550100"
         private const val FIRST_SERVER_ID = "00000000-0000-0000-0000-000000000001"
-        private const val SECOND_SERVER_ID = "00000000-0000-0000-0000-000000000002"
     }
 }

@@ -5,8 +5,6 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `AGENTS.md`: Go Mode Android App
 - `src/androidTest/java/com/fghbuild/gomode/AGENTS_INDEX.md`: Instrumented tests: WebView shell, frontend bridge, service catalog, glasses, models, voice, screenshots
 - `src/debug/java/com/fghbuild/gomode/glasses/LockedVoiceScenarioActivity.kt`: Drives the glasses voice gesture on a locked phone outside instrumentation, for scripts/android_e2e.py.
-- `src/debug/java/com/fghbuild/gomode/voice/CarDialLaunchProbeActivity.kt`: Measures microphone foreground eligibility above keyguard without exposing hosted content or capturing audio.
-- `src/debug/java/com/fghbuild/gomode/voice/CarDialLaunchProbeService.kt`: Reproduces Android's lack of pending-dial cancellation notification in an isolated debug prototype.
 - `src/main/java/com/fghbuild/gomode/GoModeApplication.kt`: Keeps native shell owners across Activity replacement without initializing unused owners during shutdown.
 - `src/main/java/com/fghbuild/gomode/MainActivity.kt`: Hosts the ordinary shell, authorized car calls, the glasses notification's Talk, and notification navigation.
 - `src/main/java/com/fghbuild/gomode/data/GlassesDevice.kt`: The glasses Go Mode connects to: a Halo by address, or an Even G2 pair by both arms.

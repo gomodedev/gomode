@@ -34,9 +34,6 @@ type fixtureStats struct {
 	// MCPToolCallsCancelled lists the tool of each tools/call its caller
 	// abandoned before the response, in order.
 	MCPToolCallsCancelled []string         `json:"mcpToolCallsCancelled"`
-	SettingsRequests      int              `json:"settingsRequests"`
-	SettingsServed        int              `json:"settingsServed"`
-	SettingsAbandoned     int              `json:"settingsAbandoned"`
 	TextActive            int              `json:"textActive"`
 	TextSetups            int              `json:"textSetups"`
 	TextTurns             int              `json:"textTurns"`
@@ -391,6 +388,5 @@ func (p *mediaPeer) sendTone(track *webrtc.TrackLocalStaticSample) {
 
 // fixtureConfig closes or opens the fixture's request gates.
 type fixtureConfig struct {
-	SettingsBlocked *bool `json:"settingsBlocked"`
 	FrontendBlocked *bool `json:"frontendBlocked"`
 }

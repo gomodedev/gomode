@@ -21,8 +21,7 @@
 // while redirection is pending and still allow the later Activity launch. isInManagedCall() cannot
 // authorize the launch: it requires READ_PHONE_STATE and reports any managed call, including an
 // unrelated one. The replacement call is registered before network or model setup, and its Telecom
-// disconnect ends startup. The debug CarDialLaunchProbeService and android/car-dial-fixture
-// reproduce both locked-screen eligibility and this race.
+// disconnect ends startup.
 package com.fghbuild.gomode.voice
 
 import android.content.Intent
