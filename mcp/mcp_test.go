@@ -347,6 +347,31 @@ func TestHandler(t *testing.T) {
 				}
 			})
 
+			t.Run("toolResultText unwraps single-field wrappers and preserves multi-field JSON", func(t *testing.T) {
+				t.Parallel()
+				for _, tc := range []struct {
+					name string
+					in   any
+					want string
+				}{
+					{name: "TextOutput", in: TextOutput{Result: "ok"}, want: "ok"},
+					{name: "ErrorOutput", in: ErrorOutput{Error: "boom"}, want: "boom"},
+					{name: "content only", in: map[string]string{"content": "body"}, want: "body"},
+					{name: "title and content", in: map[string]string{"title": "T", "content": "body"}, want: "T\n\nbody"},
+					{name: "empty title and content", in: map[string]string{"title": "", "content": "body"}, want: "body"},
+					{name: "multi-field with result keeps JSON", in: map[string]string{"result": "summary", "taskID": "123"}, want: `{"result":"summary","taskID":"123"}`},
+					{name: "multi-field with error keeps JSON", in: map[string]string{"error": "bad", "code": "E"}, want: `{"code":"E","error":"bad"}`},
+					{name: "multi-field with title and content keeps JSON", in: map[string]string{"title": "T", "content": "body", "id": "42"}, want: `{"content":"body","id":"42","title":"T"}`},
+				} {
+					t.Run(tc.name, func(t *testing.T) {
+						t.Parallel()
+						if got := toolResultText(tc.in); got != tc.want {
+							t.Errorf("toolResultText(%#v) = %q, want %q", tc.in, got, tc.want)
+						}
+					})
+				}
+			})
+
 			t.Run("empty structured content survives", func(t *testing.T) {
 				t.Parallel()
 				registry := &subscriptionTestRegistry{callResult: RawToolResult{Structured: map[string]any{}}}

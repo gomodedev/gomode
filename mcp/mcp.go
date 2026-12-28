@@ -1274,6 +1274,13 @@ type InputRegistry interface {
 }
 
 // RawToolResult is the transport-neutral output from a tool handler.
+//
+// Both `content[0].text` and `structuredContent` derive from Structured.
+// Single-field JSON objects with string "result", "error", or "content", and
+// two-field objects with string "title" and "content", unwrap to plain text in
+// `content[0].text`. Every other object serializes as full deterministic JSON
+// in `content[0].text` so MCP clients that ignore `structuredContent` still
+// receive every field.
 type RawToolResult struct {
 	Meta       MetaObject
 	Structured any
@@ -2621,6 +2628,13 @@ type ToolResult[T any] struct {
 }
 
 // TypedToolResult returns a successful structured tool result.
+//
+// In the wire response, structured is emitted as `structuredContent` and also
+// rendered into `content[0].text`: single-field text wrappers ([TextOutput],
+// [ErrorOutput], or `{"content": "..."}`) and `{"title": "...", "content": "..."}`
+// unwrap to plain text, while multi-field structs serialize as full
+// deterministic JSON so MCP clients that ignore `structuredContent` still
+// receive every field.
 func TypedToolResult[T any](structured T) ToolResult[T] {
 	return ToolResult[T]{Structured: structured}
 }
@@ -2657,17 +2671,26 @@ func toolResultText(v any) string {
 	}
 	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(data, &fields); err == nil {
-		if text, ok := jsonStringField(fields, "result"); ok {
-			return text
-		}
-		if text, ok := jsonStringField(fields, "error"); ok {
-			return text
-		}
-		if content, ok := jsonStringField(fields, "content"); ok {
-			if title, ok := jsonStringField(fields, "title"); ok && title != "" {
-				return strings.TrimSpace(title + "\n\n" + content)
+		switch len(fields) {
+		case 1:
+			if text, ok := jsonStringField(fields, "result"); ok {
+				return text
 			}
-			return content
+			if text, ok := jsonStringField(fields, "error"); ok {
+				return text
+			}
+			if content, ok := jsonStringField(fields, "content"); ok {
+				return content
+			}
+		case 2:
+			if content, ok := jsonStringField(fields, "content"); ok {
+				if title, ok := jsonStringField(fields, "title"); ok {
+					if title != "" {
+						return strings.TrimSpace(title + "\n\n" + content)
+					}
+					return content
+				}
+			}
 		}
 	}
 	return string(data)

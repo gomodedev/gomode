@@ -556,6 +556,11 @@
 
 ## Fixes
 
+- MCP `tools/call` responses no longer drop sibling fields from `content[0].text` when a multi-field structured
+  output includes a `"result"`, `"error"`, or `"content"` string field: only single-field text wrappers
+  (`TextOutput`, `ErrorOutput`, `{"content": "..."}`) and `{"title": "...", "content": "..."}` unwrap to plain
+  text, while multi-field objects serialize as full JSON so MCP clients that ignore `structuredContent` still
+  receive every field.
 - During voice, the clock on Android glasses no longer stays a minute behind when the minute turns while an
   image is being sent.
 - An Android service whose notification or context stream fails now shows the cause beside **Reconnecting** in
