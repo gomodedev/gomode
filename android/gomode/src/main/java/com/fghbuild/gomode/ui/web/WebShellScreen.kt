@@ -916,7 +916,7 @@ private val networkLoadErrors =
 
 internal fun webLoadErrorCause(errorCode: Int): ErrorCause =
     when (errorCode) {
-        in networkLoadErrors -> ErrorCause.UNREACHABLE
+        in networkLoadErrors -> ErrorCause.NETWORK
         WebViewClient.ERROR_FAILED_SSL_HANDSHAKE -> ErrorCause.CERTIFICATE
         WebViewClient.ERROR_BAD_URL, WebViewClient.ERROR_UNSUPPORTED_SCHEME -> ErrorCause.INVALID_ADDRESS
         WebViewClient.ERROR_AUTHENTICATION, WebViewClient.ERROR_PROXY_AUTHENTICATION -> ErrorCause.UNAUTHORIZED

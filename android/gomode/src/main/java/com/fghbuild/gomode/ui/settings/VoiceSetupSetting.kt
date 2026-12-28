@@ -82,6 +82,7 @@ import com.fghbuild.gomode.errors.ErrorDescription
 import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.errors.describeServiceFailure
 import com.fghbuild.gomode.errors.describeStorageError
+import com.fghbuild.gomode.errors.details
 import com.fghbuild.gomode.errors.recovers
 import com.fghbuild.gomode.errors.retry
 import com.fghbuild.gomode.errors.text
@@ -537,7 +538,7 @@ private fun DiscoveryStatus(
                     }
                 }
                 FailureDetails(
-                    failure.detail ?: discovery.invalid?.text(),
+                    failure.details() ?: discovery.invalid?.text(),
                     listOf(failure.cause, serviceID),
                     tag = "gomode-voice-choice-details",
                 )

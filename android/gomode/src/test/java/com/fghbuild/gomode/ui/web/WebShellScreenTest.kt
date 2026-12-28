@@ -126,7 +126,7 @@ class WebShellScreenTest {
                         if (routeReload) {
                             entry.updateLoad(
                                 WebShellLoadState.Failed(
-                                    ErrorDescription(ErrorCause.UNREACHABLE),
+                                    ErrorDescription(ErrorCause.NETWORK),
                                     networkFailure = true,
                                 ),
                             )
@@ -206,8 +206,8 @@ class WebShellScreenTest {
     @Test
     fun webViewErrorsMapToTheCauseTheCardStates() {
         for ((code, cause) in listOf(
-            WebViewClient.ERROR_CONNECT to ErrorCause.UNREACHABLE,
-            WebViewClient.ERROR_TIMEOUT to ErrorCause.UNREACHABLE,
+            WebViewClient.ERROR_CONNECT to ErrorCause.NETWORK,
+            WebViewClient.ERROR_TIMEOUT to ErrorCause.NETWORK,
             WebViewClient.ERROR_FAILED_SSL_HANDSHAKE to ErrorCause.CERTIFICATE,
             WebViewClient.ERROR_BAD_URL to ErrorCause.INVALID_ADDRESS,
             WebViewClient.ERROR_REDIRECT_LOOP to ErrorCause.SERVER,

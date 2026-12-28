@@ -15,6 +15,7 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -28,6 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.details
 import com.fghbuild.gomode.errors.text
 import com.fghbuild.gomode.ui.FailureDetails
 import com.fghbuild.gomode.ui.LocalNetworkHint
@@ -114,7 +116,11 @@ internal fun VoiceIssueList(
                                     Modifier.testTag("gomode-voice-issue-local-network"),
                                 )
                             }
-                            FailureDetails(issue.detail, listOf(issue.key), tag = "gomode-voice-issue-details")
+                            FailureDetails(
+                                issue.message.details(LocalResources.current),
+                                listOf(issue.key),
+                                tag = "gomode-voice-issue-details",
+                            )
                         }
                     }
                 }

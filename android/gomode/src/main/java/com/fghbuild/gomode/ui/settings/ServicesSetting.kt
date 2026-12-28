@@ -45,6 +45,7 @@ import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.errors.details
 import com.fghbuild.gomode.errors.text
 import com.fghbuild.gomode.ui.FailureDetails
 import com.fghbuild.gomode.ui.LocalNetworkHint
@@ -369,7 +370,7 @@ private fun ServiceCard(
                 }
                 status.failure?.let {
                     FailureDetails(
-                        it.detail,
+                        it.details(),
                         listOf(it.cause, service.id),
                         tag = "gomode-service-details-${service.id}",
                     )

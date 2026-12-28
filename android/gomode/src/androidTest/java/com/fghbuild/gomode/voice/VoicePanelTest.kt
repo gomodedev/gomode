@@ -1030,7 +1030,7 @@ class VoicePanelTest {
     @Test
     fun gatewayFailureShowsTheCauseAndCanBeRetried() {
         var retries = 0
-        val error = mutableStateOf(voiceConnectionFailed(httpError(502, null, null)))
+        val error = mutableStateOf(voiceConnectionFailed(httpError(502, null, null, null, null)))
         composeRule.setContent {
             MaterialTheme {
                 VoicePanel(
@@ -1116,7 +1116,7 @@ class VoicePanelTest {
     fun problemsListAsOneLineOrBulletsBesideOneXAtNormalAndLargeText() {
         val fontScale = mutableStateOf(1f)
         val issues = VoiceIssues()
-        issues.raise(VoiceIssueKey.CONNECTION, voiceConnectionFailed(httpError(502, null, null)))
+        issues.raise(VoiceIssueKey.CONNECTION, voiceConnectionFailed(httpError(502, null, null, null, null)))
         composeRule.setContent {
             val listed by issues.state.collectAsState()
             val density = LocalDensity.current.density

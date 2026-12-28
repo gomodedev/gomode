@@ -22,6 +22,7 @@ import com.fghbuild.gomode.R
 import com.fghbuild.gomode.english
 import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.ServerFailure
 import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.ui.theme.GoModeTheme
@@ -157,6 +158,22 @@ class VoiceIssueListTest {
                 .asAndroidBitmap()
                 .compress(Bitmap.CompressFormat.PNG, 100, it)
         }
+    }
+
+    // A gateway's HTTP error keeps its code, message, and request ID under Details, not in the listed sentence.
+    @Test
+    fun aServerFailuresDetailsShowItsCodeAndRequestId() {
+        val unauthorized = ServerFailure(401, "UNAUTHORIZED", "token expired", "req-1")
+        issues.raise(
+            VoiceIssueKey.CONNECTION,
+            voiceConnectionFailed(ErrorDescription(ErrorCause.UNAUTHORIZED, server = unauthorized)),
+        )
+        showPanel()
+        assertEquals(listOf("Voice connection failed. Sign in again."), shownMessages())
+        composeRule.onNodeWithTag("gomode-voice-issue-details").performClick()
+        composeRule
+            .onNodeWithTag("gomode-voice-issue-details-text")
+            .assertTextEquals("UNAUTHORIZED: token expired\nRequest ID: req-1")
     }
 
     @Test

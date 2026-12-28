@@ -110,8 +110,6 @@ internal data class VoiceIssue(
     val origin: VoiceIssueOrigin? = null,
     /** Whether missing local network access may cause it, so the list shows the local network hint. */
     val localNetworkHint: Boolean = false,
-    /** A remote's own text, such as a voice gateway's error, that a collapsed Details shows; never on the glasses. */
-    val detail: String? = null,
 )
 
 internal data class VoiceIssuesState(
@@ -144,9 +142,8 @@ internal class VoiceIssues {
         message: UserText,
         origin: VoiceIssueOrigin? = null,
         localNetworkHint: Boolean = false,
-        detail: String? = null,
     ) {
-        val issue = VoiceIssue(key, message, ids.incrementAndGet(), origin, localNetworkHint, detail)
+        val issue = VoiceIssue(key, message, ids.incrementAndGet(), origin, localNetworkHint)
         mutableState.update { current ->
             val index = current.entries.indexOfFirst { it.key == key }
             val entries =

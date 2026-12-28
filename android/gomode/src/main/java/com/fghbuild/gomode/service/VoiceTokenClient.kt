@@ -15,6 +15,8 @@ class VoiceTokenException(
     val httpStatus: Int? = null,
     /** The answer's raw Retry-After header. */
     val retryAfter: String? = null,
+    /** The answer's X-Request-ID header, under which the host logs the request. */
+    val requestId: String? = null,
 ) : Exception(message)
 
 // Unit tests pass an httpClient that answers in test time and run it on their own dispatcher.
@@ -43,6 +45,7 @@ class VoiceTokenClient(
                         "Voice token request failed: HTTP ${response.code}",
                         response.code,
                         response.header("Retry-After"),
+                        response.header("X-Request-ID"),
                     )
                 }
                 val body =

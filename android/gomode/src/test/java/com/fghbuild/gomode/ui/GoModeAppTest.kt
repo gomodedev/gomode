@@ -146,7 +146,7 @@ class GoModeAppTest {
             SettingsState(voiceAudioDeviceType = type, loadState = SettingsLoadState.Ready),
         )
 
-    private val unreachable = ErrorDescription(ErrorCause.UNREACHABLE, "failed to connect after 10000ms")
+    private val unreachable = ErrorDescription(ErrorCause.NETWORK, "failed to connect after 10000ms")
 
     // The card states the failure the service's card in Settings states: the page's, then the voice settings'.
     @Test
@@ -201,7 +201,7 @@ class GoModeAppTest {
                 false,
                 false,
             )
-        assertEquals(ErrorCause.NETWORK, offline?.failure?.cause)
+        assertEquals(ErrorCause.OFFLINE, offline?.failure?.cause)
         assertNull(offline?.retryTarget)
     }
 

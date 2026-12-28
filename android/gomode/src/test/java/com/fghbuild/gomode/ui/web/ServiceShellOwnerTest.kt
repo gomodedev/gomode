@@ -74,12 +74,12 @@ class ServiceShellOwnerTest {
                 runCurrent()
                 assertEquals(0, entry.state.value.webReloadToken)
                 entry.updateLoad(
-                    WebShellLoadState.Failed(ErrorDescription(ErrorCause.UNREACHABLE), networkFailure = true),
+                    WebShellLoadState.Failed(ErrorDescription(ErrorCause.NETWORK), networkFailure = true),
                 )
                 runCurrent()
                 assertEquals(1, entry.state.value.webReloadToken)
                 entry.updateLoad(
-                    WebShellLoadState.Failed(ErrorDescription(ErrorCause.UNREACHABLE), networkFailure = true),
+                    WebShellLoadState.Failed(ErrorDescription(ErrorCause.NETWORK), networkFailure = true),
                 )
                 runCurrent()
                 assertEquals(1, entry.state.value.webReloadToken)
@@ -122,7 +122,7 @@ class ServiceShellOwnerTest {
                         .filterNotNull()
                         .first()
                 entry.updateLoad(
-                    WebShellLoadState.Failed(ErrorDescription(ErrorCause.UNREACHABLE), networkFailure = true),
+                    WebShellLoadState.Failed(ErrorDescription(ErrorCause.NETWORK), networkFailure = true),
                 )
                 runCurrent()
                 assertEquals("no evidence yet that the service is reachable", 0, entry.state.value.webReloadToken)
@@ -130,7 +130,7 @@ class ServiceShellOwnerTest {
                 runCurrent()
                 assertEquals(1, entry.state.value.webReloadToken)
                 entry.updateLoad(
-                    WebShellLoadState.Failed(ErrorDescription(ErrorCause.UNREACHABLE), networkFailure = true),
+                    WebShellLoadState.Failed(ErrorDescription(ErrorCause.NETWORK), networkFailure = true),
                 )
                 runCurrent()
                 assertEquals("one retry per validation", 1, entry.state.value.webReloadToken)
@@ -139,7 +139,7 @@ class ServiceShellOwnerTest {
                 runCurrent()
                 assertEquals(2, entry.state.value.webReloadToken)
                 entry.updateLoad(
-                    WebShellLoadState.Failed(ErrorDescription(ErrorCause.UNREACHABLE), networkFailure = true),
+                    WebShellLoadState.Failed(ErrorDescription(ErrorCause.NETWORK), networkFailure = true),
                 )
                 runCurrent()
                 assertEquals("a manual reload is not reachability evidence", 2, entry.state.value.webReloadToken)
@@ -181,7 +181,7 @@ class ServiceShellOwnerTest {
                 runCurrent()
                 assertEquals(1, entry.state.value.webReloadToken)
                 entry.updateLoad(
-                    WebShellLoadState.Failed(ErrorDescription(ErrorCause.UNREACHABLE), networkFailure = true),
+                    WebShellLoadState.Failed(ErrorDescription(ErrorCause.NETWORK), networkFailure = true),
                 )
                 runCurrent()
                 assertEquals("the earlier validation was spent by the load", 1, entry.state.value.webReloadToken)
@@ -216,7 +216,7 @@ class ServiceShellOwnerTest {
                     entry.state
                         .map { it.bootstrap }
                         .filterIsInstance<ServiceBootstrapState.Unvalidated>()
-                        .first { it.failure?.detail?.contains("HTTP 401") == true }
+                        .first { it.failure?.server?.status == 401 }
                 assertFalse(final.transient)
                 assertEquals(3, server.requestCount)
                 advanceTimeBy(60_000)
@@ -290,7 +290,7 @@ class ServiceShellOwnerTest {
                         .first()
                 entry.state.first { (it.bootstrap as? ServiceBootstrapState.Unvalidated)?.transient == true }
                 entry.updateLoad(
-                    WebShellLoadState.Failed(ErrorDescription(ErrorCause.UNREACHABLE), networkFailure = true),
+                    WebShellLoadState.Failed(ErrorDescription(ErrorCause.NETWORK), networkFailure = true),
                 )
                 runCurrent()
                 assertEquals(0, entry.state.value.webReloadToken)

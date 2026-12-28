@@ -74,6 +74,7 @@ import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.errors.causeText
 import com.fghbuild.gomode.errors.describeServiceFailure
 import com.fghbuild.gomode.errors.describeStorageError
+import com.fghbuild.gomode.errors.details
 import com.fghbuild.gomode.errors.recovers
 import com.fghbuild.gomode.errors.retry
 import com.fghbuild.gomode.errors.text
@@ -1298,7 +1299,7 @@ internal fun ShellRecoveryStrip(
             )
             recovery.failure?.let {
                 FailureDetails(
-                    it.detail,
+                    it.details(),
                     listOf(it.cause, serviceID),
                     tag = "gomode-shell-details",
                 )

@@ -18,6 +18,9 @@ import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.english
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.ServerFailure
 import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.errors.text
 import com.fghbuild.gomode.errors.userText
@@ -183,12 +186,11 @@ class DeviceVoiceSessionTest {
                 requireNotNull(listener).onFailure(socket, IOException("old route"), null)
                 runCurrent()
                 advanceTimeBy(1_000)
-                // The recovery's token request answers 401.
+                // The recovery's token request answers 401, which the classifier reads with its status.
                 runCurrent()
-                assertTrue(
-                    session.state.value.failure
-                        .english()
-                        .contains("Sign in again."),
+                assertEquals(
+                    voiceConnectionFailed(ErrorDescription(ErrorCause.UNAUTHORIZED, server = ServerFailure(401))),
+                    session.state.value.failure,
                 )
                 advanceTimeBy(60_000)
                 runCurrent()
@@ -229,6 +231,48 @@ class DeviceVoiceSessionTest {
                 assertEquals(1, sockets.size)
                 assertFalse(sockets.single().closed)
                 assertTrue(session.state.value.connected)
+            } finally {
+                session.close()
+            }
+        }
+
+    @Test
+    fun aTransientTokenAnswerDuringRecoveryReconnects() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val repo = settingsRepository()
+            val gateway =
+                gateway(repo) { attempt ->
+                    if (attempt == 1) {
+                        503 to ""
+                    } else {
+                        200 to """{"kind":"test","instanceID":"one","baseURL":"https://service.example","token":"t"}"""
+                    }
+                }
+            val sockets = mutableListOf<FakeWebSocket>()
+            var listener: WebSocketListener? = null
+            val session =
+                createSession(FakeSpeech(), settingsRepo = repo, conversation = gateway.conversation) { _, captured ->
+                    listener = captured
+                    FakeWebSocket().also { sockets += it }
+                }
+            try {
+                connectGateway(session)
+                requireNotNull(listener).onOpen(sockets.last(), upgradeResponse())
+                requireNotNull(listener).onMessage(sockets.last(), """{"kind":"session.ready"}""")
+                runCurrent()
+                requireNotNull(listener).onFailure(sockets.last(), IOException("old route"), null)
+                runCurrent()
+                // The first recovery's token request answers 503; the next one opens a transport.
+                repeat(60) {
+                    if (sockets.size < 2) {
+                        advanceTimeBy(1_000)
+                        runCurrent()
+                    }
+                }
+                assertNull(session.state.value.failure)
+                assertEquals(3, gateway.http.requests.count { it.url.encodedPath == "/token" })
+                assertEquals(2, sockets.size)
             } finally {
                 session.close()
             }
@@ -1784,20 +1828,20 @@ class DeviceVoiceSessionTest {
             connected.onClosing(socket, 1000, "")
             connected.onClosed(socket, 1000, "")
 
-            assertEquals(userText(R.string.voice_gateway_reported), session.state.value.failure)
+            assertEquals(gatewayReported("llm: out of memory"), session.state.value.failure)
             assertFalse(session.state.value.connected)
             assertFalse(speech.listening)
             assertTrue(socket.closed)
             session.disconnect("test")
             assertEquals(
-                userText(R.string.voice_gateway_reported),
+                gatewayReported("llm: out of memory"),
                 issues.state.value.message(VoiceIssueKey.CONNECTION),
             )
 
             connectGateway(session)
             assertEquals(null, session.state.value.failure)
             assertEquals(
-                userText(R.string.voice_gateway_reported),
+                gatewayReported("llm: out of memory"),
                 issues.state.value.message(VoiceIssueKey.CONNECTION),
             )
             val retried = requireNotNull(listener)
@@ -1932,13 +1976,7 @@ class DeviceVoiceSessionTest {
             assertTrue(session.state.value.connected)
             assertFalse(socket.closed)
             assertEquals(emptyList<TranscriptEntry>(), session.state.value.transcript)
-            assertEquals(userText(R.string.voice_gateway_reported), issues.state.value.message(VoiceIssueKey.GATEWAY))
-            assertEquals(
-                "llm: out of memory",
-                issues.state.value.entries
-                    .single { it.key == VoiceIssueKey.GATEWAY }
-                    .detail,
-            )
+            assertEquals(gatewayReported("llm: out of memory"), issues.state.value.message(VoiceIssueKey.GATEWAY))
             session.disconnect("test")
             assertEquals(null, issues.state.value.message(VoiceIssueKey.GATEWAY))
             session.close()
@@ -2804,12 +2842,12 @@ class DeviceVoiceSessionTest {
             failTurn = true
             requireNotNull(speech.resultCallback)("Fail this turn")
             testScheduler.runCurrent()
-            assertEquals(userText(R.string.voice_model_failed), session.state.value.failure)
             assertEquals(
-                "Local model repeated a malformed tool-call prefix",
-                issues.state.value.entries
-                    .single { it.key == VoiceIssueKey.CONNECTION }
-                    .detail,
+                UserText.Failure(
+                    R.string.voice_model_failed,
+                    ErrorDescription(ErrorCause.REMOTE, "Local model repeated a malformed tool-call prefix"),
+                ),
+                session.state.value.failure,
             )
             assertEquals(
                 48L,

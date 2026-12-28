@@ -20,6 +20,7 @@ import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.english
 import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.ServerFailure
 import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.DefaultNetworkMonitor
@@ -603,7 +604,14 @@ class VoiceSessionLifecycleTest {
                     )
                     assertEquals(listOf("ANSWER:answer"), peer.remoteDescriptions)
                     assertEquals(
-                        remoteFailure?.let { voiceConnectionFailed(ErrorDescription(ErrorCause.UNEXPECTED)) },
+                        remoteFailure?.let {
+                            voiceConnectionFailed(
+                                ErrorDescription(
+                                    ErrorCause.UNEXPECTED,
+                                    "IllegalStateException: Set remote answer failed: $it",
+                                ),
+                            )
+                        },
                         session.state.value.failure,
                     )
                 } finally {
@@ -1071,6 +1079,72 @@ class VoiceSessionLifecycleTest {
                 server.shutdown()
             }
         }
+
+    // Recovery retries a gateway answer that may clear by itself and ends the call on one that will not, with the
+    // gateway's code, message, and request ID for Details.
+    @Test
+    fun recoveryRetriesATransientGatewayStatusAndEndsOnAFinalOne() =
+        runTest {
+            for (status in listOf(503, 401)) {
+                val server = MockWebServer()
+                server.dispatcher =
+                    object : Dispatcher() {
+                        override fun dispatch(request: RecordedRequest): MockResponse =
+                            when (request.path) {
+                                "/.well-known/gomode.json" -> {
+                                    MockResponse().setBody(SETTINGS_JSON)
+                                }
+
+                                "/voice/api/voicegateway/v3/voice/choices" -> {
+                                    MockResponse()
+                                        .setResponseCode(status)
+                                        .setHeader("X-Request-ID", "req-$status")
+                                        .setBody("""{"error":{"code":"UNAUTHORIZED","message":"token expired"}}""")
+                                }
+
+                                else -> {
+                                    MockResponse().setResponseCode(500)
+                                }
+                            }
+                    }
+                server.start()
+                val settings = settingsRepository()
+                settings.addService(label = "Work", url = server.url("/").toString())
+                settings.settings.first { it.activeServiceURL.isNotBlank() }
+                val session = createCloudSession(settings, beginConversation = true)
+                try {
+                    session.connect(preserveTranscript = true)
+                    val reconnecting = VoiceConnectStatus(userText(R.string.voice_status_reconnecting))
+                    val state =
+                        awaitMain {
+                            session.state.value.takeIf { it.failure != null || it.connectStatus == reconnecting }
+                        }
+                    if (status == 503) {
+                        assertNull(state.failure)
+                    } else {
+                        val unauthorized = ServerFailure(401, "UNAUTHORIZED", "token expired", "req-401")
+                        assertEquals(
+                            voiceConnectionFailed(ErrorDescription(ErrorCause.UNAUTHORIZED, server = unauthorized)),
+                            state.failure,
+                        )
+                    }
+                } finally {
+                    session.close()
+                    server.shutdown()
+                }
+            }
+        }
+
+    // Runs the main looper until [value] returns non-null, as the gateway's answer arrives on an OkHttp thread.
+    private fun <T : Any> awaitMain(value: () -> T?): T {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (true) {
+            shadowOf(Looper.getMainLooper()).idle()
+            value()?.let { return it }
+            check(System.nanoTime() < deadline) { "Timed out waiting on the main looper" }
+            Thread.sleep(10)
+        }
+    }
 
     @Test
     fun switchingServicesStopsOldDiscoveryBeforeMCP() =

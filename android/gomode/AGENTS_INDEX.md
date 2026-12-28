@@ -24,7 +24,8 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `src/test/java/com/fghbuild/gomode/VoiceChoicesSettingsTest.kt`: Exercises the gateway voice setup: discovery, each stage combination, the on-device constraint, and errors.
 - `src/test/java/com/fghbuild/gomode/VoiceSettingsTest.kt`: Compose tests for the voice setup without a gateway, language, display toggles, and the active-session guard.
 - `src/test/java/com/fghbuild/gomode/data/SettingsRepositoryTest.kt`: Unit tests for Go Mode service-instance settings.
-- `src/test/java/com/fghbuild/gomode/errors/ErrorsTest.kt`: Tests that describeError classifies each failure family by type, status, code, and Retry-After, never by message.
+- `src/test/java/com/fghbuild/gomode/errors/ErrorsTest.kt`: Tests that describeError classifies failures by type, status, code, and Retry-After, not message, and keeps Details.
+- `src/test/java/com/fghbuild/gomode/errors/UserTextTest.kt`: Tests that a failure's cause and Details word in the resources' language: the Retry-After wait and request ID.
 - `src/test/java/com/fghbuild/gomode/glasses/AGENTS_INDEX.md`: Glasses unit tests: Even G2 and Halo, owner, transcript, voice image, logo, head gestures, notifications
 - `src/test/java/com/fghbuild/gomode/notifications/PhoneNotificationsTest.kt`: Tests the notification store: the blocklist, its bound, and the order of posts, updates, and removals.
 - `src/test/java/com/fghbuild/gomode/notifications/StatusBarNotifications.kt`: Builds the StatusBarNotification Android would deliver for another app's post, for Robolectric tests.

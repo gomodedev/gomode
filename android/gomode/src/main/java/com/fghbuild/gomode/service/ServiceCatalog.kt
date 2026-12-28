@@ -560,7 +560,7 @@ internal class ServiceCatalog(
                         when {
                             !networkAvailable -> {
                                 status = ServiceReadiness.RECONNECTING
-                                error = ErrorDescription(ErrorCause.NETWORK)
+                                error = ErrorDescription(ErrorCause.OFFLINE)
                                 publish()
                             }
 
@@ -722,7 +722,7 @@ internal class ServiceCatalog(
                     prepared = null
                     status = ServiceReadiness.RECONNECTING
                     error = e.describeServiceFailure()
-                    Log.w(TAG, "Service discovery failed (${error?.cause}): ${error?.detail}")
+                    Log.w(TAG, "Service discovery failed: $error")
                     publish()
                     delay(retryMs)
                     retryMs = (retryMs * 2).coerceAtMost(30_000L)

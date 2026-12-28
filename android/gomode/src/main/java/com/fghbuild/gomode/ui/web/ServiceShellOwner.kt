@@ -250,10 +250,7 @@ internal class ServiceShellOwner(
                         while (true) {
                             val fetched = fetchBootstrapState(entry.key.url, settingsClient)
                             fetched.failure?.let {
-                                Log.w(
-                                    TAG,
-                                    "Service settings fetch failed (${it.cause}): ${it.detail}",
-                                )
+                                Log.w(TAG, "Service settings fetch failed: $it")
                             }
                             entry.updateBootstrap(fetched)
                             if ((fetched as? ServiceBootstrapState.Unvalidated)?.transient != true) break

@@ -127,11 +127,11 @@ internal fun LocalNetworkHint(
 
 /**
  * Whether a grant of local network access may fix this voice settings failure: a fetch that got no response, which
- * ErrorCause.UNREACHABLE classifies. An HTTP status, a response that does not parse, a certificate problem, an
+ * ErrorCause.NETWORK classifies. An HTTP status, a response that does not parse, a certificate problem, an
  * incompatible service, or an invalid URL is not.
  */
 internal fun ServiceBootstrapState?.mayBeLocalNetworkBlock(): Boolean =
-    (this as? ServiceBootstrapState.Unvalidated)?.failure?.cause == ErrorCause.UNREACHABLE
+    (this as? ServiceBootstrapState.Unvalidated)?.failure?.cause == ErrorCause.NETWORK
 
 /** Whether a grant may fix the failure a service shows: its page load's when that failed, else its voice settings'. */
 internal fun ServiceShellState.mayBeLocalNetworkBlock(): Boolean =

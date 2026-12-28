@@ -352,7 +352,7 @@ class ServiceShellSessionTest {
         session.bearerStore.onNavigation(session.key.url)
         session.bearerStore.receive(origin, true, session.key.url, """{"bearerToken":"account"}""")
         val identity = session.bearerStore.identityEpoch.value
-        session.updateLoad(WebShellLoadState.Failed(ErrorDescription(ErrorCause.UNREACHABLE)))
+        session.updateLoad(WebShellLoadState.Failed(ErrorDescription(ErrorCause.NETWORK)))
         session.reloadWeb()
         assertFalse(session.bearerStore.authReady.value)
         assertNull(session.bearerStore.tokenFor(session.key.url))

@@ -18,20 +18,20 @@
     <string name="error_incompatible">Dieser Dienst funktioniert nicht mit dieser Version von Go Mode.</string>
     <string name="error_invalid_address">Die Adresse des Dienstes ist ungültig.</string>
     <string name="error_invalid_response">Der Server hat eine unerwartete Antwort gesendet.</string>
-    <string name="error_network">Prüfen Sie Ihre Verbindung.</string>
+    <string name="error_locale">de</string>
     <string name="error_no_voice">Dieser Dienst bietet keine Sprachfunktion.</string>
     <string name="error_not_found">Der Server hat es nicht gefunden.</string>
+    <string name="error_offline">Das Telefon ist offline.</string>
     <string name="error_page_stopped">Die Seite des Dienstes wurde beendet.</string>
     <string name="error_permission">Android hat es blockiert. Prüfen Sie die Berechtigungen von Go Mode.</string>
     <string name="error_rate_limited">Zu viele Anfragen. Versuchen Sie es später erneut.</string>
-    <plurals name="error_rate_limited_for">
-        <item quantity="one">Zu viele Anfragen. Versuchen Sie es in %d s erneut.</item>
-        <item quantity="other">Zu viele Anfragen. Versuchen Sie es in %d s erneut.</item>
-    </plurals>
+    <string name="error_rate_limited_for">Zu viele Anfragen. Versuchen Sie es in %1$s erneut.</string>
     <string name="error_rejected">Der Server hat die Anfrage abgelehnt.</string>
+    <string name="error_request_id">Anfrage-ID: %1$s</string>
     <string name="error_server">Der Server ist fehlgeschlagen. Versuchen Sie es später erneut.</string>
     <string name="error_storage">Der Speicher dieses Telefons ist nicht verfügbar.</string>
     <string name="error_timeout">Der Server hat nicht rechtzeitig geantwortet.</string>
+    <string name="error_too_large">Die Anfrage ist zu groß für den Server.</string>
     <string name="error_unauthorized">Melden Sie sich erneut an.</string>
     <string name="error_unavailable">Der Dienst ist nicht verfügbar. Versuchen Sie es später erneut.</string>
     <string name="error_unexpected">Ein unerwarteter Fehler ist aufgetreten.</string>

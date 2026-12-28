@@ -354,14 +354,11 @@ internal abstract class ConversationVoiceSession(
         if (devices.none { it.id == audio.selectedDeviceId }) devices.firstOrNull()?.let { selectAudioDevice(it.id) }
     }
 
-    final override fun setError(
-        message: UserText,
-        detail: String?,
-    ) {
+    final override fun setError(message: UserText) {
         issues.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY, VoiceIssueKey.SERVER_NOT_READY)
-        issues.raise(VoiceIssueKey.CONNECTION, message, detail = detail)
+        issues.raise(VoiceIssueKey.CONNECTION, message)
         leaveConversation()
-        Log.e(logTag, "setError: $message${detail?.let { " ($it)" }.orEmpty()}")
+        Log.e(logTag, "setError: $message")
         stopAfterFailure()
         audioInput.choose(VoiceAudioChoice.AUTOMATIC)
         voiceState.update {

@@ -353,7 +353,7 @@ class GlassesVoiceOwnerTest {
         pages.entries.values
             .single()
             .updateLoad(
-                WebShellLoadState.Failed(ErrorDescription(ErrorCause.UNREACHABLE), networkFailure = networkFailure),
+                WebShellLoadState.Failed(ErrorDescription(ErrorCause.NETWORK), networkFailure = networkFailure),
             )
         runCurrent()
         assertFalse(owner.busy)

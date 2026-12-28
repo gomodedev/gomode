@@ -117,12 +117,14 @@ internal fun controlEndError(
 ): UserText =
     when {
         response != null && response.code >= 400 -> {
-            voiceConnectionFailed(httpError(response.code, null, response.header("Retry-After")))
+            voiceConnectionFailed(
+                httpError(response.code, null, null, response.header("Retry-After"), response.header("X-Request-ID")),
+            )
         }
 
         failure is IOException -> {
             val error = failure.describeError()
-            if (error.cause == ErrorCause.UNREACHABLE) {
+            if (error.cause == ErrorCause.NETWORK) {
                 userText(R.string.voice_gateway_unreachable)
             } else {
                 voiceConnectionFailed(error)

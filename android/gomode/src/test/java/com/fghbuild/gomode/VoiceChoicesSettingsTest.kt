@@ -572,7 +572,7 @@ class VoiceChoicesSettingsTest {
                 val repository = SettingsRepository(MemoryPreferences(), settingsScope)
                 val id = repository.addService("Choices fixture", base)
                 composeRule.waitUntil { repository.settings.value.activeServiceURL == base }
-                val cause = mutableStateOf(ErrorCause.UNREACHABLE)
+                val cause = mutableStateOf(ErrorCause.NETWORK)
                 show(
                     repository,
                     serviceSettings = { null },

@@ -20,6 +20,8 @@ import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceLanguageModel
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ErrorDescription
 import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.errors.describeError
 import com.fghbuild.gomode.errors.userText
@@ -64,7 +66,6 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
@@ -354,15 +355,6 @@ internal class DeviceVoiceSession(
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: IOException) {
-                    if (ownsAttempt(attempt)) {
-                        if (preserveTranscript && engineType == VoiceLanguageModel.GATEWAY && networkJob != null) {
-                            scheduleReconnect("Network connection failed")
-                        } else {
-                            timing?.finishFailure(e)
-                            setError(voiceConnectionFailed(e.describeError()))
-                        }
-                    }
                 } catch (e: LocalModelException) {
                     if (ownsAttempt(attempt)) {
                         timing?.finishFailure(e)
@@ -370,8 +362,16 @@ internal class DeviceVoiceSession(
                     }
                 } catch (e: Exception) {
                     if (ownsAttempt(attempt)) {
-                        timing?.finishFailure(e)
-                        setError(voiceConnectionFailed(e.describeError()))
+                        if (preserveTranscript &&
+                            engineType == VoiceLanguageModel.GATEWAY &&
+                            networkJob != null &&
+                            e.transientVoiceSetupFailure()
+                        ) {
+                            scheduleReconnect("Voice setup failed transiently")
+                        } else {
+                            timing?.finishFailure(e)
+                            setError(voiceConnectionFailed(e.describeError()))
+                        }
                     }
                 }
             }
@@ -687,13 +687,9 @@ internal class DeviceVoiceSession(
                     val msg = json.decodeFromString(Error.serializer(), text)
                     if (msg.recoverable) {
                         Log.w(TAG, "Recoverable gateway error: ${msg.message}")
-                        issues.raise(
-                            VoiceIssueKey.GATEWAY,
-                            userText(R.string.voice_gateway_reported),
-                            detail = msg.message,
-                        )
+                        issues.raise(VoiceIssueKey.GATEWAY, gatewayReported(msg.message))
                     } else {
-                        setError(userText(R.string.voice_gateway_reported), msg.message)
+                        setError(gatewayReported(msg.message))
                     }
                 }
 
@@ -980,7 +976,12 @@ internal class DeviceVoiceSession(
                 } catch (e: Exception) {
                     if (currentTurn()) {
                         // The on-device model fails without a cause users can act on; Details keep its own words.
-                        setError(userText(R.string.voice_model_failed), e.message)
+                        setError(
+                            UserText.Failure(
+                                R.string.voice_model_failed,
+                                ErrorDescription(ErrorCause.REMOTE, e.message),
+                            ),
+                        )
                     }
                 } finally {
                     if (ownsAttempt(attempt) && localInferenceOwner == turn) {

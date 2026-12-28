@@ -13,7 +13,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `DeviceSpeech.kt`: On-device speech recognition and synthesis for client-owned voice stages.
 - `DeviceSpeechTurns.kt`: Device speech parts shared by text and WebRTC sessions: streamed synthesis, thinking music, and recognition drafts.
 - `DeviceVoiceSession.kt`: Owns device speech and routes text turns to the selected local engine or voice gateway.
-- `GatewayVoiceChoices.kt`: Discovers gateway voice choices, explains gateway HTTP failures, and resolves the saved setup.
+- `GatewayVoiceChoices.kt`: Discovers gateway voice choices, names a gateway request without an answer, and resolves the saved setup.
 - `GlassesVoiceOwner.kt`: Starts voice from the glasses' voice gesture while no Go Mode Activity is started, including on a locked phone.
 - `HuggingFaceModelRelease.kt`: Resolves a published Hugging Face file once and retains its immutable download pin across worker retries.
 - `Lfm3Reply.kt`: Parses LFM3 XML tool calls before any generated text reaches speech or tool dispatch.

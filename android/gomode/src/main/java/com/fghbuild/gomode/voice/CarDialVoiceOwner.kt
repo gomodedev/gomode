@@ -854,7 +854,7 @@ internal suspend fun forwardCarIssues(
                     if (forwarded.remove(own) != null) shell.resolve(car)
                 } else if (forwarded[own] != entry.id) {
                     forwarded[own] = entry.id
-                    shell.raise(car, entry.message, detail = entry.detail)
+                    shell.raise(car, entry.message)
                 }
             }
         }

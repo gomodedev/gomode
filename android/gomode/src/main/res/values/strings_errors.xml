@@ -21,21 +21,23 @@
     <string name="error_incompatible">This service does not work with this version of Go Mode.</string>
     <string name="error_invalid_address">The service address is not valid.</string>
     <string name="error_invalid_response">The server sent an unexpected answer.</string>
-    <string name="error_network">Check your connection.</string>
+    <!-- The BCP 47 tag of this file's language, which words the Retry-After wait to match these strings. -->
+    <string name="error_locale">en</string>
     <string name="error_no_voice">This service offers no voice.</string>
     <string name="error_not_found">The server could not find it.</string>
+    <string name="error_offline">The phone is offline.</string>
     <string name="error_page_stopped">The service page stopped.</string>
     <string name="error_permission">Android blocked it. Check Go Mode’s permissions.</string>
     <string name="error_rate_limited">Too many requests. Try again later.</string>
-    <!-- The server's Retry-After wait in seconds, rounded up. -->
-    <plurals name="error_rate_limited_for">
-        <item quantity="one">Too many requests. Try again in %d s.</item>
-        <item quantity="other">Too many requests. Try again in %d s.</item>
-    </plurals>
+    <!-- The server's Retry-After wait, worded in the largest whole unit, such as "2 minutes". -->
+    <string name="error_rate_limited_for">Too many requests. Try again in %1$s.</string>
     <string name="error_rejected">The server refused the request.</string>
+    <!-- The ID under which the server logs a failed request, on its own line in Details. -->
+    <string name="error_request_id">Request ID: %1$s</string>
     <string name="error_server">The server failed. Try again later.</string>
     <string name="error_storage">Storage on this phone is unavailable.</string>
     <string name="error_timeout">The server did not answer in time.</string>
+    <string name="error_too_large">The request is too large for the server.</string>
     <string name="error_unauthorized">Sign in again.</string>
     <string name="error_unavailable">The service is unavailable. Try again later.</string>
     <string name="error_unexpected">An unexpected error occurred.</string>

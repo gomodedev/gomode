@@ -1,4 +1,4 @@
-// Discovers gateway voice choices, explains gateway HTTP failures, and resolves the saved setup.
+// Discovers gateway voice choices, names a gateway request without an answer, and resolves the saved setup.
 //
 // Resolution follows web/src/VoiceSession.ts (setupChoices, compatibleChoices, choiceSupportsSpeech,
 // transportFor, resolveSpeechModel, and _applySetup). All-in-one lists native audio choices; separate
@@ -36,6 +36,7 @@ import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.data.VoiceSetupPreference
+import com.fghbuild.gomode.errors.describeError
 import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.service.credentialedHTTPClient
@@ -55,84 +56,36 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.Locale
 
-// The web client classifies the same statuses in gatewayHTTPFailure in web/src/VoiceSession.ts and
-// words them in describeError in web/src/Errors.ts.
-internal fun gatewayHTTPError(status: Int): String? =
-    when (status) {
-        401 -> {
-            "Voice authorization failed (HTTP 401)."
-        }
-
-        403 -> {
-            "Voice access denied (HTTP 403)."
-        }
-
-        404 -> {
-            "Voice gateway not found (HTTP 404)."
-        }
-
-        408, 504 -> {
-            "Voice connection timed out (HTTP $status)."
-        }
-
-        429 -> {
-            "Voice gateway busy (HTTP 429)."
-        }
-
-        in 500..599 -> {
-            "Voice gateway unavailable (HTTP $status)."
-        }
-
-        else -> {
-            null
-        }
-    }
-
-// Transient failures are worth retrying while recovering an established conversation. [httpStatus] is set when the
-// gateway answered, and null when the request got no answer.
-internal class GatewayConnectionException(
-    message: String,
-    val transient: Boolean,
-    cause: Throwable? = null,
-    val httpStatus: Int? = null,
-    /** The answer's raw Retry-After header. */
-    val retryAfter: String? = null,
-) : IOException(message, cause)
-
-internal fun gatewayNetworkError(error: IOException): GatewayConnectionException =
-    GatewayConnectionException(
+/** A gateway request that got no answer, named for logs and Details; its cause is the connection's failure. */
+internal fun gatewayNetworkError(error: IOException): IOException =
+    IOException(
         if (error is SocketTimeoutException) {
             "Voice connection timed out."
         } else {
             "Voice gateway unreachable."
         },
-        transient = true,
         error,
     )
 
-// Apply only to gateway requests; service discovery and token failures retain
-// their own context. Classify status before the generated SDK decodes the body.
+/**
+ * Whether recovering an established conversation may retry after this setup failure: a request that got no answer,
+ * or an HTTP status that may clear by itself from the gateway or the host's token endpoint, as describeError reads it.
+ */
+internal fun Throwable.transientVoiceSetupFailure(): Boolean =
+    this is IOException || describeError().server?.status?.let(::isTransientHTTPStatus) == true
+
+// Apply only to gateway requests; service discovery and token failures retain their own context. An HTTP error
+// reaches the generated SDK, whose ApiException carries the gateway's code, message, and request ID to
+// describeError, as gatewayFetch in web/src/VoiceSession.ts lets its SDK decode it.
 internal val voiceGatewayHTTPClient =
     credentialedHTTPClient
         .newBuilder()
         .addInterceptor { chain ->
-            val response =
-                try {
-                    chain.proceed(chain.request())
-                } catch (error: IOException) {
-                    throw gatewayNetworkError(error)
-                }
-            val message = gatewayHTTPError(response.code)
-            if (message != null) {
-                response.close()
-                throw GatewayConnectionException(
-                    message,
-                    isTransientHTTPStatus(response.code),
-                    httpStatus = response.code,
-                    retryAfter = response.header("Retry-After"),
-                )
+            try {
+                chain.proceed(chain.request())
+            } catch (error: IOException) {
+                throw gatewayNetworkError(error)
             }
-            response
         }.build()
 
 /** VoiceSetupKind names the choices a resolved setup lists: native audio models or language models. */

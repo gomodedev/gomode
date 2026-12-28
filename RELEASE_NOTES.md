@@ -332,6 +332,16 @@
   selecting it runs its `open` callback, so a host can show the alert's subject.
 - On Android, a service alert's title is the host's own, as in a browser. The server's name moved from the start
   of the title to the notification's header, beside the app name. Voice named the server twice; it names it once.
+- Android words failures like `@gomodedev/gomode/web/Errors`. **Details** reads "CODE: message" for a server
+  error, or "HTTP <status>" for a body outside the error model, then "Request ID: <id>" in the app's language,
+  and "<exception class>: <message>" for an unexpected failure, which used to show nothing. A `Retry-After` wait
+  reads "Try again in 2 minutes." instead of "Try again in 120 s.". A 413 reads "The request is too large for
+  the server.", and a missing network "The phone is offline." instead of "Check your connection.". A voice
+  gateway's HTTP error keeps the gateway's code, message, and request ID: "Voice connection failed. Sign in
+  again." with **Details** "UNAUTHORIZED: …", where the internal text read "Voice authorization failed (HTTP
+  401).". Recovering a conversation retries a 408, 429, or 5xx answer from the gateway or the host's voice token
+  endpoint and stops on any other status. A token endpoint's 5xx used to end the call, and device speech used to
+  retry a gateway's 401, 403, or 404. A `Retry-After` date in the past reads "Try again in 1 second.".
 
 ## Upgrading
 

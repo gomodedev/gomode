@@ -120,7 +120,7 @@ class ServiceSettingsClientTest {
             val url = server.url("/").toString()
             server.shutdown()
             val refused = fetchBootstrapState(url, ServiceSettingsClient())
-            assertEquals(ErrorCause.UNREACHABLE, refused.failure?.cause)
+            assertEquals(ErrorCause.NETWORK, refused.failure?.cause)
             assertTrue(
                 refused.failure
                     ?.detail

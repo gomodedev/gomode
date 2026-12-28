@@ -14,10 +14,14 @@ import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.data.VoiceSetupPreference
 import com.fghbuild.gomode.english
+import com.fghbuild.gomode.errors.ErrorCause
+import com.fghbuild.gomode.errors.ServerFailure
+import com.fghbuild.gomode.errors.describeError
 import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.VoiceGatewaySettings
 import com.fghbuild.gomode.sdk.v1.WebShellSettings
+import com.fghbuild.voicegateway.sdk.v3.ApiException
 import com.fghbuild.voicegateway.sdk.v3.RecognitionModel
 import com.fghbuild.voicegateway.sdk.v3.SpeechConfig
 import com.fghbuild.voicegateway.sdk.v3.SpeechLocation
@@ -50,7 +54,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class VoiceChoicesTest {
     @Test
-    fun `empty proxy responses explain gateway availability and preserve HTTP status`() =
+    fun `a gateway HTTP error reaches the classifier with its status and request ID`() =
         runTest {
             val server = MockWebServer()
             server.start()
@@ -62,20 +66,17 @@ class VoiceChoicesTest {
                         apiVersion = 1,
                         webShell = WebShellSettings(1, emptyList(), VoiceGatewaySettings(false, serviceURL)),
                     )
-                for ((status, message) in listOf(
-                    502 to
-                        "Voice gateway unavailable (HTTP 502).",
-                    403 to "Voice access denied (HTTP 403).",
-                )) {
-                    server.enqueue(MockResponse().setResponseCode(status))
+                for ((status, cause) in listOf(502 to ErrorCause.UNAVAILABLE, 403 to ErrorCause.FORBIDDEN)) {
+                    server.enqueue(MockResponse().setResponseCode(status).setHeader("X-Request-ID", "req-$status"))
                     val error =
                         try {
                             discoverVoiceChoices(serviceURL, serviceSettings) { null }
                             throw AssertionError("Expected gateway failure")
-                        } catch (error: java.io.IOException) {
-                            error
+                        } catch (error: ApiException) {
+                            error.describeError()
                         }
-                    assertEquals(message, error.message)
+                    assertEquals(cause, error.cause)
+                    assertEquals(ServerFailure(status, requestId = "req-$status"), error.server)
                 }
             } finally {
                 server.shutdown()
@@ -150,10 +151,10 @@ class VoiceChoicesTest {
                     try {
                         fetch()
                         null
-                    } catch (error: java.io.IOException) {
+                    } catch (error: ApiException) {
                         error
                     }
-                assertTrue(missing != null)
+                assertEquals(404, missing?.statusCode)
             }
         }
 

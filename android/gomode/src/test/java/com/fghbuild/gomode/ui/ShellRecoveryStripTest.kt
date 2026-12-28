@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.ServerFailure
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import com.fghbuild.gomode.ui.web.ServiceShellState
 import com.fghbuild.gomode.ui.web.WebShellLoadState
@@ -92,7 +93,7 @@ class ShellRecoveryStripTest {
                 ServiceShellState(
                     load =
                         WebShellLoadState.Failed(
-                            ErrorDescription(ErrorCause.UNREACHABLE, DETAIL),
+                            ErrorDescription(ErrorCause.NETWORK, DETAIL),
                             networkFailure = true,
                         ),
                 ),
@@ -143,6 +144,29 @@ class ShellRecoveryStripTest {
         }
     }
 
+    // A German phone reads a server answer's request ID line in German; the code and message stay as sent.
+    @Test
+    @Config(qualifiers = "de")
+    fun aServerAnswersDetailsShowItsCodeAndATranslatedRequestId() {
+        val answer = ServerFailure(503, "VOICE_BRIDGE_UNAVAILABLE", "bridge restarting", "req-7")
+        show(
+            requireNotNull(
+                shellRecoveryState(
+                    ServiceShellState(
+                        load = WebShellLoadState.Failed(ErrorDescription(ErrorCause.UNAVAILABLE, server = answer)),
+                    ),
+                    networkAvailable = true,
+                    localNetworkHint = false,
+                ),
+            ),
+            openAppSettings = true,
+        )
+        composeRule.onNodeWithTag("gomode-shell-details").performClick()
+        composeRule
+            .onNodeWithTag("gomode-shell-details-text")
+            .assertTextEquals("VOICE_BRIDGE_UNAVAILABLE: bridge restarting\nAnfrage-ID: req-7")
+    }
+
     // Only a failure that may clear by itself or on Retry promises voice back.
     @Test
     fun theVoiceLineWaitsOnlyForACauseThatCanRecover() {
@@ -159,7 +183,7 @@ class ShellRecoveryStripTest {
         val recovery = mutableStateOf(failure(localNetworkHint = false))
         show(recovery, openAppSettings = true)
         composeRule.onNodeWithTag("gomode-shell-details").performClick()
-        composeRule.runOnIdle { recovery.value = failureOf(ErrorCause.UNREACHABLE, "$DETAIL again") }
+        composeRule.runOnIdle { recovery.value = failureOf(ErrorCause.NETWORK, "$DETAIL again") }
         composeRule.onNodeWithTag("gomode-shell-details-text").assertTextEquals("$DETAIL again")
         composeRule.runOnIdle { recovery.value = failureOf(ErrorCause.SERVER, "HTTP 503") }
         composeRule.onAllNodesWithTag("gomode-shell-details-text").assertCountEquals(0)

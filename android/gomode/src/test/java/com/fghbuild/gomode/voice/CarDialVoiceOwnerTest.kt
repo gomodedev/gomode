@@ -735,13 +735,13 @@ class CarDialVoiceOwnerTest {
                 runCurrent()
                 assertNotEquals(CarDialStatus.FAILED, owner.state.value.status)
                 val call = checkNotNull(owner.session.value).issues
-                call.raise(VoiceIssueKey.GATEWAY, userText(R.string.voice_gateway_reported), detail = "provider detail")
+                call.raise(VoiceIssueKey.GATEWAY, gatewayReported("provider detail"))
                 runCurrent()
                 assertEquals(
-                    "provider detail",
+                    gatewayReported("provider detail"),
                     shellIssues.state.value.entries
                         .single { it.key == VoiceIssueKey.CAR_GATEWAY }
-                        .detail,
+                        .message,
                 )
 
                 owner.dismissIssues(listOf(VoiceIssueKey.CAR_GATEWAY))
@@ -995,13 +995,13 @@ class CarDialVoiceOwnerTest {
             val shell = VoiceIssues()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { forwardCarIssues(sessions, shell) }
             call.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
-            call.raise(VoiceIssueKey.GATEWAY, userText(R.string.voice_gateway_reported), detail = "provider detail")
+            call.raise(VoiceIssueKey.GATEWAY, gatewayReported("provider detail"))
             // A shell session that starts or ends resolves its own keys.
             shell.resolve(VoiceIssueKey.AUDIO_ROUTE, VoiceIssueKey.GATEWAY, VoiceIssueKey.CONNECTION)
             assertEquals(
                 listOf(
                     VoiceIssueKey.CAR_AUDIO_ROUTE to userText(R.string.voice_audio_switch_failed),
-                    VoiceIssueKey.CAR_GATEWAY to userText(R.string.voice_gateway_reported),
+                    VoiceIssueKey.CAR_GATEWAY to gatewayReported("provider detail"),
                 ),
                 shell.state.value.entries
                     .map { it.key to it.message },

@@ -2,6 +2,7 @@
 package com.fghbuild.gomode.voice
 
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.ErrorDescription
 import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.errors.userText
@@ -18,6 +19,10 @@ internal val RECOVERY_EXHAUSTED_ERROR = userText(R.string.voice_connection_lost)
 internal val FRONTEND_NOT_READY = userText(R.string.voice_setup_frontend_not_ready)
 internal val MICROPHONE_REFUSED = userText(R.string.voice_microphone_refused)
 internal val VOICE_SETTINGS_CHANGED = userText(R.string.voice_setup_settings_changed)
+
+/** "The voice gateway reported a problem.", with the gateway's own [message] as the Details' text. */
+internal fun gatewayReported(message: String): UserText =
+    UserText.Failure(R.string.voice_gateway_reported, ErrorDescription(ErrorCause.REMOTE, message))
 
 /** "Voice connection failed." followed by [error]'s cause. */
 internal fun voiceConnectionFailed(error: ErrorDescription): UserText =

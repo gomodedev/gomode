@@ -1,14 +1,14 @@
 // Classifies a failure from its type, HTTP status, server error code, and Retry-After, never from its message.
 //
-// The causes mirror describeError in web/src/Errors.ts, so a failure reads alike in the browser and the native
-// shell, and add the causes only the shell meets: a WebView, a certificate, or a service that Go Mode cannot use.
-// Each cause words one sentence that follows the sentence naming the failed action; see UserText.Failure.
+// The causes and details mirror describeError and errorMessage in web/src/Errors.ts, so a failure reads alike in
+// the browser and the native shell, and add the causes only the shell meets: a WebView, a certificate, or a service
+// that Go Mode cannot use. Each cause words one sentence that follows the sentence naming the failed action, and
+// ErrorDescription.details the technical text a collapsed Details shows; see UserText.kt.
 package com.fghbuild.gomode.errors
 
 import androidx.annotation.StringRes
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.service.VoiceTokenException
-import com.fghbuild.gomode.voice.GatewayConnectionException
 import kotlinx.serialization.SerializationException
 import java.io.IOException
 import java.time.Duration
@@ -22,24 +22,41 @@ import com.fghbuild.gomode.sdk.v1.ApiException as GoModeApiException
 import com.fghbuild.mcp.sdk.v1.ApiException as McpApiException
 import com.fghbuild.voicegateway.sdk.v3.ApiException as VoiceGatewayApiException
 
-/** What caused a failure, with [text] as its sentence. The causes after [UNEXPECTED] have no browser counterpart. */
+/**
+ * What caused a failure, with [text] as its sentence; [REMOTE] has none. The causes after [UNEXPECTED] have no
+ * browser counterpart.
+ */
 enum class ErrorCause(
-    @param:StringRes val text: Int,
+    @param:StringRes val text: Int?,
 ) {
     CONFLICT(R.string.error_conflict),
     DEVICE(R.string.error_device),
     FORBIDDEN(R.string.error_forbidden),
     INVALID_RESPONSE(R.string.error_invalid_response),
 
-    /** The phone has no network. The web words any request without an answer so, unable to tell the two apart. */
-    NETWORK(R.string.error_network),
+    /**
+     * A request got no answer while the phone has a network. The web's "network" cause; Android knows the phone is
+     * online, so it words the server as unreachable. [OFFLINE] states a missing network; see
+     * ErrorDescription.onNetwork.
+     */
+    NETWORK(R.string.error_unreachable),
     NOT_FOUND(R.string.error_not_found),
+
+    /** The phone has no network. */
+    OFFLINE(R.string.error_offline),
     PERMISSION(R.string.error_permission),
     RATE_LIMITED(R.string.error_rate_limited),
     REJECTED(R.string.error_rejected),
+
+    /**
+     * A component reported the failure in its own words, such as a voice gateway's error or the on-device model's;
+     * ErrorDescription.detail holds them.
+     */
+    REMOTE(null),
     SERVER(R.string.error_server),
     STORAGE(R.string.error_storage),
     TIMEOUT(R.string.error_timeout),
+    TOO_LARGE(R.string.error_too_large),
     UNAUTHORIZED(R.string.error_unauthorized),
     UNAVAILABLE(R.string.error_unavailable),
     UNEXPECTED(R.string.error_unexpected),
@@ -62,26 +79,37 @@ enum class ErrorCause(
     /** The service page's renderer stopped. */
     PAGE_STOPPED(R.string.error_page_stopped),
 
-    /** No answer while the phone has a network; NETWORK states a missing network. See ErrorDescription.onNetwork. */
-    UNREACHABLE(R.string.error_unreachable),
-
     /** Android System WebView lacks a feature the shell needs. */
     WEBVIEW_OUTDATED(R.string.error_webview_outdated),
 }
 
+/** The HTTP answer of a failed request. */
+data class ServerFailure(
+    val status: Int,
+    /** The error model's code; null when the body is not the error model, such as a proxy's page. */
+    val code: String? = null,
+    /** The server's message, English for logs; null when it is absent or repeats the code. */
+    val message: String? = null,
+    /** The ID under which the server logs the request; null without one. */
+    val requestId: String? = null,
+    /** The wait that Retry-After asks for in whole seconds, at least 1; null without a valid header. */
+    val retryAfterSeconds: Long? = null,
+)
+
 /**
- * A classified failure. [retryAfterSeconds] is the server's Retry-After wait, rounded up, or null without one.
- * [detail] is text that a collapsed Details shows: a remote's own message, or the raw failure that users running
- * their own service need to fix it; null when the cause says everything.
+ * A classified failure. [server] is the HTTP answer when the failure is one. [detail] is technical text that a
+ * collapsed Details shows when there is no [server]: a remote's own text, an unexpected exception's name and
+ * message, or the raw failure that users running their own service need to fix it; null when the cause says
+ * everything. ErrorDescription.details words both.
  */
 data class ErrorDescription(
     val cause: ErrorCause,
     val detail: String? = null,
-    val retryAfterSeconds: Long? = null,
+    val server: ServerFailure? = null,
 ) {
     /** A server that got no answer while the phone has no network states the missing network instead. */
     fun onNetwork(available: Boolean): ErrorDescription =
-        if (!available && cause == ErrorCause.UNREACHABLE) copy(cause = ErrorCause.NETWORK) else this
+        if (!available && cause == ErrorCause.NETWORK) copy(cause = ErrorCause.OFFLINE) else this
 }
 
 // Server error codes with a cause of their own, as the voice gateway's ErrorCode names them.
@@ -92,6 +120,9 @@ private val CODE_CAUSES =
         "UNAUTHORIZED" to ErrorCause.UNAUTHORIZED,
         "VOICE_BRIDGE_UNAVAILABLE" to ErrorCause.UNAVAILABLE,
     )
+
+// The generated clients' code for a body that is not the error model.
+private const val NON_MODEL_CODE = "UNKNOWN"
 
 /** The cause of an HTTP error [status]; a known server error [code] decides first. */
 internal fun httpCause(
@@ -104,41 +135,44 @@ internal fun httpCause(
         404, 410 -> ErrorCause.NOT_FOUND
         408, 504 -> ErrorCause.TIMEOUT
         409, 412 -> ErrorCause.CONFLICT
+        413 -> ErrorCause.TOO_LARGE
         429 -> ErrorCause.RATE_LIMITED
         502, 503 -> ErrorCause.UNAVAILABLE
         in 500..599 -> ErrorCause.SERVER
         else -> ErrorCause.REJECTED
     }
 
-// An HTTP error that a generated client reports; the clients share no type.
+// An HTTP error that a generated client or a raw request reports; the clients share no type.
 private class HttpFailure(
     val status: Int,
     val code: String?,
     val message: String?,
     val retryAfter: String?,
+    val requestId: String?,
 )
 
 private fun Throwable.httpFailure(): HttpFailure? =
     when (this) {
-        is GoModeApiException -> HttpFailure(statusCode, code, message, retryAfter)
-        is McpApiException -> HttpFailure(statusCode, code, message, retryAfter)
-        is VoiceGatewayApiException -> HttpFailure(statusCode, code.value, message, retryAfter)
-        is GatewayConnectionException -> httpStatus?.let { HttpFailure(it, null, null, retryAfter) }
-        is VoiceTokenException -> httpStatus?.let { HttpFailure(it, null, null, retryAfter) }
+        is GoModeApiException -> HttpFailure(statusCode, code, message, retryAfter, requestId)
+        is McpApiException -> HttpFailure(statusCode, code, message, retryAfter, requestId)
+        is VoiceGatewayApiException -> HttpFailure(statusCode, code.value, message, retryAfter, requestId)
+        is VoiceTokenException -> httpStatus?.let { HttpFailure(it, null, null, retryAfter, requestId) }
         else -> null
     }
 
 /**
  * Classifies this failure and its causes by type: the first HTTP error in the chain decides with its status,
  * code, and Retry-After, then a certificate, a response that does not parse, and any other I/O failure, a timeout
- * included, as an unreachable server, as WebView reads a page load's timeout. Its detail is the server's message
- * for a client error, which may say what to change; a server failure's message names internals instead.
+ * included, as an unreachable server, as WebView reads a page load's timeout. An unexpected failure keeps its
+ * class name and message as detail, which may name internals; only a collapsed Details shows it.
  */
 internal fun Throwable.describeError(): ErrorDescription {
     val chain = generateSequence(this) { it.cause }.toList()
     chain.firstNotNullOfOrNull { it.httpFailure() }?.let { http ->
-        val detail = http.message?.trim()?.takeIf { it.isNotEmpty() && it != http.code && http.status < 500 }
-        return httpError(http.status, http.code, http.retryAfter).copy(detail = detail)
+        val code = http.code?.takeIf { it != NON_MODEL_CODE }
+        // A body that is not the error model, such as a proxy's page, may hold credentials or markup: drop it.
+        val message = http.message?.trim()?.takeIf { code != null && it.isNotEmpty() && it != code }
+        return httpError(http.status, code, message, http.retryAfter, http.requestId)
     }
     val cause =
         chain.firstNotNullOfOrNull {
@@ -157,9 +191,13 @@ internal fun Throwable.describeError(): ErrorDescription {
 
                 else -> null
             }
-        } ?: if (chain.any { it is IOException }) ErrorCause.UNREACHABLE else ErrorCause.UNEXPECTED
-    return ErrorDescription(cause)
+        } ?: if (chain.any { it is IOException }) ErrorCause.NETWORK else ErrorCause.UNEXPECTED
+    val text = message?.takeIf(String::isNotBlank)
+    return ErrorDescription(cause, if (cause == ErrorCause.UNEXPECTED && text != null) "$className: $text" else null)
 }
+
+// The class name that an unexpected failure's detail starts with, as the browser shows an Error's name.
+private val Throwable.className: String get() = javaClass.simpleName.ifEmpty { javaClass.name }
 
 /** Classifies a failure of the phone's storage, such as a settings write, where any I/O failure is the storage's. */
 internal fun Throwable.describeStorageError(): ErrorDescription = describeLocalError(ErrorCause.STORAGE)
@@ -171,30 +209,46 @@ private fun Throwable.describeLocalError(io: ErrorCause): ErrorDescription =
     if (generateSequence(this) { it.cause }.any { it is IOException }) ErrorDescription(io) else describeError()
 
 /**
- * Classifies a failed request to a service or its voice gateway, keeping the raw failure as detail: users who run
- * their own service need the address, port, and timeout it names. Logcat keeps it too.
+ * Classifies a failed request to a service or its voice gateway, keeping the raw failure as detail when the
+ * service did not answer: users who run their own service need the address, port, and timeout it names. Logcat
+ * keeps it too.
  */
 internal fun Throwable.describeServiceFailure(): ErrorDescription {
     val described = describeError()
+    if (described.server != null || described.detail != null) return described
     val raw =
         generateSequence(this) { it.cause }
             .mapNotNull { it.message?.trim()?.takeIf(String::isNotEmpty) }
             .distinct()
             .joinToString(" ")
-            .ifEmpty { javaClass.simpleName }
-    return described.copy(detail = described.detail ?: raw)
+            .ifEmpty { className }
+    return described.copy(detail = raw)
 }
 
-/** An HTTP error [status] with the server's error [code] and raw [retryAfter] header, without detail. */
+/**
+ * An HTTP error [status] with the server's error [code] and [message], its raw [retryAfter] header, and the
+ * [requestId] it logs the request under.
+ */
 internal fun httpError(
     status: Int,
     code: String?,
+    message: String?,
     retryAfter: String?,
+    requestId: String?,
 ): ErrorDescription =
     ErrorDescription(
         httpCause(status, code),
-        retryAfterSeconds = retryAfterMs(retryAfter, Instant.now())?.let { it / 1_000 + if (it % 1_000 > 0) 1 else 0 },
+        server = ServerFailure(status, code, message, requestId, retryAfterSeconds(retryAfter, Instant.now())),
     )
+
+/**
+ * The wait that a Retry-After [value] asks for in whole seconds, rounded up and at least 1, a past date included, as
+ * retryAfterSeconds in web/src/Errors.ts words it; null when absent or invalid.
+ */
+internal fun retryAfterSeconds(
+    value: String?,
+    now: Instant,
+): Long? = retryAfterWaitMs(value, now, clampPast = true)?.let { maxOf(1, it / 1_000 + if (it % 1_000 > 0) 1 else 0) }
 
 /** The Retry-After of the first HTTP error in this failure's causes, as milliseconds from [now]. */
 internal fun Throwable.retryAfterMs(now: Instant): Long? =
@@ -204,11 +258,18 @@ internal fun Throwable.retryAfterMs(now: Instant): Long? =
 
 /**
  * A Retry-After [value] of delay seconds or an HTTP date, as milliseconds from [now]; null when absent, invalid, or
- * past.
+ * past, so a retry schedule keeps its own delay.
  */
 internal fun retryAfterMs(
     value: String?,
     now: Instant,
+): Long? = retryAfterWaitMs(value, now, clampPast = false)
+
+// A past date reads as 0 when [clampPast], else as null.
+private fun retryAfterWaitMs(
+    value: String?,
+    now: Instant,
+    clampPast: Boolean,
 ): Long? {
     val trimmed = value?.trim() ?: return null
     if (trimmed.isNotEmpty() && trimmed.all { it in '0'..'9' }) {
@@ -220,7 +281,14 @@ internal fun retryAfterMs(
         } catch (_: DateTimeParseException) {
             return null
         }
-    return Duration.between(now, at).toMillis().takeIf { it > 0 }
+    val ms = Duration.between(now, at).toMillis()
+    return if (ms > 0) {
+        ms
+    } else if (clampPast) {
+        0
+    } else {
+        null
+    }
 }
 
 // TODO: Offer Retry for CERTIFICATE and INCOMPATIBLE: the service's owner can renew a certificate or update the
@@ -238,9 +306,10 @@ internal val ErrorCause.retry: Boolean
             ErrorCause.CERTIFICATE,
             ErrorCause.INCOMPATIBLE,
             ErrorCause.INVALID_ADDRESS,
-            ErrorCause.NETWORK,
             ErrorCause.NO_VOICE,
+            ErrorCause.OFFLINE,
             ErrorCause.PERMISSION,
+            ErrorCause.TOO_LARGE,
             ErrorCause.WEBVIEW_OUTDATED,
             -> false
 
@@ -248,4 +317,4 @@ internal val ErrorCause.retry: Boolean
         }
 
 /** Whether the failure may clear with no change in Settings or an update: a retry, or the network returning. */
-internal val ErrorCause.recovers: Boolean get() = retry || this == ErrorCause.NETWORK
+internal val ErrorCause.recovers: Boolean get() = retry || this == ErrorCause.OFFLINE

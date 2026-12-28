@@ -121,7 +121,7 @@ class VoiceSettingsTest {
         val serviceError = mutableStateOf<ErrorDescription?>(null)
         var retried: String? = null
         val failure =
-            ErrorDescription(ErrorCause.UNREACHABLE, "failed to connect to /192.0.2.1 (port 8765) after 10000ms")
+            ErrorDescription(ErrorCause.NETWORK, "failed to connect to /192.0.2.1 (port 8765) after 10000ms")
         composeRule.setContent {
             val settings by repository.settings.collectAsState()
             val density = LocalDensity.current
@@ -201,7 +201,7 @@ class VoiceSettingsTest {
                             id to
                                 ServiceStatus(
                                     readiness = R.string.service_readiness_reconnecting,
-                                    failure = ErrorDescription(ErrorCause.UNREACHABLE, detail),
+                                    failure = ErrorDescription(ErrorCause.NETWORK, detail),
                                     localNetworkHint = true,
                                     retryLabel = R.string.shell_retry_connection,
                                 ),

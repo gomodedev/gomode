@@ -18,21 +18,20 @@
     <string name="error_incompatible">Este servicio no funciona con esta versión de Go Mode.</string>
     <string name="error_invalid_address">La dirección del servicio no es válida.</string>
     <string name="error_invalid_response">El servidor envió una respuesta inesperada.</string>
-    <string name="error_network">Compruebe su conexión.</string>
+    <string name="error_locale">es</string>
     <string name="error_no_voice">Este servicio no ofrece voz.</string>
     <string name="error_not_found">El servidor no lo encontró.</string>
+    <string name="error_offline">El teléfono está sin conexión.</string>
     <string name="error_page_stopped">La página del servicio se detuvo.</string>
     <string name="error_permission">Android lo bloqueó. Revise los permisos de Go Mode.</string>
     <string name="error_rate_limited">Demasiadas solicitudes. Inténtelo más tarde.</string>
-    <plurals name="error_rate_limited_for">
-        <item quantity="one">Demasiadas solicitudes. Inténtelo de nuevo en %d s.</item>
-        <item quantity="many">Demasiadas solicitudes. Inténtelo de nuevo en %d s.</item>
-        <item quantity="other">Demasiadas solicitudes. Inténtelo de nuevo en %d s.</item>
-    </plurals>
+    <string name="error_rate_limited_for">Demasiadas solicitudes. Inténtelo de nuevo en %1$s.</string>
     <string name="error_rejected">El servidor rechazó la solicitud.</string>
+    <string name="error_request_id">ID de solicitud: %1$s</string>
     <string name="error_server">El servidor falló. Inténtelo más tarde.</string>
     <string name="error_storage">El almacenamiento de este teléfono no está disponible.</string>
     <string name="error_timeout">El servidor no respondió a tiempo.</string>
+    <string name="error_too_large">La solicitud es demasiado grande para el servidor.</string>
     <string name="error_unauthorized">Vuelva a iniciar sesión.</string>
     <string name="error_unavailable">El servicio no está disponible. Inténtelo más tarde.</string>
     <string name="error_unexpected">Se produjo un error inesperado.</string>

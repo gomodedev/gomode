@@ -137,7 +137,6 @@ import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.audio.AudioDeviceModule
 import org.webrtc.audio.JavaAudioDeviceModule
-import java.io.IOException
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.nio.ByteBuffer
@@ -664,19 +663,14 @@ internal class VoiceSession(
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: IOException) {
+                } catch (e: Exception) {
                     if (ownsAttempt(attempt)) {
-                        if (preserveTranscript && (e as? GatewayConnectionException)?.transient != false) {
-                            retryRecovery("Network connection failed")
+                        if (preserveTranscript && e.transientVoiceSetupFailure()) {
+                            retryRecovery("Voice setup failed transiently")
                         } else {
                             timing?.finishFailure(e)
                             setError(voiceConnectionFailed(e.describeError()))
                         }
-                    }
-                } catch (e: Exception) {
-                    if (ownsAttempt(attempt)) {
-                        timing?.finishFailure(e)
-                        setError(voiceConnectionFailed(e.describeError()))
                     }
                 }
             }
@@ -846,8 +840,8 @@ internal class VoiceSession(
             return
         } catch (e: IllegalStateException) {
             if (ownsAttempt(attempt) && peerConnection === pc) {
-                // WebRTC names the SDP step that failed; Details keep it.
-                setError(voiceConnectionFailed(e.describeError()), e.message)
+                // WebRTC names the SDP step that failed; Details keep it as the unexpected failure's message.
+                setError(voiceConnectionFailed(e.describeError()))
             }
             return
         }
@@ -1892,13 +1886,9 @@ internal class VoiceSession(
                     val msg = json.decodeFromString(Error.serializer(), text)
                     if (msg.recoverable) {
                         Log.w(TAG, "Recoverable gateway error: ${msg.message}")
-                        issues.raise(
-                            VoiceIssueKey.GATEWAY,
-                            userText(R.string.voice_gateway_reported),
-                            detail = msg.message,
-                        )
+                        issues.raise(VoiceIssueKey.GATEWAY, gatewayReported(msg.message))
                     } else {
-                        setError(userText(R.string.voice_gateway_reported), msg.message)
+                        setError(gatewayReported(msg.message))
                     }
                 }
 

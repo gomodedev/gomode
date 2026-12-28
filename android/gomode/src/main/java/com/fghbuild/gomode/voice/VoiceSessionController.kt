@@ -54,14 +54,8 @@ internal interface VoiceSessionController {
      */
     fun contextChanged()
 
-    /**
-     * setError ends the session with [message], which [VoiceState.failure] and the CONNECTION issue carry. [detail]
-     * is a remote's own text, such as a voice gateway's error, that the issue's Details shows.
-     */
-    fun setError(
-        message: UserText,
-        detail: String? = null,
-    )
+    /** setError ends the session with [message], which [VoiceState.failure] and the CONNECTION issue carry. */
+    fun setError(message: UserText)
 
     /**
      * conversationChanged reports whether the VoiceConversation of the attempt that [connect] started is

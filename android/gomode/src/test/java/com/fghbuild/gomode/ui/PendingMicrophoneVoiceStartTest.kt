@@ -204,10 +204,7 @@ class PendingMicrophoneVoiceStartTest {
 
         override fun contextChanged() = Unit
 
-        override fun setError(
-            message: UserText,
-            detail: String?,
-        ) = Unit
+        override fun setError(message: UserText) = Unit
 
         override fun conversationChanged() = false
 

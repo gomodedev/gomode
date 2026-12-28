@@ -18,21 +18,20 @@
     <string name="error_incompatible">Ce service ne fonctionne pas avec cette version de Go Mode.</string>
     <string name="error_invalid_address">L’adresse du service n’est pas valide.</string>
     <string name="error_invalid_response">Le serveur a envoyé une réponse inattendue.</string>
-    <string name="error_network">Vérifiez votre connexion.</string>
+    <string name="error_locale">fr</string>
     <string name="error_no_voice">Ce service ne propose pas la voix.</string>
     <string name="error_not_found">Le serveur ne l’a pas trouvé.</string>
+    <string name="error_offline">Le téléphone est hors ligne.</string>
     <string name="error_page_stopped">La page du service s’est arrêtée.</string>
     <string name="error_permission">Android l’a bloqué. Vérifiez les autorisations de Go Mode.</string>
     <string name="error_rate_limited">Trop de requêtes. Réessayez plus tard.</string>
-    <plurals name="error_rate_limited_for">
-        <item quantity="one">Trop de requêtes. Réessayez dans %d s.</item>
-        <item quantity="many">Trop de requêtes. Réessayez dans %d s.</item>
-        <item quantity="other">Trop de requêtes. Réessayez dans %d s.</item>
-    </plurals>
+    <string name="error_rate_limited_for">Trop de requêtes. Réessayez dans %1$s.</string>
     <string name="error_rejected">Le serveur a refusé la requête.</string>
+    <string name="error_request_id">ID de requête : %1$s</string>
     <string name="error_server">Le serveur a échoué. Réessayez plus tard.</string>
     <string name="error_storage">Le stockage de ce téléphone est indisponible.</string>
     <string name="error_timeout">Le serveur n’a pas répondu à temps.</string>
+    <string name="error_too_large">La requête est trop volumineuse pour le serveur.</string>
     <string name="error_unauthorized">Reconnectez-vous.</string>
     <string name="error_unavailable">Le service est indisponible. Réessayez plus tard.</string>
     <string name="error_unexpected">Une erreur inattendue s’est produite.</string>

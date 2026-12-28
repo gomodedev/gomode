@@ -49,10 +49,7 @@ class VoiceSessionControllerTest {
 
         override fun contextChanged() = Unit
 
-        override fun setError(
-            message: UserText,
-            detail: String?,
-        ) {
+        override fun setError(message: UserText) {
             calls += "error: $message"
         }
 
