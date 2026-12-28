@@ -195,6 +195,10 @@ class CarDialInterceptionTest {
         shell("run-as $APP am stopservice --user 0 -n $APP/.voice.VoiceService")
         val releaseDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (activeTelecomCalls().contains("self_mng") && System.nanoTime() < releaseDeadline) Thread.sleep(100)
+        // Changing the component kills the app. Android restarts a process killed with its Activity on screen,
+        // and killApp can then find it gone at first and running at the end.
+        wakeAndDismissKeyguard()
+        if (shell("pidof $APP").isNotBlank()) vacateForeground()
         restoreComponentState(REDIRECTION, originalComponentState)
         previousRoleHolders.forEach {
             shell("cmd role add-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $it")
