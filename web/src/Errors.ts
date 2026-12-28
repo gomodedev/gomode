@@ -108,9 +108,33 @@ export interface ErrorMessage {
   readonly details: string | null;
 }
 
+// Brands of the error classes that describeError tells apart. A Node realm can load two copies of this module, the
+// source and web/dist, so instanceof of each class checks the brand that every copy's instances carry.
+const CAUSE_ERROR: unique symbol = Symbol.for("gomode.CauseError");
+const NETWORK_REQUEST_ERROR: unique symbol = Symbol.for("gomode.NetworkRequestError");
+const INVALID_RESPONSE_ERROR: unique symbol = Symbol.for("gomode.InvalidResponseError");
+const REMOTE_ERROR: unique symbol = Symbol.for("gomode.RemoteError");
+
+// instanceof of a branded class: the brand for the class itself, and the prototype chain for a subclass of it.
+function isBranded(
+  cls: abstract new (...a: never[]) => unknown,
+  branded: abstract new (...a: never[]) => unknown,
+  brand: symbol,
+  value: unknown,
+): boolean {
+  if (cls !== branded) return Function.prototype[Symbol.hasInstance].call(cls, value);
+  return typeof value === "object" && value !== null && brand in value;
+}
+
 /** A failure whose message is its cause already worded for users, such as "The camera is not ready.". */
 export class CauseError extends Error {
   override readonly name = "CauseError";
+  get [CAUSE_ERROR](): true {
+    return true;
+  }
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return isBranded(this, CauseError, CAUSE_ERROR, value);
+  }
 }
 
 /**
@@ -119,6 +143,12 @@ export class CauseError extends Error {
  */
 export class NetworkRequestError extends Error {
   override readonly name = "NetworkRequestError";
+  get [NETWORK_REQUEST_ERROR](): true {
+    return true;
+  }
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return isBranded(this, NetworkRequestError, NETWORK_REQUEST_ERROR, value);
+  }
 }
 
 // fetch reports a lost connection as a TypeError, and an AbortSignal.timeout deadline as a TimeoutError.
@@ -220,49 +250,132 @@ export async function responseError(response: Response): Promise<ResponseError> 
 /** A server answer that does not match its contract. */
 export class InvalidResponseError extends Error {
   override readonly name = "InvalidResponseError";
+  get [INVALID_RESPONSE_ERROR](): true {
+    return true;
+  }
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return isBranded(this, InvalidResponseError, INVALID_RESPONSE_ERROR, value);
+  }
 }
 
 /** The fetch that a generated client's createApiClient takes. */
 export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
 /**
- * A generated client from create whose calls send through fetchFn and reject with an InvalidResponseError when
- * the server's successful answer is not valid JSON or fails the client's generated validation.
+ * A generated client from create whose calls send through fetchFn and report an answer or event that fails the
+ * client's decoding as an InvalidResponseError: a call rejects with it, and a stream passes it to its handlers'
+ * onError. The clients that its methods return, such as a scope's from org(id), are validated the same way.
  *
- * apisdkgen validates a successful answer with plain TypeErrors and JSON.parse reports SyntaxError, which
- * describeError cannot tell from a programming error without reading its message. Each call gets its own client,
- * so the call knows whether its request got a successful answer: a TypeError or SyntaxError after one comes from
- * decoding it. A body lost mid-read is already a NetworkRequestError when fetchFn is fetchServer. A method that
- * does not return a promise, such as a stream, returns unchanged.
+ * apisdkgen validates with plain TypeErrors and JSON.parse reports SyntaxError, which describeError cannot tell
+ * from a programming error without reading its message. Each call gets its own client, so the call knows whether
+ * its request got a successful answer: a TypeError or SyntaxError after one comes from decoding it. A body lost
+ * mid-read is already a NetworkRequestError when fetchFn is fetchServer.
+ *
+ * A stream method takes a handlers object with onError, and reports there both a decoding failure and an
+ * exception that a handler throws. validatedClient wraps the other handlers to recognize what they throw, and
+ * passes it to onError unchanged; a TypeError or SyntaxError from anywhere else is the event's decoding.
+ *
+ * A method that returns a plain object returns a scope, whose calls each build their scope again from a fresh
+ * client. Any other result, such as a stream's EventSource, returns unchanged.
  */
 export function validatedClient<C extends object>(create: (fetchFn: FetchFn) => C, fetchFn: FetchFn): C {
-  return new Proxy(create(fetchFn), {
+  return validatedScope(create(fetchFn), create, fetchFn);
+}
+
+// scope is the client that open builds; open builds it again for each call so that the call owns its fetch.
+function validatedScope<C extends object>(scope: C, open: (fetchFn: FetchFn) => C, fetchFn: FetchFn): C {
+  return new Proxy(scope, {
     get(target, key, receiver) {
       const value: unknown = Reflect.get(target, key, receiver);
       if (typeof value !== "function") return value;
       return (...args: unknown[]): unknown => {
         let answered = false;
-        const client = create(async (url, init) => {
+        const client = open(async (url, init) => {
           const response = await fetchFn(url, init);
           answered ||= response.ok;
           return response;
         });
         const method = Reflect.get(client, key) as (...a: unknown[]) => unknown;
-        const result = method.apply(client, args);
-        if (!(result instanceof Promise)) return result;
-        return result.catch((error: unknown) => {
-          if (answered && (error instanceof TypeError || error instanceof SyntaxError))
-            throw new InvalidResponseError(`Invalid answer to ${String(key)}`, { cause: error });
-          throw error;
-        });
+        const name = String(key);
+        const result = method.apply(
+          client,
+          args.map((arg) => (isStreamHandlers(arg) ? validatedHandlers(arg, name) : arg)),
+        );
+        if (result instanceof Promise)
+          return result.catch((error: unknown) => {
+            if (answered && isDecodingError(error))
+              throw new InvalidResponseError(`Invalid answer to ${name}`, { cause: error });
+            throw error;
+          });
+        if (isPlainObject(result))
+          return validatedScope(
+            result,
+            (f) => (Reflect.get(open(f), key) as (...a: unknown[]) => object)(...args),
+            fetchFn,
+          );
+        return result;
       };
     },
   });
 }
 
+function isDecodingError(error: unknown): boolean {
+  return error instanceof TypeError || error instanceof SyntaxError;
+}
+
+function isPlainObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+// The handlers argument of an apisdkgen stream method.
+interface StreamHandlers {
+  readonly onError: (error: unknown) => void;
+}
+
+function isStreamHandlers(value: unknown): value is StreamHandlers {
+  return isPlainObject(value) && typeof (value as Partial<StreamHandlers>).onError === "function";
+}
+
+function validatedHandlers(handlers: StreamHandlers, stream: string): StreamHandlers {
+  // The generated code passes what a handler throws to onError at once, so one slot holds it.
+  let thrown: { readonly error: unknown } | null = null;
+  const wrapped: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(handlers)) {
+    if (typeof value !== "function") {
+      wrapped[key] = value;
+      continue;
+    }
+    const handler = value as (...a: unknown[]) => unknown;
+    wrapped[key] = (...a: unknown[]): unknown => {
+      try {
+        return handler.apply(handlers, a);
+      } catch (error) {
+        thrown = { error };
+        throw error;
+      }
+    };
+  }
+  wrapped["onError"] = (error: unknown) => {
+    const own = thrown !== null && thrown.error === error;
+    thrown = null;
+    handlers.onError(
+      !own && isDecodingError(error)
+        ? new InvalidResponseError(`Invalid event from ${stream}`, { cause: error })
+        : error,
+    );
+  };
+  return wrapped as unknown as StreamHandlers;
+}
+
 /** A failure a remote reported as text, such as a voice gateway's error message; the text is its detail. */
 export class RemoteError extends Error {
   override readonly name = "RemoteError";
+  get [REMOTE_ERROR](): true {
+    return true;
+  }
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return isBranded(this, RemoteError, REMOTE_ERROR, value);
+  }
 }
 
 /** A Retry-After value of delay seconds or an HTTP date, as milliseconds from now; null when absent or invalid. */

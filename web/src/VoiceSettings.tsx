@@ -27,7 +27,7 @@ import {
   type VoiceSetupMode,
 } from "./VoiceSession";
 import { voiceProblem, voiceProblemMessage, type VoiceProblem, type VoiceSettingsIssueKey } from "./VoiceIssues";
-import ErrorDetail from "./ErrorDetail";
+import { ErrorDetails } from "./ErrorDetails";
 import { WebAudioThinkingEarcon } from "./ThinkingEarcon";
 import { defaultVoiceSettingsMessages, type VoiceProblemKey, type VoiceSettingsMessages } from "./VoiceMessages";
 import VoiceIcon from "./VoiceIcon";
@@ -378,7 +378,7 @@ export default function VoiceSettings(props: {
                   )}
                 </Show>
                 {retry()}
-                <ErrorDetail detail={choicesMessage()?.details} label={messages().errorDetails} />
+                <ErrorDetails details={choicesMessage()?.details} messages={messages()} />
               </div>
             </Match>
             <Match when={voiceSession.state.setupMode === "parts"}>

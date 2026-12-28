@@ -23,7 +23,9 @@ import {
   type CodeCause,
   type ErrorCause,
   type ErrorClassifier,
+  type FetchFn,
 } from "./Errors";
+import type * as ErrorsModule from "./Errors";
 import { errorMessages as de } from "./errorMessages/de";
 import { errorMessages as es } from "./errorMessages/es";
 import { errorMessages as fr } from "./errorMessages/fr";
@@ -334,6 +336,30 @@ describe("fetchServer", () => {
   });
 });
 
+describe("error classes", () => {
+  it("recognize the instances of another copy of the module, and a subclass only its own", async () => {
+    // web/dist's compiled copy, which a Node realm can load beside the source.
+    const copy = (await import(new URL("../dist/Errors.mjs", import.meta.url).href)) as typeof ErrorsModule;
+    expect(copy.CauseError).not.toBe(CauseError);
+    const pairs: [new (message: string) => Error, new (message: string) => Error][] = [
+      [CauseError, copy.CauseError],
+      [NetworkRequestError, copy.NetworkRequestError],
+      [InvalidResponseError, copy.InvalidResponseError],
+      [RemoteError, copy.RemoteError],
+    ];
+    for (const [source, compiled] of pairs) {
+      expect(new compiled("x")).toBeInstanceOf(source);
+      expect(new source("x")).toBeInstanceOf(compiled);
+    }
+    expect(cause(new copy.InvalidResponseError("x"))).toBe("invalidResponse");
+    expect(new RemoteError("x") instanceof CauseError).toBe(false);
+    class HostCause extends CauseError {}
+    expect(new HostCause("x")).toBeInstanceOf(CauseError);
+    expect(new CauseError("x") instanceof HostCause).toBe(false);
+    expect(new copy.CauseError("x") instanceof HostCause).toBe(false);
+  });
+});
+
 describe("validatedClient", () => {
   const client = (answer: () => Promise<Response>) => validatedClient(createApiClient, () => answer());
 
@@ -363,6 +389,86 @@ describe("validatedClient", () => {
   it("returns a valid answer", async () => {
     const choices = { choices: [{ id: "a", label: "A", transports: ["text"] }], defaults: [] };
     expect(await client(async () => Response.json(choices)).voiceChoices()).toEqual(choices);
+  });
+});
+
+describe("validatedClient of a client with scopes and streams", () => {
+  interface Item {
+    id: string;
+  }
+  interface ItemHandlers {
+    onMessage: (event: Item) => void;
+    onError: (err: unknown) => void;
+  }
+  const validateItem = (v: unknown): Item => {
+    if (typeof (v as Partial<Item> | null)?.id !== "string") throw new TypeError("Item.id: expected string");
+    return v as Item;
+  };
+  // Shaped like an apisdkgen client whose org(id) and ws(id) return scopes, with a stream in a scope.
+  const createScopedClient = (fetchFn: FetchFn) => {
+    const get = async (path: string) => validateItem(await (await fetchFn(path)).json());
+    return {
+      getItem: () => get("/item"),
+      org: (orgID: string) => ({ getOrg: () => get(`/orgs/${orgID}`) }),
+      ws: (wsID: string) => ({
+        getWorkspace: () => get(`/ws/${wsID}`),
+        events: (handlers: ItemHandlers): EventTarget => {
+          const source = new EventTarget();
+          source.addEventListener("message", (e) => {
+            try {
+              handlers.onMessage(validateItem(JSON.parse((e as MessageEvent<string>).data)));
+            } catch (err) {
+              handlers.onError(err);
+            }
+          });
+          return source;
+        },
+      }),
+    };
+  };
+
+  it("validates the calls of the scopes that its methods return", async () => {
+    const paths: string[] = [];
+    const api = validatedClient(createScopedClient, async (path) => {
+      paths.push(path);
+      return Response.json(path.endsWith("/w") ? { id: "w" } : {});
+    });
+    expect(await api.ws("w").getWorkspace()).toEqual({ id: "w" });
+    expect(
+      await api
+        .org("o")
+        .getOrg()
+        .catch((e: unknown) => e),
+    ).toBeInstanceOf(InvalidResponseError);
+    expect(paths).toEqual(["/ws/w", "/orgs/o"]);
+  });
+
+  it("tracks the answer of each call of one scope apart", async () => {
+    const bug = new TypeError("x is not a function");
+    const answers = [async () => Response.json({ id: "w" }), () => Promise.reject(bug)];
+    const ws = validatedClient(createScopedClient, () => answers.shift()!()).ws("w");
+    expect(await ws.getWorkspace()).toEqual({ id: "w" });
+    expect(await ws.getWorkspace().catch((e: unknown) => e)).toBe(bug);
+  });
+
+  it("reports a malformed event as an invalid response and a handler's exception as it is", () => {
+    const failures: unknown[] = [];
+    const received: Item[] = [];
+    const bug = new TypeError("handler bug");
+    const source = validatedClient(createScopedClient, () => Promise.reject(new Error("no request")))
+      .ws("w")
+      .events({
+        onMessage: (event) => {
+          if (event.id === "bad") throw bug;
+          received.push(event);
+        },
+        onError: (err) => failures.push(err),
+      });
+    for (const data of ['{"id":"a"}', "{}", "<html>", '{"id":"bad"}'])
+      source.dispatchEvent(new MessageEvent("message", { data }));
+    expect(received).toEqual([{ id: "a" }]);
+    expect(failures.map(cause)).toEqual(["invalidResponse", "invalidResponse", "unexpected"]);
+    expect(failures[2]).toBe(bug);
   });
 });
 

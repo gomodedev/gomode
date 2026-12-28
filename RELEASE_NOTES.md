@@ -542,10 +542,24 @@
     recognizes it and any SDK's `APIError`; use it where the host checks `instanceof APIError`.
   - Create each generated client with `validatedClient(createApiClient, fetchServer)`. Since apisdkgen v0.5.3 a
     client rejects a successful answer that fails its validation with a plain `TypeError`; through
-    `validatedClient` it reads "The server sent an unexpected answer." instead of an unexpected error.
+    `validatedClient` it reads "The server sent an unexpected answer." instead of an unexpected error. The
+    scopes that the client's methods return, such as `org(id)` and `ws(id)`, are validated too: delete any
+    hand-written re-wrapping of them, such as `{ ...validatedClient(...), org: (id) => validatedClient(...) }`.
+    A live-update stream's `onError` receives an `InvalidResponseError` for an event that fails validation or
+    is not JSON, and an exception that the host's own handler throws unchanged; open streams through the
+    validated client and drop any classification of their errors by type.
+  - Node code, such as Playwright tests and fixtures, imports `/web/Errors` and `/web/ErrorMessages` from the
+    package as compiled modules: their `node` export condition points to `web/dist`, while browsers and
+    `--conditions=browser` test runners keep the source. Replace a helper's `TypeError` and `SyntaxError`
+    branches with `validatedClient(createApiClient, fetchFn)` and `instanceof InvalidResponseError`.
   - `retryAfterSeconds(value)` reads a `Retry-After` value as whole seconds, at least 1, and
     `formatWait(seconds, locale)` words a wait in its largest whole unit.
-  - Show `details` collapsed under `text`, labeled with the catalog's `errorDetails`.
+  - Show `details` collapsed under `text` with `<ErrorDetails details={message.details} messages={catalog} />`
+    from `@gomodedev/gomode/web/ErrorDetails`, which labels it with the catalog's `errorDetails`, cuts it at 2000
+    characters, and renders nothing without details. It takes the full width of a wrapping flex row. Restyle it
+    through `--error-details-color`, `--error-details-font-size`, `--error-details-focus`, and the
+    `--error-details-text-*` properties `color`, `font-size`, `background`, `border`, `radius`, and
+    `max-height`; they default to Go Mode's `--color-*` tokens. Delete a host's own copy of the disclosure.
   - Spread `defaultErrorMessages` or `/web/ErrorMessages/fr`, `/de`, or `/es` for the generic causes;
     `errorLocale` sets the language of the wait.
 - `DeviceLoginDisplay` and `DeviceLoginApproval` word a throttled wait in its largest unit: "Wait 10 minutes"

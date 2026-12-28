@@ -29,9 +29,20 @@
     "./web/BrowserVoiceShell": "./web/src/BrowserVoiceShell.tsx",
     "./web/DeviceLogin": "./web/src/DeviceLogin.tsx",
     "./web/DeviceLoginMessages/*": "./web/src/deviceLoginMessages/*.ts",
-    "./web/ErrorMessages": "./web/src/ErrorMessages.ts",
+    "./web/ErrorDetails": "./web/src/ErrorDetails.tsx",
+    "./web/ErrorMessages": {
+      "types": "./web/src/ErrorMessages.ts",
+      "browser": "./web/src/ErrorMessages.ts",
+      "node": "./web/dist/ErrorMessages.mjs",
+      "default": "./web/src/ErrorMessages.ts"
+    },
     "./web/ErrorMessages/*": "./web/src/errorMessages/*.ts",
-    "./web/Errors": "./web/src/Errors.ts",
+    "./web/Errors": {
+      "types": "./web/src/Errors.ts",
+      "browser": "./web/src/Errors.ts",
+      "node": "./web/dist/Errors.mjs",
+      "default": "./web/src/Errors.ts"
+    },
     "./web/FrontendVoiceTools": "./web/src/FrontendVoiceTools.ts",
     "./web/HostMode": "./web/src/HostMode.tsx",
     "./web/McpClient": "./web/src/McpClient.ts",

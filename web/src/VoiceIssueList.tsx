@@ -3,7 +3,7 @@
 import { createSignal, For, Show, type Accessor } from "solid-js";
 import { voiceProblemMessage, type VoiceIssue, type VoiceIssueKey, type VoiceIssues } from "./VoiceIssues";
 import type { VoiceMessages } from "./VoiceMessages";
-import ErrorDetail from "./ErrorDetail";
+import { ErrorDetails } from "./ErrorDetails";
 import VoiceIcon from "./VoiceIcon";
 import controls from "./VoiceControls.module.css";
 import styles from "./VoiceIssueList.module.css";
@@ -61,7 +61,7 @@ export default function VoiceIssueList(props: {
             </button>
           )}
         </Show>
-        <ErrorDetail detail={message().details} label={props.messages().errorDetails} />
+        <ErrorDetails details={message().details} messages={props.messages()} />
       </>
     );
   };

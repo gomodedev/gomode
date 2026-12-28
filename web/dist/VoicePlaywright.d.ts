@@ -1,4 +1,4 @@
-// Code generated from web/src/VoicePlaywright.ts by scripts/build_frontend.mjs. DO NOT EDIT.
+// Code generated from web/src by scripts/build_frontend.mjs. DO NOT EDIT.
 
 import type { SessionSetup } from "../../sdk/voicegateway/ts/v3/types.gen.ts";
 /** Minimal structural subset of Playwright's Route used by voice test helpers. */

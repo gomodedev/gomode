@@ -13,8 +13,8 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `android_start_emulator.py`: Reuse a connected device or provision and start the stock Go Mode test emulator, awake and unlocked.
 - `android_stop_emulator.py`: Stop the running Go Mode test emulator, if present.
 - `browser_integration.test.mjs`: Proves the public browser integration keeps voice runtime and overlay code outside its eager production graph.
-- `build_frontend.mjs`: Build or check the standalone frontend assets and the compiled VoicePlaywright module.
-- `build_frontend.test.mjs`: Verify embedded production HTML includes every stylesheet and references existing compressed assets.
+- `build_frontend.mjs`: Build or check the standalone frontend assets and the web modules compiled for Node.
+- `build_frontend.test.mjs`: Verify embedded production HTML references its assets, and Node loads the web modules compiled for it.
 - `check-staged.sh`: Checks staged source files without validating a different worktree snapshot.
 - `css_module_types.mjs`: Generates exact CSS Module declarations, checks freshness, and reports watch failures and recovery.
 - `css_module_types.test.mjs`: Tests CSS export typing, freshness checks, and live updates through watch failure and recovery.
@@ -39,4 +39,5 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `upload_lfm_litert.py`: Package and upload a validated LFM3 LiteRT export to a public Hugging Face model repository.
 - `voice_preview.mjs`: Serve the shared task scene with the production browser voice overlay for documentation captures.
 - `voice_preview.test.mjs`: Verify the voice preview CLI exits before building for help and invalid arguments.
+- `web_dist.mjs`: Compile the web/src modules that package.json exports from web/dist, for Node consumers.
 - `web_screenshots.py`: Capture the browser voice references from the controlled preview and publish them as lossless WebP.

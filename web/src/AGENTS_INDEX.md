@@ -23,8 +23,8 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `DeviceLogin.module.css`: Device login public styling tokens and touchscreen layout.
 - `DeviceLogin.test.tsx`: Tests automatic pairing and code entry, correction, recovery, server session refusals, and explicit authorization.
 - `DeviceLogin.tsx`: Shared device-code login states, actionable recovery, and accessible, host-styled pairing and approval views with a scannable address.
-- `ErrorDetail.module.css`: Collapsed failure detail: a small disclosure under the sentence, its text wrapped and bounded in height.
-- `ErrorDetail.tsx`: Collapsed technical detail of a failure, such as a remote's message, bounded so it cannot flood its region.
+- `ErrorDetails.module.css`: Collapsed failure details: a small disclosure under the sentence, its text wrapped and bounded in height.
+- `ErrorDetails.tsx`: Collapsed technical details of a failure under the catalog's label, bounded and styled through public tokens.
 - `ErrorMessages.ts`: Shared English causes of failures and the technical details' labels, independent of the classifier and the voice runtime.
 - `Errors.test.ts`: Tests failure classification per family, host wording, technical details, Retry-After waits, and the catalogs.
 - `Errors.ts`: Classifies any thrown value from its structure and words it "<Action>. <Cause>." with collapsed technical details.
