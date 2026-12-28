@@ -7,8 +7,8 @@
 // it runs. bluetoothVoiceConnected reports whether a Bluetooth voice device (isBluetoothVoiceDevice) is
 // connected, which the automatic choice prefers; GoModeApplication feeds it to VoiceAudioInput. A
 // reconnection offers a new microphone. Voice readers already running switch under a running recognizer or
-// peer connection (VoiceAudioSource.kt). It also reports whether the glasses are connected, worn or not: taking
-// them off moves voice to the phone, while their disconnection can end it (ConversationVoiceSession.kt).
+// peer connection (VoiceAudioSource.kt). Withdrawing the microphone ends voice unless a Bluetooth
+// voice device is connected or the user picked the phone (ConversationVoiceSession.kt).
 //
 // Each open of the stream collects GlassesMicrophone.microphone on its own. The SDK keeps the glasses'
 // microphone on while any collector runs, so the input events screen's recorder and voice hear the
@@ -51,13 +51,9 @@ internal suspend fun followGlassesMicrophone(
     microphone: Flow<GlassesMicrophone?>,
     streamScope: CoroutineScope,
 ): Unit =
-    microphone
-        .flatMapLatest { connected -> whileWorn(connected).map { worn -> (connected != null) to worn } }
-        .distinctUntilChanged()
-        .collect { (connected, worn) ->
-            input.offer(worn?.let { GlassesMicrophoneStream(it.microphone, streamScope) })
-            input.streamConnected(connected)
-        }
+    microphone.flatMapLatest(::whileWorn).distinctUntilChanged().collect { glasses ->
+        input.offer(glasses?.let { GlassesMicrophoneStream(it.microphone, streamScope) })
+    }
 
 /**
  * Whether a Bluetooth voice device is connected to the phone, as [audioManager]'s outputs list it, from now

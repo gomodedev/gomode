@@ -3,7 +3,8 @@
 // Check these by hand on a phone when a change touches them; no test here covers them:
 // - Hang up while a locked call still connects, then dial again: no late call starts, and the second dial connects.
 // - Dial an unreachable server while locked: the error shows, and End dismisses it without unlocking.
-// - Press power during a locked call: the display stays off.
+// - Press power within 8 s of a locked call's start, to turn the display off: Go Mode must not turn it back on, as
+//   it does when a late dialer covers its call screen. The call goes on.
 // - Dial with a second server active, and dial one server's own number: each opens its page.
 // - Dial again during a call: no second session starts.
 package com.fghbuild.gomode.cardialfixture

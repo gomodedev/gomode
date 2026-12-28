@@ -20,7 +20,7 @@
     <string name="voice_ended_audio_focus">La voz terminó porque otra aplicación tomó el control del audio.</string>
     <string name="voice_ended_bluetooth">La voz terminó porque el dispositivo Bluetooth se desconectó.</string>
     <string name="voice_ended_call">La voz terminó porque comenzó otra llamada.</string>
-    <string name="voice_ended_glasses">La voz terminó porque las gafas se desconectaron.</string>
+    <string name="voice_ended_glasses">La voz terminó porque las gafas se quitaron o se desconectaron.</string>
     <string name="voice_ended_sign_in">La voz terminó porque cambió el inicio de sesión del servicio.</string>
     <string name="voice_gateway_reported">La pasarela de voz informó un problema.</string>
     <string name="voice_gateway_unreachable">No se pudo contactar con la pasarela de voz.</string>

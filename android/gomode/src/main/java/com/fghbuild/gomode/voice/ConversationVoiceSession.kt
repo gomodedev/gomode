@@ -44,9 +44,8 @@ import java.util.concurrent.atomic.AtomicLong
  * and starting another cancels the tool work of earlier ones. Gateway tool calls of the current attempt
  * hold back context updates until they end or tool.cancel stops them.
  *
- * Audio devices: once a Bluetooth voice device or the glasses' microphone was there for voice, the
- * disconnection of the last one ends voice, so a conversation never moves to the phone's speaker by itself;
- * see [followAudioDevices].
+ * Audio devices: losing the last of the Bluetooth voice device and the worn glasses ends voice, so a
+ * conversation never moves to the phone's speaker by itself; see [followAudioDevices].
  */
 internal abstract class ConversationVoiceSession(
     protected val settingsRepository: SettingsRepository,
@@ -325,27 +324,27 @@ internal abstract class ConversationVoiceSession(
     protected abstract val audioInput: VoiceAudioInput
 
     /**
-     * Ends voice when its last hands-free device disconnects, until cancelled. While the other one stays, voice
-     * moves to it. A pick of the phone keeps voice there, and so does taking the glasses off, until they
-     * disconnect. Glasses count once they offered their microphone while voice was on.
+     * Ends voice when it loses its last hands-free device, until cancelled: a Bluetooth voice device that
+     * disconnects, or glasses that come off the head, disconnect, or whose microphone fails. While the other one
+     * stays, voice moves to it. A pick of the phone keeps voice there.
      */
     protected suspend fun followAudioDevices() {
         var hadBluetooth = false
         var hadGlasses = false
-        combine(audioInput.bluetooth, audioInput.streamConnected, audioInput.offered, ::Triple)
-            .collect { (bluetooth, glasses, stream) ->
-                val lostBluetooth = hadBluetooth && !bluetooth
-                val lostGlasses = hadGlasses && !glasses
-                hadBluetooth = bluetooth
-                hadGlasses = glasses && (stream != null || (hadGlasses && role != Role.NONE))
-                if (role == Role.NONE || audioInput.phoneChosen) return@collect
-                when {
-                    lostGlasses && bluetooth -> routeToBluetooth()
-                    stream != null -> Unit
-                    lostBluetooth -> setError(VOICE_BLUETOOTH_LOST_ERROR)
-                    lostGlasses -> setError(VOICE_GLASSES_LOST_ERROR)
-                }
+        combine(audioInput.bluetooth, audioInput.offered, ::Pair).collect { (bluetooth, stream) ->
+            val glasses = stream != null
+            val lostBluetooth = hadBluetooth && !bluetooth
+            val lostGlasses = hadGlasses && !glasses
+            hadBluetooth = bluetooth
+            hadGlasses = glasses
+            if (role == Role.NONE || audioInput.phoneChosen) return@collect
+            when {
+                lostGlasses && bluetooth -> routeToBluetooth()
+                glasses -> Unit
+                lostBluetooth -> setError(VOICE_BLUETOOTH_LOST_ERROR)
+                lostGlasses -> setError(VOICE_GLASSES_LOST_ERROR)
             }
+        }
     }
 
     // The route can still be the speaker that the user picked before the glasses.

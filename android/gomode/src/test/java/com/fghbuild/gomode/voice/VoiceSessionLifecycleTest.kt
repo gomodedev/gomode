@@ -1488,10 +1488,10 @@ class VoiceSessionLifecycleTest {
             try {
                 hear { invokeHandleServerMessage(session, """{"kind":"speech.started"}""", channel) }
                 hear { input.offer(stream) }
-                hear { input.offer(null) }
-                hear { input.offer(stream) }
+                hear { input.choose(VoiceAudioChoice.PHONE) }
+                hear { input.choose(VoiceAudioChoice.AUTOMATIC) }
                 hear { invokeHandleServerMessage(session, """{"kind":"speech.ended"}""", channel) }
-                hear { input.offer(null) }
+                hear { input.choose(VoiceAudioChoice.PHONE) }
                 assertEquals(
                     listOf(true to true, false to false, true to true, false to false, false to false, false to true),
                     heard,
@@ -1505,6 +1505,7 @@ class VoiceSessionLifecycleTest {
                 hear { input.offer(null) }
                 assertEquals(false to false, heard.last())
             } finally {
+                input.choose(VoiceAudioChoice.AUTOMATIC)
                 input.offer(null)
                 trackField.set(session, null)
                 session.close()

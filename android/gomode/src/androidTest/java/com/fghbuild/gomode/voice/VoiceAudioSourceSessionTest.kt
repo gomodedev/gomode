@@ -74,7 +74,7 @@ class VoiceAudioSourceSessionTest {
 
     @Test
     @ModelFreeSpeech
-    fun deviceRecognitionHearsEachSelectedStreamAndReturnsToThePhoneWhenOneEnds() =
+    fun deviceRecognitionHearsEachSelectedStreamAndEndsWithTheLast() =
         withSession(SpeechStageLocation.DEVICE) { session ->
             val low = SyntheticToneStream(600)
             val high = SyntheticToneStream(900)
@@ -88,13 +88,12 @@ class VoiceAudioSourceSessionTest {
 
             awaitRecognitionRestart(session, high, highUtteranceOpen)
             high.end()
-            withTimeout(TIMEOUT_MS) { input.source.first { it == VoiceAudioSource.PhoneMicrophone } }
+            awaitLostStream(session)
             awaitStream { high.closes.get() == high.opens.get() }
-            assertNull(awaitState(session) { it.listening }.failure)
         }
 
     @Test
-    fun webRtcTransmitsEachSelectedStreamAndReturnsToThePhoneWhenOneEnds() =
+    fun webRtcTransmitsEachSelectedStreamAndEndsWithTheLast() =
         withSession(SpeechStageLocation.GATEWAY) { session ->
             awaitState(session) { it.turnState == TurnState.Idle && !it.speaking && it.transcript.size >= 2 }
             val low = SyntheticToneStream(600).apply { sounding = true }
@@ -115,16 +114,8 @@ class VoiceAudioSourceSessionTest {
             assertEquals(2, high.opens.get())
 
             high.end()
-            withTimeout(TIMEOUT_MS) { input.source.first { it == VoiceAudioSource.PhoneMicrophone } }
+            awaitLostStream(session)
             awaitStream { high.closes.get() == 2 }
-            // Packets already in flight still arrive; after them the phone microphone carries no tone.
-            val settled = tones(awaitMicrophoneFrames(25), 900)
-            assertEquals(
-                "The phone microphone must replace the ended stream",
-                settled,
-                tones(awaitMicrophoneFrames(50), 900),
-            )
-            assertNull(session.state.value.failure)
         }
 
     @Test
@@ -162,12 +153,10 @@ class VoiceAudioSourceSessionTest {
                 awaitStream { firmware.microphone }
 
                 firmware.link(G2Side.RIGHT).drop(status = 8)
-                val ended = withTimeout(TIMEOUT_MS) { session.state.first { !it.connected } }
-                assertEquals(VOICE_GLASSES_LOST_ERROR, ended.failure)
+                awaitLostStream(session)
             } finally {
                 speaking.cancel()
                 withContext(Dispatchers.Main) { glassesScope.cancel() }
-                input.streamConnected(false)
             }
         }
 
@@ -289,6 +278,13 @@ class VoiceAudioSourceSessionTest {
             }
         }
 
+    // Voice ends rather than hear the phone once its stream is gone.
+    private suspend fun awaitLostStream(session: VoiceSession) =
+        assertEquals(
+            VOICE_GLASSES_LOST_ERROR,
+            withTimeout(TIMEOUT_MS) { session.state.first { !it.connected } }.failure,
+        )
+
     private suspend fun awaitStream(predicate: () -> Boolean) =
         withTimeout(TIMEOUT_MS) {
             while (!predicate()) delay(20)
@@ -298,13 +294,6 @@ class VoiceAudioSourceSessionTest {
         withTimeout(TIMEOUT_MS) {
             while (!predicate(fixtureStats())) delay(50)
         }
-
-    // Counts frames rather than time, so a stalled uplink cannot pass for a silent one.
-    private suspend fun awaitMicrophoneFrames(count: Int): JSONObject {
-        val target = fixtureStats().getInt("micFrames") + count
-        awaitFixture { it.getInt("micFrames") >= target }
-        return fixtureStats()
-    }
 
     private suspend fun fixtureStats(): JSONObject =
         withContext(Dispatchers.IO) {

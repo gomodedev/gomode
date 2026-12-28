@@ -21,10 +21,9 @@
   and `DeviceLoginApproval` removes code entry and **Try again**: the answer is final.
 - `@gomodedev/gomode/web/DeviceLoginMessages/fr`, `/de`, and `/es` export `deviceLoginMessages`, complete
   device login catalogs; `defaultDeviceLoginMessages` is the English one.
-- Android voice ends when its last hands-free device disconnects, instead of moving to the phone's speaker. With
-  both a Bluetooth voice device and glasses connected, losing one moves voice to the other. Voice stays on the
-  phone when you picked a phone route in the audio picker, and when you take the glasses off while they stay
-  connected. A glasses connection that drops for a moment ends voice too.
+- Android voice ends when its last hands-free device goes, instead of moving to the phone's speaker: the Bluetooth
+  voice device disconnects, or the glasses come off or disconnect, even for a moment. With both connected, losing
+  one moves voice to the other. Voice stays on the phone when you picked a phone route in the audio picker.
 - The Android voice toolbar's audio picker offers worn glasses' microphone with an eyeglasses icon, before a call
   and during one. A pick holds until the next call ends, which returns voice to the automatic choice: the
   glasses unless a Bluetooth voice device is connected. When the routes do not fit beside the other controls,
@@ -611,8 +610,8 @@
   connected Bluetooth headset first, then worn glasses with a microphone, then the phone; that Even G2 glasses
   count as taken off a few seconds after removal, even with their temples open; that the glasses
   icon in the voice panel's audio picker picks them during a call, for that call; that replies show without
-  speaking while voice hears the glasses; and that voice ends when the last of the Bluetooth device and the
-  glasses disconnects, unless you picked a phone route.
+  speaking while voice hears the glasses; and that voice ends once the Bluetooth device has disconnected and
+  the glasses are off or disconnected, unless you picked a phone route.
 - In `docs.gomode.dev/guide/voice.md`, **Discovery**: change the route to `GET /api/voicegateway/v3/voice/choices`.
 - In `docs.gomode.dev/guide/voice.md`, **External gateway authentication**: change the ticket route to
   `POST /api/voicegateway/v3/voice/session/ticket` with the session's `transport`, and state that

@@ -22,7 +22,7 @@
     <string name="voice_ended_audio_focus">Voice ended because another app took over the audio.</string>
     <string name="voice_ended_bluetooth">Voice ended because the Bluetooth device disconnected.</string>
     <string name="voice_ended_call">Voice ended because another call started.</string>
-    <string name="voice_ended_glasses">Voice ended because the glasses disconnected.</string>
+    <string name="voice_ended_glasses">Voice ended because the glasses came off or disconnected.</string>
     <string name="voice_ended_sign_in">Voice ended because the service sign-in changed.</string>
     <string name="voice_gateway_reported">The voice gateway reported a problem.</string>
     <string name="voice_gateway_unreachable">Could not reach the voice gateway.</string>

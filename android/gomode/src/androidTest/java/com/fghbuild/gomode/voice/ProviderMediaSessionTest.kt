@@ -281,6 +281,8 @@ class ProviderMediaSessionTest {
                 Log.i("ProviderMediaSessionTest", "transcript: ${state.transcript}")
                 Log.i("ProviderMediaSessionTest", "tools: ${state.toolHistory}")
             } finally {
+                // Without a pick of the phone, the end of the stream would end voice.
+                input.choose(VoiceAudioChoice.PHONE)
                 input.offer(null)
             }
             assertTrue(awaitFinalSessionTime(session) > 0)
@@ -332,6 +334,8 @@ class ProviderMediaSessionTest {
                     state.transcript.any { it.speaker == TranscriptSpeaker.USER && "code" in it.text.lowercase() }
                 }
             } finally {
+                // Without a pick of the phone, the end of the stream would end voice.
+                input.choose(VoiceAudioChoice.PHONE)
                 input.offer(null)
             }
             Log.i("ProviderMediaSessionTest", "transcript: ${session.state.value.transcript}")
