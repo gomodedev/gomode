@@ -601,6 +601,8 @@
   not running, it could open its own call screen after Go Mode's, for the dial that Go Mode had already taken
   over. Go Mode now returns to the front once, within 8 s of the dial, unless the user left it or a phone call
   rings. It also returns, and turns the display on, when the phone app covered it before the display was on.
+  Android can block the return when Go Mode was already open: it allows it only within 10 s after Go Mode's
+  screen was created, and not after the user went home since. Tap the call's notification then.
 - An Android car call connects faster and stays on the car's audio. Go Mode registers its call right after it answers
   Telecom, before the call screen opens, so Bluetooth accepts the car's call audio: Bluetooth refused it, the
   car could report a failed Bluetooth connection, and Android's audio blocked for up to 3.5 s. On a Pixel 11 Pro,
@@ -744,3 +746,6 @@
 - In `docs.gomode.dev/guide/android.md`, where it describes Settings and service failures, add that each service
   card's radio button selects the active service, that a failure shows a short cause with its raw error under
   **Details**, and that Retry shows only where a retry can succeed.
+- In `docs.gomode.dev/guide/android.md`, where it describes **Dial from your car**, add that the phone app can
+  cover a call that Go Mode answers, when Go Mode was already open and the phone app was not running. Voice
+  goes on; tap the call's notification to return to Go Mode.

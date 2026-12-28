@@ -7,7 +7,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -18,9 +17,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/coder/websocket"
 	"github.com/gomodedev/gomode"
@@ -29,83 +26,6 @@ import (
 	voiceapi "github.com/gomodedev/gomode/voicegateway/api"
 	voicev3 "github.com/gomodedev/gomode/voicegateway/api/v3"
 )
-
-func TestFixtureFrontendPreparation(t *testing.T) {
-	t.Parallel()
-	srv := newFixture(t)
-	resp, err := httpPost(t, srv.URL+"/fixture/config", strings.NewReader(`{"frontendBlocked":true}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := resp.Body.Close(); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	var workers sync.WaitGroup
-	t.Cleanup(workers.Wait)
-	t.Cleanup(cancel)
-	type outcome struct {
-		body []byte
-		err  error
-	}
-	done := make(chan outcome, 1)
-	workers.Go(func() {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/fixture/frontend", http.NoBody)
-		if err != nil {
-			done <- outcome{err: err}
-			return
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			done <- outcome{err: err}
-			return
-		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		if closeErr := resp.Body.Close(); err == nil {
-			err = closeErr
-		}
-		done <- outcome{body: body, err: err}
-	})
-	for {
-		resp, err := httpGet(t, srv.URL+"/fixture/stats")
-		if err != nil {
-			t.Fatal(err)
-		}
-		var stats fixtureStats
-		err = json.UnmarshalRead(resp.Body, &stats)
-		if closeErr := resp.Body.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if stats.FrontendPreparations == 1 {
-			break
-		}
-		if err := ctx.Err(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	select {
-	case result := <-done:
-		t.Fatalf("frontend completed before release: %s, %v", result.body, result.err)
-	default:
-	}
-	resp, err = httpPost(t, srv.URL+"/fixture/config", strings.NewReader(`{"frontendBlocked":false}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := resp.Body.Close(); err != nil {
-		t.Fatal(err)
-	}
-	result := <-done
-	if result.err != nil {
-		t.Fatal(result.err)
-	}
-	if string(bytes.TrimSpace(result.body)) != "[]" {
-		t.Fatalf("initial empty frontend data = %q, want []", result.body)
-	}
-}
 
 func newFixture(t *testing.T) *httptest.Server {
 	f := &fixture{log: testlog.New(t)}

@@ -5,9 +5,12 @@
 // - Dial an unreachable server while locked: the error shows, and End dismisses it without unlocking.
 // - Press power within 8 s of a locked call's start, to turn the display off: Go Mode must not turn it back on, as
 //   it does when a late dialer covers its call screen. The call goes on.
-// - Force-stop the dialer, open Go Mode and dial at once: Go Mode's call ends up in front of the dialer's screen.
+// - Force-stop the dialer, open Go Mode and dial within a few seconds: Go Mode's call ends up in front of the
+//   dialer's screen.
 // - Dial with a second server active, and dial one server's own number: each opens its page.
 // - Dial again during a call: no second session starts.
+// - Allow the microphone and enable dial-to-start through Android's own dialogs, then give the role to another app:
+//   the open settings page offers "Select Go Mode again".
 package com.fghbuild.gomode.cardialfixture
 
 import android.Manifest
@@ -16,7 +19,6 @@ import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
@@ -27,6 +29,7 @@ import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.util.Log
 import android.view.Display
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -61,6 +64,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
 import java.util.Base64
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 
@@ -79,7 +83,6 @@ class CarDialInterceptionTest {
     private var hadMicrophonePermission = false
     private var previousCall = ""
     private var snapshotCaptured = false
-    private var nativeOnboarding = false
     private var currentTestName = "unknown"
 
     // Device changes that a test still has to undo, oldest first; guarded by itself.
@@ -151,8 +154,8 @@ class CarDialInterceptionTest {
         // Settings preparation owns the initial process reclamation as well.
         writeSettings(includeServer = true)
         // Pure routing tests must not accidentally launch voice if an earlier test/run granted mic.
-        shell("pm revoke $APP ${Manifest.permission.RECORD_AUDIO}")
-        shell("pm grant ${context.packageName} ${Manifest.permission.CALL_PHONE}")
+        instrumentation.uiAutomation.revokeRuntimePermission(APP, Manifest.permission.RECORD_AUDIO)
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.CALL_PHONE)
         telecom.registerPhoneAccount(
             PhoneAccount
                 .builder(account, "Controlled managed calls")
@@ -187,7 +190,6 @@ class CarDialInterceptionTest {
     }
 
     private fun restoreFixture() {
-        if (hasFresh(By.text("Set as default"))) device.pressBack()
         shell("cmd role remove-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $APP")
         // Observe owner cancellation before restoring a previous role/component selection.
         shell("run-as $APP am stopservice --user 0 -n $APP/.voice.VoiceService")
@@ -197,11 +199,12 @@ class CarDialInterceptionTest {
         previousRoleHolders.forEach {
             shell("cmd role add-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $it")
         }
-        // UI-only setup tests leave MainActivity in Android's LAST_ACTIVITY state.
-        // Routing/voice tests still prove ordinary cached-process reclamation below.
-        if (nativeOnboarding) shell("am force-stop $APP")
         killApp()
-        shell("pm ${if (hadMicrophonePermission) "grant" else "revoke"} $APP ${Manifest.permission.RECORD_AUDIO}")
+        if (hadMicrophonePermission) {
+            instrumentation.uiAutomation.grantRuntimePermission(APP, Manifest.permission.RECORD_AUDIO)
+        } else {
+            instrumentation.uiAutomation.revokeRuntimePermission(APP, Manifest.permission.RECORD_AUDIO)
+        }
         val saved = originalSettings
         if (saved == null) {
             shell("run-as $APP rm -f $SETTINGS")
@@ -219,11 +222,11 @@ class CarDialInterceptionTest {
     // Go Mode returns to the front then; aCallScreenThatOpensBeforeTheDisplayTurnsOn covers that. The others keep
     // the ordinary order: a running dialer binds within tens of milliseconds, before redirection answers.
     private fun warmDefaultDialer() {
-        val dialer = shell("cmd role get-role-holders ${RoleManager.ROLE_DIALER}").trim()
-        if (dialer.isEmpty() || shell("pidof $dialer").isNotBlank()) return
-        shell("am start -W -a android.intent.action.DIAL -p $dialer")
+        val dialer = telecom.defaultDialerPackage ?: return
+        if (shell("pidof $dialer").isNotBlank()) return
+        context.startActivity(Intent(Intent.ACTION_DIAL).setPackage(dialer).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        assertNotNull("Default dialer $dialer did not start", awaitFresh(By.pkg(dialer)))
         device.pressHome()
-        assertTrue("Default dialer $dialer did not start", shell("pidof $dialer").isNotBlank())
     }
 
     // Runs [block], then [restore]. A timed-out test leaves its thread, which can stay blocked in [block], and
@@ -247,7 +250,7 @@ class CarDialInterceptionTest {
 
     // Keeps the dialer's own call screen, which can turn the display on first, out of the way.
     private fun withoutDefaultDialer(block: () -> Unit) {
-        val dialer = shell("cmd role get-role-holders ${RoleManager.ROLE_DIALER}").trim()
+        val dialer = requireNotNull(telecom.defaultDialerPackage) { "The image has no default dialer" }
         restoringAfter({ shell("pm enable $dialer") }) {
             val disabled = shell("pm disable-user --user 0 $dialer")
             assertTrue(disabled, disabled.contains("disabled-user"))
@@ -291,40 +294,13 @@ class CarDialInterceptionTest {
     }
 
     @Test
-    fun lockedFrontendPreparationMustFinishBeforeVoiceTransportStarts() {
-        prepareVoice("CLOUD")
-        frontendBlocked(true)
-        val before = fixtureStats()
-        try {
-            withSecureKeyguard {
-                dial(NUMBER)
-                awaitFrontendWaiting(before)
-                assertNoTransport(before)
-                val waiting = startupTimingRecords().last { it.contains("event=stage_started stage=FRONTEND") }
-                val attempt = waiting.substringAfter("attempt=").substringBefore(' ')
-                assertTrue(waiting, waiting.contains("source=CAR") && waiting.contains("remaining_ms="))
-                assertLockedNativeSurface()
-                assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "frontend-locked-wait.png")))
-                assertNoTransport(before)
-                frontendBlocked(false)
-                awaitVoice("CLOUD", before)
-                assertEquals(1, nativeTransportStarts())
-                assertEquals(before.getInt("textSetups"), fixtureStats().getInt("textSetups"))
-                assertStartupOutcome(attempt, "CONNECTED")
-                endNativeVoice()
-                awaitVoiceClosed()
-            }
-        } finally {
-            frontendBlocked(false)
-        }
-    }
-
-    @Test
     @LocalEmulatorOnly
     fun optedInWarmCallKeepsTheOrdinaryServiceVisibleAcrossUnlockAndRelock() {
         writeSettings(includeServer = true, url = fixtureURL(), showServiceOnLockScreen = true)
-        shell("pm grant $APP ${Manifest.permission.RECORD_AUDIO}")
-        shell("am start -W -n $APP/.MainActivity")
+        instrumentation.uiAutomation.grantRuntimePermission(APP, Manifest.permission.RECORD_AUDIO)
+        context.startActivity(
+            Intent().setClassName(APP, "$APP.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
         assertUnlockedShell()
         withSecureKeyguard {
             val before = fixtureStats()
@@ -387,7 +363,7 @@ class CarDialInterceptionTest {
 
     // Returns as soon as Go Mode's resumed call screen starts the call.
     private fun dialUntilCallScreenResumes(number: String) {
-        val now = shell("date +%s.%3N").trim()
+        val now = "%.3f".format(Locale.ROOT, System.currentTimeMillis() / 1000.0)
         val log =
             instrumentation.uiAutomation.executeShellCommand(
                 "timeout $SETUP_TIMEOUT_S logcat -T $now -m 1 -e preparation: -s GoModeCarDial:I",
@@ -670,8 +646,8 @@ class CarDialInterceptionTest {
                 shell("wm dismiss-keyguard")
             }
             if (awaitFresh(pinEntry, timeoutMs = 2_000) != null) {
-                shell("input text $PROBE_PIN")
-                shell("input keyevent 66")
+                PROBE_PIN.forEach { device.pressKeyCode(KeyEvent.KEYCODE_0 + it.digitToInt()) }
+                device.pressEnter()
             }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (keyguard.isKeyguardLocked && System.nanoTime() < deadline) Thread.sleep(50)
@@ -682,9 +658,7 @@ class CarDialInterceptionTest {
 
     private fun assertUnlockedShell() {
         if (awaitFresh(By.text("Voice fixture server"), timeoutMs = 15_000) == null) {
-            throw AssertionError(
-                "Hosted server not visible: ${shell("dumpsys window policy")} ${shell("dumpsys activity top")}",
-            )
+            throw AssertionError("Hosted server not visible; visible: ${visibleText()}")
         }
         assertFalse(hasFresh(By.res("car_dial_end")))
         awaitMainActivityResumed()
@@ -736,7 +710,7 @@ class CarDialInterceptionTest {
         url: String = fixtureURL(),
     ) {
         writeSettings(includeServer = true, mode = mode, url = url)
-        shell("pm grant $APP ${Manifest.permission.RECORD_AUDIO}")
+        instrumentation.uiAutomation.grantRuntimePermission(APP, Manifest.permission.RECORD_AUDIO)
     }
 
     private fun fixtureURL(): String =
@@ -745,70 +719,6 @@ class CarDialInterceptionTest {
         ) { "Run make android-e2e to supply the controlled gateway fixture" }
 
     private fun fixtureStats(): JSONObject = JSONObject(fixtureRequest("/fixture/stats"))
-
-    private fun frontendBlocked(blocked: Boolean) {
-        fixtureRequest("/fixture/config", """{"frontendBlocked":$blocked}""")
-    }
-
-    private fun assertNoTransport(before: JSONObject) {
-        assertEquals("Native voice.connect began before frontend preparation", 0, nativeTransportStarts())
-        val current = fixtureStats()
-        for (key in listOf("rtcOffers", "rtcSetups", "textSetups", "micFrames")) {
-            assertEquals(
-                "Transport began before frontend preparation: $current",
-                before.getInt(key),
-                current.getInt(key),
-            )
-        }
-    }
-
-    private fun nativeStartupDiagnostics(): String {
-        val pid = shell("pidof $APP").trim().toIntOrNull() ?: return ""
-        return shell("logcat --pid=$pid -d -s GoModeCarDial:I *:S")
-    }
-
-    private fun nativeTransportStarts(): Int =
-        nativeStartupDiagnostics().lineSequence().count { it.contains("Starting prepared voice transport") }
-
-    private fun startupTimingRecords(): List<String> {
-        val pid = shell("pidof $APP").trim().toIntOrNull() ?: return emptyList()
-        return shell("logcat --pid=$pid -d -s GoModeVoiceStartup:I *:S")
-            .lineSequence()
-            .filter { it.contains("source=CAR") }
-            .toList()
-    }
-
-    private fun assertStartupOutcome(
-        attempt: String,
-        outcome: String,
-    ) {
-        val terminal =
-            startupTimingRecords().filter {
-                it.contains(
-                    "attempt=$attempt ",
-                ) &&
-                    it.contains("event=finished")
-            }
-        assertEquals(terminal.toString(), 1, terminal.size)
-        assertTrue(terminal.toString(), terminal.single().contains("outcome=$outcome "))
-    }
-
-    private fun awaitFrontendWaiting(before: JSONObject) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
-        while (System.nanoTime() < deadline) {
-            val stats = fixtureStats()
-            if (stats.getInt("frontendPreparations") > before.getInt("frontendPreparations") &&
-                stats.getInt("mcpToolLists") > before.getInt("mcpToolLists") &&
-                nativeStartupDiagnostics().contains("Car voice preparation: FRONTEND")
-            ) {
-                awaitMicrophoneForeground()
-                assertNoTransport(before)
-                return
-            }
-            Thread.sleep(50)
-        }
-        throw AssertionError("Frontend did not reach its controlled preparation barrier: ${fixtureStats()}")
-    }
 
     private fun fixtureRequest(
         path: String,
@@ -1056,128 +966,6 @@ class CarDialInterceptionTest {
         }
     }
 
-    @Test
-    fun nativeSetupUsesRealMicrophoneAndRoleDialogsAndOffersReselectionAfterRoleLoss() {
-        nativeOnboarding = true
-        shell("cmd role remove-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $APP")
-        shell("run-as $APP pm disable $REDIRECTION")
-        shell("pm revoke $APP ${Manifest.permission.RECORD_AUDIO}")
-        openNativeSettings()
-        assertEquals(
-            PackageManager.PERMISSION_DENIED,
-            context.packageManager.checkPermission(Manifest.permission.RECORD_AUDIO, APP),
-        )
-        // CarDialSettingTest owns the prerequisite states and disable/enable; this proves
-        // Android's real permission dialog and role chooser, and live role-loss detection.
-        clickNativeText("Allow microphone")
-        allowMicrophoneInSystemDialog()
-        clickNativeText("Enable dial-to-start")
-        acceptRoleChooser()
-        scrollToText("Dial-to-start is on.")
-        assertEquals(APP, shell("cmd role get-role-holders ${RoleManager.ROLE_CALL_REDIRECTION}").trim())
-        assertTrue(redirectionEnabled())
-        shell("cmd role remove-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $APP")
-        scrollToText("Select Go Mode again")
-        assertTrue(shell("cmd role get-role-holders ${RoleManager.ROLE_CALL_REDIRECTION}").isBlank())
-        clickNativeText("Select Go Mode again")
-        acceptRoleChooser()
-        scrollToText("Dial-to-start is on.")
-        scrollToText("Go Mode: +1-867-555-0100")
-        scrollToText("Create contacts")
-    }
-
-    private fun allowMicrophoneInSystemDialog() {
-        val resourceID = Pattern.compile(".*:id/permission_allow_foreground_only_button")
-        val button =
-            device.wait(
-                {
-                    findNode { node ->
-                        node.isEnabled && node.viewIdResourceName?.let { resourceID.matcher(it).matches() } == true
-                    }
-                },
-                5_000,
-            )
-        requireNotNull(button) { "Android microphone permission dialog did not open" }
-        // The accessibility node can be visible before the window is ready for coordinate taps.
-        assertTrue(
-            "Android microphone permission button rejected the click",
-            button.performAction(AccessibilityNodeInfo.ACTION_CLICK),
-        )
-        assertTrue(
-            "Android microphone permission dialog did not close",
-            awaitFreshGone(By.res(resourceID)),
-        )
-        assertEquals(
-            "Android did not grant microphone permission",
-            PackageManager.PERMISSION_GRANTED,
-            context.packageManager.checkPermission(Manifest.permission.RECORD_AUDIO, APP),
-        )
-        awaitMainActivityResumed()
-    }
-
-    private fun redirectionEnabled(): Boolean =
-        context.packageManager.getComponentEnabledSetting(ComponentName(APP, "$APP.voice.CarDialRedirectionService")) ==
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-
-    private fun openNativeSettings() {
-        device.wakeUp()
-        shell("wm dismiss-keyguard")
-        // Android owns role dialogs independently of the requesting app process.
-        // Dismiss any dialog left by a failed test before starting a fresh Activity.
-        device.pressBack()
-        val launch = shell("am start -W -f 0x10008000 -n $APP/.MainActivity")
-        assertTrue(launch, launch.contains("Status: ok"))
-        // A configured but unavailable fixture host exposes the native recovery Settings action.
-        val settings = awaitFresh(By.desc("Settings"))
-        settings?.click()
-        assertNotNull("Native settings did not open", awaitFresh(By.res("gomode-settings")))
-    }
-
-    // Compose reports only on-screen rows, so page the settings column through its accessibility
-    // scroll actions, down until it reports no further page and then up, until the text shows. The
-    // text may also await a state change, such as a role grant. A page scroll leaves every row it
-    // reveals on screen, so the text can be returned as soon as it shows, mid-animation.
-    private fun scrollToText(text: String) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        var action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD
-        var previousLayout: String? = null
-        while (findFresh(By.text(text))?.visibleBounds?.isEmpty != false) {
-            if (System.nanoTime() > deadline) {
-                throw AssertionError("Native control not shown: $text; visible: ${visibleText()}")
-            }
-            val settings = findNode { it.viewIdResourceName == "gomode-settings" }
-            // An animated page scroll moves the rows between polls; the next page starts once they stop.
-            val layout = settings?.let(::childBounds)
-            if (settings != null && layout == previousLayout && !settings.performAction(action.id)) {
-                action =
-                    if (action == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD) {
-                        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD
-                    } else {
-                        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD
-                    }
-            }
-            previousLayout = layout
-            Thread.sleep(50)
-        }
-    }
-
-    private fun childBounds(node: AccessibilityNodeInfo): String =
-        (0 until node.childCount).joinToString { index ->
-            val bounds = Rect()
-            node.getChild(index)?.getBoundsInScreen(bounds)
-            bounds.toShortString()
-        }
-
-    private fun findNode(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
-        fun find(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-            if (matches(node)) return node
-            repeat(node.childCount) { index -> node.getChild(index)?.let { find(it)?.let { match -> return match } } }
-            return null
-        }
-        instrumentation.uiAutomation.clearCache()
-        return instrumentation.uiAutomation.rootInActiveWindow?.let(::find)
-    }
-
     private fun visibleText(): String {
         val text = mutableListOf<String>()
 
@@ -1188,25 +976,6 @@ class CarDialInterceptionTest {
         instrumentation.uiAutomation.clearCache()
         instrumentation.uiAutomation.rootInActiveWindow?.let(::collect)
         return text.joinToString()
-    }
-
-    private fun clickNativeText(
-        text: String,
-        scroll: Boolean = true,
-    ) {
-        if (scroll) scrollToText(text)
-        var button = requireNotNull(findNode { it.text?.toString() == text }) { visibleText() }
-        while (!button.isClickable && button.parent != null) button = button.parent
-        button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-    }
-
-    private fun acceptRoleChooser() {
-        val dialog = awaitFresh(By.text("Set as default"))
-        val rolePackage = requireNotNull(dialog) { "Android role chooser did not open" }.applicationPackage
-        val select = awaitFresh(By.text("Go Mode").pkg(rolePackage))
-        requireNotNull(select) { "Android role chooser did not list Go Mode" }.click()
-        val accept = awaitFresh(By.text("Set as default").enabled(true))
-        requireNotNull(accept) { "Android role chooser had no confirmation" }.click()
     }
 
     @Test

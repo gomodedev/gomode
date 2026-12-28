@@ -43,12 +43,11 @@ import (
 // native control WebSocket. It sends no resume token, so a dropped control
 // connection ends its session.
 type fixture struct {
-	log      *slog.Logger
-	rtcIP    string
-	mu       sync.Mutex
-	stats    fixtureStats
-	peers    map[string]*mediaPeer
-	frontend gate
+	log   *slog.Logger
+	rtcIP string
+	mu    sync.Mutex
+	stats fixtureStats
+	peers map[string]*mediaPeer
 	// control is the most recent control WebSocket and rtc whether it carries
 	// a WebRTC session.
 	control *websocket.Conn
@@ -61,25 +60,7 @@ type fixture struct {
 	liveProvider string
 }
 
-// waitLocked returns with f.mu held, reporting false when the client abandons
-// the request first.
-func (f *fixture) waitLocked(r *http.Request, g *gate) bool {
-	for g.closed {
-		changed := g.changed
-		f.mu.Unlock()
-		select {
-		case <-changed:
-		case <-r.Context().Done():
-			f.mu.Lock()
-			return false
-		}
-		f.mu.Lock()
-	}
-	return true
-}
-
 func (f *fixture) routes() http.Handler {
-	f.frontend = newGate()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -118,12 +99,9 @@ binding.then(document => {
     const value = JSON.parse(event.data);
     if (value.frontendDocument !== document || value.frontendRequest !== frontendRequest || request !== Number(frontendRequest)) return;
     token = value.frontendToken;
-    publishPreparation();
-    fetch('/fixture/frontend').then(response => response.json()).then(() => {
-      if (request !== Number(frontendRequest)) return;
-      dataReady = true; publishPreparation();
-      return fetch('/fixture/frontend-published', {method:'POST'});
-    }).catch(error => console.error('Fixture preparation failed', error));
+    dataReady = true; publishPreparation();
+    fetch('/fixture/frontend-published', {method:'POST'})
+      .catch(error => console.error('Fixture preparation report failed', error));
   };
   gomodeAuth.postMessage(JSON.stringify({authChanged:true,nativeAccess:true,frontendDocument:document,frontendRequest}));
 });
@@ -135,7 +113,6 @@ binding.then(document => {
 	mux.HandleFunc("GET /api/voicegateway/v3/voice/health", f.handleHealth)
 	mux.HandleFunc("GET /api/voicegateway/v3/voice/session", f.handleSession)
 	mux.HandleFunc("GET /fixture/stats", f.handleStats)
-	mux.HandleFunc("POST /fixture/config", f.handleConfig)
 	mux.HandleFunc("POST /fixture/tool", f.handleTool)
 	mux.HandleFunc("POST /fixture/cancel", f.handleCancel)
 	mux.HandleFunc("POST /fixture/interrupt", f.handleInterrupt)
@@ -146,7 +123,6 @@ binding.then(document => {
 	mux.HandleFunc("POST /fixture/provider-event", f.withProvider((*providerRelay).handleEvent))
 	mux.HandleFunc("GET /fixture/provider-speech", f.withProvider((*providerRelay).handleSpeech))
 	mux.HandleFunc("POST /fixture/provider-drop-events", f.withProvider((*providerRelay).handleDropEvents))
-	mux.HandleFunc("GET /fixture/frontend", f.handleFrontend)
 	mux.HandleFunc("POST /fixture/frontend-published", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		f.stats.FrontendPublished++
@@ -617,31 +593,6 @@ func (f *fixture) withProvider(handler func(*providerRelay, http.ResponseWriter,
 	}
 }
 
-func (f *fixture) handleConfig(w http.ResponseWriter, r *http.Request) {
-	// Each request changes only the gates it names.
-	var cfg fixtureConfig
-	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, 1024), &cfg); err != nil {
-		http.Error(w, "invalid fixture config", http.StatusBadRequest)
-		return
-	}
-	f.mu.Lock()
-	if cfg.FrontendBlocked != nil {
-		f.frontend.setLocked(*cfg.FrontendBlocked)
-	}
-	f.mu.Unlock()
-	f.writeJSON(w, map[string]bool{"ok": true})
-}
-
-func (f *fixture) handleFrontend(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	f.stats.FrontendPreparations++
-	released := f.waitLocked(r, &f.frontend)
-	f.mu.Unlock()
-	if released {
-		f.writeJSON(w, []any{})
-	}
-}
-
 // answer creates the media peer of the control session conn for offer.
 func (f *fixture) answer(ctx context.Context, conn *websocket.Conn, offer string) (_ *mediaPeer, sdp string, err error) {
 	var settings webrtc.SettingEngine
@@ -826,26 +777,6 @@ func (f *fixture) handleDrop(w http.ResponseWriter, _ *http.Request) {
 		peer.close()
 	}
 	f.writeJSON(w, map[string]bool{"ok": true})
-}
-
-// gate holds requests until a test opens it through /fixture/config, so a test
-// observes an exact startup stage instead of racing a fixed delay. The fixture
-// mutex guards it.
-type gate struct {
-	closed  bool
-	changed chan struct{}
-}
-
-func newGate() gate {
-	return gate{changed: make(chan struct{})}
-}
-
-func (g *gate) setLocked(closed bool) {
-	if g.closed != closed {
-		g.closed = closed
-		close(g.changed)
-		g.changed = make(chan struct{})
-	}
 }
 
 // run serves the synthetic gateway on addr and the production gateway on

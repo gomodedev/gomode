@@ -26,9 +26,8 @@ import (
 )
 
 type fixtureStats struct {
-	FrontendPreparations int `json:"frontendPreparations"`
-	FrontendPublished    int `json:"frontendPublished"`
-	MCPToolLists         int `json:"mcpToolLists"`
+	FrontendPublished int `json:"frontendPublished"`
+	MCPToolLists      int `json:"mcpToolLists"`
 	// MCPToolCalls lists the tool of each tools/call, in arrival order.
 	MCPToolCalls []string `json:"mcpToolCalls"`
 	// MCPToolCallsCancelled lists the tool of each tools/call its caller
@@ -384,9 +383,4 @@ func (p *mediaPeer) sendTone(track *webrtc.TrackLocalStaticSample) {
 			p.fixture.mu.Unlock()
 		}
 	}
-}
-
-// fixtureConfig closes or opens the fixture's request gates.
-type fixtureConfig struct {
-	FrontendBlocked *bool `json:"frontendBlocked"`
 }
