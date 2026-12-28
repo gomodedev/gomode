@@ -385,6 +385,27 @@ class CarDialVoiceOwnerTest {
             assertFalse(owner.attach(revoked, Any()))
         }
 
+    // The call has no session yet, whose own check covers the rest of the call.
+    @Test
+    fun losingTheLastHandsFreeDeviceBeforeVoiceStartsEndsTheCall() =
+        runTest {
+            shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
+            val input = (context as GoModeApplication).voiceAudioInput
+            input.bluetoothConnected(true)
+            try {
+                assertNotNull(owner.request(server, VoiceCallOrigin.DIAL))
+                advanceTimeBy(1_000)
+                assertTrue(owner.isBusy)
+                input.bluetoothConnected(false)
+                advanceTimeBy(1_000)
+                assertFalse(owner.isBusy)
+                assertEquals(CarDialStatus.IDLE, owner.state.value.status)
+            } finally {
+                input.bluetoothConnected(false)
+                owner.cancel()
+            }
+        }
+
     // A dialer that starts late covers the call screen; a ringing phone or the user's later choice keeps the screen.
     @Test
     fun aCoveredCallScreenReturnsOnceShortlyAfterTheDialUnlessThePhoneRings() =

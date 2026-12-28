@@ -24,6 +24,9 @@
 - Android voice ends when its last hands-free device goes, instead of moving to the phone's speaker: the Bluetooth
   voice device disconnects, or the glasses come off or disconnect, even for a moment. With both connected, losing
   one moves voice to the other. Voice stays on the phone when you picked a phone route in the audio picker.
+  A car call whose car disconnects before voice connects ends too.
+- Android voice counts hearing aids that use Android's hearing aid audio (ASHA) as a Bluetooth voice device: voice
+  prefers them to the glasses' microphone and ends when they disconnect.
 - The Android voice toolbar's audio picker offers worn glasses' microphone with an eyeglasses icon, before a call
   and during one. A pick holds until the next call ends, which returns voice to the automatic choice: the
   glasses unless a Bluetooth voice device is connected. When the routes do not fit beside the other controls,

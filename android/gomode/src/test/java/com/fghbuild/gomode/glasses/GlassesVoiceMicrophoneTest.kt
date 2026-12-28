@@ -122,7 +122,7 @@ class GlassesVoiceMicrophoneTest {
         }
 
     @Test
-    fun aBluetoothHeadsetOrSpeakerCountsAndOtherOutputsDoNot() =
+    fun aBluetoothHeadsetOrHearingAidCountsAndOtherOutputsDoNot() =
         runTest {
             val audio = context.getSystemService(AudioManager::class.java)
             val reports = mutableListOf<Boolean>()
@@ -146,7 +146,12 @@ class GlassesVoiceMicrophoneTest {
             shadowOf(audio).removeOutputDevice(sco, true)
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(listOf(false, true), reports)
+            val hearingAid = device(AudioDeviceInfo.TYPE_HEARING_AID)
+            shadowOf(audio).addOutputDevice(hearingAid, true)
             shadowOf(audio).removeOutputDevice(le, true)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(false, true), reports)
+            shadowOf(audio).removeOutputDevice(hearingAid, true)
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(listOf(false, true, false), reports)
         }

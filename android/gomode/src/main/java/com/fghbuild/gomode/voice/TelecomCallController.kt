@@ -502,7 +502,7 @@ private fun endpointPlaysOn(
 ): Boolean =
     when (endpointType) {
         CallEndpointCompat.TYPE_BLUETOOTH -> {
-            deviceType == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || deviceType == AudioDeviceInfo.TYPE_BLE_HEADSET
+            isBluetoothVoiceDevice(deviceType)
         }
 
         CallEndpointCompat.TYPE_EARPIECE -> {

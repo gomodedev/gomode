@@ -954,6 +954,7 @@ internal fun audioDeviceIcon(type: Int): Int =
         AudioDeviceInfo.TYPE_BLE_BROADCAST,
         AudioDeviceInfo.TYPE_BLE_HEADSET,
         AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        AudioDeviceInfo.TYPE_HEARING_AID,
         -> R.drawable.ic_bluetooth
 
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES,

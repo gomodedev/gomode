@@ -18,7 +18,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `GlassesService.kt`: Foreground service that holds the process while a glasses link runs; its notification offers Talk and Disconnect.
 - `GlassesTranscript.kt`: Picks the voice conversation lines and status line that fit on glasses and feeds them while a session runs.
 - `GlassesVoiceImage.kt`: Draws the voice screen on glasses that draw images: the conversation above a status row of an icon and its words.
-- `GlassesVoiceMicrophone.kt`: Offers the worn glasses' microphone to voice, and reports whether a Bluetooth headset or speaker is connected.
+- `GlassesVoiceMicrophone.kt`: Offers the worn glasses' microphone to voice, and reports whether a Bluetooth voice device is connected.
 - `GlassesWidget.kt`: Checks a server's gomode://widget against the bounds of widget.go and decodes its icons for the voice image.
 - `HaloGlasses.kt`: Halo's GlassesDisplay: Go Mode's Lua app draws text and image pages rasterized on the phone and reports presses.
 - `HeadGestures.kt`: Turns glasses motion into head gestures: a nod says yes, a shake says no.

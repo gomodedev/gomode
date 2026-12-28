@@ -1,4 +1,4 @@
-// Offers the worn glasses' microphone to voice, and reports whether a Bluetooth headset or speaker is connected.
+// Offers the worn glasses' microphone to voice, and reports whether a Bluetooth voice device is connected.
 //
 // followGlassesMicrophone feeds VoiceAudioInput, which selects the source (VoiceAudioSource.kt). It offers
 // a new GlassesMicrophoneStream for each connection that offers a microphone and whose glasses are not

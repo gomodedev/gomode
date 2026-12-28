@@ -334,7 +334,12 @@ internal class CarDialVoiceOwner(
         mutableState.value = CarDialVoiceState(next.identity, server.label, CarDialStatus.WAITING)
         lifetime =
             scope.launch {
+                val audioInput = (context.applicationContext as GoModeApplication).voiceAudioInput
+                var handsFree = false
                 while (request === next) {
+                    // The call's session ends voice for this too, but misses a loss before it exists.
+                    val hadHandsFree = handsFree
+                    handsFree = audioInput.bluetooth.value || audioInput.offered.value != null
                     val voice = session.value?.state?.value
                     val selected = attempt?.selection
                     val changed = selected != null && !settingsCurrent(selected)
@@ -352,6 +357,7 @@ internal class CarDialVoiceOwner(
                             !eligible(origin) -> "$origin eligibility lost"
                             changed -> "voice settings changed"
                             ended -> "voice ended: ${voice.failure ?: "no failure"}"
+                            hadHandsFree && !handsFree && !audioInput.phoneChosen -> "last hands-free device lost"
                             pageRevoked -> "service identity changed"
                             session.value?.conversationChanged() == true -> "conversation changed"
                             !next.starting && SystemClock.elapsedRealtime() >= next.expiresAt -> "request expired"

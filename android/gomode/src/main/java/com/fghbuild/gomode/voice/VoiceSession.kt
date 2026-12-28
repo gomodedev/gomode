@@ -2282,8 +2282,8 @@ internal class VoiceSession(
             if (currentSelected != null && devices.any { it.id == currentSelected }) {
                 currentSelected
             } else {
-                // Priority: BT SCO > USB headset/device > wired headphones > built-in speaker.
-                devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }?.id
+                // Priority: Bluetooth > USB headset/device > wired headphones > built-in speaker.
+                devices.firstOrNull { it.bluetooth }?.id
                     ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_HEADSET }?.id
                     ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_DEVICE }?.id
                     ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES }?.id
@@ -2433,11 +2433,12 @@ data class AudioDevice(
     val bluetooth: Boolean get() = isBluetoothVoiceDevice(type)
 }
 
-/** Whether an [AudioDeviceInfo] of [type] is a Bluetooth headset or speaker that voice can route to. */
+/** Whether an [AudioDeviceInfo] of [type] is a Bluetooth headset, speaker, or hearing aid that voice can route to. */
 internal fun isBluetoothVoiceDevice(type: Int): Boolean =
     type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
         type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-        type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+        type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+        type == AudioDeviceInfo.TYPE_HEARING_AID
 
 enum class MicrophoneMode {
     LISTENING,
@@ -2776,9 +2777,9 @@ internal fun voiceAudioFocusRequest(onDisconnect: () -> Unit): AudioFocusRequest
 private fun audioDeviceTypeName(
     resources: Resources,
     type: Int,
-): String =
-    when (type) {
-        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth"
+): String {
+    if (isBluetoothVoiceDevice(type)) return "Bluetooth"
+    return when (type) {
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "BT A2DP"
         AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> resources.getString(R.string.voiceui_device_earpiece)
         AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> resources.getString(R.string.voiceui_device_speaker)
@@ -2789,6 +2790,7 @@ private fun audioDeviceTypeName(
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> resources.getString(R.string.voiceui_device_wired_headphones)
         else -> resources.getString(R.string.voiceui_device_other, type)
     }
+}
 
 /** Record an admitted tool invocation without retaining its arguments or result. */
 internal fun VoiceState.withToolCall(name: String): VoiceState =
