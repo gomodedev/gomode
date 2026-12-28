@@ -141,7 +141,7 @@ export async function fetchServer(input: RequestInfo | URL, init: RequestInit | 
     throw networkError(error);
   }
   const source = response.body;
-  if (source === null) return response;
+  if (source == null) return response;
   const reader = source.getReader();
   const body = new ReadableStream<Uint8Array>(
     {

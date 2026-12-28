@@ -326,6 +326,12 @@ describe("fetchServer", () => {
     expect([response.status, response.headers.get("X-Request-ID")]).toEqual([201, "r1"]);
     expect(await response.json()).toEqual({ ok: true });
   });
+
+  it("passes through responses without a body stream", async () => {
+    const stub = { ok: true, status: 200, json: async () => ({ ok: true }) } as unknown as Response;
+    vi.stubGlobal("fetch", () => Promise.resolve(stub));
+    expect(await fetchServer("/api", undefined)).toBe(stub);
+  });
 });
 
 describe("validatedClient", () => {
