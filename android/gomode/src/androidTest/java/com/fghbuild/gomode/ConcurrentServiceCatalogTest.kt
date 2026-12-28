@@ -152,13 +152,12 @@ class ConcurrentServiceCatalogTest {
                         manager.serviceAlerts.size == 1
                 }
                 composeRule.runOnIdle {
-                    assertEquals(
-                        "Beta: Ready",
+                    val extras =
                         manager.serviceAlerts
                             .single()
                             .notification.extras
-                            .getString("android.title"),
-                    )
+                    assertEquals("Ready", extras.getString("android.title"))
+                    assertEquals("Beta", extras.getString("android.subText"))
                     serviceVisible = false // Native settings hides the selected service.
                 }
                 // Delivery reads visibility and voice through rememberUpdatedState; recompose first.
@@ -178,14 +177,14 @@ class ConcurrentServiceCatalogTest {
                 assertEquals(2, manager.serviceAlerts.size)
                 composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
                 composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { manager.serviceAlerts.size == 1 }
-                second.notificationTitle.set("Task #2 has a question")
+                second.notificationTitle.set("Question")
                 composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
                     catalog.state.value[entries[1].key]
                         ?.monitoring
                         ?.activeNotifications
                         ?.singleOrNull()
                         ?.title ==
-                        "Beta: Task #2 has a question"
+                        "Question"
                 }
                 composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
                     manager.serviceAlerts
@@ -193,7 +192,7 @@ class ConcurrentServiceCatalogTest {
                         ?.notification
                         ?.extras
                         ?.getString("android.title") ==
-                        "Beta: Task #2 has a question"
+                        "Question"
                 }
                 assertTrue(
                     manager.serviceAlerts
@@ -280,8 +279,7 @@ class ConcurrentServiceCatalogTest {
                 }
                 assertNotEquals(notifications[0].notification.id, notifications[1].notification.id)
                 assertEquals(setOf("a", "b"), notifications.map { it.source.serviceID }.toSet())
-                assertTrue(notifications.any { it.notification.title.startsWith("Alpha:") })
-                assertTrue(notifications.any { it.notification.title.startsWith("Beta:") })
+                assertEquals(setOf("Alpha", "Beta"), notifications.map { it.label }.toSet())
                 for ((id, source) in listOf("a" to "A", "b" to "B")) {
                     for (kind in listOf("mcp", "frontend")) {
                         val pending =

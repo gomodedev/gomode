@@ -55,6 +55,7 @@ class ServiceNotificationNavigationTest {
                 manager.cancelAll()
                 publisher.publish(
                     ServiceShellKey(ids.first, firstURL),
+                    "Alpha",
                     ServiceNotification(
                         "first-event",
                         "Alpha ready",
@@ -67,6 +68,7 @@ class ServiceNotificationNavigationTest {
                 val firstIntent = posted(manager, "Alpha ready").contentIntent
                 publisher.publish(
                     ServiceShellKey(ids.second, secondURL),
+                    "Beta",
                     ServiceNotification(
                         "second-event",
                         "Beta ready",
@@ -111,6 +113,7 @@ class ServiceNotificationNavigationTest {
                     assertTrue(!coldActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
                     publisher.publish(
                         ServiceShellKey(ids.second, secondURL),
+                        "Beta",
                         ServiceNotification(
                             "background-event",
                             "Beta background",

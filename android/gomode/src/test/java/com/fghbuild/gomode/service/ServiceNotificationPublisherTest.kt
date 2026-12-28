@@ -23,11 +23,34 @@ class ServiceNotificationPublisherTest {
     private val first = ServiceShellKey("first", "https://first.test/mobile/")
     private val second = ServiceShellKey("second", "https://second.test/")
 
+    private fun service(
+        key: ServiceShellKey,
+        alerts: List<ServiceNotification>,
+        label: String = key.serviceID.replaceFirstChar(Char::uppercase),
+    ) = CatalogService(key, label, ServiceReadiness.READY, null, ServiceMonitorState(activeNotifications = alerts))
+
+    @Test
+    fun headerNamesTheServiceAndFollowsItsRename() {
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val alert = ServiceNotification("a", "Build", "Ready", itemId = null, url = null, expiresAt = null)
+
+        fun header() =
+            manager.activeNotifications
+                .single()
+                .notification.extras
+                .run { getString(Notification.EXTRA_TITLE) to getString(Notification.EXTRA_SUB_TEXT) }
+        publisher.publish(first, "First", alert)
+        assertEquals("Build" to "First", header())
+        publisher.reconcile(mapOf(first to service(first, listOf(alert), label = "Renamed")))
+        assertEquals("Build" to "Renamed", header())
+    }
+
     @Test
     fun eachPendingIntentKeepsItsSourceAndStableDestination() {
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         publisher.publish(
             first,
+            "First",
             ServiceNotification(
                 "event-a",
                 "Task #4 is waiting",
@@ -43,6 +66,7 @@ class ServiceNotificationPublisherTest {
                 .notification.contentIntent
         publisher.publish(
             second,
+            "Second",
             ServiceNotification(
                 "event-b",
                 "Task #4 has a question",
@@ -69,6 +93,7 @@ class ServiceNotificationPublisherTest {
         )
         publisher.publish(
             first,
+            "First",
             ServiceNotification(
                 "event-a",
                 "Task #2 is waiting",
@@ -96,11 +121,16 @@ class ServiceNotificationPublisherTest {
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val a = ServiceNotification("a", "Ready", "First", itemId = null, url = null, expiresAt = null)
         val b = ServiceNotification("b", "Ready", "Second", itemId = null, url = null, expiresAt = null)
-        publisher.publish(first, a)
-        publisher.publish(second, b)
+        publisher.publish(first, "First", a)
+        publisher.publish(second, "Second", b)
         publisher.reconcile(mapOf(first to null, second to null))
         assertEquals(2, manager.activeNotifications.size)
-        publisher.reconcile(mapOf(first to emptyList(), second to listOf(b.copy(title = "Question"))))
+        publisher.reconcile(
+            mapOf(
+                first to service(first, emptyList()),
+                second to service(second, listOf(b.copy(title = "Question"))),
+            ),
+        )
         assertEquals(1, manager.activeNotifications.size)
         assertEquals(
             "Question",
@@ -110,9 +140,9 @@ class ServiceNotificationPublisherTest {
                 .getString(Notification.EXTRA_TITLE),
         )
         publisher.dismissService(second)
-        publisher.reconcile(mapOf(second to listOf(b)))
+        publisher.reconcile(mapOf(second to service(second, listOf(b))))
         assertTrue(manager.activeNotifications.isEmpty())
-        publisher.publish(second, b)
+        publisher.publish(second, "Second", b)
         publisher.reconcile(emptyMap())
         assertTrue(manager.activeNotifications.isEmpty())
     }
@@ -121,7 +151,7 @@ class ServiceNotificationPublisherTest {
     fun androidGroupSummariesAreNotOwnedByAlertReconciliation() {
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val alert = ServiceNotification("work", "Ready", "Work", itemId = null, url = null, expiresAt = null)
-        publisher.publish(first, alert)
+        publisher.publish(first, "First", alert)
         manager.notify(
             "ranker_group",
             Int.MAX_VALUE,
@@ -131,7 +161,7 @@ class ServiceNotificationPublisherTest {
                 .setGroupSummary(true)
                 .build(),
         )
-        publisher.reconcile(mapOf(first to listOf(alert)))
+        publisher.reconcile(mapOf(first to service(first, listOf(alert))))
         assertEquals(2, manager.activeNotifications.size)
         publisher.dismissService(first)
         assertTrue(
@@ -157,6 +187,7 @@ class ServiceNotificationPublisherTest {
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         publisher.publish(
             first,
+            "First",
             ServiceNotification("evil", "Ready", "First", url = "https://evil.test/", itemId = null, expiresAt = null),
         )
         assertNull(

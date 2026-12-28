@@ -327,6 +327,8 @@
 - Browser notifications close when their page becomes visible, and a hidden page shows none while another page of
   the same origin is visible, once the host calls `notifications.followPage()`. An alert carries a `body`, and
   selecting it runs its `open` callback, so a host can show the alert's subject.
+- On Android, a service alert's title is the host's own, as in a browser. The server's name moved from the start
+  of the title to the notification's header, beside the app name. Voice named the server twice; it names it once.
 
 ## Upgrading
 

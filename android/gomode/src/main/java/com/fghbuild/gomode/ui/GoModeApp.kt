@@ -599,9 +599,8 @@ internal fun GoModeApp(
         voiceSessionActive = !carVoiceBusy && voiceSessionActive,
         onVoiceNotification = { event ->
             val notification = event.notification
-            val label = serviceCatalog.state.value[event.source]?.label ?: event.source.url
             val line = alertLine(notification.title, notification.text, notification.itemId)
-            voiceSession.announce(serverSection(label, event.source.serviceID, line))
+            voiceSession.announce(serverSection(event.label, event.source.serviceID, line))
         },
     )
     val configuredVoiceAvailable =
@@ -1361,7 +1360,7 @@ internal fun ServiceNotifications(
     LaunchedEffect(serviceCatalog, configuredServices) {
         val configured = configuredServices ?: return@LaunchedEffect
         serviceCatalog.state.collect { services ->
-            notificationPublisher.reconcile(configured.associateWith { services[it]?.monitoring?.activeNotifications })
+            notificationPublisher.reconcile(configured.associateWith { services[it] })
         }
     }
 
@@ -1382,7 +1381,7 @@ internal fun ServiceNotifications(
                 pendingNotifications
                     .mapNotNull(serviceCatalog::notificationForDelivery)
                     .filterNot(suppressNotification)
-                    .forEach { notificationPublisher.publish(it.source, it.notification) }
+                    .forEach { notificationPublisher.publish(it.source, it.label, it.notification) }
             }
             pendingNotifications = emptyList()
             notificationPermissionPending = false
@@ -1411,7 +1410,7 @@ internal fun ServiceNotifications(
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                     PackageManager.PERMISSION_GRANTED
                 ) {
-                    notificationPublisher.publish(notification.source, notification.notification)
+                    notificationPublisher.publish(notification.source, notification.label, notification.notification)
                 } else {
                     pendingNotifications = (pendingNotifications + notification).takeLast(64)
                 }

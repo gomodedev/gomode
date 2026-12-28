@@ -4,7 +4,7 @@
 // monitor. Sign-in, logout, removal, and failures affect that entry alone. Participants need a
 // first MCP tool group and need no voice gateway. Native settings shows each participant's
 // readiness and retries a failed connection. Notification IDs stay distinct across services, and
-// notification titles identify their source.
+// each notification carries its service's label.
 //
 // Gateway and local LLM conversations see only the active service: its labeled context, and its
 // tools. In DISCOVER mode, catalog tools accept only its server ID, and detailed instructions,
@@ -105,6 +105,8 @@ internal data class CatalogService(
 
 internal data class CatalogNotification(
     val source: ServiceShellKey,
+    // The service's label, which a surface shows beside the alert rather than in its title.
+    val label: String,
     val notification: ServiceNotification,
     val identityGeneration: Long,
 )
@@ -142,7 +144,7 @@ internal class ServiceCatalog(
                 } else {
                     current
                 }
-            participant.label = labels[key.serviceID].orEmpty()
+            participant.label = labels[key.serviceID].orEmpty().trim().ifEmpty { key.url }
         }
         publish()
     }
@@ -190,12 +192,11 @@ internal class ServiceCatalog(
         val member = members[notification.source] ?: return null
         val prepared = member.prepared ?: return null
         if (member.identityGeneration != notification.identityGeneration || !member.current(prepared)) return null
+        val service = state.value[notification.source] ?: return null
         val current =
-            state.value[notification.source]
-                ?.monitoring
-                ?.activeNotifications
+            service.monitoring.activeNotifications
                 ?.firstOrNull { it.id == notification.notification.id } ?: return null
-        return notification.copy(notification = current)
+        return notification.copy(label = service.label, notification = current)
     }
 
     fun close() {
@@ -517,13 +518,10 @@ internal class ServiceCatalog(
         private var alertIdentityEpoch = entry.bearerStore.identityEpoch.value
         private var alertsRevoked = false
 
-        fun sourceNotification(notification: ServiceNotification): ServiceNotification {
-            val serviceLabel = label.trim().ifBlank { entry.key.url }
-            return notification.copy(
+        fun sourceNotification(notification: ServiceNotification): ServiceNotification =
+            notification.copy(
                 id = Json.encodeToString(listOf(entry.key.serviceID, entry.key.url, notification.id)),
-                title = "$serviceLabel: ${notification.title}",
             )
-        }
 
         fun start() {
             job =
@@ -707,6 +705,7 @@ internal class ServiceCatalog(
                                     mutableNotifications.emit(
                                         CatalogNotification(
                                             entry.key,
+                                            label,
                                             sourceNotification(notification),
                                             identityGeneration,
                                         ),

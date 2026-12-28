@@ -8,7 +8,8 @@
 // revocation withdraw alerts independently of network availability. Later snapshots deliver new
 // alerts, update posted text without another sound, and dismiss alerts the host removed. A failed
 // read supplies no snapshot and withdraws nothing, and expiry bounds the notification lifetime. The
-// shell owns permission, delivery, and source-specific intents, suppresses alerts while their
+// shell owns permission, delivery, and source-specific intents, names the service in the notification
+// header, suppresses alerts while their
 // service is visible, and opens the opaque host destination in a new or an existing Activity.
 package com.fghbuild.gomode.service
 
@@ -39,6 +40,7 @@ internal class ServiceNotificationPublisher(
 
     fun publish(
         source: ServiceShellKey,
+        label: String,
         notification: ServiceNotification,
     ) {
         if (!hasNotificationPermission() || notification.expiresAt?.isAfter(Instant.now()) == false) return
@@ -57,6 +59,7 @@ internal class ServiceNotificationPublisher(
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(notification.title)
                 .setContentText(notification.text)
+                .setSubText(label)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
                 .addExtras(extras)
@@ -67,8 +70,8 @@ internal class ServiceNotificationPublisher(
         manager.notify(TAG_PREFIX + notification.id, 0, builder.build())
     }
 
-    // Null means a read is unavailable, rather than an authoritative empty snapshot.
-    fun reconcile(active: Map<ServiceShellKey, List<ServiceNotification>?>) {
+    // A missing service or null alerts mean that a read is unavailable, not an authoritative empty snapshot.
+    fun reconcile(active: Map<ServiceShellKey, CatalogService?>) {
         manager.activeNotifications.forEach { posted ->
             if (posted.notification.channelId != CHANNEL_ID ||
                 posted.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
@@ -85,16 +88,18 @@ internal class ServiceNotificationPublisher(
                 manager.cancel(posted.tag, posted.id)
                 return@forEach
             }
-            val snapshot = active[source] ?: return@forEach
+            val service = active[source] ?: return@forEach
+            val snapshot = service.monitoring.activeNotifications ?: return@forEach
             val current = snapshot.firstOrNull { TAG_PREFIX + it.id == posted.tag }
             if (current == null) {
                 manager.cancel(posted.tag, posted.id)
             } else if (extras.getString(Notification.EXTRA_TITLE) != current.title ||
                 extras.getString(Notification.EXTRA_TEXT) != current.text ||
+                extras.getString(Notification.EXTRA_SUB_TEXT) != service.label ||
                 extras.getString(DESTINATION_URL) != resolveNotificationURL(source.url, current.url) ||
                 extras.getLong(EXPIRES_AT) != (current.expiresAt?.toEpochMilli() ?: 0)
             ) {
-                publish(source, current)
+                publish(source, service.label, current)
             }
         }
     }
