@@ -41,16 +41,12 @@ const css = `@value gap: 4px;
 :export { duration: 5; }
 @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
 `;
-async function compositionFixture(t) {
+
+test("CSS exports reject unknown classes even with a bundler wildcard declaration", async (t) => {
   const source = await fixture(t);
   await writeFile(join(source, "base.module.css"), ".base { color: red; }\n");
   await writeFile(join(source, "style.module.css"), css);
   assert.equal(run(source, ["--write"]).status, 0);
-  return source;
-}
-
-test("CSS exports reject unknown classes even with a bundler wildcard declaration", async (t) => {
-  const source = await compositionFixture(t);
   assert.deepEqual(declaredKeys(await readFile(join(source, "style.module.css.d.ts"), "utf8")), [
     "child",
     "dash-name",
