@@ -67,7 +67,7 @@ else
 $(error ANDROID_VERBOSE must be true or false)
 endif
 
-node_modules/.modules.yaml: package.json pnpm-lock.yaml
+node_modules/.modules.yaml: package.json pnpm-lock.yaml pnpm-workspace.yaml
 	@pnpm install --frozen-lockfile --silent
 	@touch $@
 
