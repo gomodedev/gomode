@@ -61,6 +61,14 @@ expected soon.
 The TypeScript package `@gomodedev/gomode` exports source for Solid/Vite hosts.
 Keep `web/src` host neutral and configure its MCP endpoint in each host.
 
+## UI text
+
+In the Android app and the browser UI, convey meaning with a Material Design icon whenever one is
+unambiguous, and keep its accessible name. Use visible text only where an icon would be ambiguous, in
+the strict minimum of words: a label or fragment is enough, and a full sentence is not required. Keep
+the words that state a consequence, or a recovery step that no control beside the text offers. Apply
+the same brevity to every translation.
+
 ## Release notes and live documentation
 
 When changing user-visible behavior or a host contract, record the outcome and any upgrade steps
