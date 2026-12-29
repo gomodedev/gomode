@@ -431,6 +431,7 @@ class GlassesOwnerTest {
                     "LEFT auth",
                     "RIGHT prelude",
                     "RIGHT settings",
+                    "RIGHT shutdown",
                     "RIGHT create ",
                     "RIGHT update one\ntwo",
                     "RIGHT update three",

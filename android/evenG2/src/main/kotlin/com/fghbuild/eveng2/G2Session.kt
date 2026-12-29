@@ -8,7 +8,8 @@
 // does: send the prelude to the right arm and wait for its ACK. Then read the settings of the
 // right arm, as faceclaw does, to learn the firmware (G2Settings); an unanswered read counts as
 // stock firmware. Then end the stock setup tutorial (G2Onboarding), as the official app does, and
-// log its reply; an unanswered FINISH ends nothing. Create the text page and, while it is open, send a heartbeat every
+// log its reply; an unanswered FINISH ends nothing. Close the page that a killed process left open
+// (closeLeftoverPage). Create the text page and, while it is open, send a heartbeat every
 // G2Protocol.HEARTBEAT_INTERVAL_MS.
 // On stock firmware the text is updated in place whenever the host's text differs from the
 // acknowledged one, and an image shows as empty text. Every Even Hub command goes to the right arm.
@@ -291,6 +292,7 @@ internal class G2Session(
                     enableWearDetection()
                     control(G2Settings.WEAR_QUERY)
                 }
+                closeLeftoverPage()
                 launch { pollBattery() }
                 val wake = Channel<Unit>(Channel.CONFLATED)
                 launch { desired.collect { wake.send(Unit) } }
@@ -937,6 +939,36 @@ internal class G2Session(
         log("Even G2 microphone off: $stream")
     }
 
+    // On a pair on 2.3.0.24 with Faceclaw/45, a page outlived the process that opened it, since Android
+    // kept the link up for the next one, and the glasses left every create unanswered until that page was
+    // closed. They answered its shutdown with 10 within 40 ms and sent its exit event 250 to 500 ms later;
+    // a create before that event went unanswered too, and one right after it was acknowledged. With no page
+    // open they answered 11.
+    // TODO(hardware): On a pair on stock firmware, read the log line below after killing and restarting the
+    // app. If a shutdown goes unanswered while no page is open, each connection waits COMMAND_TIMEOUT_MS here:
+    // skip the wait on stock firmware then.
+
+    /**
+     * Close the page an earlier process left open, if any, and wait until the glasses say it closed. Without
+     * an answer in time, the session goes on: its create then succeeds or ends it.
+     */
+    private suspend fun closeLeftoverPage() {
+        val magic = ids.magic()
+        val sync = ids.sync()
+        write(G2Side.RIGHT, G2EvenHub.shutdownPage(magic, sync))
+        val outcome =
+            await(G2Protocol.COMMAND_TIMEOUT_MS) { from, message ->
+                val reply = G2EvenHub.reply(message, G2HubCommand.SHUTDOWN_PAGE, magic, sync)
+                when {
+                    from != G2Side.RIGHT -> null
+                    G2EvenHub.pageExit(message, page, session = null) != null -> "closed"
+                    reply is G2HubReply.Rejected -> "none, result ${reply.result}"
+                    else -> null
+                }
+            }
+        log("Even G2 leftover page: ${outcome ?: "no answer"}")
+    }
+
     /**
      * Open the page and show the host's content on it: on stock firmware its text, or empty text when
      * it exceeds the creation limit; on Faceclaw firmware a frame drawn over an empty container.
@@ -954,9 +986,8 @@ internal class G2Session(
         val session = ids.session()
         // Set before the request is written: the page may open even when its ACK never arrives.
         pageSession = session
-        // TODO(hardware): Compare logs from the first create after connecting, which can go
-        // unanswered, and the next attempt, which has been observed to acknowledge immediately.
-        // Every create went unanswered while the stock setup tutorial ran; see G2Onboarding.
+        // Every create went unanswered while the stock setup tutorial ran (G2Onboarding), and while an
+        // earlier page was open or closing (closeLeftoverPage).
         log("Even G2 page $session requested")
         command(G2HubCommand.CREATE_PAGE) { magic, sync -> G2EvenHub.createPage(page, text, session, magic, sync) }
         log("Even G2 page $session acknowledged")

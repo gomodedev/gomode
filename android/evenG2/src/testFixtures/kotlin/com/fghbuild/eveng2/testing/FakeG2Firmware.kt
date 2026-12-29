@@ -1,6 +1,7 @@
 // Fake Even G2 glasses behind fake arm links that answer AUTH, prelude, settings, case, Even Hub, and Faceclaw drawing.
 //
-// Decodes protobuf, private-stream records, and draw calls with its own minimal readers,
+// One page is open at a time and outlives the links, and a create goes unanswered until it has closed; see
+// FakeG2Firmware.openPage. Decodes protobuf, private-stream records, and draw calls with its own minimal readers,
 // independent of the SDK's codecs; only the CRC comes from the SDK. The microphone answers its
 // start with 1 and its stop with 0, as the enterprise SDK's tests do, with the command
 // FakeG2Firmware.microphoneReply, and a page's close stops it; the test supplies its packets.
@@ -29,6 +30,7 @@ import com.fghbuild.eveng2.G2AudioNotification
 import com.fghbuild.eveng2.G2Charge
 import com.fghbuild.eveng2.G2Exception
 import com.fghbuild.eveng2.G2Frame
+import com.fghbuild.eveng2.G2InputEvent
 import com.fghbuild.eveng2.G2LinkLostException
 import com.fghbuild.eveng2.G2Pair
 import com.fghbuild.eveng2.G2PairScanner
@@ -80,6 +82,15 @@ class FakeG2Firmware {
     @Volatile var createResult = 0L
 
     @Volatile var answersShutdown = true
+
+    /** The session of the open page, which a killed host leaves behind, or null; a create opens it. */
+    @Volatile var openPage: Long? = null
+
+    /** Whether the exit event that ends a shutdown follows its reply at once; when false, [finishClosing] sends it. */
+    @Volatile var closesAtOnce = true
+
+    /** The open page finishes closing, and the glasses report its exit. */
+    fun finishClosing() = exitPage(G2InputEvent.EXIT, checkNotNull(openPage) { "no page is open" })
 
     /** The command of the microphone's replies: 16, as the enterprise SDK's tests have it; null for none. */
     @Volatile var microphoneReply: Long? = 16L
@@ -227,6 +238,7 @@ class FakeG2Firmware {
     ) {
         microphone = false
         imu = false
+        if (openPage == session) openPage = null
         val system =
             proto {
                 scalar(1, type)
@@ -732,13 +744,15 @@ class FakeG2Firmware {
             0L -> {
                 val body = fields(checkNotNull(root.bytes(3)))
                 val container = fields(checkNotNull(body.bytes(3)))
-                pageSession = checkNotNull(body.scalar(7))
                 record("create", String(checkNotNull(container.bytes(12))))
+                if (openPage != null) return
+                val session = checkNotNull(body.scalar(7))
+                pageSession = session
                 // Proto3 omits a zero result.
                 val result = createResult
-                if (answersCreate &&
-                    !setupTutorial
-                ) {
+                if (setupTutorial) return
+                if (result == 0L) openPage = session
+                if (answersCreate) {
                     ack(1, 4, if (result == 0L) byteArrayOf() else proto { scalar(1, result) })
                 }
             }
@@ -753,7 +767,13 @@ class FakeG2Firmware {
                 record("shutdown", null)
                 microphone = false
                 imu = false
-                if (answersShutdown) ack(10, 12, proto { scalar(1, 10) })
+                val open = openPage != null
+                if (!answersShutdown) {
+                    openPage = null
+                    return
+                }
+                ack(10, 12, proto { scalar(1, if (open) 10 else 11) })
+                if (open && closesAtOnce) finishClosing()
             }
 
             12L -> {

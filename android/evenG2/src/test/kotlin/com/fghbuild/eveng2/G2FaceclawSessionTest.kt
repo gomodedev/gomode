@@ -69,6 +69,7 @@ class G2FaceclawSessionTest {
                     "RIGHT wear detection on",
                     "RIGHT wear query",
                     "LEFT wear query",
+                    "RIGHT shutdown",
                     "RIGHT create ",
                     "LEFT root",
                     "LEFT draw",
@@ -369,7 +370,10 @@ class G2FaceclawSessionTest {
                     G2State.Ready(pair, G2Firmware.EvenHub(revision), G2Content.Text("")),
                     connection.state.first { it is G2State.Ready },
                 )
-                assertEquals(listOf("RIGHT settings", "RIGHT create "), firmware.requestList().drop(3))
+                assertEquals(
+                    listOf("RIGHT settings", "RIGHT shutdown", "RIGHT create "),
+                    firmware.requestList().drop(3),
+                )
                 connection.close()
             }
         }
@@ -387,6 +391,9 @@ class G2FaceclawSessionTest {
                 connection.state.first { it is G2State.Ready },
             )
             assertEquals(G2Protocol.COMMAND_TIMEOUT_MS, currentTime)
-            assertEquals(listOf("RIGHT settings", "RIGHT create Hello"), firmware.requestList().drop(3))
+            assertEquals(
+                listOf("RIGHT settings", "RIGHT shutdown", "RIGHT create Hello"),
+                firmware.requestList().drop(3),
+            )
         }
 }

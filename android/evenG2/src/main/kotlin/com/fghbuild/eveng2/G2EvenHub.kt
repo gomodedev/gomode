@@ -363,11 +363,14 @@ object G2EvenHub {
         return if (result == command.success) G2HubReply.Success else G2HubReply.Rejected(result)
     }
 
-    /** The exit, abnormal or not, of the page identified by [page] and [session] that [message] is; null otherwise. */
+    /**
+     * The exit, abnormal or not, of the page identified by [page] and [session] that [message] is; null
+     * otherwise. A null [session] matches every session of [page].
+     */
     fun pageExit(
         message: G2Message,
         page: G2TextPage,
-        session: Long,
+        session: Long?,
     ): G2PageExit? {
         val (branch, system) = deviceEvent(message) ?: return null
         if (branch != SYSTEM_EVENT) return null
@@ -375,7 +378,7 @@ object G2EvenHub {
         val closes =
             (type == G2InputEvent.ABNORMAL_EXIT || type == G2InputEvent.EXIT) &&
                 system.scalar(5) == page.widgetId &&
-                system.scalar(6) == session
+                (session == null || system.scalar(6) == session)
         return if (closes) {
             G2PageExit(
                 type,

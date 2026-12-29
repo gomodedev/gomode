@@ -61,7 +61,14 @@ class G2GlassesTest {
             val connection = glasses.connect(pair)
             assertEquals(ready(pair, "Hello"), connection.await { it is G2State.Ready })
             assertEquals(
-                listOf("RIGHT auth", "LEFT auth", "RIGHT prelude", "RIGHT settings", "RIGHT create Hello"),
+                listOf(
+                    "RIGHT auth",
+                    "LEFT auth",
+                    "RIGHT prelude",
+                    "RIGHT settings",
+                    "RIGHT shutdown",
+                    "RIGHT create Hello",
+                ),
                 firmware.requests.map { it.toString() },
             )
 
@@ -122,7 +129,7 @@ class G2GlassesTest {
             glasses.show(long)
             val connection = glasses.connect(pair)
             connection.await { it == ready(pair, long) }
-            assertEquals(listOf("RIGHT create ", "RIGHT update $long"), firmware.requests.drop(4).map { it.toString() })
+            assertEquals(listOf("RIGHT create ", "RIGHT update $long"), firmware.requests.drop(5).map { it.toString() })
         }
 
     @Test
@@ -529,6 +536,27 @@ class G2GlassesTest {
             assertEquals(1, firmware.requests.count { it.kind == "create" })
         }
 
+    // A killed host never closes its page, whose link Android keeps up for the next session.
+    @Test
+    fun aPageLeftOpenClosesBeforeTheFirstCreate() =
+        runTest {
+            val firmware = FakeG2Firmware()
+            firmware.openPage = 1
+            firmware.closesAtOnce = false
+            val glasses = G2Glasses(firmware.connector, backgroundScope)
+            glasses.show("Hello")
+            val connection = glasses.connect(pair)
+            advanceTimeBy(400)
+            assertEquals("RIGHT shutdown", firmware.requests.last().toString())
+
+            // The exit names session 1, as this session's own first page does, and must not close that one.
+            firmware.finishClosing()
+            assertEquals(ready(pair, "Hello"), connection.await { it is G2State.Ready })
+            assertEquals(400, currentTime)
+            advanceTimeBy(G2Protocol.PAGE_SETTLED_MS)
+            assertEquals(1, firmware.requests.count { it.kind == "create" })
+        }
+
     @Test
     fun unansweredCreateShutsThePageDown() =
         runTest {
@@ -538,7 +566,7 @@ class G2GlassesTest {
             val connection = glasses.connect(pair)
             assertEquals(G2CloseCause.CommandTimedOut(G2HubCommand.CREATE_PAGE), connection.closeCause())
             // The create request may have opened the page although its ACK never came.
-            assertEquals(listOf("RIGHT create ", "RIGHT shutdown"), firmware.requests.drop(4).map { it.toString() })
+            assertEquals(listOf("RIGHT create ", "RIGHT shutdown"), firmware.requests.drop(5).map { it.toString() })
             assertTrue(firmware.links.all { it.closed })
         }
 
@@ -552,7 +580,7 @@ class G2GlassesTest {
             val cause = connection.closeCause()
             assertEquals(G2CloseCause.CommandRejected(G2HubCommand.CREATE_PAGE, 1), cause)
             assertTrue(cause.retryable)
-            assertEquals(listOf("RIGHT create ", "RIGHT shutdown"), firmware.requests.drop(4).map { it.toString() })
+            assertEquals(listOf("RIGHT create ", "RIGHT shutdown"), firmware.requests.drop(5).map { it.toString() })
             assertTrue(firmware.links.all { it.closed })
         }
 
