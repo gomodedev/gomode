@@ -248,32 +248,10 @@ internal fun httpError(
 internal fun retryAfterSeconds(
     value: String?,
     now: Instant,
-): Long? = retryAfterWaitMs(value, now, clampPast = true)?.let { maxOf(1, it / 1_000 + if (it % 1_000 > 0) 1 else 0) }
-
-/** The Retry-After of the first HTTP error in this failure's causes, as milliseconds from [now]. */
-internal fun Throwable.retryAfterMs(now: Instant): Long? =
-    generateSequence(
-        this,
-    ) { it.cause }.firstNotNullOfOrNull { it.httpFailure() }?.let { retryAfterMs(it.retryAfter, now) }
-
-/**
- * A Retry-After [value] of delay seconds or an HTTP date, as milliseconds from [now]; null when absent, invalid, or
- * past, so a retry schedule keeps its own delay.
- */
-internal fun retryAfterMs(
-    value: String?,
-    now: Instant,
-): Long? = retryAfterWaitMs(value, now, clampPast = false)
-
-// A past date reads as 0 when [clampPast], else as null.
-private fun retryAfterWaitMs(
-    value: String?,
-    now: Instant,
-    clampPast: Boolean,
 ): Long? {
     val trimmed = value?.trim() ?: return null
     if (trimmed.isNotEmpty() && trimmed.all { it in '0'..'9' }) {
-        return trimmed.toLongOrNull()?.takeIf { it <= Long.MAX_VALUE / 1_000 }?.times(1_000) ?: Long.MAX_VALUE
+        return maxOf(1, trimmed.toLongOrNull() ?: Long.MAX_VALUE)
     }
     val at =
         try {
@@ -282,13 +260,7 @@ private fun retryAfterWaitMs(
             return null
         }
     val ms = Duration.between(now, at).toMillis()
-    return if (ms > 0) {
-        ms
-    } else if (clampPast) {
-        0
-    } else {
-        null
-    }
+    return maxOf(1, ms / 1_000 + if (ms % 1_000 > 0) 1 else 0)
 }
 
 // TODO: Offer Retry for CERTIFICATE and INCOMPATIBLE: the service's owner can renew a certificate or update the

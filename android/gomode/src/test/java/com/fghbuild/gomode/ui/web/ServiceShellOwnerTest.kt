@@ -5,7 +5,6 @@ import android.Manifest
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.net.ConnectivityManager
-import android.net.Uri
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.errors.ErrorCause
@@ -357,59 +356,117 @@ class ServiceShellOwnerTest {
     @Test
     fun aLocalNetworkGrantReconnectsTheCatalog() =
         runTest {
-            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
             ServiceCatalogTest.Fixture("Grant").use { fixture ->
-                val mcp = fixture.server.dispatcher
-                val server = MockWebServer()
-                server.dispatcher =
-                    object : Dispatcher() {
-                        override fun dispatch(request: RecordedRequest) =
-                            if (request.path == "/.well-known/gomode.json") {
-                                MockResponse().setBody(MCP_SETTINGS_JSON)
-                            } else {
-                                mcp.dispatch(request)
-                            }
-                    }
-                server.start()
-                val context = RuntimeEnvironment.getApplication()
-                val access = (context as GoModeApplication).localNetworkAccess
-                val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
-                val owner = ServiceShellOwner(context, settings, glassesExtensions = { null })
-                try {
-                    settings.addService("Service", server.url("/").toString())
-                    owner.start()
-                    val entry =
-                        owner.state
-                            .map { snapshot -> snapshot.entries.values.singleOrNull { it.key.url.isNotBlank() } }
-                            .filterNotNull()
-                            .first()
-                    entry.state.first { it.bootstrap is ServiceBootstrapState.Ready }
-                    entry.bearerStore.onNavigation(entry.key.url)
-                    assertTrue(
-                        entry.bearerStore.receive(
-                            Uri.parse(entry.key.url),
-                            true,
-                            entry.key.url,
-                            """{"bearerToken":"token"}""",
-                        ),
-                    )
-                    completeFrontendPreparation(entry)
-                    entry.updateLoad(WebShellLoadState.Ready)
+                withMcpService(fixture) { owner, _, entry ->
+                    val context = RuntimeEnvironment.getApplication()
                     owner.catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.READY }
                     val before = checkNotNull(owner.catalog.authorization(entry.key))
                     shadowOf(context).grantPermissions(Manifest.permission.ACCESS_LOCAL_NETWORK)
-                    access.refresh()
+                    (context as GoModeApplication).localNetworkAccess.refresh()
                     owner.catalog.state.first {
                         val now = owner.catalog.authorization(entry.key)
                         it[entry.key]?.readiness == ServiceReadiness.READY && now != null && now !== before
                     }
-                } finally {
-                    owner.close()
-                    server.shutdown()
-                    Dispatchers.resetMain()
                 }
             }
         }
+
+    @Test
+    @Config(
+        shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class],
+        instrumentedPackages = ["androidx.webkit"],
+    )
+    fun aCallRetriesAServiceThatWaitsOutAFailure() =
+        runTest {
+            ServiceCatalogTest.Fixture("Waiting").use { fixture ->
+                fixture.failDiscovery = true
+                fixture.discoveryFailure = MockResponse().setResponseCode(429).setHeader("Retry-After", "3600")
+                withMcpService(fixture) { owner, settings, entry ->
+                    // A call requests the page, whose first load drops the sign-in.
+                    entry.requestPage()
+                    runCurrent()
+                    prepareSignedInPage(entry, bearer = "token")
+                    owner.catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.RECONNECTING }
+                    fixture.failDiscovery = false
+                    val started = currentTime
+                    assertEquals(entry, owner.prepareCall(settings.settings.value) {})
+                    assertTrue("waited ${currentTime - started} ms", currentTime - started < 3_600_000)
+                }
+            }
+        }
+
+    @Test
+    @Config(
+        shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class],
+        instrumentedPackages = ["androidx.webkit"],
+    )
+    fun aCallFetchesSettingsThatWaitOutAFailure() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val server = MockWebServer()
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "3600"))
+            server.enqueue(MockResponse().setBody(SETTINGS_JSON))
+            server.start()
+            val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
+            val owner = ServiceShellOwner(RuntimeEnvironment.getApplication(), settings, glassesExtensions = { null })
+            try {
+                val id = settings.addService("Service", server.url("/").toString())
+                owner.start()
+                val entry =
+                    owner.state
+                        .map { snapshot -> snapshot.entries.values.singleOrNull { it.key.serviceID == id } }
+                        .filterNotNull()
+                        .first()
+                entry.state.first { it.bootstrap.failure != null }
+                val started = currentTime
+                val call = launch { owner.prepareCall(settings.settings.value) {} }
+                entry.state.first { it.bootstrap is ServiceBootstrapState.Ready }
+                assertTrue("waited ${currentTime - started} ms", currentTime - started < 3_600_000)
+                call.cancelAndJoin()
+            } finally {
+                owner.close()
+                server.shutdown()
+                Dispatchers.resetMain()
+            }
+        }
+
+    // Runs [block] with one saved service, whose page is ready and signed in and whose MCP endpoint is [fixture]'s.
+    private suspend fun TestScope.withMcpService(
+        fixture: ServiceCatalogTest.Fixture,
+        block: suspend (ServiceShellOwner, SettingsRepository, ServiceShellSession) -> Unit,
+    ) {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val mcp = fixture.server.dispatcher
+        val server = MockWebServer()
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) =
+                    if (request.path == "/.well-known/gomode.json") {
+                        MockResponse().setBody(MCP_SETTINGS_JSON)
+                    } else {
+                        mcp.dispatch(request)
+                    }
+            }
+        server.start()
+        val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
+        val owner = ServiceShellOwner(RuntimeEnvironment.getApplication(), settings, glassesExtensions = { null })
+        try {
+            settings.addService("Service", server.url("/").toString())
+            owner.start()
+            val entry =
+                owner.state
+                    .map { snapshot -> snapshot.entries.values.singleOrNull { it.key.url.isNotBlank() } }
+                    .filterNotNull()
+                    .first()
+            entry.state.first { it.bootstrap is ServiceBootstrapState.Ready }
+            prepareSignedInPage(entry, bearer = "token")
+            block(owner, settings, entry)
+        } finally {
+            owner.close()
+            server.shutdown()
+            Dispatchers.resetMain()
+        }
+    }
 
     @Test
     @Config(

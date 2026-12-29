@@ -12,5 +12,6 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `ServiceNotificationPublisher.kt`: Reconciles native service alerts and creates source-specific, same-origin notification destinations.
 - `ServiceResourceRead.kt`: Transports opaque public server context with private response ordering.
 - `ServiceResources.kt`: Discovers server-advertised model resources and joins their known texts for the model.
+- `ServiceRetry.kt`: Paces and logs the retries of one request to a service, such as its settings, MCP discovery, or a resource read.
 - `ServiceSettings.kt`: Service discovery client, URL helpers, and compatibility checks for the Go Mode root settings document.
 - `VoiceTokenClient.kt`: Fetches a host-issued scoped authorization block for standalone voice gateways.

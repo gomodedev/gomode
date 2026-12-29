@@ -21,6 +21,8 @@
 // carries the model-context mark. A widget descriptor of another MIME type is absent.
 package com.fghbuild.gomode.service
 
+import android.util.Log
+import com.fghbuild.gomode.errors.describeServiceFailure
 import com.fghbuild.mcp.sdk.v1.ResourceDescriptor
 import com.fghbuild.mcp.sdk.v1.ResourcesReadResult
 import kotlinx.coroutines.CancellationException
@@ -103,6 +105,7 @@ suspend fun readInitialServiceContext(
                                 ) {
                                     throw error
                                 } catch (error: Exception) {
+                                    logContextFailure(error)
                                     Result.failure(error)
                                 }
                             resource.uri to read
@@ -113,9 +116,14 @@ suspend fun readInitialServiceContext(
         }
     } catch (error: CancellationException) {
         throw error
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        logContextFailure(e)
         ""
     }
+
+private fun logContextFailure(error: Exception) {
+    Log.w("GoModeResources", "Initial context failed: ${error.describeServiceFailure()}")
+}
 
 internal fun resourceText(
     readResult: ResourcesReadResult,

@@ -16,7 +16,6 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.net.Network
 import android.os.SystemClock
-import android.util.Log
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
@@ -24,6 +23,7 @@ import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.service.DefaultNetworkMonitor
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceReadiness
+import com.fghbuild.gomode.service.ServiceRetry
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import com.fghbuild.gomode.ui.fetchBootstrapState
@@ -51,10 +51,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-private const val TAG = "GoModeShellOwner"
-
-private const val BOOTSTRAP_RETRY_INITIAL_MS = 1_000L
-private const val BOOTSTRAP_RETRY_MAX_MS = 30_000L
 private const val LIVE_PAGE_CAP = 3
 private const val LOW_MEMORY_LIVE_PAGE_CAP = 1
 private const val MIB = 1024 * 1024
@@ -255,16 +251,14 @@ internal class ServiceShellOwner(
                         previousReload = reload
                         entry.updateBootstrap(ServiceBootstrapState.Unvalidated())
                         // DNS and sockets can fail briefly at process start or route handover.
-                        var retryMs = BOOTSTRAP_RETRY_INITIAL_MS
+                        val retry = ServiceRetry("Service settings fetch")
                         while (true) {
                             val fetched = fetchBootstrapState(entry.key.url, settingsClient)
-                            fetched.failure?.let {
-                                Log.w(TAG, "Service settings fetch failed: $it")
-                            }
                             entry.updateBootstrap(fetched)
+                            val failure = fetched.failure ?: break
+                            val waitMs = retry.delayAfter(failure)
                             if ((fetched as? ServiceBootstrapState.Unvalidated)?.transient != true) break
-                            delay(retryMs)
-                            retryMs = (retryMs * 2).coerceAtMost(BOOTSTRAP_RETRY_MAX_MS)
+                            delay(waitMs)
                         }
                     }
                 }
@@ -311,6 +305,10 @@ internal class ServiceShellOwner(
         val current = state.first { key in it.entries }.entries
         val target = current.getValue(key)
         target.requestPage()
+        // Neither the settings fetch nor, below, discovery may sit out a wait that can last minutes.
+        if ((target.state.value.bootstrap as? ServiceBootstrapState.Unvalidated)?.transient == true) {
+            target.reloadBootstrap()
+        }
         current.values
             .filter { it.key.url.isNotBlank() && it.state.value.load != WebShellLoadState.Discarded }
             .forEach { it.requestPage() }
@@ -326,6 +324,7 @@ internal class ServiceShellOwner(
         onStage(ServiceCallStage.SIGN_IN)
         target.bearerStore.authReady.first { it }
         val identity = target.bearerStore.identityEpoch.value
+        catalog.retryReconnecting(key)
         while (true) {
             onStage(ServiceCallStage.TOOLS)
             combine(catalog.state, target.bearerStore.identityEpoch) { services, epoch ->

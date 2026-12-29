@@ -1,7 +1,6 @@
 // Tests advertised resource isolation, ordered reconciliation, stream recovery, and native alert ownership.
 package com.fghbuild.gomode.service
 
-import com.fghbuild.gomode.errors.retryAfterMs
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.ToolGroup
 import com.fghbuild.gomode.sdk.v1.WebShellSettings
@@ -20,8 +19,10 @@ import com.fghbuild.mcp.sdk.v1.ServerDiscoverResult
 import com.fghbuild.mcp.sdk.v1.SubscriptionFilter
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -34,10 +35,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLog
 import java.io.IOException
-import java.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
 class ServiceMonitorTest {
     @Test
     fun `marked resources refresh independently and unmarked resources stay on demand`() =
@@ -567,6 +571,44 @@ class ServiceMonitorTest {
             assertEquals(stoppedReads, client.reads.size)
         }
 
+    // Each attempt lists the resources before its subscription fails, which is not a recovery.
+    @Test
+    fun `a subscription that keeps failing logs its cause once`() =
+        runTest {
+            val client = Fixture()
+            client.listenFailure = ApiException(502, "UNKNOWN", "bad gateway")
+            val monitor = ServiceMonitor(backgroundScope) { _, _ -> client }
+            ShadowLog.clear()
+            monitor.start("https://service.test", settings())
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertTrue("${client.lists} attempts", client.lists > 3)
+            assertEquals(1, ShadowLog.getLogsForTag("GoModeServiceRetry").size)
+            monitor.stop()
+        }
+
+    @Test
+    fun `a resource that keeps failing logs its cause once across stream reconnects`() =
+        runTest {
+            val client = Fixture()
+            client.failures += FIXTURE_CONTEXT_URI
+            client.readFailure = ApiException(500, "UNKNOWN", "failed")
+            client.closeStreams = true
+            val monitor =
+                ServiceMonitor(
+                    backgroundScope,
+                    "conversation",
+                    ServiceMonitorPurpose.CONVERSATION_CONTEXT,
+                ) { _, _ -> client }
+            ShadowLog.clear()
+            monitor.start("https://service.test", settings())
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertTrue("${client.completedStreams} streams", client.completedStreams > 3)
+            assertEquals(1, ShadowLog.getLogsForTag("GoModeServiceRetry").size)
+            monitor.stop()
+        }
+
     @Test
     fun `discovery waits for the server's Retry-After before it retries`() =
         runTest {
@@ -619,22 +661,6 @@ class ServiceMonitorTest {
             monitor.stop()
         }
 
-    @Test
-    fun `Retry-After accepts delay seconds and future HTTP dates through wrapped causes`() {
-        val now = Instant.parse("2026-11-27T12:00:00Z")
-
-        fun after(value: String?) =
-            IllegalStateException(ApiException(429, "UNKNOWN", "limited", retryAfter = value)).retryAfterMs(now)
-        assertEquals(60_000L, after("60"))
-        assertEquals(0L, after("0"))
-        assertEquals(5_000L, after("Fri, 27 Nov 2026 12:00:05 GMT"))
-        assertNull(after("Fri, 27 Nov 2026 11:59:00 GMT"))
-        assertNull(after("-1"))
-        assertNull(after("soon"))
-        assertNull(after(null))
-        assertNull(IOException("offline").retryAfterMs(now))
-    }
-
     private class Fixture : ServiceResourceClient {
         var resources =
             listOf(
@@ -653,6 +679,8 @@ class ServiceMonitorTest {
         var completedStreams = 0
         var lists = 0
         var listFailure: Exception? = null
+        var listenFailure: Exception? = null
+        var closeStreams = false
         var readFailure: Exception = IOException("advisory")
         var epoch = "private-epoch"
         var version = 1L
@@ -734,7 +762,10 @@ class ServiceMonitorTest {
             sessionID: String?,
         ): Flow<JSONRPCNotification> {
             filters += notifications
-            return events.onCompletion { completedStreams++ }
+            listenFailure?.let { throw it }
+            // A closed stream first lets the reads it started finish.
+            val stream = if (closeStreams) flow<JSONRPCNotification> { delay(1) } else events
+            return stream.onCompletion { completedStreams++ }
         }
 
         fun changed(uri: String) {

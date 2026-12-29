@@ -28,6 +28,7 @@ import androidx.annotation.StringRes
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.errors.describeError
 import com.fghbuild.gomode.errors.describeServiceFailure
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.ui.ServiceBootstrapState
@@ -151,6 +152,11 @@ internal class ServiceCatalog(
 
     fun retry(key: ServiceShellKey) {
         members[key]?.retry?.let { it.value++ }
+    }
+
+    // Retries [key] now if it is waiting out a failure, whose backoff can last minutes.
+    fun retryReconnecting(key: ServiceShellKey) {
+        if (members[key]?.status == ServiceReadiness.RECONNECTING) retry(key)
     }
 
     // A route change invalidates idle streams too: TCP may stay open on the abandoned network.
@@ -469,6 +475,11 @@ internal class ServiceCatalog(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // An answer that is not MCP's, such as a proxy's page; the model gets no cause from it.
+                val failure = e.describeError()
+                if (failure.cause == ErrorCause.INCOMPATIBLE || failure.server?.let { it.code == null } == true) {
+                    Log.w(TAG, "$name failed: $failure")
+                }
                 catalogError(e.message ?: "Service request failed.")
             }
         if (!participant.current(prepared) ||
@@ -657,7 +668,7 @@ internal class ServiceCatalog(
             identity: ParticipantIdentity,
             ready: ServiceBootstrapState.Ready,
         ) {
-            var retryMs = 1_000L
+            val discoveryRetry = ServiceRetry("Service discovery")
             while (true) {
                 status = ServiceReadiness.CONNECTING
                 publish()
@@ -721,11 +732,10 @@ internal class ServiceCatalog(
                 } catch (e: Exception) {
                     prepared = null
                     status = ServiceReadiness.RECONNECTING
-                    error = e.describeServiceFailure()
-                    Log.w(TAG, "Service discovery failed: $error")
+                    val failure = e.describeServiceFailure()
+                    error = failure
                     publish()
-                    delay(retryMs)
-                    retryMs = (retryMs * 2).coerceAtMost(30_000L)
+                    delay(discoveryRetry.delayAfter(failure))
                 }
             }
         }

@@ -91,26 +91,17 @@ class ErrorsTest {
 
     @Test
     fun retryAfterRoundsUpToWholeSecondsAndAtLeastOne() {
-        for ((header, seconds) in listOf("7" to 7L, "0" to 1L, "Sun, 27 Dec 2026 12:01:30 GMT" to 90L)) {
+        for ((header, seconds) in listOf(" 7 " to 7L, "0" to 1L, "Sun, 27 Dec 2026 12:01:30 GMT" to 90L)) {
             assertEquals(header, seconds, retryAfterSeconds(header, now))
         }
         assertEquals(1L, retryAfterSeconds("Sun, 27 Dec 2026 12:00:00 GMT", now.minusMillis(1)))
         // A past date asks for no wait; the browser words it as the shortest one, and so does Android.
         assertEquals(1L, retryAfterSeconds("Sun, 27 Dec 2026 11:00:00 GMT", now))
-        assertNull(retryAfterSeconds("soon", now))
+        for (invalid in listOf("soon", "-1", "", null)) assertNull(invalid, retryAfterSeconds(invalid, now))
         assertEquals(
             7L,
             McpApiException(429, "UNKNOWN", "", retryAfter = "7").describeError().server?.retryAfterSeconds,
         )
-    }
-
-    @Test
-    fun retryAfterReadsDelaySecondsOrAFutureHttpDate() {
-        assertEquals(7_000L, retryAfterMs(" 7 ", now))
-        assertEquals(90_000L, retryAfterMs("Sun, 27 Dec 2026 12:01:30 GMT", now))
-        assertNull(retryAfterMs("Sun, 27 Dec 2026 11:00:00 GMT", now))
-        assertNull(retryAfterMs("soon", now))
-        assertNull(retryAfterMs(null, now))
     }
 
     @Test

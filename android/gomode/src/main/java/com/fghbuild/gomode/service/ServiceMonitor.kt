@@ -8,7 +8,6 @@ package com.fghbuild.gomode.service
 import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.ErrorDescription
 import com.fghbuild.gomode.errors.describeServiceFailure
-import com.fghbuild.gomode.errors.retryAfterMs
 import com.fghbuild.gomode.sdk.v1.Settings
 import com.fghbuild.gomode.sdk.v1.Widget
 import com.fghbuild.mcp.sdk.v1.CacheScope
@@ -142,10 +141,12 @@ class ServiceMonitor(
             }
         val endpointURL = resolveServiceURL(serviceURL, group.endpoint)
         val client = clientFactory(endpointURL, group.protocolVersion)
-        var retryDelayMs = INITIAL_RETRY_DELAY_MS
+        val retry = ServiceRetry("Resource monitoring")
+        // By URI, across the streams that reconnect while a resource keeps failing.
+        val readRetries = mutableMapOf<String, ServiceRetry>()
         while (true) {
             try {
-                when (val result = monitorOnce(client)) {
+                when (val result = monitorOnce(client, readRetries)) {
                     MonitorRunResult.Static,
                     -> {
                         return
@@ -157,32 +158,27 @@ class ServiceMonitor(
 
                     is MonitorRunResult.Retry -> {
                         _state.value = ServiceMonitorState(retryReason = STREAM_ENDED)
-                        retryDelayMs = awaitRetry(retryDelayMs, delivered = result.delivered, retryAfterMs = null)
+                        // Only a stream that delivered updates restarts the backoff. A server that accepts and
+                        // closes streams immediately keeps escalating, so a flapping endpoint cannot spin at the
+                        // base delay.
+                        if (result.delivered) retry.succeeded()
+                        delay(retry.delayAfter(null))
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.value = ServiceMonitorState(retryReason = e.describeServiceFailure())
-                retryDelayMs = awaitRetry(retryDelayMs, delivered = false, retryAfterMs = e.retryAfterMs(Instant.now()))
+                val failure = e.describeServiceFailure()
+                _state.value = ServiceMonitorState(retryReason = failure)
+                delay(retry.delayAfter(failure))
             }
         }
     }
 
-    // Only a stream that delivered updates restarts the backoff. A server that accepts and closes
-    // streams immediately keeps escalating, so a flapping endpoint cannot spin at the base delay.
-    // A server's Retry-After lengthens the wait but leaves the backoff as it was.
-    private suspend fun awaitRetry(
-        previousDelayMs: Long,
-        delivered: Boolean,
-        retryAfterMs: Long?,
-    ): Long {
-        val delayMs = if (delivered) INITIAL_RETRY_DELAY_MS else previousDelayMs
-        delay(maxOf(delayMs, retryAfterMs ?: 0))
-        return nextRetryDelay(delayMs)
-    }
-
-    private suspend fun monitorOnce(client: ServiceResourceClient): MonitorRunResult =
+    private suspend fun monitorOnce(
+        client: ServiceResourceClient,
+        readRetries: MutableMap<String, ServiceRetry>,
+    ): MonitorRunResult =
         coroutineScope {
             val plan = monitoringPlan(client.listResources(sessionID))
             acceptDiscovery(plan)
@@ -201,18 +197,19 @@ class ServiceMonitor(
                 if (reads[uri]?.isActive == true) return
                 reads[uri] =
                     launch {
-                        var retryDelayMs = INITIAL_RETRY_DELAY_MS
+                        val retry = readRetries.getOrPut(uri) { ServiceRetry("Resource read") }
                         do {
                             val publish = dirty.remove(uri) == true
                             val failure = refreshResource(client, plan, uri, publish)
                             if (failure == null) {
-                                retryDelayMs = INITIAL_RETRY_DELAY_MS
+                                retry.succeeded()
                             } else {
                                 dirty[uri] = dirty[uri] == true || publish
                                 // An invalidation retries early, but never before the server's Retry-After.
-                                val retryAfterMs = failure.retryAfterMs(Instant.now())
-                                if (retryAfterMs != null) {
-                                    delay(maxOf(retryDelayMs, retryAfterMs))
+                                val description = failure.describeServiceFailure()
+                                val retryDelayMs = retry.delayAfter(description)
+                                if (description.server?.retryAfterSeconds != null) {
+                                    delay(retryDelayMs)
                                 } else {
                                     val wakeup = CompletableDeferred<Unit>()
                                     retryWakeups[uri] = wakeup
@@ -222,7 +219,6 @@ class ServiceMonitor(
                                         if (retryWakeups[uri] === wakeup) retryWakeups.remove(uri)
                                     }
                                 }
-                                retryDelayMs = nextRetryDelay(retryDelayMs)
                             }
                         } while (dirty.containsKey(uri))
                     }
@@ -474,8 +470,6 @@ private fun JsonObject.requiredNotificationString(
         ?.takeIf { it.isNotBlank() }
         ?: throw IllegalArgumentException("resource $uri item $index is missing $field")
 
-private fun nextRetryDelay(delayMs: Long): Long = (delayMs * 2).coerceAtMost(MAX_RETRY_DELAY_MS)
-
 private fun subscriptionFilter(
     plan: ServiceMonitoringPlan,
     capability: ResourcesCapability?,
@@ -532,9 +526,6 @@ private sealed interface MonitorRunResult {
 }
 
 private val mcpJson = Json { ignoreUnknownKeys = true }
-
-private const val INITIAL_RETRY_DELAY_MS = 1_000L
-private const val MAX_RETRY_DELAY_MS = 30_000L
 
 // The server ended the subscription stream, as it may plan to; the monitor subscribes again.
 private val STREAM_ENDED = ErrorDescription(ErrorCause.UNAVAILABLE, "MCP subscription stream ended")

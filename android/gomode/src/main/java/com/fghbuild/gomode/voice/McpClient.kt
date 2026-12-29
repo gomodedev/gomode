@@ -84,11 +84,7 @@ private val idCounter = AtomicInteger(0)
 
 internal class InvalidMcpResponse(
     cause: IllegalArgumentException,
-) : IllegalStateException("Service returned an invalid MCP response. The request outcome is unknown.", cause) {
-    init {
-        Log.w("GoModeMcp", "Invalid MCP response", cause)
-    }
-}
+) : IllegalStateException("Service returned an invalid MCP response. The request outcome is unknown.", cause)
 
 /**
  * A tool result as the shell uses it. [structuredContent] is what the model receives. [userContent]
@@ -225,7 +221,6 @@ class McpClient(
                 // The generated transport uses UNKNOWN for undecodable HTTP errors.
                 // Preserve authentication status without forwarding its raw body.
                 if (e.code != "UNKNOWN") throw e
-                Log.w("GoModeMcp", "Unreadable MCP HTTP error", e)
                 val message = "MCP request failed (HTTP ${e.statusCode})."
                 throw ApiException(e.statusCode, e.code, message, retryAfter = e.retryAfter).apply {
                     initCause(e)

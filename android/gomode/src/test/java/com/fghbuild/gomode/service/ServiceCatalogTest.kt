@@ -69,6 +69,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
@@ -133,6 +134,34 @@ class ServiceCatalogTest {
                     fixture.failResources = false
                     val ready = catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.READY }
                     assertNull(ready.getValue(entry.key).error)
+                } finally {
+                    catalog.close()
+                    entry.close()
+                }
+            }
+        }
+
+    @Test
+    fun `a missing endpoint logs its failure once however often discovery retries`() =
+        runTest {
+            Fixture("Missing").use { fixture ->
+                fixture.failDiscovery = true
+                fixture.discoveryFailure = MockResponse().setResponseCode(404).setBody("404 page not found")
+                val entry = fixture.entry("missing")
+                val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                ShadowLog.clear()
+                try {
+                    catalog.reconcile(mapOf(entry.key to entry), emptyMap())
+                    repeat(3) {
+                        catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.CONNECTING }
+                        catalog.state.first { it[entry.key]?.error?.cause == ErrorCause.NOT_FOUND }
+                    }
+                    val logs =
+                        ShadowLog.getLogs().filter {
+                            it.tag in
+                                setOf("GoModeServiceRetry", "GoModeCatalog", "GoModeMcp")
+                        }
+                    assertEquals(logs.joinToString { it.msg }, 1, logs.size)
                 } finally {
                     catalog.close()
                     entry.close()
@@ -2129,7 +2158,11 @@ class ServiceCatalogTest {
             )
         var contextText = """{"consultés":["demo://watched"],"_meta":"ordinary content"}"""
         var minimum = 1
-        var failDiscovery = false
+
+        // Discovery answers [discoveryFailure] while set.
+        @Volatile var failDiscovery = false
+
+        @Volatile var discoveryFailure: MockResponse = MockResponse().setResponseCode(503)
 
         @Volatile var failResources = false
         var blockCall = false
@@ -2182,7 +2215,7 @@ class ServiceCatalogTest {
                                 response.setBody(acknowledged)
                             }
                         }
-                        if (method == "server/discover" && failDiscovery) return MockResponse().setResponseCode(503)
+                        if (method == "server/discover" && failDiscovery) return discoveryFailure
                         if (failResources && method.startsWith("resources/")) return MockResponse().setResponseCode(503)
                         if (!supportsResources && method.startsWith("resources/")) {
                             return jsonResponse(
