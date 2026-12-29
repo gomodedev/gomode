@@ -43,6 +43,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -175,7 +176,7 @@ class GatewaySessionIntegrationTest {
                 val fixtures = CoroutineScope(SupervisorJob() + Dispatchers.Main)
                 val key = ServiceShellKey(repository.settings.value.activeServiceId, baseUrl)
                 val page = withContext(Dispatchers.Main) { preparedPage(key, finishSetup, fixtures) }
-                val catalog = ServiceCatalog(fixtures, glassesExtensions = { null })
+                val catalog = ServiceCatalog(fixtures, uses = MutableStateFlow(1), glassesExtensions = { null })
                 val conversation =
                     VoiceConversation(
                         repository,

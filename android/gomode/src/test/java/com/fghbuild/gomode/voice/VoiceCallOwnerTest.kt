@@ -443,6 +443,7 @@ class VoiceCallOwnerTest {
                             http.settingsClient,
                             ServiceCatalog(
                                 CoroutineScope(SupervisorJob() + Dispatchers.Main),
+                                uses = MutableStateFlow(1),
                                 glassesExtensions = { null },
                             ),
                             PhoneNotifications(),

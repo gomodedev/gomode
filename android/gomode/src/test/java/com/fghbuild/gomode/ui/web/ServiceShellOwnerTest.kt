@@ -2,6 +2,7 @@
 package com.fghbuild.gomode.ui.web
 
 import android.Manifest
+import android.app.Activity
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.net.ConnectivityManager
@@ -17,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -40,6 +42,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -400,6 +403,40 @@ class ServiceShellOwnerTest {
         shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class],
         instrumentedPackages = ["androidx.webkit"],
     )
+    fun openingGoModeOrConnectingVoiceRetriesAServiceThatWaitsOutAFailure() =
+        runTest {
+            val uses =
+                listOf<(ServiceShellOwner) -> Unit>(
+                    { it.setVoiceConnected(VoiceOwner.GLASSES, true) },
+                    { Robolectric.buildActivity(Activity::class.java).setup() },
+                    // While the Activity stays open.
+                    { it.setVoiceConnected(VoiceOwner.SHELL, true) },
+                )
+            for (use in uses) {
+                ServiceCatalogTest.Fixture("Waiting").use { fixture ->
+                    fixture.failDiscovery = true
+                    fixture.discoveryFailure = MockResponse().setResponseCode(404)
+                    withMcpService(fixture) { owner, _, entry ->
+                        // The wait after the eleventh failed attempt lasts 10 minutes.
+                        while (fixture.requests.count { it.getHeader("Mcp-Method") == "server/discover" } < 11) {
+                            delay(1_000)
+                        }
+                        owner.catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.RECONNECTING }
+                        fixture.failDiscovery = false
+                        val started = currentTime
+                        use(owner)
+                        owner.catalog.state.first { it[entry.key]?.readiness == ServiceReadiness.READY }
+                        assertTrue("waited ${currentTime - started} ms", currentTime - started < 500_000)
+                    }
+                }
+            }
+        }
+
+    @Test
+    @Config(
+        shadows = [HostedWebViewFeatures::class, HostedWebViewCompat::class],
+        instrumentedPackages = ["androidx.webkit"],
+    )
     fun aCallFetchesSettingsThatWaitOutAFailure() =
         runTest {
             Dispatchers.setMain(StandardTestDispatcher(testScheduler))
@@ -426,6 +463,25 @@ class ServiceShellOwnerTest {
             } finally {
                 owner.close()
                 server.shutdown()
+                Dispatchers.resetMain()
+            }
+        }
+
+    // The shell shows no session of the glasses, and reports its own voice as disconnected each time it opens.
+    @Test
+    fun oneOwnersVoiceStaysConnectedWhileAnotherReportsNone() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val settings = SettingsRepository(MemoryPreferences(), backgroundScope)
+            val owner = ServiceShellOwner(RuntimeEnvironment.getApplication(), settings, glassesExtensions = { null })
+            try {
+                owner.setVoiceConnected(VoiceOwner.GLASSES, true)
+                owner.setVoiceConnected(VoiceOwner.SHELL, false)
+                assertTrue(GoModeHostBridge().isVoiceConnected())
+                owner.setVoiceConnected(VoiceOwner.GLASSES, false)
+                assertFalse(GoModeHostBridge().isVoiceConnected())
+            } finally {
+                owner.close()
                 Dispatchers.resetMain()
             }
         }

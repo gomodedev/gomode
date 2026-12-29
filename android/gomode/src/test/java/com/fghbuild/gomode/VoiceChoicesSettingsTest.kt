@@ -611,7 +611,8 @@ class VoiceChoicesSettingsTest {
             composeRule.onNodeWithTag("gomode-voice-choice-details").assertDoesNotExist()
         }
 
-    // A catalog this version cannot use states that, with the validation error behind Details and no retry.
+    // A catalog this version cannot use states that, with the validation error behind Details, and offers a retry
+    // for once its owner updates it.
     @Test
     fun aGatewayFailureStatesItsCauseWithDetails() =
         runTest {
@@ -631,7 +632,7 @@ class VoiceChoicesSettingsTest {
                     .assertTextEquals(
                         "Could not load voice choices. This service does not work with this version of Go Mode.",
                     )
-                composeRule.onNodeWithTag("gomode-voice-choices-retry").assertDoesNotExist()
+                composeRule.onNodeWithTag("gomode-voice-choices-retry").assertExists()
                 composeRule.onNodeWithTag("gomode-voice-choice-details").performScrollTo().performClick()
                 composeRule
                     .onNodeWithTag("gomode-voice-choice-details-text")

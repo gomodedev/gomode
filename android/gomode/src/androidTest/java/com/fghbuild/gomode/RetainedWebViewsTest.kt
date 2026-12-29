@@ -104,7 +104,6 @@ class RetainedWebViewsTest {
             var visible by mutableStateOf(true)
             composeRule.setContent {
                 WebShellScreen(
-                    voiceConnected = false,
                     visible = visible,
                     reloadToken = 0,
                     serviceSession = entry,
@@ -204,7 +203,6 @@ class RetainedWebViewsTest {
             val entry = ServiceShellSession(ServiceShellKey("locked-media", server.url("/").toString())) {}
             composeRule.setContent {
                 WebShellScreen(
-                    voiceConnected = false,
                     showWhenLocked = true,
                     reloadToken = 0,
                     serviceSession = entry,
@@ -281,7 +279,6 @@ class RetainedWebViewsTest {
             var visible by mutableStateOf(true)
             composeRule.setContent {
                 WebShellScreen(
-                    voiceConnected = false,
                     visible = visible,
                     reloadToken = 0,
                     serviceSession = entry,
@@ -328,7 +325,6 @@ class RetainedWebViewsTest {
             var visible by mutableStateOf(true)
             composeRule.setContent {
                 WebShellScreen(
-                    voiceConnected = false,
                     visible = visible,
                     reloadToken = 0,
                     serviceSession = entry,
@@ -393,7 +389,6 @@ class RetainedWebViewsTest {
                 entries.values.forEach { entry ->
                     key(entry) {
                         WebShellScreen(
-                            voiceConnected = false,
                             visible = selected === entry,
                             reloadToken = 0,
                             serviceSession = entry,
@@ -487,7 +482,6 @@ class RetainedWebViewsTest {
             listOf(first, second).forEach { entry ->
                 key(entry) {
                     WebShellScreen(
-                        voiceConnected = false,
                         visible = selected === entry,
                         reloadToken = 0,
                         serviceSession = entry,

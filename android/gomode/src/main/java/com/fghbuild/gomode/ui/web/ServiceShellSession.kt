@@ -191,8 +191,8 @@ internal class ServiceShellSession(
         return checkNotNull(webPage)
     }
 
-    fun setVoiceConnected(connected: Boolean) {
-        webPage?.setVoiceConnected(connected)
+    fun notifyVoiceChange() {
+        webPage?.notifyVoiceChange()
     }
 
     // Requests a page for a frontend tool call of a discarded one, then returns what [ready] returns once

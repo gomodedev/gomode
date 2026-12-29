@@ -212,7 +212,10 @@ class ControlledLocalConversationTest {
                 lateinit var session: DeviceVoiceSession
                 composeRule.setContent {
                     val scope = rememberCoroutineScope()
-                    catalog = androidx.compose.runtime.remember { ServiceCatalog(scope, glassesExtensions = { null }) }
+                    catalog =
+                        androidx.compose.runtime.remember {
+                            ServiceCatalog(scope, uses = MutableStateFlow(1), glassesExtensions = { null })
+                        }
                     catalog.reconcile(entries.associateBy { it.key }, emptyMap())
                     conversation =
                         androidx.compose.runtime.remember {
@@ -251,7 +254,6 @@ class ControlledLocalConversationTest {
                     entries.forEach { entry ->
                         key(entry) {
                             WebShellScreen(
-                                voiceConnected = true,
                                 visible = settings.activeServiceId == entry.key.serviceID,
                                 reloadToken = 0,
                                 serviceSession = entry,
@@ -357,7 +359,10 @@ class ControlledLocalConversationTest {
                 lateinit var session: DeviceVoiceSession
                 composeRule.setContent {
                     val scope = rememberCoroutineScope()
-                    catalog = androidx.compose.runtime.remember { ServiceCatalog(scope, glassesExtensions = { null }) }
+                    catalog =
+                        androidx.compose.runtime.remember {
+                            ServiceCatalog(scope, uses = MutableStateFlow(1), glassesExtensions = { null })
+                        }
                     catalog.reconcile(entries.associateBy { it.key }, emptyMap())
                     conversation =
                         androidx.compose.runtime.remember {
@@ -398,7 +403,6 @@ class ControlledLocalConversationTest {
                     entries.forEach { entry ->
                         key(entry) {
                             WebShellScreen(
-                                voiceConnected = true,
                                 visible = settings.activeServiceId == entry.key.serviceID,
                                 reloadToken = 0,
                                 serviceSession = entry,
@@ -483,6 +487,7 @@ class ControlledLocalConversationTest {
                             androidx.compose.runtime.remember {
                                 ServiceCatalog(
                                     scope,
+                                    uses = MutableStateFlow(1),
                                     glassesExtensions = { null },
                                 )
                             }

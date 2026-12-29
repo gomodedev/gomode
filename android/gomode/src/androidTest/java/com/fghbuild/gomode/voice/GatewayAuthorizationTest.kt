@@ -19,6 +19,7 @@ import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.completeFrontendPreparation
 import com.fghbuild.gomode.ui.web.prepareSignedInPage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -143,7 +144,7 @@ class GatewayAuthorizationTest {
                 val cookies = CookieManager.getInstance()
                 cookies.setCookie(participant.key.url, "endpoint_account=original; Path=/api")
                 assertFalse(cookies.getCookie(participant.key.url).orEmpty().contains("endpoint_account="))
-                val catalog = ServiceCatalog(this, glassesExtensions = { null })
+                val catalog = ServiceCatalog(this, uses = MutableStateFlow(1), glassesExtensions = { null })
                 val owner =
                     VoiceConversation(
                         repository,

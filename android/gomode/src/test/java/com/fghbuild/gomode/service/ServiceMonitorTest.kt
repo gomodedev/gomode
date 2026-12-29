@@ -22,6 +22,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.test.advanceTimeBy
@@ -50,6 +51,8 @@ class ServiceMonitorTest {
             val monitor =
                 ServiceMonitor(
                     backgroundScope,
+                    "service",
+                    MutableStateFlow(1),
                     "conversation",
                     ServiceMonitorPurpose.CONVERSATION_CONTEXT,
                 ) { _, _ -> client }
@@ -94,6 +97,8 @@ class ServiceMonitorTest {
             val monitor =
                 ServiceMonitor(
                     backgroundScope,
+                    "service",
+                    MutableStateFlow(1),
                     "conversation",
                     ServiceMonitorPurpose.CONVERSATION_CONTEXT,
                 ) { _, _ -> client }
@@ -137,6 +142,8 @@ class ServiceMonitorTest {
             val monitor =
                 ServiceMonitor(
                     backgroundScope,
+                    "service",
+                    MutableStateFlow(1),
                     "conversation",
                     ServiceMonitorPurpose.CONVERSATION_CONTEXT,
                 ) { _, _ -> client }
@@ -181,7 +188,13 @@ class ServiceMonitorTest {
             val gate = CompletableDeferred<Unit>()
             client.gates[FIXTURE_CONTEXT_URI] = gate
             val monitor =
-                ServiceMonitor(backgroundScope, "old", ServiceMonitorPurpose.CONVERSATION_CONTEXT) { _, _ -> client }
+                ServiceMonitor(
+                    backgroundScope,
+                    "service",
+                    MutableStateFlow(1),
+                    "old",
+                    ServiceMonitorPurpose.CONVERSATION_CONTEXT,
+                ) { _, _ -> client }
             monitor.start("https://service.test", settings())
             runCurrent()
             assertEquals("known", status(monitor, FIXTURE_CATALOG_URI))
@@ -204,7 +217,7 @@ class ServiceMonitorTest {
             client.responses[uri] = ArrayDeque(listOf("[]", """[{"id":"new","title":"Review","body":"Ready"}]"""))
             val gate = CompletableDeferred<Unit>()
             client.gates[uri] = gate
-            val monitor = ServiceMonitor(backgroundScope) { _, _ -> client }
+            val monitor = ServiceMonitor(backgroundScope, "service", MutableStateFlow(1)) { _, _ -> client }
             monitor.start("https://service.test", settings())
             runCurrent()
             client.changed(uri)
@@ -227,7 +240,7 @@ class ServiceMonitorTest {
             client.resources += ResourceDescriptor(uri = GOMODE_NOTIFICATIONS_RESOURCE_URI, name = "alerts")
             client.text[GOMODE_NOTIFICATIONS_RESOURCE_URI] =
                 """[{"id":"a","title":"Review","body":"Pending","url":"/first"}]"""
-            val monitor = ServiceMonitor(backgroundScope) { _, _ -> client }
+            val monitor = ServiceMonitor(backgroundScope, "service", MutableStateFlow(1)) { _, _ -> client }
             monitor.start("https://service.test", settings())
             runCurrent()
             assertEquals(listOf(GOMODE_NOTIFICATIONS_RESOURCE_URI), client.reads)
@@ -278,7 +291,7 @@ class ServiceMonitorTest {
             // Marked as model context, which the widget ignores.
             client.resources += model(GOMODE_WIDGET_RESOURCE_URI)
             client.text[GOMODE_WIDGET_RESOURCE_URI] = """{"items":[{"icon":"data:image/png;base64,AA==","text":"3"}]}"""
-            val background = ServiceMonitor(backgroundScope) { _, _ -> client }
+            val background = ServiceMonitor(backgroundScope, "service", MutableStateFlow(1)) { _, _ -> client }
             background.start("https://service.test", settings())
             runCurrent()
             assertFalse(GOMODE_WIDGET_RESOURCE_URI in client.reads)
@@ -287,6 +300,8 @@ class ServiceMonitorTest {
             val monitor =
                 ServiceMonitor(
                     backgroundScope,
+                    "service",
+                    MutableStateFlow(1),
                     "conversation",
                     ServiceMonitorPurpose.CONVERSATION_CONTEXT,
                 ) { _, _ -> client }
@@ -354,6 +369,8 @@ class ServiceMonitorTest {
             val monitor =
                 ServiceMonitor(
                     backgroundScope,
+                    "service",
+                    MutableStateFlow(1),
                     "conversation",
                     ServiceMonitorPurpose.CONVERSATION_CONTEXT,
                 ) { _, _ -> client }
@@ -379,13 +396,49 @@ class ServiceMonitorTest {
         }
 
     @Test
+    fun `an outage while not in use does not delay the retry of a stream that opens and drops after it`() =
+        runTest {
+            val client = Fixture()
+            client.listFailure = IOException("offline")
+            val monitor = ServiceMonitor(backgroundScope, "service", MutableStateFlow(0)) { _, _ -> client }
+            ShadowLog.clear()
+            monitor.start("https://service.test", settings())
+            advanceTimeBy(1_800_000)
+            client.listFailure = null
+            client.dropStreams = true
+            val outage = client.lists
+            advanceTimeBy(600_000)
+            assertTrue("reached the service again", client.lists > outage)
+            val dropped = client.lists
+            advanceTimeBy(31_000)
+            assertTrue("retried the stream", client.lists > dropped)
+            val logs = ShadowLog.getLogsForTag("GoModeServiceRetry").map { it.msg }
+            assertEquals("Resource monitoring for service recovered", logs[1])
+            monitor.stop()
+        }
+
+    @Test
+    fun `a stream that never opens reaches the long waits while not in use`() =
+        runTest {
+            val client = Fixture()
+            client.listenFailure = ApiException(502, "UNKNOWN", "bad gateway")
+            val monitor = ServiceMonitor(backgroundScope, "service", MutableStateFlow(0)) { _, _ -> client }
+            monitor.start("https://service.test", settings())
+            advanceTimeBy(1_800_000)
+            val lists = client.lists
+            advanceTimeBy(590_000)
+            assertTrue("${client.lists - lists} attempts in 10 minutes", client.lists - lists <= 1)
+            monitor.stop()
+        }
+
+    @Test
     fun `successful alert withdrawal revokes active occurrences`() =
         runTest {
             val client = Fixture()
             val uri = GOMODE_NOTIFICATIONS_RESOURCE_URI
             client.resources += ResourceDescriptor(uri = uri, name = "alerts")
             client.text[uri] = """[{"id":"a","title":"Review","body":"Ready"}]"""
-            val monitor = ServiceMonitor(backgroundScope) { _, _ -> client }
+            val monitor = ServiceMonitor(backgroundScope, "service", MutableStateFlow(1)) { _, _ -> client }
             monitor.start("https://service.test", settings())
             runCurrent()
             assertEquals(
@@ -418,7 +471,7 @@ class ServiceMonitorTest {
             val gate = CompletableDeferred<Unit>()
             client.gates[uri] = gate
             client.uncancellable += uri
-            val monitor = ServiceMonitor(backgroundScope) { _, _ -> client }
+            val monitor = ServiceMonitor(backgroundScope, "service", MutableStateFlow(1)) { _, _ -> client }
             monitor.start("https://service.test", settings())
             runCurrent()
             client.changed(uri)
@@ -465,7 +518,7 @@ class ServiceMonitorTest {
             val gate = CompletableDeferred<Unit>()
             client.gates[uri] = gate
             client.uncancellable += uri
-            val monitor = ServiceMonitor(backgroundScope) { _, _ -> client }
+            val monitor = ServiceMonitor(backgroundScope, "service", MutableStateFlow(1)) { _, _ -> client }
             monitor.start("https://service.test", settings())
             runCurrent()
             client.initial(uri, alerts("base"))
@@ -498,6 +551,8 @@ class ServiceMonitorTest {
             val monitor =
                 ServiceMonitor(
                     backgroundScope,
+                    "service",
+                    MutableStateFlow(1),
                     "conversation",
                     ServiceMonitorPurpose.CONVERSATION_CONTEXT,
                 ) { _, _ -> client }
@@ -530,6 +585,8 @@ class ServiceMonitorTest {
             val monitor =
                 ServiceMonitor(
                     backgroundScope,
+                    "service",
+                    MutableStateFlow(1),
                     "conversation",
                     ServiceMonitorPurpose.CONVERSATION_CONTEXT,
                 ) { _, _ -> client }
@@ -577,7 +634,7 @@ class ServiceMonitorTest {
         runTest {
             val client = Fixture()
             client.listenFailure = ApiException(502, "UNKNOWN", "bad gateway")
-            val monitor = ServiceMonitor(backgroundScope) { _, _ -> client }
+            val monitor = ServiceMonitor(backgroundScope, "service", MutableStateFlow(1)) { _, _ -> client }
             ShadowLog.clear()
             monitor.start("https://service.test", settings())
             advanceTimeBy(60_000)
@@ -597,6 +654,8 @@ class ServiceMonitorTest {
             val monitor =
                 ServiceMonitor(
                     backgroundScope,
+                    "service",
+                    MutableStateFlow(1),
                     "conversation",
                     ServiceMonitorPurpose.CONVERSATION_CONTEXT,
                 ) { _, _ -> client }
@@ -617,6 +676,8 @@ class ServiceMonitorTest {
             val monitor =
                 ServiceMonitor(
                     backgroundScope,
+                    "service",
+                    MutableStateFlow(1),
                     "conversation",
                     ServiceMonitorPurpose.CONVERSATION_CONTEXT,
                 ) { _, _ -> client }
@@ -643,6 +704,8 @@ class ServiceMonitorTest {
             val monitor =
                 ServiceMonitor(
                     backgroundScope,
+                    "service",
+                    MutableStateFlow(1),
                     "conversation",
                     ServiceMonitorPurpose.CONVERSATION_CONTEXT,
                 ) { _, _ -> client }
@@ -681,6 +744,9 @@ class ServiceMonitorTest {
         var listFailure: Exception? = null
         var listenFailure: Exception? = null
         var closeStreams = false
+
+        // Streams open, then fail.
+        var dropStreams = false
         var readFailure: Exception = IOException("advisory")
         var epoch = "private-epoch"
         var version = 1L
@@ -762,9 +828,38 @@ class ServiceMonitorTest {
             sessionID: String?,
         ): Flow<JSONRPCNotification> {
             filters += notifications
-            listenFailure?.let { throw it }
             // A closed stream first lets the reads it started finish.
-            val stream = if (closeStreams) flow<JSONRPCNotification> { delay(1) } else events
+            val stream =
+                when {
+                    // The answer arrives after the reads finish.
+                    listenFailure != null -> {
+                        flow {
+                            delay(1)
+                            throw checkNotNull(listenFailure)
+                        }
+                    }
+
+                    closeStreams -> {
+                        flow<JSONRPCNotification> { delay(1) }
+                    }
+
+                    dropStreams -> {
+                        flow {
+                            emit(
+                                JSONRPCNotification(
+                                    jsonrpc = "2.0",
+                                    method = NotificationMethod.SubscriptionsAcknowledged,
+                                ),
+                            )
+                            delay(1)
+                            throw IOException("dropped")
+                        }
+                    }
+
+                    else -> {
+                        events
+                    }
+                }
             return stream.onCompletion { completedStreams++ }
         }
 

@@ -324,7 +324,7 @@ class FrontendToolInvocationBridgeTest {
             val entry = ServiceShellSession(ServiceShellKey("async", server.url("/").toString())) {}
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
             compose.setContent {
-                WebShellScreen(voiceConnected = false, reloadToken = 0, serviceSession = entry, onAuthInvalidated = {})
+                WebShellScreen(reloadToken = 0, serviceSession = entry, onAuthInvalidated = {})
             }
             lateinit var view: WebView
             compose.runOnIdle { view = entry.page(compose.activity).webView }

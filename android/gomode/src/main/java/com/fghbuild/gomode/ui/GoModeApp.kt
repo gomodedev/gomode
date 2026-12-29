@@ -105,6 +105,7 @@ import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.gomode.ui.web.ServiceShellSession
 import com.fghbuild.gomode.ui.web.ServiceShellState
+import com.fghbuild.gomode.ui.web.VoiceOwner
 import com.fghbuild.gomode.ui.web.WebShellLoadState
 import com.fghbuild.gomode.ui.web.WebShellScreen
 import com.fghbuild.gomode.voice.DeviceVoiceSession
@@ -459,7 +460,10 @@ internal fun GoModeApp(
     val voiceIssuesState by voiceIssues.state.collectAsStateWithLifecycle()
     // Above keyguard, only Go Mode's own messages show; provider text, a voice call's included, waits for the unlock.
     val shownIssues = voiceIssuesState.listed.filter { !keyguardLocked || it.key.fixedMessage }
-    LaunchedEffect(voiceState.connected) { shellOwner.setVoiceConnected(voiceState.connected) }
+    DisposableEffect(shellOwner, voiceState.connected) {
+        shellOwner.setVoiceConnected(VoiceOwner.SHELL, voiceState.connected)
+        onDispose { shellOwner.setVoiceConnected(VoiceOwner.SHELL, false) }
+    }
     val selectAudioDevice = rememberVoiceAudioSelection(voiceSession, settingsRepository)
     var knownAudioDevices by remember(voiceSession) { mutableStateOf(emptySet<Int>()) }
     LaunchedEffect(voiceSession, voiceState.availableDevices) {
@@ -814,7 +818,6 @@ internal fun GoModeApp(
                     serviceSession = serviceSession,
                     onSetNativeScreen = { if (!keyguard.isKeyguardLocked) activeNativeScreen = it },
                     activeNativeScreen = activeNativeScreen.takeUnless { keyguardLocked },
-                    voiceConnected = voiceState.connected,
                     showWhenLocked = showWhenLocked,
                     voiceSessionActive = voiceSessionActive,
                     serviceSessions = serviceSessions.values.toList(),
@@ -1054,7 +1057,6 @@ private fun GoModeContent(
     serviceSession: ServiceShellSession,
     activeNativeScreen: NativeScreen?,
     onSetNativeScreen: (NativeScreen?) -> Unit,
-    voiceConnected: Boolean,
     showWhenLocked: Boolean,
     voiceSessionActive: Boolean,
     serviceSessions: List<ServiceShellSession>,
@@ -1168,7 +1170,6 @@ private fun GoModeContent(
             ) {
                 key(entryState.webViewGeneration) {
                     WebShellScreen(
-                        voiceConnected = voiceConnected,
                         showWhenLocked = showWhenLocked,
                         visible = selected && !hideActivePage,
                         showLoading = showPageLoading,

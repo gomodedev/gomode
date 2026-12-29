@@ -26,6 +26,7 @@ import com.fghbuild.gomode.ui.web.prepareSignedInPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -84,7 +85,8 @@ class VoiceConversationTest {
                     val key = ServiceShellKey(service.id, service.url)
                     key to ServiceShellSession(key) {}.also { prepareSignedInPage(it, "identity") }
                 }
-            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val catalog =
+                ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
             val owner =
                 VoiceConversation(
                     repository,
@@ -158,7 +160,8 @@ class VoiceConversationTest {
                     val key = ServiceShellKey(service.id, service.url)
                     key to ServiceShellSession(key) {}.also { prepareSignedInPage(it, "identity") }
                 }
-            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val catalog =
+                ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
             val owner =
                 VoiceConversation(
                     repository,
@@ -194,7 +197,8 @@ class VoiceConversationTest {
                 ServiceShellSession(
                     ServiceShellKey(id, "https://example.test"),
                 ) {}.also { prepareSignedInPage(it, "identity") }
-            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val catalog =
+                ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
             val owner =
                 VoiceConversation(
                     repository,
@@ -232,7 +236,8 @@ class VoiceConversationTest {
             repository.settings.first { it.activeServiceId == id }
             val entry = ServiceShellSession(ServiceShellKey(id, "https://example.test")) {}
             prepareSignedInPage(entry, "initial")
-            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val catalog =
+                ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
             val owner =
                 VoiceConversation(
                     repository,
@@ -316,7 +321,8 @@ class VoiceConversationTest {
                     .put("ready", true)
                     .put("voiceSessionVersion", 1),
             ) {}
-            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val catalog =
+                ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
             val owner =
                 VoiceConversation(
                     repository,
@@ -370,7 +376,8 @@ class VoiceConversationTest {
             ) {}
             val entries = mutableMapOf(first.key to first, second.key to second)
             var authorized = true
-            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val catalog =
+                ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
             val owner =
                 VoiceConversation(
                     repository,
@@ -407,7 +414,8 @@ class VoiceConversationTest {
             repository.settings.first { it.activeServiceId == id }
             val key = ServiceShellKey(id, "https://example.test")
             val entry = ServiceShellSession(key) {}.also { prepareSignedInPage(it, "initial") }
-            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val catalog =
+                ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
             var authorized = true
             val conversation =
                 VoiceConversation(
@@ -478,7 +486,8 @@ class VoiceConversationTest {
                     repository.settings.first { it.speakingVoices[gateway]?.get("live") == voice }
                     val key = ServiceShellKey(id, gateway)
                     val page = ServiceShellSession(key) {}.also { prepareSignedInPage(it, "initial") }
-                    val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                    val catalog =
+                        ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
                     val owner =
                         VoiceConversation(
                             repository,
@@ -559,7 +568,8 @@ class VoiceConversationTest {
                         val key = ServiceShellKey(service.id, service.url)
                         key to ServiceShellSession(key) {}.also { prepareSignedInPage(it, "initial") }
                     }
-                val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                val catalog =
+                    ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
                 val owner =
                     VoiceConversation(
                         repository,
@@ -617,7 +627,8 @@ class VoiceConversationTest {
             val participant = entries.values.single { it !== sponsor }
             // Native participant identity must be pinned before frontend initial data completes.
             participant.invalidateIdentity()
-            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val catalog =
+                ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
             val owner =
                 VoiceConversation(
                     repository,
@@ -672,7 +683,8 @@ class VoiceConversationTest {
             val sponsor = entries.values.single { it.key.serviceID == sponsorID }
             val participant = entries.values.single { it !== sponsor }
             prepareSignedInPage(sponsor, "sponsor")
-            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val catalog =
+                ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
             val owner =
                 VoiceConversation(
                     repository,
@@ -739,7 +751,8 @@ class VoiceConversationTest {
             val key = ServiceShellKey(id, repository.settings.value.activeServiceURL)
             val entry = ServiceShellSession(key) {}
             prepareSignedInPage(entry, "original-account")
-            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val catalog =
+                ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
             val owner =
                 VoiceConversation(
                     repository,
@@ -780,7 +793,8 @@ class VoiceConversationTest {
                     val key = ServiceShellKey(service.id, service.url)
                     key to ServiceShellSession(key) {}.also { prepareSignedInPage(it, "initial") }
                 }
-            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val catalog =
+                ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
             val owner =
                 VoiceConversation(
                     repository,
@@ -838,7 +852,8 @@ class VoiceConversationTest {
                     val key = ServiceShellKey(service.id, service.url)
                     key to ServiceShellSession(key) {}.also { prepareSignedInPage(it, "identity") }
                 }
-            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val catalog =
+                ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
             val store = PhoneNotifications()
             val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog, store) { entries }
             try {
@@ -865,7 +880,8 @@ class VoiceConversationTest {
                     val key = ServiceShellKey(service.id, service.url)
                     key to ServiceShellSession(key) {}.also { prepareSignedInPage(it, "identity") }
                 }
-            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val catalog =
+                ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
             val store = PhoneNotifications()
             store.connect(emptySet(), listOf(chat(1, "Before", postTime = 0)), {}) { "Chat" }
             val owner = VoiceConversation(repository, ServiceSettingsClient(), catalog, store) { entries }
@@ -923,7 +939,8 @@ class VoiceConversationTest {
                                     .map { ServiceShellKey(it.id, it.url) }
                             check(entries.keys == saved.toSet()) { "Fixture URLs ${entries.keys} differ from $saved" }
                         }
-                    val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                    val catalog =
+                        ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
                     var authority = true
                     val owner =
                         VoiceConversation(
@@ -975,7 +992,8 @@ class VoiceConversationTest {
                 it.copy(preference = it.preference.copy(languageModel = VoiceLanguageModel.LOCAL_LLM))
             }
             repository.settings.first { it.voiceSetup.languageModel == VoiceLanguageModel.LOCAL_LLM }
-            val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+            val catalog =
+                ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
             val owner =
                 VoiceConversation(
                     repository,

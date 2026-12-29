@@ -39,6 +39,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -89,7 +90,14 @@ class ConcurrentServiceCatalogTest {
                 val voiceAlerts = CopyOnWriteArrayList<CatalogNotification>()
                 composeRule.setContent {
                     val scope = rememberCoroutineScope()
-                    catalog = remember { ServiceCatalog(scope, glassesExtensions = { null }) }
+                    catalog =
+                        remember {
+                            ServiceCatalog(
+                                scope,
+                                uses = MutableStateFlow(1),
+                                glassesExtensions = { null },
+                            )
+                        }
                     catalog.reconcile(entries.associateBy { it.key }, mapOf("a" to " Alpha ", "b" to " Beta "))
                     ServiceNotifications(
                         catalog,
@@ -110,7 +118,6 @@ class ConcurrentServiceCatalogTest {
                     }
                     entries.forEach { entry ->
                         WebShellScreen(
-                            voiceConnected = false,
                             visible = entry === entries.first(),
                             reloadToken = 0,
                             serviceSession = entry,
@@ -237,7 +244,14 @@ class ConcurrentServiceCatalogTest {
                 lateinit var scope: CoroutineScope
                 composeRule.setContent {
                     scope = rememberCoroutineScope()
-                    catalog = remember { ServiceCatalog(scope, glassesExtensions = { null }) }
+                    catalog =
+                        remember {
+                            ServiceCatalog(
+                                scope,
+                                uses = MutableStateFlow(1),
+                                glassesExtensions = { null },
+                            )
+                        }
                     catalog.reconcile(entries.associateBy { it.key }, mapOf("a" to "Alpha", "b" to "Beta"))
                     DisposableEffect(catalog) {
                         val job = scope.launch { catalog.notifications.collect { notifications += it } }
@@ -255,7 +269,6 @@ class ConcurrentServiceCatalogTest {
                                 .value.webViewGeneration,
                         ) {
                             WebShellScreen(
-                                voiceConnected = false,
                                 visible = entry === selected,
                                 reloadToken = 0,
                                 serviceSession = entry,
@@ -403,7 +416,8 @@ class ConcurrentServiceCatalogTest {
             val notifications = CopyOnWriteArrayList<CatalogNotification>()
             composeRule.setContent {
                 val scope = rememberCoroutineScope()
-                catalog = remember { ServiceCatalog(scope, glassesExtensions = { null }) }
+                catalog =
+                    remember { ServiceCatalog(scope, uses = MutableStateFlow(1), glassesExtensions = { null }) }
                 catalog.reconcile(mapOf(entry.key to entry), emptyMap())
                 DisposableEffect(catalog) {
                     val job = scope.launch { catalog.notifications.collect { notifications += it } }
@@ -414,7 +428,6 @@ class ConcurrentServiceCatalogTest {
                     }
                 }
                 WebShellScreen(
-                    voiceConnected = false,
                     reloadToken = 0,
                     serviceSession = entry,
                     onAuthInvalidated = {},
@@ -447,14 +460,15 @@ class ConcurrentServiceCatalogTest {
             lateinit var catalog: ServiceCatalog
             composeRule.setContent {
                 val scope = rememberCoroutineScope()
-                catalog = remember { ServiceCatalog(scope, glassesExtensions = { null }) }
+                catalog =
+                    remember { ServiceCatalog(scope, uses = MutableStateFlow(1), glassesExtensions = { null }) }
                 catalog.reconcile(mapOf(entry.key to entry), emptyMap())
                 DisposableEffect(catalog) {
                     onDispose {
                         entry.close()
                     }
                 }
-                WebShellScreen(voiceConnected = false, reloadToken = 0, serviceSession = entry, onAuthInvalidated = {})
+                WebShellScreen(reloadToken = 0, serviceSession = entry, onAuthInvalidated = {})
             }
             composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
                 catalog.state.value[entry.key]?.readiness ==
@@ -514,7 +528,8 @@ class ConcurrentServiceCatalogTest {
             lateinit var catalog: ServiceCatalog
             composeRule.setContent {
                 val scope = rememberCoroutineScope()
-                catalog = remember { ServiceCatalog(scope, glassesExtensions = { null }) }
+                catalog =
+                    remember { ServiceCatalog(scope, uses = MutableStateFlow(1), glassesExtensions = { null }) }
                 catalog.reconcile(mapOf(entry.key to entry), emptyMap())
                 DisposableEffect(catalog) {
                     onDispose {
@@ -523,7 +538,6 @@ class ConcurrentServiceCatalogTest {
                     }
                 }
                 WebShellScreen(
-                    voiceConnected = false,
                     reloadToken = 0,
                     serviceSession = entry,
                     onAuthInvalidated = {},

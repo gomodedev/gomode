@@ -7,6 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -57,6 +61,7 @@ class ShellRecoveryStripTest {
             .onNodeWithTag("gomode-shell-local-network-hint")
             .assertTextEquals("Allow Nearby devices to reach this service on your local network.")
             .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .performClick()
         assertEquals(1, appSettingsOpened)
     }
@@ -167,7 +172,7 @@ class ShellRecoveryStripTest {
             .assertTextEquals("VOICE_BRIDGE_UNAVAILABLE: bridge restarting\nAnfrage-ID: req-7")
     }
 
-    // Only a failure that may clear by itself or on Retry promises voice back.
+    // Only a failure that waiting may clear promises voice back.
     @Test
     fun theVoiceLineWaitsOnlyForACauseThatCanRecover() {
         val recovery = mutableStateOf(failure(localNetworkHint = false))

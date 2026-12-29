@@ -9,6 +9,6 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `ServiceMonitorTest.kt`: Tests advertised resource isolation, ordered reconciliation, stream recovery, and native alert ownership.
 - `ServiceNotificationPublisherTest.kt`: Tests source-specific notification intents, same-origin destinations, and authoritative alert reconciliation.
 - `ServiceResourcesTest.kt`: Verifies opaque server resource contents, private ordering, and bounded model outcomes.
-- `ServiceRetryTest.kt`: Tests how the waits between attempts to reach a service grow by the kind of failure, and which failures log.
+- `ServiceRetryTest.kt`: Tests how the waits between attempts to reach a service grow and end early, and which failures log.
 - `ServiceSettingsClientTest.kt`: Unit tests for Go Mode service settings fetching and compatibility validation.
 - `VoiceTokenClientTest.kt`: Tests host-issued scoped voice token retrieval for standalone gateway sessions.

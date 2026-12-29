@@ -35,7 +35,7 @@ class FrontendPreparationBridgeTest {
             server.start()
             val entry = ServiceShellSession(ServiceShellKey("prepared", server.url("/").toString())) {}
             compose.setContent {
-                WebShellScreen(voiceConnected = false, reloadToken = 0, serviceSession = entry, onAuthInvalidated = {})
+                WebShellScreen(reloadToken = 0, serviceSession = entry, onAuthInvalidated = {})
             }
             lateinit var view: WebView
             compose.runOnIdle { view = entry.page(compose.activity).webView }
@@ -145,7 +145,7 @@ class FrontendPreparationBridgeTest {
             server.start()
             val entry = ServiceShellSession(ServiceShellKey("prepared", server.url("/").toString())) {}
             compose.setContent {
-                WebShellScreen(voiceConnected = false, reloadToken = 0, serviceSession = entry, onAuthInvalidated = {})
+                WebShellScreen(reloadToken = 0, serviceSession = entry, onAuthInvalidated = {})
             }
             lateinit var view: WebView
             compose.runOnIdle { view = entry.page(compose.activity).webView }
@@ -185,7 +185,6 @@ class FrontendPreparationBridgeTest {
                 val entry = ServiceShellSession(ServiceShellKey("prepared", server.url("/").toString())) {}
                 compose.setContent {
                     WebShellScreen(
-                        voiceConnected = false,
                         reloadToken = 0,
                         serviceSession = entry,
                         onAuthInvalidated = {},

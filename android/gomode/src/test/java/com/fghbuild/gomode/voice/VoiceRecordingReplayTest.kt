@@ -46,6 +46,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -122,7 +123,7 @@ class VoiceRecordingReplayTest(
 
         // Publishes settings on the paused main looper, which the test runs, until the host ends.
         val repository = SettingsRepository(MemoryPreferences(), hostScope)
-        val catalog = ServiceCatalog(hostScope, glassesExtensions = { null })
+        val catalog = ServiceCatalog(hostScope, uses = MutableStateFlow(1), glassesExtensions = { null })
         val speech = FakeSpeech()
         val sockets = mutableListOf<FakeWebSocket>()
         val listeners = mutableListOf<WebSocketListener>()

@@ -26,7 +26,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,7 +35,6 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -94,6 +92,9 @@ enum class ServiceMonitorPurpose {
 
 class ServiceMonitor(
     private val scope: CoroutineScope,
+    // Both pace and name the retries; see ServiceRetry.
+    private val serviceID: String,
+    private val uses: StateFlow<Int>,
     private val sessionID: String? = null,
     private val purpose: ServiceMonitorPurpose = ServiceMonitorPurpose.BACKGROUND_ALERTS,
     private val clientFactory: (endpointURL: String, protocolVersion: String) -> ServiceResourceClient,
@@ -141,12 +142,12 @@ class ServiceMonitor(
             }
         val endpointURL = resolveServiceURL(serviceURL, group.endpoint)
         val client = clientFactory(endpointURL, group.protocolVersion)
-        val retry = ServiceRetry("Resource monitoring")
+        val retry = ServiceRetry("Resource monitoring", serviceID, uses)
         // By URI, across the streams that reconnect while a resource keeps failing.
         val readRetries = mutableMapOf<String, ServiceRetry>()
         while (true) {
             try {
-                when (val result = monitorOnce(client, readRetries)) {
+                when (val result = monitorOnce(client, retry, readRetries)) {
                     MonitorRunResult.Static,
                     -> {
                         return
@@ -162,7 +163,7 @@ class ServiceMonitor(
                         // closes streams immediately keeps escalating, so a flapping endpoint cannot spin at the
                         // base delay.
                         if (result.delivered) retry.succeeded()
-                        delay(retry.delayAfter(null))
+                        retry.awaitNext(null)
                     }
                 }
             } catch (e: CancellationException) {
@@ -170,13 +171,14 @@ class ServiceMonitor(
             } catch (e: Exception) {
                 val failure = e.describeServiceFailure()
                 _state.value = ServiceMonitorState(retryReason = failure)
-                delay(retry.delayAfter(failure))
+                retry.awaitNext(failure)
             }
         }
     }
 
     private suspend fun monitorOnce(
         client: ServiceResourceClient,
+        retry: ServiceRetry,
         readRetries: MutableMap<String, ServiceRetry>,
     ): MonitorRunResult =
         coroutineScope {
@@ -197,45 +199,46 @@ class ServiceMonitor(
                 if (reads[uri]?.isActive == true) return
                 reads[uri] =
                     launch {
-                        val retry = readRetries.getOrPut(uri) { ServiceRetry("Resource read") }
+                        val readRetry = readRetries.getOrPut(uri) { ServiceRetry("Resource read", serviceID, uses) }
                         do {
                             val publish = dirty.remove(uri) == true
                             val failure = refreshResource(client, plan, uri, publish)
                             if (failure == null) {
-                                retry.succeeded()
+                                readRetry.succeeded()
                             } else {
                                 dirty[uri] = dirty[uri] == true || publish
-                                // An invalidation retries early, but never before the server's Retry-After.
-                                val description = failure.describeServiceFailure()
-                                val retryDelayMs = retry.delayAfter(description)
-                                if (description.server?.retryAfterSeconds != null) {
-                                    delay(retryDelayMs)
-                                } else {
-                                    val wakeup = CompletableDeferred<Unit>()
-                                    retryWakeups[uri] = wakeup
-                                    try {
-                                        withTimeoutOrNull(retryDelayMs) { wakeup.await() }
-                                    } finally {
-                                        if (retryWakeups[uri] === wakeup) retryWakeups.remove(uri)
-                                    }
+                                val wakeup = CompletableDeferred<Unit>()
+                                retryWakeups[uri] = wakeup
+                                try {
+                                    readRetry.awaitNext(failure.describeServiceFailure(), invalidated = wakeup)
+                                } finally {
+                                    if (retryWakeups[uri] === wakeup) retryWakeups.remove(uri)
                                 }
                             }
                         } while (dirty.containsKey(uri))
                     }
             }
             plan.resourceURIs.forEach { refresh(it, publishEvents = false) }
+            val initialReads = reads.values.toList()
             if (filter == null) {
-                reads.values.toList().joinAll()
+                initialReads.joinAll()
+                retry.recovered()
                 return@coroutineScope MonitorRunResult.Static
             }
             val initial = InitialStateWindow()
-            var delivered = false
+            val delivered = CompletableDeferred<Unit>()
+            val recovery =
+                launch {
+                    delivered.await()
+                    initialReads.joinAll()
+                    retry.recovered()
+                }
             var reconfigure = false
             try {
                 client
                     .listenSubscriptions(filter, sessionID)
                     .takeWhile { notification ->
-                        delivered = true
+                        delivered.complete(Unit)
                         if (notification.method == NotificationMethod.ResourcesListChanged) {
                             val next = monitoringPlan(client.listResources(sessionID))
                             if (next != plan) {
@@ -268,10 +271,11 @@ class ServiceMonitor(
                         true
                     }.collect { }
             } finally {
+                recovery.cancel()
                 reads.values.forEach { it.cancel() }
                 reads.values.toList().joinAll()
             }
-            if (reconfigure) MonitorRunResult.Reconfigure else MonitorRunResult.Retry(delivered)
+            if (reconfigure) MonitorRunResult.Reconfigure else MonitorRunResult.Retry(delivered.isCompleted)
         }
 
     private fun acceptDiscovery(plan: ServiceMonitoringPlan) {

@@ -14,6 +14,12 @@
   first connection failed and took 6 to 10 seconds.
 - A server address being typed in Settings is still there, unsaved, after a call, a notification, the screen lock, or
   voice started from the glasses closes Settings. Before, it was lost, or saved half-typed when voice started.
-- The Android app waits up to 10 minutes between attempts to reach a server whose MCP endpoint answers 404, instead of
-  30 seconds, and as long as a server's `Retry-After` asks. Reloading the page, Retry in Settings, a network change, and
-  starting voice still try at once.
+- The Android app waits up to 10 minutes between attempts to reach a server whose MCP endpoint answers 404, and any
+  failing server while the app is closed or the screen is off and voice is not connected, instead of 30 seconds. An
+  alert from a server that was down can therefore arrive up to 10 minutes after it returns. A server's `Retry-After` is
+  honored. Opening Go Mode, starting voice, reloading the page, Retry in Settings, and a network change try at once.
+- The Android app offers Retry for a server whose certificate is not trusted or whose version does not work with Go
+  Mode, so that fixing the server no longer needs a restart of the app.
+- TalkBack announces the local network permission link as a button.
+- Hosted pages still see voice as connected after Go Mode opens during voice started from the glasses. Before,
+  `nativeVoiceConnected` turned false.

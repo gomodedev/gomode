@@ -123,7 +123,6 @@ class DiscardedPageRebuildTest {
         ActivityScenario.launch(ComponentActivity::class.java).onActivity {
             it.setContent {
                 WebShellScreen(
-                    voiceConnected = false,
                     reloadToken = 0,
                     serviceSession = entry,
                     onAuthInvalidated = {},

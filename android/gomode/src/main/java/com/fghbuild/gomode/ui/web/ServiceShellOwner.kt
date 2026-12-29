@@ -39,6 +39,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -48,6 +49,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -56,6 +58,9 @@ private const val LOW_MEMORY_LIVE_PAGE_CAP = 1
 private const val MIB = 1024 * 1024
 
 internal enum class ServiceCallStage { PAGE, SIGN_IN, TOOLS, FRONTEND }
+
+/** Who holds a voice session. The shell also reports the call's session, which it shows. */
+internal enum class VoiceOwner { CALL, GLASSES, SHELL }
 
 // What shows that a failed page may now load.
 private data class Evidence(
@@ -79,7 +84,14 @@ internal class ServiceShellOwner(
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val registry = ServiceShellRegistry()
-    val catalog = ServiceCatalog(scope, glassesExtensions)
+    private val application = context.applicationContext as GoModeApplication
+    private val voiceOwners = MutableStateFlow(emptySet<VoiceOwner>())
+
+    // The ways Go Mode is in use, which pace the retries of failed services; see ServiceRetry.
+    private val uses =
+        combine(application.activityStarted, voiceOwners) { started, owners -> owners.size + if (started) 1 else 0 }
+            .stateIn(scope, SharingStarted.Eagerly, if (application.activityStarted.value) 1 else 0)
+    val catalog = ServiceCatalog(scope, uses, glassesExtensions)
 
     /**
      * What the user typed in Settings and has not saved. A call, a notification, a voice start, or the lock can
@@ -100,7 +112,7 @@ internal class ServiceShellOwner(
     val network: StateFlow<Network?> get() = networkMonitor.network
 
     // A grant of local network access unblocks every connection it held, like a new route.
-    private val localNetworkAccess = (context.applicationContext as GoModeApplication).localNetworkAccess
+    private val localNetworkAccess = application.localNetworkAccess
     private val localNetworkGranted = localNetworkAccess.granted
     private val activityManager = context.getSystemService(ActivityManager::class.java)
 
@@ -251,14 +263,16 @@ internal class ServiceShellOwner(
                         previousReload = reload
                         entry.updateBootstrap(ServiceBootstrapState.Unvalidated())
                         // DNS and sockets can fail briefly at process start or route handover.
-                        val retry = ServiceRetry("Service settings fetch")
+                        val retry = ServiceRetry("Service settings fetch", entry.key.serviceID, uses)
                         while (true) {
                             val fetched = fetchBootstrapState(entry.key.url, settingsClient)
                             entry.updateBootstrap(fetched)
                             val failure = fetched.failure ?: break
-                            val waitMs = retry.delayAfter(failure)
-                            if ((fetched as? ServiceBootstrapState.Unvalidated)?.transient != true) break
-                            delay(waitMs)
+                            if ((fetched as? ServiceBootstrapState.Unvalidated)?.transient != true) {
+                                retry.logFailure(failure)
+                                break
+                            }
+                            retry.awaitNext(failure)
                         }
                     }
                 }
@@ -410,9 +424,14 @@ internal class ServiceShellOwner(
             }
     }
 
-    fun setVoiceConnected(connected: Boolean) {
-        GoModeHostBridge.setVoiceConnected(connected)
-        entries.values.forEach { it.setVoiceConnected(connected) }
+    /** Records whether the voice of [owner] is connected, and tells the pages whether any owner's is. */
+    fun setVoiceConnected(
+        owner: VoiceOwner,
+        connected: Boolean,
+    ) {
+        voiceOwners.update { if (connected) it + owner else it - owner }
+        GoModeHostBridge.setVoiceConnected(voiceOwners.value.isNotEmpty())
+        entries.values.forEach { it.notifyVoiceChange() }
     }
 
     override fun close() {

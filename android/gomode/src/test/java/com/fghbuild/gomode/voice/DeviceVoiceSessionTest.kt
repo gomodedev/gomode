@@ -1093,7 +1093,8 @@ class DeviceVoiceSessionTest {
                                 completeFrontendPreparation(entry)
                             }
                     }
-                val catalog = ServiceCatalog(backgroundScope, glassesExtensions = { null })
+                val catalog =
+                    ServiceCatalog(backgroundScope, uses = MutableStateFlow(1), glassesExtensions = { null })
                 val owner =
                     VoiceConversation(
                         repository,
@@ -3594,7 +3595,15 @@ class DeviceVoiceSessionTest {
     ) = VoiceConversation(
         settingsRepo,
         ServiceSettingsClient(),
-        ServiceCatalog(kotlinx.coroutines.CoroutineScope(Dispatchers.Main), glassesExtensions = { null }),
+        ServiceCatalog(
+            kotlinx.coroutines.CoroutineScope(
+                Dispatchers.Main,
+            ),
+            uses = MutableStateFlow(1),
+            glassesExtensions = {
+                null
+            },
+        ),
         PhoneNotifications(),
     ) { entries }
 
@@ -3662,7 +3671,7 @@ class DeviceVoiceSessionTest {
             val key = ServiceShellKey(serviceID, url)
             page = readyPage(key, bearer)
             val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main)
-            val catalog = ServiceCatalog(scope, glassesExtensions = { null })
+            val catalog = ServiceCatalog(scope, uses = MutableStateFlow(1), glassesExtensions = { null })
             cleanup += { catalog.close() }
             cleanup += { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
             conversation =

@@ -263,20 +263,15 @@ internal fun retryAfterSeconds(
     return maxOf(1, ms / 1_000 + if (ms % 1_000 > 0) 1 else 0)
 }
 
-// TODO: Offer Retry for CERTIFICATE and INCOMPATIBLE: the service's owner can renew a certificate or update the
-// service without any change on the phone, and today only a restart or a Settings change loads it again.
-
 /**
- * Whether a retry of a service request that failed this way can succeed with no change in Go Mode: the server may
- * come up, recover, or let the user sign in again. The other causes clear only after a change elsewhere: the network
- * returns (Go Mode then retries by itself), the address or service changes in Settings, or Go Mode, the service, or
- * Android System WebView updates.
+ * Whether a retry of a service request that failed this way can succeed with no change on the phone: the server may
+ * come up, recover, or let the user sign in again, or its owner may renew its certificate or update it. The other
+ * causes clear only after a change elsewhere: the network returns (Go Mode then retries by itself), the address or
+ * service changes in Settings, or Android System WebView updates.
  */
 internal val ErrorCause.retry: Boolean
     get() =
         when (this) {
-            ErrorCause.CERTIFICATE,
-            ErrorCause.INCOMPATIBLE,
             ErrorCause.INVALID_ADDRESS,
             ErrorCause.NO_VOICE,
             ErrorCause.OFFLINE,
@@ -288,5 +283,11 @@ internal val ErrorCause.retry: Boolean
             else -> true
         }
 
-/** Whether the failure may clear with no change in Settings or an update: a retry, or the network returning. */
-internal val ErrorCause.recovers: Boolean get() = retry || this == ErrorCause.OFFLINE
+/** Whether waiting may clear the failure. A certificate or a version waits for the server's owner, or an update. */
+internal val ErrorCause.recovers: Boolean
+    get() =
+        when (this) {
+            ErrorCause.CERTIFICATE, ErrorCause.INCOMPATIBLE -> false
+            ErrorCause.OFFLINE -> true
+            else -> retry
+        }

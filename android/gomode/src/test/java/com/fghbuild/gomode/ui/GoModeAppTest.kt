@@ -162,7 +162,7 @@ class GoModeAppTest {
             ShellRecoveryState(
                 summary = page.serviceText(),
                 failure = page,
-                retryTarget = null,
+                retryTarget = ShellRecoveryRetryTarget.WEB,
                 pageFailed = true,
             ),
             shellRecoveryState(state, networkAvailable = true, localNetworkHint = true),
@@ -173,12 +173,15 @@ class GoModeAppTest {
         assertEquals(false, bootstrap?.pageFailed)
     }
 
-    // Retry shows only where it can succeed: not for a fix in Settings, an update, or a network Go Mode awaits.
+    // Retry shows only where it can succeed: not for a fix in Settings, a WebView update, or a network Go Mode awaits.
     @Test
     fun retryShowsOnlyForACauseARetryCanClear() {
         val cases =
             listOf(
-                ServiceBootstrapState.Error(ErrorDescription(ErrorCause.INCOMPATIBLE)) to null,
+                ServiceBootstrapState.Error(ErrorDescription(ErrorCause.INCOMPATIBLE)) to
+                    ShellRecoveryRetryTarget.BOOTSTRAP,
+                ServiceBootstrapState.Unvalidated(ErrorDescription(ErrorCause.CERTIFICATE)) to
+                    ShellRecoveryRetryTarget.BOOTSTRAP,
                 ServiceBootstrapState.Error(ErrorDescription(ErrorCause.INVALID_ADDRESS)) to null,
                 ServiceBootstrapState.Unvalidated(ErrorDescription(ErrorCause.SERVER, "HTTP 503")) to
                     ShellRecoveryRetryTarget.BOOTSTRAP,

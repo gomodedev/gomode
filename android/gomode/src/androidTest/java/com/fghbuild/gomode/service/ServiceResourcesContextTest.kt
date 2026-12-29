@@ -4,6 +4,7 @@ package com.fghbuild.gomode.service
 import com.fghbuild.gomode.voice.McpClient
 import com.fghbuild.gomode.voice.gatewaySessionSetup
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -103,6 +104,8 @@ class ServiceResourcesContextTest {
                 val monitor =
                     ServiceMonitor(
                         backgroundScope,
+                        "service",
+                        MutableStateFlow(1),
                         "native-conversation",
                         ServiceMonitorPurpose.CONVERSATION_CONTEXT,
                     ) { endpoint, protocol ->

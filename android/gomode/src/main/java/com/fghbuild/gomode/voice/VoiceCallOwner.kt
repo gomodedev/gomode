@@ -61,6 +61,7 @@ import com.fghbuild.gomode.glasses.followCallOnGlasses
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.ui.web.ServiceCallStage
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
+import com.fghbuild.gomode.ui.web.VoiceOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -689,7 +690,7 @@ internal class VoiceCallOwner(
             return
         }
         checkCurrent(current, next)
-        pages.setVoiceConnected(true)
+        pages.setVoiceConnected(VoiceOwner.CALL, true)
         mutableState.value = mutableState.value.copy(status = VoiceCallStatus.CONNECTED)
         next.timing.finish(VoiceStartupOutcome.CONNECTED)
     }
@@ -823,7 +824,7 @@ internal class VoiceCallOwner(
         finished?.call?.close()
         callScreen.dismiss()
         foreground.stop()
-        if (lazyPages.isInitialized()) pages.setVoiceConnected(false)
+        if (lazyPages.isInitialized()) pages.setVoiceConnected(VoiceOwner.CALL, false)
         // IDLE finishes the native Activity immediately. A failed startup must
         // publish FAILED directly so its failure cause remains visible.
         mutableState.value = finalState

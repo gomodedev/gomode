@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -68,6 +69,7 @@ class VoiceForegroundLeaseTest {
                             ServiceSettingsClient(),
                             ServiceCatalog(
                                 CoroutineScope(SupervisorJob() + Dispatchers.Main),
+                                uses = MutableStateFlow(1),
                                 glassesExtensions = { null },
                             ),
                             PhoneNotifications(),

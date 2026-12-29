@@ -52,7 +52,6 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -114,9 +113,11 @@ internal data class CatalogNotification(
 
 // Activity/Main-thread owner. Each participant has a cancellable discovery worker and resource monitor.
 // Selection is absent: shared gateway conversations use this catalog independently of visible-page focus.
+// uses paces the retries of failed services; see ServiceRetry.
 // glassesExtensions supplies the glasses extensions, display and input, that each participant's MCP requests declare.
 internal class ServiceCatalog(
     parentScope: CoroutineScope,
+    private val uses: StateFlow<Int>,
     val glassesExtensions: () -> ClientExtensions?,
 ) {
     private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
@@ -267,6 +268,8 @@ internal class ServiceCatalog(
                                     val monitor =
                                         ServiceMonitor(
                                             this,
+                                            key.serviceID,
+                                            uses,
                                             sessionID,
                                             ServiceMonitorPurpose.CONVERSATION_CONTEXT,
                                         ) { _, _ -> mcp.client }
@@ -668,7 +671,7 @@ internal class ServiceCatalog(
             identity: ParticipantIdentity,
             ready: ServiceBootstrapState.Ready,
         ) {
-            val discoveryRetry = ServiceRetry("Service discovery")
+            val discoveryRetry = ServiceRetry("Service discovery", entry.key.serviceID, uses)
             while (true) {
                 status = ServiceReadiness.CONNECTING
                 publish()
@@ -690,6 +693,7 @@ internal class ServiceCatalog(
                     error = null
                     status = ServiceReadiness.READY
                     publish()
+                    Log.i(TAG, "Connected to ${entry.key.serviceID} with ${mcp?.tools.orEmpty().size} tools")
                     if (mcp?.capabilities?.resources == null) {
                         alertsRevoked = false
                         monitoring = ServiceMonitorState(activeNotifications = emptyList())
@@ -697,7 +701,7 @@ internal class ServiceCatalog(
                         awaitCancellation()
                     }
                     coroutineScope {
-                        val monitor = ServiceMonitor(this) { _, _ -> mcp.client }
+                        val monitor = ServiceMonitor(this, entry.key.serviceID, uses) { _, _ -> mcp.client }
                         try {
                             monitor.start(entry.key.url, ready.settings)
                             monitor.state.collect { value ->
@@ -735,7 +739,7 @@ internal class ServiceCatalog(
                     val failure = e.describeServiceFailure()
                     error = failure
                     publish()
-                    delay(discoveryRetry.delayAfter(failure))
+                    discoveryRetry.awaitNext(failure)
                 }
             }
         }

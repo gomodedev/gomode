@@ -78,6 +78,7 @@ import com.fghbuild.gomode.glasses.actOnCall
 import com.fghbuild.gomode.glasses.followCallOnGlasses
 import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
+import com.fghbuild.gomode.ui.web.VoiceOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -261,7 +262,7 @@ internal class GlassesVoiceOwner(
                         return@launch
                     }
                     Log.i(GLASSES_LOG_TAG, "Glasses voice connected")
-                    pages.setVoiceConnected(true)
+                    pages.setVoiceConnected(VoiceOwner.GLASSES, true)
                     // Ends when the session ends, or when voice stops hearing the glasses.
                     combine(voice.state, audioInput.source) { state, source ->
                         !state.started || source !is VoiceAudioSource.Stream
@@ -281,7 +282,7 @@ internal class GlassesVoiceOwner(
                     mutableSession.value?.close()
                     mutableSession.value = null
                     chimes.startAbandoned(startChime)
-                    pages.setVoiceConnected(false)
+                    pages.setVoiceConnected(VoiceOwner.GLASSES, false)
                     if (attempt === self) attempt = null
                     Log.i(GLASSES_LOG_TAG, "Glasses voice ended")
                 }

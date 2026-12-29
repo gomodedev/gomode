@@ -75,7 +75,7 @@ class SpeechTextFilterSessionTest {
             repository.settings.first { it.activeServiceId == id && it.voiceSetup.deviceSpeech }
             val fixtures = CoroutineScope(SupervisorJob() + Dispatchers.Main)
             val page = withContext(Dispatchers.Main) { readyPage(ServiceShellKey(id, url)) }
-            val catalog = ServiceCatalog(fixtures, glassesExtensions = { null })
+            val catalog = ServiceCatalog(fixtures, uses = MutableStateFlow(1), glassesExtensions = { null })
             val speech = RecordingSpeech()
             val socket = ControlledSocket()
             var ready = CompletableDeferred<WebSocketListener>()

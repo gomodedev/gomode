@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
@@ -116,9 +117,9 @@ internal fun LocalNetworkHint(
         if (onOpenAppSettings == null) {
             Modifier
         } else {
-            // TODO: Pass role = Role.Button, or expose the action words as a LinkAnnotation, so that TalkBack
-            // announces the line as an action and not as plain text.
-            Modifier.heightIn(min = 48.dp).clickable(onClickLabel = action, onClick = onOpenAppSettings)
+            Modifier
+                .heightIn(min = 48.dp)
+                .clickable(onClickLabel = action, role = Role.Button, onClick = onOpenAppSettings)
         }
     Box(modifier.then(target), contentAlignment = Alignment.CenterStart) {
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)

@@ -1823,7 +1823,7 @@ class VoiceSessionLifecycleTest {
     ): VoiceSession {
         val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
         val registry = ServiceShellRegistry()
-        val catalog = ServiceCatalog(scope, glassesExtensions = { null })
+        val catalog = ServiceCatalog(scope, uses = MutableStateFlow(1), glassesExtensions = { null })
         cleanup += { scope.cancel() }
         cleanup += registry::close
         cleanup += catalog::close

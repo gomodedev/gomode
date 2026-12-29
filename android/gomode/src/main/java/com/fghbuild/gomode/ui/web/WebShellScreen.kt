@@ -71,7 +71,6 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun WebShellScreen(
-    voiceConnected: Boolean,
     visible: Boolean = true,
     // False hides the spinner while the shell states why the page cannot load.
     showLoading: Boolean = true,
@@ -139,7 +138,6 @@ internal fun WebShellScreen(
         }
     }
     LaunchedEffect(page, reloadToken) { page.load(reloadToken) }
-    LaunchedEffect(page, voiceConnected) { page.setVoiceConnected(voiceConnected) }
     BackHandler(enabled = visible && !page.rendererLost) { page.goBack() }
     if (!visible || page.rendererLost) return
     Box(Modifier.fillMaxSize().statusBarsPadding().testTag("gomode-web-shell")) {
@@ -758,9 +756,9 @@ internal class ServiceWebPage(
         }
     }
 
-    fun setVoiceConnected(connected: Boolean) {
+    /** Makes the page read isVoiceConnected again. */
+    fun notifyVoiceChange() {
         if (closed || rendererLost) return
-        GoModeHostBridge.setVoiceConnected(connected)
         webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('gomodevoicechange'))", null)
     }
 
