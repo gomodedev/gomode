@@ -43,21 +43,19 @@ Clone sources into a fresh directory and run Python against them only with `pyth
 
 ## Custom firmware
 
-`scripts/g2_cfw.py` builds and flashes the custom firmware of the pinned
-[g2flash](https://github.com/jimrandomh/g2flash), which reports `Faceclaw/45`. Each session
-reads the settings of the right arm; a `Faceclaw/<n>` revision of 45 or more makes it
+`scripts/g2_cfw.py` builds and flashes the custom firmware of the
+[g2flash fork](https://github.com/maruel/g2flash) commit it pins, which reports
+`Faceclaw/45`. Each session reads the settings of the right arm; a `Faceclaw/<n>` revision of 45 or more makes it
 `G2Firmware.Faceclaw`, and anything else, or no answer, keeps the stock page. On Faceclaw
 firmware the session draws text and images on the whole 640×480 panel through the private
-stream; the stock page stays open only to capture input. No pair on custom firmware has run
-it yet: its `TODO(hardware)` notes in `G2Session`, `G2Panel`, and `G2EvenHub` list what to
-check. Bump `G2Firmware.MIN_FACECLAW_REVISION` when a needed contract arrives in a later
-revision, and the g2flash pin in `scripts/g2_cfw.py` with it.
+stream; the stock page stays open only to capture input. Bump
+`G2Firmware.MIN_FACECLAW_REVISION` when a needed contract arrives in a later revision, and the g2flash pin in `scripts/g2_cfw.py` with it.
 
 ## Hardware questions
 
-No pair was available when this module was written. Each open question that only a
-real pair can answer is a `TODO(hardware)` beside the code it would change; resolve them
-during the G2 hardware acceptance and delete each TODO with its answer.
+A pair on 2.3.0.24 with `Faceclaw/45` has run this module; comments beside the code record what
+it did. Each question that only a real pair can still answer is a `TODO(hardware)` beside the
+code it would change; replace each TODO with its answer, naming the firmware that gave it.
 
 ## Test strategy
 

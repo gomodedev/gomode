@@ -248,8 +248,7 @@ in G2BatteryTest.kt from GlassesSessionCoreTest.kt.
 ------------------------------------------------------------------------------
 g2flash (jimrandomh/g2flash)
 https://github.com/jimrandomh/g2flash
-Commit c8fd8e85c77e8f378cce52029dd1225e4ab11caa, the commit that
-scripts/g2_cfw.py pins.
+Commit c8fd8e85c77e8f378cce52029dd1225e4ab11caa.
 
 The wire formats in G2Settings.kt, its wake lease and deferred wake included, G2CfwStream.kt,
 G2Panel.kt, G2EvenHub.kt, G2Sensors.kt, G2Buzzer.kt, G2Fade.kt, and the fake glasses in
