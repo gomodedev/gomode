@@ -97,8 +97,11 @@ internal fun SettingsScreen(
     val finish: (suspend () -> Unit) -> Unit = { action ->
         edits.finish(!active, action)
     }
-    DisposableEffect(edits) {
-        onDispose { edits.discardDrafts() }
+    val leave: (() -> Unit) -> Unit = { action ->
+        finish {
+            edits.discardDrafts()
+            action()
+        }
     }
     // Voice field problems show at their controls here, and in the voice panel once this screen closes.
     val voiceIssues = rememberVoiceIssues()
@@ -112,7 +115,7 @@ internal fun SettingsScreen(
             .collect { edits.save(!active, commitURL = false) }
     }
     val canGoBack = settings.activeServiceURL.isNotBlank()
-    BackHandler(enabled = canGoBack) { finish { onDone() } }
+    BackHandler(enabled = canGoBack) { leave(onDone) }
 
     Scaffold(
         topBar = {
@@ -121,7 +124,7 @@ internal fun SettingsScreen(
                 navigationIcon = {
                     if (canGoBack) {
                         IconButton(
-                            onClick = { finish { onDone() } },
+                            onClick = { leave(onDone) },
                             modifier = Modifier.testTag("gomode-settings-back"),
                         ) {
                             Icon(
@@ -156,7 +159,10 @@ internal fun SettingsScreen(
                 finish = finish,
                 commitURL = { scope.launch { edits.save(!active, commitURL = true) } },
                 onRetry = onRetryService,
-                onAdded = onDone,
+                onAdded = {
+                    edits.discardDrafts()
+                    onDone()
+                },
             )
             edits.error?.let {
                 Text(
@@ -261,7 +267,7 @@ internal fun SettingsScreen(
                 leadingContent = { Icon(painterResource(R.drawable.ic_bluetooth), contentDescription = null) },
                 trailingContent = {
                     IconButton(
-                        onClick = { finish { onOpenGlasses() } },
+                        onClick = { leave(onOpenGlasses) },
                         modifier = Modifier.testTag("gomode-manage-glasses"),
                     ) {
                         Icon(

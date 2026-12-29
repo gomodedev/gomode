@@ -101,6 +101,52 @@ class VoiceSettingsTest {
         settingsScope.cancel()
     }
 
+    // A call, a notification, and the lock all remove the screen without the user leaving it.
+    @Test
+    fun anInterruptedAddressIsThereAgainAndSavesOnlyWhenTheUserLeaves() {
+        val repository = SettingsRepository(MemoryPreferences(), settingsScope)
+        val id = runBlocking { repository.addService("Home", "https://home.example.net") }
+        val shown = mutableStateOf(true)
+        composeRule.setContent {
+            val settings by repository.settings.collectAsState()
+            val edits = rememberSettingsEdits(repository, settings)
+            GoModeTheme {
+                if (shown.value) {
+                    SettingsScreen(
+                        settings = settings,
+                        settingsRepository = repository,
+                        voiceSessionActive = false,
+                        onDone = { shown.value = false },
+                        onOpenGlasses = {},
+                        edits = edits,
+                        serviceSettings = null,
+                    )
+                }
+            }
+        }
+        val savedURL = {
+            repository.settings.value.services
+                .single()
+                .url
+        }
+        composeRule.onNodeWithTag("gomode-edit-service-$id").performScrollTo().performClick()
+        // A valid address that is still being typed.
+        composeRule.onNodeWithTag("gomode-service-url").performTextReplacement("https://new.example.co")
+        shown.value = false
+        composeRule.waitForIdle()
+        shown.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gomode-service-url").assertTextContains("https://new.example.co")
+        assertEquals("https://home.example.net", savedURL())
+
+        composeRule.onNodeWithTag("gomode-settings-back").performClick()
+        composeRule.waitUntil { !shown.value }
+        assertEquals("https://new.example.co", savedURL())
+        shown.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gomode-service-url").assertDoesNotExist()
+    }
+
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun serviceURLsUseTheFullWidthAndRetryStaysBesideStatusAtLargerTextSizes() {

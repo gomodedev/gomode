@@ -5,8 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.ServerTools
@@ -24,15 +22,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** SyncSettingsEdits keeps the saved values that [edits] compares its drafts with at those of [settings]. */
 @Composable
-internal fun rememberSettingsEdits(
-    repository: SettingsRepository,
+internal fun SyncSettingsEdits(
+    edits: SettingsEdits,
     settings: SettingsState,
-): SettingsEdits {
-    val scope = rememberCoroutineScope()
-    val edits = remember(repository) { SettingsEdits(repository, settings, scope) }
+) {
     LaunchedEffect(edits, settings.voiceLanguageTag, settings.loadState, settings.services) { edits.sync(settings) }
-    return edits
 }
 
 internal data class ServiceEdit(
@@ -54,12 +50,9 @@ internal class SettingsEdits(
 ) {
     private val mutex = Mutex()
     private var savedLanguage = initial.voiceLanguageTag
-    private var initialized = initial.loadState == SettingsLoadState.Ready
 
     var language by mutableStateOf(initial.voiceLanguageTag)
-    var service by mutableStateOf<ServiceEdit?>(
-        if (initialized && initial.services.isEmpty()) ServiceEdit(null, "", "") else null,
-    )
+    var service by mutableStateOf<ServiceEdit?>(null)
     var error by mutableStateOf<UserText?>(null)
         private set
     var services by mutableStateOf(initial.services)
@@ -79,14 +72,19 @@ internal class SettingsEdits(
     val normalizedLanguage: String?
         get() = runCatching { SettingsRepository.normalizeVoiceLanguageTag(language) }.getOrNull()
 
+    init {
+        sync(initial)
+    }
+
+    /** sync follows the saved [settings]. Without a server, Settings has none to edit and offers a new one. */
     fun sync(settings: SettingsState) {
-        if (!initialized && settings.loadState == SettingsLoadState.Ready) {
-            service = if (settings.services.isEmpty()) ServiceEdit(null, "", "") else null
-            initialized = true
-        }
         if (language == savedLanguage) language = settings.voiceLanguageTag
         savedLanguage = settings.voiceLanguageTag
         services = settings.services
+        val newService = service?.let { it.id == null } == true
+        if (settings.loadState == SettingsLoadState.Ready && services.isEmpty() && !newService) {
+            service = ServiceEdit(null, "", "")
+        }
     }
 
     fun editService(service: ServiceInstance?) {
@@ -94,10 +92,12 @@ internal class SettingsEdits(
         error = null
     }
 
+    /** discardDrafts drops what was typed and not saved. */
     fun discardDrafts() {
         service = null
         language = savedLanguage
         error = null
+        sync(repository.settings.value)
     }
 
     fun finish(
@@ -149,6 +149,7 @@ internal class SettingsEdits(
             val url = draft?.normalizedURL
             if (draft != null && draft.id == null && url != null && !aliasTaken && !urlTaken) {
                 val id = repository.addService(draft.label, url)
+                awaitSaved { state -> state.services.any { it.id == id } }
                 service = service?.copy(id = id)
                 true
             } else {
@@ -156,18 +157,13 @@ internal class SettingsEdits(
             }
         }
 
-    /** removeService deletes the saved service and opens a new draft when none remain. */
+    /** removeService deletes the saved service, with its draft. */
     suspend fun removeService(id: String): Boolean =
         persist {
-            val remaining =
-                repository.settings.value.services
-                    .count { it.id != id }
             repository.removeService(id)
-            if (remaining == 0) {
-                service = ServiceEdit(null, "", "")
-            } else if (service?.id == id) {
-                service = null
-            }
+            awaitSaved { state -> state.services.none { it.id == id } }
+            if (service?.id == id) service = null
+            sync(repository.settings.value)
             true
         }
 

@@ -200,4 +200,24 @@ class SettingsEditsTest {
             assertEquals(ServiceEdit(null, "", ""), edits.service)
             repository.settings.first { it.services.isEmpty() }
         }
+
+    // The drafts outlive the settings they started from, such as when tests clear the store.
+    @Test
+    fun aNewServerIsOfferedWheneverNoneIsSaved() =
+        runTest {
+            val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
+            val id = repository.addService("First", "https://example.test")
+            val edits = SettingsEdits(repository, repository.settings.first { it.activeServiceId == id }, this)
+            edits.editService(edits.services.single())
+            repository.removeService(id)
+            edits.sync(repository.settings.first { it.services.isEmpty() })
+            assertEquals(ServiceEdit(null, "", ""), edits.service)
+
+            // What the user types there stays until they leave, and the form is still there afterwards.
+            edits.service = edits.service?.copy(url = "https://new.example")
+            edits.sync(repository.settings.value)
+            assertEquals("https://new.example", edits.service?.url)
+            edits.discardDrafts()
+            assertEquals(ServiceEdit(null, "", ""), edits.service)
+        }
 }

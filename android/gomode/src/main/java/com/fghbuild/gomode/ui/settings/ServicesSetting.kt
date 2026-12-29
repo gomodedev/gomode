@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -241,14 +242,18 @@ private fun ServiceEditor(
                         null
                     }
                 }
+            // The field reports no focus as it appears, which must not commit an address that a call interrupted.
+            var urlFocused by remember { mutableStateOf(false) }
             OutlinedTextField(
                 value = draft.url,
                 onValueChange = { edits.service = edits.service?.copy(url = it) },
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .onFocusChanged { if (!it.isFocused) commitURL() }
-                        .testTag("gomode-service-url"),
+                        .onFocusChanged {
+                            if (urlFocused && !it.isFocused) commitURL()
+                            urlFocused = it.isFocused
+                        }.testTag("gomode-service-url"),
                 singleLine = true,
                 label = { Text(stringResource(R.string.settings_server_url)) },
                 isError = urlError != null,

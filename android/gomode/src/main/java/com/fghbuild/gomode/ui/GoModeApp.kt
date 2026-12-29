@@ -101,7 +101,7 @@ import com.fghbuild.gomode.ui.glasses.GlassesScreen
 import com.fghbuild.gomode.ui.settings.ServiceStatus
 import com.fghbuild.gomode.ui.settings.SettingsEdits
 import com.fghbuild.gomode.ui.settings.SettingsScreen
-import com.fghbuild.gomode.ui.settings.rememberSettingsEdits
+import com.fghbuild.gomode.ui.settings.SyncSettingsEdits
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.gomode.ui.web.ServiceShellSession
@@ -263,8 +263,8 @@ internal fun GoModeApp(
     val glassesState by glassesOwner.state.collectAsStateWithLifecycle()
 
     val settings = shellSnapshot.settings
-    // TODO: Preserve uncommitted service URL drafts when a call or notification opens another screen.
-    val settingsEdits = rememberSettingsEdits(settingsRepository, settings)
+    val settingsEdits = shellOwner.settingsEdits
+    SyncSettingsEdits(settingsEdits, settings)
     val settingsClient = remember { ServiceSettingsClient() }
     var activeNativeScreen by remember { mutableStateOf<NativeScreen?>(null) }
     LaunchedEffect(voiceCallState.identity, voiceCallState.status) {
@@ -324,15 +324,7 @@ internal fun GoModeApp(
         }
     val gatewayState by key(voiceConversation) { voiceConversation.state.collectAsStateWithLifecycle() }
     val languageModel = settings.voiceSetup.effectiveLanguageModel
-    val beforeVoiceServerSwitch: suspend () -> Unit =
-        remember(settingsEdits) {
-            {
-                if (!settingsEdits.save(voiceEnabled = false, commitURL = true)) {
-                    throw IOException("Unable to save settings")
-                }
-                activeNativeScreen = null
-            }
-        }
+    val beforeVoiceServerSwitch: suspend () -> Unit = remember { { activeNativeScreen = null } }
     val deviceSpeech = settings.voiceSetup.deviceSpeech
     val localSelection =
         remember(
@@ -677,8 +669,7 @@ internal fun GoModeApp(
     val voiceUnavailableNotice = stringResource(R.string.glasses_notice_voice_unavailable)
     val allowMicrophoneNotice = stringResource(R.string.glasses_notice_allow_microphone)
     val voiceOffNotice = stringResource(R.string.glasses_notice_voice_off)
-    // Starts voice, or says on the glasses why it cannot. Leaving Settings discards its drafts, so the callers
-    // save them first; see startVoiceWhenReady.
+    // Starts voice, or says on the glasses why it cannot. While Settings is open, startVoiceWhenReady calls it.
     val startVoice = {
         when {
             activeURL.isBlank() -> {
@@ -712,8 +703,8 @@ internal fun GoModeApp(
     val currentSettings by rememberUpdatedState(settings)
     val currentStartVoice by rememberUpdatedState(startVoice)
     val currentVoiceSession by rememberUpdatedState(manualVoiceSession)
-    // Closes Settings as its Back does, then starts voice. A saved language replaces the voice session and a
-    // saved address replaces the page, so it waits, at most VOICE_READY_TIMEOUT_MS, for the shell to show the
+    // Saves a typed language, which this voice start must use, closes Settings, then starts voice. A saved
+    // language replaces the voice session, so it waits, at most VOICE_READY_TIMEOUT_MS, for the shell to show the
     // saved settings. Opening Settings again meanwhile withdraws the request; another request changes nothing.
     var voiceStartPending by remember { mutableStateOf(false) }
     val startVoiceWhenReady: suspend () -> Unit = start@{
@@ -721,7 +712,7 @@ internal fun GoModeApp(
         voiceStartPending = true
         try {
             if (activeNativeScreen == NativeScreen.Settings) {
-                if (!settingsEdits.save(voiceEnabled = true, commitURL = true)) {
+                if (!settingsEdits.save(voiceEnabled = true, commitURL = false)) {
                     glassesOwner.notify(
                         (settingsEdits.error ?: userText(R.string.settings_failed_save)).resolve(resources),
                     )
@@ -852,12 +843,6 @@ internal fun GoModeApp(
             val cycleApp: () -> Unit = {
                 scope.launch {
                     try {
-                        if (!settingsEdits.save(!voiceSessionActive, commitURL = true)) {
-                            snackbarHostState.showSnackbar(
-                                (settingsEdits.error ?: userText(R.string.settings_failed_save)).resolve(resources),
-                            )
-                            return@launch
-                        }
                         activeNativeScreen = null
                         settingsRepository.cycleService()
                     } catch (e: IOException) {

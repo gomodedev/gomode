@@ -1,4 +1,4 @@
-// Owns retained service pages and their catalog across calls and Activity replacement.
+// Owns retained service pages, their catalog, and Settings' drafts across calls and Activity replacement.
 //
 // Only the shown page and the most recently shown stay live, LIVE_PAGE_CAP in all; the active
 // service's page ranks next to the shown one, so a call's target outlives a voice server switch in
@@ -28,6 +28,7 @@ import com.fghbuild.gomode.service.ServiceSettingsClient
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import com.fghbuild.gomode.ui.fetchBootstrapState
 import com.fghbuild.gomode.ui.mayBeLocalNetworkBlock
+import com.fghbuild.gomode.ui.settings.SettingsEdits
 import com.fghbuild.gomode.voice.voiceGatewayURL
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -83,6 +84,14 @@ internal class ServiceShellOwner(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val registry = ServiceShellRegistry()
     val catalog = ServiceCatalog(scope, glassesExtensions)
+
+    /**
+     * What the user typed in Settings and has not saved. A call, a notification, a voice start, or the lock can
+     * close Settings, and a call can replace the whole shell, so the drafts wait here for Settings to open again.
+     * Only what the user does in Settings saves an address, such as leaving its field or pressing Back, never an
+     * interruption: a half-typed address can be valid and name another server.
+     */
+    val settingsEdits = SettingsEdits(settingsRepository, settingsRepository.settings.value, scope)
     private val workers = mutableMapOf<ServiceShellSession, Job>()
     private val mutableState = MutableStateFlow(ServiceShellSnapshot(settingsRepository.settings.value))
     val state = mutableState.asStateFlow()

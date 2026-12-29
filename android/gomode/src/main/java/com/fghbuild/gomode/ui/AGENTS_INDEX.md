@@ -27,7 +27,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `web/FrontendPreparation.kt`: Owns document-bound frontend preparation and authenticated native voice-lifetime publication.
 - `web/FrontendVoiceTools.kt`: Origin-scoped frontend declarations and conversation-bound asynchronous WebView tool dispatch.
 - `web/ServiceBearerStore.kt`: Holds hosted-service auth signals in memory for native requests to the active service origin.
-- `web/ServiceShellOwner.kt`: Owns retained service pages and their catalog across calls and Activity replacement.
+- `web/ServiceShellOwner.kt`: Owns retained service pages, their catalog, and Settings' drafts across calls and Activity replacement.
 - `web/ServiceShellSession.kt`: Owns saved-service authentication, navigation, page generations, bootstrap, load, and frontend tools.
 - `web/WebMediaPermissions.kt`: Coordinates hosted camera and microphone access with Android runtime permissions.
 - `web/WebShellScreen.kt`: WebView shell with host state, origin-scoped auth, and frontend voice tools.

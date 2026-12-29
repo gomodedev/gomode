@@ -4,8 +4,12 @@ package com.fghbuild.gomode.voice
 import android.Manifest
 import android.app.NotificationManager
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -79,6 +83,7 @@ class GlassesGestureTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val repository = SettingsRepository(MemoryPreferences())
+    private var shellShown by mutableStateOf(true)
 
     // These glasses hold no link notification, so there is no Talk to point at. Voice hears the glasses, as it
     // does without a Bluetooth headset; hearing the phone, the gesture would start a call instead.
@@ -129,19 +134,27 @@ class GlassesGestureTest {
         }
 
     // The language typed just before the gesture replaces the voice session, so voice must start on the new one.
+    // The address, valid though half-typed, must not move that voice to another server, and must be there again in
+    // Settings, also after a call screen replaced the whole shell, as MainActivity does.
     @Test
-    fun aDoubleTapInSettingsSavesThemClosesThemAndStartsVoice() {
+    fun aDoubleTapInSettingsSavesTheLanguageKeepsTheAddressDraftAndStartsVoice() {
         InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
             context.packageName,
             Manifest.permission.RECORD_AUDIO,
         )
         withGoMode { firmware, fixture ->
             composeRule.onNodeWithContentDescription("Settings").performClick()
+            val service =
+                repository.settings.value.services
+                    .single()
+            composeRule.onNodeWithTag("gomode-edit-service-${service.id}").performScrollTo().performClick()
             composeRule.onNodeWithTag("gomode-voice-language").performScrollTo().performTextReplacement("fr-CA")
+            composeRule.onNodeWithTag("gomode-service-url").performTextReplacement("https://new.example.co")
             firmware.touch(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK)
             composeRule.waitUntil(TIMEOUT_MS) { fixture.setupMessages.isNotEmpty() }
             composeRule.onNodeWithTag("gomode-settings").assertDoesNotExist()
             assertEquals("fr-CA", repository.settings.value.voiceLanguageTag)
+            assertEquals(listOf(service), repository.settings.value.services)
             assertEquals(
                 "fr-CA",
                 fixture.setupMessages
@@ -149,6 +162,14 @@ class GlassesGestureTest {
                     .getJSONObject("voice")
                     .getString("language"),
             )
+            shellShown = false
+            composeRule.waitForIdle()
+            shellShown = true
+            composeRule.onNodeWithContentDescription("Settings").performClick()
+            composeRule
+                .onNodeWithTag("gomode-service-url")
+                .performScrollTo()
+                .assertTextContains("https://new.example.co")
         }
     }
 
@@ -292,7 +313,7 @@ class GlassesGestureTest {
             try {
                 composeRule.runOnUiThread { glasses.connect(GlassesDevice.EvenG2(PAIR)) }
                 withTimeout(TIMEOUT_MS) { glasses.state.first { it.link is GlassesLink.Connected } }
-                composeRule.setContent { GoModeTheme { GoModeApp(shellOwner, models, glasses) } }
+                composeRule.setContent { GoModeTheme { if (shellShown) GoModeApp(shellOwner, models, glasses) } }
                 if (service) {
                     composeRule.waitUntil(TIMEOUT_MS) {
                         composeRule
