@@ -220,15 +220,19 @@ android-e2e:
 	@uv run --locked python scripts/android_start_emulator.py --auto-reuse
 	@uv run --locked python scripts/android_e2e.py $(E2E_LOG_ARGS)
 
-# Builds the APKs that android-e2e-ci installs, so CI builds them once for its test shards.
+# The gateway fixture that android-e2e-apks builds for android-e2e-ci.
+ANDROID_E2E_GATEWAY := android/build/android-voice-fixture
+
+# Builds the APKs and gateway fixture that android-e2e-ci uses, so CI builds them once for its test shards.
 android-e2e-apks: android-sdk
+	@go build -o $(ANDROID_E2E_GATEWAY) ./internal/cmd/android-voice-fixture
 	@cd ./android && ./gradlew $(ANDROID_E2E_APK_TASKS) $(GRADLE_LOG_ARGS)
 
 # Slow: runs the CI subset of model-free emulator tests in ANDROID_E2E_SELECTION,
-# reusing APKs built by make android-e2e-apks or make android-test.
+# reusing the APKs and gateway fixture built by make android-e2e-apks.
 android-e2e-ci:
 	@uv run --locked python scripts/android_start_emulator.py --auto-reuse
-	@uv run --locked python scripts/android_e2e.py --ci --skip-build $(ANDROID_E2E_SELECTION) $(E2E_LOG_ARGS)
+	@uv run --locked python scripts/android_e2e.py --ci --skip-build --gateway-fixture $(ANDROID_E2E_GATEWAY) $(ANDROID_E2E_SELECTION) $(E2E_LOG_ARGS)
 
 # Slow: renders the browser voice preview once, and the real app on the emulator
 # twice with matching passes, and publishes lossless WebP files.

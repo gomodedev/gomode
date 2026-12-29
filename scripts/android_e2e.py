@@ -386,13 +386,16 @@ def stop_fixture(process: subprocess.Popen[bytes]) -> None:
 
 
 @contextlib.contextmanager
-def gateway_fixture(results: pathlib.Path) -> Iterator[tuple[int, int]]:
-    """Yield the synthetic gateway's port and the production gateway's port."""
+def gateway_fixture(results: pathlib.Path, prebuilt: pathlib.Path | None) -> Iterator[tuple[int, int]]:
+    """Yield the synthetic gateway's port and the production gateway's port, building the fixture unless prebuilt."""
     # A private bound-port announcement identifies our process; never probe a
     # guessed free port that another process could take before the server starts.
     with tempfile.TemporaryDirectory(prefix="gomode-gateway-fixture-") as directory:
-        binary = pathlib.Path(directory) / "android-voice-fixture"
-        subprocess.run(["go", "build", "-o", str(binary), "./internal/cmd/android-voice-fixture"], cwd=ROOT, check=True)
+        binary = prebuilt or pathlib.Path(directory) / "android-voice-fixture"
+        if prebuilt is None:
+            subprocess.run(
+                ["go", "build", "-o", str(binary), "./internal/cmd/android-voice-fixture"], cwd=ROOT, check=True
+            )
         log_path = results / f"{pathlib.Path(directory).name}.log"
         with log_path.open("wb") as output:
             process = subprocess.Popen(
@@ -916,6 +919,12 @@ def main() -> int:
     parser.add_argument("--ci", action="store_true", help="skip @LocalEmulatorOnly variants to fit slower CI runners")
     parser.add_argument("--skip-build", action="store_true", help="install existing APKs without invoking Gradle")
     parser.add_argument(
+        "--gateway-fixture",
+        type=pathlib.Path,
+        metavar="PATH",
+        help="run this prebuilt android-voice-fixture instead of building it",
+    )
+    parser.add_argument(
         "--shard",
         type=shard,
         metavar="INDEX/COUNT",
@@ -959,7 +968,7 @@ def main() -> int:
     results: list[tuple[str, InstrumentationResult]] = []
     with (
         hosted_fixture() as hosted,
-        gateway_fixture(results_dir) as (gateway, production),
+        gateway_fixture(results_dir, args.gateway_fixture) as (gateway, production),
         forward_ports(adb, serial, [hosted, gateway, production]),
     ):
         if module in (None, "app"):

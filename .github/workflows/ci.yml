@@ -32,6 +32,10 @@ jobs:
     name: Android
     needs: android-changes
     if: needs.android-changes.outputs.required != 'false'
+    # The emulator jobs read the state of the job that builds their APKs.
+    permissions:
+      actions: read
+      contents: read
     uses: ./.github/workflows/android.yml
 
   test:
@@ -58,6 +62,19 @@ jobs:
           cache: true
           require-lockfile: true
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: actions/cache@v6
+        with:
+          path: |
+            custom-gcl
+            .custom-gcl.sha
+          # make rebuilds a restored binary that .custom-gcl.sha does not match.
+          key: custom-gcl-${{ runner.os }}-${{ hashFiles('.custom-gcl.yml', 'go.mod') }}
+          restore-keys: custom-gcl-${{ runner.os }}-
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/golangci-lint
+          key: lint-cache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: lint-cache-${{ runner.os }}-
       - name: Verify
         run: make verify
       - run: make lint-variants

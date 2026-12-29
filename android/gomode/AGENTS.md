@@ -69,7 +69,7 @@ platform recognizer. No downloaded speech or language models are required.
 ongoing, a category, or promotion; cover those with Robolectric and real
 `Notification` objects.
 
-CI runs `make android-e2e-ci`, which reuses the APKs built by `make android-test`
+CI runs `make android-e2e-ci`, which reuses the APKs and gateway fixture built by `make android-e2e-apks`
 and skips `@LocalEmulatorOnly` cases; each instrumentation APK declares its own
 copy. CI keeps one emulator case per mechanism. Mark a new case `@LocalEmulatorOnly` when it repeats a covered
 mechanism in another state, waits on a real production deadline, or measures
