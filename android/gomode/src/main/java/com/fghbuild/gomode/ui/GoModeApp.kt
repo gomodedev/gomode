@@ -101,7 +101,6 @@ import com.fghbuild.gomode.ui.glasses.GlassesScreen
 import com.fghbuild.gomode.ui.settings.ServiceStatus
 import com.fghbuild.gomode.ui.settings.SettingsEdits
 import com.fghbuild.gomode.ui.settings.SettingsScreen
-import com.fghbuild.gomode.ui.settings.SyncSettingsEdits
 import com.fghbuild.gomode.ui.web.ServiceShellKey
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.gomode.ui.web.ServiceShellSession
@@ -264,7 +263,6 @@ internal fun GoModeApp(
 
     val settings = shellSnapshot.settings
     val settingsEdits = shellOwner.settingsEdits
-    SyncSettingsEdits(settingsEdits, settings)
     val settingsClient = remember { ServiceSettingsClient() }
     var activeNativeScreen by remember { mutableStateOf<NativeScreen?>(null) }
     LaunchedEffect(voiceCallState.identity, voiceCallState.status) {

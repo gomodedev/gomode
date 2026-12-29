@@ -87,7 +87,7 @@ internal class ServiceShellOwner(
      * Only what the user does in Settings saves an address, such as leaving its field or pressing Back, never an
      * interruption: a half-typed address can be valid and name another server.
      */
-    val settingsEdits = SettingsEdits(settingsRepository, settingsRepository.settings.value, scope)
+    val settingsEdits = SettingsEdits(settingsRepository, scope)
     private val workers = mutableMapOf<ServiceShellSession, Job>()
     private val mutableState = MutableStateFlow(ServiceShellSnapshot(settingsRepository.settings.value))
     val state = mutableState.asStateFlow()

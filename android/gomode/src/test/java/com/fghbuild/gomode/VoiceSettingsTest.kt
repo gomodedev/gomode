@@ -109,7 +109,7 @@ class VoiceSettingsTest {
         val shown = mutableStateOf(true)
         composeRule.setContent {
             val settings by repository.settings.collectAsState()
-            val edits = rememberSettingsEdits(repository, settings)
+            val edits = rememberSettingsEdits(repository)
             GoModeTheme {
                 if (shown.value) {
                     SettingsScreen(
@@ -180,7 +180,7 @@ class VoiceSettingsTest {
                             voiceSessionActive = false,
                             onDone = {},
                             onOpenGlasses = {},
-                            edits = rememberSettingsEdits(repository, settings),
+                            edits = rememberSettingsEdits(repository),
                             serviceSettings = null,
                             serviceStatus =
                                 mapOf(
@@ -237,7 +237,7 @@ class VoiceSettingsTest {
                 SettingsScreen(
                     settings = settings,
                     settingsRepository = repository,
-                    edits = rememberSettingsEdits(repository, settings),
+                    edits = rememberSettingsEdits(repository),
                     serviceSettings = null,
                     voiceSessionActive = false,
                     onDone = {},
@@ -284,7 +284,7 @@ class VoiceSettingsTest {
                 SettingsScreen(
                     settings = settings,
                     settingsRepository = repository,
-                    edits = rememberSettingsEdits(repository, settings),
+                    edits = rememberSettingsEdits(repository),
                     serviceSettings = null,
                     voiceSessionActive = false,
                     onDone = {},
@@ -311,7 +311,7 @@ class VoiceSettingsTest {
                 SettingsScreen(
                     settings = settings,
                     settingsRepository = repository,
-                    edits = rememberSettingsEdits(repository, settings),
+                    edits = rememberSettingsEdits(repository),
                     serviceSettings = null,
                     voiceSessionActive = active.value,
                     onDone = {},
@@ -346,7 +346,7 @@ class VoiceSettingsTest {
                 SettingsScreen(
                     settings = settings,
                     settingsRepository = repository,
-                    edits = rememberSettingsEdits(repository, settings),
+                    edits = rememberSettingsEdits(repository),
                     serviceSettings = null,
                     voiceSessionActive = active.value,
                     onDone = {},
@@ -377,7 +377,7 @@ class VoiceSettingsTest {
                 SettingsScreen(
                     settings = settings,
                     settingsRepository = repository,
-                    edits = rememberSettingsEdits(repository, settings),
+                    edits = rememberSettingsEdits(repository),
                     serviceSettings = null,
                     voiceSessionActive = active.value,
                     onDone = {},
@@ -409,7 +409,7 @@ class VoiceSettingsTest {
                 SettingsScreen(
                     settings = settings,
                     settingsRepository = repository,
-                    edits = rememberSettingsEdits(repository, settings),
+                    edits = rememberSettingsEdits(repository),
                     serviceSettings = null,
                     voiceSessionActive = active.value,
                     onDone = {},
@@ -440,7 +440,7 @@ class VoiceSettingsTest {
                 SettingsScreen(
                     settings = settings,
                     settingsRepository = repository,
-                    edits = rememberSettingsEdits(repository, settings),
+                    edits = rememberSettingsEdits(repository),
                     serviceSettings = null,
                     voiceSessionActive = active.value,
                     onDone = {},
@@ -471,7 +471,7 @@ class VoiceSettingsTest {
                 SettingsScreen(
                     settings = settings,
                     settingsRepository = repository,
-                    edits = rememberSettingsEdits(repository, settings),
+                    edits = rememberSettingsEdits(repository),
                     serviceSettings = null,
                     voiceSessionActive = active.value,
                     onDone = {},
@@ -717,7 +717,7 @@ class VoiceSettingsTest {
                 SettingsScreen(
                     settings = settings,
                     settingsRepository = repository,
-                    edits = rememberSettingsEdits(repository, settings),
+                    edits = rememberSettingsEdits(repository),
                     serviceSettings = null,
                     voiceSessionActive = active.value,
                     onDone = {},
@@ -808,7 +808,7 @@ class VoiceSettingsTest {
                     false,
                     { closed = true },
                     {},
-                    edits = rememberSettingsEdits(repository, settings),
+                    edits = rememberSettingsEdits(repository),
                     serviceSettings = null,
                 )
             }
@@ -906,7 +906,7 @@ class VoiceSettingsTest {
                 SettingsScreen(
                     settings = settings,
                     settingsRepository = repository,
-                    edits = rememberSettingsEdits(repository, settings),
+                    edits = rememberSettingsEdits(repository),
                     serviceSettings = null,
                     voiceSessionActive = active(),
                     onDone = {},

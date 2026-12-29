@@ -77,7 +77,7 @@ class SpeakingVoiceLanguageTest {
                         false,
                         {},
                         {},
-                        edits = rememberSettingsEdits(repository, settings),
+                        edits = rememberSettingsEdits(repository),
                         serviceSettings = serviceSettings,
                     )
                 }

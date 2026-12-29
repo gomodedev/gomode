@@ -8,7 +8,9 @@ import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.ErrorDescription
 import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.testing.MemoryPreferences
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +18,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SettingsEditsTest {
     @Test
     fun invalidFieldsKeepSavedValuesWhileValidFieldsSaveIndependently() =
@@ -23,7 +26,7 @@ class SettingsEditsTest {
             val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("First", "https://example.test")
             val initial = repository.settings.first { it.activeServiceId == id }
-            val edits = SettingsEdits(repository, initial, this)
+            val edits = SettingsEdits(repository, backgroundScope)
             edits.editService(initial.services.single())
             edits.service = edits.service?.copy(label = "Updated", url = "http://")
             edits.language = "not_a_tag"
@@ -48,8 +51,8 @@ class SettingsEditsTest {
     fun validNewDraftsWaitForExplicitCreationAndCannotCreateDuplicates() =
         runTest {
             val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
-            val initial = repository.settings.first { it.loadState == SettingsLoadState.Ready }
-            val edits = SettingsEdits(repository, initial, this)
+            repository.settings.first { it.loadState == SettingsLoadState.Ready }
+            val edits = SettingsEdits(repository, backgroundScope)
             assertFalse(edits.addService())
             edits.service = edits.service?.copy(label = "New", url = "https://example.test")
             assertTrue(edits.save(true, commitURL = true))
@@ -70,7 +73,7 @@ class SettingsEditsTest {
             val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("First", "https://example.test")
             val initial = repository.settings.first { it.activeServiceId == id }
-            val edits = SettingsEdits(repository, initial, this)
+            val edits = SettingsEdits(repository, backgroundScope)
             edits.editService(initial.services.single())
             edits.service = edits.service?.copy(label = "Renamed", url = "https://other.test")
             assertTrue(edits.save(true, commitURL = false))
@@ -87,7 +90,7 @@ class SettingsEditsTest {
             val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("First", "https://example.test")
             val initial = repository.settings.first { it.activeServiceId == id }
-            val edits = SettingsEdits(repository, initial, this)
+            val edits = SettingsEdits(repository, backgroundScope)
             edits.editService(initial.services.single())
             edits.service = edits.service?.copy(label = "Renamed", url = "https://other.test")
             assertTrue(edits.save(true, commitURL = true))
@@ -106,8 +109,8 @@ class SettingsEditsTest {
         runTest {
             val store = MemoryPreferences()
             val repository = SettingsRepository(store, backgroundScope)
-            val initial = repository.settings.first { it.loadState == SettingsLoadState.Ready }
-            val edits = SettingsEdits(repository, initial, this)
+            repository.settings.first { it.loadState == SettingsLoadState.Ready }
+            val edits = SettingsEdits(repository, backgroundScope)
             edits.language = "fr-CA"
             store.beforeWrite = { throw IOException("Disk full") }
             assertFalse(edits.save(true, commitURL = true))
@@ -128,7 +131,7 @@ class SettingsEditsTest {
             val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("First", "https://example.test")
             val initial = repository.settings.first { it.activeServiceId == id }
-            val edits = SettingsEdits(repository, initial, this)
+            val edits = SettingsEdits(repository, backgroundScope)
             edits.editService(initial.services.single())
             edits.service = edits.service?.copy(url = "http://")
             edits.language = "fr-CA"
@@ -147,7 +150,7 @@ class SettingsEditsTest {
             repository.addService("First", "https://first.test")
             val id = repository.addService("Second", "https://second.test")
             val initial = repository.settings.first { it.activeServiceId == id }
-            val edits = SettingsEdits(repository, initial, this)
+            val edits = SettingsEdits(repository, backgroundScope)
             edits.editService(initial.services.last())
             edits.service = edits.service?.copy(label = "first", url = "https://moved.test")
             assertTrue(edits.aliasTaken)
@@ -169,7 +172,7 @@ class SettingsEditsTest {
             repository.addService("First", "https://first.test")
             val id = repository.addService("Second", "https://second.test")
             val initial = repository.settings.first { it.activeServiceId == id }
-            val edits = SettingsEdits(repository, initial, this)
+            val edits = SettingsEdits(repository, backgroundScope)
             edits.editService(initial.services.last())
             edits.service = edits.service?.copy(label = "Renamed", url = "https://first.test/")
             assertTrue(edits.urlTaken)
@@ -191,7 +194,7 @@ class SettingsEditsTest {
             val first = repository.addService("First", "https://first.test")
             val second = repository.addService("Second", "https://second.test")
             val initial = repository.settings.first { it.activeServiceId == second }
-            val edits = SettingsEdits(repository, initial, this)
+            val edits = SettingsEdits(repository, backgroundScope)
             edits.editService(initial.services.first())
             assertTrue(edits.removeService(first))
             assertEquals(null, edits.service)
@@ -207,15 +210,18 @@ class SettingsEditsTest {
         runTest {
             val repository = SettingsRepository(MemoryPreferences(), backgroundScope)
             val id = repository.addService("First", "https://example.test")
-            val edits = SettingsEdits(repository, repository.settings.first { it.activeServiceId == id }, this)
+            repository.settings.first { it.activeServiceId == id }
+            val edits = SettingsEdits(repository, backgroundScope)
             edits.editService(edits.services.single())
             repository.removeService(id)
-            edits.sync(repository.settings.first { it.services.isEmpty() })
+            runCurrent()
             assertEquals(ServiceEdit(null, "", ""), edits.service)
 
             // What the user types there stays until they leave, and the form is still there afterwards.
             edits.service = edits.service?.copy(url = "https://new.example")
-            edits.sync(repository.settings.value)
+            repository.updateVoiceLanguageTag("fr-CA")
+            runCurrent()
+            assertEquals("fr-CA", edits.language)
             assertEquals("https://new.example", edits.service?.url)
             edits.discardDrafts()
             assertEquals(ServiceEdit(null, "", ""), edits.service)

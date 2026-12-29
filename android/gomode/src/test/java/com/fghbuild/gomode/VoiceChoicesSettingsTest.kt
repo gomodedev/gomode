@@ -677,7 +677,7 @@ class VoiceChoicesSettingsTest {
     ) {
         composeRule.setContent {
             val settings by repository.settings.collectAsState()
-            val edits = rememberSettingsEdits(repository, settings)
+            val edits = rememberSettingsEdits(repository)
             MaterialTheme {
                 if (shown()) {
                     SettingsScreen(

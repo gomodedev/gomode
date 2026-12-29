@@ -1,8 +1,6 @@
 // Owns native settings drafts, validation, and serialized autosave before navigation.
 package com.fghbuild.gomode.ui.settings
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,19 +15,11 @@ import com.fghbuild.gomode.errors.describeStorageError
 import com.fghbuild.gomode.service.isServiceURL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-
-/** SyncSettingsEdits keeps the saved values that [edits] compares its drafts with at those of [settings]. */
-@Composable
-internal fun SyncSettingsEdits(
-    edits: SettingsEdits,
-    settings: SettingsState,
-) {
-    LaunchedEffect(edits, settings.voiceLanguageTag, settings.loadState, settings.services) { edits.sync(settings) }
-}
 
 internal data class ServiceEdit(
     val id: String?,
@@ -43,19 +33,19 @@ internal data class ServiceEdit(
         }
 }
 
+/** SettingsEdits holds the drafts, and follows the settings that [repository] saves until [scope] ends. */
 internal class SettingsEdits(
     private val repository: SettingsRepository,
-    initial: SettingsState,
     private val scope: CoroutineScope,
 ) {
     private val mutex = Mutex()
-    private var savedLanguage = initial.voiceLanguageTag
+    private var savedLanguage = repository.settings.value.voiceLanguageTag
 
-    var language by mutableStateOf(initial.voiceLanguageTag)
+    var language by mutableStateOf(savedLanguage)
     var service by mutableStateOf<ServiceEdit?>(null)
     var error by mutableStateOf<UserText?>(null)
         private set
-    var services by mutableStateOf(initial.services)
+    var services by mutableStateOf(repository.settings.value.services)
         private set
 
     /** aliasTaken reports whether the draft's alias belongs to another saved service. */
@@ -73,11 +63,11 @@ internal class SettingsEdits(
         get() = runCatching { SettingsRepository.normalizeVoiceLanguageTag(language) }.getOrNull()
 
     init {
-        sync(initial)
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { repository.settings.collect(::sync) }
     }
 
     /** sync follows the saved [settings]. Without a server, Settings has none to edit and offers a new one. */
-    fun sync(settings: SettingsState) {
+    private fun sync(settings: SettingsState) {
         if (language == savedLanguage) language = settings.voiceLanguageTag
         savedLanguage = settings.voiceLanguageTag
         services = settings.services

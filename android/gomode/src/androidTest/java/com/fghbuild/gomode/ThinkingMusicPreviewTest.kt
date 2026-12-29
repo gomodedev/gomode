@@ -49,7 +49,7 @@ class ThinkingMusicPreviewTest {
                         active.value,
                         {},
                         {},
-                        edits = rememberSettingsEdits(repository, settings),
+                        edits = rememberSettingsEdits(repository),
                         serviceSettings = null,
                     )
                 }
