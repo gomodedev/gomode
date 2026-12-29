@@ -16,6 +16,9 @@
 
 - When voice cannot start from the glasses while Go Mode is closed, they ask to open Go Mode on the phone. Before, they
   asked to tap Talk in a "Go Mode notification", which Android shows under the glasses' name.
+- Voice over WebRTC no longer sometimes fails to connect to a voice gateway on a host with several IPv4 addresses, such
+  as one that runs Docker or a VPN. The gateway now listens on its UDP port on each address that it advertises, instead
+  of on `0.0.0.0`.
 - Even G2 glasses show Go Mode again within about a second of it restarting, such as after an update. Before, their
   first connection failed and took 6 to 10 seconds.
 - A server address being typed in Settings is still there, unsaved, after a call, a notification, the screen lock, or

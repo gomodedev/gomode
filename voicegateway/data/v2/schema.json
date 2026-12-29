@@ -270,7 +270,7 @@
         "webrtc_udp_port": {
           "type": "integer",
           "format": "int64",
-          "description": "UDPPort is the ICE UDP mux port; 0 selects an ephemeral port."
+          "description": "UDPPort is the ICE UDP mux port; 0 selects an ephemeral port for each address."
         }
       }
     },
@@ -370,7 +370,7 @@
         "webrtc_udp_port": {
           "type": "integer",
           "format": "int64",
-          "description": "UDPPort is the ICE UDP mux port; 0 selects an ephemeral port."
+          "description": "UDPPort is the ICE UDP mux port; 0 selects an ephemeral port for each address."
         }
       }
     }

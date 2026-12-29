@@ -910,7 +910,7 @@ func (c *ServerConfig) Validate() error {
 	return nil
 }
 
-// NewWebRTCConfig returns the defaults: an ephemeral port and Google's public
+// NewWebRTCConfig returns the defaults: an ephemeral port for each address and Google's public
 // STUN server.
 func NewWebRTCConfig() configdata.WebRTC {
 	return configdata.WebRTC{STUNServers: []string{"stun:stun.l.google.com:19302"}}

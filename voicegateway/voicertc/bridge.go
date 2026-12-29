@@ -142,7 +142,7 @@ type Bridge struct {
 	udpMux         ice.UDPMux
 	voiceNet       *ipv4Net
 	hostIP         net.IP
-	udpPort        int
+	udpPort        int // UDP port of the listener on hostIP.
 	disableUPnP    bool
 
 	setupMu             sync.Mutex
@@ -165,14 +165,15 @@ type Bridge struct {
 	textDone   chan struct{}
 }
 
-// NewBridge creates a Bridge that multiplexes WebRTC traffic through a single
-// UDP port and, unless rtc disables UPnP, eagerly verifies its UPnP
-// publication.
+// NewBridge creates a Bridge that multiplexes WebRTC traffic through the UDP
+// port of rtc on each IPv4 address that it advertises. It fails if it cannot
+// listen on one of them. Port 0 selects an ephemeral port for each address.
+// Unless rtc disables UPnP, it eagerly verifies its UPnP publication.
 //
 // Credentials use each provider's native environment variables or, for OpenAI
 // Codex authentication, the file-backed Codex login. Configured choices share
-// the UDP listener on the UDP port of rtc and advertise its STUN servers to
-// clients; the caller validates rtc with its configuration.
+// the UDP listeners and advertise the STUN servers of rtc to clients; the
+// caller validates rtc with its configuration.
 //
 // Choice discovery and transport setup happen during construction. Managed local
 // model runtimes load on first use through the shared capacity and idle-eviction
@@ -277,20 +278,22 @@ func newBridgeWithBackend(ctx context.Context, log *slog.Logger, backend backend
 	if err != nil {
 		return nil, fmt.Errorf("detect host IP: %w", err)
 	}
-	var lc net.ListenConfig
-	conn, err := lc.ListenPacket(ctx, "udp4", fmt.Sprintf(":%d", rtc.UDPPort))
-	if err != nil {
-		return nil, fmt.Errorf("listen UDP4 :%d: %w", rtc.UDPPort, err)
-	}
-	addr, ok := conn.LocalAddr().(*net.UDPAddr)
-	if !ok {
-		_ = conn.Close()
-		return nil, fmt.Errorf("unexpected local address type: %T", conn.LocalAddr())
-	}
 	candidateIPs := iceCandidateIPv4s(hostIP)
 	voiceNet := newIPv4Net(ctx, candidateIPs)
-	mux := ice.NewUDPMuxDefault(ice.UDPMuxParams{UDPConn: conn, Net: voiceNet})
-	log.InfoContext(ctx, "voicertc: listening", "udpPort", addr.Port, "hostIP", hostIP)
+	// Each address needs its own socket. On a socket bound to 0.0.0.0, pion/ice v4 gives every address a candidate
+	// that reads from the same connection, and whichever reads a packet first handles it as its own. The client's
+	// nomination can then reach one candidate while the responses to that candidate's checks keep reaching another,
+	// and the session never leaves the ICE state "checking".
+	mux, err := ice.NewMultiUDPMuxFromPort(rtc.UDPPort,
+		ice.UDPMuxFromPortWithNet(voiceNet),
+		ice.UDPMuxFromPortWithNetworks(ice.NetworkTypeUDP4),
+		// An offline host has only its loopback address.
+		ice.UDPMuxFromPortWithLoopback())
+	if err != nil {
+		return nil, fmt.Errorf("listen UDP4 port %d on %v: %w", rtc.UDPPort, candidateIPs, err)
+	}
+	endpoints := udpCandidates(mux.GetListenAddresses())
+	log.InfoContext(ctx, "voicertc: listening", "endpoints", udpEndpointStrings(endpoints), "hostIP", hostIP)
 	textCtx, textCancel := context.WithCancel(context.WithoutCancel(ctx))
 	return &Bridge{
 		log:                 log,
@@ -301,8 +304,8 @@ func newBridgeWithBackend(ctx context.Context, log *slog.Logger, backend backend
 		udpMux:              mux,
 		voiceNet:            voiceNet,
 		hostIP:              append(net.IP(nil), hostIP...),
-		advertisedEndpoints: udpCandidates(candidateIPs, addr.Port),
-		udpPort:             addr.Port,
+		advertisedEndpoints: endpoints,
+		udpPort:             endpoints[0].port,
 		disableUPnP:         rtc.DisableUPnP,
 		sessions:            make(map[string]*session),
 		textCtx:             textCtx,
@@ -2033,10 +2036,13 @@ func mappedCandidateNeedsRewrite(fields []string) bool {
 	return len(fields) >= 8 && fields[7] == "srflx"
 }
 
-func udpCandidates(ips []net.IP, port int) []udpCandidate {
-	candidates := make([]udpCandidate, 0, len(ips))
-	for _, ip := range ips {
-		candidates = appendUniqueUDPCandidate(candidates, udpCandidate{host: ip, port: port})
+// udpCandidates returns the endpoints of the ICE UDP listeners, in their order.
+func udpCandidates(addrs []net.Addr) []udpCandidate {
+	candidates := make([]udpCandidate, 0, len(addrs))
+	for _, a := range addrs {
+		if u, ok := a.(*net.UDPAddr); ok {
+			candidates = appendUniqueUDPCandidate(candidates, udpCandidate{host: u.IP, port: u.Port})
+		}
 	}
 	return candidates
 }

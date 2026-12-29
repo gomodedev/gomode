@@ -41,7 +41,7 @@ type Server struct {
 // it in its own TOML section, starting from voicegateway.NewWebRTCConfig so an
 // omitted key keeps its default.
 type WebRTC struct {
-	// UDPPort is the ICE UDP mux port; 0 selects an ephemeral port.
+	// UDPPort is the ICE UDP mux port; 0 selects an ephemeral port for each address.
 	UDPPort int `toml:"webrtc_udp_port"`
 	// STUNServers lists the stun: or stuns: URLs WebRTC clients use to learn
 	// their public address. The gateway sends them as the ICE servers of each
