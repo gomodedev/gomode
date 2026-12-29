@@ -197,6 +197,7 @@ internal class VoiceChimes(
                             built.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
                             ensureActive()
                             built.play()
+                            Log.i(TAG, "Voice chime $note on the phone")
                         }
                     }
                     delay((NOTE_DURATION_MS + NOTE_GAP_MS).toLong())

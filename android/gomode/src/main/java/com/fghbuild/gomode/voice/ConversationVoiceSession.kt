@@ -375,7 +375,8 @@ internal abstract class ConversationVoiceSession(
     }
 
     final override fun disconnect(reason: String) {
-        Log.i(logTag, "Voice ended: $reason")
+        // Closing a session that never started, or that already failed, ends no voice.
+        if (voiceState.value.started) Log.i(logTag, "Voice ended: $reason")
         leaveConversation()
         stopAfterDisconnect()
         audioInput.choose(VoiceAudioChoice.AUTOMATIC)

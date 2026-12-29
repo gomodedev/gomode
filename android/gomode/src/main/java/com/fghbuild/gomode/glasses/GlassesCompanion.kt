@@ -71,7 +71,7 @@ internal class GlassesCompanion(
         if (!matchable(address)) {
             Log.i(
                 GLASSES_LOG_TAG,
-                "Companion association skipped for $address: Android knows no bond or connection to it",
+                "Companion association skipped: Android knows no bond or connection to the glasses",
             )
             onEnd()
             return
@@ -90,13 +90,13 @@ internal class GlassesCompanion(
                         setDeviceProfile(AssociationRequest.DEVICE_PROFILE_GLASSES)
                     }
                 }.build()
-        Log.i(GLASSES_LOG_TAG, "Companion association requested for $address")
+        Log.i(GLASSES_LOG_TAG, "Companion association requested")
         manager.associate(
             request,
             executor,
             object : CompanionDeviceManager.Callback() {
                 override fun onAssociationPending(intentSender: IntentSender) {
-                    Log.i(GLASSES_LOG_TAG, "Companion association awaits consent for $address")
+                    Log.i(GLASSES_LOG_TAG, "Companion association awaits consent")
                     launchConsent(intentSender)
                 }
 
@@ -108,7 +108,7 @@ internal class GlassesCompanion(
 
                 override fun onFailure(error: CharSequence?) {
                     val reason = error?.toString().orEmpty().ifBlank { "unknown error" }
-                    Log.w(GLASSES_LOG_TAG, "Companion association failed for $address: $reason")
+                    Log.w(GLASSES_LOG_TAG, "Companion association failed: $reason")
                     onEnd()
                 }
             },
@@ -137,7 +137,7 @@ internal class GlassesCompanion(
         return devices.any { it.address.equals(address, ignoreCase = true) }
     }
 
-    /** The association [associationId] for the log, with its address when Android still has it. */
+    /** The association [associationId] for the log, with its profile when Android still has it. */
     fun describe(associationId: Int): String =
         manager?.myAssociations?.firstOrNull { it.id == associationId }?.describe() ?: "id=$associationId"
 
@@ -172,4 +172,5 @@ internal val GlassesDevice.companionAddress: String
             is GlassesDevice.EvenG2 -> pair.left.address
         }
 
-internal fun AssociationInfo.describe(): String = "id=$id address=$deviceMacAddress profile=$deviceProfile"
+/** This association for the log, without the glasses' address, which identifies the user's own pair. */
+internal fun AssociationInfo.describe(): String = "id=$id profile=$deviceProfile"
