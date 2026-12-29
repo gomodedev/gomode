@@ -10,7 +10,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `GlassesDisplay.kt`: Host-neutral contract for showing text and images on one pair of glasses, its gestures, microphone, and sensors.
 - `GlassesImageLayout.kt`: Sizes the images Go Mode draws for glasses: their box and text size, white text, and white icons.
 - `GlassesInput.kt`: The glasses input Go Mode lists for the wearer: gestures, head nods and shakes, and system events, with where each came from.
-- `GlassesLogo.kt`: Animates the Go Mode logo on glasses: a ring closing on a check, an arc orbiting while voice connects, a collapse.
+- `GlassesLogo.kt`: Animates the Go Mode logo on glasses: a ring closing on a check, an arc while voice connects, a fade, a collapse.
 - `GlassesNotifications.kt`: Shows each new notification of the apps the user does not block on connected glasses, and pins a live one during voice.
 - `GlassesOwner.kt`: Owns the one pair of glasses across Activities: scanning, the saved device, auto-connect, reconnection, frames, input.
 - `GlassesRecording.kt`: Records a few seconds of a glasses microphone to a WAV file, so the owner can hear whether it is intelligible.

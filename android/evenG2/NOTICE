@@ -202,7 +202,7 @@ parseSettingsFirmwareInfo, and buildFaceclawWakeControl of
 native/kotlin/shared/src/commonMain/kotlin/com/faceclaw/app/g2protocol/
 BleProtocol.kt, and the revision check of app/g2/firmware-compat.ts.
 G2CfwStream.kt ports and modifies g2protocol/CfwTransport.kt. G2Panel.kt ports
-and modifies the stockText, bbox, clear, and message builders of
+and modifies the stockText, bbox, clear, remapColors, and message builders of
 g2protocol/DrawProtocol.kt and the message and call IDs of CfwMessageType.kt,
 DrawCallType.kt, and DrawFlags.kt. G2RingFilter in G2EvenHub.kt ports
 app/ui/input-monitor.ts. G2Battery.kt ports and modifies parseSettingsBattery,

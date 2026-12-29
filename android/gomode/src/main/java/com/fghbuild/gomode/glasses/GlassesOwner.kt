@@ -14,6 +14,7 @@ import android.content.IntentFilter
 import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.StringRes
@@ -74,6 +75,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The log tag of the glasses link, its foreground service, and its companion association. */
 internal const val GLASSES_LOG_TAG = "GoModeGlasses"
@@ -207,9 +209,10 @@ internal data class GlassesState(
  * shakes during input inspection or active voice. Swipes, nods, and shakes are its [wearerInputs].
  * While that frame is blank, a connection first plays a short greeting that confirms it on the
  * glasses. A voice session that [trackVoice] follows plays it again when it starts while none runs, and
- * keeps the logo up while sessions connect; when the last such session ends, the logo collapses like a
- * picture tube switching off. Content that is not
- * blank, or a notice, ends either animation; a notification only draws over it. Each problem
+ * keeps the logo up while sessions connect, then fades it out; when the last such session ends, the logo
+ * collapses like a picture tube switching off. Content that is not blank, or a notice, ends either
+ * animation, except that the voice screen of a session without words yet shows around the greeting on
+ * glasses with room for both; a notification only draws over it. Each problem
  * that the voiceIssues list gains becomes a notice (see showVoiceIssues). Callers hold BLUETOOTH_SCAN
  * before [startScan] and BLUETOOTH_CONNECT before [connect]; the owner checks BLUETOOTH_CONNECT again
  * before connecting on its own.
@@ -285,7 +288,7 @@ internal class GlassesOwner(
     private var noticeJob: Job? = null
 
     // The animation frame over [frame], set by the connection that plays it.
-    private val animation = MutableStateFlow<GlassesFrame?>(null)
+    private val animation = MutableStateFlow<PlayedFrame?>(null)
     private var animationJob: Job? = null
 
     // Requests to play an animation, from [toggleLogo] and voice, which only a connection collects.
@@ -521,8 +524,8 @@ internal class GlassesOwner(
      * Each action of the connected glasses that every [takeActionsFirst] handler leaves; see
      * [GlassesDisplay.actions], while nobody [inspectInputs]. While nothing collects them, as when
      * no Activity collects them and no handler took the action, it instead shows a notice that says
-     * why it cannot act: a voice start or toggle points at the link notification's Talk action, which
-     * Android lets start the microphone where a gesture alone cannot.
+     * why it cannot act: a voice start or toggle asks to open Go Mode, since Android lets a visible app
+     * start the microphone where a gesture alone cannot, or to add a service when none is active.
      */
     val actions: SharedFlow<GlassesAction> = mutableActions.asSharedFlow()
 
@@ -630,7 +633,8 @@ internal class GlassesOwner(
      * Shows [frame] on the glasses now and after every reconnection, as [GlassesDisplay.showText] or
      * [GlassesImageDisplay.showImage]; a text with a status line draws as the voice image on glasses
      * that draw images, as GlassesVoiceImage.kt says. An image or text that is not blank ends the logo
-     * animation that plays, and a [notify] notice unless it only reports state: a [GlassesFrame.Text.status]
+     * animation that plays, except that a [GlassesFrame.Text.status] line under blank text shows around the
+     * greeting where the voice image has room for both. It ends a [notify] notice unless it only reports state: a status
      * line under blank text, or under the [GlassesFrame.Text.source] the frame before it showed. So a status
      * line that changes, such as Listening… to Thinking…, leaves a notice up even where it cuts the content
      * differently or draws another icon, and new words end it.
@@ -644,7 +648,7 @@ internal class GlassesOwner(
                 frame.status != null &&
                 (frame.text.isBlank() || frame.source == before?.source)
         if (!statusOnly) endNotice()
-        endAnimation()
+        if (animation.value?.shownWith(frame) != true) endAnimation()
     }
 
     /**
@@ -754,8 +758,13 @@ internal class GlassesOwner(
                         }
 
                         GlassesAction.START_VOICE, GlassesAction.TOGGLE_VOICE -> {
-                            val service = settingsRepository.settings.value.activeServiceURL
-                            GlassesService.backgroundVoiceNotice(appContext, service.isNotBlank())
+                            if (settingsRepository.settings.value.activeServiceURL
+                                    .isBlank()
+                            ) {
+                                R.string.glasses_notice_add_service
+                            } else {
+                                R.string.glasses_notice_open_app
+                            }
                         }
                     }
                 notify(appContext.getString(notice))
@@ -959,13 +968,13 @@ internal class GlassesOwner(
             mutableState.update { it.copy(link = link) }
             coroutineScope {
                 if (state.value.logoPinned || frame.value.let { it is GlassesFrame.Text && it.shownText.isBlank() }) {
-                    animationJob = launch { play(glasses, LogoAnimation.GREETING) }
+                    animationJob = launch { play(glasses, link, LogoAnimation.GREETING) }
                 }
                 val animations =
                     launch {
                         animationRequests.collect {
                             animationJob?.cancel()
-                            animationJob = launch { play(glasses, it.animation, it.hold) }
+                            animationJob = launch { play(glasses, link, it.animation, it.hold) }
                         }
                     }
                 val drawing = launch { drawFrames(glasses, link) }
@@ -1006,10 +1015,13 @@ internal class GlassesOwner(
             withContext(NonCancellable) { glasses.close() }
         }
 
-    // Plays [played] on [glasses] over the frame, then yields to it once no followed voice session
-    // connects, with [hold], unless the logo is pinned. While it holds, the waiting loop plays.
+    // Plays [played] on [glasses], connected as [link], over the frame, then yields to it, unless the logo
+    // is pinned. The greeting fades out on glasses that draw images. With [hold], it holds the logo while a
+    // followed voice session connects, playing the waiting loop past GREETING_HOLD_MS, and only
+    // READY_HOLD_MS once none does.
     private suspend fun play(
         glasses: GlassesDisplay,
+        link: GlassesLink.Connected,
         played: LogoAnimation,
         hold: Boolean = false,
     ) {
@@ -1023,36 +1035,53 @@ internal class GlassesOwner(
                 LogoAnimation.GREETING -> greetingSteps(images, width, height, animate, greeting)
                 LogoAnimation.FAREWELL -> farewellSteps(images, width, height, animate)
             }
+        val logo = (steps.lastOrNull()?.frame as? GlassesFrame.Image)?.image
+        val withVoice =
+            played == LogoAnimation.GREETING &&
+                !state.value.logoPinned &&
+                logo != null &&
+                link.voiceImage(resources)?.hasRoomFor(logo) == true
+
+        suspend fun show(
+            frame: GlassesFrame,
+            durationMs: Long,
+        ) {
+            animation.value = PlayedFrame(frame, withVoice)
+            delay(durationMs)
+        }
         try {
-            for (step in steps) {
-                animation.value = step.frame
-                delay(step.durationMs)
-            }
-            if (hold) {
-                coroutineScope {
-                    val waiting =
-                        if (animate) {
-                            val loop = waitingSteps(images, width, height, greeting)
-                            launch {
-                                while (true) {
-                                    for (step in loop) {
-                                        animation.value = step.frame
-                                        delay(step.durationMs)
-                                    }
-                                }
-                            }
-                        } else {
-                            null
+            for (step in steps.dropLast(1)) show(step.frame, step.durationMs)
+            steps.lastOrNull()?.let { last ->
+                if (hold) {
+                    show(last.frame, READY_HOLD_MS)
+                    val ready = withTimeoutOrNull(last.durationMs - READY_HOLD_MS) { voiceConnected() }
+                    if (ready == null) {
+                        coroutineScope {
+                            val loop = if (animate) waitingSteps(images, width, height, greeting) else emptyList()
+                            val waiting =
+                                launch { while (loop.isNotEmpty()) loop.forEach { show(it.frame, it.durationMs) } }
+                            voiceConnected()
+                            waiting.cancel()
                         }
-                    activeVoiceObservers.first { VoicePhase.CONNECTING !in it.values }
-                    waiting?.cancel()
+                    }
+                } else {
+                    show(last.frame, last.durationMs)
                 }
             }
             // A pinned logo stays until toggleLogo, content, a notice, or the connection's end cancels it.
             if (state.value.logoPinned) awaitCancellation()
+            val shown = animation.value?.image
+            if (played == LogoAnimation.GREETING && animate && shown != null) {
+                logoFadeSteps(shown).forEach { show(it.frame, it.durationMs) }
+            }
         } finally {
             animation.value = null
         }
+    }
+
+    // Returns once no followed voice session connects.
+    private suspend fun voiceConnected() {
+        activeVoiceObservers.first { VoicePhase.CONNECTING !in it.values }
     }
 
     // Draws on [glasses], connected as [link], what the connection shows: input inspection, a notice, a
@@ -1105,10 +1134,12 @@ internal class GlassesOwner(
                 inputs != null -> Drawn(GlassesFrame.Text(inspectionText(inputs, glasses.screenFit, resources)))
                 notice != null -> Drawn(GlassesFrame.Text(notice.message), notice)
                 phone != null -> Drawn(phone.frame, notification = phone)
-                else -> drawnWithTick(animation ?: frame, tick)
+                animation?.shownWith(frame) == true -> drawnWithTick(frame, tick).copy(logo = animation.image)
+                else -> drawnWithTick(animation?.frame ?: frame, tick)
             }
         }.distinctUntilChanged()
-            .collect { (shown, drawnNotice, drawnNotification) ->
+            .collect { drawn ->
+                val shown = drawn.frame
                 var drawnMinute: Long? = null
                 when (shown) {
                     is GlassesFrame.Text -> {
@@ -1118,7 +1149,15 @@ internal class GlassesOwner(
                             val now = clock()
                             val time = glassesClock(now)
                             val image =
-                                layout.draw(appContext.resources, shown.text, status, time, shown.pin, shown.widget)
+                                layout.draw(
+                                    appContext.resources,
+                                    shown.text,
+                                    status,
+                                    time,
+                                    shown.pin,
+                                    shown.widget,
+                                    drawn.logo,
+                                )
                             send(GlassesFrame.Image(image)) { display.showImage(image) }
                             drawnMinute = now / MINUTE_MS
                         } else {
@@ -1136,8 +1175,8 @@ internal class GlassesOwner(
                     }
                 }
                 voiceMinute.value = drawnMinute
-                drawnNotice?.let(::noticeDrawn)
-                drawnNotification?.drawn?.complete(Unit)
+                drawn.notice?.let(::noticeDrawn)
+                drawn.notification?.drawn?.complete(Unit)
             }
     }
 
@@ -1193,13 +1232,27 @@ private class ShownNotification(
     val drawn: CompletableDeferred<Unit>,
 )
 
+// A frame of a logo animation; [withVoice] when the voice screen has room to show around it.
+private class PlayedFrame(
+    val frame: GlassesFrame,
+    private val withVoice: Boolean,
+) {
+    val image: Bitmap? get() = (frame as? GlassesFrame.Image)?.image
+
+    // Whether [other] shows around the logo rather than ends it: a voice status without a conversation.
+    fun shownWith(other: GlassesFrame): Boolean =
+        withVoice && other is GlassesFrame.Text && other.status != null && other.text.isBlank()
+}
+
 // A frame the connection draws, the notice or phone notification it shows, if any, and for the voice
-// image, which shows the time, the redraws that new minutes called for, so each one draws it again.
+// image, which shows the time, the redraws that new minutes called for, so each one draws it again, and
+// the [logo] at its centre, if any.
 private data class Drawn(
     val frame: GlassesFrame,
     val notice: Notice? = null,
     val notification: ShownNotification? = null,
     val tick: Long? = null,
+    val logo: Bitmap? = null,
 )
 
 // [frame], with [tick] when it draws as the voice image.

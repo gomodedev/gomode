@@ -14,7 +14,6 @@ import android.content.res.Resources
 import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
-import androidx.annotation.StringRes
 import com.fghbuild.gomode.MainActivity
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
@@ -76,10 +75,9 @@ internal suspend fun holdProcessWhileLinked(
  * voice call notification then offers hang-up. Android lets a microphone foreground service start
  * only from a visible Activity or a notification interaction, never from a glasses gesture while
  * Go Mode is in the background. There the gesture starts a session that hears only the glasses under
- * this service ([GlassesVoiceOwner]); when it cannot, its notice points at Talk; see
- * [backgroundVoiceNotice]. Talk opens [MainActivity],
- * which starts voice through the shell's own path once it can: the shell shows the call and its
- * errors, and hosted content stays behind a secure keyguard, which Android asks to unlock first.
+ * this service ([GlassesVoiceOwner]); when it cannot, its notice asks to open Go Mode. Talk opens
+ * [MainActivity], which starts voice through the shell's own path once it can: the shell shows the call
+ * and its errors, and hosted content stays behind a secure keyguard, which Android asks to unlock first.
  * [MainActivity] is exported, so Talk carries a nonce that only this process knows; [isTalkRequest]
  * accepts no other intent, and arbitrary intents cannot start microphone capture.
  */
@@ -251,28 +249,6 @@ class GlassesService : Service() {
 
         /** Whether [savedState] holds a pending Talk request that [saveTalkRequest] saved in this process. */
         internal fun restoreTalkRequest(savedState: Bundle): Boolean = savedState.getString(EXTRA_TALK) == talkNonce
-
-        /**
-         * The glasses notice for a voice gesture that neither a visible Go Mode nor [GlassesVoiceOwner] can
-         * act on: add a service when none is [serviceActive], tap Talk when the link notification shows it,
-         * and open Go Mode when Android hides that notification: no notification permission, or its channel
-         * blocked.
-         */
-        @StringRes
-        internal fun backgroundVoiceNotice(
-            context: Context,
-            serviceActive: Boolean,
-        ): Int {
-            if (!serviceActive) return R.string.glasses_notice_add_service
-            val notifications = context.getSystemService(NotificationManager::class.java)
-            val shown =
-                notifications.areNotificationsEnabled() &&
-                    notifications.getNotificationChannel(CHANNEL_ID)?.importance.let {
-                        it != null && it != NotificationManager.IMPORTANCE_NONE
-                    } &&
-                    notifications.activeNotifications.any { it.id == NOTIFICATION_ID }
-            return if (shown) R.string.glasses_notice_talk else R.string.glasses_notice_open_app
-        }
 
         internal fun hold(
             context: Context,

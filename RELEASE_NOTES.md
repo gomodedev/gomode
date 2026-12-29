@@ -4,12 +4,18 @@
 
 - Even G2 glasses on the custom firmware fade in as Go Mode's first screen appears, and fade out when you disconnect
   them, instead of switching on and off at once.
+- When voice connects quickly, Even G2 glasses on the custom firmware show "Listening…" around the Go Mode logo at
+  once while the logo finishes. Before, "Listening…" cut the logo off.
+- On Halo and on Even G2 glasses with the custom firmware, the Go Mode logo fades out instead of vanishing, and its
+  animations aim for 10 frames per second. These Even G2 glasses drew 3 to 4 before.
 - The Even G2 SDK reads and changes the settings the glasses store: `G2Glasses.settings` reports them, and
   `G2Connection.set` writes brightness, auto-brightness, head-up, screen position, silent mode, units, long presses, or
   the dominant hand. `G2Glasses.connect` takes `fadeMs` for the brightness fade.
 
 ## Fixes
 
+- When voice cannot start from the glasses while Go Mode is closed, they ask to open Go Mode on the phone. Before, they
+  asked to tap Talk in a "Go Mode notification", which Android shows under the glasses' name.
 - Even G2 glasses show Go Mode again within about a second of it restarting, such as after an update. Before, their
   first connection failed and took 6 to 10 seconds.
 - A server address being typed in Settings is still there, unsaved, after a call, a notification, the screen lock, or

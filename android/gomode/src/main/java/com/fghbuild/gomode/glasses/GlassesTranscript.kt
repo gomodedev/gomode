@@ -15,7 +15,8 @@
 // the cut. Reasoning is never shown. With the transcript setting off, the status line shows alone. The
 // status line is a GlassesFrame.Text.status, which GlassesOwner.show tells apart from content. It shows
 // from when the session first listens or has words; until then, followCallOnGlasses reports
-// VoicePhase.CONNECTING, so GlassesOwner keeps the logo up and the glasses show nothing else. A live
+// VoicePhase.CONNECTING, so GlassesOwner keeps the logo up and the glasses show nothing else. The status
+// line then shows around the logo while it ends, where the display has room for both. A live
 // phone notification that GlassesOwner.pinned holds takes the top row of the voice screen, with or
 // without the transcript, and the conversation fits the rows below it (see GlassesNotifications.kt).
 // On glasses that draw images, the voice frame also carries the gomode://widget of the server the session

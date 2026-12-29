@@ -2,7 +2,6 @@
 package com.fghbuild.gomode.voice
 
 import android.Manifest
-import android.app.NotificationManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +42,6 @@ import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.english
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
-import com.fghbuild.gomode.glasses.GlassesService
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.GoModeApp
 import com.fghbuild.gomode.ui.theme.GoModeTheme
@@ -86,8 +84,8 @@ class GlassesGestureTest {
     private val repository = SettingsRepository(MemoryPreferences())
     private var shellShown by mutableStateOf(true)
 
-    // These glasses hold no link notification, so there is no Talk to point at. Voice hears the glasses, as it
-    // does without a Bluetooth headset; hearing the phone, the gesture would start a call instead.
+    // Voice hears the glasses, as it does without a Bluetooth headset; hearing the phone, the gesture would start a
+    // call instead.
     @Test
     fun aDoubleTapWhileGoModeIsInTheBackgroundWithDeviceRecognitionAsksToOpenIt() =
         withGoMode { firmware, fixture ->
@@ -109,8 +107,6 @@ class GlassesGestureTest {
             }
         }
 
-    // Stops the Activity and waits for the link notification of earlier tests to go: the background notice
-    // reads the app's active notifications.
     private fun moveToBackground() {
         // ActivityScenario.moveToState(CREATED) took 46 s to stop the Activity here; Home stops it at once.
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressHome()
@@ -120,10 +116,6 @@ class GlassesGestureTest {
                     Lifecycle.State.STARTED,
                 )
             }
-        }
-        val notifications = context.getSystemService(NotificationManager::class.java)
-        composeRule.waitUntil(TIMEOUT_MS) {
-            notifications.activeNotifications.none { it.id == GlassesService.NOTIFICATION_ID }
         }
     }
 

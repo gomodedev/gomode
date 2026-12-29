@@ -43,6 +43,9 @@
 // row at a time until it fits. A frame's GlassesFrame.Text.pin, a live phone notification, takes the
 // highest row as wide as the status row needs: its app's icon at the status icon's size, or a bullet,
 // then its text on that row alone, cut with an ellipsis. The conversation's rows then stop a gap below it.
+// While the greeting's logo ends, before a conversation has words, the screen draws the logo at the
+// display's centre, where the greeting drew it, when that leaves the status row clear, as on the Faceclaw
+// panel; Halo's circle is too small.
 package com.fghbuild.gomode.glasses
 
 import android.content.res.Resources
@@ -241,10 +244,15 @@ internal class GlassesVoiceImage(
         return { text -> text.isEmpty() || wrap(text, slots) != null }
     }
 
+    /** Whether [logo] at the display's centre leaves the status row clear. */
+    fun hasRoomFor(logo: Bitmap): Boolean = logoTop(logo) + logo.height <= originY + statusTop
+
+    private fun logoTop(logo: Bitmap): Int = (display.height - logo.height) / 2
+
     /**
      * The voice screen of conversation [text] above [status], loading its icon from [resources], with
      * [clock] at the lower right with the items of [widget] that fit before it, and [pin], if any, in the
-     * top row.
+     * top row. A [logo] that [hasRoomFor] it draws at the centre, under a blank [text].
      */
     fun draw(
         resources: Resources,
@@ -253,10 +261,12 @@ internal class GlassesVoiceImage(
         clock: String,
         pin: GlassesPin?,
         widget: GlassesWidget?,
+        logo: Bitmap? = null,
     ): Bitmap {
         val bitmap = createBitmap(display.width, display.height)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.BLACK)
+        logo?.let { canvas.drawBitmap(it, ((display.width - it.width) / 2).toFloat(), logoTop(it).toFloat(), null) }
         pin?.let { drawPin(canvas, it) }
         val words = statusLines(status.text)
         val slots = conversationAbove(words, pin != null)

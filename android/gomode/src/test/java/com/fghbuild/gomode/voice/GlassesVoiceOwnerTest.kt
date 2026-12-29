@@ -128,7 +128,6 @@ class GlassesVoiceOwnerTest {
             val on = repository.settings.first { it.activeServiceURL.isNotBlank() }
             val device =
                 on.copy(voiceSetup = on.voiceSetup.withStage(SpeechStage.RECOGNITION, SpeechStageLocation.DEVICE))
-            // No link notification shows here, so the fallback points at Go Mode.
             val open = R.string.glasses_notice_open_app
             assertNull(refusal(on, heard = true))
             assertEquals(open, refusal(on, heard = false))

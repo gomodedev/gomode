@@ -103,8 +103,7 @@ class G2FaceclawSessionTest {
             firmware.requests.clear()
             glasses.show(image)
             connection.ready(G2Content.Image(image))
-            // Rows 0 to 95, then 96 to 99.
-            assertEquals(listOf("LEFT draw", "LEFT draw", "LEFT present"), firmware.requestList())
+            assertEquals(listOf("LEFT draw", "LEFT present"), firmware.requestList())
             val frame = firmware.presented.last()
             assertEquals(emptyList<FakeG2Text>(), frame.texts)
             for ((x, y) in listOf(0 to 0, 17 to 50, 199 to 99)) assertEquals(x % 16, frame.level(220 + x, 190 + y))
@@ -164,7 +163,7 @@ class G2FaceclawSessionTest {
             firmware.exitPage(type = G2InputEvent.EXIT, session = first)
             runCurrent()
             assertEquals(
-                listOf("RIGHT create ", "LEFT root", "LEFT draw", "LEFT draw", "LEFT present"),
+                listOf("RIGHT create ", "LEFT root", "LEFT draw", "LEFT present"),
                 firmware.requests.filterNot { it.kind in setOf("heartbeat", "settings", "case") }.map { it.toString() },
             )
             assertTrue(firmware.pageSession != first)
@@ -277,6 +276,53 @@ class G2FaceclawSessionTest {
                 firmware.requestList(),
             )
             assertEquals(setOf(G2Side.LEFT), firmware.leased)
+        }
+
+    @Test
+    fun eachFrameShowsItsOwnPixelsWhateverTheOneBeforeLeft() =
+        runTest {
+            val firmware = firmware()
+            val glasses = G2Glasses(firmware.connector, backgroundScope)
+            val connection = glasses.connect(pair)
+            connection.ready(G2Content.Text(""))
+            val logo = G2Image(200, 100, ByteArray(200 * 100) { (it % 200 % 16).toByte() })
+            val faded = G2Image(200, 100, ByteArray(200 * 100) { maxOf(0, it % 200 % 16 - 1).toByte() })
+            // A footer in the last ten rows of the whole panel, under where the logo showed.
+            val footer = G2Image(640, 480, ByteArray(640 * 480) { (if (it >= 640 * 470) it % 7 else 0).toByte() })
+            val noise = G2Image(640, 480, ByteArray(640 * 480) { (it % 13 + it / 640 % 3).toByte() })
+            for (image in listOf(logo, faded, footer, noise, footer, logo)) {
+                glasses.show(image)
+                connection.ready(G2Content.Image(image))
+                val frame = firmware.presented.last()
+                val left = (640 - image.width) / 2
+                val top = (480 - image.height) / 2
+                val wrong =
+                    (0 until 640 * 480).count {
+                        val x = it % 640
+                        val y = it / 640
+                        val inside = x - left in 0 until image.width && y - top in 0 until image.height
+                        frame.level(x, y) != if (inside) image.level(x - left, y - top) else 0
+                    }
+                assertEquals(0, wrong)
+            }
+            glasses.show("Text")
+            connection.ready(G2Content.Text("Text"))
+            assertEquals(0, firmware.presented.last().level(0, 479))
+        }
+
+    @Test
+    fun aFramesMessagesGoOutBeforeTheirAnswers() =
+        runTest {
+            val firmware = firmware()
+            val glasses = G2Glasses(firmware.connector, backgroundScope)
+            val connection = glasses.connect(pair)
+            connection.ready(G2Content.Text(""))
+            firmware.answersStream = false
+            firmware.requests.clear()
+            glasses.show("Updated")
+            runCurrent()
+            assertEquals(listOf("LEFT draw", "LEFT present"), firmware.requestList())
+            assertEquals(G2CloseCause.DrawFailed(rejected = false), connection.closeCause())
         }
 
     @Test

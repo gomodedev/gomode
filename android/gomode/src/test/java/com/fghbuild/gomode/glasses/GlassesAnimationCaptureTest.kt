@@ -90,12 +90,21 @@ private const val IDLE_MS = 600L
 // Longer than any logo animation, so the next step starts after it.
 private const val SETTLE_MS = 4_000L
 
-// A voice session that ends while the greeting holds the whole logo, so the farewell collapses it
-// with no blank display between them.
+// A voice session that ends while the greeting holds the whole logo, after drawing it and before it fades,
+// so the farewell collapses it with no blank display between them.
+private const val LOGO_SESSION_MS = 1_050L
+
+// A voice session long enough to see its screen.
 private const val SESSION_MS = 2_000L
+
+// Longer than the logo's fade.
+private const val FADE_TAIL_MS = 800L
 
 // Voice connecting for the greeting and two turns of the arc around the logo.
 private const val CONNECTING_MS = 5_000L
+
+// As long as a session on a local gateway takes to connect.
+private const val FAST_CONNECT_MS = 450L
 
 // Longer than the farewell, so a scene that ends voice ends on the blank display.
 private const val FAREWELL_TAIL_MS = 2_000L
@@ -166,7 +175,7 @@ class GlassesAnimationCaptureTest {
             // The greeting when voice starts, and the farewell when it ends.
             scene(directory, "voice", connected = true) { _, voice ->
                 voice.value = VoicePhase.READY
-                advanceTimeBy(SESSION_MS)
+                advanceTimeBy(LOGO_SESSION_MS)
                 voice.value = VoicePhase.OFF
                 advanceTimeBy(FAREWELL_TAIL_MS)
             }
@@ -186,7 +195,15 @@ class GlassesAnimationCaptureTest {
                 voice.value = VoicePhase.CONNECTING
                 advanceTimeBy(CONNECTING_MS)
                 voice.value = VoicePhase.READY
-                advanceTimeBy(IDLE_MS)
+                advanceTimeBy(FADE_TAIL_MS + IDLE_MS)
+            }
+            // A voice session that connects before the greeting ends: the voice screen shows around the logo.
+            scene(directory, "voice-start", connected = true) { owner, voice ->
+                voice.value = VoicePhase.CONNECTING
+                advanceTimeBy(FAST_CONNECT_MS)
+                voice.value = VoicePhase.READY
+                owner.show(GlassesFrame.Text("", GlassesStatus(VOICE_LISTENING_TEXT, R.drawable.ic_mic)))
+                advanceTimeBy(SESSION_MS)
             }
             // A server's widget beside the clock: it shows, its counts change, and it leaves.
             scene(directory, "voice-widget", connected = true) { owner, voice ->

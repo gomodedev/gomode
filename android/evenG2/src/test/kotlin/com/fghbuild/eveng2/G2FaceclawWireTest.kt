@@ -212,6 +212,12 @@ class G2FaceclawWireTest {
         assertEquals("1bffff", G2Draw.clearRoot.hex())
         assertEquals("1c", G2Draw.present().hex())
         assertEquals("090000", G2Draw.clear().hex())
+        // Levels 0 to 15 to 0, 0, 1, …, 14: each table packs the lower level of a pair in the high nibble.
+        val darker = "00123456789abcde"
+        assertEquals(
+            "060003000400800201" + "00" + darker + darker,
+            G2Draw.remap(3, 4, 640, 1) { maxOf(0, it - 1) }.hex(),
+        )
     }
 
     @Test
@@ -254,9 +260,41 @@ class G2FaceclawWireTest {
     }
 
     @Test
+    fun anImageOverAnotherGoesOutAsWhatChanged() {
+        // Two rows of four pixels at 318, 239, black but for the first row's middle two.
+        fun image(
+            second: Int,
+            third: Int,
+            fourth: Int = 0,
+        ) = G2Content.Image(
+            G2Image(4, 2, byteArrayOf(0, second.toByte(), third.toByte(), fourth.toByte(), 0, 0, 0, 0)),
+        )
+
+        fun calls(
+            before: G2Content,
+            after: G2Content,
+        ) = G2Draw.frame(after, before).map { it.hex() }
+        // Two black pixels take different levels, so their rectangle's pixels go out.
+        assertEquals(
+            listOf("1a01000d00" + "0100014001ef0002000100" + "1917", "1c"),
+            calls(image(5, 0), image(5, 9, 7)),
+        )
+        // Each level becomes one other, so their rectangle's levels are replaced: 5 by 4, 9 by 8.
+        val levels = "0123446788abcdef"
+        assertEquals(
+            listOf("1a01001a00" + "06003f01ef0002000100" + levels + levels, "1c"),
+            calls(image(5, 9), image(4, 8)),
+        )
+        assertEquals(listOf("1c"), calls(image(5, 9), image(5, 9)))
+        // A text leaves pixels that this side does not know, so a clear goes first.
+        assertEquals("1a02000300090000", calls(G2Content.Text("Hi"), image(5, 9)).first().take(16))
+    }
+
+    @Test
     fun anImageGoesOutInBandsOnAClearedBuffer() {
-        val image = G2Image(640, 200, ByteArray(640 * 200) { (it % 16).toByte() })
-        val frame = G2Draw.frame(G2Content.Image(image))
+        // No black pixel and no run, so the changes over a cleared buffer cover all of it at a byte per pixel.
+        val image = G2Image(640, 200, ByteArray(640 * 200) { (it % 15 + 1).toByte() })
+        val frame = G2Draw.frame(G2Content.Image(image), before = null)
         assertEquals(listOf(26, 26, 26, 28), frame.map { it[0].toInt() })
         // Each band stays below a message's 65535 bytes with one RLE byte per pixel.
         assertTrue(frame.all { it.size <= G2CfwStream.MAX_MESSAGE })

@@ -19,11 +19,13 @@ import com.fghbuild.eveng2.G2Charge
 import com.fghbuild.eveng2.G2InputEvent
 import com.fghbuild.eveng2.G2Microphone
 import com.fghbuild.eveng2.G2Pair
+import com.fghbuild.eveng2.G2Panel
 import com.fghbuild.eveng2.G2Protocol
 import com.fghbuild.eveng2.G2Scanner
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.G2TextPage
 import com.fghbuild.eveng2.testing.FakeG2Firmware
+import com.fghbuild.eveng2.testing.FakeG2Frame
 import com.fghbuild.eveng2.testing.FakeG2Tone
 import com.fghbuild.gomode.GREETING
 import com.fghbuild.gomode.R
@@ -1081,9 +1083,8 @@ class GlassesOwnerTest {
             assertTrue(firmware.compass)
         }
 
-    // No link notification shows here; GlassesServiceTest covers the notice that points at its Talk.
     @Test
-    fun aVoiceToggleThatNothingCollectsWithoutTheLinkNotificationAsksToOpenGoMode() =
+    fun aVoiceToggleThatNothingCollectsAsksToOpenGoMode() =
         runOwnerTest {
             repository.addService("Local stack", "https://example.com")
             repository.settings.first { it.activeServiceURL.isNotBlank() }
@@ -1273,7 +1274,7 @@ class GlassesOwnerTest {
             finishGreeting()
             assertNotEquals(Shown.Clear, halo.shown().last())
             // Halo draws each arc step as an image, so the test advances two turns, not minutes.
-            val turn = WAITING_STEP_MS * 8
+            val turn = 1_000L
             val greeted = halo.messages.size
             advanceTimeBy(turn)
             runCurrent()
@@ -1284,8 +1285,9 @@ class GlassesOwnerTest {
             assertNotEquals("the arc keeps orbiting past a turn", firstTurn, halo.messages.size)
             assertNotEquals(Shown.Clear, halo.shown().last())
             phase.value = VoicePhase.READY
+            advanceTimeBy(turn)
             runCurrent()
-            assertEquals(Shown.Clear, halo.shown().last())
+            assertEquals("the logo fades once voice is ready", Shown.Clear, halo.shown().last())
             val ready = halo.messages.size
             advanceTimeBy(2 * turn)
             runCurrent()
@@ -1311,6 +1313,58 @@ class GlassesOwnerTest {
             advanceTimeBy(glassesPageMillis("Microphone muted") + 1)
             runCurrent()
             assertTrue(halo.lastSent(haloVoiceImage("", MUTED)))
+        }
+
+    @Test
+    fun theVoiceStatusShowsAroundTheGreetingWhichEndsOnItsOwnOnTheFaceclawPanel() =
+        runOwnerTest {
+            firmware.revision = "Faceclaw/45"
+            // On the head, voice starts the motion sensors, whose start the fake never answers.
+            firmware.worn = false
+            owner.start()
+            owner.connect(G2)
+            owner.state.first { it.link is GlassesLink.Connected }
+            finishGreeting()
+            val phase = MutableStateFlow(VoicePhase.CONNECTING)
+            backgroundScope.launch { owner.trackVoice(phase) }
+
+            // The lit pixels of the logo's area, and of the rows below it, which the status takes.
+            fun logo() = firmware.presented.last().lit(86 until 394)
+
+            fun status() = firmware.presented.last().lit(394 until 480)
+            advanceTimeBy(400)
+            runCurrent()
+            val early = logo()
+            assertTrue(early > 0)
+            assertEquals(0, status())
+
+            phase.value = VoicePhase.READY
+            owner.show(GlassesFrame.Text("", LISTENING))
+            runCurrent()
+            assertEquals("the logo stays", early, logo())
+            assertTrue("the status shows at once", status() > 0)
+            advanceTimeBy(700)
+            runCurrent()
+            assertTrue("the logo goes on to its end", logo() > early)
+            val listening = status()
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals("the logo left", 0, logo())
+            assertEquals(listening, status())
+
+            // Words end a greeting at once.
+            phase.value = VoicePhase.OFF
+            owner.show(GlassesFrame.Text(""))
+            finishGreeting()
+            phase.value = VoicePhase.READY
+            advanceTimeBy(400)
+            owner.show(GlassesFrame.Text("", LISTENING))
+            runCurrent()
+            owner.show(GlassesFrame.Text("Hi.", LISTENING))
+            runCurrent()
+            val words = logo()
+            finishGreeting()
+            assertEquals(words, logo())
         }
 
     // Halo draws the voice screen as an image, so a status change there draws another icon.
@@ -1590,6 +1644,10 @@ internal fun readyWhile(started: Boolean) = if (started) VoicePhase.READY else V
 
 // The longest a connection's greeting may last.
 private const val GREETING_LIMIT_MS = 10_000L
+
+// How many pixels of [rows] the panel lights.
+private fun FakeG2Frame.lit(rows: IntRange): Int =
+    rows.sumOf { y -> (0 until G2Panel.WIDTH_PX).count { x -> level(x, y) > 0 } }
 
 // What a fake Halo was told to show through Go Mode's app on the glasses.
 private sealed interface Shown {

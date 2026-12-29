@@ -1,4 +1,4 @@
-// Animates the Go Mode logo on glasses: a ring closing on a check, an arc orbiting while voice connects, a collapse.
+// Animates the Go Mode logo on glasses: a ring closing on a check, an arc while voice connects, a fade, a collapse.
 package com.fghbuild.gomode.glasses
 
 import android.graphics.Bitmap
@@ -25,23 +25,22 @@ internal data class GreetingStep(
     val durationMs: Long,
 )
 
-// Each animated step; a display slower than this skips steps, since the owner shows only the latest.
-internal const val GREETING_STEP_MS = 80L
+// Each step of a logo animation. Even G2 on Faceclaw firmware can draw the logo faster (see G2Panel.kt);
+// 10 frames a second leave the Bluetooth link room for sound and the voice screen. A slower display skips
+// steps, since the owner shows only the latest.
+internal const val LOGO_STEP_MS = 100L
 
 // How long the final frame stays, long enough to see at a glance.
 internal const val GREETING_HOLD_MS = 1_500L
 
+// How long the final frame stays once voice is ready, long enough to see the ring close.
+internal const val READY_HOLD_MS = 300L
+
 // The name under the ring, which says what connected.
 internal const val GREETING_LABEL = "Go Mode"
 
-// Each step of the arc orbiting the ring while voice connects: a turn a second.
-internal const val WAITING_STEP_MS = 125L
-
 // Each step of the dots under the greeting text while voice connects; text glasses redraw slowly.
 internal const val WAITING_TEXT_STEP_MS = 400L
-
-// Each step of the farewell, quicker than the greeting's, as a picture tube switches off at once.
-internal const val FAREWELL_STEP_MS = 60L
 
 // How long the farewell shows the whole logo, or the name, before it collapses: long enough to see.
 internal const val FAREWELL_LOGO_MS = 800L
@@ -49,14 +48,21 @@ internal const val FAREWELL_LOGO_MS = 800L
 // How long the farewell's last frame, a dot or a letter, stays before the display goes blank.
 internal const val FAREWELL_HOLD_MS = 200L
 
-private const val RING_STEPS = 8
-private const val SQUASH_STEPS = 4
-private const val SHRINK_STEPS = 3
+private const val RING_STEPS = 7
+private const val SQUASH_STEPS = 2
+private const val SHRINK_STEPS = 2
 
 // How much the collapsing logo's lit pixels brighten: its anti-aliased greys reach white as it closes.
 private const val BRIGHTEN_GAIN = 3f
-private const val CHECK_STEPS = 4
-private const val WAITING_STEPS = 8
+private const val CHECK_STEPS = 3
+
+// A turn a second.
+private const val WAITING_STEPS = 10
+
+// The fade takes this much off each of the 0 to 255 levels of a pixel per step: two of the 16 levels that
+// Even G2 shows, so every step replaces each of its levels by one other (see G2Panel.kt).
+private const val FADE_LEVEL = 34
+private const val FADE_STEPS = 255 / FADE_LEVEL
 private const val WAITING_DOTS = 3
 
 // The orbiting arc's length, and the brightness of the rest of the ring under it while voice connects.
@@ -101,9 +107,30 @@ internal fun greetingSteps(
         }
     val shown = if (animate) frames else frames.takeLast(1)
     return shown.mapIndexed { index, frame ->
-        GreetingStep(frame, if (index == shown.lastIndex) GREETING_HOLD_MS else GREETING_STEP_MS)
+        GreetingStep(frame, if (index == shown.lastIndex) GREETING_HOLD_MS else LOGO_STEP_MS)
     }
 }
+
+/** The fade of [logo], a frame of the greeting or its arc, that ends the greeting; it goes black after it. */
+internal fun logoFadeSteps(logo: Bitmap): Sequence<GreetingStep> =
+    (1..FADE_STEPS).asSequence().map { step ->
+        val (bitmap, canvas) = blank(logo)
+        val less = -(step * FADE_LEVEL).toFloat()
+        val darker =
+            Paint().apply {
+                colorFilter =
+                    ColorMatrixColorFilter(
+                        floatArrayOf(
+                            *floatArrayOf(1f, 0f, 0f, 0f, less),
+                            *floatArrayOf(0f, 1f, 0f, 0f, less),
+                            *floatArrayOf(0f, 0f, 1f, 0f, less),
+                            *floatArrayOf(0f, 0f, 0f, 1f, 0f),
+                        ),
+                    )
+            }
+        canvas.drawBitmap(logo, 0f, 0f, darker)
+        GreetingStep(GlassesFrame.Image(bitmap), LOGO_STEP_MS)
+    }
 
 /**
  * The loop that follows the greeting while voice connects, on a display like [greetingSteps]'s: glasses
@@ -120,7 +147,7 @@ internal fun waitingSteps(
     if (images) {
         val side = minOf(width, height) / 2
         (0 until WAITING_STEPS).map {
-            GreetingStep(ringFrame(side, sweep = 1f, check = 1f, arc = it.toFloat() / WAITING_STEPS), WAITING_STEP_MS)
+            GreetingStep(ringFrame(side, sweep = 1f, check = 1f, arc = it.toFloat() / WAITING_STEPS), LOGO_STEP_MS)
         }
     } else {
         (1..WAITING_DOTS).map {
@@ -162,7 +189,7 @@ internal fun farewellSteps(
             when (index) {
                 0 -> FAREWELL_LOGO_MS
                 frames.lastIndex -> FAREWELL_HOLD_MS
-                else -> FAREWELL_STEP_MS
+                else -> LOGO_STEP_MS
             }
         GreetingStep(frame, duration)
     }

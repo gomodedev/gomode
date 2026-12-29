@@ -952,11 +952,33 @@ private class FakeG2Screen {
                 return box(reader, reader.u16(), reader.u16(), reader.u16(), reader.u16())
             }
 
+            6 -> {
+                remap(reader.u16(), reader.u16(), reader.u16(), reader.u16(), listOf(reader.bytes(8), reader.bytes(8)))
+            }
+
             else -> {
                 return false
             }
         }
         return reader.done
+    }
+
+    // Replaces each level of the rectangle through the table of [tables] for the parity of its x + y.
+    private fun remap(
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+        tables: List<ByteArray>,
+    ) {
+        for (row in y until y + height) {
+            for (column in x until x + width) {
+                val at = row * SCREEN_WIDTH + column
+                val from = levels[at].toInt()
+                val pair = tables[(column + row) % 2][from / 2].toInt() and 0xFF
+                levels[at] = (if (from % 2 == 0) pair shr 4 else pair and 0x0F).toByte()
+            }
+        }
     }
 
     // The RLE pixels of a [width] by [height] rectangle at [x], [y].

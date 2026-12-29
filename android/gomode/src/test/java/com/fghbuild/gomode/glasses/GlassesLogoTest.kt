@@ -74,6 +74,23 @@ class GlassesLogoTest {
     }
 
     @Test
+    fun theLogoFadesTwoOfTheGlassesLevelsAtATime() {
+        val still = greetingSteps(images = true, width = 640, height = 480, animate = false, greeting = GREETING)
+        val logo = (still.single().frame as GlassesFrame.Image).image
+        val steps = logoFadeSteps(logo).toList()
+        val images = listOf(logo) + steps.map { (it.frame as GlassesFrame.Image).image }
+        assertTrue(images.all { it.width == logo.width && it.height == logo.height })
+
+        // The 16 levels Even G2 rounds a grey to.
+        fun levels(image: Bitmap) = IntArray(image.width * image.height) { (greenAt(image, it) * 15 + 127) / 255 }
+        for ((before, after) in images.map(::levels).zipWithNext()) {
+            assertTrue(before.indices.all { after[it] == maxOf(0, before[it] - 2) })
+        }
+        assertEquals(1, levels(images.last()).max())
+        assertTrue(steps.sumOf { it.durationMs } < 1_000L)
+    }
+
+    @Test
     fun textDisplaysSeeDotsFillALineUnderTheGreeting() {
         val texts =
             waitingSteps(images = false, width = 576, height = 288, greeting = GREETING).map {
@@ -125,6 +142,11 @@ private const val SEEN_MS = 500L
 // Green levels above which a pixel is lit brightly, and up to which a lit pixel is dim.
 private const val BRIGHT = 0xC0
 private const val DIM = 0x80
+
+private fun greenAt(
+    image: Bitmap,
+    index: Int,
+): Int = Color.green(image.getPixel(index % image.width, index / image.width))
 
 // The smallest rectangle that holds every pixel of [image] that is not black.
 private fun litBounds(image: Bitmap): Rect {

@@ -55,7 +55,6 @@ import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.glasses.GlassesOwner
-import com.fghbuild.gomode.glasses.GlassesService
 import com.fghbuild.gomode.glasses.actOnCall
 import com.fghbuild.gomode.glasses.followCallOnGlasses
 import com.fghbuild.gomode.service.ServiceSettingsClient
@@ -373,9 +372,8 @@ internal class VoiceCallOwner(
                         Log.i("GoModeCall", "Call ends: $reason")
                         // CoroutineScope.cancel(String) would cancel only this watcher.
                         this@VoiceCallOwner.cancel(next.identity)
-                        // The call's notification is gone, so the notice points at what still starts voice.
                         if (expired && next.origin == VoiceCallOrigin.GLASSES) {
-                            glasses.notify(context.getString(GlassesService.backgroundVoiceNotice(context, true)))
+                            glasses.notify(context.getString(R.string.glasses_notice_open_app))
                         }
                         break
                     }

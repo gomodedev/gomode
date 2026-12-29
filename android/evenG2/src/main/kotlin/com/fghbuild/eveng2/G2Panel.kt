@@ -1,6 +1,6 @@
 // G2Panel: what a session shows, and how Faceclaw custom firmware draws text and 4-bit images on its 640×480 panel.
 //
-// Ported and modified from DrawProtocol.kt (stockText, bbox, clear, message) and the message IDs of
+// Ported and modified from DrawProtocol.kt (stockText, bbox, clear, remapColors, message) and the message IDs of
 // CfwMessageType.kt, DrawCallType.kt, and DrawFlags.kt in jimrandomh/faceclaw (GPL-3.0); the
 // receiver is g2flash's patches/zlib_glue.c, display_list.c, rle.h, and texture_draw.c (GPL-3.0);
 // see NOTICE in this module.
@@ -18,15 +18,26 @@
 //     9 <level>                                          clear the buffer
 //     3 <x s16> <y s16> <options> <length> <UTF-8>       one line in the stock 20 px font, top-left at x, y
 //     1 01 <x u16> <y u16> <width u16> <height u16> <RLE> a rectangle of pixels
+//     6 <x u16> <y u16> <width u16> <height u16> <even> <odd>  replace each level in a rectangle
 //
 // The stock font is the Even Hub text container's, so G2TextLayout measures it: lines are 27 px
 // high, and a text shows 17 lines. Options 15 draws at full brightness over the background; bytes
 // 1 to 31 move the pen instead of drawing, so text drops them, as they have no width in the layout.
 // The RLE covers the rectangle's pixels in reading order: [count 1-15 | level], [0 | level]
-// [count u8], or [0 | level] 00 [count u16].
+// [count u8], or [0 | level] 00 [count u16]. A replacement table packs the new level of each of the 16
+// levels, two per byte, the lower level in the high nibble; the even one is for pixels whose x + y is
+// even, so equal tables replace a level the same way everywhere.
 //
-// A drawing message is at most 65535 bytes, and an image of incompressible noise takes one RLE byte
-// per pixel, so an image goes out in bands of BAND_ROWS rows, centred on a cleared buffer.
+// The buffer keeps its pixels after PRESENT, so an image, centred on the panel, goes out as what
+// changed since the frame before: a replacement when every pixel of the rectangle around the changes
+// maps from its old level alone, as in a fade, otherwise that rectangle's pixels. Over a text or an
+// unknown buffer, a clear goes first. Incompressible noise takes one RLE byte per pixel, so a
+// rectangle over one message goes out in bands of BAND_ROWS rows.
+//
+// Measured on 2.3.0.24 with Faceclaw/45 at Android's default connection priority, a frame took 23 to
+// 36 ms as a replacement and 34 to 102 ms as the changed rectangle of Go Mode's logo while it drew,
+// against 200 to 360 ms as a whole 640×480 image. CONNECTION_PRIORITY_HIGH, which faceclaw requests,
+// about halved the latter.
 
 package com.fghbuild.eveng2
 
@@ -102,6 +113,7 @@ internal object G2Draw {
     private const val PRESENT = 28
     private const val OP_BOUNDING_BOX = 1
     private const val OP_STOCK_TEXT = 3
+    private const val OP_REMAP = 6
     private const val OP_CLEAR = 9
     private const val BOX_U16 = 1
     private const val FULL_BRIGHTNESS = 15
@@ -110,17 +122,26 @@ internal object G2Draw {
     private const val SHORT_RUN = 15
     private const val BYTE_RUN = 255
 
-    /** Image rows per drawing message: at most one RLE byte per pixel keeps it below 65535 bytes. */
+    /** Rows per message of a rectangle too large for one: an RLE byte per pixel keeps each below 65535 bytes. */
     const val BAND_ROWS = 96
+
+    // The largest call that fits one message after a clear: a header of 3 bytes, a clear of 3, and two lengths.
+    private const val MAX_CALL = G2CfwStream.MAX_MESSAGE - 10
 
     /** Makes PRESENT show the screen buffer whatever another app left as the root display list. */
     val clearRoot: ByteArray = byteArrayOf(SET_ROOT.toByte(), 0xFF.toByte(), 0xFF.toByte())
 
-    /** The messages that show [content], in order, ending with PRESENT. */
-    fun frame(content: G2Content): List<ByteArray> =
+    /**
+     * The messages that show [content], in order, ending with PRESENT. [before] is the content whose frame
+     * the screen buffer holds on both lenses, or null when that is unknown.
+     */
+    fun frame(
+        content: G2Content,
+        before: G2Content?,
+    ): List<ByteArray> =
         when (content) {
             is G2Content.Text -> listOf(drawCalls(listOf(clear()) + text(content.text)), present())
-            is G2Content.Image -> image(content.image) + present()
+            is G2Content.Image -> image(content.image, (before as? G2Content.Image)?.image) + present()
         }
 
     /** The lines of [text] that fit the panel, each as stock-font draw calls of at most 255 bytes. */
@@ -133,15 +154,87 @@ internal object G2Draw {
             }
         }
 
-    private fun image(image: G2Image): List<ByteArray> {
-        val left = (G2Panel.WIDTH_PX - image.width) / 2
-        val top = (G2Panel.HEIGHT_PX - image.height) / 2
-        return (0 until image.height step BAND_ROWS).map { first ->
-            val rows = minOf(BAND_ROWS, image.height - first)
-            val band = boundingBox(left, top + first, image.width, rows) { x, y -> image.level(x, first + y) }
-            drawCalls(if (first == 0) listOf(clear(), band) else listOf(band))
+    // The messages that draw [image] over a buffer that holds [before], or over any buffer when it is null.
+    private fun image(
+        image: G2Image,
+        before: G2Image?,
+    ): List<ByteArray> {
+        val clear = if (before == null) listOf(clear()) else emptyList()
+        val box = changedBox(before, image) ?: return if (clear.isEmpty()) emptyList() else listOf(drawCalls(clear))
+        val whole = remap(box, before, image) ?: pixels(box, image)
+        if (whole.size <= MAX_CALL) return listOf(drawCalls(clear + whole))
+        return (box.top until box.bottom step BAND_ROWS).mapIndexed { index, top ->
+            val band = pixels(Box(box.left, top, box.right, minOf(top + BAND_ROWS, box.bottom)), image)
+            drawCalls(if (index == 0) clear + band else listOf(band))
         }
     }
+
+    // A rectangle of the panel; [right] and [bottom] lie past its last column and row.
+    private class Box(
+        val left: Int,
+        val top: Int,
+        val right: Int,
+        val bottom: Int,
+    )
+
+    // The level of the panel's pixel at [x], [y] when it shows this image centred, or nothing.
+    private fun G2Image?.panelLevel(
+        x: Int,
+        y: Int,
+    ): Int {
+        if (this == null) return 0
+        val column = x - (G2Panel.WIDTH_PX - width) / 2
+        val row = y - (G2Panel.HEIGHT_PX - height) / 2
+        return if (column in 0 until width && row in 0 until height) level(column, row) else 0
+    }
+
+    // The smallest rectangle around the pixels that differ between two frames, or null when none does.
+    private fun changedBox(
+        before: G2Image?,
+        after: G2Image,
+    ): Box? {
+        var left = G2Panel.WIDTH_PX
+        var top = G2Panel.HEIGHT_PX
+        var right = 0
+        var bottom = 0
+        for (y in 0 until G2Panel.HEIGHT_PX) {
+            for (x in 0 until G2Panel.WIDTH_PX) {
+                if (before.panelLevel(x, y) == after.panelLevel(x, y)) continue
+                left = minOf(left, x)
+                top = minOf(top, y)
+                right = maxOf(right, x + 1)
+                bottom = maxOf(bottom, y + 1)
+            }
+        }
+        return if (right == 0) null else Box(left, top, right, bottom)
+    }
+
+    // The call that turns [before] into [after] inside [box] by replacing levels, or null when two pixels
+    // of one level there become different ones.
+    private fun remap(
+        box: Box,
+        before: G2Image?,
+        after: G2Image,
+    ): ByteArray? {
+        val levels = arrayOfNulls<Int>(G2Panel.GREY_LEVELS)
+        for (y in box.top until box.bottom) {
+            for (x in box.left until box.right) {
+                val from = before.panelLevel(x, y)
+                val to = after.panelLevel(x, y)
+                if ((levels[from] ?: to) != to) return null
+                levels[from] = to
+            }
+        }
+        return remap(box.left, box.top, box.right - box.left, box.bottom - box.top) { levels[it] ?: it }
+    }
+
+    private fun pixels(
+        box: Box,
+        image: G2Image,
+    ): ByteArray =
+        boundingBox(box.left, box.top, box.right - box.left, box.bottom - box.top) { column, row ->
+            image.panelLevel(box.left + column, box.top + row)
+        }
 
     fun drawCalls(calls: List<ByteArray>): ByteArray {
         val out = Writer()
@@ -175,6 +268,27 @@ internal object G2Draw {
         out.u8(FULL_BRIGHTNESS)
         out.u8(bytes.size)
         out.bytes(bytes)
+        return out.toByteArray()
+    }
+
+    /** Replaces each level in the [width] by [height] rectangle at [x], [y] with [level] of it. */
+    fun remap(
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+        level: (Int) -> Int,
+    ): ByteArray {
+        val out = Writer()
+        out.u8(OP_REMAP)
+        out.u8(0)
+        out.u16(x)
+        out.u16(y)
+        out.u16(width)
+        out.u16(height)
+        val table = ByteArray(G2Panel.GREY_LEVELS / 2) { ((level(it * 2) shl 4) or level(it * 2 + 1)).toByte() }
+        // The same for the pixels of either parity.
+        out.bytes(table + table)
         return out.toByteArray()
     }
 

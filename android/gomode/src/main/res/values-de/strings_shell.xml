@@ -77,7 +77,6 @@
     <string name="glasses_notice_allow_microphone">Erlauben Sie das Mikrofon auf dem Telefon</string>
     <string name="glasses_notice_muted">Mikrofon stumm</string>
     <string name="glasses_notice_open_app">Öffnen Sie Go Mode auf dem Telefon, um Sprache zu starten</string>
-    <string name="glasses_notice_talk">Tippen Sie in der Go Mode-Benachrichtigung auf Sprechen</string>
     <string name="glasses_notice_unmuted">Mikrofon an</string>
     <string name="glasses_notice_voice_off">Sprache ist aus</string>
     <string name="glasses_notice_voice_unavailable">Sprache ist nicht bereit; prüfen Sie Ihr Telefon</string>

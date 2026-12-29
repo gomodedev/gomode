@@ -22,7 +22,6 @@ import com.fghbuild.eveng2.G2Scanner
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.gomode.MainActivity
-import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -262,32 +261,6 @@ class GlassesServiceTest {
         val replaced = Bundle().apply { putString("glasses_talk", "an earlier process") }
         assertFalse(GlassesService.restoreTalkRequest(replaced))
     }
-
-    @Test
-    fun theBackgroundVoiceNoticePointsAtTalkOnlyWhileTheNotificationShows() =
-        runServiceTest {
-            fun notice(serviceActive: Boolean = true) =
-                context.getString(GlassesService.backgroundVoiceNotice(context, serviceActive))
-            val talk = context.getString(R.string.glasses_notice_talk)
-            val openApp = context.getString(R.string.glasses_notice_open_app)
-            assertEquals(context.getString(R.string.glasses_notice_add_service), notice(serviceActive = false))
-            // Without a link, no notification shows.
-            assertEquals(openApp, notice())
-
-            connect(HALO)
-            deliverStart()
-            assertEquals(talk, notice())
-
-            val notifications = context.getSystemService(NotificationManager::class.java)
-            shadowOf(notifications).setNotificationsEnabled(false)
-            assertEquals(openApp, notice())
-            shadowOf(notifications).setNotificationsEnabled(true)
-
-            val channel = notifications.getNotificationChannel(shownNotification().channelId)
-            channel.importance = NotificationManager.IMPORTANCE_NONE
-            notifications.createNotificationChannel(channel)
-            assertEquals(openApp, notice())
-        }
 
     @Test
     fun aLinkThatEndsBeforeTheStartArrivesStillPromotesThenStops() =

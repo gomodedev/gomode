@@ -73,7 +73,6 @@ import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.glasses.GLASSES_LOG_TAG
 import com.fghbuild.gomode.glasses.GlassesAction
 import com.fghbuild.gomode.glasses.GlassesOwner
-import com.fghbuild.gomode.glasses.GlassesService
 import com.fghbuild.gomode.glasses.actOnCall
 import com.fghbuild.gomode.glasses.followCallOnGlasses
 import com.fghbuild.gomode.service.ServiceSettingsClient
@@ -104,8 +103,7 @@ private const val STARTUP_TIMEOUT_MS = 60_000L
 /**
  * The notice for a voice gesture that [GlassesVoiceOwner] cannot start a background session for while a service
  * is active, or null when it can: for device recognition, a voice that does not hear the glasses ([heard]
- * false), or no microphone permission, the notice that points at the link notification's Talk or at Go Mode,
- * which can start voice.
+ * false), or no microphone permission, the notice that asks to open Go Mode, which can start voice.
  */
 @StringRes
 internal fun glassesVoiceRefusal(
@@ -116,7 +114,7 @@ internal fun glassesVoiceRefusal(
     val canStart =
         settings.voiceSetup.effectiveRecognition == SpeechStageLocation.GATEWAY &&
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    return if (canStart && heard) null else GlassesService.backgroundVoiceNotice(context, true)
+    return if (canStart && heard) null else R.string.glasses_notice_open_app
 }
 
 /**

@@ -88,6 +88,12 @@ object G2Protocol {
     /** Reply deadline for the prelude and each Even Hub command. */
     const val COMMAND_TIMEOUT_MS = 3_000L
 
+    /**
+     * Private-stream messages sent before their answers, as faceclaw's CfwMessageWindow.kt keeps. Eight
+     * were no faster on a pair on 2.3.0.24 with Faceclaw/45.
+     */
+    const val CFW_IN_FLIGHT = 3
+
     // TODO(hardware): The glasses drop an Even Hub page whose heartbeat stops, but nobody has
     // measured after how long. The Python library sends every 4 s and reports a "connection
     // lost" screen after about 4 s of silence; the enterprise SDK sends 5 s after each ACK. This

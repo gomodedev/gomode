@@ -19,10 +19,12 @@
 // stock widgets repaint at once. The wake lease (G2Settings.WAKE_ACQUIRE) follows the same steps on
 // every session; faceclaw takes it only while its wake word or screen-off suspend is on. The page
 // is created with empty text: its container only captures input. Each frame goes through the
-// private stream (G2CfwStream) to the left arm, which hands it to the right lens; every message
-// waits for both lenses' ACK, and a missing or refused ACK ends the session. Its packets go out
-// back to back, which the stream allows, and carry up to 252 bytes, zlib-compressed, where the Even
-// Hub messages carry 139 bytes 50 ms apart.
+// private stream (G2CfwStream) to the left arm, which hands it to the right lens. Up to
+// G2Protocol.CFW_IN_FLIGHT messages go out before their answers, a frame's draw calls with its PRESENT;
+// the next frame waits for both lenses' ACK of all of them, and a missing or refused ACK ends the
+// session. The packets go out back to back, which the stream allows, and carry up to 252 bytes,
+// zlib-compressed, where the Even Hub messages carry 139 bytes 50 ms apart. An image goes out as what
+// changed since the last acknowledged frame (G2Panel).
 //
 // Once the page may be open, a gesture from either arm is reported and leaves the page open. The wake
 // word (G2EvenAi) is reported as a gesture from the right arm whenever it comes, page or not.
@@ -819,42 +821,61 @@ internal class G2Session(
         }
     }
 
-    /** Send [message] on the private stream and wait until both lenses acknowledge it; throws otherwise. */
-    private suspend fun cfw(message: ByteArray) {
-        // TODO(hardware): Every drawing message waits for its ACK before the next one goes out; faceclaw
-        // keeps three in flight. g2flash says a PRESENT fails when the display task does not answer within
-        // a second, which would end the session here. On a pair on Faceclaw/45, time a text frame and a
-        // 640×480 photo, and count NACKs over an hour of transcripts. If a frame takes over a second,
-        // pipeline the messages as CfwMessageWindow.kt of faceclaw does; if NACKs occur, resend a refused
-        // message once with a reset record before ending the session. faceclaw also requests
-        // CONNECTION_PRIORITY_HIGH on each arm, which G2GattConnector does not; g2flash's firmware asks
-        // for a 7.5 ms interval on its own (patches/ble_link.c). If frames are slow, request it too.
-        val outcome = send(message)
+    /** Send [messages] on the private stream and wait until both lenses acknowledge each; throws otherwise. */
+    private suspend fun cfw(messages: List<ByteArray>) {
+        // TODO(hardware): g2flash says a PRESENT fails when the display task does not answer within a second,
+        // which would end the session here. On a pair on Faceclaw/45, count NACKs over an hour of
+        // transcripts; if some occur, resend a refused message once with a reset record before ending the
+        // session.
+        val outcome = send(messages)
         if (outcome != true) throw G2Closed(G2CloseCause.DrawFailed(rejected = outcome == false))
     }
 
+    // One message of the private stream that is not yet acknowledged by both lenses.
+    private class SentMessage(
+        val size: Int,
+        val checksum: Int,
+    ) {
+        val lenses = mutableSetOf<Int>()
+    }
+
     /**
-     * Send [message] on the private stream and wait for both lenses: true when both acknowledge it, false
-     * when one refuses it, and null without both answers in time.
+     * Send [messages] on the private stream, at most [G2Protocol.CFW_IN_FLIGHT] of them unanswered, and wait
+     * for both lenses: true when both acknowledge each, false when one refuses a message, and null without
+     * both answers in time.
      */
-    private suspend fun send(message: ByteArray): Boolean? {
-        activity++
+    private suspend fun send(messages: List<ByteArray>): Boolean? {
         val link = links.getValue(G2Side.LEFT)
-        val id = ids.stream()
-        write(G2Side.LEFT, stream.packets(message, id, link.mtu), gapMs = 0)
-        val checksum = G2Frame.crc16(message)
-        val acked = mutableSetOf<Int>()
-        val outcome =
-            await(G2Protocol.COMMAND_TIMEOUT_MS) { from, inbound ->
-                val ack = if (from == G2Side.LEFT) G2CfwStream.ack(inbound) else null
-                when {
-                    ack == null || ack.stream != id || ack.message != 0 -> null
-                    ack.nack -> false
-                    ack.size != message.size || ack.checksum != checksum -> null
-                    else -> true.takeIf { acked.add(ack.lens) && acked.size == 2 }
-                }
+        val unanswered = mutableMapOf<Int, SentMessage>()
+
+        // Waits until at most [limit] messages lack an answer.
+        suspend fun settle(limit: Int): Boolean? {
+            while (unanswered.size > limit) {
+                val outcome =
+                    await(G2Protocol.COMMAND_TIMEOUT_MS) { from, inbound ->
+                        val ack = if (from == G2Side.LEFT) G2CfwStream.ack(inbound) else null
+                        val message = unanswered[ack?.stream]
+                        when {
+                            ack == null || message == null || ack.message != 0 -> null
+                            ack.nack -> false
+                            ack.size != message.size || ack.checksum != message.checksum -> null
+                            !message.lenses.add(ack.lens) || message.lenses.size < 2 -> null
+                            else -> true.also { unanswered.remove(ack.stream) }
+                        }
+                    }
+                if (outcome != true) return outcome
             }
-        return outcome
+            return true
+        }
+        for (message in messages) {
+            val outcome = settle(G2Protocol.CFW_IN_FLIGHT - 1)
+            if (outcome != true) return outcome
+            activity++
+            val id = ids.stream()
+            unanswered[id] = SentMessage(message.size, G2Frame.crc16(message))
+            write(G2Side.LEFT, stream.packets(message, id, link.mtu), gapMs = 0)
+        }
+        return settle(0)
     }
 
     /** Start Faceclaw firmware's light sensor when [on], else stop it; a failure is logged. */
@@ -893,16 +914,31 @@ internal class G2Session(
         label: String,
         message: ByteArray,
     ) {
-        val outcome = send(message)
+        val outcome = send(listOf(message))
         val answer = outcome?.let { if (it) "ACK" else "NACK" } ?: "no answer"
         log("Even G2 $label: $answer")
         // A refusal resets the lens's zlib context; an unanswered message may have.
         if (outcome != true) stream.reset()
     }
 
+    // The content whose frame both lenses acknowledged and the screen buffer holds; null while a frame is
+    // on its way, and on a page that has shown none.
+    private var buffered: G2Content? = null
+
+    /** Show [content] on the open page, sending only what changed since the frame before it. */
     private suspend fun draw(content: G2Content) {
         if (fadeDue && content != G2Content.Text("")) fadeIn()
-        G2Draw.frame(content).forEach { cfw(it) }
+        val messages = G2Draw.frame(content, buffered)
+        buffered = null
+        cfw(messages)
+        buffered = content
+    }
+
+    /** Show [content] whole on a page that may show something else. */
+    private suspend fun drawAnew(content: G2Content) {
+        buffered = null
+        cfw(listOf(G2Draw.clearRoot))
+        draw(content)
     }
 
     // TODO(hardware): Stock auto-brightness may step the panel during a ramp, which faceclaw avoids by
@@ -1093,8 +1129,7 @@ internal class G2Session(
         log("Even G2 page $session acknowledged")
         val shown =
             if (firmware is G2Firmware.Faceclaw) {
-                cfw(G2Draw.clearRoot)
-                draw(target)
+                drawAnew(target)
                 target
             } else {
                 G2Content.Text(text)
@@ -1219,8 +1254,7 @@ internal class G2Session(
                     // The firmware shows no app though the page seems open: present its frame again.
                     claims.onReceive {
                         claimedWake = it
-                        cfw(G2Draw.clearRoot)
-                        draw(shown)
+                        drawAnew(shown)
                     }
                 }
             } else {

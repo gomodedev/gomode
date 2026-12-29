@@ -77,7 +77,6 @@
     <string name="glasses_notice_allow_microphone">Autorisez le microphone sur votre téléphone</string>
     <string name="glasses_notice_muted">Microphone coupé</string>
     <string name="glasses_notice_open_app">Ouvrez Go Mode sur votre téléphone pour lancer la voix</string>
-    <string name="glasses_notice_talk">Touchez Parler dans la notification Go Mode</string>
     <string name="glasses_notice_unmuted">Microphone activé</string>
     <string name="glasses_notice_voice_off">La voix est désactivée</string>
     <string name="glasses_notice_voice_unavailable">La voix n’est pas prête ; vérifiez votre téléphone</string>
