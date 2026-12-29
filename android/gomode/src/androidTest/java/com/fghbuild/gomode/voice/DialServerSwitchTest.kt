@@ -3,7 +3,6 @@ package com.fghbuild.gomode.voice
 
 import android.Manifest
 import android.app.KeyguardManager
-import android.content.Intent
 import android.webkit.CookieManager
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -165,14 +164,7 @@ class DialServerSwitchTest {
                     .single { it.id == cookieID }
             instrumentation.runOnMainSync {
                 val identity = requireNotNull(application.voiceCallOwner.request(target, VoiceCallOrigin.DIAL))
-                context.startActivity(
-                    Intent(context, MainActivity::class.java)
-                        .putExtra(MainActivity.EXTRA_CALL_REQUEST, identity)
-                        .addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                                Intent.FLAG_ACTIVITY_SINGLE_TOP,
-                        ),
-                )
+                context.startActivity(callScreenIntent(context, identity))
             }
             awaitCondition {
                 cookie.sessions.size == 1 &&

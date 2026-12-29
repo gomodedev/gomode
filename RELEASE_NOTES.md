@@ -23,3 +23,6 @@
 - TalkBack announces the local network permission link as a button.
 - Hosted pages still see voice as connected after Go Mode opens during voice started from the glasses. Before,
   `nativeVoiceConnected` turned false.
+- Tapping the Go Mode icon no longer opens a second copy of the app over one that a notification or a call opened, nor
+  does tapping the glasses, voice, or model download notification while a file picker is open. With two copies, voice
+  started from the glasses placed two calls at once and failed.

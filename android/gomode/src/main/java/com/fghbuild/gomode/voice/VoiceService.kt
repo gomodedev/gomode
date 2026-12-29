@@ -202,15 +202,11 @@ class VoiceService : Service() {
     }
 
     private fun buildNotification(serverName: String): Notification {
-        val tapIntent =
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
-            }
         val pendingIntent =
             PendingIntent.getActivity(
                 this,
                 0,
-                tapIntent,
+                MainActivity.showIntent(this),
                 PendingIntent.FLAG_IMMUTABLE,
             )
         // CallStyle gives the ongoing voice session Telecom's foreground priority

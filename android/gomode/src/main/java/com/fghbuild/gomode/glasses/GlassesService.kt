@@ -167,7 +167,7 @@ class GlassesService : Service() {
             PendingIntent.getActivity(
                 this,
                 0,
-                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                MainActivity.showIntent(this),
                 PendingIntent.FLAG_IMMUTABLE,
             )
         val disconnect =
@@ -198,10 +198,7 @@ class GlassesService : Service() {
                 PendingIntent.getActivity(
                     this,
                     0,
-                    Intent(this, MainActivity::class.java)
-                        .setAction(ACTION_TALK)
-                        .putExtra(EXTRA_TALK, talkNonce)
-                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    MainActivity.showIntent(this).setAction(ACTION_TALK).putExtra(EXTRA_TALK, talkNonce),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
             builder.addAction(Notification.Action.Builder(null, getString(R.string.glasses_talk), talk).build())

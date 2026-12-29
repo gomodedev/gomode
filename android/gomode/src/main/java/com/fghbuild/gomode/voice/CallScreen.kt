@@ -27,13 +27,7 @@ import com.fghbuild.gomode.R
 internal fun callScreenIntent(
     context: Context,
     identity: String,
-): Intent =
-    Intent(context, MainActivity::class.java)
-        .putExtra(MainActivity.EXTRA_CALL_REQUEST, identity)
-        .addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP,
-        )
+): Intent = MainActivity.showIntent(context).putExtra(MainActivity.EXTRA_CALL_REQUEST, identity)
 
 /** Posts and removes the call screen's full-screen notification. Main thread only. */
 internal class CallScreenAlert(

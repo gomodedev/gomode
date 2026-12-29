@@ -193,9 +193,7 @@ class ModelDownloadWorker(
             PendingIntent.getActivity(
                 applicationContext,
                 notificationId(model),
-                Intent(applicationContext, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    .putExtra(MainActivity.EXTRA_MODEL_DOWNLOAD, true),
+                MainActivity.showIntent(applicationContext).putExtra(MainActivity.EXTRA_MODEL_DOWNLOAD, true),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         val cancel =

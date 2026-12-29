@@ -2,6 +2,7 @@
 package com.fghbuild.gomode
 
 import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
@@ -94,6 +95,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A restored screen repeats nothing: showIntent can have moved it above a picker, off its task's root.
+        if (savedInstanceState == null && repeatsShownTask()) {
+            finish()
+            return
+        }
         enableEdgeToEdge()
         attachCallRequest(
             intent.getStringExtra(EXTRA_CALL_REQUEST) ?: savedInstanceState?.getString(EXTRA_CALL_REQUEST),
@@ -226,18 +232,19 @@ class MainActivity : ComponentActivity() {
         val covered = !userLeft && !sleptInFront && !isFinishing && !isChangingConfigurations
         if (!covered || !voiceCallOwner.returnsToFront()) return
         Log.i("GoModeCall", "Another screen covered the voice call; returning to the front")
-        startActivity(
-            Intent(this, MainActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
-            ),
-        )
+        startActivity(showIntent(this))
     }
 
     override fun onDestroy() {
         voiceCallOwner.detach(callRequest, callAttachment, isChangingConfigurations)
         super.onDestroy()
     }
+
+    // When something other than the launcher icon started the task, such as a notification, Android answers the
+    // icon with a second screen on top of it. Both screens would act on one glasses gesture and start two calls.
+    // Closing the new one shows the task as the user left it, with any file picker still open.
+    private fun repeatsShownTask() =
+        !isTaskRoot && intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
 
     private fun attachCallRequest(identity: String?) {
         // MainActivity is exported. The nonce only attaches authority already granted
@@ -311,6 +318,13 @@ class MainActivity : ComponentActivity() {
     companion object {
         internal const val EXTRA_CALL_REQUEST = "call_request"
         internal const val EXTRA_MODEL_DOWNLOAD = "model_download"
+
+        /** Shows the screen that is already open, even under another app's screen in its task, or opens one. */
+        internal fun showIntent(context: Context): Intent =
+            Intent(context, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
     }
 }
 

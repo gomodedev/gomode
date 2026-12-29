@@ -35,6 +35,11 @@ def main() -> int:
                 "shell",
                 "am",
                 "start",
+                # As the icon does. Without them, this adds a second screen over a task that the icon started.
+                "-a",
+                "android.intent.action.MAIN",
+                "-c",
+                "android.intent.category.LAUNCHER",
                 "-n",
                 "com.fghbuild.gomode/.MainActivity",
             ],

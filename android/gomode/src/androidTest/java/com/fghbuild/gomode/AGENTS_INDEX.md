@@ -28,6 +28,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `RestoreRuleTest.kt`: Verifies that every undo runs, newest first, when the test and an undo fail.
 - `RetainedWebViewsTest.kt`: Emulator regressions for retained hidden-page authentication, frontend tools, focus, and prompt ownership.
 - `ServiceNotificationNavigationTest.kt`: Exercises real notification intents through cold and warm shell launches against opaque hosted routes.
+- `SingleScreenTest.kt`: The launcher icon and Go Mode's own intents keep one screen in the task, with a file picker open above it.
 - `SpeakingVoiceLanguageTest.kt`: Exercises the gateway speaking-voice pickers of a realtime model and a synthesis model on a device.
 - `SystemUiRule.kt`: Restores the notification and quick-settings shade before and after tests, including assertion failures.
 - `SystemUiRuleTest.kt`: Proves system shades are reset before tests and after a deliberately failing notification interaction.
