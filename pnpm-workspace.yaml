@@ -8,3 +8,7 @@ engineStrict: true
 savePrefix: ""
 # Fail on stale dependencies instead of installing them implicitly.
 verifyDepsBeforeRun: error
+# babel-plugin-jsx-dom-expressions and eslint-plugin-solid require parse5 7, which has no fix for its open advisory.
+# TODO: remove the parse5 override once both depend on parse5 8.1.1 or later.
+overrides:
+  "parse5@7": 8.1.1
