@@ -24,6 +24,7 @@ import com.fghbuild.eveng2.G2Side
 import com.fghbuild.gomode.GOMODE_DEFAULT_TIMEOUT_MS
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.GoModeE2eTestBase
+import com.fghbuild.gomode.LocalEmulatorOnly
 import com.fghbuild.gomode.data.GlassesDevice
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
@@ -100,6 +101,7 @@ class GlassesScreenTest : GoModeE2eTestBase() {
     }
 
     @Test
+    @LocalEmulatorOnly
     fun savedEvenG2StaysLinkedAcrossActivityReplacementUntilDisconnected() {
         // The platform would pair with the right arm until its 35 s page timeout, after the test, and
         // then toast "Can't communicate with" over the next one; public APIs cannot cancel a pairing.

@@ -66,4 +66,4 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `voice/TelecomAudioSelectionTest.kt`: Emulator coverage for pre-call Telecom audio selection and route retention after hang-up.
 - `voice/ThinkingEarconTest.kt`: Exercises live piano performance, pending-start cancellation, worker drainage, and rapid replacement.
 - `voice/VoiceAudioSourceSessionTest.kt`: Drives device recognition and the WebRTC microphone track from synthetic PCM and fake glasses, switching mid-call.
-- `voice/VoicePanelTest.kt`: Compose UI tests for Go Mode voice controls, activity, and transcript layout.
+- `voice/VoicePanelSceneTest.kt`: Emulator test of the voice panel under a hosted page, with the captures of the voice preview reference.

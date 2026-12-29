@@ -46,20 +46,17 @@ that the same retained invocation stays visible. Native coverage is in
 `tool-history-retention` capture.
 
 The browser fixture includes three correlated replies, reasoning, zero output,
-and unknown input. For the equivalent native usage scene, run:
+and unknown input. For the equivalent native scenes, which need no emulator, run:
 
 ```sh
 cd android
-./gradlew :gomode:connectedDebugAndroidTest \
-  '-Pandroid.testInstrumentationRunnerArguments.class=com.fghbuild.gomode.voice.VoicePanelTest#usageRemainsReviewableAfterDisconnectAndAtLargeText' \
-  '-Pandroid.testInstrumentationRunnerArguments.captureVoicePanel=true'
+CAPTURE_VOICE_PANEL=true ./gradlew :gomode:testDebugUnitTest --rerun \
+  --tests com.fghbuild.gomode.voice.VoicePanelTest
 ```
 
-Pull `/data/local/tmp/gomode-voice-panel-usage.png`,
-`gomode-voice-panel-usage-large-text.png`, and `gomode-voice-panel-usage-tooltip.png`
-from the emulator. They cover normal text, 2× text at the full portrait width,
-and long-press help. `gomode-voice-panel-usage-narrow-large-text.png` separately
-covers 2× text at 320 dp.
+It writes to `android/gomode/build/voice-panel/`. `usage.png`, `usage-large-text.png`,
+and `usage-tooltip.png` cover normal text, 2× text at the full portrait width,
+and long-press help. `usage-narrow-large-text.png` separately covers 2× text at 320 dp.
 
 Both platforms list their current problems below the controls: one line, or
 bullets for the newest three when there are several, with one X that clears them
@@ -67,12 +64,9 @@ all. A problem leaves the list when its cause clears. A settings field's problem
 shows at its control while settings are open and in the list once they close.
 Before the runtime loads, the browser shell lists setup and context failures the
 same way. Connected glasses show each problem the Android list gains. Nothing
-keeps a failure after it leaves the list. For the native list, run
-`VoicePanelTest#problemsListAsOneLineOrBulletsBesideOneXAtNormalAndLargeText`
-with `captureVoicePanel=true` and pull `/data/local/tmp/gomode-voice-panel-issues-one.png`,
-`gomode-voice-panel-issues-one-large-text.png`, `gomode-voice-panel-issues-several.png`,
-and `gomode-voice-panel-issues-several-large-text.png`: one and several problems
-at normal and 2× text.
+keeps a failure after it leaves the list. For the native list, the same
+command writes `issues-one.png`, `issues-one-large-text.png`, `issues-several.png`,
+and `issues-several-large-text.png`: one and several problems at normal and 2× text.
 
 X hides the transcript without clearing it. A Material subtitles icon shows it
 again. Hidden transcripts keep receiving text but show no drafts. Keyboard focus
@@ -243,7 +237,8 @@ device and a click on Enable microphone exercises the real rejection path.
 `make screenshots-update` runs [`scripts/web_screenshots.py`](../../scripts/web_screenshots.py)
 before the Android captures. It serves the preview, captures every `web-*.webp`
 reference through isolated `agent-browser` sessions, and replaces only those
-files; the Android references beside them come from instrumented tests. The script holds each reference's viewport and
+files; the Android references beside them come from the emulator, except the
+missing-language and download-progress ones, whose scenes `VoicePanelTest` captures on the JVM. The script holds each reference's viewport and
 steps; its flows document why each one waits, reloads, or clears storage.
 
 To inspect a scene by hand, serve the preview from the repository root after
@@ -268,7 +263,7 @@ Use the owned stock emulator. Run Gradle commands serially:
 make android-start-emulator
 cd android
 ./gradlew :gomode:connectedDebugAndroidTest \
-  '-Pandroid.testInstrumentationRunnerArguments.class=com.fghbuild.gomode.voice.VoicePanelTest#documentationSceneShowsTasksAndAnOngoingConversation' \
+  '-Pandroid.testInstrumentationRunnerArguments.class=com.fghbuild.gomode.voice.VoicePanelSceneTest#documentationSceneShowsTasksAndAnOngoingConversation' \
   '-Pandroid.testInstrumentationRunnerArguments.captureVoicePanel=true'
 cd ..
 adb pull /data/local/tmp/gomode-voice-panel-documentation.png /tmp/gomode-voice-android.png

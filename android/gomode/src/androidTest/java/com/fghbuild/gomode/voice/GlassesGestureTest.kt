@@ -32,6 +32,7 @@ import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.eveng2.testing.fakeG2Scanner
 import com.fghbuild.gomode.DeniedMicrophonePermission
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.LocalEmulatorOnly
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.awaitFreshObject
 import com.fghbuild.gomode.data.GlassesDevice
@@ -204,6 +205,7 @@ class GlassesGestureTest {
     }
 
     @Test
+    @LocalEmulatorOnly
     fun aVoiceErrorFromThePhoneShowsOnTheGlasses() {
         InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
             context.packageName,

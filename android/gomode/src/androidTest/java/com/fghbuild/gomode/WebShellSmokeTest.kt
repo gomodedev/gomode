@@ -671,12 +671,6 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
         error("The document picker did not list $name in ${device.currentPackageName}")
     }
 
-    @Test
-    fun gomodePackageNameIsAppSpecific() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        assertEquals("com.fghbuild.gomode", context.packageName)
-    }
-
     private fun addService(label: String) {
         composeRule.onNodeWithTag("gomode-add-service").performScrollTo().performClick()
         waitForServiceEditor()

@@ -19,6 +19,7 @@ import com.fghbuild.eveng2.G2Pair
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.eveng2.testing.fakeG2Scanner
+import com.fghbuild.gomode.LocalEmulatorOnly
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.testing.MemoryPreferences
@@ -50,35 +51,16 @@ class GlassesInputEventsTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun theInputEventsScreenRecordsFiveSecondsOfTheGlassesMicrophone() =
+    fun theInputEventsScreenRecordsFiveSecondsOfTheGlassesMicrophone() = withInputEvents(::recordMicrophone)
+
+    // The player runs for the recording's real 5 s.
+    @Test
+    @LocalEmulatorOnly
+    fun theInputEventsScreenPlaysItsRecordingToTheEnd() =
         withInputEvents { owner, firmware ->
-            val context = InstrumentationRegistry.getInstrumentation().targetContext
-            val file = File(context.getExternalFilesDir(null), "glasses-microphone.wav")
-            file.delete()
-            composeRule.onNodeWithTag("gomode-glasses-record").assertIsNotEnabled()
-            composeRule.onNodeWithText("Connect glasses with a microphone to record it.").assertExists()
-
-            composeRule.runOnUiThread { owner.connect(GlassesDevice.EvenG2(G2_PAIR)) }
-            composeRule.waitUntil(TIMEOUT_MS) { owner.microphone.value != null }
-            composeRule.onNodeWithTag("gomode-glasses-record").assertIsEnabled().performClick()
-            composeRule.waitUntil(TIMEOUT_MS) { firmware.microphone }
-            composeRule.onNodeWithTag("gomode-glasses-record").assertIsNotEnabled()
-            // 100 packets of 50 ms, both arms each. The recorder collects on the rule's test dispatcher,
-            // which runs only while the test waits for idle; the SDK keeps 20 blocks for a slow collector.
-            repeat(100) {
-                firmware.speak(ByteArray(PACKET_BYTES).also { packet -> packet[PACKET_BYTES - 1] = it.toByte() })
-                composeRule.waitForIdle()
-            }
-            composeRule.waitUntil(TIMEOUT_MS) {
-                composeRule.onAllNodesWithText("Saved 5.0 s").fetchSemanticsNodes().isNotEmpty()
-            }
-            assertEquals(44L + 5 * 16_000 * 2, file.length())
-            composeRule.waitUntil(TIMEOUT_MS) { !firmware.microphone }
-            composeRule.onNodeWithTag("gomode-glasses-record").assertIsEnabled()
-
+            recordMicrophone(owner, firmware)
             composeRule.onNodeWithContentDescription("Play recording").performClick()
             composeRule.onNodeWithContentDescription("Stop playback").assertExists()
-            // The player releases itself after the recording's 5 s.
             composeRule.waitUntil(TIMEOUT_MS) {
                 composeRule.onAllNodesWithContentDescription("Play recording").fetchSemanticsNodes().isNotEmpty()
             }
@@ -98,6 +80,35 @@ class GlassesInputEventsTest {
                 composeRule.onAllNodesWithText("Head nod").fetchSemanticsNodes().size == 1
             }
         }
+
+    private fun recordMicrophone(
+        owner: GlassesOwner,
+        firmware: FakeG2Firmware,
+    ) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = File(context.getExternalFilesDir(null), "glasses-microphone.wav")
+        file.delete()
+        composeRule.onNodeWithTag("gomode-glasses-record").assertIsNotEnabled()
+        composeRule.onNodeWithText("Connect glasses with a microphone to record it.").assertExists()
+
+        composeRule.runOnUiThread { owner.connect(GlassesDevice.EvenG2(G2_PAIR)) }
+        composeRule.waitUntil(TIMEOUT_MS) { owner.microphone.value != null }
+        composeRule.onNodeWithTag("gomode-glasses-record").assertIsEnabled().performClick()
+        composeRule.waitUntil(TIMEOUT_MS) { firmware.microphone }
+        composeRule.onNodeWithTag("gomode-glasses-record").assertIsNotEnabled()
+        // 100 packets of 50 ms, both arms each. The recorder collects on the rule's test dispatcher,
+        // which runs only while the test waits for idle; the SDK keeps 20 blocks for a slow collector.
+        repeat(100) {
+            firmware.speak(ByteArray(PACKET_BYTES).also { packet -> packet[PACKET_BYTES - 1] = it.toByte() })
+            composeRule.waitForIdle()
+        }
+        composeRule.waitUntil(TIMEOUT_MS) {
+            composeRule.onAllNodesWithText("Saved 5.0 s").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(44L + 5 * 16_000 * 2, file.length())
+        composeRule.waitUntil(TIMEOUT_MS) { !firmware.microphone }
+        composeRule.onNodeWithTag("gomode-glasses-record").assertIsEnabled()
+    }
 
     private fun withInputEvents(body: (GlassesOwner, FakeG2Firmware) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

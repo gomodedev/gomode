@@ -1,12 +1,8 @@
-// Compose UI tests for Go Mode voice controls, activity, and transcript layout.
+// Compose tests of the voice panel: controls, activity, transcript, usage, audio routes, and problems.
 package com.fghbuild.gomode.voice
 
+import android.graphics.Bitmap
 import android.media.AudioDeviceInfo
-import android.os.SystemClock
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.activity.ComponentActivity
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -44,12 +40,10 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -66,10 +60,9 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.UiDevice
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.LoadTolerantComposeRule
 import com.fghbuild.gomode.LockedCall
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.english
@@ -78,19 +71,25 @@ import com.fghbuild.gomode.errors.httpError
 import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import com.fghbuild.voicegateway.sdk.v3.TurnState
-import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
+@RunWith(RobolectricTestRunner::class)
+// The stock test emulator's display: layout assertions measure against its width.
+@Config(qualifiers = "w411dp-h914dp-280dpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class VoicePanelTest {
     @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>()
+    val composeRule = LoadTolerantComposeRule()
 
     // A route that a test picks would hold into the next test's call.
     @After
@@ -404,15 +403,6 @@ class VoicePanelTest {
         composeRule.onNodeWithText("Reasoning: Weigh both dates.").assertIsDisplayed()
         composeRule.onNodeWithText("Assistant: The first date is earlier.").assertIsDisplayed()
         composeRule.onNodeWithText("You: Which date is earlier?").assertIsDisplayed()
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val device = UiDevice.getInstance(instrumentation)
-        composeRule.waitForIdle()
-        device.waitForIdle()
-        assertTrue(
-            device.takeScreenshot(
-                File(instrumentation.targetContext.getExternalFilesDir(null), "transcript-reasoning.png"),
-            ),
-        )
     }
 
     @Test
@@ -559,9 +549,9 @@ class VoicePanelTest {
         composeRule.onNodeWithText("Retries automatically. No action needed.").assertIsDisplayed()
         capture("service-reconnecting-details")
         // Rich tooltips can auto-dismiss after 1500 ms. These details must outlast that window.
-        SystemClock.sleep(2_000)
+        composeRule.mainClock.advanceTimeBy(2_000)
         composeRule.onNodeWithText("Reason: MCP subscription stream ended").assertIsDisplayed()
-        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        composeRule.onNodeWithTag("gomode-service-status").performClick()
         composeRule.onNodeWithText("Reason: MCP subscription stream ended").assertDoesNotExist()
     }
 
@@ -830,146 +820,6 @@ class VoicePanelTest {
         composeRule.runOnIdle { state.value = state.value.copy(activeTool = null, turnState = TurnState.Thinking) }
         composeRule.onNodeWithText("Thinking…").assertIsDisplayed()
         capture("thinking-activity")
-    }
-
-    @Test
-    fun documentationSceneShowsTasksAndAnOngoingConversation() {
-        val assets = InstrumentationRegistry.getInstrumentation().context.assets
-        val html = assets.open("host.html").bufferedReader().use { it.readText() }
-        val scene = JSONObject(assets.open("conversation.json").bufferedReader().use { it.readText() })
-        val entries = scene.getJSONArray("transcript")
-        val transcript =
-            (0 until entries.length()).map { index ->
-                val entry = entries.getJSONObject(index)
-                TranscriptEntry(
-                    speaker =
-                        when (entry.getString("speaker")) {
-                            "user" -> TranscriptSpeaker.USER
-                            "assistant" -> TranscriptSpeaker.ASSISTANT
-                            else -> error("Invalid fixture speaker")
-                        },
-                    text = entry.getString("text"),
-                    final = entry.getBoolean("final"),
-                )
-            }
-        val state =
-            mutableStateOf(
-                VoiceState(
-                    connected = false,
-                    activeTool = scene.getString("tool"),
-                    transcript = transcript,
-                    availableDevices =
-                        listOf(
-                            AudioDevice(1, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "Phone speaker"),
-                            AudioDevice(2, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, "Earpiece"),
-                        ),
-                    selectedDeviceId = 1,
-                ),
-            )
-        val loaded = AtomicBoolean(false)
-        composeRule.runOnUiThread { composeRule.activity.enableEdgeToEdge() }
-        composeRule.setContent {
-            GoModeTheme {
-                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
-                    AndroidView(
-                        modifier = Modifier.weight(1f),
-                        factory = { context ->
-                            WebView(context).apply {
-                                webViewClient =
-                                    object : WebViewClient() {
-                                        override fun onPageFinished(
-                                            view: WebView?,
-                                            url: String?,
-                                        ) {
-                                            loaded.set(true)
-                                        }
-                                    }
-                                loadDataWithBaseURL("https://fixture.invalid/", html, "text/html", "UTF-8", null)
-                            }
-                        },
-                        onRelease = { it.destroy() },
-                    )
-                    VoicePanel(
-                        voiceState = state.value,
-                        voiceEnabled = true,
-                        onConnect = {
-                            state.value =
-                                state.value.copy(
-                                    connected = true,
-                                    activeTool = scene.getString("tool"),
-                                    toolHistory =
-                                        listOf(
-                                            ToolInvocation(1, "task_list"),
-                                            ToolInvocation(2, "project_read"),
-                                            ToolInvocation(3, scene.getString("tool")),
-                                        ),
-                                )
-                        },
-                        onDisconnect = { state.value = state.value.copy(connected = false, activeTool = null) },
-                        onSelectMicrophoneMode = { state.value = state.value.copy(microphoneMode = it) },
-                        onSelectDevice = { state.value = state.value.copy(selectedDeviceId = it) },
-                        onOpenSettings = {},
-                        serviceReconnect = null,
-                        onCycleApp = {},
-                        canCycleApps = true,
-                        issues = emptyList(),
-                        onDismissIssues = {},
-                        onOpenAppSettings = {},
-                    )
-                }
-            }
-        }
-        composeRule.waitUntil(10_000) { loaded.get() }
-        composeRule.onNodeWithContentDescription("Connect voice assistant").assertIsDisplayed()
-        capture("documentation-idle")
-        composeRule.onNodeWithContentDescription("Connect voice assistant").performClick()
-        composeRule.onNodeWithContentDescription("Calling tool: ${scene.getString("tool")}…").assertIsDisplayed()
-        val log =
-            composeRule
-                .onNodeWithTag(
-                    "gomode-voice-transcript",
-                ).assertIsDisplayed()
-                .fetchSemanticsNode()
-                .boundsInRoot
-        val end = composeRule.onNodeWithTag("gomode-voice-transcript-end").fetchSemanticsNode().boundsInRoot
-        assertTrue("Short transcripts must not reserve empty space", log.bottom - end.bottom < 2f)
-        composeRule.onNodeWithContentDescription("End voice").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Next server").assertIsDisplayed()
-        val earpiece = composeRule.onNodeWithTag("gomode-voice-audio-2").assertIsDisplayed()
-        val speaker = composeRule.onNodeWithTag("gomode-voice-audio-1").assertIsDisplayed()
-        speaker.assertIsOn()
-        earpiece.performClick().assertIsOn()
-        speaker.performClick().assertIsOn()
-        capture("documentation")
-        composeRule.onNodeWithContentDescription("Hide transcript").performClick()
-        composeRule.onNodeWithTag("gomode-voice-transcript").assertDoesNotExist()
-        val restore = composeRule.onNodeWithContentDescription("Show transcript").assertIsDisplayed()
-        val microphone = composeRule.onNodeWithTag("gomode-microphone-mode").fetchSemanticsNode().boundsInRoot
-        val routeBounds = speaker.fetchSemanticsNode().boundsInRoot
-        val level = composeRule.onNodeWithTag("gomode-voice-level").fetchSemanticsNode().boundsInRoot
-        assertEquals(microphone.center.y, routeBounds.center.y, 1f)
-        assertEquals(microphone.center.y, level.center.y, 1f)
-        val hangup = composeRule.onNodeWithContentDescription("End voice").fetchSemanticsNode().boundsInRoot
-        assertTrue(microphone.right <= level.left)
-        assertTrue(level.right <= hangup.left)
-        assertEquals(hangup.center.y, level.center.y, 1f)
-        val activity =
-            composeRule
-                .onNodeWithContentDescription(
-                    "Calling tool: ${scene.getString("tool")}…",
-                ).fetchSemanticsNode()
-                .boundsInRoot
-        val restoreBounds = restore.fetchSemanticsNode().boundsInRoot
-        assertTrue(restoreBounds.bottom <= activity.top)
-        assertTrue(restoreBounds.right <= hangup.left)
-        assertEquals(hangup.center.y, restoreBounds.center.y, 1f)
-        capture("documentation-hidden")
-        composeRule.onNodeWithContentDescription("Show transcript").performClick()
-        composeRule.onNodeWithTag("gomode-voice-transcript").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("End voice").performClick()
-        composeRule.onNodeWithContentDescription("Connect voice assistant").assertIsDisplayed()
-        speaker.assertIsDisplayed().assertIsOn()
-        capture("documentation-ended")
     }
 
     @Test
@@ -1471,11 +1321,9 @@ class VoicePanelTest {
         composeRule.onNodeWithTag("gomode-voice-audio-1").assertIsDisplayed().assertIsOn()
         composeRule.onNodeWithTag("gomode-voice-audio-2").assertIsDisplayed().performClick()
         assertEquals(2, requested)
-        captureLockedCard("routes")
         composeRule.runOnIdle { state.value = state.value.copy(audioSwitching = true) }
         composeRule.onNodeWithTag("gomode-voice-audio-1").assertIsOn().assertIsNotEnabled()
         composeRule.onNodeWithTag("gomode-voice-audio-2").assertIsNotEnabled()
-        captureLockedCard("switching")
         composeRule.runOnIdle {
             state.value =
                 state.value.copy(
@@ -1488,18 +1336,6 @@ class VoicePanelTest {
         composeRule.onNodeWithText("You: Switch to the car.").assertIsDisplayed()
         composeRule.onNodeWithTag("call_screen_end").assertIsDisplayed().performClick()
         assertTrue(ended)
-    }
-
-    private fun captureLockedCard(scene: String) {
-        composeRule.waitForIdle()
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val device = UiDevice.getInstance(instrumentation)
-        device.waitForIdle()
-        assertTrue(
-            device.takeScreenshot(
-                File(instrumentation.targetContext.getExternalFilesDir(null), "locked-card-$scene.png"),
-            ),
-        )
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -2032,19 +1868,14 @@ class VoicePanelTest {
     private fun connectionIssues(message: UserText?): List<VoiceIssue> =
         listOfNotNull(message?.let { VoiceIssue(VoiceIssueKey.CONNECTION, it, id = 1) })
 
+    // Saves the screen, popups included, as build/voice-panel/<name>.png when CAPTURE_VOICE_PANEL is "true".
     private fun capture(name: String) {
-        if (InstrumentationRegistry.getArguments().getString("captureVoicePanel") != "true") return
+        if (System.getenv("CAPTURE_VOICE_PANEL") != "true") return
         composeRule.waitForIdle()
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        if (name.startsWith("documentation")) {
-            // Touch the inert hosted page so captures show the panel without control focus.
-            device.click(device.displayWidth / 2, device.displayHeight / 4)
-            composeRule.waitForIdle()
+        val directory = File("build/voice-panel").apply { mkdirs() }
+        val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        File(directory, "$name.png").outputStream().use {
+            assertTrue(screen.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
-        composeRule.onNodeWithTag("gomode-voice-actions").captureToImage()
-        device.waitForIdle()
-        val path = "/data/local/tmp/gomode-voice-panel-$name.png"
-        device.executeShellCommand("screencap -p $path")
-        assertTrue(device.executeShellCommand("stat -c %s $path").trim().toLong() > 0)
     }
 }

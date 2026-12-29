@@ -4,7 +4,8 @@
 `evenG2/` the Even Realities G2 BLE SDK; `sdk/gomode`, `sdk/mcp`, and
 `sdk/voicegateway` own generated Kotlin clients. Fakes that several test source
 sets share live in their owning module's Gradle test fixtures, `src/testFixtures`,
-which ktlint and Android lint check like its other sources.
+which ktlint and Android lint check like its other sources. Android lint skips the
+`gomode` module's `src/test` and `src/androidTest`.
 
 Use minSdk 33, targetSdk 37, compileSdk 37.2, Java 17, coroutines and StateFlow,
 `kotlinx.serialization`, and DataStore for persisted settings. Kotlin lines

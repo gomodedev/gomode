@@ -46,6 +46,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `VoiceIssueListTest.kt`: Compose tests for the voice panel's problem list: one line, bullets per key, resolution, and one X.
 - `VoiceNetworkTest.kt`: Tests what voice sessions make of default network events: moves, reconnects, losses, and a late first network.
 - `VoiceOverlayTest.kt`: Unit tests for the Go Mode voice overlay status line and audio device icons.
+- `VoicePanelTest.kt`: Compose tests of the voice panel: controls, activity, transcript, usage, audio routes, and problems.
 - `VoicePanelTranscriptTest.kt`: Compose tests for when the voice panel opens its transcript: on session start, unless glasses show it.
 - `VoiceRecording.kt`: Decodes and writes the voice eval recordings that internal/voicetest owns; its package comment defines the format.
 - `VoiceRecordingReplayTest.kt`: Replays each internal/voicetest recording through DeviceVoiceSession's text gateway path and compares its frames.

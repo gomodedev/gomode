@@ -99,6 +99,9 @@ android {
     lint {
         warningsAsErrors = true
         abortOnError = true
+        // Analyzing the test sources adds about 15% to make android-test after an app edit, with a warm build cache
+        // on 4 CPUs. They keep ktlint and -Wextra.
+        ignoreTestSources = true
         // Go Mode hosts LAN/private backends during the WebView spike.
         disable +=
             setOf(
