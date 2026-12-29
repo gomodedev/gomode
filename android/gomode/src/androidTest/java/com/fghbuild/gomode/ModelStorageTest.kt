@@ -75,7 +75,7 @@ class ModelStorageTest {
                     compose
                         .onNodeWithTag("gomode-model-download-status")
                         .performScrollTo()
-                        .assertTextContains("Installed · 128 byte")
+                        .assertTextContains(english(R.string.settings_model_installed, "128 byte"))
                     compose.waitUntil(30_000) { app.localModelOwner.state.value == LocalModelState.Ready }
                     capture("installed")
                     compose.onNodeWithTag("gomode-model-delete").performScrollTo().performClick()
@@ -85,7 +85,10 @@ class ModelStorageTest {
                     capture("confirm")
                     compose.onNodeWithTag("gomode-model-delete-confirm").performClick()
                     compose.waitUntil(30_000) { downloads.states.value[model] is ModelDownloadState.Missing }
-                    compose.onNodeWithTag("gomode-model-download-status").assertTextContains("Not downloaded")
+                    compose
+                        .onNodeWithTag(
+                            "gomode-model-download-status",
+                        ).assertTextContains(english(R.string.settings_model_missing))
                     assertFalse(file.exists())
                     capture("deleted")
                 }

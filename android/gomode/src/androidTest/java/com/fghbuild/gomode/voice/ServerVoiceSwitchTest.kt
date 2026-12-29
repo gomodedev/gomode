@@ -33,6 +33,7 @@ import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SpeechOutput
 import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.frontendPreparationFixtureScript
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.testing.jsonResponse
@@ -350,7 +351,7 @@ class ServerVoiceSwitchTest {
                                     .singleOrNull()
                             microphone != null &&
                                 microphone.config[SemanticsProperties.StateDescription] ==
-                                "Mute once. Muted until this reply ends."
+                                "Mute once. Until this reply ends"
                         }
                         conversation.send("""{"kind":"speech.ended"}""")
                         composeRule.waitUntil(10_000) {
@@ -361,7 +362,8 @@ class ServerVoiceSwitchTest {
                                     ).fetchSemanticsNodes()
                                     .singleOrNull()
                             microphone != null &&
-                                microphone.config[SemanticsProperties.StateDescription] == "Listening"
+                                microphone.config[SemanticsProperties.StateDescription] ==
+                                english(R.string.voiceui_microphone_listening)
                         }
                         conversation.send(
                             """{"kind":"transcript.delta","speaker":"assistant","text":"The code word is cedar."}""",
@@ -562,7 +564,7 @@ class ServerVoiceSwitchTest {
                                     composeRule.waitUntil(30_000) {
                                         composeRule
                                             .onAllNodesWithContentDescription(
-                                                "Retry connection",
+                                                english(R.string.shell_retry_connection),
                                             ).fetchSemanticsNodes()
                                             .isNotEmpty()
                                     }
@@ -576,7 +578,7 @@ class ServerVoiceSwitchTest {
                                         .fetchSemanticsNodes()
                                         .any {
                                             it.config[androidx.compose.ui.semantics.SemanticsProperties.Text]
-                                                .any { text -> text.text == "Ready" }
+                                                .any { text -> text.text == english(R.string.service_readiness_ready) }
                                         }
                                 }
                             }
@@ -649,7 +651,7 @@ class ServerVoiceSwitchTest {
                                 .assert(
                                     SemanticsMatcher.expectValue(
                                         SemanticsProperties.StateDescription,
-                                        "Mute once. Muted until this reply ends.",
+                                        "Mute once. Until this reply ends",
                                     ),
                                 )
                             waitForConnected()
@@ -664,14 +666,22 @@ class ServerVoiceSwitchTest {
                         conversation.send("""{"kind":"speech.ended"}""")
                         composeRule.waitUntil(30_000) {
                             composeRule
-                                .onAllNodesWithContentDescription("Microphone mode. Next: Mute once")
-                                .fetchSemanticsNodes()
+                                .onAllNodesWithContentDescription(
+                                    english(
+                                        R.string.voiceui_microphone_mode_next,
+                                        english(R.string.voiceui_microphone_mute_once),
+                                    ),
+                                ).fetchSemanticsNodes()
                                 .isNotEmpty()
                         }
                         cookie.completeToolTurns = true
                         cookie.sessions.last().send(catalogCommand("sponsor-logout", cookieID, "frontend", "revoke"))
                         composeRule.waitUntil(30_000) {
-                            composeRule.onAllNodesWithContentDescription("End voice").fetchSemanticsNodes().isEmpty()
+                            composeRule
+                                .onAllNodesWithContentDescription(
+                                    english(R.string.voiceui_end_voice),
+                                ).fetchSemanticsNodes()
+                                .isEmpty()
                         }
                     } finally {
                         pendingTool.countDown()
@@ -854,7 +864,11 @@ class ServerVoiceSwitchTest {
 
     private fun waitForConnected() {
         composeRule.waitUntil(30_000) {
-            composeRule.onAllNodesWithContentDescription("End voice").fetchSemanticsNodes().isNotEmpty()
+            composeRule
+                .onAllNodesWithContentDescription(
+                    english(R.string.voiceui_end_voice),
+                ).fetchSemanticsNodes()
+                .isNotEmpty()
         }
     }
 

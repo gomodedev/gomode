@@ -102,7 +102,7 @@ describe("describeError", () => {
     const busy = new APIError(400, "VOICE_BRIDGE_UNAVAILABLE", undefined, null, "r1");
     busy.message = "The voice bridge is restarting.";
     expect(english(busy, null)).toEqual({
-      text: "Could not load. The service is unavailable. Try again later.",
+      text: "Could not load. Service unavailable. Retry later.",
       details: "VOICE_BRIDGE_UNAVAILABLE: The voice bridge is restarting.\nRequest ID: r1",
     });
     expect(describeError(new HostAPIError(404, "NOT_FOUND", { id: "a" }, null, null), null)).toEqual({
@@ -122,23 +122,23 @@ describe("describeError", () => {
 
   it("reads a body that is not the error model by its status and drops the body", () => {
     expect(english(apiError(502, "UNKNOWN", "<html>Bad gateway</html>", "r2"), null)).toEqual({
-      text: "Could not load. The service is unavailable. Try again later.",
+      text: "Could not load. Service unavailable. Retry later.",
       details: "HTTP 502\nRequest ID: r2",
     });
     expect(english(apiError(422, "UNKNOWN", "nope", null), null)).toEqual({
-      text: "Could not load. The server refused the request.",
+      text: "Could not load. Refused by the server.",
       details: "HTTP 422",
     });
   });
 
   it("puts an unexpected error's message in the details, never in the sentence", () => {
     expect(english(new TypeError("x is undefined"), null)).toEqual({
-      text: "Could not load. An unexpected error occurred.",
+      text: "Could not load. Unexpected error.",
       details: "TypeError: x is undefined",
     });
     expect(english(new DOMException("aborted", "AbortError"), null).details).toBe("AbortError: aborted");
     expect(english("thrown string", null)).toEqual({
-      text: "Could not load. An unexpected error occurred.",
+      text: "Could not load. Unexpected error.",
       details: null,
     });
   });
@@ -171,9 +171,9 @@ describe("describeError", () => {
       text: "Could not open. The file is damaged.",
       details: "Invalid ZIP directory",
     });
-    expect(word(new TypeError("Failed to fetch")).text).toBe("Could not open. Check your connection.");
+    expect(word(new TypeError("Failed to fetch")).text).toBe("Could not open. Check connection.");
     expect(word(new HostAPIError(403, "FORBIDDEN", undefined, null, null)).text).toBe(
-      "Could not open. Your account is not allowed to do this.",
+      "Could not open. Account not allowed.",
     );
   });
 });
@@ -192,7 +192,7 @@ describe("errorMessage", () => {
       details: "TASK_BUSY: sync running\nRequest ID: r3",
     });
     expect(english(apiError(409, "NEW_CODE", "NEW_CODE", null), codeCause)).toEqual({
-      text: "Could not load. It changed in the meantime. Reload and try again.",
+      text: "Could not load. Changed meanwhile. Reload and retry.",
       details: "NEW_CODE",
     });
   });
@@ -202,7 +202,7 @@ describe("errorMessage", () => {
       "Could not load. The request is larger than the server's 1024 byte limit.",
     );
     expect(english(new HostAPIError(413, "PAYLOAD_TOO_LARGE", undefined, null, null), codeCause).text).toBe(
-      "Could not load. The request is too large for the server.",
+      "Could not load. Too large for the server.",
     );
   });
 
@@ -224,7 +224,7 @@ describe("errorMessage", () => {
         null,
       ),
     ).toEqual({
-      text: "Impossible de charger. Le serveur ne l’a pas trouvé.",
+      text: "Impossible de charger. Introuvable sur le serveur.",
       details: "X",
     });
     expect(errorMessage("Could not load.", null, defaultErrorMessages, null)).toEqual({
@@ -239,20 +239,20 @@ describe("errorMessage", () => {
 
     it("states the wait that Retry-After asks for, in delay seconds or as an HTTP date", () => {
       const limited = (retryAfter: string | null) => new HostAPIError(429, "UNKNOWN", undefined, retryAfter, null);
-      expect(english(limited("30"), null).text).toBe("Could not load. Too many requests. Try again in 30 seconds.");
-      expect(english(limited("90"), null).text).toBe("Could not load. Too many requests. Try again in 2 minutes.");
+      expect(english(limited("30"), null).text).toBe("Could not load. Too many requests. Retry in 30 seconds.");
+      expect(english(limited("90"), null).text).toBe("Could not load. Too many requests. Retry in 2 minutes.");
       expect(english(limited("Thu, 01 Jan 2026 01:00:00 GMT"), null).text).toBe(
-        "Could not load. Too many requests. Try again in 1 hour.",
+        "Could not load. Too many requests. Retry in 1 hour.",
       );
-      expect(english(answered(429, "7"), null).text).toBe("Could not load. Too many requests. Try again in 7 seconds.");
+      expect(english(answered(429, "7"), null).text).toBe("Could not load. Too many requests. Retry in 7 seconds.");
     });
 
     it("asks to try later without a valid header", () => {
       expect(english(new HostAPIError(429, "UNKNOWN", undefined, null, null), null).text).toBe(
-        "Could not load. Too many requests. Try again later.",
+        "Could not load. Too many requests. Retry later.",
       );
       expect(english(new HostAPIError(429, "UNKNOWN", undefined, "soon", null), null).text).toBe(
-        "Could not load. Too many requests. Try again later.",
+        "Could not load. Too many requests. Retry later.",
       );
     });
 
@@ -287,8 +287,8 @@ describe("fetchServer", () => {
     vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
     const lost = await failing();
     expect(lost).toBeInstanceOf(NetworkRequestError);
-    expect(english(lost, null).text).toBe("Could not load. Check your connection.");
-    withOnline(false, () => expect(english(lost, null).text).toBe("Could not load. The browser is offline."));
+    expect(english(lost, null).text).toBe("Could not load. Check connection.");
+    withOnline(false, () => expect(english(lost, null).text).toBe("Could not load. Browser offline."));
   });
 
   it("reads a deadline as a timeout and passes an abort through", async () => {
@@ -500,7 +500,7 @@ describe("responseError", () => {
       { status: 404, headers: { "X-Request-ID": "r2", "Retry-After": "5" } },
     );
     expect(english(await responseError(served), null)).toEqual({
-      text: "Could not load. The server could not find it.",
+      text: "Could not load. Not found on the server.",
       details: "NOT_FOUND: image not found\nRequest ID: r2",
     });
     expect(
@@ -533,7 +533,7 @@ describe("responseError", () => {
     const limited = await responseError(new Response("secret page", { status: 429, headers: { "Retry-After": "5" } }));
     expect(String(limited)).not.toContain("secret");
     expect(english(limited, null)).toEqual({
-      text: "Could not load. Too many requests. Try again in 5 seconds.",
+      text: "Could not load. Too many requests. Retry in 5 seconds.",
       details: "HTTP 429",
     });
   });

@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import com.fghbuild.gomode.LoadTolerantComposeRule
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.english
+import com.fghbuild.gomode.englishFailure
 import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.ErrorDescription
 import com.fghbuild.gomode.errors.ServerFailure
@@ -72,17 +73,6 @@ class VoiceIssueListTest {
     }
 
     @Test
-    fun aSingleProblemShowsAsOneLineWithoutABullet() {
-        issues.raise(VoiceIssueKey.CONNECTION, userText(R.string.voice_gateway_unreachable))
-        showPanel()
-        composeRule.onAllNodesWithTag("gomode-voice-issue").assertCountEquals(1)
-        composeRule.onAllNodesWithTag("gomode-voice-issue-bullet", useUnmergedTree = true).assertCountEquals(0)
-        composeRule
-            .onNodeWithTag("gomode-voice-issue-message", useUnmergedTree = true)
-            .assertTextEquals("Could not reach the voice gateway.")
-    }
-
-    @Test
     fun eachKeyShowsOneBulletAndARepeatedKeyReplacesItsBulletInPlace() {
         issues.raise(VoiceIssueKey.CONNECTION, userText(R.string.voice_gateway_unreachable))
         issues.raise(VoiceIssueKey.AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
@@ -90,7 +80,10 @@ class VoiceIssueListTest {
         showPanel()
         composeRule.onAllNodesWithTag("gomode-voice-issue").assertCountEquals(2)
         composeRule.onAllNodesWithTag("gomode-voice-issue-bullet", useUnmergedTree = true).assertCountEquals(2)
-        assertEquals(listOf("Voice connection timed out.", "Could not switch the audio device."), shownMessages())
+        assertEquals(
+            listOf(english(R.string.voice_connection_timed_out), english(R.string.voice_audio_switch_failed)),
+            shownMessages(),
+        )
     }
 
     @Test
@@ -101,7 +94,7 @@ class VoiceIssueListTest {
         composeRule.onAllNodesWithTag("gomode-voice-issue-bullet", useUnmergedTree = true).assertCountEquals(2)
         issues.resolve(VoiceIssueKey.CONNECTION)
         composeRule.waitForIdle()
-        assertEquals(listOf("The language model failed."), shownMessages())
+        assertEquals(listOf(english(R.string.voice_model_failed)), shownMessages())
         composeRule.onAllNodesWithTag("gomode-voice-issue-bullet", useUnmergedTree = true).assertCountEquals(0)
         issues.resolve(VoiceIssueKey.GATEWAY)
         composeRule.waitForIdle()
@@ -117,9 +110,9 @@ class VoiceIssueListTest {
         showPanel()
         assertEquals(
             listOf(
-                "The language model failed.",
-                "Could not switch the audio device.",
-                "Could not start the voice call.",
+                english(R.string.voice_model_failed),
+                english(R.string.voice_audio_switch_failed),
+                english(R.string.voice_call_start_failed),
             ),
             shownMessages(),
         )
@@ -149,7 +142,7 @@ class VoiceIssueListTest {
         val label = "Home Assistant on the basement rack behind the second router, kitchen wing ".repeat(3).trim()
         issues.raise(VoiceIssueKey.SERVER_NOT_READY, serverNotReadyMessage(label))
         showPanel()
-        assertTrue(shownMessages().single().endsWith("is not ready. Voice continues without its tools."))
+        assertTrue(shownMessages().single().endsWith("not ready. Voice continues without its tools."))
         check(CAPTURE_DIR.mkdirs() || CAPTURE_DIR.isDirectory) { "Could not create the capture directory" }
         File(CAPTURE_DIR, "server-not-ready.png").outputStream().use {
             composeRule
@@ -169,7 +162,7 @@ class VoiceIssueListTest {
             voiceConnectionFailed(ErrorDescription(ErrorCause.UNAUTHORIZED, server = unauthorized)),
         )
         showPanel()
-        assertEquals(listOf("Voice connection failed. Sign in again."), shownMessages())
+        assertEquals(listOf(englishFailure(R.string.voice_connection_failed, ErrorCause.UNAUTHORIZED)), shownMessages())
         composeRule.onNodeWithTag("gomode-voice-issue-details").performClick()
         composeRule
             .onNodeWithTag("gomode-voice-issue-details-text")
@@ -209,7 +202,7 @@ class VoiceIssueListTest {
         hide()
         hide()
         composeRule.waitForIdle()
-        assertEquals(listOf("Could not save the speech output. Storage on this phone is unavailable."), shownMessages())
+        assertEquals(listOf(englishFailure(R.string.failed_save_speech, ErrorCause.STORAGE)), shownMessages())
     }
 
     private fun shownMessages(): List<String> =

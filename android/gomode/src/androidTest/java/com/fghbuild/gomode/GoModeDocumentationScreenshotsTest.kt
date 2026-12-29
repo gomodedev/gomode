@@ -131,7 +131,7 @@ class GoModeDocumentationScreenshotsTest : GoModeE2eTestBase() {
         waitForTag("gomode-settings")
         // Capture the settled service list, not a transient reconnect state.
         composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
-            composeRule.onAllNodesWithText("Ready").fetchSemanticsNodes().size >= 2
+            composeRule.onAllNodesWithText(english(R.string.service_readiness_ready)).fetchSemanticsNodes().size >= 2
         }
         capture(device, directory, "connections")
 
@@ -276,7 +276,11 @@ class GoModeDocumentationScreenshotsTest : GoModeE2eTestBase() {
                     """{"kind":"turn.status","state":"idle"}""",
                 )
                 composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
-                    composeRule.onAllNodesWithText("Listening…").fetchSemanticsNodes().isNotEmpty() &&
+                    composeRule
+                        .onAllNodesWithText(
+                            english(R.string.voice_activity_listening),
+                        ).fetchSemanticsNodes()
+                        .isNotEmpty() &&
                         composeRule.onAllNodesWithTag("gomode-voice-transcript").fetchSemanticsNodes().isNotEmpty()
                 }
                 // The panel's growth shrinks the WebView, whose scrollbar then fades out over its own clock.

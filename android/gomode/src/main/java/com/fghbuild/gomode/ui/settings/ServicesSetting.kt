@@ -1,8 +1,6 @@
 // Saved services as cards that edit in place, with unique aliases and URLs and confirmed deletion.
 package com.fghbuild.gomode.ui.settings
 
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,7 +39,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsLoadState
@@ -50,6 +47,7 @@ import com.fghbuild.gomode.errors.details
 import com.fghbuild.gomode.errors.text
 import com.fghbuild.gomode.ui.FailureDetails
 import com.fghbuild.gomode.ui.LocalNetworkHint
+import com.fghbuild.gomode.ui.openAppDetails
 import com.fghbuild.gomode.ui.serviceText
 import kotlinx.coroutines.launch
 
@@ -362,14 +360,7 @@ private fun ServiceCard(
                     // Settings never shows above keyguard, so Android's settings for the app can open.
                     val context = LocalContext.current
                     LocalNetworkHint(
-                        onOpenAppSettings = {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    "package:${context.packageName}".toUri(),
-                                ),
-                            )
-                        },
+                        onOpenAppSettings = context::openAppDetails,
                         modifier = Modifier.testTag("gomode-service-local-network-hint-${service.id}"),
                     )
                 }

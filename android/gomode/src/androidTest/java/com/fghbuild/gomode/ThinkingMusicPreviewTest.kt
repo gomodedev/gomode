@@ -68,13 +68,13 @@ class ThinkingMusicPreviewTest {
                 .onNodeWithTag("gomode-thinking-music-preview")
                 .performScrollTo()
                 .assertIsEnabled()
-                .assertContentDescriptionEquals("Play thinking music")
+                .assertContentDescriptionEquals(english(R.string.settings_play_thinking_music))
                 .performClick()
             awaitMusic(true)
             composeRule
                 .onNodeWithTag(
                     "gomode-thinking-music-preview",
-                ).assertContentDescriptionEquals("Stop thinking music")
+                ).assertContentDescriptionEquals(english(R.string.settings_stop_thinking_music))
         }
         composeRule.onNodeWithTag("gomode-credits").performScrollTo().performClick()
         play()
@@ -94,7 +94,7 @@ class ThinkingMusicPreviewTest {
             composeRule
                 .onNodeWithTag(
                     "gomode-thinking-music-preview",
-                ).assertContentDescriptionEquals("Play thinking music")
+                ).assertContentDescriptionEquals(english(R.string.settings_play_thinking_music))
         } finally {
             audio.abandonAudioFocusRequest(otherFocus)
         }
@@ -104,7 +104,7 @@ class ThinkingMusicPreviewTest {
         composeRule
             .onNodeWithTag("gomode-thinking-music-preview")
             .assertIsNotEnabled()
-            .assertContentDescriptionEquals("Play thinking music")
+            .assertContentDescriptionEquals(english(R.string.settings_play_thinking_music))
         composeRule.runOnIdle { active.value = false }
         play()
         composeRule.activityRule.scenario.moveToState(Lifecycle.State.STARTED)

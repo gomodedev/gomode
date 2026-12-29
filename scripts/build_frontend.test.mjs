@@ -64,7 +64,7 @@ console.log(errorMessage("Could not register.", describeError(failure, null), de
     );
     // --preserve-symlinks keeps the package's path under node_modules, as an installed package's is.
     const { stdout } = await run(process.execPath, ["--preserve-symlinks", "consumer.mjs"], { cwd: consumer });
-    assert.equal(stdout.trim(), "Could not register. The server sent an unexpected answer.");
+    assert.equal(stdout.trim(), "Could not register. Unexpected server answer.");
   } finally {
     await rm(consumer, { recursive: true, force: true });
   }

@@ -5,19 +5,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.errors.text
+import com.fghbuild.gomode.ui.LabeledIconButton
 
 @Composable
 fun SpeechLanguageRecovery(
@@ -77,18 +74,26 @@ fun SpeechLanguageRecovery(
             FlowRow {
                 if (!busy) {
                     if (state != SpeechLanguageState.Unsupported && state != SpeechLanguageState.Pending) {
-                        TextButton(onClick = onDownload) {
-                            Text(stringResource(R.string.voiceui_speech_language_download))
-                        }
+                        LabeledIconButton(
+                            R.drawable.ic_download,
+                            stringResource(R.string.voiceui_speech_language_download),
+                            "gomode-speech-language-download",
+                            onDownload,
+                        )
                     }
-                    TextButton(onClick = onCheck) { Text(stringResource(R.string.voiceui_speech_language_check)) }
-                }
-                IconButton(onClick = onSettings) {
-                    Icon(
-                        painterResource(R.drawable.ic_settings),
-                        contentDescription = stringResource(R.string.voiceui_voice_settings),
+                    LabeledIconButton(
+                        R.drawable.ic_refresh,
+                        stringResource(R.string.voiceui_speech_language_check),
+                        "gomode-speech-language-check",
+                        onCheck,
                     )
                 }
+                LabeledIconButton(
+                    R.drawable.ic_settings,
+                    stringResource(R.string.voiceui_voice_settings),
+                    "gomode-speech-language-settings",
+                    onSettings,
+                )
             }
         }
     }

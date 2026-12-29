@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.fghbuild.gomode.errors.ErrorCause
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,7 +23,7 @@ class InvalidStoredAddressTest : GoModeE2eTestBase() {
         }
         composeRule
             .onNodeWithTag("gomode-shell-recovery-cause")
-            .assertTextEquals("Could not open the service. The service address is not valid.")
+            .assertTextEquals(englishFailure(R.string.failed_open_service, ErrorCause.INVALID_ADDRESS))
         composeRule.onAllNodesWithTag("gomode-web-shell").assertCountEquals(0)
         composeRule.onAllNodesWithTag("gomode-shell-retry").assertCountEquals(0)
     }

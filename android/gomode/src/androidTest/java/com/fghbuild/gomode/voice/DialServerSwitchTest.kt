@@ -15,11 +15,13 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.MainActivity
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.RestoreRule
 import com.fghbuild.gomode.awaitFreshObject
 import com.fghbuild.gomode.captureFailureDiagnostics
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.english
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockWebServer
@@ -145,7 +147,7 @@ class DialServerSwitchTest {
                 "Connect voice assistant did not appear: ${shellDiagnostics()}",
                 device.awaitFreshObject(
                     instrumentation.uiAutomation,
-                    By.desc("Connect voice assistant"),
+                    By.desc(english(R.string.voiceui_connect)),
                     30_000,
                 ) != null,
             )
@@ -153,7 +155,7 @@ class DialServerSwitchTest {
                 "Connect voice assistant stayed disabled: ${shellDiagnostics()}",
                 device.awaitFreshObject(
                     instrumentation.uiAutomation,
-                    By.desc("Connect voice assistant").enabled(true),
+                    By.desc(english(R.string.voiceui_connect)).enabled(true),
                     30_000,
                 ) != null,
             )
@@ -185,7 +187,12 @@ class DialServerSwitchTest {
             // Withdrawal is not model content; it sends nothing.
             cookie.withdrawServiceResources()
             assertTrue(
-                device.awaitFreshObject(instrumentation.uiAutomation, By.desc("End voice"), 15_000) != null,
+                device.awaitFreshObject(
+                    instrumentation.uiAutomation,
+                    By.desc(english(R.string.voiceui_end_voice)),
+                    15_000,
+                ) !=
+                    null,
             )
             assertTrue(
                 device.awaitFreshObject(instrumentation.uiAutomation, By.text("Hosted service"), 15_000) !=

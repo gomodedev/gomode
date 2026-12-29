@@ -136,7 +136,7 @@ class GlassesGestureTest {
             Manifest.permission.RECORD_AUDIO,
         )
         withGoMode { firmware, fixture ->
-            composeRule.onNodeWithContentDescription("Settings").performClick()
+            composeRule.onNodeWithContentDescription(english(R.string.shell_settings)).performClick()
             val service =
                 repository.settings.value.services
                     .single()
@@ -158,7 +158,7 @@ class GlassesGestureTest {
             shellShown = false
             composeRule.waitForIdle()
             shellShown = true
-            composeRule.onNodeWithContentDescription("Settings").performClick()
+            composeRule.onNodeWithContentDescription(english(R.string.shell_settings)).performClick()
             composeRule
                 .onNodeWithTag("gomode-service-url")
                 .performScrollTo()

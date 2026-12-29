@@ -16,7 +16,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,7 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,7 +50,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +62,7 @@ import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.notifications.NotificationCaptureService
 import com.fghbuild.gomode.notifications.appLabel
+import com.fghbuild.gomode.ui.openAppDetails
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -80,39 +78,27 @@ internal fun NotificationsSetting(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { granted = manager.isNotificationListenerAccessGranted(component) }
     var choosing by rememberSaveable { mutableStateOf(false) }
 
-    Text(
+    // Only Android's page changes access, so the switch moves once the user returns from it.
+    SwitchRow(
         stringResource(R.string.settings_notifications),
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.semantics { heading() },
-    )
-    Text(
-        stringResource(if (granted) R.string.settings_notifications_logged else R.string.settings_notifications_off),
-        modifier = Modifier.testTag("gomode-notifications-status"),
-    )
+        checked = granted,
+        enabled = true,
+        tag = "gomode-notifications-access",
+        heading = true,
+    ) { openAccessSettings(context, component) }
     if (granted) {
-        TextButton(
-            onClick = { openAccessSettings(context, component) },
-            modifier = Modifier.testTag("gomode-notifications-access"),
-        ) { Text(stringResource(R.string.settings_notifications_change_access)) }
+        Text(
+            stringResource(R.string.settings_notifications_logged),
+            modifier = Modifier.testTag("gomode-notifications-status"),
+        )
     } else {
-        Button(
-            onClick = { openAccessSettings(context, component) },
-            modifier = Modifier.testTag("gomode-notifications-access"),
-        ) { Text(stringResource(R.string.settings_notifications_allow_access)) }
         Text(
             stringResource(R.string.settings_notifications_restricted),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         TextButton(
-            onClick = {
-                context.startActivity(
-                    Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", context.packageName, null),
-                    ),
-                )
-            },
+            onClick = context::openAppDetails,
             modifier = Modifier.testTag("gomode-notifications-app-info"),
         ) { Text(stringResource(R.string.settings_notifications_open_app_info)) }
     }

@@ -976,7 +976,7 @@ class VoiceSessionLifecycleTest {
                 issues.state.value
                     .message(VoiceIssueKey.AUDIO_ROUTE)
                     .english()
-                    .contains("no longer available"),
+                    .contains("Audio device gone"),
             )
             assertTrue(session.state.value.selectedDeviceId != Int.MAX_VALUE)
             session.close()

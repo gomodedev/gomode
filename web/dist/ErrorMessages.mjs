@@ -2,32 +2,32 @@
 
 // web/src/ErrorMessages.ts
 /**
-* Each error* cause is one sentence that follows the sentence naming the failed action. errorDetails labels the
+* Each error* cause is a fragment or short sentence, ending in a period, that follows the one naming the failed action. errorDetails labels the
 * collapsed technical details and errorRequestId their request ID line. {wait} is the server's Retry-After wait,
 * which formatWait words in errorLocale, the catalog's BCP 47 language tag.
 */
 var defaultErrorMessages = {
-	errorConflict: "It changed in the meantime. Reload and try again.",
+	errorConflict: "Changed meanwhile. Reload and retry.",
 	errorDetails: "Details",
-	errorDevice: "The device is busy or disconnected.",
-	errorForbidden: "Your account is not allowed to do this.",
-	errorInvalidResponse: "The server sent an unexpected answer.",
+	errorDevice: "Device busy or disconnected.",
+	errorForbidden: "Account not allowed.",
+	errorInvalidResponse: "Unexpected server answer.",
 	errorLocale: "en",
-	errorNetwork: "Check your connection.",
-	errorNotFound: "The server could not find it.",
-	errorOffline: "The browser is offline.",
-	errorPermission: "Your browser blocked it. Check the site permissions.",
-	errorRateLimited: "Too many requests. Try again later.",
-	errorRateLimitedFor: "Too many requests. Try again in {wait}.",
-	errorRejected: "The server refused the request.",
+	errorNetwork: "Check connection.",
+	errorNotFound: "Not found on the server.",
+	errorOffline: "Browser offline.",
+	errorPermission: "Blocked by the browser. Check site permissions.",
+	errorRateLimited: "Too many requests. Retry later.",
+	errorRateLimitedFor: "Too many requests. Retry in {wait}.",
+	errorRejected: "Refused by the server.",
 	errorRequestId: "Request ID: {id}",
-	errorServer: "The server failed. Try again later.",
-	errorStorage: "Browser storage is unavailable.",
-	errorTimeout: "The server did not answer in time.",
-	errorTooLarge: "The request is too large for the server.",
+	errorServer: "Server failed. Retry later.",
+	errorStorage: "Browser storage unavailable.",
+	errorTimeout: "Server timed out.",
+	errorTooLarge: "Too large for the server.",
 	errorUnauthorized: "Sign in again.",
-	errorUnavailable: "The service is unavailable. Try again later.",
-	errorUnexpected: "An unexpected error occurred.",
-	errorUnsupported: "This browser does not support it."
+	errorUnavailable: "Service unavailable. Retry later.",
+	errorUnexpected: "Unexpected error.",
+	errorUnsupported: "Not supported by this browser."
 };
 export { defaultErrorMessages };

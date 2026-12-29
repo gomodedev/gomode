@@ -87,7 +87,10 @@ class SpeakingVoiceLanguageTest {
             }
 
             // A French session offers the French voices only and names its default.
-            composeRule.onNodeWithTag("gomode-speaking-voice").assertTextContains("Default (French)")
+            composeRule
+                .onNodeWithTag(
+                    "gomode-speaking-voice",
+                ).assertTextContains(english(R.string.settings_named_default, "French"))
             openPicker()
             composeRule.onNodeWithTag("gomode-speaking-voice-FrenchWaiter").assertExists()
             composeRule.onNodeWithTag("gomode-speaking-voice-Luna").assertDoesNotExist()
@@ -101,7 +104,10 @@ class SpeakingVoiceLanguageTest {
             runBlocking { repository.updateVoiceLanguageTag("en-US") }
             composeRule.waitUntil(5_000) { repository.settings.value.voiceLanguageTag == "en-US" }
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("gomode-speaking-voice").assertTextContains("Default (Luna)")
+            composeRule
+                .onNodeWithTag(
+                    "gomode-speaking-voice",
+                ).assertTextContains(english(R.string.settings_named_default, "Luna"))
             openPicker()
             composeRule.onNodeWithTag("gomode-speaking-voice-Luna").assertExists()
             composeRule.onNodeWithTag("gomode-speaking-voice-FrenchWaiter").assertDoesNotExist()
@@ -116,7 +122,10 @@ class SpeakingVoiceLanguageTest {
                 composeRule.onAllNodes(hasTestTag("gomode-voice-choice-live")).fetchSemanticsNodes().isNotEmpty()
             }
             // Gemini Live documents no default voice, so the provider picks it.
-            composeRule.onNodeWithTag("gomode-speaking-voice").assertTextContains("Provider default")
+            composeRule
+                .onNodeWithTag(
+                    "gomode-speaking-voice",
+                ).assertTextContains(english(R.string.settings_provider_default))
             openPicker()
             composeRule.onNodeWithTag("gomode-speaking-voice-Kore").assertExists()
             composeRule.onNodeWithTag("gomode-speaking-voice-Orus").assertExists()

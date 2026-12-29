@@ -2,8 +2,10 @@
 
 Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
 
+- `AppDetails.kt`: Opens Android's settings page for Go Mode, where the user changes permissions that Android no longer prompts for.
 - `FailureDetails.kt`: States a service failure as an action and its cause, and discloses its raw detail collapsed for users who fix it.
 - `GoModeApp.kt`: Root Compose surface coordinating service shells, permissions, timed voice startup, and recovery.
+- `LabeledIconButton.kt`: An icon button whose name shows in a tooltip, for actions that an icon conveys without words.
 - `LocalNetworkPermission.kt`: Asks once for local network access on Android 17 and later, as soon as a service is saved.
 - `glasses/GlassesInputsScreen.kt`: Compose screen for trying glasses input: the latest gestures, mirrored on the glasses, a recording, and the sensors.
 - `glasses/GlassesScreen.kt`: Compose glasses screen: scans for Halo and Even G2, connects, forgets, and sets auto-connect through GlassesOwner.

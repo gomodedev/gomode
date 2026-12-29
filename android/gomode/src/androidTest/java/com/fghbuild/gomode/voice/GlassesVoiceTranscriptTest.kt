@@ -36,6 +36,7 @@ import com.fghbuild.gomode.VOICE_LISTENING_TEXT
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.glasses.G2PanelFit
 import com.fghbuild.gomode.glasses.G2ScreenFit
 import com.fghbuild.gomode.glasses.G2_DISPLAY
@@ -145,7 +146,11 @@ class GlassesVoiceTranscriptTest {
                     composeRule.onNodeWithTag("gomode-voice-connect").performClick()
                     composeRule.waitUntil(TIMEOUT_MS) { fixture.sessions.size == 1 }
                     composeRule.waitUntil(TIMEOUT_MS) {
-                        composeRule.onAllNodesWithContentDescription("End voice").fetchSemanticsNodes().isNotEmpty()
+                        composeRule
+                            .onAllNodesWithContentDescription(
+                                english(R.string.voiceui_end_voice),
+                            ).fetchSemanticsNodes()
+                            .isNotEmpty()
                     }
                     val gateway = fixture.sessions.single()
 
@@ -163,7 +168,7 @@ class GlassesVoiceTranscriptTest {
                         halo.lastSent(haloVoiceScreen("You: What is the code word?\nThe code word is cedar."))
                     }
 
-                    composeRule.onNodeWithContentDescription("End voice").performClick()
+                    composeRule.onNodeWithContentDescription(english(R.string.voiceui_end_voice)).performClick()
                     composeRule.waitUntil(TIMEOUT_MS) { halo.lastSent(haloTextMessages("")) }
                     assertEquals(
                         GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit, null),
@@ -250,11 +255,11 @@ class GlassesVoiceTranscriptTest {
                     // With glasses connected the phone keeps the transcript behind its toggle.
                     composeRule.waitUntil(TIMEOUT_MS) {
                         composeRule
-                            .onAllNodesWithContentDescription("Show transcript")
+                            .onAllNodesWithContentDescription(english(R.string.voiceui_show_transcript))
                             .fetchSemanticsNodes()
                             .isNotEmpty()
                     }
-                    composeRule.onNodeWithContentDescription("Show transcript").performClick()
+                    composeRule.onNodeWithContentDescription(english(R.string.voiceui_show_transcript)).performClick()
                     composeRule.waitUntil(TIMEOUT_MS) {
                         composeRule
                             .onAllNodesWithText(
@@ -289,7 +294,7 @@ class GlassesVoiceTranscriptTest {
                     )
                     composeRule.waitUntil(TIMEOUT_MS) { halo.lastSent(haloTextMessages("Build green")) }
 
-                    composeRule.onNodeWithContentDescription("End voice").performClick()
+                    composeRule.onNodeWithContentDescription(english(R.string.voiceui_end_voice)).performClick()
                     composeRule.waitUntil(TIMEOUT_MS) { halo.lastSent(haloTextMessages("")) }
                 } finally {
                     composeRule.runOnUiThread {
@@ -386,7 +391,7 @@ class GlassesVoiceTranscriptTest {
                         assertEquals("image/png", display.getJSONArray("imageTypes").getString(0))
                     }
 
-                    composeRule.onNodeWithContentDescription("End voice").performClick()
+                    composeRule.onNodeWithContentDescription(english(R.string.voiceui_end_voice)).performClick()
                     composeRule.waitUntil(TIMEOUT_MS) {
                         firmware.presented.last().let { it.lines.isEmpty() && it.level(260, 210) == 0 }
                     }
@@ -539,7 +544,13 @@ class GlassesVoiceTranscriptTest {
                     .count { it.event.gesture == GlassesGesture.WAKE_WORD } == 2
             }
             composeRule.waitForIdle()
-            assertTrue(composeRule.onAllNodesWithContentDescription("End voice").fetchSemanticsNodes().isNotEmpty())
+            assertTrue(
+                composeRule
+                    .onAllNodesWithContentDescription(
+                        english(R.string.voiceui_end_voice),
+                    ).fetchSemanticsNodes()
+                    .isNotEmpty(),
+            )
             firmware.systemInput(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK, G2InputEvent.SOURCE_RIGHT_TEMPLE)
             ready.awaitVoice(on = false)
             assertEquals(1, ready.fixture.sessions.size)
@@ -552,7 +563,7 @@ class GlassesVoiceTranscriptTest {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             firmware.systemInput(G2Side.RIGHT, G2InputEvent.DOUBLE_CLICK, G2InputEvent.SOURCE_RIGHT_TEMPLE)
             ready.awaitVoice(on = true)
-            ready.awaitMicrophoneButton(next = "Mute once")
+            ready.awaitMicrophoneButton(next = english(R.string.voiceui_microphone_mute_once))
             // The panel draws the voice screen as an image: the microphone beside Listening….
             composeRule.waitUntil(TIMEOUT_MS) {
                 firmware.presented.lastOrNull()?.shows(voiceScreen(G2_FACECLAW_DISPLAY, "", LISTENING)) == true
@@ -563,13 +574,13 @@ class GlassesVoiceTranscriptTest {
                 firmware.presented.lastOrNull()?.lines == listOf(context.getString(R.string.glasses_notice_muted))
             }
             // The phone's microphone button shows it muted until unmuted: its next mode is Listening.
-            ready.awaitMicrophoneButton(next = "Listening")
+            ready.awaitMicrophoneButton(next = english(R.string.voiceui_microphone_listening))
 
             firmware.systemInput(G2Side.RIGHT, G2InputEvent.LONG_PRESS, G2InputEvent.SOURCE_RIGHT_TEMPLE)
             composeRule.waitUntil(TIMEOUT_MS) {
                 firmware.presented.lastOrNull()?.lines == listOf(context.getString(R.string.glasses_notice_unmuted))
             }
-            ready.awaitMicrophoneButton(next = "Mute once")
+            ready.awaitMicrophoneButton(next = english(R.string.voiceui_microphone_mute_once))
             assertEquals(1, ready.fixture.sessions.size)
         }
 
@@ -583,7 +594,12 @@ class GlassesVoiceTranscriptTest {
         fun awaitVoice(on: Boolean) {
             if (on) composeRule.waitUntil(TIMEOUT_MS) { fixture.sessions.isNotEmpty() }
             composeRule.waitUntil(TIMEOUT_MS) {
-                composeRule.onAllNodesWithContentDescription("End voice").fetchSemanticsNodes().isNotEmpty() == on
+                composeRule
+                    .onAllNodesWithContentDescription(
+                        english(R.string.voiceui_end_voice),
+                    ).fetchSemanticsNodes()
+                    .isNotEmpty() ==
+                    on
             }
         }
 

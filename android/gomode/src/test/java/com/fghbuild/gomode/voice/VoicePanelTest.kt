@@ -66,6 +66,8 @@ import com.fghbuild.gomode.LoadTolerantComposeRule
 import com.fghbuild.gomode.LockedCall
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.english
+import com.fghbuild.gomode.englishFailure
+import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.UserText
 import com.fghbuild.gomode.errors.httpError
 import com.fghbuild.gomode.errors.userText
@@ -222,25 +224,31 @@ class VoicePanelTest {
             assertEquals(viewport.left + inset, transcript.left, 1f)
             assertEquals(viewport.right - inset, transcript.right, 1f)
         }
-        composeRule.onNodeWithContentDescription("Show transcript").performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_show_transcript)).performClick()
         assertFullWidth()
         capture("usage-collapsed")
         composeRule.runOnIdle { showStats.value = true }
         assertFullWidth()
-        composeRule.onNodeWithContentDescription("Input tokens: 1,234").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Session time: 30:34").assertIsDisplayed()
+        composeRule
+            .onNodeWithContentDescription(
+                english(R.string.voiceui_usage_input_tokens, "1,234"),
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithContentDescription(
+                english(R.string.voiceui_usage_session_time, "30:34"),
+            ).assertIsDisplayed()
         val cached =
             composeRule
                 .onNode(
                     hasContentDescription(
-                        "Cached input tokens: 128",
+                        english(R.string.voiceui_usage_cached_tokens, "128"),
                     ) and hasAnyAncestor(hasTestTag("gomode-voice-transcript")),
                 ).fetchSemanticsNode()
                 .boundsInRoot
         val reasoning =
             composeRule
                 .onNode(
-                    hasContentDescription("Reasoning tokens: 8") and
+                    hasContentDescription(english(R.string.voiceui_usage_reasoning_tokens, "8")) and
                         hasAnyAncestor(hasTestTag("gomode-voice-transcript")),
                 ).fetchSemanticsNode()
                 .boundsInRoot
@@ -248,30 +256,48 @@ class VoicePanelTest {
         composeRule
             .onNodeWithTag(
                 "gomode-voice-transcript",
-            ).performScrollToNode(hasContentDescription("Input tokens: 234"))
-        composeRule.onNodeWithContentDescription("Input tokens: 234").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Connect voice assistant").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Input tokens: 1,234").performScrollTo()
+            ).performScrollToNode(hasContentDescription(english(R.string.voiceui_usage_input_tokens, "234")))
+        composeRule
+            .onNodeWithContentDescription(
+                english(R.string.voiceui_usage_input_tokens, "234"),
+            ).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_connect)).assertIsDisplayed()
+        composeRule
+            .onNodeWithContentDescription(
+                english(R.string.voiceui_usage_input_tokens, "1,234"),
+            ).performScrollTo()
         capture("usage")
         composeRule.runOnIdle { large.value = true }
-        composeRule.onNodeWithContentDescription("Input tokens: 1,234").assertIsDisplayed()
+        composeRule
+            .onNodeWithContentDescription(
+                english(R.string.voiceui_usage_input_tokens, "1,234"),
+            ).assertIsDisplayed()
         assertFullWidth()
         capture("usage-large-text")
         composeRule.runOnIdle { narrow.value = true }
-        composeRule.onNodeWithContentDescription("Input tokens: 1,234").assertIsDisplayed()
+        composeRule
+            .onNodeWithContentDescription(
+                english(R.string.voiceui_usage_input_tokens, "1,234"),
+            ).assertIsDisplayed()
         capture("usage-narrow-large-text")
         composeRule
             .onNodeWithTag(
                 "gomode-voice-transcript",
-            ).performScrollToNode(hasContentDescription("Input tokens: 234"))
-        composeRule.onNodeWithContentDescription("Input tokens: 234").assertIsDisplayed()
+            ).performScrollToNode(hasContentDescription(english(R.string.voiceui_usage_input_tokens, "234")))
+        composeRule
+            .onNodeWithContentDescription(
+                english(R.string.voiceui_usage_input_tokens, "234"),
+            ).assertIsDisplayed()
         composeRule.runOnIdle { error.value = userText(R.string.voice_gateway_unreachable) }
-        composeRule.onNodeWithText("Could not reach the voice gateway.").assertIsDisplayed()
+        composeRule.onNodeWithText(english(R.string.voice_gateway_unreachable)).assertIsDisplayed()
         composeRule
             .onNodeWithTag(
                 "gomode-voice-transcript",
-            ).performScrollToNode(hasContentDescription("Input tokens: 234"))
-        composeRule.onNodeWithContentDescription("Input tokens: 234").assertIsDisplayed()
+            ).performScrollToNode(hasContentDescription(english(R.string.voiceui_usage_input_tokens, "234")))
+        composeRule
+            .onNodeWithContentDescription(
+                english(R.string.voiceui_usage_input_tokens, "234"),
+            ).assertIsDisplayed()
         composeRule.runOnIdle {
             large.value = false
             narrow.value = false
@@ -279,9 +305,14 @@ class VoicePanelTest {
         }
         composeRule
             .onNodeWithTag("gomode-voice-transcript")
-            .performScrollToNode(hasContentDescription("Input tokens: 234"))
-        composeRule.onNodeWithContentDescription("Input tokens: 234").performTouchInput { longClick() }
-        composeRule.onNodeWithText("Input tokens: 234").assertIsDisplayed()
+            .performScrollToNode(hasContentDescription(english(R.string.voiceui_usage_input_tokens, "234")))
+        composeRule
+            .onNodeWithContentDescription(
+                english(R.string.voiceui_usage_input_tokens, "234"),
+            ).performTouchInput {
+                longClick()
+            }
+        composeRule.onNodeWithText(english(R.string.voiceui_usage_input_tokens, "234")).assertIsDisplayed()
         capture("usage-tooltip")
     }
 
@@ -323,11 +354,11 @@ class VoicePanelTest {
                 }
             }
         }
-        composeRule.onNodeWithText("You: I love pears").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Hide transcript").performClick()
+        composeRule.onNodeWithText("${english(R.string.voiceui_transcript_you)} I love pears").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_hide_transcript)).performClick()
         composeRule.onNodeWithTag("gomode-voice-transcript-draft").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Show transcript").performClick()
-        composeRule.onNodeWithText("You: I love pears").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_show_transcript)).performClick()
+        composeRule.onNodeWithText("${english(R.string.voiceui_transcript_you)} I love pears").assertIsDisplayed()
         capture("transcript-live-draft")
         composeRule.runOnIdle {
             state.value =
@@ -339,7 +370,7 @@ class VoicePanelTest {
                     ),
                 )
         }
-        composeRule.onNodeWithText("You: I love bananas").assertIsDisplayed()
+        composeRule.onNodeWithText("${english(R.string.voiceui_transcript_you)} I love bananas").assertIsDisplayed()
         capture("transcript-live-revision")
         composeRule.runOnIdle {
             state.value =
@@ -353,7 +384,7 @@ class VoicePanelTest {
                 )
         }
         composeRule.onNodeWithTag("gomode-voice-transcript-draft").assertDoesNotExist()
-        composeRule.onNodeWithText("You: I love bananas.").assertIsDisplayed()
+        composeRule.onNodeWithText("${english(R.string.voiceui_transcript_you)} I love bananas.").assertIsDisplayed()
         capture("transcript-live-final")
         composeRule.runOnIdle {
             state.value =
@@ -377,7 +408,7 @@ class VoicePanelTest {
                 )
         }
         composeRule.onNodeWithTag("gomode-voice-transcript-draft").assertDoesNotExist()
-        composeRule.onNodeWithText("You: I love bananas.").assertIsDisplayed()
+        composeRule.onNodeWithText("${english(R.string.voiceui_transcript_you)} I love bananas.").assertIsDisplayed()
         capture("transcript-live-cancel")
     }
 
@@ -400,9 +431,18 @@ class VoicePanelTest {
                 )
             }
         }
-        composeRule.onNodeWithText("Reasoning: Weigh both dates.").assertIsDisplayed()
-        composeRule.onNodeWithText("Assistant: The first date is earlier.").assertIsDisplayed()
-        composeRule.onNodeWithText("You: Which date is earlier?").assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "${english(R.string.voiceui_transcript_reasoning)} Weigh both dates.",
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "${english(R.string.voiceui_transcript_assistant)} The first date is earlier.",
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "${english(R.string.voiceui_transcript_you)} Which date is earlier?",
+            ).assertIsDisplayed()
     }
 
     @Test
@@ -442,14 +482,17 @@ class VoicePanelTest {
                 }
             }
         }
-        composeRule.onNodeWithText("Download language").assertIsDisplayed()
+        composeRule.onNodeWithTag("gomode-speech-language-download").assertIsDisplayed()
         capture("speech-language-missing")
-        composeRule.onNodeWithText("Download language").performClick()
-        composeRule.onNodeWithText("Downloading speech language fr-CA: 37%").assertIsDisplayed()
-        composeRule.onNodeWithText("Download language").assertDoesNotExist()
+        composeRule.onNodeWithTag("gomode-speech-language-download").performClick()
+        composeRule
+            .onNodeWithText(
+                english(R.string.voiceui_speech_language_downloading, "fr-CA", 37),
+            ).assertIsDisplayed()
+        composeRule.onNodeWithTag("gomode-speech-language-download").assertDoesNotExist()
         capture("speech-language-downloading")
         composeRule.runOnIdle { language.value = SpeechLanguageState.Pending }
-        composeRule.onNodeWithText("Check language").performClick()
+        composeRule.onNodeWithTag("gomode-speech-language-check").performClick()
         composeRule.onNodeWithTag("gomode-speech-language-recovery").assertDoesNotExist()
         assertEquals(0, starts)
         composeRule.onNodeWithTag("gomode-voice-issues").assertDoesNotExist()
@@ -459,10 +502,12 @@ class VoicePanelTest {
         }
         composeRule
             .onNodeWithText(
-                "The speech language check timed out. Speech may still work.",
+                "${english(
+                    R.string.voiceui_speech_language_check_timed_out,
+                )} ${english(R.string.voiceui_speech_language_unverified_active)}",
             ).assertIsDisplayed()
-        composeRule.onNodeWithText("Download language").assertDoesNotExist()
-        composeRule.onNodeWithText("Check language").assertDoesNotExist()
+        composeRule.onNodeWithTag("gomode-speech-language-download").assertDoesNotExist()
+        composeRule.onNodeWithTag("gomode-speech-language-check").assertDoesNotExist()
     }
 
     @Test
@@ -543,16 +588,28 @@ class VoicePanelTest {
             }
         }
         composeRule.onNodeWithTag("gomode-service-status").performClick()
-        composeRule.onNodeWithText("Service updates are reconnecting").assertIsDisplayed()
-        composeRule.onNodeWithText("Loading service items and notifications from Tasks.").assertIsDisplayed()
-        composeRule.onNodeWithText("Reason: MCP subscription stream ended").assertIsDisplayed()
-        composeRule.onNodeWithText("Retries automatically. No action needed.").assertIsDisplayed()
+        composeRule.onNodeWithText(english(R.string.voiceui_service_reconnecting)).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                english(R.string.voiceui_service_reconnect_loading_from, "Tasks"),
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                english(R.string.voiceui_service_reconnect_reason, "MCP subscription stream ended"),
+            ).assertIsDisplayed()
+        composeRule.onNodeWithText(english(R.string.voiceui_service_reconnect_automatic)).assertIsDisplayed()
         capture("service-reconnecting-details")
         // Rich tooltips can auto-dismiss after 1500 ms. These details must outlast that window.
         composeRule.mainClock.advanceTimeBy(2_000)
-        composeRule.onNodeWithText("Reason: MCP subscription stream ended").assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                english(R.string.voiceui_service_reconnect_reason, "MCP subscription stream ended"),
+            ).assertIsDisplayed()
         composeRule.onNodeWithTag("gomode-service-status").performClick()
-        composeRule.onNodeWithText("Reason: MCP subscription stream ended").assertDoesNotExist()
+        composeRule
+            .onNodeWithText(
+                english(R.string.voiceui_service_reconnect_reason, "MCP subscription stream ended"),
+            ).assertDoesNotExist()
     }
 
     @Test
@@ -587,7 +644,7 @@ class VoicePanelTest {
         }
         val icon =
             composeRule
-                .onNodeWithContentDescription("Settings", useUnmergedTree = true)
+                .onNodeWithContentDescription(english(R.string.shell_settings), useUnmergedTree = true)
                 .fetchSemanticsNode()
                 .boundsInRoot
         val activity = composeRule.onNodeWithTag("gomode-voice-activity").fetchSemanticsNode().boundsInRoot
@@ -633,7 +690,7 @@ class VoicePanelTest {
                 }
             }
         }
-        composeRule.onNodeWithText("Enable microphone").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText(english(R.string.voiceui_enable_microphone)).assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("gomode-web-open-settings").performClick()
         assertEquals(1, requests)
         assertEquals(1, settingsOpened)
@@ -642,7 +699,7 @@ class VoicePanelTest {
         composeRule.runOnIdle {
             recovery.value = MicrophonePermissionRecovery(onRequest = null)
         }
-        composeRule.onNodeWithText("Open app settings").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText(english(R.string.voiceui_open_app_settings)).assertIsDisplayed().performClick()
         capture("microphone-denied")
         assertEquals(2, requests)
         composeRule.runOnIdle { recovery.value = null }
@@ -682,35 +739,41 @@ class VoicePanelTest {
                     .expectValue(SemanticsProperties.StateDescription, expected),
             )
         }
-        assertState("Listening")
-        microphone.assertContentDescriptionEquals("Microphone mode. Next: Mute once")
+        assertState(english(R.string.voiceui_microphone_listening))
+        microphone.assertContentDescriptionEquals(
+            english(R.string.voiceui_microphone_mode_next, english(R.string.voiceui_microphone_mute_once)),
+        )
         composeRule.onNodeWithTag("gomode-microphone-clock", useUnmergedTree = true).assertDoesNotExist()
         capture("listening")
         microphone.performClick()
-        assertState("Mute once. Muted until this reply ends.")
-        microphone.assertContentDescriptionEquals("Microphone mode. Next: Muted")
+        assertState("Mute once. Until this reply ends")
+        microphone.assertContentDescriptionEquals(
+            english(R.string.voiceui_microphone_mode_next, english(R.string.voiceui_microphone_muted)),
+        )
         composeRule.onNodeWithTag("gomode-microphone-clock", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Mute once").assertDoesNotExist()
+        composeRule.onNodeWithText(english(R.string.voiceui_microphone_mute_once)).assertDoesNotExist()
         capture("mute-once-idle")
         microphone.performClick()
-        assertState("Muted. Stays muted until you unmute.")
-        microphone.assertContentDescriptionEquals("Microphone mode. Next: Listening")
+        assertState("Muted. Until you unmute")
+        microphone.assertContentDescriptionEquals(
+            english(R.string.voiceui_microphone_mode_next, english(R.string.voiceui_microphone_listening)),
+        )
         composeRule.onNodeWithTag("gomode-microphone-clock", useUnmergedTree = true).assertDoesNotExist()
         capture("muted")
         microphone.performClick()
-        assertState("Listening")
+        assertState(english(R.string.voiceui_microphone_listening))
         microphone.performClick()
         composeRule.runOnIdle { state.value = state.value.copy(speaking = true, listening = false) }
-        assertState("Mute once. Muted until this reply ends.")
+        assertState("Mute once. Until this reply ends")
         capture("mute-once")
         composeRule.runOnIdle {
             state.value =
                 state.value.copy(microphoneMode = MicrophoneMode.LISTENING, speaking = false, listening = true)
         }
-        assertState("Listening")
+        assertState(english(R.string.voiceui_microphone_listening))
         composeRule.onNodeWithTag("gomode-microphone-clock", useUnmergedTree = true).assertDoesNotExist()
         microphone.performClick()
-        assertState("Mute once. Muted until this reply ends.")
+        assertState("Mute once. Until this reply ends")
     }
 
     @Test
@@ -758,7 +821,11 @@ class VoicePanelTest {
                 }
             }
         }
-        val status = composeRule.onNodeWithContentDescription("Calling tool: $tool…").assertIsDisplayed()
+        val status =
+            composeRule
+                .onNodeWithContentDescription(
+                    english(R.string.voice_activity_calling_tool, tool),
+                ).assertIsDisplayed()
         capture("long-activity")
         val textBounds = status.fetchSemanticsNode().boundsInRoot
         val controls =
@@ -766,7 +833,7 @@ class VoicePanelTest {
                 composeRule.onNodeWithTag("gomode-microphone-mode"),
                 composeRule.onNodeWithTag("gomode-web-open-settings"),
                 composeRule.onNodeWithTag("gomode-next-app"),
-                composeRule.onNodeWithContentDescription("End voice"),
+                composeRule.onNodeWithContentDescription(english(R.string.voiceui_end_voice)),
             )
         val firstControl = controls.first().fetchSemanticsNode().boundsInRoot
         for (control in controls) {
@@ -779,7 +846,7 @@ class VoicePanelTest {
         assertTrue(actions.bottom <= activity.top)
         val settingsBounds =
             composeRule
-                .onNodeWithContentDescription("Settings", useUnmergedTree = true)
+                .onNodeWithContentDescription(english(R.string.shell_settings), useUnmergedTree = true)
                 .fetchSemanticsNode()
                 .boundsInRoot
         assertEquals(settingsBounds.left, activity.left, 1f)
@@ -818,7 +885,7 @@ class VoicePanelTest {
             assertEquals(1, disconnects)
         }
         composeRule.runOnIdle { state.value = state.value.copy(activeTool = null, turnState = TurnState.Thinking) }
-        composeRule.onNodeWithText("Thinking…").assertIsDisplayed()
+        composeRule.onNodeWithText(english(R.string.voice_activity_thinking)).assertIsDisplayed()
         capture("thinking-activity")
     }
 
@@ -874,7 +941,7 @@ class VoicePanelTest {
                 assertEquals(before.getValue(tag).center.y, bounds.center.y, 1f)
             }
         }
-        composeRule.onNodeWithContentDescription("Connect voice assistant").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_connect)).assertIsDisplayed()
     }
 
     @Test
@@ -902,15 +969,14 @@ class VoicePanelTest {
         }
         composeRule
             .onNodeWithText(
-                "Voice connection failed. The service is unavailable. Try again later.",
+                englishFailure(R.string.voice_connection_failed, ErrorCause.UNAVAILABLE),
             ).assertIsDisplayed()
-        composeRule.onNodeWithText("Voice connection unavailable").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Connect voice assistant").performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_connect)).performClick()
         composeRule.runOnIdle { assertEquals(1, retries) }
         composeRule.runOnIdle { error.value = VOICE_TOOL_RESULT_DELIVERY_ERROR }
         composeRule.onNodeWithText(VOICE_TOOL_RESULT_DELIVERY_ERROR.english()).assertIsDisplayed()
         capture("delivery-error")
-        composeRule.onNodeWithContentDescription("Connect voice assistant").performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_connect)).performClick()
         composeRule.runOnIdle { assertEquals(2, retries) }
     }
 
@@ -945,7 +1011,7 @@ class VoicePanelTest {
         val actions = composeRule.onNodeWithTag("gomode-voice-actions").fetchSemanticsNode().boundsInRoot
         val settingsBounds =
             composeRule
-                .onNodeWithContentDescription("Settings", useUnmergedTree = true)
+                .onNodeWithContentDescription(english(R.string.shell_settings), useUnmergedTree = true)
                 .fetchSemanticsNode()
                 .boundsInRoot
         val dismiss = composeRule.onNodeWithTag("gomode-voice-issues-dismiss").fetchSemanticsNode().boundsInRoot
@@ -955,11 +1021,11 @@ class VoicePanelTest {
         assertEquals(connect.left, dismiss.left, 1f)
         assertEquals(connect.right, dismiss.right, 1f)
         assertTrue(actions.bottom <= message.top)
-        composeRule.onNodeWithContentDescription("Connect voice assistant").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_connect)).assertIsDisplayed()
         capture("delivery-error-large-text")
-        composeRule.onNodeWithContentDescription("Dismiss errors").performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.voice_dismiss_errors)).performClick()
         composeRule.onNodeWithTag("gomode-voice-issues").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Connect voice assistant").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_connect)).assertIsDisplayed()
     }
 
     @Test
@@ -1035,7 +1101,7 @@ class VoicePanelTest {
         composeRule.runOnIdle { fontScale.value = 2f }
         assertBesideX(bullets = 3)
         capture("issues-several-large-text")
-        composeRule.onNodeWithContentDescription("Dismiss errors").performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.voice_dismiss_errors)).performClick()
         composeRule.onNodeWithTag("gomode-voice-issues").assertDoesNotExist()
         assertEquals(emptyList<VoiceIssue>(), issues.state.value.entries)
     }
@@ -1112,17 +1178,23 @@ class VoicePanelTest {
                 )
             }
         }
-        composeRule.onNodeWithText("Thinking…").assertIsDisplayed()
+        composeRule.onNodeWithText(english(R.string.voice_activity_thinking)).assertIsDisplayed()
         composeRule.runOnIdle {
             state.value = state.value.withToolCall("example_tool")
         }
-        composeRule.onNodeWithContentDescription("Calling tool: example_tool…").assertIsDisplayed()
-        composeRule.onNodeWithText("Thinking…").assertDoesNotExist()
+        composeRule
+            .onNodeWithContentDescription(
+                english(R.string.voice_activity_calling_tool, "example_tool"),
+            ).assertIsDisplayed()
+        composeRule.onNodeWithText(english(R.string.voice_activity_thinking)).assertDoesNotExist()
         composeRule.runOnIdle {
             state.value = state.value.copy(activeTool = null)
         }
-        composeRule.onNodeWithText("Thinking…").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Calling tool: example_tool…").assertDoesNotExist()
+        composeRule.onNodeWithText(english(R.string.voice_activity_thinking)).assertIsDisplayed()
+        composeRule
+            .onNodeWithContentDescription(
+                english(R.string.voice_activity_calling_tool, "example_tool"),
+            ).assertDoesNotExist()
     }
 
     // Routes that do not fit beside the other controls collapse into one button, whose menu names and checks them,
@@ -1271,11 +1343,16 @@ class VoicePanelTest {
             composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertDoesNotExist()
             composeRule.onNodeWithTag("gomode-voice-audio-menu").performClick()
             composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertIsNotSelected()
-            composeRule.onNodeWithText("Glasses").performClick()
+            composeRule.onNodeWithText(english(R.string.voiceui_glasses)).performClick()
             assertEquals(stream, input.source.value)
             composeRule
                 .onNodeWithTag("gomode-voice-audio-menu")
-                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Glasses"))
+                .assert(
+                    SemanticsMatcher.expectValue(
+                        SemanticsProperties.StateDescription,
+                        english(R.string.voiceui_glasses),
+                    ),
+                )
         } finally {
             composeRule.runOnIdle {
                 input.offer(null)
@@ -1316,8 +1393,14 @@ class VoicePanelTest {
                 )
             }
         }
-        composeRule.onNodeWithText("You: How is the service doing?").assertIsDisplayed()
-        composeRule.onNodeWithText("Assistant: Your service is ready.").assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "${english(R.string.voiceui_transcript_you)} How is the service doing?",
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "${english(R.string.voiceui_transcript_assistant)} Your service is ready.",
+            ).assertIsDisplayed()
         composeRule.onNodeWithTag("gomode-voice-audio-1").assertIsDisplayed().assertIsOn()
         composeRule.onNodeWithTag("gomode-voice-audio-2").assertIsDisplayed().performClick()
         assertEquals(2, requested)
@@ -1333,7 +1416,7 @@ class VoicePanelTest {
                 )
         }
         composeRule.onNodeWithTag("gomode-voice-audio-2").assertIsOn()
-        composeRule.onNodeWithText("You: Switch to the car.").assertIsDisplayed()
+        composeRule.onNodeWithText("${english(R.string.voiceui_transcript_you)} Switch to the car.").assertIsDisplayed()
         composeRule.onNodeWithTag("call_screen_end").assertIsDisplayed().performClick()
         assertTrue(ended)
     }
@@ -1396,8 +1479,13 @@ class VoicePanelTest {
         }
         toggle.performKeyInput { pressKey(Key.Enter) }
         composeRule.onNodeWithTag("gomode-voice-transcript").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Show transcript").assertIsDisplayed()
-        val connect = composeRule.onNodeWithContentDescription("End voice").fetchSemanticsNode().boundsInRoot
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_show_transcript)).assertIsDisplayed()
+        val connect =
+            composeRule
+                .onNodeWithContentDescription(
+                    english(R.string.voiceui_end_voice),
+                ).fetchSemanticsNode()
+                .boundsInRoot
         assertEquals(
             connect.center.y,
             toggle
@@ -1406,7 +1494,10 @@ class VoicePanelTest {
             1f,
         )
         toggle.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
-        composeRule.onNodeWithText("Assistant: Four tasks are running.").assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "${english(R.string.voiceui_transcript_assistant)} Four tasks are running.",
+            ).assertIsDisplayed()
         transcript.assertIsFocused()
         capture("transcript-focus")
     }
@@ -1456,7 +1547,7 @@ class VoicePanelTest {
         }
         log.assertIsDisplayed()
         composeRule.runOnIdle { state.value = state.value.copy(connected = true, connectStatus = null) }
-        composeRule.onNodeWithContentDescription("End voice").performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_end_voice)).performClick()
         log.assertDoesNotExist()
         assertEquals(1, state.value.transcript.size)
         composeRule.onNodeWithTag("gomode-voice-activity").assertDoesNotExist()
@@ -1464,21 +1555,33 @@ class VoicePanelTest {
         composeRule.onNodeWithTag("gomode-voice-usage").assertDoesNotExist()
         assertEquals(idleHeight, panel.fetchSemanticsNode().boundsInRoot.height, 1f)
         capture("ended-session-toolbar")
-        val restore = composeRule.onNodeWithContentDescription("Show transcript").fetchSemanticsNode().boundsInRoot
+        val restore =
+            composeRule
+                .onNodeWithContentDescription(
+                    english(R.string.voiceui_show_transcript),
+                ).fetchSemanticsNode()
+                .boundsInRoot
         val connect =
             composeRule
                 .onNodeWithContentDescription(
-                    "Connect voice assistant",
+                    english(R.string.voiceui_connect),
                 ).fetchSemanticsNode()
                 .boundsInRoot
         assertTrue(restore.right <= connect.left)
         assertEquals(connect.center.y, restore.center.y, 1f)
-        composeRule.onNodeWithContentDescription("Show transcript").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("Assistant: Session reply").assertIsDisplayed()
+        composeRule
+            .onNodeWithContentDescription(
+                english(R.string.voiceui_show_transcript),
+            ).assertIsDisplayed()
+            .performClick()
+        composeRule
+            .onNodeWithText(
+                "${english(R.string.voiceui_transcript_assistant)} Session reply",
+            ).assertIsDisplayed()
         composeRule.onNodeWithTag("gomode-voice-tool-history").assertIsDisplayed()
         composeRule.onNodeWithTag("gomode-voice-usage").assertIsDisplayed()
         capture("ended-session-review")
-        composeRule.onNodeWithContentDescription("Hide transcript").performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_hide_transcript)).performClick()
         composeRule.runOnIdle {
             state.value =
                 state.value.copy(connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting)))
@@ -1489,7 +1592,7 @@ class VoicePanelTest {
                 state.value.copy(connectStatus = null, failure = userText(R.string.voice_connection_closed))
         }
         log.assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Show transcript").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_show_transcript)).assertIsDisplayed()
         capture("ended-session-hidden")
     }
 
@@ -1523,17 +1626,21 @@ class VoicePanelTest {
                 )
             }
         }
-        composeRule.onNodeWithContentDescription("Hide transcript").performClick()
-        composeRule.onNodeWithText("You: Send a").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_hide_transcript)).performClick()
+        composeRule.onNodeWithText("${english(R.string.voiceui_transcript_you)} Send a").assertDoesNotExist()
         restoration.emulateSavedInstanceStateRestore()
-        composeRule.onNodeWithContentDescription("Show transcript").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_show_transcript)).assertIsDisplayed()
         composeRule.runOnIdle {
             state.value =
                 state.value.copy(transcript = listOf(TranscriptEntry(TranscriptSpeaker.USER, "Send the message")))
         }
-        composeRule.onNodeWithText("You: Send the message").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Show transcript").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("You: Send the message").assertIsDisplayed()
+        composeRule.onNodeWithText("${english(R.string.voiceui_transcript_you)} Send the message").assertDoesNotExist()
+        composeRule
+            .onNodeWithContentDescription(
+                english(R.string.voiceui_show_transcript),
+            ).assertIsDisplayed()
+            .performClick()
+        composeRule.onNodeWithText("${english(R.string.voiceui_transcript_you)} Send the message").assertIsDisplayed()
     }
 
     @Test
@@ -1717,11 +1824,15 @@ class VoicePanelTest {
                     TranscriptEntry(TranscriptSpeaker.ASSISTANT, "Response ${31 + index} should be reviewed soon.")
             }
             end.assertIsDisplayed()
-            composeRule.onNodeWithContentDescription("Hide transcript").assertIsDisplayed()
+            composeRule.onNodeWithContentDescription(english(R.string.voiceui_hide_transcript)).assertIsDisplayed()
         }
         val transcript = composeRule.onNodeWithTag("gomode-voice-transcript")
         transcript.performTouchInput { swipeDown() }
-        composeRule.onNodeWithContentDescription("Hide transcript").assertIsDisplayed().performClick()
+        composeRule
+            .onNodeWithContentDescription(
+                english(R.string.voiceui_hide_transcript),
+            ).assertIsDisplayed()
+            .performClick()
         transcript.assertDoesNotExist()
     }
 
@@ -1828,13 +1939,17 @@ class VoicePanelTest {
         composeRule.onNodeWithTag("gomode-voice-usage").assertDoesNotExist()
         composeRule.runOnIdle { inputModes.requestInputMode(InputMode.Keyboard) }
         composeRule
-            .onNodeWithContentDescription("Show transcript")
+            .onNodeWithContentDescription(english(R.string.voiceui_show_transcript))
             .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
-        composeRule.onNodeWithContentDescription("Show transcript").performKeyInput { pressKey(Key.Enter) }
-        composeRule.onNodeWithContentDescription("Hide transcript").assertIsFocused()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_show_transcript)).performKeyInput {
+            pressKey(Key.Enter)
+        }
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_hide_transcript)).assertIsFocused()
         composeRule.onNodeWithText("llamacpp · LFM3-audio · Not reported").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Hide transcript").performKeyInput { pressKey(Key.Enter) }
-        composeRule.onNodeWithContentDescription("Show transcript").assertIsFocused()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_hide_transcript)).performKeyInput {
+            pressKey(Key.Enter)
+        }
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_show_transcript)).assertIsFocused()
         composeRule.onNodeWithTag("gomode-voice-usage").assertDoesNotExist()
     }
 
@@ -1860,8 +1975,8 @@ class VoicePanelTest {
             }
         }
 
-        composeRule.onNodeWithText("The language model failed.").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Voice unavailable").assertIsNotEnabled()
+        composeRule.onNodeWithText(english(R.string.voice_model_failed)).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_voice_unavailable)).assertIsNotEnabled()
     }
 
     // The session failure a shell lists for message, if any.

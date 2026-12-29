@@ -25,7 +25,9 @@ import com.fghbuild.gomode.GOMODE_DEFAULT_TIMEOUT_MS
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.GoModeE2eTestBase
 import com.fghbuild.gomode.LocalEmulatorOnly
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
+import com.fghbuild.gomode.english
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -77,18 +79,18 @@ class GlassesScreenTest : GoModeE2eTestBase() {
         waitForTag("gomode-glasses-stop-scan")
         // A running scan shows its indicator instead of claiming nothing was found.
         composeRule.onNodeWithTag("gomode-glasses-scanning").assertExists()
-        composeRule.onNodeWithText("No Halo or Even G2 found.").assertDoesNotExist()
+        composeRule.onNodeWithText(english(R.string.glasses_none_found)).assertDoesNotExist()
         composeRule.onNodeWithTag("gomode-glasses-stop-scan").performClick()
         waitForTag("gomode-glasses-scan")
         composeRule.onNodeWithTag("gomode-glasses-scanning").assertDoesNotExist()
-        composeRule.onNodeWithText("No Halo or Even G2 found.").assertExists()
+        composeRule.onNodeWithText(english(R.string.glasses_none_found)).assertExists()
         composeRule.onNodeWithTag("gomode-glasses-error").assertDoesNotExist()
 
         composeRule.onNodeWithTag("gomode-glasses-auto-connect").assertIsOff().performClick()
         composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { app.settingsRepository.settings.value.glassesAutoConnect }
         composeRule.onNodeWithTag("gomode-glasses-auto-connect").assertIsOn()
 
-        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.shell_back)).performClick()
         waitForTag("gomode-settings")
     }
 
@@ -158,7 +160,7 @@ class GlassesScreenTest : GoModeE2eTestBase() {
         composeRule.onNodeWithTag("gomode-glasses-disconnect").performClick()
         composeRule
             .onNodeWithTag("gomode-glasses-link-state", useUnmergedTree = true)
-            .assertContentDescriptionEquals("Not connected")
+            .assertContentDescriptionEquals(english(R.string.glasses_link_disconnected))
         waitForTag("gomode-glasses-connect")
     }
 

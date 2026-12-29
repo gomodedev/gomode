@@ -58,7 +58,7 @@ def overlay(browser: Browser, shot: Shot) -> None:
         shot(prefix, None)
         browser("click", '[aria-label="Hide transcript"]')
         shot(f"{prefix}-hidden", None)
-        browser("click", '[aria-label="End voice session"]')
+        browser("click", '[aria-label="End voice"]')
         shot(f"{prefix}-idle", None)
 
 
@@ -66,7 +66,7 @@ def microphone_denied(browser: Browser, shot: Shot) -> None:
     """The permission hint after a real click on the Enable microphone start control."""
     browser("set", "viewport", "320", "740")
     browser("reload")
-    browser("click", '[aria-label="End voice session"]')
+    browser("click", '[aria-label="End voice"]')
     browser("click", '[aria-label="Enable microphone"]')
     shot("web-microphone-denied", None)
 

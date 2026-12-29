@@ -7,15 +7,15 @@
     <string name="call_screen_connecting">Connecting voice…</string>
     <string name="call_screen_dismiss">Dismiss</string>
     <string name="call_screen_end">End voice</string>
-    <string name="call_screen_failed_call">Could not start the call.</string>
-    <string name="call_screen_failed_frontend">Frontend not ready.</string>
-    <string name="call_screen_failed_microphone">Microphone unavailable.</string>
-    <string name="call_screen_failed_service">Service page unavailable.</string>
-    <string name="call_screen_failed_settings">Could not load settings.</string>
-    <string name="call_screen_failed_sign_in">Sign-in not ready.</string>
-    <string name="call_screen_failed_speech_language">Speech language unavailable.</string>
-    <string name="call_screen_failed_tools">Service tools unavailable.</string>
-    <string name="call_screen_failed_voice">Voice connection failed.</string>
+    <string name="call_screen_failed_call">Call not started</string>
+    <string name="call_screen_failed_frontend">Service page not ready</string>
+    <string name="call_screen_failed_microphone">Microphone unavailable</string>
+    <string name="call_screen_failed_service">Service page unavailable</string>
+    <string name="call_screen_failed_settings">Settings not loaded</string>
+    <string name="call_screen_failed_sign_in">Sign-in not ready</string>
+    <string name="call_screen_failed_speech_language">Speech language unavailable</string>
+    <string name="call_screen_failed_tools">Service tools unavailable</string>
+    <string name="call_screen_failed_voice">Voice connection failed</string>
     <!-- Asks Android for the permission that glasses_unassociated says is missing. -->
     <string name="glasses_associate">Allow</string>
     <string name="glasses_auto_connect">Auto-connect</string>
@@ -28,24 +28,24 @@
     <string name="glasses_battery_glasses_title">Glasses battery</string>
     <string name="glasses_battery_level">%1$d%%</string>
     <string name="glasses_battery_level_charging">%1$d%%, charging</string>
-    <string name="glasses_bluetooth_permissions">Bluetooth permissions are required to scan and connect.</string>
+    <string name="glasses_bluetooth_permissions">Needs Bluetooth permissions</string>
     <string name="glasses_channel_name">Glasses connection</string>
     <string name="glasses_connect">Connect</string>
     <string name="glasses_devices">Devices</string>
     <string name="glasses_disconnect">Disconnect</string>
     <string name="glasses_error_disconnected">Disconnected</string>
-    <string name="glasses_error_nearby_devices">Allow Nearby devices to connect to glasses</string>
-    <string name="glasses_error_no_bluetooth">Bluetooth is not available</string>
+    <string name="glasses_error_nearby_devices">Allow Nearby devices</string>
+    <string name="glasses_error_no_bluetooth">Bluetooth unavailable</string>
     <!-- glasses_failed_ sentences name what failed; an error_ cause sentence may follow. -->
-    <string name="glasses_failed_connect">Could not connect to the glasses.</string>
-    <string name="glasses_failed_even_g2">Could not use the Even G2.</string>
-    <string name="glasses_failed_play">Could not play the recording.</string>
-    <string name="glasses_failed_record">Could not record the glasses microphone.</string>
-    <string name="glasses_failed_scan">Could not scan for glasses.</string>
+    <string name="glasses_failed_connect">Glasses not connected.</string>
+    <string name="glasses_failed_even_g2">Even G2 failed.</string>
+    <string name="glasses_failed_play">Recording not played.</string>
+    <string name="glasses_failed_record">Recording failed.</string>
+    <string name="glasses_failed_scan">Scan failed.</string>
     <string name="glasses_forget">Forget</string>
-    <string name="glasses_g2_hint">Even G2 appears only while no other app is connected to it.</string>
-    <string name="glasses_g2_left_not_paired">The Even G2 left arm did not pair. Connect again and accept the pairing request.</string>
-    <string name="glasses_g2_right_not_paired">The Even G2 right arm did not pair. Connect again and accept the pairing request.</string>
+    <string name="glasses_g2_hint">Even G2 missing? Disconnect it from other apps</string>
+    <string name="glasses_g2_left_not_paired">Left arm not paired. Reconnect and accept pairing.</string>
+    <string name="glasses_g2_right_not_paired">Right arm not paired. Reconnect and accept pairing.</string>
     <!-- glasses_gesture_ names what the wearer did, or what the glasses reported, in a word or two. -->
     <string name="glasses_gesture_double_tap">Double tap</string>
     <string name="glasses_gesture_head_down">Head down</string>
@@ -67,31 +67,31 @@
     <string name="glasses_gesture_wake_word">Wake word</string>
     <!-- Typed on glasses that show only text when they connect; short, it fits one line. -->
     <string name="glasses_greeting">Go Mode connected</string>
-    <string name="glasses_halo_only">Go Mode supports Halo only; this device is a Brilliant Frame</string>
+    <string name="glasses_halo_only">Brilliant Frame not supported; Halo only</string>
     <string name="glasses_hide_logo">Hide logo</string>
     <!-- Titles the screen, and the glasses' list, of gestures and other inputs from the glasses. -->
     <string name="glasses_input_events">Input events</string>
-    <string name="glasses_inputs_empty">No input yet. Try a gesture.</string>
-    <string name="glasses_inputs_intro">Gestures do nothing else while this screen is open. The glasses show the same list.</string>
-    <string name="glasses_inputs_try_gesture">Try a gesture.</string>
+    <string name="glasses_inputs_empty">No input yet</string>
+    <string name="glasses_inputs_intro">Gestures have no other effect here</string>
+    <string name="glasses_inputs_try_gesture">Try a gesture</string>
     <!-- glasses_link_ names the glasses connection in a word or two; the subject is the glasses (plural in French and Spanish). -->
     <string name="glasses_link_connected">Connected</string>
     <string name="glasses_link_connecting">Connecting</string>
     <string name="glasses_link_disconnected">Not connected</string>
     <string name="glasses_link_reconnecting">Reconnecting</string>
-    <string name="glasses_link_unreachable">Not reachable. Turn them on and keep them close. Retrying.</string>
-    <string name="glasses_link_unresponsive">Stopped responding. Retrying.</string>
-    <string name="glasses_link_waiting">Waiting for pairing or connection</string>
-    <string name="glasses_none_found">No Halo or Even G2 found.</string>
+    <string name="glasses_link_unreachable">Unreachable. Turn on and keep close. Retrying…</string>
+    <string name="glasses_link_unresponsive">Not responding. Retrying…</string>
+    <string name="glasses_link_waiting">Waiting for connection</string>
+    <string name="glasses_none_found">None found</string>
     <!-- Notices on the glasses for a gesture's action, or why it cannot act; read at a glance, so short. -->
-    <string name="glasses_notice_add_service">Add a service in Go Mode to use voice</string>
-    <string name="glasses_notice_allow_microphone">Allow the microphone on your phone</string>
+    <string name="glasses_notice_add_service">Add a service in Go Mode</string>
+    <string name="glasses_notice_allow_microphone">Allow microphone on phone</string>
     <string name="glasses_notice_muted">Microphone muted</string>
-    <string name="glasses_notice_open_app">Open Go Mode on your phone to start voice</string>
+    <string name="glasses_notice_open_app">Open Go Mode on phone</string>
     <string name="glasses_notice_unmuted">Microphone on</string>
-    <string name="glasses_notice_voice_off">Voice is off</string>
-    <string name="glasses_notice_voice_unavailable">Voice is not ready; check your phone</string>
-    <string name="glasses_notice_voice_unavailable_local_network">Voice is not ready; allow Nearby devices</string>
+    <string name="glasses_notice_voice_off">Voice off</string>
+    <string name="glasses_notice_voice_unavailable">Voice not ready; check phone</string>
+    <string name="glasses_notice_voice_unavailable_local_network">Voice not ready; allow Nearby devices</string>
     <!-- glasses_place_ follows a gesture to say which side or device it came from. -->
     <string name="glasses_place_left">left</string>
     <string name="glasses_place_right">right</string>
@@ -100,8 +100,8 @@
     <!-- %1$d is the recording's length in seconds. -->
     <string name="glasses_record">Record %1$d s</string>
     <string name="glasses_recording">Recording…</string>
-    <string name="glasses_recording_no_audio">No audio came from the glasses.</string>
-    <string name="glasses_recording_no_microphone">Connect glasses with a microphone to record it.</string>
+    <string name="glasses_recording_no_audio">No audio received</string>
+    <string name="glasses_recording_no_microphone">No glasses microphone connected</string>
     <!-- %1$.1f is the recording's length in seconds. -->
     <string name="glasses_recording_saved">Saved %1$.1f s</string>
     <string name="glasses_retry">Retry</string>
@@ -133,25 +133,25 @@
     <!-- Starts the user's line of the conversation on the glasses; %1$s is what the user said. -->
     <string name="glasses_transcript_user">You: %1$s</string>
     <!-- On the glasses screen, above glasses_associate, while Android has no companion association for the connected glasses. -->
-    <string name="glasses_unassociated">These glasses may not reconnect or start voice unless Go Mode is open, since Android’s companion permission is missing.</string>
+    <string name="glasses_unassociated">May not reconnect or start voice while Go Mode is closed</string>
     <!-- Follows a service, voice, or call failure while Android 17's local network access is missing. %1$s is local_network_hint_action. -->
-    <string name="local_network_hint">%1$s to reach this service on your local network.</string>
+    <string name="local_network_hint">%1$s for local services</string>
     <!-- Names Android's Nearby devices permission as Android's Settings names it. -->
     <string name="local_network_hint_action">Allow Nearby devices</string>
     <string name="service_alerts_notification_channel">Go Mode alerts</string>
     <!-- service_readiness_ names a service's state in Settings. -->
     <string name="service_readiness_connecting">Connecting</string>
     <string name="service_readiness_loading_page">Loading page</string>
-    <string name="service_readiness_not_loaded">Not loaded yet</string>
+    <string name="service_readiness_not_loaded">Not loaded</string>
     <string name="service_readiness_ready">Ready</string>
     <string name="service_readiness_reconnecting">Reconnecting</string>
-    <string name="service_readiness_sign_in">Sign in to connect</string>
+    <string name="service_readiness_sign_in">Sign in</string>
     <string name="service_readiness_unavailable">Unavailable</string>
     <!-- Heads the audio device picker on the locked call screen. -->
     <string name="shell_audio">Audio</string>
     <string name="shell_back">Back</string>
     <!-- shell_failed_ sentences name what failed; an error_ cause sentence may follow. -->
-    <string name="shell_failed_switch_server">Could not switch to the next server.</string>
+    <string name="shell_failed_switch_server">Server not switched.</string>
     <string name="shell_next_server">Next server</string>
     <!-- shell_retry_ and shell_reload_page name the retry of a service in Settings: its voice settings, its tools, or its page. -->
     <string name="shell_reload_page">Reload page</string>
@@ -162,8 +162,8 @@
     <string name="shell_settings">Settings</string>
     <string name="shell_transcript">Transcript</string>
     <!-- shell_voice_ lines follow a service failure on its recovery card. -->
-    <string name="shell_voice_remains_connected">Voice remains connected.</string>
-    <string name="shell_voice_unavailable">Voice is unavailable.</string>
-    <string name="shell_voice_unavailable_until_reconnect">Voice is unavailable until the service reconnects.</string>
+    <string name="shell_voice_remains_connected">Voice still connected.</string>
+    <string name="shell_voice_unavailable">Voice unavailable.</string>
+    <string name="shell_voice_unavailable_until_reconnect">Voice unavailable until reconnected.</string>
     <string name="voice_channel_name">Go Mode Voice</string>
 </resources>

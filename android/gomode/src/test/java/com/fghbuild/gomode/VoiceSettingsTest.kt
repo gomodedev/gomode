@@ -201,7 +201,7 @@ class VoiceSettingsTest {
         for (scale in listOf(1f, 1.5f)) {
             composeRule.runOnIdle { fontScale.value = scale }
             val retry = composeRule.onNodeWithTag("gomode-retry-$loadingID")
-            retry.performScrollTo().assertContentDescriptionEquals("Reload page")
+            retry.performScrollTo().assertContentDescriptionEquals(english(R.string.shell_reload_page))
             val url = composeRule.onNodeWithText(longURL, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val screen = composeRule.onNodeWithTag("gomode-settings").fetchSemanticsNode().boundsInRoot
             assertTrue("Service actions must not narrow the URL", url.width > screen.width * 0.8f)
@@ -220,8 +220,8 @@ class VoiceSettingsTest {
         composeRule.onNodeWithTag("gomode-retry-$loadingID").performScrollTo().assertIsEnabled()
         composeRule
             .onNodeWithTag("gomode-service-status-$loadingID", useUnmergedTree = true)
-            .assertTextEquals("Could not open the service. The server is unreachable.")
-        composeRule.onAllNodesWithText("Loading page").assertCountEquals(0)
+            .assertTextEquals(englishFailure(R.string.failed_open_service, ErrorCause.NETWORK))
+        composeRule.onAllNodesWithText(english(R.string.service_readiness_loading_page)).assertCountEquals(0)
     }
 
     // The card states the cause once, its local network hint opens Android's settings for the app, and Details
@@ -257,8 +257,8 @@ class VoiceSettingsTest {
         }
         composeRule
             .onNodeWithTag("gomode-service-status-$id", useUnmergedTree = true)
-            .assertTextEquals("Could not open the service. The server is unreachable.")
-        composeRule.onAllNodesWithText("Reconnecting").assertCountEquals(0)
+            .assertTextEquals(englishFailure(R.string.failed_open_service, ErrorCause.NETWORK))
+        composeRule.onAllNodesWithText(english(R.string.service_readiness_reconnecting)).assertCountEquals(0)
         composeRule.onNodeWithTag("gomode-service-details-$id-text").assertDoesNotExist()
         composeRule.onNodeWithTag("gomode-service-details-$id").performScrollTo().performClick()
         composeRule.onNodeWithTag("gomode-service-details-$id-text").assertTextEquals(detail)
@@ -500,7 +500,10 @@ class VoiceSettingsTest {
         }
         showSettings(repository) { false }
         composeRule.onNodeWithTag("gomode-voice-setup-all-in-one").performScrollTo().assertIsSelected()
-        composeRule.onNodeWithTag("gomode-all-in-one-no-service").assertTextContains("Add a service to use All-in-one.")
+        composeRule
+            .onNodeWithTag(
+                "gomode-all-in-one-no-service",
+            ).assertTextContains(english(R.string.settings_all_in_one_no_service))
         composeRule.onNodeWithTag("gomode-voice-setup-separate-stages").assertIsEnabled()
     }
 
@@ -515,13 +518,13 @@ class VoiceSettingsTest {
         val separate = composeRule.onNodeWithTag("gomode-voice-setup-separate-stages")
         allInOne.performScrollTo().assertIsNotSelected().assertIsNotEnabled()
         separate.assertIsSelected().assertIsEnabled()
-        chosen("gomode-recognition").assertTextContains("Local")
+        chosen("gomode-recognition").assertTextContains(english(R.string.settings_local))
         // No service lists no gateway model to fall back to, so no language model is checked.
         composeRule
             .onAllNodes(
                 hasAnyAncestor(hasTestTag("gomode-language-model")) and isSelected(),
             ).assertCountEquals(0)
-        chosen("gomode-speech").assertTextContains("Local")
+        chosen("gomode-speech").assertTextContains(english(R.string.settings_local))
         composeRule.onNodeWithTag("gomode-device-speech-rate").performScrollTo().assertTextContains("1×")
         assertEquals(VoiceSetupMode.FOLLOW_GATEWAY, repository.settings.value.voiceSetup.mode)
         composeRule.onNodeWithTag("gomode-speech-device").performScrollTo().assertIsSelected()
@@ -598,7 +601,7 @@ class VoiceSettingsTest {
         showSettings(repository) { active.value }
         val picker = composeRule.onNodeWithTag("gomode-device-speaking-voice")
         // The picker waits for the engine's voices.
-        picker.performScrollTo().assertTextContains("Local default").assertIsNotEnabled()
+        picker.performScrollTo().assertTextContains(english(R.string.settings_local_default)).assertIsNotEnabled()
         initializeTextToSpeech()
         composeRule.waitUntil { runCatching { picker.assertIsEnabled() }.isSuccess }
         // Speaking voice sits between Speech and Speaking speed, as on web.
@@ -639,7 +642,7 @@ class VoiceSettingsTest {
 
         // A voice outside the voice language shows as the default speech uses; the saved name stays.
         runBlocking { repository.updateVoiceLanguageTag("fr-CA") }
-        picker.performScrollTo().assertTextContains("Local default").performClick()
+        picker.performScrollTo().assertTextContains(english(R.string.settings_local_default)).performClick()
         assertEquals("en-us-x-one", repository.settings.value.voiceSetup.deviceSpeechVoice)
         composeRule.onNodeWithTag("gomode-device-speaking-voice-default").assertIsSelected()
         composeRule.onNodeWithTag("gomode-device-speaking-voice-fr-fr-x-three").assertIsNotSelected().performClick()
@@ -654,10 +657,12 @@ class VoiceSettingsTest {
         val repository = SettingsRepository(MemoryPreferences(), settingsScope)
         showSettings(repository) { false }
         val hint = composeRule.onNodeWithTag("gomode-language-model-hint")
-        hint.performScrollTo().assertTextContains("Add a service, or choose a Local language model.")
+        hint.performScrollTo().assertTextContains(english(R.string.settings_language_model_hint))
         composeRule
             .onNodeWithTag("gomode-language-model")
-            .assertContentDescriptionEquals("Language model. Add a service, or choose a Local language model.")
+            .assertContentDescriptionEquals(
+                "${english(R.string.settings_language_model)}. ${english(R.string.settings_language_model_hint)}",
+            )
         composeRule.onNodeWithTag("gomode-model-GEMMA_4_E2B").performScrollTo().performClick()
         composeRule.waitUntil {
             repository.settings.value.voiceSetup.effectiveLanguageModel == VoiceLanguageModel.LOCAL_LLM
@@ -680,14 +685,22 @@ class VoiceSettingsTest {
             ViewCompat.dispatchApplyWindowInsets(content, insets)
         }
         val field =
-            composeRule.onNodeWithText("Voice language", useUnmergedTree = true).performScrollTo().fetchSemanticsNode()
+            composeRule
+                .onNodeWithText(
+                    english(R.string.settings_voice_language),
+                    useUnmergedTree = true,
+                ).performScrollTo()
+                .fetchSemanticsNode()
         val reasoning =
             composeRule
-                .onNodeWithText("Show assistant reasoning", useUnmergedTree = true)
+                .onNodeWithText(english(R.string.settings_show_reasoning), useUnmergedTree = true)
                 .performScrollTo()
                 .fetchSemanticsNode()
         assertEquals(field.positionInRoot.x, reasoning.positionInRoot.x, 0.5f)
-        composeRule.onNodeWithTag("gomode-voice-language").assertContentDescriptionEquals("Voice language")
+        composeRule
+            .onNodeWithTag(
+                "gomode-voice-language",
+            ).assertContentDescriptionEquals(english(R.string.settings_voice_language))
         val screen = composeRule.onNodeWithTag("gomode-settings")
         screen.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, Float.MAX_VALUE) }
         val credits = composeRule.onNodeWithTag("gomode-credits").fetchSemanticsNode()
@@ -753,7 +766,7 @@ class VoiceSettingsTest {
         composeRule.onNodeWithTag("gomode-confirm-delete-service").assertDoesNotExist()
         add.assertIsNotEnabled()
         delete.assertIsNotEnabled()
-        composeRule.onNodeWithText("End the voice session to add or delete services.").assertExists()
+        composeRule.onNodeWithText(english(R.string.settings_end_session_to_edit_services)).assertExists()
 
         // A draft opened before the session cannot be created until it ends.
         composeRule.runOnIdle { active.value = false }
@@ -774,7 +787,7 @@ class VoiceSettingsTest {
         showSettings(repository) { false }
         // Without a service, Settings opens with the new service editor.
         composeRule.onNodeWithTag("gomode-service-url").performTextReplacement("http://10.0.2.2:99999")
-        composeRule.onNodeWithText("Enter a valid http:// or https:// address.").assertExists()
+        composeRule.onNodeWithText(english(R.string.settings_invalid_service_url)).assertExists()
         composeRule.onNodeWithTag("gomode-create-service").assertIsNotEnabled()
     }
 
@@ -829,7 +842,7 @@ class VoiceSettingsTest {
         val languageModel = composeRule.onNodeWithTag("gomode-language-model")
 
         languageModel.performScrollTo()
-        composeRule.onNode(hasText("Local") and isHeading()).assertExists()
+        composeRule.onNode(hasText(english(R.string.settings_local)) and isHeading()).assertExists()
         for (model in LocalLlmModel.entries) {
             composeRule
                 .onNodeWithTag("gomode-model-${model.name}")

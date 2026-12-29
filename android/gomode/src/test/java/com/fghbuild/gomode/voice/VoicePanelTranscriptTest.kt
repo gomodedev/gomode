@@ -7,6 +7,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import com.fghbuild.gomode.LoadTolerantComposeRule
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import org.junit.Rule
 import org.junit.Test
@@ -32,7 +34,7 @@ class VoicePanelTranscriptTest {
         showPanel(glassesConnected = true)
         startSession()
         composeRule.onNodeWithTag("gomode-voice-transcript").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Show transcript").performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_show_transcript)).performClick()
         composeRule.onNodeWithTag("gomode-voice-transcript").assertIsDisplayed()
     }
 

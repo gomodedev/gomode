@@ -365,7 +365,7 @@ for (const interruption of ["readiness", "replacement", "disposal", "native mode
     // eslint-disable-next-line solid/reactivity -- mount reads this accessor in JSX under the Router.
     const rendered = mount(selected);
     await screen.findByRole("alert");
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: defaultVoiceMessages.retry }));
     expect(fetch).toHaveBeenCalledTimes(2);
     const signal = fetch.mock.calls[1]?.[1]?.signal;
     expect(signal?.aborted).toBe(false);
@@ -507,7 +507,7 @@ for (const interruption of ["disposal", "replacement", "native mode"]) {
       mount(selected);
       await screen.findByTestId("voice-runtime");
       enumerate.mockImplementation(() => enumeration.promise);
-      fireEvent.click(screen.getByRole("button", { name: "Connect voice assistant" }));
+      fireEvent.click(screen.getByRole("button", { name: defaultVoiceMessages.connect }));
       expect(prepare).toHaveBeenCalledOnce();
       expect(connect).not.toHaveBeenCalled();
       if (interruption === "replacement") {
@@ -552,7 +552,7 @@ it("renders one native advisory and shares keyboard-retry work without loading b
   expect(screen.getAllByRole("alert")).toHaveLength(1);
   expect(scope.ready()).toBe(true);
   expect(globalThis.fetch).not.toHaveBeenCalled();
-  const retry = screen.getByRole("button", { name: "Retry" });
+  const retry = screen.getByRole("button", { name: defaultVoiceMessages.retry });
   publish.mockImplementationOnce(() => gate.promise);
   retry.focus();
   fireEvent.click(retry);
@@ -586,7 +586,7 @@ it("words a context timeout with its cause and a concurrent update as its own pr
       cause: describeCause("timeout", null),
     }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  fireEvent.click(screen.getByRole("button", { name: defaultVoiceMessages.retry }));
   await waitFor(() => expect(voiceIssues.problem("context")).toEqual({ action: "contextChanged", cause: null }));
 });
 
@@ -614,14 +614,14 @@ it("lists setup and context problems together before the runtime loads, and hand
     ]),
   );
   expect(screen.getAllByRole("alert")).toHaveLength(1);
-  expect(screen.queryByRole("button", { name: "Connect voice assistant" })).toBeNull();
+  expect(screen.queryByRole("button", { name: defaultVoiceMessages.connect })).toBeNull();
   const retrySetup = screen
     .getAllByRole("listitem")
     .find((item) => item.textContent?.startsWith(defaultVoiceMessages.setupFailed));
-  fireEvent.click(within(retrySetup!).getByRole("button", { name: "Retry" }));
+  fireEvent.click(within(retrySetup!).getByRole("button", { name: defaultVoiceMessages.retry }));
   await screen.findByTestId("voice-runtime");
   // The overlay lists the remaining context problem, and the shell's list is gone.
-  expect(screen.getByRole("button", { name: "Connect voice assistant" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: defaultVoiceMessages.connect })).toBeInTheDocument();
   expect(screen.getAllByRole("alert")).toHaveLength(1);
   expect(screen.getByRole("alert")).toHaveTextContent(defaultVoiceMessages.contextUnavailable);
   expect(screen.queryByText(defaultVoiceMessages.setupFailed, { exact: false })).toBeNull();

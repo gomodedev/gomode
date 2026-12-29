@@ -325,7 +325,7 @@ class VoiceChoicesTest {
         // The saved voice does not speak English: an English session uses the gateway default.
         assertEquals("", voiced.resolve(saved.copy(voiceLanguageTag = "en-US"), pinned = null).voiceName)
         assertEquals(
-            "Session speaking voice is unavailable. Start a new voice session.",
+            english(R.string.voice_setup_session_voice_unavailable),
             assertThrows(VoiceSetupException::class.java) { composable.resolve(saved, pinned) }.text.english(),
         )
     }
@@ -520,7 +520,7 @@ class VoiceChoicesTest {
                 )
             }
         assertEquals(
-            "This model does not support the selected recognition and speech. Choose another in Settings.",
+            english(R.string.voice_setup_model_unsupports_speech),
             error.text.english(),
         )
         val empty =
@@ -536,7 +536,7 @@ class VoiceChoicesTest {
                 )
             }
         assertEquals(
-            "The voice gateway has no model for this setup. Choose another setup in Settings.",
+            english(R.string.voice_setup_no_setup_model),
             empty.text.english(),
         )
     }
@@ -559,7 +559,7 @@ class VoiceChoicesTest {
         val missing =
             assertThrows(VoiceSetupException::class.java) { unlisted.resolveSetup(settings.with(gatewayStages)) }
         assertEquals(
-            "The gateway has no recognition models. Choose Local for recognition, or an all-in-one model in Settings.",
+            english(R.string.voice_setup_no_recognition_models),
             missing.text.english(),
         )
         // Device-owned stages need no gateway model, and the text transport carries them.
@@ -615,7 +615,7 @@ class VoiceChoicesTest {
                 catalog = composable.catalog.copy(recognitionModels = listOf(RecognitionModel("whisper", "W"))),
             )
         assertEquals(
-            "Session speech model is unavailable. Start a new voice session.",
+            english(R.string.voice_setup_session_model_unavailable),
             assertThrows(VoiceSetupException::class.java) { withdrawnModel.resolve(mixed, pinned) }.text.english(),
         )
         val withdrawnMode =
@@ -629,7 +629,7 @@ class VoiceChoicesTest {
                     ),
             )
         assertEquals(
-            "Session voice choice is unavailable. Start a new voice session.",
+            english(R.string.voice_setup_session_choice_unavailable),
             assertThrows(VoiceSetupException::class.java) { withdrawnMode.resolve(mixed, pinned) }.text.english(),
         )
         // An indivisible language model with gateway speech still connects over WebRTC.

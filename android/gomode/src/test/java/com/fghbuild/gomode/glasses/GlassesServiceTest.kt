@@ -22,8 +22,10 @@ import com.fghbuild.eveng2.G2Scanner
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.gomode.MainActivity
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.ble.HaloDeviceType
@@ -107,7 +109,7 @@ class GlassesServiceTest {
             advanceTimeBy(RECONNECT_MAX_DELAY_MS)
             runCurrent()
             // The recovery step the glasses screen shows.
-            assertTrue(shownText(), shownText().orEmpty().contains("Turn them on and keep them close"))
+            assertTrue(shownText(), shownText().orEmpty().contains("Turn on and keep close"))
             assertNull(shadowOf(context).nextStartedService)
             assertNull(shadowOf(context).nextStoppedService)
 
@@ -160,7 +162,7 @@ class GlassesServiceTest {
             )
             assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
 
-            val action = notification.actions.single { it.title == "Disconnect" }
+            val action = notification.actions.single { it.title == english(R.string.glasses_disconnect) }
             service.onStartCommand(shadowOf(action.actionIntent).savedIntent, 0, 2)
             runCurrent()
             assertEquals(GlassesLink.Disconnected, owner.state.value.link)
@@ -172,22 +174,22 @@ class GlassesServiceTest {
         runServiceTest {
             connect(HALO)
             deliverStart()
-            assertEquals(listOf("Disconnect"), actionTitles())
+            assertEquals(listOf(english(R.string.glasses_disconnect)), actionTitles())
 
             repository.addService("Local stack", "https://example.com")
             repository.settings.first { it.activeServiceURL.isNotBlank() }
             runCurrent()
-            assertEquals(listOf("Talk", "Disconnect"), actionTitles())
+            assertEquals(listOf(english(R.string.glasses_talk), english(R.string.glasses_disconnect)), actionTitles())
 
             // The voice call notification offers hang-up while voice starts or runs.
             val voice = MutableStateFlow(true)
             backgroundScope.launch { owner.trackVoice(voice.map(::readyWhile)) }
             runCurrent()
-            assertEquals(listOf("Disconnect"), actionTitles())
+            assertEquals(listOf(english(R.string.glasses_disconnect)), actionTitles())
 
             voice.value = false
             runCurrent()
-            assertEquals(listOf("Talk", "Disconnect"), actionTitles())
+            assertEquals(listOf(english(R.string.glasses_talk), english(R.string.glasses_disconnect)), actionTitles())
         }
 
     // Android removes the notification when the released service stops; its onDestroy, which ends the
@@ -214,7 +216,7 @@ class GlassesServiceTest {
             repository.settings.first { it.activeServiceURL.isNotBlank() }
             connect(HALO)
             deliverStart()
-            val talk = shownNotification().actions.single { it.title == "Talk" }.actionIntent
+            val talk = shownNotification().actions.single { it.title == english(R.string.glasses_talk) }.actionIntent
             assertTrue(talk.isActivity)
             assertTrue(talk.isImmutable)
             val request = shadowOf(talk).savedIntent
@@ -247,7 +249,7 @@ class GlassesServiceTest {
             repository.settings.first { it.activeServiceURL.isNotBlank() }
             connect(HALO)
             deliverStart()
-            val talk = shownNotification().actions.single { it.title == "Talk" }.actionIntent
+            val talk = shownNotification().actions.single { it.title == english(R.string.glasses_talk) }.actionIntent
             assertTrue(GlassesService.isTalkRequest(shadowOf(talk).savedIntent))
         }
 

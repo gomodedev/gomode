@@ -21,6 +21,8 @@ import { voiceSession } from "./VoiceSession";
 
 const problem = (action: VoiceProblemKey) => voiceProblem(action, null);
 const m = defaultVoiceMessages;
+const microphoneName = (state: string, next: string) =>
+  `${m.microphoneMode}: ${state}. ${m.microphoneNextState}: ${next}`;
 
 const connectMock = vi.spyOn(voiceSession, "connect").mockResolvedValue(undefined as never);
 const disconnectMock = vi.spyOn(voiceSession, "disconnect");
@@ -110,7 +112,7 @@ describe("VoiceOverlay status", () => {
       transcriptDraft: { id: "a", text: "Opening words" },
     }));
     render(() => <VoiceOverlay />);
-    const list = screen.getByRole("region", { name: "Transcript" });
+    const list = screen.getByRole("region", { name: m.transcript });
     let height = 1200;
     Object.defineProperties(list, { scrollHeight: { get: () => height }, clientHeight: { value: 200 } });
     voiceSession.setState((state) => ({ ...state, transcriptDraft: { id: "a", text: "A growing hypothesis" } }));
@@ -150,22 +152,15 @@ describe("VoiceOverlay status", () => {
     expect(screen.getByText("I love bananas.")).toBeVisible();
   });
 
-  it("shows a delivery failure with the existing reconnect action", async () => {
-    voiceSession.issues.raise("connection", problem("toolResultDeliveryFailed"), null);
-    render(() => <VoiceOverlay />);
-    expect(screen.getByRole("alert")).toHaveTextContent(m.toolResultDeliveryFailed);
-    await userEvent.setup().click(screen.getByRole("button", { name: "Connect voice assistant" }));
-    expect(connectMock).toHaveBeenCalledOnce();
-  });
   it("performs a problem's recovery and returns focus to the connect control once it resolves", async () => {
     const run = vi.fn(async () => voiceSession.issues.resolve("micLevel"));
     voiceSession.setState((s) => ({ ...s, connected: true }));
     voiceSession.issues.raise("micLevel", problem("micLevelPaused"), { label: "enableMicrophoneMeter", run });
     render(() => <VoiceOverlay />);
-    await userEvent.setup().click(screen.getByRole("button", { name: "Enable level meter" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: m.enableMicrophoneMeter }));
     expect(run).toHaveBeenCalledOnce();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("button", { name: "End voice session" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: m.endSession })).toHaveFocus();
   });
 
   it("keeps the recovery button when its problem persists", async () => {
@@ -176,17 +171,10 @@ describe("VoiceOverlay status", () => {
       run,
     });
     render(() => <VoiceOverlay />);
-    const enable = screen.getByRole("button", { name: "Enable sound" });
+    const enable = screen.getByRole("button", { name: m.enableSound });
     await userEvent.setup().click(enable);
     expect(run).toHaveBeenCalledOnce();
-    expect(screen.getByRole("button", { name: "Enable sound" })).toHaveFocus();
-  });
-
-  it("shows one problem as a line without a bullet", () => {
-    voiceSession.issues.raise("connection", problem("gatewayUnreachable"), null);
-    render(() => <VoiceOverlay />);
-    expect(screen.getByRole("alert")).toHaveTextContent(m.gatewayUnreachable);
-    expect(within(screen.getByRole("alert")).queryByRole("list")).toBeNull();
+    expect(screen.getByRole("button", { name: m.enableSound })).toHaveFocus();
   });
 
   it("lists several problems oldest first, newest few only, with a remote's text collapsed and bounded", async () => {
@@ -224,8 +212,8 @@ describe("VoiceOverlay status", () => {
     voiceSession.issues.raise("playback", problem("playbackFailed"), { label: "enableSound", run: async () => {} });
     render(() => <VoiceOverlay />);
     const user = userEvent.setup();
-    const connect = screen.getByRole("button", { name: "Connect voice assistant" });
-    screen.getByRole("button", { name: "Dismiss errors" }).focus();
+    const connect = screen.getByRole("button", { name: m.connect });
+    screen.getByRole("button", { name: m.dismissErrors }).focus();
     await user.keyboard("{Enter}");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(voiceSession.issues.list()).toEqual([]);
@@ -254,14 +242,14 @@ describe("VoiceOverlay status", () => {
       voiceSession.setState((state) => ({ ...state, microphoneAccess: "denied" }));
       render(() => <VoiceOverlay />);
       const user = userEvent.setup();
-      const enable = screen.getByRole("button", { name: "Enable microphone" });
+      const enable = screen.getByRole("button", { name: m.enableMicrophone });
       enable.focus();
       await user.keyboard("{Enter}");
       expect(enable).toHaveFocus();
       expect(enable).toHaveAttribute("aria-disabled", "true");
       await user.keyboard("{Enter}");
       expect(request).toHaveBeenCalledOnce();
-      expect(screen.queryByRole("button", { name: "Connect voice assistant" })).toBeNull();
+      expect(screen.queryByRole("button", { name: m.connect })).toBeNull();
       finish();
       await waitFor(() => expect(enable).toHaveAttribute("aria-disabled", "false"));
       expect(enable).toHaveFocus();
@@ -277,18 +265,18 @@ describe("VoiceOverlay status", () => {
     });
     voiceSession.setState((state) => ({ ...state, microphoneAccess: "denied" }));
     render(() => <VoiceOverlay />);
-    const microphone = screen.getByRole("button", { name: "Enable microphone" });
+    const microphone = screen.getByRole("button", { name: m.enableMicrophone });
     expect(microphone.querySelector('[data-icon="micAlert"]')).not.toBeNull();
-    expect(microphone).toHaveAccessibleDescription("Allow microphone access in your browser’s site permissions.");
-    expect(microphone).toHaveAccessibleName("Enable microphone");
+    expect(microphone).toHaveAccessibleDescription(m.microphoneAccessOff);
+    expect(microphone).toHaveAccessibleName(m.enableMicrophone);
     expect(microphone).toHaveTextContent("");
-    expect(screen.getByRole("button", { name: "Voice settings" })).toBeEnabled();
-    expect(screen.getByRole("combobox", { name: "Microphone" })).toBeEnabled();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Enable microphone" }));
+    expect(screen.getByRole("button", { name: m.voiceSettings })).toBeEnabled();
+    expect(screen.getByRole("combobox", { name: m.microphone })).toBeEnabled();
+    await userEvent.setup().click(screen.getByRole("button", { name: m.enableMicrophone }));
     expect(request).toHaveBeenCalledOnce();
     expect(connectMock).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Enable microphone" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Connect voice assistant" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: m.enableMicrophone })).toBeNull();
+    expect(screen.getByRole("button", { name: m.connect })).toHaveFocus();
     request.mockRestore();
   });
 
@@ -297,11 +285,11 @@ describe("VoiceOverlay status", () => {
     const request = vi.spyOn(voiceSession, "requestMicrophoneAccess").mockResolvedValue();
     try {
       render(() => <VoiceOverlay />);
-      const microphone = screen.getByRole("button", { name: "Enable microphone" });
+      const microphone = screen.getByRole("button", { name: m.enableMicrophone });
       expect(microphone.querySelector('[data-icon="micAlert"]')).not.toBeNull();
-      expect(microphone).toHaveAccessibleDescription("Microphone requires HTTPS or a supported browser.");
+      expect(microphone).toHaveAccessibleDescription(m.microphoneUnavailable);
       await userEvent.setup().click(microphone);
-      expect(screen.getByRole("status")).toHaveTextContent("Microphone requires HTTPS or a supported browser.");
+      expect(screen.getByRole("status")).toHaveTextContent(m.microphoneUnavailable);
       expect(request).not.toHaveBeenCalled();
       expect(connectMock).not.toHaveBeenCalled();
       expect(microphone).toHaveFocus();
@@ -318,15 +306,15 @@ describe("VoiceOverlay status", () => {
     }));
     render(() => <VoiceOverlay />);
     const user = userEvent.setup();
-    const hide = screen.getByRole("button", { name: "Hide transcript" });
-    expect(screen.getByRole("status", { name: "Voice activity" })).toContainElement(hide);
-    expect(screen.getByRole("group", { name: "Voice controls" })).not.toContainElement(hide);
-    expect(screen.getByRole("region", { name: "Transcript" })).not.toContainElement(hide);
+    const hide = screen.getByRole("button", { name: m.hideTranscript });
+    expect(screen.getByRole("status", { name: m.voiceActivity })).toContainElement(hide);
+    expect(screen.getByRole("group", { name: m.voiceControls })).not.toContainElement(hide);
+    expect(screen.getByRole("region", { name: m.transcript })).not.toContainElement(hide);
     expect(hide.querySelector('[data-icon="close"]')).not.toBeNull();
     await user.click(hide);
     expect(screen.queryByText("Review the launch brief.")).toBeNull();
-    const show = within(screen.getByRole("group", { name: "Voice controls" })).getByRole("button", {
-      name: "Show transcript",
+    const show = within(screen.getByRole("group", { name: m.voiceControls })).getByRole("button", {
+      name: m.showTranscript,
     });
     expect(show).toHaveFocus();
     expect(show.textContent).toBe("");
@@ -342,7 +330,7 @@ describe("VoiceOverlay status", () => {
     await user.click(show);
     expect(screen.getByText("Review the launch brief.")).toBeInTheDocument();
     expect(screen.getByText("Find the latest revision")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Transcript" })).toHaveFocus();
+    expect(screen.getByRole("region", { name: m.transcript })).toHaveFocus();
   });
 
   it("collapses ended sessions, retains their history, and expands the next session", async () => {
@@ -355,36 +343,36 @@ describe("VoiceOverlay status", () => {
     }));
     render(() => <VoiceOverlay />);
     const user = userEvent.setup();
-    expect(screen.getByRole("region", { name: "Transcript" })).toBeVisible();
+    expect(screen.getByRole("region", { name: m.transcript })).toBeVisible();
     // Automatic transport recovery remains part of the same session.
     voiceSession.setState((state) => ({
       ...state,
       connected: false,
       connectStatus: { key: "reconnecting", detail: null },
     }));
-    expect(screen.getByRole("region", { name: "Transcript" })).toBeVisible();
+    expect(screen.getByRole("region", { name: m.transcript })).toBeVisible();
     voiceSession.setState((state) => ({ ...state, connected: true, connectStatus: null }));
-    await user.click(screen.getByRole("button", { name: "End voice session" }));
-    expect(screen.queryByRole("region", { name: "Transcript" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: m.endSession }));
+    expect(screen.queryByRole("region", { name: m.transcript })).toBeNull();
     expect(voiceSession.state.transcript).toHaveLength(1);
-    expect(screen.queryByRole("status", { name: "Voice activity" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Usage" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Recent tool calls" })).toBeNull();
-    const show = screen.getByRole("button", { name: "Show transcript" });
-    expect(show.nextElementSibling).toBe(screen.getByRole("button", { name: "Connect voice assistant" }));
-    await user.click(screen.getByRole("button", { name: "Show transcript" }));
+    expect(screen.queryByRole("status", { name: m.voiceActivity })).toBeNull();
+    expect(screen.queryByRole("region", { name: m.usage })).toBeNull();
+    expect(screen.queryByRole("region", { name: m.toolHistory })).toBeNull();
+    const show = screen.getByRole("button", { name: m.showTranscript });
+    expect(show.nextElementSibling).toBe(screen.getByRole("button", { name: m.connect }));
+    await user.click(screen.getByRole("button", { name: m.showTranscript }));
     expect(screen.getByText("Session reply")).toBeVisible();
-    expect(screen.getByRole("region", { name: "Recent tool calls" })).toHaveTextContent("review_brief");
-    await user.click(screen.getByRole("button", { name: "Hide transcript" }));
+    expect(screen.getByRole("region", { name: m.toolHistory })).toHaveTextContent("review_brief");
+    await user.click(screen.getByRole("button", { name: m.hideTranscript }));
     voiceSession.setState((state) => ({ ...state, connectStatus: { key: "settingUpWebRTC", detail: null } }));
-    expect(screen.getByRole("region", { name: "Transcript" })).toBeVisible();
-    screen.getByRole("region", { name: "Transcript" }).focus();
+    expect(screen.getByRole("region", { name: m.transcript })).toBeVisible();
+    screen.getByRole("region", { name: m.transcript }).focus();
     batch(() => {
       voiceSession.setState((state) => ({ ...state, connectStatus: null }));
       voiceSession.issues.raise("connection", problem("connectionLost"), null);
     });
-    expect(screen.queryByRole("region", { name: "Transcript" })).toBeNull();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Show transcript" })).toHaveFocus());
+    expect(screen.queryByRole("region", { name: m.transcript })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: m.showTranscript })).toHaveFocus());
   });
 
   it("labels reasoning separately from assistant statements", () => {
@@ -399,8 +387,8 @@ describe("VoiceOverlay status", () => {
     render(() => <VoiceOverlay />);
     const reasoning = screen.getByText("Weigh both dates.");
     const statement = screen.getByText("The first date is earlier.");
-    expect(reasoning.textContent).toBe("Reasoning: Weigh both dates.");
-    expect(statement.textContent).toBe("Assistant: The first date is earlier.");
+    expect(reasoning.textContent).toBe(`${m.reasoning} Weigh both dates.`);
+    expect(statement.textContent).toBe(`${m.assistant} The first date is earlier.`);
   });
 
   it("restores the transcript from the toolbar when no audio picker is available", async () => {
@@ -413,14 +401,14 @@ describe("VoiceOverlay status", () => {
     }));
     render(() => <VoiceOverlay />);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Hide transcript" }));
-    const show = within(screen.getByRole("group", { name: "Voice controls" })).getByRole("button", {
-      name: "Show transcript",
+    await user.click(screen.getByRole("button", { name: m.hideTranscript }));
+    const show = within(screen.getByRole("group", { name: m.voiceControls })).getByRole("button", {
+      name: m.showTranscript,
     });
     expect(show).toHaveFocus();
     await user.click(show);
     expect(screen.getByText("Ready to help.")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Transcript" })).toHaveFocus();
+    expect(screen.getByRole("region", { name: m.transcript })).toHaveFocus();
   });
 
   it("exposes host-owned server switching without resetting the voice conversation", async () => {
@@ -433,12 +421,12 @@ describe("VoiceOverlay status", () => {
       transcript: [{ kind: "transcript", speaker: "user", text: "Find the launch brief", final: true }],
     }));
     render(() => <VoiceOverlay nextServer={available() ? { name: next(), onSelect: select } : undefined} />);
-    const controls = screen.getByRole("group", { name: "Voice controls" });
-    const button = within(controls).getByRole("button", { name: "Next server: Project Atlas" });
+    const controls = screen.getByRole("group", { name: m.voiceControls });
+    const button = within(controls).getByRole("button", { name: `${m.nextServer}: Project Atlas` });
     expect(button.querySelector("[data-icon]")?.getAttribute("data-icon")).toBe("swapHoriz");
     await userEvent.setup().click(button);
     expect(select).toHaveBeenCalledOnce();
-    expect(within(controls).getByRole("button", { name: "Next server: Field Notes" })).toBe(button);
+    expect(within(controls).getByRole("button", { name: `${m.nextServer}: Field Notes` })).toBe(button);
     expect(voiceSession.state.connected).toBe(true);
     expect(screen.getByText("Find the launch brief")).toBeInTheDocument();
     expect(disconnectMock).not.toHaveBeenCalled();
@@ -449,13 +437,13 @@ describe("VoiceOverlay status", () => {
   it("scrolls focused controls into view when the single-row toolbar overflows", async () => {
     voiceSession.setState((state) => ({ ...state, connected: true }));
     render(() => <VoiceOverlay nextServer={{ name: "Project Atlas", onSelect: () => {} }} />);
-    const controls = screen.getByRole("group", { name: "Voice controls" });
+    const controls = screen.getByRole("group", { name: m.voiceControls });
     Object.defineProperties(controls, {
       clientWidth: { value: 152 },
       scrollWidth: { value: 196 },
     });
-    const end = within(controls).getByRole("button", { name: "End voice session" });
-    const input = within(controls).getByRole("combobox", { name: "Microphone" });
+    const end = within(controls).getByRole("button", { name: m.endSession });
+    const input = within(controls).getByRole("combobox", { name: m.microphone });
     const scroll = vi.spyOn(end, "scrollIntoView");
     const inputScroll = vi.spyOn(input, "scrollIntoView");
     const user = userEvent.setup();
@@ -463,7 +451,7 @@ describe("VoiceOverlay status", () => {
     expect(input).toHaveFocus();
     expect(inputScroll).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
     await user.tab();
-    expect(screen.getByRole("button", { name: "Speaker" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: m.speaker })).toHaveFocus();
     await user.tab();
     await user.tab();
     expect(end).toHaveFocus();
@@ -493,9 +481,9 @@ describe("VoiceOverlay status", () => {
         ],
       }));
       render(() => <VoiceOverlay />);
-      const input = screen.getByRole("combobox", { name: "Microphone" });
+      const input = screen.getByRole("combobox", { name: m.microphone });
       expect(input.parentElement?.querySelector("[data-icon]")?.getAttribute("data-icon")).toBe("headphones");
-      const output = screen.getByRole("combobox", { name: "Speaker" });
+      const output = screen.getByRole("combobox", { name: m.speaker });
       const user = userEvent.setup();
       for (const [id, name, icon] of [
         ["bt", "AirPods Pro", "bluetooth"],
@@ -529,15 +517,15 @@ describe("VoiceOverlay status", () => {
     voiceSession.issues.raise("connection", problem("gatewayUnreachable"), null);
     render(() => <VoiceOverlay />);
     expect(screen.getByRole("alert")).toHaveTextContent(m.gatewayUnreachable);
-    await userEvent.setup().click(screen.getByRole("button", { name: "Connect voice assistant" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: m.connect }));
     expect(connectMock).toHaveBeenCalledOnce();
   });
 
   it("keeps settings and audio selectors mounted across idle, connecting, active, and failure", async () => {
     render(() => <VoiceOverlay nextServer={{ name: "Project Atlas", onSelect: () => {} }} />);
-    const settings = screen.getByRole("button", { name: "Voice settings" });
-    const next = screen.getByRole("button", { name: "Next server: Project Atlas" });
-    const input = screen.getByRole("combobox", { name: "Microphone" });
+    const settings = screen.getByRole("button", { name: m.voiceSettings });
+    const next = screen.getByRole("button", { name: `${m.nextServer}: Project Atlas` });
+    const input = screen.getByRole("combobox", { name: m.microphone });
     const select = vi.spyOn(voiceSession, "selectInputDevice").mockResolvedValue();
     await userEvent.setup().selectOptions(input, "");
     expect(select).toHaveBeenCalledWith("");
@@ -550,9 +538,9 @@ describe("VoiceOverlay status", () => {
       if (!state.connected && state.connectStatus === null)
         voiceSession.issues.raise("connection", problem("browserSynthesisFailed"), null);
       voiceSession.setState((s) => ({ ...s, ...state }));
-      expect(screen.getByRole("button", { name: "Voice settings" })).toBe(settings);
-      expect(screen.getByRole("button", { name: "Next server: Project Atlas" })).toBe(next);
-      expect(screen.getByRole("combobox", { name: "Microphone" })).toBe(input);
+      expect(screen.getByRole("button", { name: m.voiceSettings })).toBe(settings);
+      expect(screen.getByRole("button", { name: `${m.nextServer}: Project Atlas` })).toBe(next);
+      expect(screen.getByRole("combobox", { name: m.microphone })).toBe(input);
     }
     select.mockRestore();
   });
@@ -564,50 +552,50 @@ describe("VoiceOverlay status", () => {
     const shown = () => screen.getAllByText(error).filter((el) => !el.closest("[hidden]"));
     expect(shown()).toHaveLength(1);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Voice settings" }));
+    await user.click(screen.getByRole("button", { name: m.voiceSettings }));
     expect(shown()).toHaveLength(1);
-    expect(within(screen.getByRole("region", { name: "Voice settings" })).getByText(error)).toBeVisible();
+    expect(within(screen.getByRole("region", { name: m.voiceSettings })).getByText(error)).toBeVisible();
 
     // With settings open, the X clears only the listed problems.
     voiceSession.issues.raise("connection", problem("gatewayUnreachable"), null);
-    expect(screen.getByRole("button", { name: "Dismiss errors" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Dismiss errors" }));
+    expect(screen.getByRole("button", { name: m.dismissErrors })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: m.dismissErrors }));
     expect(voiceSession.issues.list().map((issue) => issue.key)).toEqual(["choices"]);
     expect(shown()).toHaveLength(1);
   });
 
   it("lists a failed settings save once settings close, and returns it to its control when they reopen", async () => {
-    const error = "Could not save the reasoning preference. Browser storage is unavailable.";
+    const error = `${m.reasoningSaveFailed} ${m.errorStorage}`;
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
-    await user.click(screen.getByRole("button", { name: "Voice settings" }));
+    await user.click(screen.getByRole("button", { name: m.voiceSettings }));
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
-      await user.click(screen.getByRole("switch", { name: "Show assistant reasoning" }));
+      await user.click(screen.getByRole("switch", { name: m.showReasoning }));
     } finally {
       save.mockRestore();
     }
     const shown = () => screen.queryAllByText(error).filter((el) => !el.closest("[hidden]"));
-    const dismiss = () => screen.queryByRole("button", { name: "Dismiss errors" });
+    const dismiss = () => screen.queryByRole("button", { name: m.dismissErrors });
     expect(shown()).toHaveLength(1);
     expect(dismiss()).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Close voice settings" }));
+    await user.click(screen.getByRole("button", { name: m.closeVoiceSettings }));
     expect(shown()).toHaveLength(1);
     expect(dismiss()).toBeInTheDocument();
     expect(voiceSession.issues.problem("save.showReasoning")).toMatchObject({
       action: "reasoningSaveFailed",
       cause: { cause: "storage" },
     });
-    await user.click(screen.getByRole("button", { name: "Voice settings" }));
+    await user.click(screen.getByRole("button", { name: m.voiceSettings }));
     expect(shown()).toHaveLength(1);
-    expect(screen.getByRole("switch", { name: "Show assistant reasoning" })).toHaveAccessibleDescription(error);
+    expect(screen.getByRole("switch", { name: m.showReasoning })).toHaveAccessibleDescription(error);
     expect(dismiss()).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Close voice settings" }));
+    await user.click(screen.getByRole("button", { name: m.closeVoiceSettings }));
     await user.click(dismiss()!);
     expect(shown()).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "Connect voice assistant" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: m.connect })).toHaveFocus();
   });
 
   it("restores both dropdowns to the confirmed route after a failed switch", async () => {
@@ -627,10 +615,10 @@ describe("VoiceOverlay status", () => {
       }));
       render(() => <VoiceOverlay />);
       const user = userEvent.setup();
-      await user.selectOptions(screen.getByRole("combobox", { name: "Microphone" }), "usb");
-      expect(screen.getByRole("combobox", { name: "Microphone" })).toHaveValue("");
-      await user.selectOptions(screen.getByRole("combobox", { name: "Speaker" }), "bt");
-      expect(screen.getByRole("combobox", { name: "Speaker" })).toHaveValue("");
+      await user.selectOptions(screen.getByRole("combobox", { name: m.microphone }), "usb");
+      expect(screen.getByRole("combobox", { name: m.microphone })).toHaveValue("");
+      await user.selectOptions(screen.getByRole("combobox", { name: m.speaker }), "bt");
+      expect(screen.getByRole("combobox", { name: m.speaker })).toHaveValue("");
       expect(screen.getByRole("alert")).toHaveTextContent(m.speakerSwitchFailed);
       expect(screen.getByRole("alert")).toHaveTextContent(m.microphoneSwitchFailed);
     } finally {
@@ -645,9 +633,9 @@ describe("VoiceOverlay status", () => {
     try {
       voiceSession.setState((s) => ({ ...s, speechInput: "client", speechOutput: "client" }));
       render(() => <VoiceOverlay />);
-      const devices = screen.getByRole("group", { name: "Audio devices" });
-      const mic = within(devices).getByRole("button", { name: "Microphone" });
-      const speaker = within(devices).getByRole("button", { name: "Speaker" });
+      const devices = screen.getByRole("group", { name: m.audioDevices });
+      const mic = within(devices).getByRole("button", { name: m.microphone });
+      const speaker = within(devices).getByRole("button", { name: m.speaker });
       expect(mic.querySelector('[data-icon="mic"]')).not.toBeNull();
       expect(speaker.querySelector('[data-icon="volumeUp"]')).not.toBeNull();
       expect(within(devices).queryByRole("combobox")).toBeNull();
@@ -655,18 +643,18 @@ describe("VoiceOverlay status", () => {
       mic.focus();
       await user.keyboard("{Enter}");
       expect(mic).toHaveAttribute("aria-expanded", "true");
-      expect(mic).toHaveAccessibleDescription("Use your device’s sound settings to change the microphone.");
+      expect(mic).toHaveAccessibleDescription(m.systemMicrophoneSettings);
       await user.click(speaker);
       expect(mic).toHaveAttribute("aria-expanded", "false");
-      expect(speaker).toHaveAccessibleDescription("Use your device’s sound settings to change the speaker.");
+      expect(speaker).toHaveAccessibleDescription(m.systemAudioSettings);
       await user.keyboard("{Escape}");
       expect(speaker).toHaveAttribute("aria-expanded", "false");
       expect(speaker).toHaveFocus();
       await user.click(mic);
       voiceSession.setState((s) => ({ ...s, speechInput: "gateway", speechOutput: "gateway" }));
-      expect(screen.getByRole("combobox", { name: "Microphone" })).toBeInTheDocument();
-      expect(screen.getByRole("combobox", { name: "Speaker" })).toBeInTheDocument();
-      expect(screen.queryByText("Use your device’s sound settings to change the microphone.")).toBeNull();
+      expect(screen.getByRole("combobox", { name: m.microphone })).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: m.speaker })).toBeInTheDocument();
+      expect(screen.queryByText(m.systemMicrophoneSettings)).toBeNull();
     } finally {
       Reflect.deleteProperty(HTMLMediaElement.prototype, "setSinkId");
     }
@@ -680,14 +668,14 @@ describe("VoiceOverlay status", () => {
       selectedInputId: "usb",
     }));
     render(() => <VoiceOverlay />);
-    expect(screen.getByRole("combobox", { name: "Microphone" })).toHaveValue("usb");
-    const speaker = screen.getByRole("button", { name: "Speaker" });
+    expect(screen.getByRole("combobox", { name: m.microphone })).toHaveValue("usb");
+    const speaker = screen.getByRole("button", { name: m.speaker });
     expect(speaker.querySelector('[data-icon="volumeUp"]')).not.toBeNull();
     await userEvent.setup().click(speaker);
-    expect(screen.getByText("Use your device’s sound settings to change the speaker.")).toBeInTheDocument();
+    expect(screen.getByText(m.systemAudioSettings)).toBeInTheDocument();
     voiceSession.setState((s) => ({ ...s, audioSwitching: "input" }));
     voiceSession.issues.raise("audioInput", problem("microphoneSwitchFailed"), null);
-    expect(screen.getByRole("combobox", { name: "Microphone" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: m.microphone })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent(m.microphoneSwitchFailed);
   });
 
@@ -701,7 +689,7 @@ describe("VoiceOverlay status", () => {
         audioOutputs: [{ deviceId: "headset", kind: "audiooutput", label: "Bluetooth headphones" }],
       }));
       render(() => <VoiceOverlay />);
-      await userEvent.setup().selectOptions(screen.getByRole("combobox", { name: "Speaker" }), "headset");
+      await userEvent.setup().selectOptions(screen.getByRole("combobox", { name: m.speaker }), "headset");
       expect(select).toHaveBeenCalledWith("headset");
     } finally {
       select.mockRestore();
@@ -713,29 +701,31 @@ describe("VoiceOverlay status", () => {
     voiceSession.setState((s) => ({ ...s, connected: true }));
     render(() => <VoiceOverlay />);
     const user = userEvent.setup();
-    const microphone = screen.getByRole("button", { name: "Microphone mode: Listening. Next: Mute once" });
+    const microphone = screen.getByRole("button", {
+      name: microphoneName(m.microphoneListening, m.microphoneMuteOnce),
+    });
     expect(microphone.querySelector('[data-icon="mic"]')).not.toBeNull();
     expect(microphone.querySelector('[data-icon="schedule"]')).toBeNull();
     await user.click(microphone);
     expect(voiceSession.state.microphoneMode).toBe("muteOnce");
-    expect(microphone).toHaveAccessibleName("Microphone mode: Mute once. Next: Muted");
+    expect(microphone).toHaveAccessibleName(microphoneName(m.microphoneMuteOnce, m.microphoneFullyMuted));
     expect(microphone.querySelector('[data-icon="micOff"]')).not.toBeNull();
     expect(microphone.querySelector('[data-icon="schedule"]')).not.toBeNull();
-    expect(microphone).toHaveAccessibleDescription("Muted until this reply ends.");
+    expect(microphone).toHaveAccessibleDescription(m.microphoneMuteOnceHelp);
     voiceSession.setState((s) => ({ ...s, speaking: true }));
-    expect(microphone).toHaveAccessibleDescription("Muted until this reply ends.");
+    expect(microphone).toHaveAccessibleDescription(m.microphoneMuteOnceHelp);
     await user.click(microphone);
     expect(voiceSession.state.microphoneMode).toBe("muted");
-    expect(microphone).toHaveAccessibleName("Microphone mode: Muted. Next: Listening");
+    expect(microphone).toHaveAccessibleName(microphoneName(m.microphoneFullyMuted, m.microphoneListening));
     expect(microphone.querySelector('[data-icon="schedule"]')).toBeNull();
-    expect(microphone).toHaveAccessibleDescription("Stays muted until you unmute.");
+    expect(microphone).toHaveAccessibleDescription(m.microphoneMutedHelp);
     await user.keyboard("{Enter}");
     expect(voiceSession.state.microphoneMode).toBe("listening");
     expect(microphone.querySelector('[data-icon="mic"]')).not.toBeNull();
     await user.keyboard(" ");
     expect(voiceSession.state.microphoneMode).toBe("muteOnce");
     voiceSession.setState((s) => ({ ...s, microphoneMode: "listening", speaking: false }));
-    expect(microphone).toHaveAccessibleName("Microphone mode: Listening. Next: Mute once");
+    expect(microphone).toHaveAccessibleName(microphoneName(m.microphoneListening, m.microphoneMuteOnce));
     expect(microphone.querySelector('[data-icon="schedule"]')).toBeNull();
     expect(microphone).toHaveFocus();
     expect(voiceSession.state.selectedOutputId).toBe("");
@@ -754,15 +744,15 @@ describe("VoiceOverlay status", () => {
       ],
     }));
     render(() => <VoiceOverlay />);
-    const controls = screen.getByRole("group", { name: "Voice controls" });
-    const activity = screen.getByRole("status", { name: "Voice activity" });
+    const controls = screen.getByRole("group", { name: m.voiceControls });
+    const activity = screen.getByRole("status", { name: m.voiceActivity });
     expect(within(controls).getByRole("button", { name: /^Microphone mode:/ })).toBeInTheDocument();
-    expect(within(controls).getByRole("button", { name: "Voice settings" })).toBeInTheDocument();
-    expect(within(controls).getByRole("button", { name: "End voice session" })).toBeInTheDocument();
+    expect(within(controls).getByRole("button", { name: m.voiceSettings })).toBeInTheDocument();
+    expect(within(controls).getByRole("button", { name: m.endSession })).toBeInTheDocument();
     expect(controls.contains(activity)).toBe(false);
     expect(controls.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-    expect(activity).toHaveTextContent("Calling tool:");
-    const history = screen.getByRole("region", { name: "Recent tool calls" });
+    expect(activity).toHaveTextContent(m.callingTool);
+    const history = screen.getByRole("region", { name: m.toolHistory });
     expect(
       within(history)
         .getAllByRole("listitem")
@@ -770,17 +760,17 @@ describe("VoiceOverlay status", () => {
     ).toEqual(["task_list", tool]);
     expect(history).toHaveAttribute("tabindex", "0");
     voiceSession.setState((s) => ({ ...s, activeTool: null, speaking: false }));
-    expect(activity).toHaveTextContent("Listening…");
+    expect(activity).toHaveTextContent(m.listening);
     expect(history).toHaveTextContent(tool);
     voiceSession.setState((s) => ({ ...s, connected: false }));
-    expect(screen.queryByRole("region", { name: "Recent tool calls" })).toBeNull();
-    const show = screen.getByRole("button", { name: "Show transcript" });
+    expect(screen.queryByRole("region", { name: m.toolHistory })).toBeNull();
+    const show = screen.getByRole("button", { name: m.showTranscript });
     expect(show).toBeVisible();
     expect(document.getElementById(show.getAttribute("aria-controls") ?? "")).not.toBeNull();
     await userEvent.click(show);
-    expect(screen.getByRole("button", { name: "Hide transcript" })).toHaveFocus();
-    expect(screen.getByRole("region", { name: "Recent tool calls" })).toHaveTextContent(tool);
-    expect(screen.queryByRole("region", { name: "Transcript" })).toBeNull();
+    expect(screen.getByRole("button", { name: m.hideTranscript })).toHaveFocus();
+    expect(screen.getByRole("region", { name: m.toolHistory })).toHaveTextContent(tool);
+    expect(screen.queryByRole("region", { name: m.transcript })).toBeNull();
   });
 
   it("shows gateway work behind speech and ahead of muting", () => {
@@ -791,16 +781,16 @@ describe("VoiceOverlay status", () => {
       turnState: TurnStateTranscribing,
     }));
     render(() => <VoiceOverlay />);
-    expect(screen.getByText("Transcribing…")).toBeInTheDocument();
+    expect(screen.getByText(m.transcribing)).toBeInTheDocument();
 
     voiceSession.setState((s) => ({ ...s, turnState: TurnStateThinking }));
-    expect(screen.getByText("Thinking…")).toBeInTheDocument();
+    expect(screen.getByText(m.thinking)).toBeInTheDocument();
 
     voiceSession.setState((s) => ({ ...s, speaking: true }));
-    expect(screen.getByText("Speaking…")).toBeInTheDocument();
+    expect(screen.getByText(m.speaking)).toBeInTheDocument();
 
     voiceSession.setState((s) => ({ ...s, speaking: false, turnState: TurnStateIdle }));
-    expect(screen.getByText("Muted", { selector: "span" })).toBeInTheDocument();
+    expect(screen.getByText(m.microphoneFullyMuted, { selector: "span" })).toBeInTheDocument();
   });
 });
 
@@ -808,11 +798,11 @@ describe("VoiceOverlay settings", () => {
   it("expands settings from the compact panel and Escape restores focus", async () => {
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
-    const trigger = screen.getByRole("button", { name: "Voice settings" });
+    const trigger = screen.getByRole("button", { name: m.voiceSettings });
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     await user.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
-    const input = screen.getByRole("textbox", { name: "Voice language" });
+    const input = screen.getByRole("textbox", { name: m.voiceLanguage });
     await user.click(input);
     fireEvent.keyDown(input, { key: "F4" });
     expect(connectMock).not.toHaveBeenCalled();
@@ -824,11 +814,11 @@ describe("VoiceOverlay settings", () => {
   it("keeps settings expanded and disables preferences while connecting", async () => {
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
-    await user.click(screen.getByRole("button", { name: "Voice settings" }));
+    await user.click(screen.getByRole("button", { name: m.voiceSettings }));
     voiceSession.setState((s) => ({ ...s, connectStatus: { key: "settingUpWebRTC", detail: null } }));
-    expect(allDisabled(chips("Speech"))).toBe(true);
-    expect(screen.getByRole("textbox", { name: "Voice language" })).toBeDisabled();
-    expect(screen.getByText("End the voice session to change voice settings.")).toBeInTheDocument();
+    expect(allDisabled(chips(m.synthesisModel))).toBe(true);
+    expect(screen.getByRole("textbox", { name: m.voiceLanguage })).toBeDisabled();
+    expect(screen.getByText(m.endSessionToChange)).toBeInTheDocument();
   });
 
   it("allows correcting the language after a failed connection", async () => {
@@ -839,8 +829,8 @@ describe("VoiceOverlay settings", () => {
     );
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
-    await user.click(screen.getByRole("button", { name: "Voice settings" }));
-    const input = screen.getByRole("textbox", { name: "Voice language" });
+    await user.click(screen.getByRole("button", { name: m.voiceSettings }));
+    const input = screen.getByRole("textbox", { name: m.voiceLanguage });
     await user.click(input);
     vi.useFakeTimers();
     fireEvent.input(input, { target: { value: "en-GB" } });
@@ -849,19 +839,19 @@ describe("VoiceOverlay settings", () => {
     expect(voiceSession.state.languageTag).toBe("en-GB");
     expect(input).toHaveFocus();
     await user.keyboard("{Escape}");
-    expect(screen.getByRole("button", { name: "Voice settings" })).toHaveFocus();
-    expect(screen.queryByRole("region", { name: "Voice settings" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: m.voiceSettings })).toHaveFocus();
+    expect(screen.queryByRole("region", { name: m.voiceSettings })).not.toBeInTheDocument();
   });
 
   it("uses the edited language when connecting before the debounce expires", async () => {
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
-    await user.click(screen.getByRole("button", { name: "Voice settings" }));
+    await user.click(screen.getByRole("button", { name: m.voiceSettings }));
     await user.click(screen.getByRole("textbox"));
     vi.useFakeTimers();
     fireEvent.input(screen.getByRole("textbox"), { target: { value: "fr-CA" } });
     vi.useRealTimers();
-    await user.click(screen.getByRole("button", { name: "Connect voice assistant" }));
+    await user.click(screen.getByRole("button", { name: m.connect }));
     expect(voiceSession.state.languageTag).toBe("fr-CA");
     expect(connectMock).toHaveBeenCalledOnce();
   });
@@ -873,20 +863,20 @@ describe("VoiceOverlay settings", () => {
     }));
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
-    await user.click(screen.getByRole("button", { name: "Voice settings" }));
+    await user.click(screen.getByRole("button", { name: m.voiceSettings }));
     await user.click(screen.getByRole("textbox"));
     vi.useFakeTimers();
     fireEvent.input(screen.getByRole("textbox"), { target: { value: "en_US" } });
     vi.useRealTimers();
-    await user.click(screen.getByRole("button", { name: "Close voice settings" }));
-    expect(screen.queryByRole("region", { name: "Voice settings" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: m.closeVoiceSettings }));
+    expect(screen.queryByRole("region", { name: m.voiceSettings })).toBeNull();
     expect(screen.getByRole("alert")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Connect voice assistant" }));
+    await user.click(screen.getByRole("button", { name: m.connect }));
     expect(connectMock).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox")).toHaveFocus();
     await user.clear(screen.getByRole("textbox"));
     await user.type(screen.getByRole("textbox"), "de-DE");
-    await user.click(screen.getByRole("button", { name: "Connect voice assistant" }));
+    await user.click(screen.getByRole("button", { name: m.connect }));
     expect(voiceSession.state.languageTag).toBe("de-DE");
     expect(connectMock).toHaveBeenCalledOnce();
   });
@@ -894,14 +884,14 @@ describe("VoiceOverlay settings", () => {
   it("returns a dismissed invalid language to the saved one, which Connect then uses", async () => {
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
-    await user.click(screen.getByRole("button", { name: "Voice settings" }));
+    await user.click(screen.getByRole("button", { name: m.voiceSettings }));
     await user.type(screen.getByRole("textbox"), "_invalid");
-    await user.click(screen.getByRole("button", { name: "Close voice settings" }));
+    await user.click(screen.getByRole("button", { name: m.closeVoiceSettings }));
     expect(screen.getByRole("alert")).toHaveTextContent(m.languageTagInvalid);
-    await user.click(screen.getByRole("button", { name: "Dismiss errors" }));
+    await user.click(screen.getByRole("button", { name: m.dismissErrors }));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("textbox", { hidden: true })).toHaveValue("en-US");
-    await user.click(screen.getByRole("button", { name: "Connect voice assistant" }));
+    await user.click(screen.getByRole("button", { name: m.connect }));
     expect(connectMock).toHaveBeenCalledOnce();
     expect(voiceSession.state.languageTag).toBe("en-US");
   });
@@ -916,7 +906,7 @@ describe("VoiceOverlay settings", () => {
     ));
     const host = screen.getByRole("textbox");
     await user.type(host, "_invalid");
-    await user.click(screen.getByRole("button", { name: "Connect voice assistant" }));
+    await user.click(screen.getByRole("button", { name: m.connect }));
     expect(host).toHaveAttribute("aria-invalid", "true");
     expect(connectMock).toHaveBeenCalledOnce();
     expect(voiceSession.state.languageTag).toBe("en-US");
@@ -925,13 +915,13 @@ describe("VoiceOverlay settings", () => {
   it("keeps an invalid language blocked after a successful voice mode change", async () => {
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
-    await user.click(screen.getByRole("button", { name: "Voice settings" }));
+    await user.click(screen.getByRole("button", { name: m.voiceSettings }));
     await user.type(screen.getByRole("textbox"), "_invalid");
-    await user.click(chip(chips("Speech"), "browser"));
-    expect(checkedValue(chips("Speech"))).toBe("browser");
+    await user.click(chip(chips(m.synthesisModel), "browser"));
+    expect(checkedValue(chips(m.synthesisModel))).toBe("browser");
     expect(screen.getByRole("textbox")).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByRole("alert")).toHaveTextContent(m.languageTagInvalid);
-    await user.click(screen.getByRole("button", { name: "Connect voice assistant" }));
+    await user.click(screen.getByRole("button", { name: m.connect }));
     expect(connectMock).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox")).toHaveFocus();
   });
@@ -939,17 +929,15 @@ describe("VoiceOverlay settings", () => {
   it("allows connecting with the saved mode after a mode persistence failure", async () => {
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
-    await user.click(screen.getByRole("button", { name: "Voice settings" }));
+    await user.click(screen.getByRole("button", { name: m.voiceSettings }));
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
-      await user.click(chip(chips("Speech"), "browser"));
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "Could not save the setting. Browser storage is unavailable.",
-      );
+      await user.click(chip(chips(m.synthesisModel), "browser"));
+      expect(screen.getByRole("alert")).toHaveTextContent(`${m.saveFailed} ${m.errorStorage}`);
       expect(screen.getByRole("textbox")).toHaveAttribute("aria-invalid", "false");
-      await user.click(screen.getByRole("button", { name: "Connect voice assistant" }));
+      await user.click(screen.getByRole("button", { name: m.connect }));
       expect(connectMock).toHaveBeenCalledOnce();
       expect(voiceSession.state.speechInput).toBe("gateway");
     } finally {
@@ -960,12 +948,12 @@ describe("VoiceOverlay settings", () => {
   it("closes settings with the close button, restores focus, and finishes pending saves", async () => {
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
-    const trigger = screen.getByRole("button", { name: "Voice settings" });
+    const trigger = screen.getByRole("button", { name: m.voiceSettings });
     await user.click(trigger);
     vi.useFakeTimers();
     fireEvent.input(screen.getByRole("textbox"), { target: { value: "fr-CA" } });
-    fireEvent.click(screen.getByRole("button", { name: "Close voice settings" }));
-    expect(screen.queryByRole("region", { name: "Voice settings" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: m.closeVoiceSettings }));
+    expect(screen.queryByRole("region", { name: m.voiceSettings })).toBeNull();
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(trigger).toHaveFocus();
     vi.advanceTimersByTime(1000);
@@ -979,13 +967,13 @@ describe("VoiceOverlay connection", () => {
     render(() => <VoiceOverlay canStart={allowed} />);
     const enumeration = deferred<void>();
     enumerateDevicesMock.mockReturnValueOnce(enumeration.promise);
-    fireEvent.click(screen.getByRole("button", { name: "Connect voice assistant" }));
+    fireEvent.click(screen.getByRole("button", { name: m.connect }));
     setAllowed(false);
     setAllowed(true);
     enumeration.resolve();
     await enumeration.promise;
     expect(connectMock).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Connect voice assistant" }));
+    fireEvent.click(screen.getByRole("button", { name: m.connect }));
     await waitFor(() => expect(connectMock).toHaveBeenCalledOnce());
   });
 
@@ -994,7 +982,7 @@ describe("VoiceOverlay connection", () => {
     const first = deferred<void>();
     const second = deferred<void>();
     enumerateDevicesMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    const button = screen.getByRole("button", { name: "Connect voice assistant" });
+    const button = screen.getByRole("button", { name: m.connect });
     fireEvent.click(button);
     fireEvent.click(button);
     try {
@@ -1015,7 +1003,7 @@ describe("VoiceOverlay connection", () => {
     render(() => <VoiceOverlay />);
     const enumeration = deferred<void>();
     enumerateDevicesMock.mockReturnValueOnce(enumeration.promise);
-    fireEvent.click(screen.getByRole("button", { name: "Connect voice assistant" }));
+    fireEvent.click(screen.getByRole("button", { name: m.connect }));
     voiceSession.setState((state) => ({ ...state, speechInput: "client", speechOutput: "client" }));
     enumeration.resolve();
     await enumeration.promise;
@@ -1026,9 +1014,9 @@ describe("VoiceOverlay connection", () => {
     render(() => <VoiceOverlay />);
     const enumeration = deferred<void>();
     enumerateDevicesMock.mockReturnValueOnce(enumeration.promise);
-    fireEvent.click(screen.getByRole("button", { name: "Connect voice assistant" }));
+    fireEvent.click(screen.getByRole("button", { name: m.connect }));
     voiceSession.setState((state) => ({ ...state, connectStatus: { key: "waitingForServer", detail: null } }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel connection" }));
+    fireEvent.click(screen.getByRole("button", { name: m.cancelConnection }));
     expect(disconnectMock).toHaveBeenCalledOnce();
     enumeration.resolve();
     await enumeration.promise;
@@ -1038,7 +1026,7 @@ describe("VoiceOverlay connection", () => {
   it("calls connect() on mic button click", async () => {
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
-    await user.click(screen.getByRole("button", { name: "Connect voice assistant" }));
+    await user.click(screen.getByRole("button", { name: m.connect }));
     expect(connectMock).toHaveBeenCalledOnce();
   });
 
@@ -1056,7 +1044,7 @@ describe("VoiceOverlay connection", () => {
     const user = userEvent.setup();
     render(() => <VoiceOverlay />);
 
-    const click = user.click(screen.getByRole("button", { name: "Connect voice assistant" }));
+    const click = user.click(screen.getByRole("button", { name: m.connect }));
     await waitFor(() => expect(prepareAudioMock).toHaveBeenCalledOnce());
 
     expect(enumerateDevicesMock).toHaveBeenCalledTimes(2);
@@ -1095,22 +1083,6 @@ describe("VoiceOverlay connection", () => {
     expect(connectMock).not.toHaveBeenCalled();
   });
 
-  it("renders host-provided controls and connection status", () => {
-    const messages: VoiceMessages = {
-      ...defaultVoiceMessages,
-      connect: "Connecter la voix",
-      settingUpWebRTC: "Configuration WebRTC…",
-      cancelConnection: "Annuler la connexion",
-    };
-    voiceSession.setState((s) => ({ ...s, connectStatus: { key: "settingUpWebRTC", detail: null } }));
-    render(() => <VoiceOverlay messages={() => messages} />);
-
-    expect(screen.getByText("Configuration WebRTC…")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Annuler la connexion" })).toBeInTheDocument();
-    voiceSession.setState((s) => ({ ...s, connectStatus: null }));
-    expect(screen.getByRole("button", { name: "Connecter la voix" })).toBeInTheDocument();
-  });
-
   it("words each connection step from the host catalog, with the gateway's own text under it", () => {
     voiceSession.setState((s) => ({ ...s, connectStatus: { key: "settingUpBrowserSpeech", detail: null } }));
     render(() => <VoiceOverlay messages={() => frenchVoiceMessages} />);
@@ -1141,7 +1113,7 @@ describe("VoiceOverlay connection", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(`${m.connectionFailed} ${m.errorUnexpected}`);
     setCatalog(frenchVoiceMessages);
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Échec de la connexion vocale. Une erreur inattendue s’est produite.",
+      `${frenchVoiceMessages.connectionFailed} ${frenchVoiceMessages.errorUnexpected}`,
     );
     expect(screen.getByText("Error: Bearer secret-token").closest("details")?.open).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: frenchVoiceMessages.dismissErrors }));
@@ -1151,7 +1123,7 @@ describe("VoiceOverlay connection", () => {
   it("updates a plain reactive messages prop when the host language changes", () => {
     const [messages, setMessages] = createSignal<VoiceMessages>(defaultVoiceMessages);
     render(() => <VoiceOverlay messages={messages()} />);
-    expect(screen.getByRole("button", { name: "Connect voice assistant" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: m.connect })).toBeInTheDocument();
 
     setMessages({ ...defaultVoiceMessages, connect: "Connecter la voix", voiceAssistant: "Assistant vocal" });
     expect(screen.getByRole("button", { name: "Connecter la voix" })).toBeInTheDocument();
@@ -1228,16 +1200,16 @@ it("discloses reported usage after disconnect with zero distinct from unavailabl
   }));
   render(() => <VoiceOverlay />);
   const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Show transcript" }));
-  const settings = screen.getByRole("button", { name: "Voice settings" });
+  await user.click(screen.getByRole("button", { name: m.showTranscript }));
+  const settings = screen.getByRole("button", { name: m.voiceSettings });
   await user.click(settings);
-  const toggle = screen.getByRole("switch", { name: "Show usage stats" });
+  const toggle = screen.getByRole("switch", { name: m.showUsageStats });
   expect(toggle).not.toBeChecked();
   await user.click(toggle);
   expect(localStorage.getItem("gomode.voiceUsageStats")).toBe("on");
-  expect(within(screen.getByRole("region", { name: "Usage" })).getByText(shownCount(1234))).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Close voice settings" }));
-  const table = screen.getByRole("region", { name: "Usage" });
+  expect(within(screen.getByRole("region", { name: m.usage })).getByText(shownCount(1234))).toBeVisible();
+  await user.click(screen.getByRole("button", { name: m.closeVoiceSettings }));
+  const table = screen.getByRole("region", { name: m.usage });
   expect(within(table).getByText(shownCount(1234))).toBeVisible();
   expect(within(table).getByText("0")).toBeVisible();
   expect(within(table).getByText("128")).toBeVisible();
@@ -1257,11 +1229,11 @@ it("discloses reported usage after disconnect with zero distinct from unavailabl
   const inputMetric = screen.getByRole("img", { name: "Input tokens: 234" });
   expect(inputMetric).toBeVisible();
   expect(
-    within(screen.getByRole("region", { name: "Transcript" })).getByRole("img", { name: "Output tokens: 0" }),
+    within(screen.getByRole("region", { name: m.transcript })).getByRole("img", { name: "Output tokens: 0" }),
   ).toBeVisible();
   expect(screen.getByRole("img", { name: "Cached input tokens: 0" })).toBeVisible();
   expect(screen.getByRole("img", { name: "Input tokens: Not reported" })).toHaveTextContent("—");
-  expect(inputMetric.parentElement?.parentElement).toHaveTextContent("Assistant: Ready");
+  expect(inputMetric.parentElement?.parentElement).toHaveTextContent(`${m.assistant} Ready`);
   inputMetric.focus();
   voiceSession.setState((state) => ({
     ...state,
@@ -1274,7 +1246,7 @@ it("discloses reported usage after disconnect with zero distinct from unavailabl
   expect(screen.getByRole("img", { name: "Input tokens: 235" })).toBe(inputMetric);
   expect(inputMetric).toHaveFocus();
   expect(screen.getByText("Input tokens: 235")).toBeVisible();
-  expect(screen.getByRole("region", { name: "Transcript" })).not.toContainElement(
+  expect(screen.getByRole("region", { name: m.transcript })).not.toContainElement(
     screen.getByText("Input tokens: 235"),
   );
   await user.keyboard("{Escape}");
@@ -1283,17 +1255,17 @@ it("discloses reported usage after disconnect with zero distinct from unavailabl
   await user.click(settings);
   await user.click(toggle);
   await user.keyboard("{Escape}");
-  expect(screen.queryByRole("region", { name: "Usage" })).toBeNull();
+  expect(screen.queryByRole("region", { name: m.usage })).toBeNull();
   expect(screen.queryByRole("img", { name: "Input tokens: 235" })).toBeNull();
   expect(voiceSession.state.usage?.totals.inputTokens).toBe(1234);
   await user.click(settings);
   expect(toggle).not.toBeChecked();
   await user.click(toggle);
   await user.keyboard("{Escape}");
-  expect(within(screen.getByRole("region", { name: "Usage" })).getByText(shownCount(1234))).toBeVisible();
+  expect(within(screen.getByRole("region", { name: m.usage })).getByText(shownCount(1234))).toBeVisible();
   voiceSession.issues.resolve("connection");
   voiceSession.setState((state) => ({ ...state, usage: null, connected: true }));
-  expect(within(screen.getByRole("region", { name: "Usage" })).getByText("Not reported")).toBeVisible();
+  expect(within(screen.getByRole("region", { name: m.usage })).getByText(m.usageNotReported)).toBeVisible();
   // A provider that bills by time reports session seconds without token counts.
   const seconds = "30:34";
   voiceSession.setState((state) => ({
@@ -1309,9 +1281,9 @@ it("discloses reported usage after disconnect with zero distinct from unavailabl
       },
     },
   }));
-  const usage = screen.getByRole("region", { name: "Usage" });
-  expect(within(usage).getByRole("img", { name: `Session time: ${seconds}` })).toHaveTextContent(seconds);
-  expect(within(usage).queryByText("Not reported")).toBeNull();
+  const usage = screen.getByRole("region", { name: m.usage });
+  expect(within(usage).getByRole("img", { name: `${m.usageSessionTime}: ${seconds}` })).toHaveTextContent(seconds);
+  expect(within(usage).queryByText(m.usageNotReported)).toBeNull();
   expect(within(usage).queryByRole("img", { name: /^Input tokens/ })).toBeNull();
 });
 
@@ -1320,12 +1292,12 @@ it("observes transcript reflow when the first response arrives after connecting"
   try {
     voiceSession.setState((state) => ({ ...state, connected: true }));
     render(() => <VoiceOverlay />);
-    expect(screen.queryByRole("region", { name: "Transcript" })).toBeNull();
+    expect(screen.queryByRole("region", { name: m.transcript })).toBeNull();
     voiceSession.setState((state) => ({
       ...state,
       transcript: [{ kind: "transcript", speaker: "assistant", text: "Ready", final: true }],
     }));
-    const transcript = await screen.findByRole("region", { name: "Transcript" });
+    const transcript = await screen.findByRole("region", { name: m.transcript });
     expect(observe).toHaveBeenCalledWith(transcript);
     expect(transcript).toBeVisible();
   } finally {
@@ -1344,7 +1316,7 @@ it("follows old-row usage layout updates while preserving manual transcript scro
     ],
   }));
   render(() => <VoiceOverlay />);
-  const transcript = screen.getByRole("region", { name: "Transcript" });
+  const transcript = screen.getByRole("region", { name: m.transcript });
   Object.defineProperties(transcript, {
     scrollHeight: { configurable: true, value: 1000 },
     clientHeight: { configurable: true, value: 100 },
@@ -1373,8 +1345,8 @@ it("keeps the close control outside the scrolling transcript when interim rows a
   const entry = { kind: "transcript" as const, speaker: "user" as const, text: "Interim", final: false };
   voiceSession.setState((state) => ({ ...state, connected: true, transcript: [entry, entry] }));
   render(() => <VoiceOverlay />);
-  const log = screen.getByRole("region", { name: "Transcript" });
-  const close = screen.getByRole("button", { name: "Hide transcript" });
+  const log = screen.getByRole("region", { name: m.transcript });
+  const close = screen.getByRole("button", { name: m.hideTranscript });
   expect(log).not.toContainElement(close);
   close.focus();
   const old = log.querySelectorAll("[class*='transcriptEntry']")[1];
@@ -1384,5 +1356,5 @@ it("keeps the close control outside the scrolling transcript when interim rows a
   expect(close).toHaveFocus();
   await userEvent.click(close);
   expect(log).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Show transcript" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: m.showTranscript })).toHaveFocus();
 });

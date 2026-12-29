@@ -72,36 +72,60 @@ class ModelDownloadUiTest {
                 }
             }
         }
-        compose.onNodeWithTag("gomode-model-download-status").assertTextContains("Not downloaded")
-        compose.onNodeWithTag("gomode-model-download").assertContentDescriptionEquals("Download model")
+        compose
+            .onNodeWithTag(
+                "gomode-model-download-status",
+            ).assertTextContains(english(R.string.settings_model_missing))
+        compose
+            .onNodeWithTag(
+                "gomode-model-download",
+            ).assertContentDescriptionEquals(english(R.string.settings_model_download))
         compose.runOnIdle { enabled = false }
         compose.onNodeWithTag("gomode-model-download").assertIsNotEnabled()
         compose.runOnIdle { enabled = true }
         compose.onNodeWithTag("gomode-model-download").performClick()
         assertEquals(1, starts)
         compose.onNodeWithTag("gomode-model-download-progress").assertExists()
-        compose.onNodeWithTag("gomode-model-download-status").assertTextContains("Downloading · 0.4%", substring = true)
-        compose.onNodeWithTag("gomode-model-download-cancel").assertContentDescriptionEquals("Cancel download")
+        compose
+            .onNodeWithTag(
+                "gomode-model-download-status",
+            ).assertTextContains(english(R.string.voiceui_model_downloading, "0.4%"), substring = true)
+        compose
+            .onNodeWithTag(
+                "gomode-model-download-cancel",
+            ).assertContentDescriptionEquals(english(R.string.voiceui_model_cancel))
         compose.runOnIdle { enabled = false }
         compose.onNodeWithTag("gomode-model-download-cancel").assertIsNotEnabled()
         compose.runOnIdle { enabled = true }
         compose.onNodeWithTag("gomode-model-download-cancel").performClick()
         assertEquals(1, cancels)
-        compose.onNodeWithTag("gomode-model-download-status").assertTextContains("Not downloaded")
+        compose
+            .onNodeWithTag(
+                "gomode-model-download-status",
+            ).assertTextContains(english(R.string.settings_model_missing))
         compose.runOnIdle {
             state =
                 ModelDownloadState.Failed(userText(R.string.voiceui_model_incomplete), 10_000_000)
         }
-        compose.onNodeWithTag("gomode-model-download").assertContentDescriptionEquals("Resume download")
+        compose
+            .onNodeWithTag(
+                "gomode-model-download",
+            ).assertContentDescriptionEquals(english(R.string.settings_model_resume))
         compose
             .onNodeWithTag(
                 "gomode-model-download-status",
-            ).assertTextContains("Download interrupted. Check your connection and resume the download.")
+            ).assertTextContains(english(R.string.voiceui_model_incomplete))
         compose.onNodeWithTag("gomode-model-download").performClick()
         assertEquals(2, starts)
         compose.runOnIdle { state = ModelDownloadState.Ready(2_588_147_712, true, removalError = null) }
-        compose.onNodeWithTag("gomode-model-download-status").assertTextContains("Installed · 2.59 GB")
-        compose.onNodeWithTag("gomode-model-storage").assertTextContains("8.00 GB available")
+        compose
+            .onNodeWithTag(
+                "gomode-model-download-status",
+            ).assertTextContains(english(R.string.settings_model_installed, "2.59 GB"))
+        compose
+            .onNodeWithTag(
+                "gomode-model-storage",
+            ).assertTextContains(english(R.string.settings_model_storage, "8.00 GB"))
         compose.onNodeWithTag("gomode-model-download").assertDoesNotExist()
         compose.onNodeWithTag("gomode-model-download-cancel").assertDoesNotExist()
         compose.onNodeWithTag("gomode-model-download-progress").assertDoesNotExist()
@@ -110,10 +134,16 @@ class ModelDownloadUiTest {
         compose.runOnIdle { enabled = true }
         compose.onNodeWithTag("gomode-model-delete").performClick()
         compose.onNodeWithTag("gomode-model-delete-confirm").performClick()
-        compose.onNodeWithTag("gomode-model-download-status").assertTextContains("Deleting model…")
+        compose
+            .onNodeWithTag(
+                "gomode-model-download-status",
+            ).assertTextContains(english(R.string.settings_model_removing))
         compose.onNodeWithTag("gomode-model-delete").assertDoesNotExist()
         compose.runOnIdle { state = ModelDownloadState.Missing(0) }
-        compose.onNodeWithTag("gomode-model-download-status").assertTextContains("Not downloaded")
+        compose
+            .onNodeWithTag(
+                "gomode-model-download-status",
+            ).assertTextContains(english(R.string.settings_model_missing))
         compose.onNodeWithTag("gomode-model-download").assertExists()
         compose.runOnIdle { state = ModelDownloadState.Ready(2_588_147_712, false, removalError = null) }
         compose.onNodeWithTag("gomode-model-download-status").assertTextContains("developer-managed", substring = true)
@@ -148,7 +178,10 @@ class ModelDownloadUiTest {
         for (variant in LocalLlmModel.entries) {
             compose.runOnIdle { model = variant }
             compose.onNodeWithTag("gomode-model-download").performClick()
-            compose.onNodeWithTag("gomode-model-download-status").assertTextContains("Resolving model release…")
+            compose
+                .onNodeWithTag(
+                    "gomode-model-download-status",
+                ).assertTextContains(english(R.string.settings_model_resolving))
             compose.onNodeWithTag("gomode-model-download-progress").assertExists()
             compose.runOnIdle {
                 state =
@@ -159,9 +192,12 @@ class ModelDownloadUiTest {
             }
             compose
                 .onNodeWithTag("gomode-model-download-status")
-                .assertTextContains("Downloading · 1.0% · 18.0 MB of 1.80 GB")
+                .assertTextContains(english(R.string.settings_model_downloading, "1.0%", "18.0 MB", "1.80 GB"))
             compose.onNodeWithTag("gomode-model-download-cancel").performClick()
-            compose.onNodeWithTag("gomode-model-download-status").assertTextContains("Not downloaded")
+            compose
+                .onNodeWithTag(
+                    "gomode-model-download-status",
+                ).assertTextContains(english(R.string.settings_model_missing))
         }
     }
 

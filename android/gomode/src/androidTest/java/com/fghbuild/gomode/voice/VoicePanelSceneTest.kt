@@ -23,6 +23,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.ui.theme.GoModeTheme
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -123,9 +125,9 @@ class VoicePanelSceneTest {
             }
         }
         composeRule.waitUntil(10_000) { loaded.get() }
-        composeRule.onNodeWithContentDescription("Connect voice assistant").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_connect)).assertIsDisplayed()
         capture("documentation-idle")
-        composeRule.onNodeWithContentDescription("Connect voice assistant").performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_connect)).performClick()
         composeRule.onNodeWithContentDescription("Calling tool: ${scene.getString("tool")}…").assertIsDisplayed()
         val log =
             composeRule
@@ -136,23 +138,32 @@ class VoicePanelSceneTest {
                 .boundsInRoot
         val end = composeRule.onNodeWithTag("gomode-voice-transcript-end").fetchSemanticsNode().boundsInRoot
         assertTrue("Short transcripts must not reserve empty space", log.bottom - end.bottom < 2f)
-        composeRule.onNodeWithContentDescription("End voice").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Next server").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_end_voice)).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_next_server)).assertIsDisplayed()
         val earpiece = composeRule.onNodeWithTag("gomode-voice-audio-2").assertIsDisplayed()
         val speaker = composeRule.onNodeWithTag("gomode-voice-audio-1").assertIsDisplayed()
         speaker.assertIsOn()
         earpiece.performClick().assertIsOn()
         speaker.performClick().assertIsOn()
         capture("documentation")
-        composeRule.onNodeWithContentDescription("Hide transcript").performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_hide_transcript)).performClick()
         composeRule.onNodeWithTag("gomode-voice-transcript").assertDoesNotExist()
-        val restore = composeRule.onNodeWithContentDescription("Show transcript").assertIsDisplayed()
+        val restore =
+            composeRule
+                .onNodeWithContentDescription(
+                    english(R.string.voiceui_show_transcript),
+                ).assertIsDisplayed()
         val microphone = composeRule.onNodeWithTag("gomode-microphone-mode").fetchSemanticsNode().boundsInRoot
         val routeBounds = speaker.fetchSemanticsNode().boundsInRoot
         val level = composeRule.onNodeWithTag("gomode-voice-level").fetchSemanticsNode().boundsInRoot
         assertEquals(microphone.center.y, routeBounds.center.y, 1f)
         assertEquals(microphone.center.y, level.center.y, 1f)
-        val hangup = composeRule.onNodeWithContentDescription("End voice").fetchSemanticsNode().boundsInRoot
+        val hangup =
+            composeRule
+                .onNodeWithContentDescription(
+                    english(R.string.voiceui_end_voice),
+                ).fetchSemanticsNode()
+                .boundsInRoot
         assertTrue(microphone.right <= level.left)
         assertTrue(level.right <= hangup.left)
         assertEquals(hangup.center.y, level.center.y, 1f)
@@ -167,10 +178,10 @@ class VoicePanelSceneTest {
         assertTrue(restoreBounds.right <= hangup.left)
         assertEquals(hangup.center.y, restoreBounds.center.y, 1f)
         capture("documentation-hidden")
-        composeRule.onNodeWithContentDescription("Show transcript").performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_show_transcript)).performClick()
         composeRule.onNodeWithTag("gomode-voice-transcript").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("End voice").performClick()
-        composeRule.onNodeWithContentDescription("Connect voice assistant").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_end_voice)).performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.voiceui_connect)).assertIsDisplayed()
         speaker.assertIsDisplayed().assertIsOn()
         capture("documentation-ended")
     }

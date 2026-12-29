@@ -11,6 +11,10 @@
 - The Even G2 SDK reads and changes the settings the glasses store: `G2Glasses.settings` reports them, and
   `G2Connection.set` writes brightness, auto-brightness, head-up, screen position, silent mode, units, long presses, or
   the dominant hand. `G2Glasses.connect` takes `fadeMs` for the brightness fade.
+- Messages in the Android app, the browser voice controls, and the device sign-in page are shorter in every language.
+  In the Android app, icons replace words where one is clear: a crossed-out microphone when its access is off, and
+  Scan, Connect, and Retry for glasses. Hold an icon to read its name. **Dial from your car** and **Phone
+  notifications** are switches; the first asks for the microphone when it needs it.
 
 ## Fixes
 
@@ -35,3 +39,14 @@
 - Tapping the Go Mode icon no longer opens a second copy of the app over one that a notification or a call opened, nor
   does tapping the glasses, voice, or model download notification while a file picker is open. With two copies, voice
   started from the glasses placed two calls at once and failed.
+
+## Documentation updates
+
+- In `docs.gomode.dev/guide/android.md`:
+  - "Dial from your car", step 2: turn on **Dial from your car**, then allow microphone access when Android asks. The
+    switch replaces the **Enable dial-to-start** button.
+  - "Notifications": the **Phone notifications** switch opens Android's page, which changes the access.
+  - "Glasses": Scan, Stop scan, Connect, and Retry are icons. Name each with its icon.
+  - Rename **Show assistant reasoning** to **Assistant reasoning**, **Show usage stats** to **Usage stats**, **Show
+    transcript on glasses** to **Transcript on glasses**, **Show notifications on glasses** to **Notifications on
+    glasses**, **Show service on lock screen** to **Service on lock screen**, and **Not loaded yet** to **Not loaded**.

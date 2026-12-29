@@ -9,7 +9,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -19,31 +18,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,6 +75,7 @@ import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
 import com.fghbuild.gomode.glasses.GlassesState
 import com.fghbuild.gomode.glasses.ScannedGlasses
+import com.fghbuild.gomode.ui.LabeledIconButton
 
 private val BluetoothPermissions =
     arrayOf(
@@ -213,30 +207,37 @@ internal fun GlassesScreen(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
-            if (state.scanning) {
-                OutlinedButton(onClick = owner::stopScan, modifier = Modifier.testTag("gomode-glasses-stop-scan")) {
-                    Text(stringResource(R.string.glasses_stop_scan))
-                }
-            } else {
-                Button(
-                    onClick = { withBluetooth(owner::startScan) },
-                    modifier = Modifier.testTag("gomode-glasses-scan"),
-                ) {
-                    Text(stringResource(R.string.glasses_scan))
+            Row(
+                // Lines the scan icon up with the rows' connect icons.
+                modifier = Modifier.padding(end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(stringResource(R.string.glasses_devices), style = MaterialTheme.typography.titleMedium)
+                if (state.scanning) ScanningIndicator()
+                Spacer(Modifier.weight(1f))
+                if (state.scanning) {
+                    LabeledIconButton(
+                        R.drawable.ic_stop,
+                        stringResource(R.string.glasses_stop_scan),
+                        "gomode-glasses-stop-scan",
+                        owner::stopScan,
+                    )
+                } else {
+                    LabeledIconButton(
+                        R.drawable.ic_search,
+                        stringResource(R.string.glasses_scan),
+                        "gomode-glasses-scan",
+                        { withBluetooth(owner::startScan) },
+                    )
                 }
             }
-
             if (!hasBluetoothPermissions) {
                 Text(
                     text = stringResource(R.string.glasses_bluetooth_permissions),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.glasses_devices), style = MaterialTheme.typography.titleMedium)
-                if (state.scanning) ScanningIndicator()
             }
             // While a scan runs, its indicator says the list may still grow.
             if (state.devices.isEmpty() && !state.scanning) {
@@ -252,12 +253,7 @@ internal fun GlassesScreen(
                     scanned = scanned,
                     // The saved glasses already have the connection, or are getting it; while they wait to
                     // reconnect, their row retries at once.
-                    action =
-                        if (ours && state.link is GlassesLink.Reconnecting) {
-                            stringResource(R.string.glasses_retry)
-                        } else {
-                            stringResource(R.string.glasses_connect)
-                        },
+                    retry = ours && state.link is GlassesLink.Reconnecting,
                     enabled = !ours || state.link == GlassesLink.Disconnected || state.link is GlassesLink.Reconnecting,
                     onConnect = { withBluetooth { connect(scanned.device) } },
                 )
@@ -479,31 +475,10 @@ private fun GlassesBatteries(batteries: List<GlassesBattery>) {
     }
 }
 
-// An icon button that [label] names for accessibility and, on a long press, in a tooltip.
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun LabeledIconButton(
-    @DrawableRes iconRes: Int,
-    label: String,
-    tag: String,
-    onClick: () -> Unit,
-    tint: Color = LocalContentColor.current,
-) {
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-        tooltip = { PlainTooltip { Text(label) } },
-        state = rememberTooltipState(),
-    ) {
-        IconButton(onClick = onClick, modifier = Modifier.testTag(tag)) {
-            Icon(painterResource(iconRes), contentDescription = label, tint = tint)
-        }
-    }
-}
-
 @Composable
 private fun GlassesRow(
     scanned: ScannedGlasses,
-    action: String,
+    retry: Boolean,
     enabled: Boolean,
     onConnect: () -> Unit,
 ) {
@@ -517,9 +492,13 @@ private fun GlassesRow(
         modifier = Modifier.testTag("gomode-glasses-found"),
         supportingContent = detail?.let { { Text(it) } },
         trailingContent = {
-            Button(onClick = onConnect, enabled = enabled) {
-                Text(action)
-            }
+            LabeledIconButton(
+                if (retry) R.drawable.ic_refresh else R.drawable.ic_link,
+                stringResource(if (retry) R.string.glasses_retry else R.string.glasses_connect),
+                "gomode-glasses-found-connect",
+                onConnect,
+                enabled = enabled,
+            )
         },
     ) {
         Text(scanned.name, fontWeight = FontWeight.Medium)

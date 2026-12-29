@@ -5,6 +5,8 @@ import android.app.Application
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.LocalLlmModel
 import com.fghbuild.gomode.english
+import com.fghbuild.gomode.englishFailure
+import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.retry
 import com.fghbuild.gomode.errors.userText
 import com.fghbuild.mcp.sdk.v1.ToolDescriptor
@@ -257,7 +259,7 @@ class LocalModelOwnerTest {
             owner.select(LocalModelSelection("en-US", { setup() }, { true }, model = LocalLlmModel.GEMMA_4_E2B))
             testScheduler.runCurrent()
             assertEquals(
-                "Could not prepare the local model. An unexpected error occurred.",
+                englishFailure(R.string.voiceui_local_model_prepare_failed, ErrorCause.UNEXPECTED),
                 (owner.state.value as LocalModelState.Failed).message.english(),
             )
             assertEquals(1, attempts)
@@ -513,7 +515,7 @@ class LocalModelOwnerTest {
             owner.select(LocalModelSelection("fr-CA", { setup() }, { true }, model = LocalLlmModel.GEMMA_4_E2B))
             testScheduler.runCurrent()
             assertEquals(
-                "Could not prepare the local model. An unexpected error occurred.",
+                englishFailure(R.string.voiceui_local_model_prepare_failed, ErrorCause.UNEXPECTED),
                 (owner.state.value as LocalModelState.Failed).message.english(),
             )
             owner.retry()
@@ -547,7 +549,10 @@ class LocalModelOwnerTest {
             )
             testScheduler.runCurrent()
             assertEquals(0, allocations)
-            assertTrue((owner.state.value as LocalModelState.Failed).message.english().contains("Sign in"))
+            assertEquals(
+                english(R.string.voice_setup_sign_in),
+                (owner.state.value as LocalModelState.Failed).message.english(),
+            )
             owner.close()
             testScheduler.runCurrent()
         }

@@ -236,16 +236,14 @@ internal fun VoicePanel(
                 { if (!transcriptExpanded) transcriptToggle() },
             )
             microphoneRecovery?.let { recovery ->
-                Column(
+                Row(
                     Modifier.fillMaxWidth().padding(horizontal = contentInset).testTag("gomode-microphone-recovery"),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        if (recovery.onRequest == null) {
-                            stringResource(R.string.voiceui_microphone_off_settings)
-                        } else {
-                            stringResource(R.string.voiceui_microphone_off_optional)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
+                    Icon(
+                        painterResource(R.drawable.ic_mic_off),
+                        contentDescription = stringResource(R.string.voiceui_microphone_off),
+                        tint = MaterialTheme.colorScheme.error,
                     )
                     FlowRow {
                         recovery.onRequest?.let { request ->

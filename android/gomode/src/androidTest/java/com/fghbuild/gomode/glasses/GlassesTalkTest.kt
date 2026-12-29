@@ -20,10 +20,12 @@ import com.fghbuild.eveng2.testing.fakeG2Scanner
 import com.fghbuild.gomode.GOMODE_LOAD_TIMEOUT_MS
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.MainActivity
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.SystemUiRule
 import com.fghbuild.gomode.awaitFreshObject
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.goModeSettingsDataStore
 import com.fghbuild.gomode.hasFreshObject
 import com.fghbuild.gomode.notifications.ShellNotifications
@@ -79,7 +81,7 @@ class GlassesTalkTest {
     @Test
     fun theNotificationsTalkClosesSettingsAndStartsVoice() =
         withGoModeLinked { _, fixture ->
-            tap(By.desc("Settings"), "Go Mode shows no Settings button")
+            tap(By.desc(english(R.string.shell_settings)), "Go Mode shows no Settings button")
             val settings = By.res("gomode-settings")
             waitFor("Settings opens") { device.hasFreshObject(instrumentation.uiAutomation, settings) }
             check(fixture.sessions.isEmpty()) { "Voice started before Talk" }
@@ -153,7 +155,7 @@ class GlassesTalkTest {
             ),
             "The shade shows no collapsed glasses notification",
         )
-        tap(By.text("Talk"), "The glasses notification offers no Talk")
+        tap(By.text(english(R.string.glasses_talk)), "The glasses notification offers no Talk")
     }
 
     // The shade animates as it opens and as a row expands, so find the target again once it settles.

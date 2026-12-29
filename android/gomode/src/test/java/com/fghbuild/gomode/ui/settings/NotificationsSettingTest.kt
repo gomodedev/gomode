@@ -23,8 +23,10 @@ import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.LoadTolerantComposeRule
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.notifications.NotificationCaptureService
 import com.fghbuild.gomode.notifications.statusBarNotification
 import org.junit.Assert.assertEquals
@@ -45,8 +47,8 @@ class NotificationsSettingTest {
     @Test
     fun withoutAccessItOpensGoModesGrantPageAndAppInfo() {
         render(SettingsState(loadState = SettingsLoadState.Ready)) { _, _ -> }
-        composeRule.onNodeWithTag("gomode-notifications-status").assertTextEquals("Notification access is off.")
-        composeRule.onNodeWithTag("gomode-notifications-access").performClick()
+        // Only Android's page changes access, so a tap leaves the switch off.
+        composeRule.onNodeWithTag("gomode-notifications-access").performClick().assertIsOff()
         val grant = shadowOf(activity).nextStartedActivity
         assertEquals(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS, grant.action)
         assertEquals(
@@ -67,9 +69,10 @@ class NotificationsSettingTest {
         // Returning from Android settings pauses and resumes the screen.
         composeRule.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
         composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        composeRule.onNodeWithTag("gomode-notifications-access").assertIsOn()
         composeRule
             .onNodeWithTag("gomode-notifications-status")
-            .assertTextEquals("A voice gateway logs the notifications voice sees for 90 days.")
+            .assertTextEquals(english(R.string.settings_notifications_logged))
     }
 
     @Test
@@ -88,7 +91,7 @@ class NotificationsSettingTest {
             }
         }
         val summary = composeRule.onNodeWithTag("gomode-notification-apps-summary", useUnmergedTree = true)
-        summary.assertTextEquals("All apps")
+        summary.assertTextEquals(english(R.string.settings_notifications_all_apps))
         // The risk of an app the user does not block shows where the user blocks it.
         composeRule
             .onNodeWithTag("gomode-notification-apps-trust")
@@ -99,11 +102,11 @@ class NotificationsSettingTest {
             .assertIsOn()
             .performClick()
             .assertIsOff()
-            .assertTextContains("Blocked")
+            .assertTextContains(english(R.string.settings_notifications_blocked))
         composeRule.onNodeWithTag("gomode-notification-apps-search").performTextInput("cha")
         composeRule.onNodeWithTag("gomode-notification-app-com.example.chat").performClick()
         composeRule.onNodeWithTag("gomode-notification-apps-done").performClick()
-        summary.assertTextEquals("All except Chat, Mail")
+        summary.assertTextEquals(english(R.string.settings_notifications_all_except, "Chat, Mail"))
 
         openDialog("com.example.mail")
         composeRule
@@ -111,7 +114,7 @@ class NotificationsSettingTest {
             .performClick()
             .assertIsOn()
         composeRule.onNodeWithTag("gomode-notification-apps-done").performClick()
-        summary.assertTextEquals("All except Chat")
+        summary.assertTextEquals(english(R.string.settings_notifications_all_except, "Chat"))
         assertEquals(
             listOf("com.example.mail" to true, "com.example.chat" to true, "com.example.mail" to false),
             changes,

@@ -33,6 +33,8 @@ import com.fghbuild.gomode.VOICE_LISTENING_TEXT
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.english
+import com.fghbuild.gomode.englishFailure
+import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.sdk.v1.Input
@@ -760,7 +762,7 @@ class GlassesOwnerTest {
             owner.state.first { it.error != null }
             assertEquals(GlassesLink.Disconnected, owner.state.value.link)
             assertEquals(
-                "Could not use the Even G2. Android blocked it. Check Go Mode’s permissions.",
+                englishFailure(R.string.glasses_failed_even_g2, ErrorCause.PERMISSION),
                 owner.state.value.error
                     .english(),
             )
@@ -993,13 +995,16 @@ class GlassesOwnerTest {
             shadowOf(Looper.getMainLooper()).idle()
             // The fake firmware changes IMU state immediately and lets the command's reply time out.
             advanceTimeBy(G2Protocol.COMMAND_TIMEOUT_MS + 1)
-            assertEquals("Input events\nTry a gesture.", firmware.shownText())
+            assertEquals("Input events\nTry a gesture", firmware.shownText())
 
             firmware.touch(G2Side.RIGHT, type = G2InputEvent.DOUBLE_CLICK)
             runCurrent()
             assertEquals(0 to 0, offered to actions.size)
             val shown = checkNotNull(firmware.shownText()).lines()
-            assertEquals(listOf("Input events", "Double tap"), shown)
+            assertEquals(
+                listOf(english(R.string.glasses_input_events), english(R.string.glasses_gesture_double_tap)),
+                shown,
+            )
 
             // A stopped screen, as when Go Mode goes to the background, gives the glasses and actions back.
             activity.pause().stop()

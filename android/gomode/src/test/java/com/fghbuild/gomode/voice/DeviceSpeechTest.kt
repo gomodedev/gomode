@@ -8,6 +8,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.english
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,7 +51,7 @@ class DeviceSpeechTest {
             assertNotSame(first, second)
             shadowOf(first).triggerOnResults(result("Stale"))
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
-            assertEquals(listOf("Speech recognition did not start."), errors)
+            assertEquals(listOf(english(R.string.voice_recognition_start_failed)), errors)
             assertTrue(shadowOf(second).isDestroyed)
         } finally {
             speech.close()
@@ -92,7 +93,7 @@ class DeviceSpeechTest {
                 shadowOf(checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())).triggerOnError(code)
                 assertEquals(expected, speech.languageState.value)
                 assertTrue(errors.single().contains("fr-CA"))
-                assertTrue(errors.single().contains("Settings"))
+                assertTrue(errors.single().contains(english(R.string.shell_settings)))
             } finally {
                 speech.close()
                 shadowOf(Looper.getMainLooper()).idle()
@@ -188,7 +189,7 @@ class DeviceSpeechTest {
             shadowOf(replacement).triggerOnError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
             assertSame(replacement, ShadowSpeechRecognizer.getLatestSpeechRecognizer())
-            assertEquals(listOf("The speech recognition service disconnected."), errors)
+            assertEquals(listOf(english(R.string.voice_recognition_disconnected)), errors)
         } finally {
             speech.close()
             shadowOf(Looper.getMainLooper()).idle()

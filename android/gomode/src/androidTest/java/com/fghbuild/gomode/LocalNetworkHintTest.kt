@@ -37,6 +37,6 @@ class LocalNetworkHintTest : GoModeE2eTestBase() {
         }
         composeRule
             .onNodeWithTag("gomode-shell-local-network-hint")
-            .assertTextEquals("Allow Nearby devices to reach this service on your local network.")
+            .assertTextEquals(english(R.string.local_network_hint, english(R.string.local_network_hint_action)))
     }
 }

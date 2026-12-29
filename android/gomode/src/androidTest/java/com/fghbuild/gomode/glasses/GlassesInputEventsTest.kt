@@ -20,8 +20,10 @@ import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.eveng2.testing.fakeG2Scanner
 import com.fghbuild.gomode.LocalEmulatorOnly
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.glasses.GlassesInputsScreen
 import com.fghbuild.gomode.ui.theme.GoModeTheme
@@ -59,10 +61,14 @@ class GlassesInputEventsTest {
     fun theInputEventsScreenPlaysItsRecordingToTheEnd() =
         withInputEvents { owner, firmware ->
             recordMicrophone(owner, firmware)
-            composeRule.onNodeWithContentDescription("Play recording").performClick()
-            composeRule.onNodeWithContentDescription("Stop playback").assertExists()
+            composeRule.onNodeWithContentDescription(english(R.string.glasses_play_recording)).performClick()
+            composeRule.onNodeWithContentDescription(english(R.string.glasses_stop_playback)).assertExists()
             composeRule.waitUntil(TIMEOUT_MS) {
-                composeRule.onAllNodesWithContentDescription("Play recording").fetchSemanticsNodes().isNotEmpty()
+                composeRule
+                    .onAllNodesWithContentDescription(
+                        english(R.string.glasses_play_recording),
+                    ).fetchSemanticsNodes()
+                    .isNotEmpty()
             }
             composeRule.onNodeWithTag("gomode-glasses-playback-status").assertDoesNotExist()
         }
@@ -77,7 +83,8 @@ class GlassesInputEventsTest {
                 composeRule.waitForIdle()
             }
             composeRule.waitUntil(TIMEOUT_MS) {
-                composeRule.onAllNodesWithText("Head nod").fetchSemanticsNodes().size == 1
+                composeRule.onAllNodesWithText(english(R.string.glasses_gesture_head_nod)).fetchSemanticsNodes().size ==
+                    1
             }
         }
 
@@ -89,7 +96,7 @@ class GlassesInputEventsTest {
         val file = File(context.getExternalFilesDir(null), "glasses-microphone.wav")
         file.delete()
         composeRule.onNodeWithTag("gomode-glasses-record").assertIsNotEnabled()
-        composeRule.onNodeWithText("Connect glasses with a microphone to record it.").assertExists()
+        composeRule.onNodeWithText(english(R.string.glasses_recording_no_microphone)).assertExists()
 
         composeRule.runOnUiThread { owner.connect(GlassesDevice.EvenG2(G2_PAIR)) }
         composeRule.waitUntil(TIMEOUT_MS) { owner.microphone.value != null }

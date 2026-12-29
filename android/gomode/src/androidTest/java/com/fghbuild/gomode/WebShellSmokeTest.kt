@@ -128,16 +128,16 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
         )
         device.pressBack()
         waitForAppFocus()
-        composeRule.onNodeWithText("Enable microphone").performClick()
+        composeRule.onNodeWithText(english(R.string.voiceui_enable_microphone)).performClick()
         denyPermission()
-        composeRule.onNodeWithText("Enable microphone").performClick()
+        composeRule.onNodeWithText(english(R.string.voiceui_enable_microphone)).performClick()
         denyPermission()
-        composeRule.onNodeWithText("Enable microphone").assertDoesNotExist()
+        composeRule.onNodeWithText(english(R.string.voiceui_enable_microphone)).assertDoesNotExist()
         composeRule.onNodeWithTag("gomode-microphone-recovery").assertExists()
         if (InstrumentationRegistry.getArguments().getString("captureVoicePanel") == "true") {
             device.executeShellCommand("screencap -p /data/local/tmp/gomode-microphone-denied.png")
         }
-        composeRule.onNodeWithText("Open app settings").performClick()
+        composeRule.onNodeWithText(english(R.string.voiceui_open_app_settings)).performClick()
         requireNotNull(
             device.awaitFreshObject(
                 uiAutomation,
@@ -390,7 +390,7 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
         waitForSettingsButton()
 
         composeRule.onNodeWithTag("gomode-web-open-settings").performClick()
-        composeRule.onAllNodesWithContentDescription("Edit service").onFirst().performClick()
+        composeRule.onAllNodesWithContentDescription(english(R.string.settings_edit_service)).onFirst().performClick()
         waitForServiceEditor()
         fillServiceField("gomode-service-label", "First renamed")
         closeServiceEditor()
@@ -401,10 +401,10 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
         composeRule.onNode(isSelected() and hasText("Second")).assertExists()
 
         // Aliases are unique: a conflicting alias blocks Done until it changes.
-        composeRule.onAllNodesWithContentDescription("Edit service").onFirst().performClick()
+        composeRule.onAllNodesWithContentDescription(english(R.string.settings_edit_service)).onFirst().performClick()
         waitForServiceEditor()
         fillServiceField("gomode-service-label", "second")
-        composeRule.onNodeWithText("Another service uses this alias.").assertExists()
+        composeRule.onNodeWithText(english(R.string.settings_alias_taken)).assertExists()
         composeRule.onNodeWithTag("gomode-service-done").performScrollTo().assertIsNotEnabled()
         fillServiceField("gomode-service-label", "First renamed")
         closeServiceEditor()
@@ -415,13 +415,13 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
         waitForServiceEditor()
         fillServiceField("gomode-service-label", "Third")
         fillServiceField("gomode-service-url", "$baseUrl/")
-        composeRule.onNodeWithText("Another service uses this URL.").assertExists()
+        composeRule.onNodeWithText(english(R.string.settings_url_taken)).assertExists()
         composeRule.onNodeWithTag("gomode-create-service").performScrollTo().assertIsNotEnabled()
         dismissServiceKeyboard()
         composeRule.onNodeWithTag("gomode-cancel-service").performScrollTo().performClick()
 
         // Deleting asks for confirmation, then removes only that service.
-        composeRule.onAllNodesWithContentDescription("Delete service").onFirst().performClick()
+        composeRule.onAllNodesWithContentDescription(english(R.string.settings_delete_service)).onFirst().performClick()
         composeRule.onNodeWithTag("gomode-confirm-delete-service").performClick()
         composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
             composeRule.onAllNodesWithText("First renamed").fetchSemanticsNodes().isEmpty()
@@ -512,7 +512,7 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
         val first = waitForWebView()
         executeDom("set first page state") { "(window.retainedMarker = 'first', true)" }
         composeRule.onNodeWithTag("gomode-web-open-settings").performClick()
-        composeRule.onAllNodesWithContentDescription("Edit service").onFirst().performClick()
+        composeRule.onAllNodesWithContentDescription(english(R.string.settings_edit_service)).onFirst().performClick()
         waitForServiceEditor()
         fillServiceField("gomode-service-label", "First retained")
         closeServiceEditor()
@@ -568,8 +568,14 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
             composeRule.onAllNodesWithTag("gomode-shell-retry").fetchSemanticsNodes().isNotEmpty()
         }
         assertTrue("Retained page did not report renderer loss", rendererCallbacks.get() > 0)
-        composeRule.onNodeWithTag("gomode-shell-retry").assertContentDescriptionEquals("Retry service")
-        composeRule.onNodeWithTag("gomode-shell-open-settings").assertContentDescriptionEquals("Settings")
+        composeRule
+            .onNodeWithTag(
+                "gomode-shell-retry",
+            ).assertContentDescriptionEquals(english(R.string.shell_retry_service))
+        composeRule
+            .onNodeWithTag(
+                "gomode-shell-open-settings",
+            ).assertContentDescriptionEquals(english(R.string.shell_settings))
         UiDevice
             .getInstance(InstrumentationRegistry.getInstrumentation())
             .executeShellCommand("screencap -p /data/local/tmp/gomode-service-recovery.png")

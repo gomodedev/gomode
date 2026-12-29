@@ -7,20 +7,25 @@ import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.Process
+import android.provider.Settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.fghbuild.gomode.LoadTolerantComposeRule
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.ServiceInstance
 import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsState
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.voice.DialRedirectionService
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -49,7 +54,7 @@ class DialSettingTest {
     @Test
     fun refusingTheRoleChooserTurnsDialingOffAndExplainsWhy() {
         render(SettingsState(services = listOf(ServiceInstance("saved")), loadState = SettingsLoadState.Ready))
-        composeRule.onNodeWithText("Enable dial-to-start").performClick()
+        dialSwitch().performClick()
         // The component must qualify before Android lists Go Mode in its role chooser.
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, componentState())
         val chooser = shadowOf(activity).nextStartedActivityForResult
@@ -58,44 +63,54 @@ class DialSettingTest {
         composeRule
             .onNodeWithTag("gomode-dial-error")
             .assertIsDisplayed()
-            .assertTextEquals("Go Mode was not selected.")
+            .assertTextEquals(english(R.string.settings_dial_not_selected))
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, componentState())
-        composeRule.onNodeWithTag("gomode-dial-status").assertTextEquals("Dial-to-start is off.")
+        dialSwitch().assertIsOff()
     }
 
     @Test
     fun enablingWaitsForASavedServer() {
         render(SettingsState(loadState = SettingsLoadState.Ready))
-        composeRule.onNodeWithTag("gomode-dial-status").assertTextEquals("Add a service first.")
-        composeRule.onNodeWithText("Enable dial-to-start").assertIsNotEnabled()
+        composeRule.onNodeWithTag("gomode-dial-status").assertTextEquals(english(R.string.settings_dial_add_service))
+        dialSwitch().assertIsNotEnabled()
     }
 
     @Test
-    fun deniedMicrophoneKeepsDialingDisabledAndExplainsWhereToGrantIt() {
+    fun refusedMicrophoneKeepsDialingOffAndOffersToAllowIt() {
         shadowOf(activity.application).denyPermissions(Manifest.permission.RECORD_AUDIO)
         render(savedServer)
-        status("Needs microphone access.")
-        composeRule.onNodeWithText("Enable dial-to-start").assertIsNotEnabled()
+        composeRule.onNodeWithText(english(R.string.settings_dial_allow_microphone)).assertDoesNotExist()
+        dialSwitch().performClick()
         answerMicrophoneRequest(PackageManager.PERMISSION_DENIED)
-        composeRule
-            .onNodeWithTag("gomode-dial-error")
-            .assertTextEquals("Allow the microphone in Android app settings.")
-        composeRule.onNodeWithText("Enable dial-to-start").assertIsNotEnabled()
+        dialSwitch().assertIsOff()
+        assertNotEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, componentState())
+        // Android prompts again after a first refusal.
+        shadowOf(activity.packageManager)
+            .setShouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO, true)
+        composeRule.onNodeWithText(english(R.string.settings_dial_allow_microphone)).performClick()
+        answerMicrophoneRequest(PackageManager.PERMISSION_DENIED)
+        // After the second it no longer does, so only its settings can grant it.
+        shadowOf(activity.packageManager)
+            .setShouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO, false)
+        composeRule.onNodeWithText(english(R.string.settings_dial_allow_microphone)).performClick()
+        assertEquals(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            shadowOf(activity).nextStartedActivity.action,
+        )
     }
 
     @Test
-    fun grantedMicrophoneAllowsEnabling() {
+    fun grantedMicrophoneContinuesToTheRoleChooser() {
         shadowOf(activity.application).denyPermissions(Manifest.permission.RECORD_AUDIO)
         render(savedServer)
+        dialSwitch().performClick()
         answerMicrophoneRequest(PackageManager.PERMISSION_GRANTED)
-        composeRule.onNodeWithTag("gomode-dial-error").assertDoesNotExist()
-        composeRule.onNodeWithText("Allow microphone").assertDoesNotExist()
-        status("Dial-to-start is off.")
-        composeRule.onNodeWithText("Enable dial-to-start").assertIsEnabled()
+        composeRule.onNodeWithText(english(R.string.settings_dial_allow_microphone)).assertDoesNotExist()
+        assertNotNull("Role chooser was not requested", shadowOf(activity).nextStartedActivityForResult)
     }
 
     private fun answerMicrophoneRequest(result: Int) {
-        composeRule.onNodeWithText("Allow microphone").performClick()
+        composeRule.waitForIdle()
         val request = requireNotNull(shadowOf(activity).lastRequestedPermission) { "Microphone was not requested" }
         assertEquals(listOf(Manifest.permission.RECORD_AUDIO), request.requestedPermissions.toList())
         // The user's answer in Android's dialog updates the permission before the result arrives.
@@ -109,19 +124,19 @@ class DialSettingTest {
     @Test
     fun selectingTheRoleTurnsDialingOnAndDisablingTurnsItOff() {
         render(savedServer)
-        composeRule.onNodeWithText("Enable dial-to-start").performClick()
+        dialSwitch().performClick()
         val chooser = shadowOf(activity).nextStartedActivityForResult
         assertNotNull("Role chooser was not requested", chooser)
         ShadowRoleManager.addRoleHolder(RoleManager.ROLE_CALL_REDIRECTION, activity.packageName, Process.myUserHandle())
         shadowOf(activity).receiveResult(chooser.intent, Activity.RESULT_OK, null)
-        status("Dial-to-start is on.")
+        dialSwitch().assertIsOn()
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, componentState())
-        composeRule.onNodeWithText("Disable dial-to-start").performClick()
-        status("Dial-to-start is off.")
+        dialSwitch().performClick()
+        dialSwitch().assertIsOff()
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, componentState())
         // The role survives opting out, so enabling again needs no chooser.
-        composeRule.onNodeWithText("Enable dial-to-start").performClick()
-        status("Dial-to-start is on.")
+        dialSwitch().performClick()
+        dialSwitch().assertIsOn()
         assertNull(shadowOf(activity).nextStartedActivityForResult)
     }
 
@@ -134,14 +149,30 @@ class DialSettingTest {
             PackageManager.DONT_KILL_APP,
         )
         render(savedServer)
-        status("Go Mode lost call redirection.")
-        composeRule.onNodeWithText("Disable dial-to-start").assertIsEnabled()
-        composeRule.onNodeWithText("Select Go Mode again").performClick()
+        status(english(R.string.settings_dial_lost))
+        dialSwitch().assertIsOff().performClick()
         assertNotNull("Role chooser was not requested", shadowOf(activity).nextStartedActivityForResult)
+    }
+
+    @Test
+    fun revokingTheMicrophoneTurnsDialingOff() {
+        ShadowRoleManager.addRoleHolder(RoleManager.ROLE_CALL_REDIRECTION, activity.packageName, Process.myUserHandle())
+        activity.packageManager.setComponentEnabledSetting(
+            component,
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            PackageManager.DONT_KILL_APP,
+        )
+        shadowOf(activity.application).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        render(savedServer)
+        dialSwitch().assertIsOff()
+        // Telecom then stops handing dials to Go Mode, which could not answer them.
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, componentState())
     }
 
     private val savedServer =
         SettingsState(services = listOf(ServiceInstance("saved")), loadState = SettingsLoadState.Ready)
+
+    private fun dialSwitch() = composeRule.onNodeWithTag("gomode-dial-switch")
 
     private fun status(text: String) {
         composeRule.onNodeWithTag("gomode-dial-status").assertTextEquals(text)

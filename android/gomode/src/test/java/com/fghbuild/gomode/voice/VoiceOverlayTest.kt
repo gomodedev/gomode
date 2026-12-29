@@ -3,6 +3,7 @@ package com.fghbuild.gomode.voice
 
 import android.media.AudioDeviceInfo
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.englishResources
 import com.fghbuild.voicegateway.sdk.v3.TurnState
 import org.junit.Assert.assertEquals
@@ -48,44 +49,45 @@ class VoiceOverlayTest {
     @Test
     fun voiceStatusTextDistinguishesToolExecutionFromThinking() {
         val thinking = VoiceState(connected = true, turnState = TurnState.Thinking)
-        assertEquals("Thinking…", voiceStatusText(thinking, englishResources))
+        assertEquals(english(R.string.voice_activity_thinking), voiceStatusText(thinking, englishResources))
         val calling = thinking.copy(activeTool = "example_tool")
-        assertEquals("Calling tool: example_tool…", voiceStatusText(calling, englishResources))
         assertEquals(
-            "Calling tool: example_tool…",
+            english(R.string.voice_activity_calling_tool, "example_tool"),
+            voiceStatusText(calling, englishResources),
+        )
+        assertEquals(
+            english(R.string.voice_activity_calling_tool, "example_tool"),
             voiceStatusText(calling.copy(microphoneMode = MicrophoneMode.MUTED, speaking = true), englishResources),
         )
-        assertEquals("Thinking…", voiceStatusText(calling.copy(activeTool = null), englishResources))
+        assertEquals(
+            english(R.string.voice_activity_thinking),
+            voiceStatusText(calling.copy(activeTool = null), englishResources),
+        )
     }
 
     @Test
     fun voiceStatusTextShowsGatewayWorkBehindSpeechAndAheadOfMuting() {
         val muted = VoiceState(connected = true, microphoneMode = MicrophoneMode.MUTED)
-        assertEquals("Transcribing…", voiceStatusText(muted.copy(turnState = TurnState.Transcribing), englishResources))
-        assertEquals("Thinking…", voiceStatusText(muted.copy(turnState = TurnState.Thinking), englishResources))
         assertEquals(
-            "Speaking…",
+            english(R.string.voice_activity_transcribing),
+            voiceStatusText(muted.copy(turnState = TurnState.Transcribing), englishResources),
+        )
+        assertEquals(
+            english(R.string.voice_activity_thinking),
+            voiceStatusText(muted.copy(turnState = TurnState.Thinking), englishResources),
+        )
+        assertEquals(
+            english(R.string.voice_activity_speaking),
             voiceStatusText(muted.copy(turnState = TurnState.Thinking, speaking = true), englishResources),
         )
-        assertEquals("Muted", voiceStatusText(muted, englishResources))
+        assertEquals(english(R.string.voice_activity_muted), voiceStatusText(muted, englishResources))
         assertEquals(
-            "Listening…",
+            english(R.string.voice_activity_listening),
             voiceStatusText(
                 muted.copy(microphoneMode = MicrophoneMode.LISTENING, turnState = TurnState.Other("future")),
                 englishResources,
             ),
         )
-    }
-
-    @Test
-    fun transcriptLabelsSeparateReasoningFromSpokenText() {
-        val label = { entry: TranscriptEntry -> englishResources.getString(transcriptLabel(entry)) }
-        assertEquals(
-            "Reasoning:",
-            label(TranscriptEntry(TranscriptSpeaker.ASSISTANT, "weigh both dates", kind = TranscriptKind.REASONING)),
-        )
-        assertEquals("You:", label(TranscriptEntry(TranscriptSpeaker.USER, "which date is earlier?")))
-        assertEquals("Assistant:", label(TranscriptEntry(TranscriptSpeaker.ASSISTANT, "the first one")))
     }
 
     @Test

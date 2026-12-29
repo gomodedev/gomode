@@ -4023,7 +4023,7 @@ class DeviceVoiceSessionTest {
                 session.contextChanged()
                 runCurrent()
                 assertEquals(
-                    "Birch is not ready. Voice continues without its tools.",
+                    english(R.string.voice_server_not_ready, "Birch"),
                     issues.state.value
                         .message(VoiceIssueKey.SERVER_NOT_READY)
                         .english(),

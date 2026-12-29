@@ -12,6 +12,7 @@ import { allDisabled, checkedValue, chip, chips } from "../tests/chips";
 import { deferred } from "../tests/deferred";
 import { FakeAudioContext } from "../tests/thinking-audio";
 import { configureVoiceGateway, voiceSession } from "./VoiceSession";
+import { defaultVoiceMessages as m } from "./VoiceMessages";
 
 const metadata = {
   choices: [
@@ -174,7 +175,7 @@ describe("voice choices", () => {
     };
     render(() => <VoiceSettings />);
     expect(await screen.findByText("https://voice.example · v0.7.1")).toBeInTheDocument();
-    expect(screen.getByText("Voice gateway")).toBeInTheDocument();
+    expect(screen.getByText(m.voiceGateway)).toBeInTheDocument();
     await waitFor(() => expect(voiceSession.state.choicesStatus).toBe("error"));
     expect(requested).toContain("https://voice.example/api/voicegateway/v3/voice/info");
   });
@@ -212,14 +213,14 @@ describe("voice choices", () => {
     render(() => <VoiceSettings />);
     await readyModel();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: "Separate stages" }));
-    await user.click(chip(chips("Recognition"), "browser"));
-    const model = chips("Language model");
+    await user.click(screen.getByRole("radio", { name: m.separateStages }));
+    await user.click(chip(chips(m.recognition), "browser"));
+    const model = chips(m.languageModel);
     await user.click(chip(model, "local"));
     expect(checkedValue(model)).toBe("local");
     expect(voiceSession.state.choiceIDs[voiceSession.transport]).toBe("local");
-    expect(model).toHaveAccessibleDescription(/does not support the selected recognition and speech output/);
-    await user.click(chip(chips("Speech"), "browser"));
+    expect(model).toHaveAccessibleDescription(/lacks the selected recognition or speech/);
+    await user.click(chip(chips(m.synthesisModel), "browser"));
     expect(checkedValue(model)).toBe("local");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(voiceSession.speech).toEqual({ input: "client", output: "client" });
@@ -234,14 +235,14 @@ describe("voice choices", () => {
       throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
-      await user.click(screen.getByRole("radio", { name: "All-in-one" }));
+      await user.click(screen.getByRole("radio", { name: m.allInOne }));
     } finally {
       save.mockRestore();
     }
-    expect(screen.getByRole("radiogroup", { name: "Voice setup" })).toHaveAccessibleDescription(
-      "Could not save the setting. Browser storage is unavailable.",
+    expect(screen.getByRole("radiogroup", { name: m.voiceSetup })).toHaveAccessibleDescription(
+      `${m.saveFailed} ${m.errorStorage}`,
     );
-    await user.click(chip(chips("Recognition"), "model:asr-b"));
+    await user.click(chip(chips(m.recognition), "model:asr-b"));
     expect(voiceSession.state.speechModelIDs.input).toBe("asr-b");
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -275,8 +276,8 @@ describe("voice choices", () => {
         await waitFor(() => expect(requests).toBe(3));
         retry.resolve(new Response(JSON.stringify(independent)));
         expect(checkedValue(await readyModel())).toBe("first");
-        expect(screen.getByRole("radio", { name: "All-in-one" })).toBeEnabled();
-        expect(allDisabled(chips("Recognition"))).toBe(false);
+        expect(screen.getByRole("radio", { name: m.allInOne })).toBeEnabled();
+        expect(allDisabled(chips(m.recognition))).toBe(false);
         expect(voiceSession.issues.problem("choices")).toBeNull();
         expect(screen.queryByRole("status")).toBeNull();
       } finally {
@@ -292,8 +293,8 @@ describe("voice choices", () => {
     const llm = await readyModel();
     expect(checkedValue(llm)).toBe("first");
     expect(screen.queryByRole("radio", { name: "Fixed bundle" })).toBeNull();
-    const recognition = () => chips("Recognition");
-    const synthesis = () => chips("Speech");
+    const recognition = () => chips(m.recognition);
+    const synthesis = () => chips(m.synthesisModel);
     await user.click(chip(llm, "second"));
     await user.click(chip(recognition(), "model:asr-b"));
     await user.click(chip(synthesis(), "model:tts-b"));
@@ -312,11 +313,11 @@ describe("voice choices", () => {
     expect(saved.partsChoiceID).toBe("second");
     expect(saved.recognitionModelID).toBe("asr-b");
     expect(saved.synthesisModelID).toBe("tts-b");
-    await user.click(screen.getByRole("radio", { name: "All-in-one" }));
-    expect(checkedValue(chips("Model"))).toBe("native");
-    expect(screen.queryByRole("radiogroup", { name: "Recognition" })).toBeNull();
-    await user.selectOptions(screen.getByRole("combobox", { name: "Speaking voice" }), "Aoede");
-    await user.click(screen.getByRole("radio", { name: "Separate stages" }));
+    await user.click(screen.getByRole("radio", { name: m.allInOne }));
+    expect(checkedValue(chips(m.gatewayModel))).toBe("native");
+    expect(screen.queryByRole("radiogroup", { name: m.recognition })).toBeNull();
+    await user.selectOptions(screen.getByRole("combobox", { name: m.speakingVoice }), "Aoede");
+    await user.click(screen.getByRole("radio", { name: m.separateStages }));
     expect(checkedValue(await readyModel())).toBe("second");
     expect(checkedValue(recognition())).toBe("model:asr-b");
     expect(checkedValue(synthesis())).toBe("model:tts-b");
@@ -327,7 +328,7 @@ describe("voice choices", () => {
     voiceSession.setState((s) => ({ ...s, connected: true }));
     expect(allDisabled(recognition())).toBe(true);
     expect(allDisabled(synthesis())).toBe(true);
-    expect(screen.getByRole("radio", { name: "All-in-one" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: m.allInOne })).toBeDisabled();
   });
 
   it("shows the first model for a withdrawn saved stage and restores a selection when persistence fails", async () => {
@@ -335,7 +336,7 @@ describe("voice choices", () => {
     globalThis.fetch = async () => new Response(JSON.stringify(independent));
     render(() => <VoiceSettings />);
     await readyModel();
-    const select = chips("Recognition");
+    const select = chips(m.recognition);
     expect(checkedValue(select)).toBe("model:asr-a");
     expect(select).not.toHaveAttribute("aria-describedby");
     const save = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
@@ -344,7 +345,7 @@ describe("voice choices", () => {
     try {
       await userEvent.setup().click(chip(select, "model:asr-b"));
       expect(checkedValue(select)).toBe("model:asr-a");
-      expect(select).toHaveAccessibleDescription("Could not save the setting. Browser storage is unavailable.");
+      expect(select).toHaveAccessibleDescription(`${m.saveFailed} ${m.errorStorage}`);
     } finally {
       save.mockRestore();
     }
@@ -357,8 +358,8 @@ describe("voice choices", () => {
     globalThis.fetch = async () => new Response(JSON.stringify({ ...independent, synthesisModels: [] }));
     render(() => <VoiceSettings />);
     const model = await readyModel();
-    const recognition = chips("Recognition");
-    const speech = chips("Speech");
+    const recognition = chips(m.recognition);
+    const speech = chips(m.synthesisModel);
     expect(speech).toHaveAccessibleDescription(/no speech models/);
     expect(recognition).not.toHaveAttribute("aria-describedby");
     expect(model).not.toHaveAttribute("aria-describedby");
@@ -370,7 +371,7 @@ describe("voice choices", () => {
     } finally {
       save.mockRestore();
     }
-    expect(recognition).toHaveAccessibleDescription("Could not save the setting. Browser storage is unavailable.");
+    expect(recognition).toHaveAccessibleDescription(`${m.saveFailed} ${m.errorStorage}`);
     expect(speech).toHaveAccessibleDescription(/no speech models/);
     expect(model).not.toHaveAttribute("aria-describedby");
     expect(screen.getAllByRole("alert")).toHaveLength(2);
@@ -384,8 +385,8 @@ describe("voice choices", () => {
     render(() => <VoiceSettings />);
     await readyModel();
     const user = userEvent.setup();
-    const allInOne = screen.getByRole("radio", { name: "All-in-one" });
-    const stages = screen.getByRole("radio", { name: "Separate stages" });
+    const allInOne = screen.getByRole("radio", { name: m.allInOne });
+    const stages = screen.getByRole("radio", { name: m.separateStages });
     await user.tab();
     expect(stages).toHaveFocus();
     await user.keyboard("{ArrowLeft}");
@@ -395,7 +396,7 @@ describe("voice choices", () => {
     expect(JSON.parse(localStorage.getItem("gomode.voiceSetup.https://voice.example") ?? "null")).toMatchObject({
       mode: "all-in-one",
     });
-    expect(checkedValue(chips("Model"))).toBe("native");
+    expect(checkedValue(chips(m.gatewayModel))).toBe("native");
     await user.tab();
     expect(allInOne).not.toHaveFocus();
     expect(stages).not.toHaveFocus();
@@ -413,8 +414,8 @@ describe("voice choices", () => {
         }),
       );
     configureVoiceGateway("https://other.example", null);
-    await waitFor(() => expect(screen.getByRole("radio", { name: "All-in-one" })).toBeDisabled());
-    const parts = screen.getByRole("radio", { name: "Separate stages" });
+    await waitFor(() => expect(screen.getByRole("radio", { name: m.allInOne })).toBeDisabled());
+    const parts = screen.getByRole("radio", { name: m.separateStages });
     await waitFor(() => expect(parts).toBeEnabled());
     parts.focus();
     await user.keyboard("{ArrowLeft}");
@@ -572,12 +573,12 @@ describe("voice choices", () => {
     const user = userEvent.setup();
     render(() => <VoiceSettings />);
     await readyModel();
-    await user.click(screen.getByRole("radio", { name: "Separate stages" }));
-    await user.click(chip(chips("Speech"), "browser"));
-    const model = chips("Language model");
+    await user.click(screen.getByRole("radio", { name: m.separateStages }));
+    await user.click(chip(chips(m.synthesisModel), "browser"));
+    const model = chips(m.languageModel);
     expect(checkedValue(model)).toBe("remote");
     expect(model.querySelector('input[value="gemini"]')).toBeNull();
-    await user.click(chip(chips("Speech"), "gateway"));
+    await user.click(chip(chips(m.synthesisModel), "gateway"));
     expect(checkedValue(model)).toBe("remote");
   });
 
@@ -605,9 +606,9 @@ describe("voice choices", () => {
       );
     render(() => <VoiceSettings />);
     await readyModel();
-    const speaking = screen.getByRole("combobox", { name: "Speaking voice" });
+    const speaking = screen.getByRole("combobox", { name: m.speakingVoice });
     expect(speaking).toHaveValue("");
-    expect(screen.getByRole("option", { name: "Provider default" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: m.speakingVoiceDefault })).toBeInTheDocument();
     const user = userEvent.setup();
     await user.selectOptions(speaking, "Aoede");
     await user.selectOptions(speaking, "");
@@ -622,24 +623,24 @@ describe("voice choices", () => {
     const user = userEvent.setup();
     render(() => <VoiceSettings />);
     expect(checkedValue(await readyModel())).toBe("gemini");
-    await user.click(screen.getByRole("radio", { name: "Separate stages" }));
-    await user.click(chip(chips("Recognition"), "browser"));
-    await user.click(chip(chips("Speech"), "browser"));
-    await user.click(chip(chips("Language model"), "local"));
+    await user.click(screen.getByRole("radio", { name: m.separateStages }));
+    await user.click(chip(chips(m.recognition), "browser"));
+    await user.click(chip(chips(m.synthesisModel), "browser"));
+    await user.click(chip(chips(m.languageModel), "local"));
     const restored = createVoiceSession();
     await restored.loadVoiceChoices();
     expect(restored.state.setupMode).toBe("parts");
     expect(restored.state.choiceIDs.text).toBe("local");
     expect(restored.speech).toEqual({ input: "client", output: "client" });
-    await user.click(screen.getByRole("radio", { name: "All-in-one" }));
+    await user.click(screen.getByRole("radio", { name: m.allInOne }));
     expect(checkedValue(await readyModel())).toBe("gemini");
-    await user.click(screen.getByRole("radio", { name: "Separate stages" }));
+    await user.click(screen.getByRole("radio", { name: m.separateStages }));
     expect(checkedValue(await readyModel())).toBe("local");
     configureVoiceGateway("https://other.example", null);
-    await waitFor(() => expect(checkedValue(chips("Model"))).toBe("gemini"));
+    await waitFor(() => expect(checkedValue(chips(m.gatewayModel))).toBe("gemini"));
     configureVoiceGateway("https://voice.example", null);
-    await waitFor(() => expect(checkedValue(chips("Language model"))).toBe("local"));
-    expect(screen.getAllByRole("radiogroup", { name: "Language model" })).toHaveLength(1);
+    await waitFor(() => expect(checkedValue(chips(m.languageModel))).toBe("local"));
+    expect(screen.getAllByRole("radiogroup", { name: m.languageModel })).toHaveLength(1);
     restored.disconnect();
   });
 
@@ -665,22 +666,22 @@ describe("voice choices", () => {
       );
     render(() => <VoiceSettings />);
     expect(checkedValue(await readyModel())).toBe("local");
-    expect(screen.getAllByRole("radiogroup", { name: "Language model" })).toHaveLength(1);
+    expect(screen.getAllByRole("radiogroup", { name: m.languageModel })).toHaveLength(1);
   });
 
   it("saves native, parts-provider and browser voices independently", async () => {
     render(() => <VoiceSettings />);
     await readyModel();
     const user = userEvent.setup();
-    const speaking = () => screen.getByRole("combobox", { name: "Speaking voice" });
+    const speaking = () => screen.getByRole("combobox", { name: m.speakingVoice });
     await user.selectOptions(speaking(), "Aoede");
     const restored = createVoiceSession();
     await restored.loadVoiceChoices();
     expect(restored.state.voiceName).toBe("Aoede");
-    await user.click(screen.getByRole("radio", { name: "Separate stages" }));
+    await user.click(screen.getByRole("radio", { name: m.separateStages }));
     expect(speaking()).toHaveValue("");
     await user.selectOptions(speaking(), "Leda");
-    await user.click(screen.getByRole("radio", { name: "All-in-one" }));
+    await user.click(screen.getByRole("radio", { name: m.allInOne }));
     expect(speaking()).toHaveValue("Aoede");
     configureVoiceGateway("https://other.example", null);
     await readyModel();
@@ -688,14 +689,14 @@ describe("voice choices", () => {
     configureVoiceGateway("https://voice.example", null);
     await readyModel();
     expect(speaking()).toHaveValue("Aoede");
-    await user.click(screen.getByRole("radio", { name: "Separate stages" }));
-    await user.click(chip(chips("Recognition"), "browser"));
-    await user.click(chip(chips("Speech"), "browser"));
+    await user.click(screen.getByRole("radio", { name: m.separateStages }));
+    await user.click(chip(chips(m.recognition), "browser"));
+    await user.click(chip(chips(m.synthesisModel), "browser"));
     expect(speaking()).toHaveValue("");
-    expect(screen.getByRole("option", { name: "Browser default" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: m.browserVoiceDefault })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Aoede" })).not.toBeInTheDocument();
-    await user.click(chip(chips("Recognition"), "gateway"));
-    await user.click(chip(chips("Speech"), "gateway"));
+    await user.click(chip(chips(m.recognition), "gateway"));
+    await user.click(chip(chips(m.synthesisModel), "gateway"));
     expect(speaking()).toHaveValue("Leda");
     voiceSession.setState((s) => ({ ...s, connectStatus: { key: "settingUpWebRTC", detail: null } }));
     expect(speaking()).toBeDisabled();
@@ -727,19 +728,19 @@ describe("voice choices", () => {
     const user = userEvent.setup();
     render(() => <VoiceSettings />);
     await readyModel();
-    await user.click(screen.getByRole("radio", { name: "Separate stages" }));
+    await user.click(screen.getByRole("radio", { name: m.separateStages }));
     const options = () =>
-      [...screen.getByRole("combobox", { name: "Speaking voice" }).querySelectorAll("option")].map((o) => o.value);
+      [...screen.getByRole("combobox", { name: m.speakingVoice }).querySelectorAll("option")].map((o) => o.value);
     // The default option names the voice the gateway uses in this language.
     const defaultLabel = () =>
-      screen.getByRole("combobox", { name: "Speaking voice" }).querySelector("option")?.textContent;
+      screen.getByRole("combobox", { name: m.speakingVoice }).querySelector("option")?.textContent;
     // A voice without a language speaks every one.
     expect(options()).toEqual(["", "Luna", "Narrator"]);
     expect(defaultLabel()).toBe("Default (Luna)");
     voiceSession.selectLanguage("fr-CA");
     expect(options()).toEqual(["", "French", "FrenchWaiter", "Narrator"]);
     expect(defaultLabel()).toBe("Default (French)");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Speaking voice" }), "FrenchWaiter");
+    await user.selectOptions(screen.getByRole("combobox", { name: m.speakingVoice }), "FrenchWaiter");
     expect(localStorage.getItem('gomode.synthesisVoice.["https://voice.example","tts-a"]')).toBe("FrenchWaiter");
     expect(voiceSession.state.voiceName).toBe("FrenchWaiter");
     // The saved French voice does not speak English; English sessions use the default.
@@ -747,8 +748,8 @@ describe("voice choices", () => {
     expect(options()).toEqual(["", "Luna", "Narrator"]);
     expect(voiceSession.state.voiceName).toBe("");
     // A synthesis model without voices offers no picker.
-    await user.click(chip(chips("Speech"), "model:tts-b"));
-    expect(screen.queryByRole("combobox", { name: "Speaking voice" })).toBeNull();
+    await user.click(chip(chips(m.synthesisModel), "model:tts-b"));
+    expect(screen.queryByRole("combobox", { name: m.speakingVoice })).toBeNull();
   });
 
   it("recovers failed speaking-voice reads and shows the default for a withdrawn saved voice", async () => {
@@ -767,16 +768,16 @@ describe("voice choices", () => {
     try {
       render(() => <VoiceSettings />);
       await readyModel();
-      expect(screen.getByRole("combobox", { name: "Speaking voice" })).toBeDisabled();
-      expect(screen.getByRole("combobox", { name: "Speaking voice" })).toHaveAccessibleDescription(
-        "Could not read the saved speaking voice. Browser storage is unavailable.",
+      expect(screen.getByRole("combobox", { name: m.speakingVoice })).toBeDisabled();
+      expect(screen.getByRole("combobox", { name: m.speakingVoice })).toHaveAccessibleDescription(
+        `${m.speakingVoiceFailed} ${m.errorStorage}`,
       );
       await voiceSession.connect();
       expect(voiceSession.issues.problem("voiceName")?.action).toBe("speakingVoiceFailed");
       load.mockRestore();
-      await userEvent.setup().click(screen.getByRole("button", { name: "Retry loading voice choices" }));
-      await waitFor(() => expect(screen.getByRole("combobox", { name: "Speaking voice" })).toBeEnabled());
-      const speaking = screen.getByRole("combobox", { name: "Speaking voice" });
+      await userEvent.setup().click(screen.getByRole("button", { name: m.choicesRetry }));
+      await waitFor(() => expect(screen.getByRole("combobox", { name: m.speakingVoice })).toBeEnabled());
+      const speaking = screen.getByRole("combobox", { name: m.speakingVoice });
       expect(speaking).toHaveValue("");
       expect(speaking).not.toHaveAttribute("aria-describedby");
       expect(localStorage.getItem(key)).toBe("Retired");
@@ -797,11 +798,11 @@ describe("voice choices", () => {
       throw new DOMException("Voice write failed", "QuotaExceededError");
     });
     try {
-      await userEvent.setup().selectOptions(screen.getByRole("combobox", { name: "Speaking voice" }), "Aoede");
+      await userEvent.setup().selectOptions(screen.getByRole("combobox", { name: m.speakingVoice }), "Aoede");
       expect(voiceSession.state.voiceName).toBe("");
-      expect(screen.getByRole("combobox", { name: "Speaking voice" })).toHaveValue("");
-      expect(screen.getByRole("combobox", { name: "Speaking voice" })).toHaveAccessibleDescription(
-        "Could not save the setting. Browser storage is unavailable.",
+      expect(screen.getByRole("combobox", { name: m.speakingVoice })).toHaveValue("");
+      expect(screen.getByRole("combobox", { name: m.speakingVoice })).toHaveAccessibleDescription(
+        `${m.saveFailed} ${m.errorStorage}`,
       );
     } finally {
       save.mockRestore();
@@ -821,9 +822,9 @@ describe("voice choices", () => {
       );
     render(() => <VoiceSettings />);
     const choice = await readyModel();
-    expect(screen.queryByRole("combobox", { name: "Speaking voice" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: m.speakingVoice })).not.toBeInTheDocument();
     await userEvent.setup().click(chip(choice, "other"));
-    expect(screen.queryByRole("combobox", { name: "Speaking voice" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: m.speakingVoice })).not.toBeInTheDocument();
     expect(voiceSession.state.voiceName).toBe("");
   });
 
@@ -853,7 +854,7 @@ describe("voice choices", () => {
     const user = userEvent.setup();
     render(() => <VoiceSettings />);
     expect(checkedValue(await readyModel())).toBe("gemini");
-    await user.click(screen.getByRole("radio", { name: "Separate stages" }));
+    await user.click(screen.getByRole("radio", { name: m.separateStages }));
     expect(checkedValue(await readyModel())).toBe("remote");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(localStorage.getItem("gomode.voiceChoice.https://voice.example.text")).toBe("removed");
@@ -868,23 +869,21 @@ describe("voice choices", () => {
     });
     globalThis.fetch = () => discovery;
     render(() => <VoiceSettings />);
-    expect(screen.getByRole("status")).toHaveTextContent("Loading voice choices");
+    expect(screen.getByRole("status")).toHaveTextContent(m.choicesLoading);
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: /^(Model|Language model)$/ })).toBeNull();
-    expect(screen.getByRole("radio", { name: "Separate stages" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: m.separateStages })).toBeDisabled();
     rejectRequest(new TypeError("Failed to fetch"));
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent("Could not load voice choices. Check your connection."),
-    );
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(`${m.choicesFailed} ${m.errorNetwork}`));
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: /^(Model|Language model)$/ })).toBeNull();
     // The cause and its retry share one line in place of the pickers.
     expect(screen.getByRole("alert").parentElement).toContainElement(
-      screen.getByRole("button", { name: "Retry loading voice choices" }),
+      screen.getByRole("button", { name: m.choicesRetry }),
     );
     globalThis.fetch = async () => new Response(JSON.stringify(metadata));
-    await userEvent.setup().click(screen.getByRole("button", { name: "Retry loading voice choices" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: m.choicesRetry }));
     expect(checkedValue(await readyModel())).toBe("gemini");
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -933,17 +932,13 @@ describe("voice choices", () => {
     });
     try {
       render(() => <VoiceSettings />);
-      await waitFor(() =>
-        expect(screen.getByRole("alert")).toHaveTextContent(
-          "Could not load voice choices. Browser storage is unavailable.",
-        ),
-      );
-      expect(screen.queryByRole("radiogroup", { name: "Language model" })).toBeNull();
-      expect(screen.getByRole("button", { name: "Retry loading voice choices" })).toBeEnabled();
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(`${m.choicesFailed} ${m.errorStorage}`));
+      expect(screen.queryByRole("radiogroup", { name: m.languageModel })).toBeNull();
+      expect(screen.getByRole("button", { name: m.choicesRetry })).toBeEnabled();
       await voiceSession.connect();
       expect(voiceSession.issues.problem("voiceName")?.action).toBe("speakingVoiceFailed");
       load.mockRestore();
-      await userEvent.setup().click(screen.getByRole("button", { name: "Retry loading voice choices" }));
+      await userEvent.setup().click(screen.getByRole("button", { name: m.choicesRetry }));
       const select = await readyModel();
       expect(checkedValue(select)).toBe("remote");
       expect(screen.queryByRole("alert")).toBeNull();
@@ -993,7 +988,7 @@ describe("voice choices", () => {
       throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
-      await userEvent.setup().click(screen.getByRole("radio", { name: "Separate stages" }));
+      await userEvent.setup().click(screen.getByRole("radio", { name: m.separateStages }));
       expect(checkedValue(select)).toBe("gemini");
       expect(
         JSON.stringify({
@@ -1003,15 +998,15 @@ describe("voice choices", () => {
         }),
       ).toBe(before);
       expect(localStorage.getItem("gomode.voiceSetup.https://voice.example")).toBe(stored);
-      expect(screen.getByRole("radiogroup", { name: "Voice setup" })).toHaveAccessibleDescription(
-        "Could not save the setting. Browser storage is unavailable.",
+      expect(screen.getByRole("radiogroup", { name: m.voiceSetup })).toHaveAccessibleDescription(
+        `${m.saveFailed} ${m.errorStorage}`,
       );
-      expect(screen.getByRole("radio", { name: "All-in-one" })).toBeChecked();
-      expect(screen.getByRole("radio", { name: "Separate stages" })).not.toBeChecked();
+      expect(screen.getByRole("radio", { name: m.allInOne })).toBeChecked();
+      expect(screen.getByRole("radio", { name: m.separateStages })).not.toBeChecked();
     } finally {
       save.mockRestore();
     }
-    await userEvent.setup().click(screen.getByRole("radio", { name: "Separate stages" }));
+    await userEvent.setup().click(screen.getByRole("radio", { name: m.separateStages }));
     expect(checkedValue(await readyModel())).toBe("remote");
     expect(screen.queryByRole("alert")).toBeNull();
   });

@@ -24,7 +24,7 @@ transcript uses the panel background on both platforms; assistant replies
 retain their subtle shading. Mobile web keeps scrolling available without
 visible scrollbar tracks, matching the native panel.
 
-Enable **Show usage stats** in voice settings to show conversation totals and
+Enable **Usage stats** in voice settings to show conversation totals and
 counts beside each matching assistant reply. Both displays use the same icons.
 The arrows mean input and output tokens; the cached and reasoning symbols show optional breakdowns. Hover or focus
 a browser count, or long-press an Android count, for its metric name and exact
@@ -76,7 +76,7 @@ and “Show transcript”.
 There is no separate transcript header or collapse chevron. The toggle's touch
 target stays 48 dp on Android and 44 CSS px on web.
 
-When the operator enables Show assistant reasoning, the transcript lists
+When the operator enables **Assistant reasoning**, the transcript lists
 provider reasoning as its own muted entry labelled Reasoning, ahead of the
 answer. Reasoning is never spoken or replayed as recovery context, the setting
 is off by default, and changing it applies to an active session.
@@ -188,7 +188,7 @@ add a fake earpiece choice to the browser just to match the native screenshot.
 ## On-device speech languages
 
 Android checks the selected speech language before starting voice transport.
-Missing languages offer Download language, Check language, and Voice settings.
+Missing languages offer icons for Download language, Check language, and Voice settings.
 Downloads leave voice off. Providers that cannot check support allow an explicit
 voice attempt with guidance; unsupported languages point to another language or
 Cloud voice. Android 13 and providers without download events show a pending

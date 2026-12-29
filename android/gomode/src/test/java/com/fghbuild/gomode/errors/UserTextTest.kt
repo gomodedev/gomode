@@ -26,20 +26,20 @@ class UserTextTest {
     @Test
     fun aRetryAfterWaitReadsInTheLargestWholeUnitOfTheLanguage() {
         val en = resources("en")
-        assertEquals("Too many requests. Try again in 30 seconds.", limited(30).causeText(en))
-        assertEquals("Too many requests. Try again in 2 minutes.", limited(61).causeText(en))
-        assertEquals("Too many requests. Try again in 1 hour.", limited(3_600).causeText(en))
+        assertEquals("Too many requests. Retry in 30 seconds.", limited(30).causeText(en))
+        assertEquals("Too many requests. Retry in 2 minutes.", limited(61).causeText(en))
+        assertEquals("Too many requests. Retry in 1 hour.", limited(3_600).causeText(en))
         assertEquals(
-            "Zu viele Anfragen. Versuchen Sie es in 10 Minuten erneut.",
+            "Zu viele Anfragen. In 10 Minuten wiederholen.",
             limited(600).causeText(resources("de")),
         )
-        assertEquals("Too many requests. Try again later.", ErrorDescription(ErrorCause.RATE_LIMITED).causeText(en))
+        assertEquals("Too many requests. Retry later.", ErrorDescription(ErrorCause.RATE_LIMITED).causeText(en))
     }
 
     // Go Mode has no Italian strings: the sentence and its wait both read in English.
     @Test
     fun aWaitReadsInTheStringsLanguageOnAPhoneInAnotherOne() {
-        assertEquals("Too many requests. Try again in 2 minutes.", limited(120).causeText(resources("it")))
+        assertEquals("Too many requests. Retry in 2 minutes.", limited(120).causeText(resources("it")))
     }
 
     @Test
@@ -69,7 +69,7 @@ class UserTextTest {
                 R.string.voice_gateway_reported,
                 ErrorDescription(ErrorCause.REMOTE, "llm: oom"),
             )
-        assertEquals("The voice gateway reported a problem.", reported.resolve(en))
+        assertEquals("Voice gateway problem.", reported.resolve(en))
         assertEquals("llm: oom", reported.details(en))
     }
 }

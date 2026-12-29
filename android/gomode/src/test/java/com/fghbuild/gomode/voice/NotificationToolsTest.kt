@@ -4,6 +4,8 @@ package com.fghbuild.gomode.voice
 import android.app.Notification
 import android.app.Person
 import android.service.notification.StatusBarNotification
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.notifications.statusBarNotification
 import kotlinx.serialization.json.Json
@@ -66,7 +68,10 @@ class NotificationToolsTest {
     fun saysWhenGoModeReadsNoNotifications() {
         val result = read()
         assertEquals(setOf("unavailable"), result.keys)
-        assertTrue(result.string("unavailable"), "Phone notifications" in result.string("unavailable"))
+        assertTrue(
+            result.string("unavailable"),
+            english(R.string.settings_notifications) in result.string("unavailable"),
+        )
         store.connect(emptySet(), emptyList(), {}) { "Chat" }
         assertEquals(emptyList<JsonObject>(), read().notifications())
     }
@@ -163,12 +168,12 @@ class NotificationToolsTest {
         connect(post(1, "Ana"))
         val id = read().ids().getValue("Ana")
         store.disconnect()
-        assertTrue(dismiss(id).error().contains("Phone notifications"))
+        assertTrue(dismiss(id).error().contains(english(R.string.settings_notifications)))
         connect(post(1, "Ana"))
         val again = read().ids().getValue("Ana")
         // Android refuses a listener's calls as soon as it drops the listener.
         store.connect(emptySet(), listOf(post(1, "Ana")), { throw SecurityException("unbound") }) { "Chat" }
-        assertTrue(dismiss(again).error().contains("Phone notifications"))
+        assertTrue(dismiss(again).error().contains(english(R.string.settings_notifications)))
     }
 
     @Test

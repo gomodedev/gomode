@@ -2,11 +2,9 @@
 package com.fghbuild.gomode.ui
 
 import android.content.ClipboardManager
-import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -14,16 +12,16 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import com.fghbuild.gomode.R
+import com.fghbuild.gomode.english
+import com.fghbuild.gomode.englishFailure
 import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.ErrorDescription
 import com.fghbuild.gomode.errors.ServerFailure
@@ -36,10 +34,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
-import java.io.File
-
-private val CAPTURE_DIR = File("build/shell-recovery")
 
 private const val DETAIL = "failed to connect to /192.0.2.1 (port 8765) after 10000ms"
 
@@ -59,7 +53,7 @@ class ShellRecoveryStripTest {
         composeRule.onAllNodesWithText("Voice", substring = true).assertCountEquals(1)
         composeRule
             .onNodeWithTag("gomode-shell-local-network-hint")
-            .assertTextEquals("Allow Nearby devices to reach this service on your local network.")
+            .assertTextEquals(english(R.string.local_network_hint, english(R.string.local_network_hint_action)))
             .assertHeightIsAtLeast(48.dp)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .performClick()
@@ -114,7 +108,7 @@ class ShellRecoveryStripTest {
         composeRule
             .onNodeWithTag(
                 "gomode-shell-recovery-cause",
-            ).assertTextEquals("Could not open the service. The server is unreachable.")
+            ).assertTextEquals(englishFailure(R.string.failed_open_service, ErrorCause.NETWORK))
         composeRule.onAllNodesWithText(DETAIL).assertCountEquals(0)
         composeRule.onNodeWithTag("gomode-shell-details").assertHeightIsAtLeast(48.dp).performClick()
         composeRule.onNodeWithTag("gomode-shell-details-text").assertTextEquals(DETAIL)
@@ -122,31 +116,6 @@ class ShellRecoveryStripTest {
         composeRule.waitForIdle()
         val clipboard = composeRule.activity.getSystemService(ClipboardManager::class.java)
         assertEquals(DETAIL, clipboard.primaryClip?.getItemAt(0)?.text)
-    }
-
-    // A French phone reads the action and cause from the French catalog; the raw detail stays as the server wrote it.
-    @Test
-    @Config(qualifiers = "fr")
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun aFrenchPhoneReadsTheFailureInFrench() {
-        show(failure(localNetworkHint = false), openAppSettings = true)
-        composeRule
-            .onNodeWithTag("gomode-shell-recovery-cause")
-            .assertTextEquals("Impossible d’ouvrir le service. Le serveur est injoignable.")
-        composeRule
-            .onAllNodesWithText(
-                "La voix est indisponible jusqu’à la reconnexion du service.",
-            ).assertCountEquals(1)
-        composeRule.onNodeWithTag("gomode-shell-details").assertTextContains("Détails", substring = true).performClick()
-        composeRule.onNodeWithTag("gomode-shell-details-text").assertTextEquals(DETAIL)
-        check(CAPTURE_DIR.mkdirs() || CAPTURE_DIR.isDirectory) { "Could not create the capture directory" }
-        File(CAPTURE_DIR, "recovery-fr.png").outputStream().use {
-            composeRule
-                .onRoot()
-                .captureToImage()
-                .asAndroidBitmap()
-                .compress(Bitmap.CompressFormat.PNG, 100, it)
-        }
     }
 
     // A German phone reads a server answer's request ID line in German; the code and message stay as sent.
@@ -177,9 +146,9 @@ class ShellRecoveryStripTest {
     fun theVoiceLineWaitsOnlyForACauseThatCanRecover() {
         val recovery = mutableStateOf(failure(localNetworkHint = false))
         show(recovery, openAppSettings = true)
-        composeRule.onAllNodesWithText("Voice is unavailable until the service reconnects.").assertCountEquals(1)
+        composeRule.onAllNodesWithText(english(R.string.shell_voice_unavailable_until_reconnect)).assertCountEquals(1)
         composeRule.runOnIdle { recovery.value = failureOf(ErrorCause.INCOMPATIBLE, DETAIL) }
-        composeRule.onAllNodesWithText("Voice is unavailable.").assertCountEquals(1)
+        composeRule.onAllNodesWithText(english(R.string.shell_voice_unavailable)).assertCountEquals(1)
     }
 
     // Details stays open while a retry changes the text, and closes for another cause.

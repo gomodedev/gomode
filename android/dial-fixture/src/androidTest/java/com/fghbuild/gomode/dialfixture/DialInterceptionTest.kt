@@ -9,11 +9,12 @@
 //   dialer's screen.
 // - Dial with a second server active, and dial one server's own number: each opens its page.
 // - Dial again during a call: no second session starts.
-// - Allow the microphone and enable dial-to-start through Android's own dialogs, then give the role to another app:
-//   the open settings page offers "Select Go Mode again".
+// - Turn on "Dial from your car" through Android's own dialogs, then give the role to another app: the open
+//   settings page turns the switch off and shows "Call redirection lost".
 package com.fghbuild.gomode.dialfixture
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.app.role.RoleManager
 import android.content.ComponentName
@@ -319,11 +320,11 @@ class DialInterceptionTest {
             assertUnlockedShell()
             assertSecureKeyguardShowing()
             // Settings/Glasses must not become a route to Android permission dialogs above keyguard.
-            val settings = requireNotNull(awaitFresh(By.desc("Settings")))
+            val settings = requireNotNull(awaitFresh(By.desc(appText("shell_settings"))))
             settings.click()
             device.waitForIdle()
             assertFalse(hasFresh(By.res("gomode-settings")))
-            assertFalse(hasFresh(By.desc("Manage glasses")))
+            assertFalse(hasFresh(By.desc(appText("settings_manage_glasses"))))
             assertUnlockedShell()
             val shown = browserTool("locked-normal-ui", "fixture_echo")
             assertTrue(shown.getBoolean("visible"))
@@ -331,7 +332,7 @@ class DialInterceptionTest {
             assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "locked-service-ui.png")))
             unlockFixtureKeyguard()
             assertUnlockedShell()
-            requireNotNull(awaitFresh(By.desc("Settings"))).click()
+            requireNotNull(awaitFresh(By.desc(appText("shell_settings")))).click()
             assertNotNull(awaitFresh(By.res("gomode-settings")))
             sleepUntilLocked()
             device.wakeUp()
@@ -558,24 +559,30 @@ class DialInterceptionTest {
         assertUnlockedShell()
 
         fun microphone(nextMode: String): androidx.test.uiautomator.UiObject2 {
-            awaitFresh(By.desc("Microphone mode. Next: $nextMode"))?.let { return it }
+            awaitFresh(By.desc(appText("voiceui_microphone_mode_next", appText(nextMode))))?.let { return it }
             device.dumpWindowHierarchy(File(context.getExternalFilesDir(null), "microphone-mode.xml"))
             device.takeScreenshot(File(context.getExternalFilesDir(null), "microphone-mode.png"))
             throw AssertionError("Microphone control did not offer $nextMode")
         }
-        for (nextMode in listOf("Mute once", "Muted", "Listening")) microphone(nextMode).click()
-        microphone("Mute once")
+        for (nextMode in listOf(
+            "voiceui_microphone_mute_once",
+            "voiceui_microphone_muted",
+            "voiceui_microphone_listening",
+        )) {
+            microphone(nextMode).click()
+        }
+        microphone("voiceui_microphone_mute_once")
         device.setOrientationLeft()
         try {
             assertUnlockedShell()
-            assertNotNull(awaitFresh(By.desc("End voice")))
+            assertNotNull(awaitFresh(By.desc(appText("voiceui_end_voice"))))
             assertEquals(before.getInt("rtcSetups") + 1, fixtureStats().getInt("rtcSetups"))
             endNativeVoice()
             awaitVoiceClosed()
             // Returning to normal controls must start a new manual call rather
             // than reconnecting a disposed call-owned controller.
             val manualBefore = fixtureStats()
-            requireNotNull(awaitFresh(By.desc("Connect voice assistant"))).click()
+            requireNotNull(awaitFresh(By.desc(appText("voiceui_connect")))).click()
             awaitVoice("CLOUD", manualBefore)
             endNativeVoice()
             awaitVoiceClosed()
@@ -635,6 +642,18 @@ class DialInterceptionTest {
         }.onFailure { error ->
             Log.w("DialTestDiagnostics", "Could not capture failure diagnostics for $label", error)
         }
+    }
+
+    // The fixture is its own APK without Go Mode's R class, so it looks the installed app's strings up by name.
+    @SuppressLint("DiscouragedApi")
+    private fun appText(
+        name: String,
+        vararg args: Any,
+    ): String {
+        val resources = context.packageManager.getResourcesForApplication(APP)
+        val id = resources.getIdentifier(name, "string", APP)
+        check(id != 0) { "Go Mode has no string $name" }
+        return resources.getString(id, *args)
     }
 
     private fun awaitFreshText(text: String) {
@@ -708,7 +727,7 @@ class DialInterceptionTest {
         dial(NUMBER)
         assertNotNull(
             "Native failure was not displayed",
-            awaitFresh(By.text("Service page unavailable."), timeoutMs = SETUP_TIMEOUT_S * 1_000),
+            awaitFresh(By.text(appText("call_screen_failed_service")), timeoutMs = SETUP_TIMEOUT_S * 1_000),
         )
         awaitVoiceClosed()
         assertTrue(FixtureConnectionService.connections.isEmpty())
@@ -813,8 +832,8 @@ class DialInterceptionTest {
     // Reads a fresh tree; see awaitFresh. On CI the cached voice button kept the "Cancel" description
     // of the connecting phase for 50 s, beside a fresh "Listening…" that only a connected session shows.
     private fun voiceConnected(): Boolean =
-        hasFresh(By.res("call_screen_status").text("Voice connected")) ||
-            hasFresh(By.desc("End voice"))
+        hasFresh(By.res("call_screen_status").text(appText("call_screen_connected"))) ||
+            hasFresh(By.desc(appText("voiceui_end_voice")))
 
     // Names the stage a voice start stopped at: the app's startup records and session
     // log, the fixture counters, and Telecom's record of the latest call.
@@ -869,7 +888,12 @@ class DialInterceptionTest {
         // dialog over the still-live native call surface. Dismiss only its OK button.
         findFresh(By.res("android", "button1").text("OK"))?.click()
         // The replacement call can register before the call screen or the shell's voice bar draws.
-        val end = awaitFresh(By.res("call_screen_end"), By.desc("Cancel"), By.desc("End voice"))
+        val end =
+            awaitFresh(
+                By.res("call_screen_end"),
+                By.desc(appText("voiceui_cancel")),
+                By.desc(appText("voiceui_end_voice")),
+            )
         requireNotNull(end) { "Voice End control unavailable" }.click()
     }
 

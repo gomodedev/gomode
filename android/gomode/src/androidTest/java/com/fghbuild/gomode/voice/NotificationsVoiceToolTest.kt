@@ -12,8 +12,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.VoiceSetupMode
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.notifications.ShellNotifications
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.GoModeApp
@@ -91,7 +93,11 @@ class NotificationsVoiceToolTest {
                     composeRule.onNodeWithTag("gomode-voice-connect").performClick()
                     composeRule.waitUntil(TIMEOUT_MS) { fixture.sessions.size == 1 }
                     composeRule.waitUntil(TIMEOUT_MS) {
-                        composeRule.onAllNodesWithContentDescription("End voice").fetchSemanticsNodes().isNotEmpty()
+                        composeRule
+                            .onAllNodesWithContentDescription(
+                                english(R.string.voiceui_end_voice),
+                            ).fetchSemanticsNodes()
+                            .isNotEmpty()
                     }
                     val setup = fixture.setupMessages.single()
                     val tools = setup.getJSONArray("tools")

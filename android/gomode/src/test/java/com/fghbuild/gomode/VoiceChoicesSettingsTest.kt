@@ -149,12 +149,12 @@ class VoiceChoicesSettingsTest {
                 // The speaking voice marks its current value and reports a failed save under itself.
                 // Saving one pins the setup to the model it belongs to.
                 val voice = composeRule.onNodeWithTag("gomode-speaking-voice")
-                voice.performScrollTo().assertTextContains("Provider default").performClick()
+                voice.performScrollTo().assertTextContains(english(R.string.settings_provider_default)).performClick()
                 composeRule.onNodeWithTag("gomode-speaking-voice-default").assertIsSelected()
                 composeRule.runOnIdle { store.beforeWrite = { throw IOException("Fixture write failure") } }
                 composeRule.onNodeWithTag("gomode-speaking-voice-Kore").assertIsNotSelected().performClick()
                 waitForTag("gomode-speaking-voice-save-error")
-                voice.assertTextContains("Provider default")
+                voice.assertTextContains(english(R.string.settings_provider_default))
                 assertEquals(VoiceSetupMode.FOLLOW_GATEWAY, repository.settings.value.voiceSetup.mode)
                 composeRule.runOnIdle { store.beforeWrite = {} }
                 voice.performClick()
@@ -215,9 +215,9 @@ class VoiceChoicesSettingsTest {
                 )
 
                 // Device recognition and speech: the gateway's text default runs the language model.
-                chosen("gomode-recognition").assertTextContains("Local")
+                chosen("gomode-recognition").assertTextContains(english(R.string.settings_local))
                 chosen("gomode-language-model").assertTextContains("Gateway LLM")
-                chosen("gomode-speech").assertTextContains("Local")
+                chosen("gomode-speech").assertTextContains(english(R.string.settings_local))
                 stage("gomode-device-speech-rate").assertTextContains("1×")
                 composeRule.onNodeWithTag("gomode-speaking-voice").assertDoesNotExist()
 
@@ -248,7 +248,7 @@ class VoiceChoicesSettingsTest {
                 // Off speech plays nothing, so the speaking voice and speed pickers hide.
                 pick("gomode-speech", "gomode-speech-off")
                 composeRule.waitUntil { repository.settings.value.voiceSetup.speech == SpeechOutput.OFF }
-                chosen("gomode-speech").assertTextContains("Off")
+                chosen("gomode-speech").assertTextContains(english(R.string.settings_speech_off))
                 composeRule.onNodeWithTag("gomode-speaking-voice").assertDoesNotExist()
                 composeRule.onNodeWithTag("gomode-device-speech-rate").assertDoesNotExist()
                 pick("gomode-speech", "gomode-speech-model-piper")
@@ -268,7 +268,7 @@ class VoiceChoicesSettingsTest {
                 composeRule.onNodeWithTag("gomode-recognition-model-parakeet").performScrollTo().assertIsNotEnabled()
                 saving.complete(Unit)
                 composeRule.waitUntil { repository.settings.value.voiceSetup.recognition == DEVICE }
-                chosen("gomode-recognition").assertTextContains("Local")
+                chosen("gomode-recognition").assertTextContains(english(R.string.settings_local))
                 // After a save, reselecting the current stage keeps it.
                 composeRule
                     .onNodeWithTag(
@@ -296,7 +296,7 @@ class VoiceChoicesSettingsTest {
                 composeRule.onNodeWithTag("gomode-voice-setup-separate-stages").performScrollTo().performClick()
                 composeRule.waitUntil { repository.settings.value.voiceSetup.mode == VoiceSetupMode.SEPARATE_STAGES }
                 assertEquals(separate, repository.settings.value.voiceSetup)
-                chosen("gomode-recognition").assertTextContains("Local")
+                chosen("gomode-recognition").assertTextContains(english(R.string.settings_local))
                 chosen("gomode-language-model").assertTextContains("Other LLM")
                 chosen("gomode-speech").assertTextContains("Piper")
                 assertEquals(
@@ -347,11 +347,11 @@ class VoiceChoicesSettingsTest {
 
                 chosen("gomode-language-model").assertTextContains("Gemma 4 E4B")
                 stage("gomode-model-download-status").assertExists()
-                chosen("gomode-recognition").assertTextContains("Local")
+                chosen("gomode-recognition").assertTextContains(english(R.string.settings_local))
                 composeRule.onNodeWithTag("gomode-recognition-device").performScrollTo().assertIsSelected()
                 composeRule.onNodeWithTag("gomode-recognition-model-whisper").performScrollTo().assertIsNotEnabled()
                 composeRule.onNodeWithTag("gomode-recognition-device").performScrollTo().performClick()
-                chosen("gomode-speech").assertTextContains("Local")
+                chosen("gomode-speech").assertTextContains(english(R.string.settings_local))
                 composeRule.onNodeWithTag("gomode-speech-model-piper").performScrollTo().assertIsNotEnabled()
                 composeRule.onNodeWithTag("gomode-speech-device").performScrollTo().performClick()
                 stage("gomode-device-speech-rate").assertIsEnabled()
@@ -441,7 +441,7 @@ class VoiceChoicesSettingsTest {
                 show(repository, shown = { shown.value })
                 waitForTag("gomode-voice-choices-retry")
                 chosen("gomode-language-model").assertTextContains("Gemma 4 E2B")
-                chosen("gomode-recognition").assertTextContains("Local")
+                chosen("gomode-recognition").assertTextContains(english(R.string.settings_local))
 
                 // A gateway language model needs the catalog, so the failure replaces the pickers.
                 repository.updateSavedVoiceSetup(null) {
@@ -479,7 +479,7 @@ class VoiceChoicesSettingsTest {
                 waitForTag("gomode-recognition-error")
                 stage(
                     "gomode-recognition-error",
-                ).assertTextContains("Could not save the recognition.", substring = true)
+                ).assertTextContains(english(R.string.failed_save_recognition), substring = true)
                 composeRule.onNodeWithTag("gomode-speech-error").assertDoesNotExist()
                 // The voice panel lists the field's problem only while settings are closed.
                 val issues = (RuntimeEnvironment.getApplication() as GoModeApplication).voiceIssues
@@ -606,7 +606,7 @@ class VoiceChoicesSettingsTest {
             composeRule
                 .onNodeWithTag(
                     "gomode-voice-choice-error",
-                ).assertTextEquals("Could not load voice choices. This service offers no voice.")
+                ).assertTextEquals(englishFailure(R.string.failed_load_voice_choices, ErrorCause.NO_VOICE))
             composeRule.onNodeWithTag("gomode-voice-choices-retry").assertDoesNotExist()
             composeRule.onNodeWithTag("gomode-voice-choice-details").assertDoesNotExist()
         }
@@ -630,13 +630,13 @@ class VoiceChoicesSettingsTest {
                 composeRule
                     .onNodeWithTag("gomode-voice-choice-error")
                     .assertTextEquals(
-                        "Could not load voice choices. This service does not work with this version of Go Mode.",
+                        englishFailure(R.string.failed_load_voice_choices, ErrorCause.INCOMPATIBLE),
                     )
                 composeRule.onNodeWithTag("gomode-voice-choices-retry").assertExists()
                 composeRule.onNodeWithTag("gomode-voice-choice-details").performScrollTo().performClick()
                 composeRule
                     .onNodeWithTag("gomode-voice-choice-details-text")
-                    .assertTextEquals("The voice gateway sent invalid voice choices.")
+                    .assertTextEquals(english(R.string.voice_setup_invalid_choices))
             }
         }
 

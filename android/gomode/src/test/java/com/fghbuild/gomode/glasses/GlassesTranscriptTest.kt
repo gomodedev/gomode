@@ -7,6 +7,8 @@ import com.fghbuild.eveng2.G2Display
 import com.fghbuild.eveng2.G2TextPage
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.VOICE_LISTENING_TEXT
+import com.fghbuild.gomode.english
+import com.fghbuild.gomode.englishFailure
 import com.fghbuild.gomode.englishResources
 import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.ErrorDescription
@@ -156,17 +158,21 @@ class GlassesTranscriptTest {
         val conversation = active(EARLIER)
         for ((state, status) in listOf(
             conversation to LISTENING,
-            conversation.copy(microphoneMode = MicrophoneMode.MUTED) to GlassesStatus("Muted", R.drawable.ic_mic_off),
+            conversation.copy(microphoneMode = MicrophoneMode.MUTED) to
+                GlassesStatus(english(R.string.voice_activity_muted), R.drawable.ic_mic_off),
             conversation.copy(turnState = TurnState.Transcribing) to
-                GlassesStatus("Transcribing…", R.drawable.ic_subtitles),
-            conversation.copy(turnState = TurnState.Thinking) to GlassesStatus("Thinking…", R.drawable.ic_psychology),
-            conversation.copy(activeTool = "search") to GlassesStatus("Calling tool: search…", R.drawable.ic_build),
-            conversation.copy(speaking = true) to GlassesStatus("Speaking…", R.drawable.ic_volume_up),
+                GlassesStatus(english(R.string.voice_activity_transcribing), R.drawable.ic_subtitles),
+            conversation.copy(turnState = TurnState.Thinking) to
+                GlassesStatus(english(R.string.voice_activity_thinking), R.drawable.ic_psychology),
+            conversation.copy(activeTool = "search") to
+                GlassesStatus(english(R.string.voice_activity_calling_tool, "search"), R.drawable.ic_build),
+            conversation.copy(speaking = true) to
+                GlassesStatus(english(R.string.voice_activity_speaking), R.drawable.ic_volume_up),
             conversation.copy(
                 connected = false,
                 connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting)),
             ) to
-                GlassesStatus("Connecting…", R.drawable.ic_cached),
+                GlassesStatus(english(R.string.voice_status_connecting), R.drawable.ic_cached),
         )) {
             for (screen in listOf(HALO, G2, FACECLAW)) {
                 assertEquals(
@@ -253,7 +259,7 @@ class GlassesTranscriptTest {
         val frame = glassesVoiceText(active(exchange(QUESTION, REPLY)), englishResources, true, HALO, null)
         val text = frame.text
         assertTrue(text, text.startsWith("…") && text.endsWith("Monday morning."))
-        assertFalse(text, text.contains("You:") || text.contains('\n'))
+        assertFalse(text, text.contains(english(R.string.voiceui_transcript_you)) || text.contains('\n'))
         assertTrue(text, HALO.showsWhole(frame))
         // The cut starts at a word.
         assertTrue(text, REPLY.contains(" " + text.removePrefix("…")))
@@ -313,7 +319,12 @@ class GlassesTranscriptTest {
         val reply = List(4) { REPLY }.joinToString(" ")
         val frame = glassesVoiceText(active(exchange(QUESTION, reply)), englishResources, true, G2, null)
         val text = frame.text
-        assertTrue(text, text.startsWith("…") && text.endsWith("Monday morning.") && !text.contains("You:"))
+        assertTrue(
+            text,
+            text.startsWith("…") &&
+                text.endsWith("Monday morning.") &&
+                !text.contains(english(R.string.voiceui_transcript_you)),
+        )
         assertTrue(text, text.length > 2 * REPLY.length)
         assertTrue(text, G2_FIT.fits(frame.shownText))
     }
@@ -342,7 +353,7 @@ class GlassesTranscriptTest {
             advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
             runCurrent()
             assertEquals(3, frames.size)
-            assertFalse(frames[0], frames[0].contains("You:"))
+            assertFalse(frames[0], frames[0].contains(english(R.string.voiceui_transcript_you)))
             assertEquals("You: What time is it?\nIt is noon.\nYou: $QUESTION\n$REPLY\n$VOICE_LISTENING_TEXT", frames[1])
             assertEquals("", frames[2])
         }
@@ -406,7 +417,7 @@ class GlassesTranscriptTest {
             assertEquals(
                 listOf(
                     VOICE_LISTENING_TEXT,
-                    "Muted",
+                    english(R.string.voice_activity_muted),
                     VOICE_LISTENING_TEXT,
                     "You: Hello\n$VOICE_LISTENING_TEXT",
                     VOICE_LISTENING_TEXT,
@@ -432,8 +443,13 @@ class GlassesTranscriptTest {
             }
             val conversation = "You: What time is it?\nIt is noon.\n"
             assertEquals(
-                listOf(VOICE_LISTENING_TEXT, "Thinking…", "Calling tool: search…", "Speaking…", VOICE_LISTENING_TEXT)
-                    .map { conversation + it },
+                listOf(
+                    VOICE_LISTENING_TEXT,
+                    english(R.string.voice_activity_thinking),
+                    english(R.string.voice_activity_calling_tool, "search"),
+                    english(R.string.voice_activity_speaking),
+                    VOICE_LISTENING_TEXT,
+                ).map { conversation + it },
                 frames,
             )
         }
@@ -488,7 +504,7 @@ class GlassesTranscriptTest {
             val frames = follow(voice)
             advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
             runCurrent()
-            assertEquals(listOf("Muted"), frames)
+            assertEquals(listOf(english(R.string.voice_activity_muted)), frames)
         }
 
     @Test
@@ -777,7 +793,10 @@ class GlassesTranscriptTest {
             runCurrent()
             issues.resolve(VoiceIssueKey.CONNECTION, VoiceIssueKey.AUDIO_ROUTE)
             runCurrent()
-            assertEquals(listOf("Could not reach the voice gateway.", "Could not switch the audio device."), shown)
+            assertEquals(
+                listOf(english(R.string.voice_gateway_unreachable), english(R.string.voice_audio_switch_failed)),
+                shown,
+            )
         }
 
     @Test
@@ -790,7 +809,10 @@ class GlassesTranscriptTest {
             runCurrent()
             issues.raise(VoiceIssueKey.CONNECTION, userText(R.string.voice_gateway_unreachable))
             runCurrent()
-            assertEquals(listOf("Could not reach the voice gateway.", "Could not reach the voice gateway."), shown)
+            assertEquals(
+                listOf(english(R.string.voice_gateway_unreachable), english(R.string.voice_gateway_unreachable)),
+                shown,
+            )
             assertEquals(1, issues.state.value.entries.size)
         }
 
@@ -809,7 +831,7 @@ class GlassesTranscriptTest {
             assertEquals(emptyList<String>(), shown)
             hide()
             runCurrent()
-            assertEquals(listOf("Could not save the speech output. Storage on this phone is unavailable."), shown)
+            assertEquals(listOf(englishFailure(R.string.failed_save_speech, ErrorCause.STORAGE)), shown)
         }
 
     // A notice replaces the one before it, so problems gained in one change share one.
@@ -833,7 +855,7 @@ class GlassesTranscriptTest {
             runCurrent()
             assertEquals(
                 listOf(
-                    "Could not save the speech output. Storage on this phone is unavailable.\nCould not save the recognition. Storage on this phone is unavailable.",
+                    "Speech output not saved. Phone storage unavailable.\nRecognition not saved. Phone storage unavailable.",
                 ),
                 shown,
             )
@@ -854,7 +876,7 @@ class GlassesTranscriptTest {
             runCurrent()
             hide()
             runCurrent()
-            assertEquals(listOf("Could not save the speech output. Storage on this phone is unavailable."), shown)
+            assertEquals(listOf(englishFailure(R.string.failed_save_speech, ErrorCause.STORAGE)), shown)
         }
 
     @Test
@@ -868,7 +890,7 @@ class GlassesTranscriptTest {
             runCurrent()
             issues.raise(VoiceIssueKey.CALL_AUDIO_ROUTE, userText(R.string.voice_audio_switch_failed))
             runCurrent()
-            assertEquals(listOf("Could not switch the audio device."), shown)
+            assertEquals(listOf(english(R.string.voice_audio_switch_failed)), shown)
         }
 
     @Test

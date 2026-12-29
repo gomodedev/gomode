@@ -14,8 +14,10 @@ import com.fghbuild.eveng2.G2Pair
 import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.eveng2.testing.fakeG2Scanner
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.testing.FakeHaloTransport
@@ -80,7 +82,7 @@ class BackgroundGlassesLinkTest {
             assertTrue(owner.state.value.link is GlassesLink.Connected)
 
             notice.actions
-                .single { it.title == "Disconnect" }
+                .single { it.title == english(R.string.glasses_disconnect) }
                 .actionIntent
                 .send()
             waitFor("the link ends") { owner.state.value.link == GlassesLink.Disconnected }

@@ -11,6 +11,7 @@ import { fakeSynthesis, installBrowserSpeech } from "../tests/browser-speech";
 import { allDisabled, checkedValue, chip, chips } from "../tests/chips";
 import VoiceSettings from "./VoiceSettings";
 import { voiceSession } from "./VoiceSession";
+import { defaultVoiceMessages as m } from "./VoiceMessages";
 
 vi.spyOn(voiceSession, "loadVoiceChoices").mockResolvedValue();
 
@@ -65,9 +66,9 @@ describe("VoiceSettings", () => {
   it("saves browser speaking speed, restores it after reload, and locks it during a session", async () => {
     const user = userEvent.setup();
     render(() => <VoiceSettings />);
-    expect(screen.queryByRole("combobox", { name: "Speaking speed" })).not.toBeInTheDocument();
-    await user.click(chip(chips("Speech"), "browser"));
-    const speed = screen.getByRole("combobox", { name: "Speaking speed" });
+    expect(screen.queryByRole("combobox", { name: m.speakingSpeed })).not.toBeInTheDocument();
+    await user.click(chip(chips(m.synthesisModel), "browser"));
+    const speed = screen.getByRole("combobox", { name: m.speakingSpeed });
     expect(speed).toHaveValue("1");
     await user.selectOptions(speed, "1.5");
     expect(localStorage.getItem("gomode.browserSpeechRate")).toBe("1.5");
@@ -86,11 +87,11 @@ describe("VoiceSettings", () => {
       throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
-      const speed = screen.getByRole("combobox", { name: "Speaking speed" });
+      const speed = screen.getByRole("combobox", { name: m.speakingSpeed });
       await user.selectOptions(speed, "1.5");
       expect(speed).toHaveValue("1");
       expect(voiceSession.state.browserSpeechRate).toBe(1);
-      expect(speed).toHaveAccessibleDescription("Could not save the setting. Browser storage is unavailable.");
+      expect(speed).toHaveAccessibleDescription(`${m.saveFailed} ${m.errorStorage}`);
     } finally {
       save.mockRestore();
     }
@@ -110,7 +111,7 @@ describe("VoiceSettings", () => {
     voiceSession.selectSpeechInput("client");
     voiceSession.selectSpeechOutput("client");
     const view = render(() => <VoiceSettings />);
-    const select = screen.getByRole("combobox", { name: "Speaking voice" });
+    const select = screen.getByRole("combobox", { name: m.speakingVoice });
     expect(select).toHaveValue("");
     fakeSynthesis.voices = [{ name: "Samantha", lang: "en-US", voiceURI: "samantha" } as SpeechSynthesisVoice];
     fakeSynthesis.dispatchEvent(new Event("voiceschanged"));
@@ -120,16 +121,16 @@ describe("VoiceSettings", () => {
     expect(createVoiceSession().state.browserVoiceURI).toBe("samantha");
     view.unmount();
     render(() => <VoiceSettings />);
-    expect(screen.getByRole("combobox", { name: "Speaking voice" })).toHaveValue("samantha");
+    expect(screen.getByRole("combobox", { name: m.speakingVoice })).toHaveValue("samantha");
     // Browsers return new voice objects from every getVoices() call.
     fakeSynthesis.voices = fakeSynthesis.voices.map((voice) => ({ ...voice }) as SpeechSynthesisVoice);
     fakeSynthesis.dispatchEvent(new Event("voiceschanged"));
-    expect(screen.getByRole("combobox", { name: "Speaking voice" })).toHaveValue("samantha");
-    await user.click(chip(chips("Speech"), "model:kokoro"));
-    await user.click(chip(chips("Speech"), "browser"));
-    expect(screen.getByRole("combobox", { name: "Speaking voice" })).toHaveValue("samantha");
+    expect(screen.getByRole("combobox", { name: m.speakingVoice })).toHaveValue("samantha");
+    await user.click(chip(chips(m.synthesisModel), "model:kokoro"));
+    await user.click(chip(chips(m.synthesisModel), "browser"));
+    expect(screen.getByRole("combobox", { name: m.speakingVoice })).toHaveValue("samantha");
     voiceSession.setState((s) => ({ ...s, connected: true }));
-    expect(screen.getByRole("combobox", { name: "Speaking voice" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: m.speakingVoice })).toBeDisabled();
   });
 
   it("filters browser voices by base language across regions and catalog updates", async () => {
@@ -141,7 +142,7 @@ describe("VoiceSettings", () => {
     ] as SpeechSynthesisVoice[];
     render(() => <VoiceSettings />);
     const user = userEvent.setup();
-    const voices = () => screen.getByRole("combobox", { name: "Speaking voice" });
+    const voices = () => screen.getByRole("combobox", { name: m.speakingVoice });
     expect(screen.getByRole("option", { name: "US English (en-US)" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "UK English (en-GB)" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "French (fr-FR)" })).toBeNull();
@@ -173,7 +174,7 @@ describe("VoiceSettings", () => {
     const selected = { name: "Selected", lang: "en-US", voiceURI: "selected" } as SpeechSynthesisVoice;
     fakeSynthesis.voices = [first, selected];
     render(() => <VoiceSettings />);
-    const select = screen.getByRole("combobox", { name: "Speaking voice" });
+    const select = screen.getByRole("combobox", { name: m.speakingVoice });
     await user.selectOptions(select, "selected");
     for (const voices of [[first], [], [first, selected]]) {
       fakeSynthesis.voices = voices;
@@ -193,11 +194,11 @@ describe("VoiceSettings", () => {
       throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
-      const select = screen.getByRole("combobox", { name: "Speaking voice" });
+      const select = screen.getByRole("combobox", { name: m.speakingVoice });
       await user.selectOptions(select, "samantha");
       expect(select).toHaveValue("");
       expect(voiceSession.state.browserVoiceURI).toBe("");
-      expect(select).toHaveAccessibleDescription("Could not save the setting. Browser storage is unavailable.");
+      expect(select).toHaveAccessibleDescription(`${m.saveFailed} ${m.errorStorage}`);
     } finally {
       save.mockRestore();
     }
@@ -209,24 +210,24 @@ describe("VoiceSettings", () => {
     const user = userEvent.setup();
     const [visible, setVisible] = createSignal(true);
     const view = render(() => <VoiceSettings visible={visible()} />);
-    await user.click(screen.getByText("Credits", { exact: true }));
-    await user.click(await screen.findByRole("button", { name: "Play thinking music" }));
-    expect(screen.getByRole("button", { name: "Stop thinking music" })).toBeEnabled();
+    await user.click(screen.getByText(m.credits, { exact: true }));
+    await user.click(await screen.findByRole("button", { name: m.playMusicLabel }));
+    expect(screen.getByRole("button", { name: m.stopMusicLabel })).toBeEnabled();
     const first = FakeAudioContext.instances[0];
     if (!first) throw new Error("Preview did not create an audio context");
-    await user.click(screen.getByText("Credits", { exact: true }));
+    await user.click(screen.getByText(m.credits, { exact: true }));
     await waitFor(() => expect(first.close).toHaveBeenCalledOnce());
-    await user.click(screen.getByText("Credits", { exact: true }));
-    await user.click(await screen.findByRole("button", { name: "Play thinking music" }));
+    await user.click(screen.getByText(m.credits, { exact: true }));
+    await user.click(await screen.findByRole("button", { name: m.playMusicLabel }));
     setVisible(false);
-    expect(screen.getByRole("button", { name: "Play thinking music" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: m.playMusicLabel })).toBeDisabled();
     setVisible(true);
-    await user.click(screen.getByRole("button", { name: "Play thinking music" }));
+    await user.click(screen.getByRole("button", { name: m.playMusicLabel }));
     voiceSession.setState((s) => ({ ...s, connectStatus: { key: "settingUpWebRTC", detail: null } }));
-    expect(screen.getByRole("button", { name: "Play thinking music" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: m.playMusicLabel })).toBeDisabled();
     voiceSession.setState((s) => ({ ...s, connectStatus: null }));
-    expect(screen.getByRole("button", { name: "Play thinking music" })).toBeEnabled();
-    await user.click(screen.getByRole("button", { name: "Play thinking music" }));
+    expect(screen.getByRole("button", { name: m.playMusicLabel })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: m.playMusicLabel }));
     const last = FakeAudioContext.instances.at(-1);
     view.unmount();
     expect(last?.close).toHaveBeenCalledOnce();
@@ -244,19 +245,19 @@ describe("VoiceSettings", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const user = userEvent.setup();
     render(() => <VoiceSettings />);
-    await user.click(screen.getByText("Credits", { exact: true }));
-    await user.click(await screen.findByRole("button", { name: "Play thinking music" }));
-    expect(screen.getByText("Could not play thinking music.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Play thinking music" })).toBeEnabled();
+    await user.click(screen.getByText(m.credits, { exact: true }));
+    await user.click(await screen.findByRole("button", { name: m.playMusicLabel }));
+    expect(screen.getByText(m.musicPlaybackError)).toBeVisible();
+    expect(screen.getByRole("button", { name: m.playMusicLabel })).toBeEnabled();
     expect(warn).toHaveBeenCalledExactlyOnceWith("Could not play thinking audio", expect.any(Error));
   });
   it("saves recognition and speech output independently and locks both during sessions", async () => {
     const user = userEvent.setup();
     render(() => <VoiceSettings />);
-    const input = chips("Recognition");
-    const output = chips("Speech");
+    const input = chips(m.recognition);
+    const output = chips(m.synthesisModel);
     expect(input).not.toHaveAttribute("aria-describedby");
-    expect(screen.queryByText(/vendor's cloud service/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/vendor’s cloud/)).not.toBeInTheDocument();
     await user.click(chip(output, "browser"));
     expect(voiceSession.speech).toEqual({ input: "gateway", output: "client" });
     expect(JSON.parse(localStorage.getItem(`gomode.voiceSetup.${window.location.origin}`) ?? "null")).toMatchObject({
@@ -265,7 +266,7 @@ describe("VoiceSettings", () => {
     });
     await user.click(chip(input, "browser"));
     expect(voiceSession.speech).toEqual({ input: "client", output: "client" });
-    expect(input).toHaveAccessibleDescription(/cloud service/);
+    expect(input).toHaveAccessibleDescription(/vendor’s cloud/);
     voiceSession.setState((s) => ({ ...s, connected: true }));
     expect(allDisabled(input)).toBe(true);
     expect(allDisabled(output)).toBe(true);
@@ -274,15 +275,15 @@ describe("VoiceSettings", () => {
   it("saves speech output off as client output that plays nothing", async () => {
     const user = userEvent.setup();
     render(() => <VoiceSettings />);
-    await user.click(chip(chips("Speech"), "off"));
+    await user.click(chip(chips(m.synthesisModel), "off"));
     expect(voiceSession.speech).toEqual({ input: "gateway", output: "client" });
     expect(voiceSession.state.speechOff).toBe(true);
-    expect(chips("Speech")).toHaveAccessibleDescription("Replies show in the transcript. No sound plays.");
+    expect(chips(m.synthesisModel)).toHaveAccessibleDescription(m.speechOffHint);
     expect(JSON.parse(localStorage.getItem(`gomode.voiceSetup.${window.location.origin}`) ?? "null")).toMatchObject({
       partsOutput: "off",
     });
     expect(createVoiceSession().state.speechOff).toBe(true);
-    await user.click(chip(chips("Speech"), "browser"));
+    await user.click(chip(chips(m.synthesisModel), "browser"));
     expect(voiceSession.state.speechOff).toBe(false);
   });
 
@@ -301,30 +302,30 @@ describe("VoiceSettings", () => {
 
   it("explains locked voice controls once while display switches stay editable", () => {
     render(() => <VoiceSettings />);
-    const notice = "End the voice session to change voice settings.";
+    const notice = m.endSessionToChange;
     expect(screen.queryByText(notice)).toBeNull();
     voiceSession.setState((s) => ({ ...s, connected: true }));
     expect(screen.getAllByText(notice)).toHaveLength(1);
     for (const radio of screen.getAllByRole("radio")) expect(radio).toBeDisabled();
     for (const select of screen.queryAllByRole("combobox")) expect(select).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: "Voice language" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: m.voiceLanguage })).toBeDisabled();
     for (const toggle of screen.getAllByRole("switch")) expect(toggle).toBeEnabled();
-    expect(screen.getByRole("heading", { name: "Voice" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Display" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: m.voiceSection })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: m.displaySection })).toBeInTheDocument();
   });
 
   it("toggles a display switch from anywhere on its row", async () => {
     const user = userEvent.setup();
     render(() => <VoiceSettings />);
-    await user.click(screen.getByText("Show usage stats"));
-    expect(screen.getByRole("switch", { name: "Show usage stats" })).toBeChecked();
+    await user.click(screen.getByText(m.showUsageStats));
+    expect(screen.getByRole("switch", { name: m.showUsageStats })).toBeChecked();
     expect(voiceSession.state.showUsageStats).toBe(true);
   });
 
   it("shows assistant reasoning only after the operator enables it", async () => {
     const user = userEvent.setup();
     render(() => <VoiceSettings />);
-    const toggle = screen.getByRole("switch", { name: "Show assistant reasoning" });
+    const toggle = screen.getByRole("switch", { name: m.showReasoning });
     expect(toggle).not.toBeChecked();
     await user.click(toggle);
     expect(toggle).toBeChecked();
@@ -339,7 +340,7 @@ describe("VoiceSettings", () => {
   it("saves usage visibility and keeps it editable during a call", async () => {
     const user = userEvent.setup();
     render(() => <VoiceSettings />);
-    const toggle = screen.getByRole("switch", { name: "Show usage stats" });
+    const toggle = screen.getByRole("switch", { name: m.showUsageStats });
     expect(toggle).not.toBeChecked();
     await user.click(toggle);
     expect(toggle).toBeChecked();
@@ -438,7 +439,7 @@ describe("VoiceSettings", () => {
     fireEvent.pointerUp(document.body);
     expect(screen.queryByRole("alert")).toBeNull();
     vi.advanceTimersByTime(0);
-    expect(input).toHaveAccessibleDescription("Specify a language tag, such as en-US.");
+    expect(input).toHaveAccessibleDescription(m.languageTagInvalid);
     expect(input).toHaveAttribute("aria-invalid", "true");
   });
 
@@ -448,7 +449,7 @@ describe("VoiceSettings", () => {
     const input = screen.getByRole("textbox");
     fireEvent.input(input, { target: { value: "en_US" } });
     vi.advanceTimersByTime(1000);
-    expect(input).toHaveAccessibleDescription("Specify a language tag, such as en-US.");
+    expect(input).toHaveAccessibleDescription(m.languageTagInvalid);
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(voiceSession.state.languageTag).toBe("en-US");
     fireEvent.input(input, { target: { value: "de-DE" } });
@@ -489,9 +490,7 @@ describe("VoiceSettings", () => {
       render(() => <VoiceSettings />);
       fireEvent.input(screen.getByRole("textbox"), { target: { value: "fr-CA" } });
       vi.advanceTimersByTime(1000);
-      expect(screen.getByRole("textbox")).toHaveAccessibleDescription(
-        "Could not save the setting. Browser storage is unavailable.",
-      );
+      expect(screen.getByRole("textbox")).toHaveAccessibleDescription(`${m.saveFailed} ${m.errorStorage}`);
       expect(voiceSession.state.languageTag).toBe("en-US");
     } finally {
       save.mockRestore();
@@ -505,12 +504,10 @@ describe("VoiceSettings", () => {
     try {
       const user = userEvent.setup();
       render(() => <VoiceSettings />);
-      const toggle = screen.getByRole("switch", { name: "Show assistant reasoning" });
+      const toggle = screen.getByRole("switch", { name: m.showReasoning });
       await user.click(toggle);
       expect(toggle).not.toBeChecked();
-      expect(toggle).toHaveAccessibleDescription(
-        "Could not save the reasoning preference. Browser storage is unavailable.",
-      );
+      expect(toggle).toHaveAccessibleDescription(`${m.reasoningSaveFailed} ${m.errorStorage}`);
       expect(voiceSession.state.showReasoning).toBe(false);
     } finally {
       save.mockRestore();
@@ -524,12 +521,10 @@ describe("VoiceSettings", () => {
     try {
       const user = userEvent.setup();
       render(() => <VoiceSettings />);
-      const toggle = screen.getByRole("switch", { name: "Show usage stats" });
+      const toggle = screen.getByRole("switch", { name: m.showUsageStats });
       await user.click(toggle);
       expect(toggle).not.toBeChecked();
-      expect(toggle).toHaveAccessibleDescription(
-        "Could not save the usage preference. Browser storage is unavailable.",
-      );
+      expect(toggle).toHaveAccessibleDescription(`${m.usageSaveFailed} ${m.errorStorage}`);
       expect(voiceSession.state.showUsageStats).toBe(false);
     } finally {
       save.mockRestore();
@@ -545,11 +540,9 @@ describe("VoiceSettings", () => {
       const user = userEvent.setup();
       const listed = () => voiceSession.issues.listed().map((issue) => issue.key);
       const view = render(() => <VoiceSettings visible={visible()} />);
-      const toggle = screen.getByRole("switch", { name: "Show usage stats" });
+      const toggle = screen.getByRole("switch", { name: m.showUsageStats });
       await user.click(toggle);
-      expect(toggle).toHaveAccessibleDescription(
-        "Could not save the usage preference. Browser storage is unavailable.",
-      );
+      expect(toggle).toHaveAccessibleDescription(`${m.usageSaveFailed} ${m.errorStorage}`);
       expect(voiceSession.issues.problem("save.showUsageStats")).not.toBeNull();
       expect(listed()).toEqual([]);
       setVisible(false);
@@ -580,11 +573,9 @@ describe("VoiceSettings", () => {
       throw new DOMException("Storage unavailable", "QuotaExceededError");
     });
     try {
-      await user.click(chip(chips("Speech"), "browser"));
-      expect(chips("Speech")).toHaveAccessibleDescription(
-        "Could not save the setting. Browser storage is unavailable.",
-      );
-      expect(checkedValue(chips("Speech"))).toBe("model:kokoro");
+      await user.click(chip(chips(m.synthesisModel), "browser"));
+      expect(chips(m.synthesisModel)).toHaveAccessibleDescription(`${m.saveFailed} ${m.errorStorage}`);
+      expect(checkedValue(chips(m.synthesisModel))).toBe("model:kokoro");
       expect(voiceSession.speech).toEqual({ input: "gateway", output: "gateway" });
     } finally {
       save.mockRestore();
@@ -595,12 +586,12 @@ describe("VoiceSettings", () => {
     Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Firefox/150" });
     const user = userEvent.setup();
     render(() => <VoiceSettings />);
-    const input = chips("Recognition");
-    const output = chips("Speech");
+    const input = chips(m.recognition);
+    const output = chips(m.synthesisModel);
     expect(chip(input, "browser")).toBeDisabled();
     expect(chip(output, "browser")).toBeEnabled();
     await user.click(chip(output, "browser"));
-    expect(screen.getByRole("combobox", { name: "Speaking speed" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: m.speakingSpeed })).toBeInTheDocument();
     expect(voiceSession.speech).toEqual({ input: "gateway", output: "client" });
   });
 
@@ -608,8 +599,8 @@ describe("VoiceSettings", () => {
     Reflect.deleteProperty(window, "speechSynthesis");
     const user = userEvent.setup();
     render(() => <VoiceSettings />);
-    expect(chip(chips("Speech"), "browser")).toBeDisabled();
-    await user.click(chip(chips("Recognition"), "browser"));
+    expect(chip(chips(m.synthesisModel), "browser")).toBeDisabled();
+    await user.click(chip(chips(m.recognition), "browser"));
     expect(voiceSession.speech).toEqual({ input: "client", output: "gateway" });
   });
 });

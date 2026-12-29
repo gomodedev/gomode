@@ -18,7 +18,6 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `src/main/java/com/fghbuild/gomode/ui/AGENTS_INDEX.md`: Compose UI: app root, native settings, glasses screens, WebView shell, frontend preparation, theme
 - `src/main/java/com/fghbuild/gomode/voice/AGENTS_INDEX.md`: Voice sessions, gateway control, device speech, local LLM models, dialing, tools, microphone, audio cues
 - `src/test/java/com/fghbuild/gomode/CoroutineDumpConfigurer.kt`: Lets a Robolectric test's runTest timeout print every live coroutine and where it suspended.
-- `src/test/java/com/fghbuild/gomode/EnglishText.kt`: Resolves UserText in the unit tests' default English resources, for assertions on what users read.
 - `src/test/java/com/fghbuild/gomode/LoadTolerantComposeRule.kt`: Robolectric Compose rule whose wall-time waits tolerate a starved host.
 - `src/test/java/com/fghbuild/gomode/ModelDownloadUiTest.kt`: Exercises model download controls, recovery and active-voice guards with controlled installation state.
 - `src/test/java/com/fghbuild/gomode/VoiceChoicesSettingsTest.kt`: Exercises the gateway voice setup: discovery, each stage combination, the on-device constraint, and errors.

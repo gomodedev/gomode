@@ -8,9 +8,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -28,8 +25,10 @@ import com.fghbuild.eveng2.G2Side
 import com.fghbuild.eveng2.testing.FakeG2Firmware
 import com.fghbuild.eveng2.testing.fakeG2Scanner
 import com.fghbuild.gomode.GREETING
+import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
+import com.fghbuild.gomode.english
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.ui.GoModeApp
 import com.fghbuild.gomode.ui.theme.GoModeTheme
@@ -106,7 +105,7 @@ class GlassesPairingTest {
                 composeRule.waitUntil(TIMEOUT_MS) { glasses.connectedExtensions?.display == G2_DISPLAY }
                 composeRule
                     .onNodeWithTag("gomode-glasses-link-state", useUnmergedTree = true)
-                    .assertContentDescriptionEquals("Connected")
+                    .assertContentDescriptionEquals(english(R.string.glasses_link_connected))
                 // The dot says it; no status text stands beside it.
                 composeRule.onNodeWithTag("gomode-glasses-link", useUnmergedTree = true).assertDoesNotExist()
                 // The glasses greet the connection, then show the blank frame.
@@ -124,12 +123,12 @@ class GlassesPairingTest {
                 }
                 composeRule.onNodeWithTag("gomode-glasses-open-inputs").performClick()
                 waitForTag("gomode-glasses-inputs")
-                composeRule.waitUntil(TIMEOUT_MS) { firmware.shownText() == "Input events\nTry a gesture." }
+                composeRule.waitUntil(TIMEOUT_MS) { firmware.shownText() == "Input events\nTry a gesture" }
                 firmware.touch(G2Side.RIGHT, type = G2InputEvent.DOUBLE_CLICK)
                 composeRule.waitUntil(TIMEOUT_MS) {
                     composeRule.onAllNodesWithTag("gomode-glasses-input").fetchSemanticsNodes().size == 1
                 }
-                composeRule.onNodeWithText("Double tap").assertExists()
+                composeRule.onNodeWithText(english(R.string.glasses_gesture_double_tap)).assertExists()
                 composeRule.waitUntil(TIMEOUT_MS) { firmware.shownText() == "Input events\nDouble tap" }
                 composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
                 waitForTag("gomode-glasses-screen")
@@ -153,9 +152,7 @@ class GlassesPairingTest {
                 waitForTag("gomode-glasses-found")
                 // The G2 stopped advertising while connected, so the scan found the Halo alone.
                 composeRule.onNodeWithTag("gomode-glasses-g2-hint").assertExists()
-                composeRule
-                    .onNode(hasText("Connect") and hasAnyAncestor(hasTestTag("gomode-glasses-found")))
-                    .performClick()
+                composeRule.onNodeWithTag("gomode-glasses-found-connect").performClick()
                 composeRule.waitUntil(TIMEOUT_MS) { glasses.connectedExtensions?.display == HALO_DISPLAY }
                 composeRule.waitUntil(TIMEOUT_MS) {
                     repository.settings.value.glasses ==
@@ -170,7 +167,7 @@ class GlassesPairingTest {
                 assertEquals("shutdown", firmware.requests.last().kind)
                 assertTrue(firmware.links.all { it.closed })
 
-                composeRule.onNodeWithContentDescription("Back").performClick()
+                composeRule.onNodeWithContentDescription(english(R.string.shell_back)).performClick()
                 waitForTag("gomode-manage-glasses")
                 composeRule.onNodeWithText("Halo · $HALO_ADDRESS").performScrollTo()
             } finally {

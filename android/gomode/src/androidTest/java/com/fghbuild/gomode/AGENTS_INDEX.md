@@ -9,7 +9,6 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `DiscardedPageRebuildTest.kt`: With Go Mode in the background, a frontend tool call rebuilds a discarded page that runs unattached and muted.
 - `DocumentationCapture.kt`: Identifies documentation captures that require explicit screenshot-runner setup.
 - `DocumentationVoiceFixture.kt`: Serves the demo frontend with a controlled WebRTC voice gateway so documentation captures show a live call.
-- `EnglishText.kt`: Resolves UserText in the instrumented app's resources, for assertions on what users read.
 - `FrontendPreparationBridgeTest.kt`: Exercises authenticated preparation across actual WebView documents, identities, and subframes.
 - `FrontendPreparationFixture.kt`: Publishes the bridge-v3 preparation contract for generic instrumented hosted frontends.
 - `FrontendToolInvocationBridgeTest.kt`: Exercises conversation-bound frontend completion and cancellation through real WebView messages.

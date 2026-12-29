@@ -364,13 +364,14 @@ private fun ThinkingMusicPreview(enabled: Boolean) {
     }
 }
 
-/** A switch row whose label starts at the field-label inset; the whole row toggles. */
+/** A switch row whose label starts at the field-label inset; the whole row toggles. A [heading] titles its section. */
 @Composable
-private fun SwitchRow(
+internal fun SwitchRow(
     label: String,
     checked: Boolean,
     enabled: Boolean,
     tag: String,
+    heading: Boolean = false,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
@@ -383,7 +384,8 @@ private fun SwitchRow(
                 .testTag(tag)
                 .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
     ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        val style = if (heading) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge
+        Text(label, style = style, modifier = Modifier.weight(1f).semantics { if (heading) heading() })
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }

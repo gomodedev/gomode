@@ -2,7 +2,7 @@
 
 Generated from first-line comments by `scripts/update_agents_file_index.py`. Do not edit below the heading.
 
-- `EnglishFixtures.kt`: English strings that unit and instrumented tests expect the glasses to show.
+- `EnglishFixtures.kt`: App text in English, for unit and instrumented tests to compare with what users read.
 - `service/ServiceCatalogFixture.kt`: Routes catalog tool calls to the server each call names, for catalog routing tests.
 - `testing/HttpResponses.kt`: Builds the HTTP responses that fake services and gateways answer with.
 - `testing/MemoryPreferences.kt`: In-memory preferences DataStore shared by unit and instrumented tests.
