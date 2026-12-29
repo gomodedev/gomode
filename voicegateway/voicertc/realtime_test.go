@@ -1343,7 +1343,7 @@ func TestLlamaRealtimeSession(t *testing.T) {
 		t.Run("provider failure stops session", func(t *testing.T) {
 			t.Parallel()
 			_, p, sink := newRealtimePolicySession(t, false)
-			p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventError})
+			p.deliver(&genai.RealtimeEvent{Kind: genai.RealtimeEventError, Error: &genai.RealtimeError{Message: "failed"}})
 			sink.waitForKind(t, voicev3.MessageKindError, 1)
 			// Error delivery and cancellation are separate notifications; wait for the
 			// cancellation notification rather than assuming delivery schedules both.

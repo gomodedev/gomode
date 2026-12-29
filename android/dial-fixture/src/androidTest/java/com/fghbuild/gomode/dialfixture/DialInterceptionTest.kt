@@ -156,11 +156,17 @@ class DialInterceptionTest {
         // Pure routing tests must not accidentally launch voice if an earlier test/run granted mic.
         instrumentation.uiAutomation.revokeRuntimePermission(APP, Manifest.permission.RECORD_AUDIO)
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.CALL_PHONE)
+        // A dial otherwise puts Android in MODE_IN_CALL, whose cellular audio path crashes audioserver in the
+        // Android 17 emulator image (null dereference in PatchTrack::getNextBuffer) when redirection cancels
+        // the dial. An app that starts during the crash can keep the dead audio service, and then no voice
+        // session in it gets an AudioTrack.
+        val voipAudio = Bundle().apply { putBoolean(PhoneAccount.EXTRA_ALWAYS_USE_VOIP_AUDIO_MODE, true) }
         telecom.registerPhoneAccount(
             PhoneAccount
                 .builder(account, "Controlled managed calls")
                 .setCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER)
                 .setSupportedUriSchemes(listOf(PhoneAccount.SCHEME_TEL))
+                .setExtras(voipAudio)
                 .build(),
         )
         // CAPABILITY_SELF_MANAGED is deprecated in API 37 in favor of transactional calls,

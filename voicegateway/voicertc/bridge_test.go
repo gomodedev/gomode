@@ -673,9 +673,32 @@ func (s *voiceRTCTestSession) waitMessage(ctx context.Context, t *testing.T, wan
 		case err := <-s.signalErrs:
 			t.Fatal(err)
 		case <-ctx.Done():
-			t.Fatalf("%v while waiting for %s", ctx.Err(), want)
+			t.Fatalf("%v while waiting for %s; client peer: %s", ctx.Err(), want, s.describePeer())
 		}
 	}
+}
+
+// describePeer returns the client's connection state, ICE candidates, and
+// candidate pairs, for a session that did not connect.
+//
+// TODO: Find why ICE stayed in "checking" for a whole test on GitHub's Windows
+// runners on 2026-12-20 and 2026-12-29, then delete this. No pair means that the
+// client gathered or received no candidate. Requests sent without responses
+// rule that out, but not a failed send, a lost packet, or a request that the
+// gateway discarded; add the gateway's side to tell those apart.
+func (s *voiceRTCTestSession) describePeer() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "connection %s, ICE %s", s.pc.ConnectionState(), s.pc.ICEConnectionState())
+	for _, stat := range s.pc.GetStats() {
+		switch v := stat.(type) {
+		case webrtc.ICECandidateStats:
+			fmt.Fprintf(&b, "\n%s %s %s:%d", v.Type, v.ID, v.IP, v.Port)
+		case webrtc.ICECandidatePairStats:
+			fmt.Fprintf(&b, "\npair %s -> %s %s: requests sent %d, received %d; responses sent %d, received %d",
+				v.LocalCandidateID, v.RemoteCandidateID, v.State, v.RequestsSent, v.RequestsReceived, v.ResponsesSent, v.ResponsesReceived)
+		}
+	}
+	return b.String()
 }
 
 func (s *voiceRTCTestSession) writeMicAudio(ctx context.Context, t *testing.T, n int) {
