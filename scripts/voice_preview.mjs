@@ -1,10 +1,10 @@
 // Serve the shared task scene with the production browser voice overlay for documentation captures.
-import { transformAsync } from "@babel/core";
-import { build } from "esbuild";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { build } from "vite";
+import solid from "vite-plugin-solid";
 
 const usage = `Usage: node scripts/voice_preview.mjs [--help]
 Serve the voice layout fixture at http://127.0.0.1:4179.
@@ -22,40 +22,24 @@ if (args.length > 0) {
   process.exit(help ? 0 : 1);
 }
 const root = fileURLToPath(new URL("../", import.meta.url));
-const output = path.join(root, "e2e/voice-preview/build");
 const result = await build({
-  write: false,
-  entryPoints: [path.join(root, "e2e/voice-preview/entry.tsx")],
-  bundle: true,
-  outdir: output,
-  entryNames: "app",
-  assetNames: "assets/[name]-[hash]",
-  conditions: ["browser"],
-  loader: { ".css": "local-css", ".svg": "file" },
-  plugins: [
-    {
-      name: "solid",
-      setup(builder) {
-        builder.onLoad({ filter: /\.tsx$/ }, async ({ path: filename }) => {
-          const result = await transformAsync(await readFile(filename, "utf8"), {
-            filename,
-            configFile: false,
-            babelrc: false,
-            presets: ["@babel/preset-typescript", "babel-preset-solid"],
-          });
-          if (!result?.code) throw new Error(`No transformed source: ${filename}`);
-          return { contents: result.code, loader: "js", resolveDir: path.dirname(filename) };
-        });
-      },
-    },
-  ],
+  configFile: false,
+  root,
+  logLevel: "warn",
+  plugins: [solid()],
+  build: {
+    write: false,
+    rolldownOptions: { input: path.join(root, "e2e/voice-preview/entry.tsx") },
+  },
 });
+const entry = result.output.find((file) => file.type === "chunk" && file.isEntry);
+const styles = result.output.find((file) => file.fileName.endsWith(".css"));
 const page = (await readFile(path.join(root, "e2e/voice-preview/scene/host.html"), "utf8")).replace(
   "<!-- VOICE_PREVIEW -->",
-  '<div id="voice-root"></div><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script>',
+  `<div id="voice-root"></div><link rel="stylesheet" href="/${styles.fileName}"><script type="module" src="/${entry.fileName}"></script>`,
 );
 const assets = new Map(
-  result.outputFiles.map((file) => [`/${path.relative(output, file.path).split(path.sep).join("/")}`, file.contents]),
+  result.output.map((file) => [`/${file.fileName}`, file.type === "chunk" ? file.code : file.source]),
 );
 const server = createServer((req, res) => {
   const pathname = new URL(req.url, "http://127.0.0.1:4179").pathname;

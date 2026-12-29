@@ -1,15 +1,15 @@
 // Compile the web/src modules that package.json exports from web/dist, for Node consumers.
-import { build } from "esbuild";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
+import { build } from "vite";
 
 const HEADER = "// Code generated from web/src by scripts/build_frontend.mjs. DO NOT EDIT.\n\n";
 
 /**
  * Returns the files of root's web/dist by name: each web/src module whose export in root's package.json names a
  * web/dist/<name>.mjs, such as the Playwright helpers and the error model, so a host's Node tests can import it
- * from node_modules, where Node refuses to strip types. esbuild bundles them together, so a module that two of
+ * from node_modules, where Node refuses to strip types. Vite bundles them together, so a module that two of
  * them import lands once in a shared chunk; a dist <name>.d.ts that an export names comes from tsc.
  */
 export async function compileWebDist(root) {
@@ -20,22 +20,25 @@ export async function compileWebDist(root) {
   const names = (pattern) => [...new Set(targets.flatMap((target) => pattern.exec(target)?.[1] ?? []))].sort();
   const modules = names(/^\.\/web\/dist\/(\w+)\.mjs$/);
   const declarations = names(/^\.\/web\/dist\/(\w+)\.d\.ts$/);
-  const distRoot = path.join(root, "web/dist");
   const files = new Map();
-  const bundled = await build({
-    absWorkingDir: root,
-    entryPoints: modules.map((name) => `web/src/${name}.ts`),
-    outdir: distRoot,
-    outExtension: { ".js": ".mjs" },
-    bundle: true,
-    format: "esm",
-    platform: "neutral",
-    target: "es2022",
-    splitting: true,
-    packages: "external",
-    write: false,
+  const [bundled] = await build({
+    configFile: false,
+    root,
+    logLevel: "warn",
+    build: {
+      write: false,
+      minify: false,
+      target: "es2022",
+      lib: {
+        entry: Object.fromEntries(modules.map((name) => [name, path.join(root, `web/src/${name}.ts`)])),
+        formats: ["es"],
+      },
+      rolldownOptions: {
+        output: { entryFileNames: "[name].mjs", chunkFileNames: "chunk-[hash].mjs" },
+      },
+    },
   });
-  for (const file of bundled.outputFiles) files.set(path.relative(distRoot, file.path), HEADER + file.text);
+  for (const file of bundled.output) files.set(file.fileName, HEADER + file.code);
   const program = ts.createProgram(
     declarations.map((name) => path.join(root, `web/src/${name}.ts`)),
     {

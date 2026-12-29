@@ -15,30 +15,29 @@ const run = promisify(execFile);
 const root = fileURLToPath(new URL("../", import.meta.url));
 
 const dist = fileURLToPath(new URL("../internal/gatewayfrontend/dist/", import.meta.url));
-test("production HTML loads entry JS and all extracted CSS, including lazy voice controls", async () => {
-  const html = brotliDecompressSync(await readFile(path.join(dist, "index.html.br"))).toString();
-  const dom = new JSDOM(html);
-  const scripts = [...dom.window.document.querySelectorAll('script[type="module"][src]')].map((script) =>
-    script.getAttribute("src"),
+const asset = async (name) => brotliDecompressSync(await readFile(path.join(dist, `${name}.br`))).toString();
+
+test("production HTML loads the entry point, whose code loads every other script and stylesheet", async () => {
+  const dom = new JSDOM(await asset("index.html"));
+  const urls = [...dom.window.document.querySelectorAll('script[type="module"][src], link[rel="stylesheet"]')].map(
+    (element) => element.getAttribute("src") ?? element.getAttribute("href"),
   );
-  assert.equal(scripts.length, 1);
-  const styles = [...dom.window.document.querySelectorAll('link[rel="stylesheet"]')].map((link) =>
-    link.getAttribute("href"),
-  );
-  const files = await readdir(path.join(dist, "assets"));
-  assert.deepEqual(
-    styles.sort(),
-    files
-      .filter((name) => name.endsWith(".css.br"))
-      .map((name) => "/assets/" + name.slice(0, -3))
-      .sort(),
-  );
-  for (const url of [...styles, ...scripts]) {
-    assert.ok(url.startsWith("/assets/"));
-    const contents = brotliDecompressSync(await readFile(path.join(dist, url.slice(1) + ".br")));
-    assert.ok(contents.length > 0);
-  }
   dom.window.close();
+  const names = (await readdir(path.join(dist, "assets"))).map((name) => `assets/${name.slice(0, -".br".length)}`);
+  const reached = new Set();
+  const visit = async (name) => {
+    if (reached.has(name)) return;
+    reached.add(name);
+    const contents = await asset(name);
+    for (const other of names) if (contents.includes(path.basename(other))) await visit(other);
+  };
+  for (const url of urls) {
+    assert.ok(url.startsWith("/assets/"));
+    await visit(url.slice(1));
+  }
+  assert.ok(urls.some((url) => url.endsWith(".js")));
+  assert.ok(urls.some((url) => url.endsWith(".css")));
+  assert.deepEqual([...reached].sort(), names.sort());
 });
 
 // A host's Node tests, such as Playwright's, import Go Mode from node_modules, where Node does not strip types.
@@ -88,7 +87,7 @@ test("modules that share a source module compile with it in one shared chunk", a
     await writeFile(path.join(project, "web/src/A.ts"), 'export { Shared as A } from "./Shared";\n');
     await writeFile(path.join(project, "web/src/B.ts"), 'export { Shared as B } from "./Shared";\n');
     const files = await compileWebDist(project);
-    const chunks = [...files.keys()].filter((name) => /^chunk-\w+\.mjs$/.test(name));
+    const chunks = [...files.keys()].filter((name) => /^chunk-[\w-]+\.mjs$/.test(name));
     assert.deepEqual([...files.keys()].sort(), ["A.d.ts", "A.mjs", "B.mjs", ...chunks].sort());
     assert.equal(chunks.length, 1);
   } finally {
