@@ -1,14 +1,29 @@
-// Tests for DTX media-time reconstruction, RTP wraparound, and backend turn endings.
+// Tests for DTX media-time reconstruction, RTP wraparound, one-utterance mute, and backend turn endings.
 
 package voicertc
 
 import (
+	"bytes"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func TestMicAudioClock(t *testing.T) {
 	t.Parallel()
+	t.Run("readDeadline", func(t *testing.T) {
+		t.Parallel()
+		c := micAudioClock{rate: defaultInputSampleRate}
+		now := time.Now()
+		if d := c.readDeadline(now); !d.IsZero() {
+			t.Fatalf("deadline before the first packet = %v, want none", d)
+		}
+		c.receive(0, 0, 320, now)
+		// The backend took longer than the grace period, while packets queued.
+		if late := now.Add(400 * time.Millisecond); !c.readDeadline(late).After(late) {
+			t.Fatal("an expired deadline hides the packets that already arrived")
+		}
+	})
 	t.Run("receive", func(t *testing.T) {
 		t.Parallel()
 		t.Run("continuous and DTX", func(t *testing.T) {
@@ -138,4 +153,80 @@ func TestMicAudioClock(t *testing.T) {
 			}
 		})
 	})
+}
+
+func TestMicMute(t *testing.T) {
+	t.Parallel()
+	const samples = defaultInputSampleRate / 50
+	// stalled returns a mute whose utterance lost its packets after 100ms of
+	// speech for long enough that synthesized silence ended it.
+	stalled := func(t *testing.T, mode realtimeAudioMode) (*micMute, *micAudioClock) {
+		c := &micAudioClock{rate: defaultInputSampleRate}
+		m := &micMute{pending: &atomic.Bool{}, gate: newRealtimeAudioGate(defaultInputSampleRate, mode)}
+		m.pending.Store(true)
+		now := time.Now()
+		for i := range 5 {
+			m.packet(c.silentBefore(uint16(i), uint32(i*960), samples))
+			c.receive(uint16(i), uint32(i*960), samples, now)
+			m.apply(testPCM(20, 2000))
+		}
+		m.idle(c.idle(now.Add(1500 * time.Millisecond)))
+		if m.pending.Load() {
+			t.Fatal("silence did not end the utterance")
+		}
+		return m, c
+	}
+	for _, mode := range []struct {
+		name string
+		mode realtimeAudioMode
+		// tail is the quiet that ends an utterance, in milliseconds.
+		tail int
+	}{
+		{"manual", realtimeAudioManual, 200},
+		{"server", realtimeAudioServer, 1000},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			t.Parallel()
+			for _, tc := range []struct {
+				name string
+				// The first packet after the stall skips this many sequence
+				// numbers and 20ms frames of media time.
+				skippedPackets, skippedFrames int
+				muted                         bool
+			}{
+				{"delayed speech", 0, 0, true},
+				{"lost speech", 70, 70, true},
+				{"lost speech with a short pause", 60, 65, true},
+				{"pause", 0, 75, false},
+				// Jitter delivers it after the synthesized silence ran past it.
+				{"pause with a delayed packet", 0, 55, false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
+					m, c := stalled(t, mode.mode)
+					pcm := testPCM(20, 2000)
+					m.packet(c.silentBefore(uint16(5+tc.skippedPackets), uint32((5+tc.skippedFrames)*960), samples)) //nolint:gosec // Bounded fixture values.
+					m.apply(pcm)
+					if got := bytes.Equal(pcm, testPCM(20, 0)); got != tc.muted {
+						t.Fatalf("speech after the stall muted = %v, want %v", got, tc.muted)
+					}
+					m.apply(testPCM(mode.tail, 0))
+					if m.pending.Load() {
+						t.Fatal("the mute outlived its utterance")
+					}
+				})
+			}
+			t.Run("second request during a pause", func(t *testing.T) {
+				t.Parallel()
+				m, c := stalled(t, mode.mode)
+				m.pending.Store(true)
+				pcm := testPCM(20, 2000)
+				m.packet(c.silentBefore(5, 80*960, samples))
+				m.apply(pcm)
+				if !bytes.Equal(pcm, testPCM(20, 0)) {
+					t.Fatal("the end of the first utterance dropped the second request")
+				}
+			})
+		})
+	}
 }

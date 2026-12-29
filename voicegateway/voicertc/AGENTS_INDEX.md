@@ -30,8 +30,8 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `localstack_pool_test.go`: Tests lazy startup, session pinning, bounded residency, and idle runtime eviction.
 - `localstack_servers.go`: Managed model servers shared by the local stacks that need the same model.
 - `localstack_test.go`: Tests for the local stack backend: VAD, turn flow, tool round trip, barge-in.
-- `microphone.go`: Microphone RTP decoding and bounded silence reconstruction for Opus DTX gaps.
-- `microphone_test.go`: Tests for DTX media-time reconstruction, RTP wraparound, and backend turn endings.
+- `microphone.go`: Microphone RTP timing, bounded silence reconstruction for Opus DTX gaps, and one-utterance mute.
+- `microphone_test.go`: Tests for DTX media-time reconstruction, RTP wraparound, one-utterance mute, and backend turn endings.
 - `moss_browser_smoke_test.go`: Real MOSS-Live sessions with provider media in Chromium: a long reply, a tool call, a spoken interruption, and a muted output, billing MOSS.
 - `moss_smoke_test.go`: Real MOSS-Live sync and async tool round trips and spoken continuations through the gateway bridge.
 - `net.go`: IPv4-only transport.Net implementation and offline-safe host address discovery.

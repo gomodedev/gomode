@@ -465,6 +465,12 @@ func TestUpsample24to48(t *testing.T) {
 	}
 }
 
+// voiceRTCMessageLimit bounds the gateway messages a test leaves unread. A test
+// reads none while it writes microphone audio. A turn sends 11, and a loaded
+// host can split the 200ms of speech that writeMicAudio sends into two turns,
+// so 64 holds two such writes and a flood still fails.
+const voiceRTCMessageLimit = 64
+
 // voiceRTCTestSession is a WebRTC client of a gateway session: a peer
 // connection whose microphone track the test writes and which reports the
 // energy of the assistant voice, and the session's gateway messages.
@@ -497,7 +503,13 @@ func newControlPeerClient(t *testing.T) *voiceRTCTestSession {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &voiceRTCTestSession{pc: pc, mediaErrs: make(chan error, 1), remoteAudioEnergy: make(chan float64, 1)}
+	s := &voiceRTCTestSession{
+		pc:                pc,
+		messages:          make(chan voiceRTCMessage, voiceRTCMessageLimit),
+		signalErrs:        make(chan error, 1),
+		mediaErrs:         make(chan error, 1),
+		remoteAudioEnergy: make(chan float64, 1),
+	}
 	t.Cleanup(func() {
 		if err := pc.Close(); err != nil {
 			t.Error(err)
@@ -523,8 +535,6 @@ func newControlPeerClient(t *testing.T) *voiceRTCTestSession {
 // session.ready, with the gateway session ID.
 func newDataChannelTestSession(ctx context.Context, t *testing.T, b *Bridge, setup *voicev2.SessionSetup) (client *voiceRTCTestSession, sessionID string) {
 	s := newControlPeerClient(t)
-	s.messages = make(chan voiceRTCMessage, 16)
-	s.signalErrs = make(chan error, 1)
 	dc, err := s.pc.CreateDataChannel("voice-gateway", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -537,10 +547,8 @@ func newDataChannelTestSession(ctx context.Context, t *testing.T, b *Bridge, set
 			s.signal(err)
 			return
 		}
-		select {
-		case s.messages <- voiceRTCMessage{kind: env.Kind, data: msg.Data}:
-		default:
-			s.signal(fmt.Errorf("voice message channel full after %s", env.Kind))
+		if err := s.queue(voiceRTCMessage{kind: env.Kind, data: msg.Data}); err != nil {
+			s.signal(err)
 		}
 	})
 	s.write = func(_ context.Context, data []byte) error { return dc.Send(data) }
@@ -590,16 +598,23 @@ func (s *voiceRTCTestSession) readControl(ctx context.Context, conn *websocket.C
 				err = s.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP})
 			}
 		default:
-			select {
-			case s.messages <- voiceRTCMessage{kind: env.Kind, data: data}:
-			default:
-				err = fmt.Errorf("voice message channel full after %s", env.Kind)
-			}
+			err = s.queue(voiceRTCMessage{kind: env.Kind, data: data})
 		}
 		if err != nil {
 			s.signal(err)
 			return
 		}
+	}
+}
+
+// queue keeps msg for the test to read, or fails once voiceRTCMessageLimit
+// messages wait.
+func (s *voiceRTCTestSession) queue(msg voiceRTCMessage) error {
+	select {
+	case s.messages <- msg:
+		return nil
+	default:
+		return fmt.Errorf("%d unread voice messages before %s", voiceRTCMessageLimit, msg.kind)
 	}
 }
 
@@ -699,13 +714,18 @@ func (s *voiceRTCTestSession) writeMicAudio(ctx context.Context, t *testing.T, n
 		if err := s.micTrack.WriteSample(media.Sample{Data: pkt, Duration: frameDuration}); err != nil {
 			t.Fatal(err)
 		}
-		tm := time.NewTimer(frameDuration)
-		select {
-		case <-tm.C:
-		case <-ctx.Done():
-			tm.Stop()
-			t.Fatal(ctx.Err())
-		}
+		waitMediaTime(ctx, t, frameDuration)
+	}
+}
+
+// waitMediaTime paces microphone audio, which real sockets carry in real time.
+func waitMediaTime(ctx context.Context, t *testing.T, d time.Duration) {
+	tm := time.NewTimer(d)
+	select {
+	case <-tm.C:
+	case <-ctx.Done():
+		tm.Stop()
+		t.Fatal(ctx.Err())
 	}
 }
 
@@ -751,8 +771,6 @@ func dialVoiceRTCClient(ctx context.Context, t *testing.T, dial controlDial) *vo
 		defer writeMu.Unlock()
 		return conn.Write(ctx, websocket.MessageText, data)
 	}
-	s.messages = make(chan voiceRTCMessage, 16)
-	s.signalErrs = make(chan error, 1)
 	s.wg.Go(func() { s.readControl(ctx, conn) })
 	return s
 }

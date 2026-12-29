@@ -5,6 +5,7 @@ package voicertc
 import (
 	"encoding/binary"
 	"iter"
+	"slices"
 )
 
 type realtimeAudioMode uint8
@@ -126,6 +127,14 @@ func (g *realtimeAudioGate) silenceTurn(pcm []byte) bool {
 		pcm = pcm[n:]
 	}
 	return false
+}
+
+// clone returns a copy that later pushes to g leave unchanged.
+func (g *realtimeAudioGate) clone() realtimeAudioGate {
+	c := *g
+	c.partial = slices.Clone(g.partial)
+	c.preroll = slices.Clone(g.preroll)
+	return c
 }
 
 func (g *realtimeAudioGate) voiced(frame []byte) bool {

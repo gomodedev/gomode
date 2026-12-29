@@ -118,7 +118,9 @@ func TestIntegrationVoiceRTCLocalStackPlaceholders(t *testing.T) {
 		}
 		b := newTestLocalStackBackend(t, newFixedLiveASR("speech"), fixedConversationLLM{conv: conv}, placeholderTTS{})
 		s := newVoiceRTCTestSession(ctx, t, b)
-		s.writeMicAudio(ctx, t, 24)
+		// Text starts the turn that mutes, so no earlier microphone audio is in
+		// flight when the mute applies.
+		s.send(ctx, t, &voicev3.UserMessage{Kind: voicev3.MessageKindUserMessage, Text: "mute"})
 		s.waitMessage(ctx, t, voicev3.MessageKindToolCall)
 		s.send(ctx, t, &voicev3.ToolResult{
 			Kind: voicev3.MessageKindToolResult, ID: "mute-call", Name: "mute", Result: jsontext.Value(`{}`),
@@ -126,6 +128,10 @@ func TestIntegrationVoiceRTCLocalStackPlaceholders(t *testing.T) {
 		})
 		s.waitMessage(ctx, t, voicev3.MessageKindSpeechEnded)
 
+		// A network stall inside the skipped speech outlasts the silence that
+		// ends a turn. The late rest of the speech still belongs to that turn.
+		s.writeMicAudio(ctx, t, 6)
+		waitMediaTime(ctx, t, 400*time.Millisecond)
 		s.writeMicAudio(ctx, t, 40)
 		if got := conv.userCalls(); got != 1 {
 			t.Fatalf("model received %d user turns after the skipped audio, want only the initial turn", got)

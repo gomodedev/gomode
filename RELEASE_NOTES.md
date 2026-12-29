@@ -29,6 +29,10 @@
 - Voice over WebRTC no longer sometimes fails to connect to a voice gateway on a host with several IPv4 addresses, such
   as one that runs Docker or a VPN. The gateway now listens on its UDP port on each address that it advertises, instead
   of on `0.0.0.0`.
+- After you ask voice to mute for one turn, the gateway ignores that whole turn on a poor connection. Before, when the
+  microphone audio stalled or was lost for a fraction of a second in the middle of it, the model heard the rest.
+- The voice gateway no longer splits what you say into two turns when it falls behind by a third of a second itself.
+  It treated microphone audio that had already arrived as silence.
 - Even G2 glasses show Go Mode again within about a second of it restarting, such as after an update. Before, their
   first connection failed and took 6 to 10 seconds.
 - A server address being typed in Settings is still there, unsaved, after a call, a notification, the screen lock, or

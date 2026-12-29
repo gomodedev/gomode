@@ -2168,19 +2168,13 @@ func (s *session) audioRxLoop(ctx context.Context, track *webrtc.TrackRemote, pc
 		s.sendGatewayError(ctx, "microphone: codec failed to initialise")
 		return
 	}
-	gate := newRealtimeAudioGate(rate, backend.microphoneAudioMode())
-	forward := func(pcm []byte) error {
-		if s.ignoreNextMicrophoneTurn.Load() && gate.silenceTurn(pcm) {
-			s.ignoreNextMicrophoneTurn.Store(false)
-		}
-		return backend.acceptMicPCM(ctx, pcm)
-	}
+	mute := micMute{pending: &s.ignoreNextMicrophoneTurn, gate: newRealtimeAudioGate(rate, backend.microphoneAudioMode())}
 	clock := micAudioClock{rate: rate}
 	silence := make([]byte, rate*2/50)
 	// pcmBytes holds the S16LE form of one decoded packet.
 	pcmBytes := make([]byte, maxFrameSamples*2)
 	for ctx.Err() == nil {
-		if err := track.SetReadDeadline(clock.deadline); err != nil {
+		if err := track.SetReadDeadline(clock.readDeadline(time.Now())); err != nil {
 			s.sendGatewayError(ctx, "microphone: "+err.Error())
 			return
 		}
@@ -2201,6 +2195,7 @@ func (s *session) audioRxLoop(ctx context.Context, track *webrtc.TrackRemote, pc
 				return
 			}
 			gap = clock.idle(time.Now())
+			mute.idle(gap)
 		} else {
 			if !clock.newer(pkt.SequenceNumber) {
 				continue
@@ -2210,11 +2205,12 @@ func (s *session) audioRxLoop(ctx context.Context, track *webrtc.TrackRemote, pc
 				s.log.DebugContext(ctx, "voicertc: opus decode failed", "session", s.id, "err", err)
 				continue
 			}
+			mute.packet(clock.silentBefore(pkt.SequenceNumber, pkt.Timestamp, len(pcm)))
 			gap = clock.receive(pkt.SequenceNumber, pkt.Timestamp, len(pcm), time.Now())
 		}
 		for gap > 0 {
 			n := min(gap*2, len(silence))
-			if err := forward(silence[:n]); err != nil {
+			if err := backend.acceptMicPCM(ctx, silence[:n]); err != nil {
 				s.log.WarnContext(ctx, "voicertc: silence→backend write failed", "session", s.id, "err", err)
 				return
 			}
@@ -2227,7 +2223,8 @@ func (s *session) audioRxLoop(ctx context.Context, track *webrtc.TrackRemote, pc
 		for i, sample := range pcm {
 			binary.LittleEndian.PutUint16(data[i*2:], uint16(sample)) //nolint:gosec // PCM int16→uint16 reinterpret.
 		}
-		if err := forward(data); err != nil {
+		mute.apply(data)
+		if err := backend.acceptMicPCM(ctx, data); err != nil {
 			s.log.WarnContext(ctx, "voicertc: audio→backend write failed", "session", s.id, "err", err)
 			return
 		}
