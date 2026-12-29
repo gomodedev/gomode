@@ -61,7 +61,13 @@ class EvenG2GlassesTest {
             glasses.showText("Hello")
             assertEquals(listOf("Hello"), firmware.presented.last().lines)
 
+            // What still shows fades out: no blank frame replaces it first.
             glasses.close()
+            assertEquals(listOf("Hello"), firmware.presented.last().lines)
+            assertEquals(
+                listOf("in 50 600 ms", "out 50 600 ms"),
+                firmware.requests.filter { it.kind == "fade" }.map { it.text },
+            )
             assertEquals(emptySet<G2Side>(), firmware.leased)
             assertEquals("shutdown", firmware.requests.last().kind)
         }

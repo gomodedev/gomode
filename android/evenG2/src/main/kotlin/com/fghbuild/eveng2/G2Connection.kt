@@ -1,7 +1,8 @@
-// G2Connection: one session that G2Glasses.connect() started, with its own state and buzzer, closed without touching a later one.
+// G2Connection: one session that G2Glasses.connect() started, with its own state, settings, and buzzer, closed without touching a later one.
 
 package com.fghbuild.eveng2
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -9,6 +10,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+
+/** A [setting] to write, and in [acknowledged] what [G2Connection.set] returns for it. */
+internal class G2SettingWrite(
+    val setting: G2Setting,
+) {
+    val acknowledged = CompletableDeferred<Boolean>()
+}
 
 class G2Connection internal constructor(
     private val glasses: G2Glasses,
@@ -27,6 +35,9 @@ class G2Connection internal constructor(
     // Sounds that wait for a frame to finish; a chime is rarer than a frame.
     internal val sounds = Channel<List<G2Tone>>(SOUND_BUFFER, BufferOverflow.DROP_OLDEST)
 
+    // Writes that wait for the page loop; one the session never reaches ends unacknowledged.
+    internal val writes = Channel<G2SettingWrite>(Channel.UNLIMITED) { it.acknowledged.complete(false) }
+
     internal lateinit var session: Job
 
     /**
@@ -40,6 +51,18 @@ class G2Connection internal constructor(
     }
 
     /**
+     * Store [setting] on the glasses, on either firmware, once this session's page is open, and return
+     * whether they acknowledged it and then reported their settings: [G2Glasses.settings] shows what they
+     * kept, which may differ from an acknowledged value that the firmware adjusts or refuses. False when
+     * either answer did not come in time, the page closed meanwhile, or the session ended; the glasses may
+     * still have stored it.
+     */
+    suspend fun set(setting: G2Setting): Boolean {
+        val write = G2SettingWrite(setting)
+        return writes.trySend(write).isSuccess && write.acknowledged.await()
+    }
+
+    /**
      * Close this session's page and both links, and return once they are closed and [state] is
      * [G2State.Closed]. Closing a session that a later [G2Glasses.connect] replaced leaves the newer one
      * alone.
@@ -49,7 +72,10 @@ class G2Connection internal constructor(
     // Publishes [next] unless the session already ended.
     internal fun publish(next: G2State) {
         mutableState.update { if (it is G2State.Closed) it else next }
-        if (next is G2State.Closed) sounds.close()
+        if (next is G2State.Closed) {
+            sounds.close()
+            writes.cancel()
+        }
     }
 
     private companion object {

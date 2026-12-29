@@ -2,8 +2,8 @@
 
 Kotlin/Android client for consumer Even Realities G2 glasses over Bluetooth LE, with no
 Even app and no enterprise license. Wire contracts live in the header comments of
-`G2Frame`, `G2Auth`, `G2Prelude`, `G2EvenHub`, `G2EvenAi`, `G2Settings`, `G2Battery`, `G2Sensors`,
-`G2Buzzer`, `G2CfwStream`, `G2Panel`, `G2Arm`, `G2Microphone`, `G2Onboarding`, and `G2Session`.
+`G2Frame`, `G2Auth`, `G2Prelude`, `G2EvenHub`, `G2EvenAi`, `G2Settings`, `G2StockSettings`, `G2Battery`,
+`G2Sensors`, `G2Buzzer`, `G2Fade`, `G2CfwStream`, `G2Panel`, `G2Arm`, `G2Microphone`, `G2Onboarding`, and `G2Session`.
 
 ## Module
 
@@ -11,10 +11,10 @@ Gradle module `:even-g2-sdk` at `android/evenG2/`, package `com.fghbuild.eveng2`
 free of Go Mode app types: hosts depend on it, not the reverse.
 
 ```
-G2Glasses (host API: state, show(text or image), play(tones), microphone, sensors, one session per connect, typed close cause)
+G2Glasses (host API: state, show(text or image), play(tones), set(setting), settings, microphone, sensors, one session per connect, typed close cause)
   └── G2Session (one connection: AUTH both arms, prelude, firmware, page, heartbeat, updates)
-      ├── G2Auth, G2Prelude, G2Settings, G2EvenHub, G2EvenAi (protobuf messages)  └── G2Frame (packets, CRC)
-      ├── Faceclaw firmware: G2Draw (draw calls) → G2CfwStream (zlib records on SID 0xF0)
+      ├── G2Auth, G2Prelude, G2Settings, G2StockSettings, G2EvenHub, G2EvenAi (protobuf messages)  └── G2Frame (packets, CRC)
+      ├── Faceclaw firmware: G2Draw (draw calls), G2Buzzer, G2Fade → G2CfwStream (zlib records on SID 0xF0)
       ├── G2MicrophoneStream (copies of both arms' packets dropped) → G2Lc3Decoder (LC3 to PCM)
       └── G2ArmLink per arm ← G2ArmConnector (G2GattConnector on Android, fakes in tests)
 G2Scanner → G2Advertising → G2PairCollector → G2Pair
@@ -33,6 +33,8 @@ JVM tests run it and the app needs no NDK.
 `jimrandomh/faceclaw` (GPL-3.0) supplies the custom firmware's settings, stream, draw, and
 ring code, the battery and case readings, the sensors, the microphone's packets, and golden bytes; `jimrandomh/g2flash` (GPL-3.0),
 the firmware, is their receiver. The [GPL-3.0 text](LICENSE-GPL-3.0) stays beside ours.
+`Commute773/g2-kit-unofficial` (MIT) supplies the stock settings' schema, and
+`kalanihelekunihi/evenRealities-openCFW` (MIT) their ranges.
 Port from the commits that NOTICE names, or move NOTICE to the new commit. The AUTH order
 (right, then left), waiting for both arms, keeping spaces where lines wrap, and creating the
 page again after an exit event follow faceclaw's behaviour.
@@ -63,6 +65,7 @@ during the G2 hardware acceptance and delete each TODO with its answer.
 |-------|----------|
 | Framing, AUTH, Even Hub codecs | JVM tests against `contract.json` vectors and Python golden bytes |
 | Settings, private stream, draw calls, ring reports | JVM tests against faceclaw's golden bytes and replies built from g2flash's source |
+| Stored settings, brightness ramp | JVM tests against bytes written by hand from the schema and g2flash's source |
 | LC3 decoding | JVM tests, bit-exact against liblc3's output for its encoding of a synthetic signal by `src/test/c/g2_lc3_fixture.c`; the owner's recording from a pair checks the glasses' own frames |
 | Session lifecycle | JVM tests with `FakeG2Firmware` and virtual time |
 | `G2GattConnector` callback routing | Robolectric with a GATT shadow whose operations wait for the test's callbacks |

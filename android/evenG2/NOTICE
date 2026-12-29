@@ -132,6 +132,67 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
+g2-kit-unofficial (Commute773/g2-kit-unofficial)
+https://github.com/Commute773/g2-kit-unofficial
+Commit 33da3a7ec2b905ca7148acad69f105a0986b3fb7.
+
+G2StockSettings.kt follows the message and field numbers of
+ble/gen/g2_setting_pb.ts.
+
+Licensed under the MIT License:
+
+Copyright (c) 2026 Shahara
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
+openCFW (kalanihelekunihi/evenRealities-openCFW)
+https://github.com/kalanihelekunihi/evenRealities-openCFW
+Commit 4908e111a8831529434f1878e6eb560450df9640.
+
+G2StockSettings.kt follows the brightness range and the settings report that
+its g2/src/apollo-main/app/ recovers from stock firmware, and the ranges of the
+screen height, screen depth, and head-up angle of evenhub/src/setting.ts.
+
+Licensed under the MIT License:
+
+Copyright (c) 2026 openCFW contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
 faceclaw (jimrandomh/faceclaw)
 https://github.com/jimrandomh/faceclaw
 Commit 2e416b53679baf3c9e312c77f53a2b41f9b62d93.
@@ -175,7 +236,8 @@ app/g2/events.ts, and G2Session.kt follows the right-arm input routing of
 session/GlassesSessionCore.kt for it. G2Settings.kt ports and modifies the
 deferred wake of parseFaceclawWakeEvent and parseFaceclawWakeEventCode in
 BleProtocol.kt, and G2Session.kt follows the wake CLAIM and READY of
-GlassesSessionCore.kt. The golden bytes in G2FaceclawWireTest.kt come from
+GlassesSessionCore.kt. G2StockSettings.kt ports and modifies
+buildSetBrightness and buildSetHeadUp of BleProtocol.kt. The golden bytes in G2FaceclawWireTest.kt come from
 tests/kotlin/src/commonTest/kotlin/com/faceclaw/app/ProtocolTest.kt,
 DrawWireTest.kt, and
 tests/kotlin/src/androidHostTest/java/com/faceclaw/app/FaceclawGestureEventTest.java,
@@ -190,11 +252,11 @@ Commit c8fd8e85c77e8f378cce52029dd1225e4ab11caa, the commit that
 scripts/g2_cfw.py pins.
 
 The wire formats in G2Settings.kt, its wake lease and deferred wake included, G2CfwStream.kt,
-G2Panel.kt, G2EvenHub.kt, G2Sensors.kt, G2Buzzer.kt, and the fake glasses in
+G2Panel.kt, G2EvenHub.kt, G2Sensors.kt, G2Buzzer.kt, G2Fade.kt, and the fake glasses in
 src/testFixtures/, and the wake lease's effect in G2EvenAi.kt, follow
 patches/settings_ext.c, message_transport.c, transport_compression.c,
 zlib_glue.c, display_list.c, rle.h, texture_draw.c, gesture_fwd.c,
-als_sensor.c, and compass.c, the receivers and senders of the messages above.
+als_sensor.c, brightness.c, and compass.c, the receivers and senders of the messages above.
 
 Both projects are free software: you can redistribute and/or modify them under
 the terms of the GNU General Public License as published by the Free Software

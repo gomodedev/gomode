@@ -11,8 +11,8 @@
 // G2Connection.close() stops that session only, so a host that closes a replaced connection late
 // never ends a newer one. A replaced or stopped session stays in `latest` until it has finished, so
 // a later connect() joins it and never runs two sessions at once. An exception that escapes a
-// session ends it with G2CloseCause.Failed. gestures, events, battery, sensors, and microphone
-// report the latest session's only; battery and sensors are empty again when a session starts or
+// session ends it with G2CloseCause.Failed. gestures, events, battery, settings, sensors, and
+// microphone report the latest session's only; battery, settings, and sensors are empty again when a session starts or
 // ends. The microphone, and the sensors that cost power, run while anything collects them, in
 // whichever session runs then.
 
@@ -68,6 +68,14 @@ class G2Glasses(
      * part is null until its first reading, and all are between sessions.
      */
     val battery: StateFlow<G2Battery> = mutableBattery.asStateFlow()
+
+    private val mutableSettings = MutableStateFlow<G2StockSettings?>(null)
+
+    /**
+     * The settings the glasses store, as they last reported them to the current session: when it starts,
+     * after each [G2Connection.set], and with each battery reading. Null until then and between sessions.
+     */
+    val settings: StateFlow<G2StockSettings?> = mutableSettings.asStateFlow()
 
     private val mutableGestures = MutableSharedFlow<G2Gesture>(extraBufferCapacity = GESTURE_BUFFER)
 
@@ -146,20 +154,28 @@ class G2Glasses(
      * Run one session with [pair], replacing any previous one, and return it. A [background] session waits without a deadline for the arms to advertise,
      * through Android's background connection; use it to reconnect a pair that went away. The first
      * connection to a scanned pair is direct; see [G2GattConnector].
+     *
+     * On [G2Firmware.Faceclaw], a [fadeMs] above 0, at most [MAX_FADE_MS], ramps the panel up to the stored
+     * brightness as the session's first content appears, and down to black when the host closes or replaces
+     * the session, which then ends that much later. The content then showing fades out, so do not clear it
+     * first. Stock firmware has no such ramp.
      */
     fun connect(
         pair: G2Pair,
         background: Boolean = false,
-    ): G2Connection =
-        synchronized(lock) {
+        fadeMs: Int = 0,
+    ): G2Connection {
+        require(fadeMs in 0..MAX_FADE_MS) { "fadeMs $fadeMs is outside 0..$MAX_FADE_MS" }
+        return synchronized(lock) {
             val previous = latest
             val connection = G2Connection(this, ++generation, pair)
             mutableBattery.value = G2Battery()
+            mutableSettings.value = null
             mutableSensors.value = G2Sensors()
             connection.session =
                 scope.launch(start = CoroutineStart.LAZY) {
                     previous?.session?.cancelAndJoin()
-                    runSession(connection, pair, background)
+                    runSession(connection, pair, background, fadeMs)
                 }
             // A session cancelled before or while it runs ends here.
             connection.session.invokeOnCompletion { connection.publish(G2State.Closed(G2CloseCause.Stopped)) }
@@ -167,6 +183,7 @@ class G2Glasses(
             connection.session.start()
             connection
         }
+    }
 
     /**
      * Show [text], at most [G2Display.MAX_TEXT_BYTES] UTF-8 bytes. It is updated in place while
@@ -195,6 +212,7 @@ class G2Glasses(
             if (connection.generation == generation) {
                 generation++
                 mutableBattery.value = G2Battery()
+                mutableSettings.value = null
                 mutableSensors.value = G2Sensors()
             }
         }
@@ -210,6 +228,7 @@ class G2Glasses(
         connection: G2Connection,
         pair: G2Pair,
         background: Boolean,
+        fadeMs: Int,
     ) {
         val current = connection.generation
         val session =
@@ -217,6 +236,7 @@ class G2Glasses(
                 pair,
                 connector,
                 background,
+                fadeMs,
                 page,
                 ids,
                 desired,
@@ -224,10 +244,12 @@ class G2Glasses(
                 motionReaders,
                 lightReaders,
                 connection.sounds,
+                connection.writes,
                 onReady = { firmware, shown -> connection.publish(G2State.Ready(pair, firmware, shown)) },
                 onGesture = { gesture(current, it) },
                 onEvent = { event(current, it) },
                 onBattery = { battery(current, it) },
+                onSettings = { settings(current, it) },
                 onSensors = { sensors(current, it) },
                 onAudio = { audio(current, it) },
                 decoding = decoding,
@@ -244,6 +266,7 @@ class G2Glasses(
         synchronized(lock) {
             if (current == generation) {
                 mutableBattery.value = G2Battery()
+                mutableSettings.value = null
                 mutableSensors.value = G2Sensors()
             }
         }
@@ -256,6 +279,15 @@ class G2Glasses(
     ) {
         synchronized(lock) {
             if (current == generation) mutableBattery.value = battery
+        }
+    }
+
+    private fun settings(
+        current: Long,
+        settings: G2StockSettings,
+    ) {
+        synchronized(lock) {
+            if (current == generation) mutableSettings.value = settings
         }
     }
 
@@ -298,6 +330,9 @@ class G2Glasses(
     companion object {
         /** The most tones one sound holds. */
         const val MAX_TONES = G2Buzzer.MAX_TONES
+
+        /** The longest brightness ramp, in milliseconds. */
+        const val MAX_FADE_MS = G2Fade.MAX_MS
 
         // Gestures a slow collector may lag behind; a person gestures far slower than one is handled.
         private const val GESTURE_BUFFER = 8

@@ -124,6 +124,9 @@ internal val G2_FACECLAW_DISPLAY =
         textSize = G2Panel.HEIGHT_PX / FACECLAW_TEXT_DIVISOR,
     )
 
+// How long Faceclaw firmware ramps the brightness as Go Mode's first frame appears and its last one goes.
+private const val FADE_MS = 600
+
 /**
  * One G2 text container: the firmware shows a text whole when [G2TextPage.fits] it as [g2Text]
  * sends it, before the byte limit cuts it.
@@ -222,6 +225,11 @@ internal sealed class EvenG2Glasses(
     ) : EvenG2Glasses(glasses, connection, firmware) {
         override val description = G2_DISPLAY
         override val screenFit = G2ScreenFit(glasses.page)
+
+        override suspend fun close() {
+            clearBeforeClose()
+            super.close()
+        }
     }
 
     /** Faceclaw firmware: text and images drawn on the whole panel, and tones on the arms' buzzer. */
@@ -234,6 +242,13 @@ internal sealed class EvenG2Glasses(
         GlassesBuzzer {
         override val description = G2_FACECLAW_DISPLAY
         override val screenFit = G2PanelFit
+
+        // The session fades out what still shows, so the content clears only after it, for the next session.
+        override suspend fun close() {
+            val connected = closeCause.value == null
+            super.close()
+            if (connected) glasses.show("")
+        }
 
         override fun play(tones: List<GlassesTone>) {
             connection.play(
@@ -274,7 +289,7 @@ internal sealed class EvenG2Glasses(
         ): EvenG2Glasses {
             // Before the first transcript frame measures on the main thread.
             G2TextPage.loadMetrics(ioDispatcher)
-            val connection = glasses.connect(pair, background)
+            val connection = glasses.connect(pair, background, FADE_MS)
             var connected: EvenG2Glasses? = null
             try {
                 val first = connection.state.first { it is G2State.Ready || it is G2State.Closed }

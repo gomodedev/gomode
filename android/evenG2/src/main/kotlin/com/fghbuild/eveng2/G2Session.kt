@@ -91,6 +91,15 @@
 // Buzzer (G2Buzzer): on Faceclaw firmware, each sound the host plays goes out on the private stream
 // before the next frame, or at once while nothing else waits. A refused or unanswered sound is logged
 // and leaves the session up. Stock firmware has no buzzer message; its session drops the sounds.
+//
+// Settings (G2StockSettings): every settings reply or push on the right link gives the stored settings,
+// as it gives the battery. The session writes the host's changes one at a time while a page is open,
+// waits for each one's reply, and then reads the settings back.
+//
+// Fade (G2Fade): on Faceclaw firmware, when the host asks for one, the first content that is not blank
+// ramps up from dark to the stored brightness, and the host's close ramps down before the leases go. A
+// settings reply without a brightness, or a refused message, leaves the panel to the stock level. A
+// session that ends on its own does not ramp down: its glasses may be gone.
 
 package com.fghbuild.eveng2
 
@@ -180,6 +189,8 @@ internal class G2Session(
     private val pair: G2Pair,
     private val connector: G2ArmConnector,
     private val background: Boolean,
+    // How long the panel's brightness ramps on Faceclaw firmware; 0 for no ramp.
+    private val fadeMs: Int,
     private val page: G2TextPage,
     private val ids: G2Ids,
     private val desired: StateFlow<G2Content>,
@@ -191,10 +202,13 @@ internal class G2Session(
     private val lightReaders: StateFlow<Int>,
     // Buzzer sounds to play, on Faceclaw firmware; stock firmware drops them.
     private val sounds: ReceiveChannel<List<G2Tone>>,
+    // Settings to store, on either firmware.
+    private val writes: ReceiveChannel<G2SettingWrite>,
     private val onReady: (G2Firmware, G2Content) -> Unit,
     private val onGesture: (G2Gesture) -> Unit,
     private val onEvent: (G2InputEvent) -> Unit,
     private val onBattery: (G2Battery) -> Unit,
+    private val onSettings: (G2StockSettings) -> Unit,
     private val onSensors: (G2Sensors) -> Unit,
     private val onAudio: (ShortArray) -> Unit,
     // Where the microphone's packets are read and decoded, so the session's dispatcher never holds them up.
@@ -229,6 +243,16 @@ internal class G2Session(
 
     // The readings so far; only accept() changes them.
     @Volatile private var battery = G2Battery()
+
+    // The stored settings as last reported; only accept() changes them.
+    @Volatile private var settings: G2StockSettings? = null
+
+    // Whether the ramp up is still to come, with the first content that is not blank.
+    private var fadeDue = fadeMs > 0
+
+    // The level a ramp up may have left the panel at, or null while the stock level holds; set before
+    // the ramp's message is written.
+    private var fadeLevel: Int? = null
 
     // Wakes the battery poll when the glasses enter the case.
     private val docked = Channel<Unit>(Channel.CONFLATED)
@@ -308,6 +332,7 @@ internal class G2Session(
             if (!rightLost) shutdownPage()
             return reason
         } catch (e: CancellationException) {
+            fadeOut()
             releaseLease()
             shutdownPage()
             throw e
@@ -432,6 +457,7 @@ internal class G2Session(
                 readWake(inbound.side, inbound.message)
                 readSensors(inbound.side, inbound.message)
                 readBattery(inbound.side, inbound.message)
+                readSettings(inbound.side, inbound.message)
                 val session = pageSession ?: return inbound
                 if (inbound.side == G2Side.RIGHT) {
                     G2EvenHub.pageExit(inbound.message, page, session)?.let { exit ->
@@ -544,10 +570,8 @@ internal class G2Session(
 
     private fun updateSensors(change: (G2Sensors) -> G2Sensors) {
         val next = change(sensors)
-        if (next != sensors) {
-            sensors = next
-            onSensors(next)
-        }
+        sensors = next
+        onSensors(next)
     }
 
     /** Takes the battery or case reading that [message] from [side] may hold. */
@@ -574,10 +598,19 @@ internal class G2Session(
                 }
             }
         if (battery.case == null && next.case != null) docked.trySend(Unit)
-        if (next != battery) {
-            battery = next
-            onBattery(next)
-        }
+        battery = next
+        onBattery(next)
+    }
+
+    /** Takes the stored settings that [message] from [side] may report. */
+    private fun readSettings(
+        side: G2Side,
+        message: G2Message,
+    ) {
+        if (side != G2Side.RIGHT) return
+        val next = G2StockSettingsCodec.report(message) ?: return
+        settings = next
+        onSettings(next)
     }
 
     // The battery fields and pushes, confirmed on a pair on 2.3.0.24 with Faceclaw/45: see G2Battery.
@@ -708,6 +741,38 @@ internal class G2Session(
         log("Even G2 wear detection on: ${reply?.let { "result ${it.result}: ${it.payload.hex()}" } ?: "no answer"}")
     }
 
+    /** Store the setting of [write] and read the settings back; a missing or refusing reply is logged. */
+    private suspend fun store(write: G2SettingWrite) {
+        try {
+            activity++
+            val magic = ids.magic()
+            write(G2Side.RIGHT, G2StockSettingsCodec.write(write.setting, magic, ids.sync()))
+            val reply =
+                await(G2Protocol.COMMAND_TIMEOUT_MS) { from, message ->
+                    message.takeIf { from == G2Side.RIGHT && G2Settings.answers(it, magic) }
+                }
+            val answer = reply?.let { "result ${it.result}: ${it.payload.hex()}" } ?: "no answer"
+            log("Even G2 ${write.setting}: $answer")
+            val stored = reply?.result == 0
+            // The ramp's level outlives a stored one: move it too.
+            if (stored && write.setting is G2Setting.Brightness && fadeLevel != null) {
+                fadeLevel = write.setting.level
+                cfwControl("brightness", G2Fade.ramp(write.setting.level, visible = true, durationMs = 0))
+            }
+            // accept() takes the report before its reply matches, so the host finds it once set() returns.
+            val readMagic = ids.magic()
+            write(G2Side.RIGHT, G2Settings.read(readMagic, ids.sync()))
+            if (!stored) return
+            val reported =
+                await(G2Protocol.COMMAND_TIMEOUT_MS) { from, message ->
+                    (from == G2Side.RIGHT && G2Settings.answers(message, readMagic)).takeIf { it }
+                }
+            write.acknowledged.complete(reported != null)
+        } finally {
+            write.acknowledged.complete(false)
+        }
+    }
+
     /** Send Faceclaw control [op] with [nonce] to both arms, the right one first. */
     private suspend fun control(
         op: Int,
@@ -835,7 +900,42 @@ internal class G2Session(
         if (outcome != true) stream.reset()
     }
 
-    private suspend fun draw(content: G2Content) = G2Draw.frame(content).forEach { cfw(it) }
+    private suspend fun draw(content: G2Content) {
+        if (fadeDue && content != G2Content.Text("")) fadeIn()
+        G2Draw.frame(content).forEach { cfw(it) }
+    }
+
+    // TODO(hardware): Stock auto-brightness may step the panel during a ramp, which faceclaw avoids by
+    // running the light sensor itself. On a pair with auto-brightness on, connect and disconnect in dim
+    // and bright rooms; if the brightness jumps, turn AutoBrightness off for the ramp's time.
+
+    /** Hold the panel dark until the next frame, which then ramps up to the stored brightness. */
+    private suspend fun fadeIn() {
+        fadeDue = false
+        val level = settings?.brightness ?: return log("Even G2 fade skipped: brightness unknown")
+        fadeLevel = level
+        cfwControl("fade in to $level", G2Fade.ramp(level, visible = true, fadeMs))
+    }
+
+    /** Best effort, after the pumps stop: ramp the panel down to black, when it ramped up, and wait for it. */
+    private suspend fun fadeOut() {
+        val level = fadeLevel ?: return
+        val left = links[G2Side.LEFT] ?: return
+        withContext(NonCancellable) {
+            try {
+                // The cancellation may have cut a message short, which leaves the zlib context unknown.
+                stream.reset()
+                val message = G2Fade.ramp(level, visible = false, fadeMs)
+                val written =
+                    withTimeoutOrNull(G2Protocol.COMMAND_TIMEOUT_MS) {
+                        stream.packets(message, ids.stream(), left.mtu).forEach { left.write(it) }
+                    }
+                if (written != null) delay(G2Fade.settledMs(fadeMs))
+            } catch (_: G2Exception) {
+                // The link is gone; the firmware gives the panel back when the lease ends.
+            }
+        }
+    }
 
     private suspend fun command(
         command: G2HubCommand,
@@ -1095,8 +1195,11 @@ internal class G2Session(
             val light = faceclaw && lightReaders.value > 0
             // A sound goes before the next frame: a chime marks the moment that frame belongs to.
             val sound = sounds.tryReceive().getOrNull()
+            val write = if (sound == null) writes.tryReceive().getOrNull() else null
             if (sound != null) {
                 if (faceclaw) buzz(sound)
+            } else if (write != null) {
+                store(write)
             } else if (listen != (listening != null)) {
                 microphone(listen)
             } else if (!listen && audioNotifying) {
@@ -1112,6 +1215,7 @@ internal class G2Session(
                     wake.onReceive { }
                     inbox.onReceive { accept(it) }
                     sounds.onReceive { if (faceclaw) buzz(it) }
+                    writes.onReceive { store(it) }
                     // The firmware shows no app though the page seems open: present its frame again.
                     claims.onReceive {
                         claimedWake = it

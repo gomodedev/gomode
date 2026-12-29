@@ -11,8 +11,8 @@
 //   carries both arms' stock versions in field 4 (5 left, 6 right). g2flash's firmware appends
 //   field 100, the revision string "Faceclaw/<n>"; stock firmware never sends it, and older
 //   g2flash builds sent "EVENCFW/<ver> <feature tokens>". The reply has fields only the
-//   firmware's schema names, so it is read leniently: this file uses only fields 2 and 100, and
-//   G2BatteryCodec the battery that field 4 also holds.
+//   firmware's schema names, so it is read leniently: this file uses only fields 2 and 100,
+//   G2BatteryCodec the battery that field 4 also holds, and G2StockSettings the settings in it.
 // - Faceclaw control, to each arm, fire-and-forget (magic 0, nothing answers): {1: 1, 2: 0, 101:
 //   ['F', 'C', 1, op, nonce u16 LE]}. Op 5 arms or renews a 90-second framebuffer lease under which
 //   the firmware draws the phone's frames on the whole panel and keeps stock widgets from
@@ -155,13 +155,21 @@ internal object G2Settings {
     fun enableWearDetection(
         magic: Int,
         sync: Int,
+    ): List<ByteArray> = write(WEAR_DETECTION_FIELD, protobuf { scalar(1, 1) }, magic, sync)
+
+    /** The write of the stored [setting] (a DeviceReceiveInfoFromAPP field) as [value]; see [G2StockSettingsCodec]. */
+    fun write(
+        setting: Int,
+        value: ByteArray,
+        magic: Int,
+        sync: Int,
     ): List<ByteArray> {
         require(magic in G2EvenHub.MAGIC_RANGE) { "magic $magic" }
         val payload =
             protobuf {
                 scalar(1, WRITE)
                 scalar(2, magic.toLong())
-                bytes(WRITE_FIELD, protobuf { bytes(WEAR_DETECTION_FIELD, protobuf { scalar(1, 1) }) })
+                bytes(WRITE_FIELD, protobuf { bytes(setting, value) })
             }
         return G2Frame.packets(payload, G2Protocol.SID_SETTINGS, G2Protocol.FLAG_SYNC_BOTH, sync)
     }

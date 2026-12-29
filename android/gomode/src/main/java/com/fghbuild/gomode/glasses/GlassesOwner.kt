@@ -74,16 +74,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** The log tag of the glasses link, its foreground service, and its companion association. */
 internal const val GLASSES_LOG_TAG = "GoModeGlasses"
 
 internal const val RECONNECT_INITIAL_DELAY_MS = 2_000L
 internal const val RECONNECT_MAX_DELAY_MS = 60_000L
-
-// Bounds the best-effort clear when the user disconnects; the glasses may already be out of range.
-private const val CLEAR_ON_DISCONNECT_TIMEOUT_MS = 3_000L
 
 // Actions a slow collector may lag behind; a person gestures far slower than one is handled.
 private const val ACTION_BUFFER = 8
@@ -1007,18 +1003,7 @@ internal class GlassesOwner(
             mutableMicrophone.value = null
             mutableSensing.value = null
             buzzer = null
-            withContext(NonCancellable) {
-                if (glasses.closeCause.value == null) {
-                    withTimeoutOrNull(CLEAR_ON_DISCONNECT_TIMEOUT_MS) {
-                        try {
-                            glasses.showText("")
-                        } catch (_: GlassesException) {
-                            // The display keeps its last frame; nothing else can clear it.
-                        }
-                    }
-                }
-                glasses.close()
-            }
+            withContext(NonCancellable) { glasses.close() }
         }
 
     // Plays [played] on [glasses] over the frame, then yields to it once no followed voice session

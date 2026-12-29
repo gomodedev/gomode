@@ -19,7 +19,9 @@
 // firmware also holds the wake lease, and either firmware sends the wake word the test says, as stock
 // firmware does on SID 0x07 (faceclaw's G2Event.kt); it models no Even AI screen. While the right arm's
 // wake lease is held, it notifies the deferred wakes the test makes and records their CLAIM and READY,
-// as g2flash's settings_ext.c does; it models no stock dashboard. Also holds a fake scan.
+// as g2flash's settings_ext.c does; it models no stock dashboard. The right arm stores the settings it
+// reports and takes writes of any stored setting, and under the lease the lenses take brightness ramps,
+// which it records and does not apply to the frames. Also holds a fake scan.
 
 package com.fghbuild.eveng2.testing
 
@@ -129,6 +131,15 @@ class FakeG2Firmware {
 
     /** The glasses' battery in the settings replies; null leaves the battery fields out. */
     @Volatile var charge: G2Charge? = G2Charge(80, charging = false)
+
+    /** The stored brightness, 2 to 100; null leaves it out of the settings replies. */
+    @Volatile var brightness: Int? = 50
+
+    /** Whether the right arm acknowledges settings writes; when false, it stores them but stays silent. */
+    @Volatile var answersSettingWrites = true
+
+    // The stored settings other than the brightness, by their field in the settings reply.
+    private val stored = mutableMapOf<Int, Long>()
 
     /** The charging case the glasses sit in, or null while they are out of it. */
     @Volatile var case: G2Charge? = null
@@ -446,6 +457,8 @@ class FakeG2Firmware {
             proto {
                 bytes(5, "2.2.9".toByteArray())
                 bytes(6, "2.2.9".toByteArray())
+                brightness?.let { scalar(2, it.toLong()) }
+                stored.forEach { (field, value) -> if (value != 0L) scalar(field, value) }
                 // Proto3 omits zeros.
                 if (charge != null && charge.percent != 0) scalar(12, charge.percent.toLong())
                 if (charge?.charging == true) scalar(13, 1)
@@ -592,16 +605,13 @@ class FakeG2Firmware {
                 root.bytes(3)?.let(::fields)?.bytes(5)?.let { detector ->
                     wearDetection = fields(detector).scalar(1) == 1L
                     record("wear detection", if (wearDetection) "on" else "off")
-                    // faceclaw awaits an ACK that echoes the magic; no source shows its other fields.
-                    link.notify(
-                        G2Protocol.SID_SETTINGS,
-                        sync,
-                        0,
-                        proto {
-                            scalar(1, 1)
-                            scalar(2, magic)
-                        },
-                    )
+                    acknowledgeSetting(link, sync, magic)
+                    return
+                }
+                root.bytes(3)?.let(::fields)?.entries?.singleOrNull()?.let { (setting, value) ->
+                    storeSetting(setting, fields(value as ByteArray))
+                    record("setting", "$setting")
+                    if (answersSettingWrites) acknowledgeSetting(link, sync, magic)
                     return
                 }
                 val control = root.bytes(101)
@@ -646,6 +656,51 @@ class FakeG2Firmware {
                     }
                 }
                 record("lease", if (control[3].toInt() == 5) "acquire" else "release")
+            }
+        }
+    }
+
+    // faceclaw awaits an ACK that echoes the magic; no source shows its other fields.
+    private fun acknowledgeSetting(
+        link: FakeG2Link,
+        sync: Int,
+        magic: Long,
+    ) = link.notify(
+        G2Protocol.SID_SETTINGS,
+        sync,
+        0,
+        proto {
+            scalar(1, 1)
+            scalar(2, magic)
+        },
+    )
+
+    // Keeps the [value] of a written [setting] in the field that reports it; the others go unreported.
+    private fun storeSetting(
+        setting: Int,
+        value: Map<Int, Any>,
+    ) {
+        when (setting) {
+            1 -> {
+                value.scalar(1)?.let { stored[18] = it }
+                value.scalar(2)?.let { brightness = (it - it % 2).toInt() }
+            }
+
+            2 -> {
+                stored[3] = checkNotNull(value.scalar(1))
+            }
+
+            3 -> {
+                stored[4] = checkNotNull(value.scalar(1))
+            }
+
+            4 -> {
+                value.scalar(1)?.let { stored[7] = it }
+                value.scalar(2)?.let { stored[8] = it }
+            }
+
+            6 -> {
+                stored[14] = checkNotNull(value.scalar(1))
             }
         }
     }
@@ -697,6 +752,12 @@ class FakeG2Firmware {
         }
         if (!draws || message.isEmpty() || leases.size < 2) return false
         return when (message[0].toInt()) {
+            30 -> {
+                val direction = if (message[3].toInt() == 1) "in" else "out"
+                record("fade", "$direction ${message[2].toInt()} ${u16At(message, 4)} ms")
+                message.size == 6
+            }
+
             26 -> {
                 record("draw", null)
                 screen.apply(message)

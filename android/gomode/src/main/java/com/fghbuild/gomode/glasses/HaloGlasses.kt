@@ -141,7 +141,10 @@ internal class HaloGlasses private constructor(
 
     override suspend fun showImage(image: Bitmap) = send(haloImageMessages(image), "image")
 
-    override suspend fun close() = connection.disconnect()
+    override suspend fun close() {
+        clearBeforeClose()
+        connection.disconnect()
+    }
 
     companion object {
         /**

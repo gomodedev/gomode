@@ -78,7 +78,8 @@ The `GlassesAnimationCaptureTest` unit test records the glasses animations on
 fake Faceclaw Even G2 glasses to `build/glasses-animations/`, so an animation
 change can be checked without an emulator; `make screenshots-update` publishes
 them to `e2e/screenshots/glasses/`. Add a scene there with each new glasses
-animation.
+animation. It records frames, not the panel's brightness, so `G2FadeTest` covers
+the connect and disconnect fade.
 Put Compose tests that need no real WebView, audio, Telecom, or system UI under
 `src/test` with Robolectric; use `@GraphicsMode(NATIVE)` when they measure text.
 Create their rule with `LoadTolerantComposeRule()`, whose waits tolerate a starved host.

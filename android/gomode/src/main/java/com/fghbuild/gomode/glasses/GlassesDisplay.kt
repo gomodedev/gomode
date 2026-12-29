@@ -11,6 +11,7 @@ import com.fghbuild.gomode.voice.PNG_MIME_TYPE
 import com.fghbuild.gomode.voice.VOICE_AUDIO_RATE_HZ
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * A connected pair of glasses that shows text and reports the actions its gestures trigger; a
@@ -71,8 +72,26 @@ internal interface GlassesDisplay {
      */
     val batteries: Flow<List<GlassesBattery>>
 
-    /** Disconnects; [closeCause] then reports the disconnection. */
+    /**
+     * Leaves the display dark, as far as glasses that may be out of range allow, and disconnects;
+     * [closeCause] then reports the disconnection.
+     */
     suspend fun close()
+}
+
+// Bounds the best-effort clear when the user disconnects; the glasses may already be out of range.
+private const val CLEAR_ON_CLOSE_TIMEOUT_MS = 3_000L
+
+/** Clears this display before it closes, unless its connection already ended. */
+internal suspend fun GlassesDisplay.clearBeforeClose() {
+    if (closeCause.value != null) return
+    withTimeoutOrNull(CLEAR_ON_CLOSE_TIMEOUT_MS) {
+        try {
+            showText("")
+        } catch (_: GlassesException) {
+            // The display keeps its last frame; nothing else can clear it.
+        }
+    }
 }
 
 /**

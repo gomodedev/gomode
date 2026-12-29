@@ -9,9 +9,10 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `src/main/kotlin/com/fghbuild/eveng2/G2Battery.kt`: G2Battery: the glasses' battery from the right arm's settings read (SID 0x09), and the case's CASE_INFO (SID 0x81).
 - `src/main/kotlin/com/fghbuild/eveng2/G2Buzzer.kt`: G2Buzzer: Faceclaw custom firmware's tone sequences on the arms' piezo buzzer, one message on the private stream.
 - `src/main/kotlin/com/fghbuild/eveng2/G2CfwStream.kt`: G2CfwStream: Faceclaw custom firmware's private message stream on SID 0xF0: records, zlib, packets, and ACKs.
-- `src/main/kotlin/com/fghbuild/eveng2/G2Connection.kt`: G2Connection: one session that G2Glasses.connect() started, with its own state and buzzer, closed without touching a later one.
+- `src/main/kotlin/com/fghbuild/eveng2/G2Connection.kt`: G2Connection: one session that G2Glasses.connect() started, with its own state, settings, and buzzer, closed without touching a later one.
 - `src/main/kotlin/com/fghbuild/eveng2/G2EvenAi.kt`: G2EvenAi: the "Hey Even" wake word that the glasses detect, from the stock Even AI service (SID 0x07).
 - `src/main/kotlin/com/fghbuild/eveng2/G2EvenHub.kt`: G2EvenHub: Even Hub (SID 0xE0) text page, text update, heartbeat, shutdown, microphone, replies, gestures, exits.
+- `src/main/kotlin/com/fghbuild/eveng2/G2Fade.kt`: G2Fade: Faceclaw custom firmware's brightness ramp of the whole panel, one message on the private stream.
 - `src/main/kotlin/com/fghbuild/eveng2/G2Frame.kt`: G2Frame: Even G2 packet framing, CRC-16/CCITT, multi-packet split, and reassembly of glasses replies.
 - `src/main/kotlin/com/fghbuild/eveng2/G2GattConnector.kt`: G2GattConnector: Android BluetoothGatt transport for one Even G2 arm: bond, connect, MTU, notifications, writes.
 - `src/main/kotlin/com/fghbuild/eveng2/G2Glasses.kt`: G2Glasses: one Even G2 session per connect() showing text, or images on custom firmware, until a typed close cause.
@@ -29,6 +30,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `src/main/kotlin/com/fghbuild/eveng2/G2Session.kt`: G2Session: one Even G2 connection from both arms' links to a typed close cause, reopening pages the glasses close.
 - `src/main/kotlin/com/fghbuild/eveng2/G2Settings.kt`: G2Settings: the settings read (SID 0x09) that tells stock from Faceclaw custom firmware, its leases, and wakes.
 - `src/main/kotlin/com/fghbuild/eveng2/G2State.kt`: G2State: Even G2 connection states and the typed causes that end a session.
+- `src/main/kotlin/com/fghbuild/eveng2/G2StockSettings.kt`: G2StockSettings: the wearer's settings that either firmware stores, as the right arm reports and takes them.
 - `src/main/kotlin/com/fghbuild/eveng2/G2TextLayout.kt`: G2TextLayout: how stock Even G2 firmware wraps text in a text container, measured with its font's metrics.
 - `src/test/c/g2_lc3_fixture.c`: Writes the LC3 fixtures of G2Lc3DecoderTest.kt with Google's liblc3 (Apache-2.0).
 - `src/test/kotlin/com/fghbuild/eveng2/G2ArmTest.kt`: Advertisement parsing and grouping of scanned Even G2 arms into pairs.
@@ -38,6 +40,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `src/test/kotlin/com/fghbuild/eveng2/G2EvenAiTest.kt`: Stock firmware's Even AI messages (SID 0x07) against the wake word decoder, from faceclaw's IosProtocolTest.kt bytes.
 - `src/test/kotlin/com/fghbuild/eveng2/G2FaceclawSessionTest.kt`: G2Glasses sessions on fake Faceclaw firmware: detection, lease, drawing, page return, gestures, wakes, failures.
 - `src/test/kotlin/com/fghbuild/eveng2/G2FaceclawWireTest.kt`: Faceclaw firmware's settings read, leases, wakes, private stream, draw calls, and ring reports against golden bytes.
+- `src/test/kotlin/com/fghbuild/eveng2/G2FadeTest.kt`: G2Glasses' brightness ramp on fake firmware: up with the first content, down before the leases go, and when it is skipped.
 - `src/test/kotlin/com/fghbuild/eveng2/G2FrameTest.kt`: Packet split limits and reassembly of glasses-to-phone messages, including malformed and interleaved packets.
 - `src/test/kotlin/com/fghbuild/eveng2/G2GattConnectorTest.kt`: G2GattConnector on Robolectric's Bluetooth: bonding, callback matching, audio, disconnects, close after failure.
 - `src/test/kotlin/com/fghbuild/eveng2/G2GlassesTest.kt`: G2Glasses sessions against fake arm links: both arms, heartbeat, page return, close causes, retryability, races.
@@ -45,5 +48,6 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `src/test/kotlin/com/fghbuild/eveng2/G2MicrophoneTest.kt`: The Even G2 microphone: both arms' packets without copies as liblc3's PCM, and its start and stop by G2Glasses.
 - `src/test/kotlin/com/fghbuild/eveng2/G2PythonGoldenTest.kt`: Golden bytes of the even-g2-protocol Python library's live-confirmed builders against the G2 codecs.
 - `src/test/kotlin/com/fghbuild/eveng2/G2SensorsTest.kt`: G2Glasses' sensors on fake firmware: wear events and query, head up and down, accelerometer, light, compass.
+- `src/test/kotlin/com/fghbuild/eveng2/G2StockSettingsTest.kt`: G2Glasses' stored settings on fake firmware: the bytes of each write, reports, and unanswered writes.
 - `src/test/kotlin/com/fghbuild/eveng2/G2TextLayoutTest.kt`: Line wrapping of G2TextLayout against @evenrealities/pretext's measurements, and which texts a text container fits.
 - `src/testFixtures/kotlin/com/fghbuild/eveng2/testing/FakeG2Firmware.kt`: Fake Even G2 glasses behind fake arm links that answer AUTH, prelude, settings, case, Even Hub, and Faceclaw drawing.

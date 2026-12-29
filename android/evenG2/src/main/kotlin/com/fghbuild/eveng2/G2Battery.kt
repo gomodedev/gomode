@@ -13,8 +13,8 @@
 //   Faceclaw/45 contradicts it: the right arm answered the read sent on the left link, on the right
 //   link, with a body identical to its reply to the right read apart from the magic, so the pair
 //   reports no level of the left arm. The reply echoes the magic in field 2, and its field 4 holds
-//   the level in percent in field 12, charging (1) in field 13, and silent mode in field 14, which
-//   this SDK does not read. Proto3 drops zero fields, so a reply without field 12 carries no level
+//   the level in percent in field 12, charging (1) in field 13, and G2StockSettings' fields beside
+//   them. Proto3 drops zero fields, so a reply without field 12 carries no level
 //   (or 0 %) and is no reading; one without field 13 is not charging. That pair's right arm also
 //   pushes the same message, {1: 2} with a magic of its own, when the glasses leave the case: its
 //   charging field cleared about 1.5 s after the case's own push, so replies and pushes count alike,
