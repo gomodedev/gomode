@@ -120,6 +120,7 @@ internal enum class VoiceCallFailure(
     CALL(R.string.call_screen_failed_call),
     FRONTEND(R.string.call_screen_failed_frontend),
     MICROPHONE(R.string.call_screen_failed_microphone),
+    MICROPHONE_ACCESS(R.string.call_screen_failed_microphone_access),
     SERVICE(R.string.call_screen_failed_service),
     SETTINGS(R.string.call_screen_failed_settings),
     SIGN_IN(R.string.call_screen_failed_sign_in),
@@ -160,11 +161,9 @@ private class VoiceCallRequest(
     // Whether Telecom accepted [call].
     val registered: Deferred<Boolean>,
 ) {
-    val requestedAt = SystemClock.elapsedRealtime()
-    val expiresAt = requestedAt + CALL_REQUEST_MS
+    val expiresAt = SystemClock.elapsedRealtime() + CALL_REQUEST_MS
     var activity: Any? = null
     var starting = false
-    var returned = false
 }
 
 private class VoiceCallAttempt(
@@ -207,6 +206,9 @@ internal class VoiceCallOwner(
     private val mutableState = MutableStateFlow(VoiceCallState())
     val state = mutableState.asStateFlow()
     private var request: VoiceCallRequest? = null
+
+    // Until when the latest dial's call screen may return to the front; see returnsToFront.
+    private var returnsUntil = 0L
     private var attempt: VoiceCallAttempt? = null
     private var conversation: VoiceConversation? = null
     private var startup: Job? = null
@@ -314,15 +316,26 @@ internal class VoiceCallOwner(
      * 3.5 s, delaying voice and moving audio between the car and the phone; a call registered within
      * about 100 ms of the cancellation was known in time. A full-screen call notification opens the
      * call screen, also over a locked or dreaming phone. Returns null, and starts nothing, while a call
-     * or a manual session runs or when [origin] is not eligible.
+     * or a manual session runs or when [origin] is not eligible. A dial that lacks only microphone access gets a
+     * failed call instead, so that its call screen says why: Android can withdraw the access long after the user
+     * turned dialing on, and the cancelled dial would otherwise just end.
      */
     fun request(
         server: ServiceInstance,
         origin: VoiceCallOrigin,
     ): String? {
         val manualActive = manualSessions.any { it.state.value.started }
-        if (request != null || manualActive || !eligible(origin)) return null
+        if (request != null || manualActive || !routed(origin)) return null
         val identity = UUID.randomUUID().toString()
+        returnsUntil = if (origin == VoiceCallOrigin.DIAL) SystemClock.elapsedRealtime() + DIAL_COVER_MS else 0
+        if (!microphoneGranted()) {
+            if (origin != VoiceCallOrigin.DIAL) return null
+            Log.w("GoModeCall", "Dial refused: no microphone access")
+            val failure = VoiceCallFailure.MICROPHONE_ACCESS
+            callScreen.show(identity, server, failure.message)
+            mutableState.value = VoiceCallState(identity, server.label, VoiceCallStatus.FAILED, failure)
+            return identity
+        }
         val ended = {
             if (request?.identity == identity) {
                 Log.i("GoModeCall", "Call ends: Telecom ended the call")
@@ -334,7 +347,7 @@ internal class VoiceCallOwner(
         val registered = scope.async(Dispatchers.Main) { call.start(server.label, server.id) {} }
         val next = VoiceCallRequest(server, origin, identity, call, registered)
         request = next
-        callScreen.show(next.identity, server.label)
+        callScreen.show(next.identity, server, R.string.call_screen_connecting)
         mutableState.value = VoiceCallState(next.identity, server.label, VoiceCallStatus.WAITING)
         lifetime =
             scope.launch {
@@ -383,11 +396,16 @@ internal class VoiceCallOwner(
         return next.identity
     }
 
+    /**
+     * Gives the call [identity] its call screen, [activity], and returns whether that screen has a call to show:
+     * one that starts or runs, or one that failed and was not dismissed.
+     */
     fun attach(
         identity: String?,
         activity: Any,
     ): Boolean {
-        val current = request ?: return false
+        val shown = mutableState.value
+        val current = request ?: return shown.status == VoiceCallStatus.FAILED && shown.identity == identity
         if (current.identity != identity ||
             !eligible(current.origin) ||
             (!current.starting && SystemClock.elapsedRealtime() >= current.expiresAt)
@@ -434,29 +452,31 @@ internal class VoiceCallOwner(
      * Whether the call screen, which another screen just covered without the user leaving it, returns to
      * the front. Android opens the dialer's call screen for the attempt that redirection cancels. A dialer
      * whose process was not running opens it after Go Mode's, for a call that already ended, and can leave
-     * it blank above the running voice call. Holds once for each request, shortly after the dial, so Go Mode
-     * never contends for the screen, and never while a phone call rings. A glasses call cancels no dial, so
-     * no dialer covers it.
+     * it blank above the running voice call, or above the reason why the call failed. Holds once for each
+     * request, shortly after the dial, so Go Mode never contends for the screen, and never while a phone call
+     * rings. A glasses call cancels no dial, so no dialer covers it.
      */
     fun returnsToFront(): Boolean {
-        val current = request ?: return false
-        if (current.origin != VoiceCallOrigin.DIAL ||
-            current.returned ||
-            !mutableState.value.status.busy ||
-            SystemClock.elapsedRealtime() >= current.requestedAt + DIAL_COVER_MS ||
+        if (mutableState.value.status == VoiceCallStatus.IDLE ||
+            SystemClock.elapsedRealtime() >= returnsUntil ||
             context.getSystemService(AudioManager::class.java).mode == AudioManager.MODE_RINGTONE
         ) {
             return false
         }
-        current.returned = true
+        returnsUntil = 0
         return true
     }
 
+    /** Starts the call [identity], whose call screen, [activity], is resumed, or only shows why it failed. */
     fun start(
         identity: String?,
         activity: Any,
     ) {
-        val current = request ?: return
+        val current = request
+        if (current == null) {
+            if (identity == mutableState.value.identity) callScreen.dismiss()
+            return
+        }
         if (current.identity != identity || current.activity !== activity) return
         if (current.starting) {
             retryForeground(current)
@@ -526,7 +546,7 @@ internal class VoiceCallOwner(
         next: VoiceCallAttempt,
     ) {
         next.foregroundRefused = false
-        foreground.start(next.server.label) {
+        foreground.start(VoiceCaller(next.server.label, next.server.url)) {
             if (request === current && attempt === next) {
                 Log.w("GoModeCall", "Microphone foreground refused; asking again when the call screen resumes")
                 next.foregroundRefused = true
@@ -725,11 +745,14 @@ internal class VoiceCallOwner(
 
     // A dial needs the redirection role and the enabled service that redirected it, which imply Telecom;
     // the glasses' gesture needs Telecom itself. Both need the microphone.
-    private fun eligible(origin: VoiceCallOrigin): Boolean {
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            return false
-        }
-        return when (origin) {
+    private fun eligible(origin: VoiceCallOrigin): Boolean = microphoneGranted() && routed(origin)
+
+    private fun microphoneGranted(): Boolean =
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    // Whether the phone and the user's settings let calls come from [origin].
+    private fun routed(origin: VoiceCallOrigin): Boolean =
+        when (origin) {
             VoiceCallOrigin.DIAL -> {
                 context.packageManager.getComponentEnabledSetting(
                     ComponentName(context, DialRedirectionService::class.java),
@@ -741,7 +764,6 @@ internal class VoiceCallOwner(
                 context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELECOM)
             }
         }
-    }
 
     private suspend fun fail(
         current: VoiceCallRequest,
@@ -769,6 +791,7 @@ internal class VoiceCallOwner(
 
                 VoiceCallFailure.CALL,
                 VoiceCallFailure.MICROPHONE,
+                VoiceCallFailure.MICROPHONE_ACCESS,
                 VoiceCallFailure.SETTINGS,
                 VoiceCallFailure.SPEECH_LANGUAGE,
                 -> {
@@ -780,6 +803,11 @@ internal class VoiceCallOwner(
         finish(VoiceCallState(current.identity, server.label, VoiceCallStatus.FAILED, failure, hint))
     }
 
+    /** Ends the display of a dial that failed for want of the microphone, which the user has now allowed. */
+    fun microphoneAllowed() {
+        if (mutableState.value.failure == VoiceCallFailure.MICROPHONE_ACCESS) cancel()
+    }
+
     /** Resolves the dismissed [keys] in the call session's own list, which the shell's CALL_ keys follow. */
     fun dismissIssues(keys: Collection<VoiceIssueKey>) {
         val call = session.value?.issues ?: return
@@ -789,7 +817,10 @@ internal class VoiceCallOwner(
     fun cancel(identity: String? = mutableState.value.identity) {
         val current = request
         if (current == null) {
-            if (identity == mutableState.value.identity) mutableState.value = VoiceCallState()
+            if (identity == mutableState.value.identity) {
+                callScreen.dismiss()
+                mutableState.value = VoiceCallState()
+            }
             return
         }
         if (identity != current.identity) return

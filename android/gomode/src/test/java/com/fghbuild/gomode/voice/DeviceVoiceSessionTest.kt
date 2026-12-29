@@ -4045,7 +4045,7 @@ class DeviceVoiceSessionTest {
 
     private fun testSetup(): VoiceSetup =
         VoiceSetup(
-            serverName = "Test Server",
+            caller = VoiceCaller("Test Server", "https://service.example.com"),
             serverID = "test-server",
             gatewayEndpointURL = "https://gateway.example.com",
             service = null,

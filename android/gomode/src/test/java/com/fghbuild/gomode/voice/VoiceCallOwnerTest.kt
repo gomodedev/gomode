@@ -36,6 +36,7 @@ import com.fghbuild.gomode.errors.userText
 import com.fghbuild.gomode.glasses.GlassesAction
 import com.fghbuild.gomode.glasses.GlassesLink
 import com.fghbuild.gomode.glasses.GlassesOwner
+import com.fghbuild.gomode.notifications.NotificationId
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.service.ServiceCatalog
 import com.fghbuild.gomode.service.ServiceSettingsClient
@@ -349,7 +350,10 @@ class VoiceCallOwnerTest {
     fun aHangUpBeforeTheCallScreenStartsEndsTheRegisteredCallAndItsScreenNotification() =
         runTest {
             shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TELECOM, true)
-            val notifications = shadowOf(context.getSystemService(NotificationManager::class.java))
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val glasses = Notification.Builder(context, "glasses").setSmallIcon(R.drawable.ic_notification).build()
+            manager.notify(NotificationId.GLASSES, glasses)
+            val notifications = shadowOf(manager)
             val identity = checkNotNull(owner.request(server, VoiceCallOrigin.DIAL))
             val telecom =
                 Shadow.extract<ShadowTransactionalTelecomManager>(context.getSystemService(TelecomManager::class.java))
@@ -359,7 +363,8 @@ class VoiceCallOwnerTest {
 
             telecom.controlCallbacks.single().onDisconnect(DisconnectCause(DisconnectCause.REMOTE)) {}
             awaitMain { !owner.isBusy }
-            assertTrue(notifications.allNotifications.none { it.fullScreenIntent != null })
+            // The glasses' notification stays through the call.
+            assertEquals(listOf(glasses), notifications.allNotifications)
             assertFalse(owner.attach(identity, Any()))
         }
 
@@ -513,11 +518,35 @@ class VoiceCallOwnerTest {
         }
 
     @Test
-    fun absentMicrophonePermissionCannotAuthorizeVoiceFromARecognizedDial() =
+    fun aDialWithoutMicrophoneAccessStartsNoCallAndItsScreenSaysWhy() =
         runTest {
             shadowOf(context).denyPermissions(Manifest.permission.RECORD_AUDIO)
-            assertNull(owner.request(server, VoiceCallOrigin.DIAL))
+            val screen = Any()
+            val identity = checkNotNull(owner.request(server, VoiceCallOrigin.DIAL))
             assertFalse(owner.isBusy)
+            val notifications = shadowOf(context.getSystemService(NotificationManager::class.java))
+            val alert = notifications.allNotifications.single { it.fullScreenIntent != null }
+            assertEquals(
+                context.getString(R.string.call_screen_failed_microphone_access),
+                alert.extras.getString(Notification.EXTRA_TEXT),
+            )
+            assertTrue(owner.attach(identity, screen))
+            owner.start(identity, screen)
+            assertTrue("The shown reason kept its alert", notifications.allNotifications.isEmpty())
+            assertTrue("A late dialer kept the reason covered", owner.returnsToFront())
+            assertEquals(
+                VoiceCallState(
+                    identity,
+                    server.label,
+                    VoiceCallStatus.FAILED,
+                    VoiceCallFailure.MICROPHONE_ACCESS,
+                ),
+                owner.state.value,
+            )
+
+            owner.microphoneAllowed()
+            assertFalse("A dismissed failure kept its screen", owner.attach(identity, screen))
+            assertNull("Another origin reports the refusal itself", owner.request(server, VoiceCallOrigin.GLASSES))
         }
 
     @Test

@@ -37,13 +37,13 @@
     <string name="error_unexpected">Unerwarteter Fehler.</string>
     <string name="error_unreachable">Server nicht erreichbar.</string>
     <string name="error_webview_outdated">Android System WebView aktualisieren.</string>
-    <string name="failed_load_voice_choices">Sprachoptionen nicht geladen.</string>
-    <string name="failed_open_service">Dienst nicht geöffnet.</string>
-    <string name="failed_read_settings">Einstellungen nicht gelesen.</string>
-    <string name="failed_save_language_model">Sprachmodell nicht gespeichert.</string>
-    <string name="failed_save_recognition">Spracherkennung nicht gespeichert.</string>
-    <string name="failed_save_speaking_speed">Sprechgeschwindigkeit nicht gespeichert.</string>
-    <string name="failed_save_speaking_voice">Sprechstimme nicht gespeichert.</string>
-    <string name="failed_save_speech">Sprachausgabe nicht gespeichert.</string>
-    <string name="failed_save_voice_setup">Sprachkonfiguration nicht gespeichert.</string>
+    <string name="failed_load_voice_choices">Sprachoptionen konnten nicht geladen werden.</string>
+    <string name="failed_open_service">Dienst konnte nicht geöffnet werden.</string>
+    <string name="failed_read_settings">Einstellungen konnten nicht gelesen werden.</string>
+    <string name="failed_save_language_model">Sprachmodell konnte nicht gespeichert werden.</string>
+    <string name="failed_save_recognition">Spracherkennung konnte nicht gespeichert werden.</string>
+    <string name="failed_save_speaking_speed">Sprechgeschwindigkeit konnte nicht gespeichert werden.</string>
+    <string name="failed_save_speaking_voice">Sprechstimme konnte nicht gespeichert werden.</string>
+    <string name="failed_save_speech">Sprachausgabe konnte nicht gespeichert werden.</string>
+    <string name="failed_save_voice_setup">Sprachkonfiguration konnte nicht gespeichert werden.</string>
 </resources>

@@ -5,7 +5,7 @@
 // Android 17, a dial's call screen resumed only when the dialer's own call screen for the
 // cancelled attempt happened to wake the phone, and otherwise never did. A full-screen intent is
 // Android's way for a calling app to take over that screen, so the request posts one until the call
-// screen starts the call. Without USE_FULL_SCREEN_INTENT it is a heads-up notification, and without
+// screen starts the call or shows why it failed. Without USE_FULL_SCREEN_INTENT it is a heads-up notification, and without
 // notification permission nothing; the plain launch remains either way. On an unlocked phone in use,
 // SystemUI shows it as a heads-up until the call screen starts, so there only the plain launch opens the
 // call screen without a tap. Whoever requests the call makes that launch with callScreenIntent:
@@ -20,8 +20,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import androidx.annotation.StringRes
+import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.MainActivity
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.data.ServiceInstance
+import com.fghbuild.gomode.notifications.NotificationId
 
 /** Opens the call screen for the request [identity] that [VoiceCallOwner.request] accepted. */
 internal fun callScreenIntent(
@@ -35,10 +39,11 @@ internal class CallScreenAlert(
 ) {
     private val notifications = context.getSystemService(NotificationManager::class.java)
 
-    /** Shows the call screen for request [identity], named [label]. */
+    /** Shows the call screen for request [identity], under [server]'s name and icon and with [text]. */
     fun show(
         identity: String,
-        label: String,
+        server: ServiceInstance,
+        @StringRes text: Int,
     ) {
         // Android 13 grants USE_FULL_SCREEN_INTENT at install; Android 14 lets the user or store revoke it.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !notifications.canUseFullScreenIntent()) {
@@ -56,17 +61,18 @@ internal class CallScreenAlert(
         val screen =
             PendingIntent.getActivity(
                 context,
-                NOTIFICATION_ID,
+                NotificationId.CALL_SCREEN,
                 callScreenIntent(context, identity),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
         notifications.notify(
-            NOTIFICATION_ID,
+            NotificationId.CALL_SCREEN,
             Notification
                 .Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(label)
-                .setContentText(context.getString(R.string.call_screen_connecting))
+                .setLargeIcon((context.applicationContext as GoModeApplication).serviceIcons.icon(server.url))
+                .setContentTitle(server.label)
+                .setContentText(context.getString(text))
                 .setCategory(Notification.CATEGORY_CALL)
                 .setContentIntent(screen)
                 .setFullScreenIntent(screen, true)
@@ -77,11 +83,10 @@ internal class CallScreenAlert(
     }
 
     fun dismiss() {
-        notifications.cancel(NOTIFICATION_ID)
+        notifications.cancel(NotificationId.CALL_SCREEN)
     }
 
     private companion object {
         const val CHANNEL_ID = "gomode_call_screen"
-        const val NOTIFICATION_ID = 22
     }
 }

@@ -21,6 +21,7 @@ import com.fghbuild.gomode.data.SpeechStageLocation
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.voice.GlassesVoiceOwner
 import com.fghbuild.gomode.voice.VoiceAudioSource
+import com.fghbuild.gomode.voice.VoiceCaller
 import com.fghbuild.gomode.voice.VoiceForegroundLease
 import com.fghbuild.gomode.voice.VoiceService
 import com.fghbuild.halo.testing.FakeHaloTransport
@@ -63,7 +64,7 @@ class LockedVoiceScenarioActivity : Activity() {
         val gateway = requireNotNull(intent.getStringExtra("gatewayBaseUrl")) { "gatewayBaseUrl is missing" }
         // Asked while this Activity starts, so Android grants the microphone, as it does a voice call's screen.
         val visible = VoiceForegroundLease(this)
-        visible.start("Fixture") {
+        visible.start(VoiceCaller("Fixture", "")) {
             Log.e(TAG, "SCENARIO failed", IllegalStateException("Android refused the visible Activity's microphone"))
         }
         val scenario = LockedVoiceScenario(application as GoModeApplication, gateway, visible)
@@ -152,7 +153,7 @@ private class LockedVoiceScenario(
         // grants the microphone (ActiveServices "code:ACTIVITY_STARTER").
         delay(10_000 + 1_000 - (SystemClock.elapsedRealtime() - activityStopped))
         var refused = false
-        visible.start("Fixture retitled") { refused = true }
+        visible.start(VoiceCaller("Fixture retitled", "")) { refused = true }
         // A refusal would arrive within one main-thread hop of the start's delivery.
         delay(1_000)
         check(!refused && foreground(service)) { "the retitle lost the microphone foreground" }
@@ -161,7 +162,7 @@ private class LockedVoiceScenario(
         log("retitled while locked")
 
         val refusal = CompletableDeferred<Unit>()
-        VoiceForegroundLease(app).start("Fixture") { refusal.complete(Unit) }
+        VoiceForegroundLease(app).start(VoiceCaller("Fixture", "")) { refusal.complete(Unit) }
         withTimeout(TIMEOUT_MS) { refusal.await() }
         withTimeout(TIMEOUT_MS) { while (running(service)) delay(100) }
         log("refused in the background")

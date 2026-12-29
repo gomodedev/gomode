@@ -357,12 +357,9 @@ class DialInterceptionTest {
         withoutDefaultDialer {
             withSecureKeyguard {
                 val before = fixtureStats()
-                dialUntilCallScreenResumes(NUMBER)
-                context.startActivity(
-                    Intent(context, FixtureActivity::class.java)
-                        .putExtra(FixtureActivity.EXTRA_SHOW_WHEN_LOCKED, true)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
-                )
+                // The resumed call screen starts the call.
+                untilCallLogs("Call preparation") { dial(NUMBER) }
+                coverCallScreen()
                 awaitVoice("CLOUD", before)
                 assertNotNull(awaitFresh(By.res("call_screen_end")))
                 assertLockedNativeSurface()
@@ -372,16 +369,26 @@ class DialInterceptionTest {
         }
     }
 
-    // Returns as soon as Go Mode's resumed call screen starts the call.
-    private fun dialUntilCallScreenResumes(number: String) {
+    private fun coverCallScreen() =
+        context.startActivity(
+            Intent(context, FixtureActivity::class.java)
+                .putExtra(FixtureActivity.EXTRA_SHOW_WHEN_LOCKED, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
+        )
+
+    // Returns as soon as Go Mode logs [message] about its call after [action].
+    private fun untilCallLogs(
+        message: String,
+        action: () -> Unit,
+    ) {
         val now = "%.3f".format(Locale.ROOT, System.currentTimeMillis() / 1000.0)
         val log =
             instrumentation.uiAutomation.executeShellCommand(
-                "timeout $SETUP_TIMEOUT_S logcat -T $now -m 1 -e preparation: -s GoModeCall:I",
+                "timeout $SETUP_TIMEOUT_S logcat -T $now -m 1 -e ${message.replace(' ', '.')} -s GoModeCall:I",
             )
-        dial(number)
-        val started = ParcelFileDescriptor.AutoCloseInputStream(log).bufferedReader().use { it.readText() }
-        assertTrue("Go Mode did not start the call: $started", started.contains("Call preparation"))
+        action()
+        val logged = ParcelFileDescriptor.AutoCloseInputStream(log).bufferedReader().use { it.readText() }
+        assertTrue("Go Mode did not log \"$message\": $logged", logged.contains(message))
     }
 
     @Test
@@ -732,6 +739,21 @@ class DialInterceptionTest {
         awaitVoiceClosed()
         assertTrue(FixtureConnectionService.connections.isEmpty())
         assertEquals(before.getInt("rtcOffers"), fixtureStats().getInt("rtcOffers"))
+    }
+
+    // setUp withdrew the microphone after dialing was turned on, as Android can do for an app long unused.
+    @Test
+    fun aLockedDialWithoutMicrophoneAccessSaysWhyInsteadOfOnlyEnding() {
+        val reason = By.res("call_screen_status").text(appText("call_screen_failed_microphone_access"))
+        withSecureKeyguard {
+            dial(NUMBER)
+            assertNotNull("The refused dial showed no reason", awaitFresh(reason))
+            // A dialer that starts late opens its own call screen above Go Mode's; a fixture screen takes its place.
+            untilCallLogs("returning to the front") { coverCallScreen() }
+            assertNotNull("Another screen kept the reason covered", awaitFresh(reason))
+            awaitCanceledCall()
+            assertFalse(activeTelecomCalls().contains("self_mng"))
+        }
     }
 
     private fun prepareVoice(

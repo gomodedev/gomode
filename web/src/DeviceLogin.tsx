@@ -325,7 +325,7 @@ export const defaultDeviceLoginMessages: DeviceLoginMessages = {
   warning:
     "Only approve a code on a device in front of you that you want to sign in. Never approve a code or link someone sent you. The device gets your account’s permissions.",
   approvalApproved: "Sign-in approved. You can close this page.",
-  approvalError: "Code not checked or approved. Check it again.",
+  approvalError: "Could not check or approve code. Check it again.",
   approvalExpired: "Code expired. Create a new one on the device to sign in.",
   device: "Browser",
   address: "Network",
@@ -336,17 +336,17 @@ export const defaultDeviceLoginMessages: DeviceLoginMessages = {
   checkSignIn: "Check sign-in",
   throttled: (wait) => `Too many attempts. Wait ${wait ?? "ten minutes"} before a new code.`,
   approvalThrottled: (wait) => `Too many attempts. Wait ${wait ?? "ten minutes"} before checking again.`,
-  audit: "Sign-in not recorded. Create a new code.",
-  approvalAudit: "Approval not recorded. Check the code again before approving.",
-  session: "Session not completed. Create a new code.",
-  delivery: "Sign-in not confirmed. Check whether this browser is signed in, or create a new code.",
-  approvalDelivery: "Decision not confirmed. Check the code and the other device.",
-  approvalNetwork: "Code not checked. Check connection and retry.",
+  audit: "Could not record sign-in. Create a new code.",
+  approvalAudit: "Could not record approval. Check the code again before approving.",
+  session: "Could not complete session. Create a new code.",
+  delivery: "Could not confirm sign-in. Check whether this browser is signed in, or create a new code.",
+  approvalDelivery: "Could not confirm decision. Check the code and the other device.",
+  approvalNetwork: "Could not check code. Check connection and retry.",
   changed: "Account or request changed. Check the code again.",
   decided: "Code in process or already used. Check the other device.",
   ineligible: "This account cannot approve device sign-in.",
   disabled: "Device sign-in unavailable",
-  network: "Code not created. Check connection.",
+  network: "Could not create code. Check connection.",
 };
 
 type Messages = Partial<DeviceLoginMessages> | Accessor<Partial<DeviceLoginMessages>>;

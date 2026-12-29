@@ -26,6 +26,7 @@ import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.english
+import com.fghbuild.gomode.notifications.NotificationId
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.ble.HaloDeviceType
@@ -201,12 +202,12 @@ class GlassesServiceTest {
             deliverStart()
             val notifications = context.getSystemService(NotificationManager::class.java)
             GlassesService.release(context, owner)
-            notifications.cancel(GlassesService.NOTIFICATION_ID)
+            notifications.cancel(NotificationId.GLASSES)
 
             repository.addService("Local stack", "https://example.com")
             repository.settings.first { it.activeServiceURL.isNotBlank() }
             runCurrent()
-            assertTrue(notifications.activeNotifications.none { it.id == GlassesService.NOTIFICATION_ID })
+            assertTrue(notifications.activeNotifications.none { it.id == NotificationId.GLASSES })
         }
 
     @Test

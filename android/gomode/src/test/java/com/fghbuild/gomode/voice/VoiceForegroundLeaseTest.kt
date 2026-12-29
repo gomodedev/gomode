@@ -78,7 +78,7 @@ class VoiceForegroundLeaseTest {
                     issues = VoiceIssues(),
                 )
             val dial = VoiceForegroundLease(context)
-            dial.start("Dial server") { error("Dial refused") }
+            dial.start(VoiceCaller("Dial server", "")) { error("Dial refused") }
             val service = Robolectric.buildService(VoiceService::class.java).create().get()
             service.onStartCommand(shadowOf(context).nextStartedService, 0, 1)
             idle.close()
@@ -91,8 +91,8 @@ class VoiceForegroundLeaseTest {
     fun supersededLeaseCannotStopReplacementCall() {
         val old = VoiceForegroundLease(context)
         val replacement = VoiceForegroundLease(context)
-        old.start("First server") { error("First refused") }
-        replacement.start("Replacement server") { error("Replacement refused") }
+        old.start(VoiceCaller("First server", "")) { error("First refused") }
+        replacement.start(VoiceCaller("Replacement server", "")) { error("Replacement refused") }
         val service = Robolectric.buildService(VoiceService::class.java).create().get()
         service.onStartCommand(shadowOf(context).nextStartedService, 0, 1)
         assertNull("A pending start was requested again", shadowOf(context).nextStartedService)
@@ -107,8 +107,8 @@ class VoiceForegroundLeaseTest {
     @Test
     fun hangupBeforeStartDeliveryPromotesBeforeStopping() {
         val call = VoiceForegroundLease(context)
-        call.start("Go Mode") { error("Call refused") }
-        call.start("Dial server") { error("Call refused") }
+        call.start(VoiceCaller("Go Mode", "")) { error("Call refused") }
+        call.start(VoiceCaller("Dial server", "")) { error("Call refused") }
         call.stop()
         assertNull(shadowOf(context).nextStoppedService)
 
@@ -118,7 +118,7 @@ class VoiceForegroundLeaseTest {
         assertTrue(shadowOf(service).isStoppedBySelf)
 
         // The stopping instance is not retitled: the next call asks Android for a new one.
-        call.start("Next server") { error("Call refused") }
+        call.start(VoiceCaller("Next server", "")) { error("Call refused") }
         val next = Robolectric.buildService(VoiceService::class.java).create().get()
         next.onStartCommand(checkNotNull(shadowOf(context).nextStartedService), 0, 1)
         assertEquals("Next server", caller(shadowOf(next).lastForegroundNotification))
@@ -128,9 +128,9 @@ class VoiceForegroundLeaseTest {
     @Test
     fun reconnectBeforeStartDeliveryKeepsTheServiceRunning() {
         val call = VoiceForegroundLease(context)
-        call.start("First server") { error("Call refused") }
+        call.start(VoiceCaller("First server", "")) { error("Call refused") }
         call.stop()
-        call.start("Replacement server") { error("Call refused") }
+        call.start(VoiceCaller("Replacement server", "")) { error("Call refused") }
         val service = Robolectric.buildService(VoiceService::class.java).create().get()
         service.onStartCommand(shadowOf(context).nextStartedService, 0, 1)
         assertNull("A pending start was requested again", shadowOf(context).nextStartedService)
@@ -146,12 +146,12 @@ class VoiceForegroundLeaseTest {
     @Test
     fun retitlingARunningServiceRequestsNoPromotion() {
         val call = VoiceForegroundLease(context)
-        call.start("Go Mode") { error("Call refused") }
+        call.start(VoiceCaller("Go Mode", "")) { error("Call refused") }
         val service = Robolectric.buildService(VoiceService::class.java).create().get()
         service.onStartCommand(shadowOf(context).nextStartedService, 0, 1)
         val promotion = shadowOf(service).lastForegroundNotification
 
-        call.start("Dial server") { error("Call refused") }
+        call.start(VoiceCaller("Dial server", "")) { error("Call refused") }
         assertNull("A retitle requested another promotion", shadowOf(context).nextStartedService)
         assertSame(promotion, shadowOf(service).lastForegroundNotification)
         val posted = shadowOf(context.getSystemService(NotificationManager::class.java)).allNotifications.single()
@@ -164,8 +164,8 @@ class VoiceForegroundLeaseTest {
         val old = VoiceForegroundLease(context)
         val call = VoiceForegroundLease(context)
         var refusals = 0
-        old.start("First server") { error("A superseded lease heard the refusal") }
-        call.start("Dial server") { refusals++ }
+        old.start(VoiceCaller("First server", "")) { error("A superseded lease heard the refusal") }
+        call.start(VoiceCaller("Dial server", "")) { refusals++ }
         val service = Robolectric.buildService(VoiceService::class.java).create().get()
         shadowOf(service).setThrowInStartForeground(SecurityException("Starting FGS with type microphone"))
         service.onStartCommand(shadowOf(context).nextStartedService, 0, 1)
@@ -176,7 +176,7 @@ class VoiceForegroundLeaseTest {
         // The next start asks Android again, and a stop of the refused lease releases nothing.
         call.stop()
         assertNull(shadowOf(context).nextStoppedService)
-        call.start("Dial server") { refusals++ }
+        call.start(VoiceCaller("Dial server", "")) { refusals++ }
         val retry = Robolectric.buildService(VoiceService::class.java).create().get()
         retry.onStartCommand(checkNotNull(shadowOf(context).nextStartedService), 0, 1)
         assertEquals("Dial server", caller(shadowOf(retry).lastForegroundNotification))

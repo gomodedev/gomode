@@ -17,6 +17,7 @@ import android.util.Log
 import com.fghbuild.gomode.MainActivity
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
+import com.fghbuild.gomode.notifications.NotificationId
 import com.fghbuild.gomode.voice.GlassesVoiceOwner
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -100,7 +101,7 @@ class GlassesService : Service() {
         // Android requires promotion even when the link ended before this start arrived.
         ensureChannel()
         startForeground(
-            NOTIFICATION_ID,
+            NotificationId.GLASSES,
             buildNotification(
                 LinkNotice(
                     owner?.state?.value ?: GlassesState(link = GlassesLink.Connecting),
@@ -142,7 +143,7 @@ class GlassesService : Service() {
                     .filter { (state, _) -> state.link != GlassesLink.Disconnected }
                     .map { (state, talk) -> LinkNotice(state, talk) }
                     .distinctUntilChanged()
-                    .collect { notifications.notify(NOTIFICATION_ID, buildNotification(it)) }
+                    .collect { notifications.notify(NotificationId.GLASSES, buildNotification(it)) }
             }
     }
 
@@ -215,7 +216,6 @@ class GlassesService : Service() {
         private var pendingStart: String? = null
         private const val EXTRA_START = "glasses_start"
         private const val CHANNEL_ID = "gomode_glasses_link"
-        internal const val NOTIFICATION_ID = 22
 
         // Started with this action, the service disconnects the glasses whose link it holds.
         private const val ACTION_DISCONNECT = "com.fghbuild.gomode.action.GLASSES_DISCONNECT"

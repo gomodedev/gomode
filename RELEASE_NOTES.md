@@ -15,9 +15,15 @@
   In the Android app, icons replace words where one is clear: a crossed-out microphone when its access is off, and
   Scan, Connect, and Retry for glasses. Hold an icon to read its name. **Dial from your car** and **Phone
   notifications** are switches; the first asks for the microphone when it needs it.
+- Notifications from a server show its icon: its alerts, the voice notification, and the call alert. The icon is the
+  largest of the page's favicon and its `apple-touch-icon` from the server's own address. Android's WebView does not
+  report an SVG favicon, so a server whose icon is only SVG needs one of the two in PNG.
 
 ## Fixes
 
+- A call dialed from the car while Android denies Go Mode the microphone opens Go Mode, which says so. Before, the call
+  just ended.
+- The alert of a call started from the glasses no longer replaces the glasses' own notification.
 - When voice cannot start from the glasses while Go Mode is closed, they ask to open Go Mode on the phone. Before, they
   asked to tap Talk in a "Go Mode notification", which Android shows under the glasses' name.
 - Voice over WebRTC no longer sometimes fails to connect to a voice gateway on a host with several IPv4 addresses, such

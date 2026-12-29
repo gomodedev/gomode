@@ -18,6 +18,7 @@ import com.fghbuild.gomode.R
 import com.fghbuild.gomode.data.GlassesDevice
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.english
+import com.fghbuild.gomode.notifications.NotificationId
 import com.fghbuild.gomode.testing.MemoryPreferences
 import com.fghbuild.gomode.voice.VoiceIssues
 import com.fghbuild.halo.testing.FakeHaloTransport
@@ -89,7 +90,7 @@ class BackgroundGlassesLinkTest {
             waitFor("the notification goes") {
                 notifications.activeNotifications.none {
                     it.id ==
-                        GlassesService.NOTIFICATION_ID
+                        NotificationId.GLASSES
                 }
             }
             // Disconnected is reported at once; the link closes the glasses after clearing their display.
@@ -103,10 +104,10 @@ class BackgroundGlassesLinkTest {
         waitFor("the link notification shows") {
             notifications.activeNotifications.any {
                 it.id ==
-                    GlassesService.NOTIFICATION_ID
+                    NotificationId.GLASSES
             }
         }
-        return notifications.activeNotifications.single { it.id == GlassesService.NOTIFICATION_ID }.notification
+        return notifications.activeNotifications.single { it.id == NotificationId.GLASSES }.notification
     }
 
     private fun waitFor(

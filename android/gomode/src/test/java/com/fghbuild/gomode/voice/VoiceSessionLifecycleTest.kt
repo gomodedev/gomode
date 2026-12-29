@@ -1057,7 +1057,7 @@ class VoiceSessionLifecycleTest {
             val call = VoiceForegroundLease(application)
             try {
                 // The connected call has already published the discovered name.
-                call.start("Example Server") { error("Call refused") }
+                call.start(VoiceCaller("Example Server", "")) { error("Call refused") }
                 val started = shadowOf(application).nextStartedService
                 assertNotNull(started)
                 Robolectric

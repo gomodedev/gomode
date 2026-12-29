@@ -577,7 +577,7 @@ internal class VoiceSession(
         }
         if (!preserveTranscript) {
             foreground.start(
-                initialVoiceCallerName(settingsRepository.settings.value),
+                initialVoiceCaller(settingsRepository.settings.value),
                 microphoneRefused(attempt),
             )
         }
@@ -603,7 +603,7 @@ internal class VoiceSession(
                         setError(FRONTEND_NOT_READY)
                         return@launch
                     }
-                    foreground.start(setup.serverName, microphoneRefused(attempt))
+                    foreground.start(setup.caller, microphoneRefused(attempt))
                     val voice = requireNotNull(setup.voice)
                     pinnedVoice = voice
                     if (!prepareDeviceSpeech(attempt)) return@launch
@@ -611,7 +611,7 @@ internal class VoiceSession(
                     // Recovery keeps the Telecom call; only a fresh connect starts one.
                     if (!telecomCallActive &&
                         callController.isSupported() &&
-                        !callController.start(setup.serverName, setup.serverID) { error ->
+                        !callController.start(setup.caller.name, setup.serverID) { error ->
                             if (error == null) disconnect("Telecom hang-up") else setError(error)
                         }
                     ) {

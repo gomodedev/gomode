@@ -321,7 +321,7 @@ internal class GlassesVoiceOwner(
 // GlassesService already holds the process for the link the gesture came from.
 private object LinkHoldsProcess : VoiceForeground {
     override fun start(
-        serverName: String,
+        caller: VoiceCaller,
         onRefused: () -> Unit,
     ) = Unit
 

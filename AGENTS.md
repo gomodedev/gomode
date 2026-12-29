@@ -64,10 +64,11 @@ Keep `web/src` host neutral and configure its MCP endpoint in each host.
 ## UI text
 
 In the Android app and the browser UI, convey meaning with a Material Design icon whenever one is
-unambiguous, and keep its accessible name. Use visible text only where an icon would be ambiguous, in
-the strict minimum of words: a label or fragment is enough, and a full sentence is not required. Keep
-the words that state a consequence, or a recovery step that no control beside the text offers. Apply
-the same brevity to every translation.
+unambiguous, and keep its accessible name. Use visible text only where an icon would be ambiguous,
+in the strict minimum of words: a label or fragment is enough, and a full sentence is not required.
+Word a failed action as a failure, such as "Could not save settings" and not "Settings not saved".
+Keep the words that state a consequence, the cause that a control beside the text fixes, or a
+recovery step that no control beside the text offers. Apply the same brevity to every translation.
 
 ## Release notes and live documentation
 

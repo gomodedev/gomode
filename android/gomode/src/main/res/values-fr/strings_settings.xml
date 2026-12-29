@@ -46,7 +46,7 @@
     <string name="settings_dial_add_service">Ajoutez d’abord un service</string>
     <string name="settings_dial_allow_microphone">Autoriser le microphone</string>
     <string name="settings_dial_lost">Redirection d’appels perdue</string>
-    <string name="settings_dial_no_chooser">Choix de la redirection non ouvert</string>
+    <string name="settings_dial_no_chooser">Impossible d’ouvrir le choix de la redirection</string>
     <string name="settings_dial_not_selected">Go Mode non sélectionné</string>
     <string name="settings_dial_title">Appeler depuis votre voiture</string>
     <string name="settings_dial_unavailable">Redirection d’appels indisponible</string>
@@ -72,9 +72,9 @@
     <string name="settings_exit_unknown">Inconnu</string>
     <string name="settings_exit_user_requested">Demandé par l’utilisateur</string>
     <string name="settings_exit_user_stopped">Arrêté par l’utilisateur</string>
-    <string name="settings_failed_play_thinking_music">Musique de réflexion non lue.</string>
-    <string name="settings_failed_prepare_contacts">Contacts non préparés.</string>
-    <string name="settings_failed_save">Paramètres non enregistrés.</string>
+    <string name="settings_failed_play_thinking_music">Impossible de lire la musique de réflexion.</string>
+    <string name="settings_failed_prepare_contacts">Impossible de préparer les contacts.</string>
+    <string name="settings_failed_save">Impossible d’enregistrer les paramètres.</string>
     <string name="settings_glasses">Lunettes</string>
     <string name="settings_install_contacts_app">Application Contacts requise</string>
     <string name="settings_invalid_service_url">Adresse http:// ou https:// requise</string>

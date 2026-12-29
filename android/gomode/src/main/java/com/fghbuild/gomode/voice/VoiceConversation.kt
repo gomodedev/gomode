@@ -458,7 +458,7 @@ internal class VoiceConversation(
             awaitFrontendContext(current)
             val setup =
                 VoiceSetup(
-                    serverName = initialVoiceCallerName(settings),
+                    caller = initialVoiceCaller(settings),
                     serverID = settings.activeServiceId.takeIf { it.isNotEmpty() },
                     gatewayEndpointURL = "",
                     service = null,

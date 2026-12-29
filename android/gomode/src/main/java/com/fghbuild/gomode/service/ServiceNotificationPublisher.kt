@@ -9,7 +9,7 @@
 // alerts, update posted text without another sound, and dismiss alerts the host removed. A failed
 // read supplies no snapshot and withdraws nothing, and expiry bounds the notification lifetime. The
 // shell owns permission, delivery, and source-specific intents, names the service in the notification
-// header, suppresses alerts while their
+// header and shows its icon, suppresses alerts while their
 // service is visible, and opens the opaque host destination in a new or an existing Activity.
 package com.fghbuild.gomode.service
 
@@ -22,6 +22,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.MainActivity
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.ui.web.ServiceShellKey
@@ -57,6 +58,7 @@ internal class ServiceNotificationPublisher(
             Notification
                 .Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
+                .setLargeIcon((context.applicationContext as GoModeApplication).serviceIcons.icon(source.url))
                 .setContentTitle(notification.title)
                 .setContentText(notification.text)
                 .setSubText(label)

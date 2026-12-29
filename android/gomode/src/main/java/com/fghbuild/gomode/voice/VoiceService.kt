@@ -28,15 +28,22 @@ import android.util.Log
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.MainActivity
 import com.fghbuild.gomode.R
+import com.fghbuild.gomode.notifications.NotificationId
+
+/** Whom a voice session calls, as its notification shows them: the service at [serviceURL], blank without one. */
+internal data class VoiceCaller(
+    val name: String,
+    val serviceURL: String,
+)
 
 /** What keeps a voice session's process in the foreground while the session runs. */
 internal interface VoiceForeground {
     /**
-     * Takes, or retitles to [serverName], the foreground that holds the session. Android refuses to take it
+     * Takes, or retitles to [caller], the foreground that holds the session. Android refuses to take it
      * while no Go Mode Activity is visible; [onRefused] then runs later on the main thread, for the latest start.
      */
     fun start(
-        serverName: String,
+        caller: VoiceCaller,
         onRefused: () -> Unit,
     )
 
@@ -52,14 +59,14 @@ internal class VoiceForegroundLease(
     private val foregrounds = (context.applicationContext as GoModeApplication).voiceForegrounds
 
     override fun start(
-        serverName: String,
+        caller: VoiceCaller,
         onRefused: () -> Unit,
-    ) = foregrounds.start(this, serverName, onRefused)
+    ) = foregrounds.start(this, caller, onRefused)
 
     override fun stop() = foregrounds.stop(this)
 }
 
-/** The process's voice foreground: the lease that holds it, its title, and the service instance that runs it. */
+/** The process's voice foreground: the lease that holds it, its caller, and the service instance that runs it. */
 internal class VoiceForegrounds(
     private val context: Context,
 ) {
@@ -68,7 +75,7 @@ internal class VoiceForegrounds(
     private var onRefused: (() -> Unit)? = null
 
     /** The caller that the notification names. */
-    var title = ""
+    var caller = VoiceCaller("", "")
         private set
 
     // A startForegroundService awaits its onStartCommand.
@@ -79,18 +86,18 @@ internal class VoiceForegrounds(
 
     fun start(
         lease: VoiceForeground,
-        serverName: String,
+        newCaller: VoiceCaller,
         refused: () -> Unit,
     ) {
         owner = lease
         onRefused = refused
-        title = serverName
+        caller = newCaller
         val running = promoted
         if (running != null) {
-            running.post(serverName)
+            running.post(newCaller)
             return
         }
-        // The pending delivery promotes with the latest title.
+        // The pending delivery promotes with the latest caller.
         if (pending) return
         try {
             context.startForegroundService(Intent(context, VoiceService::class.java))
@@ -166,8 +173,8 @@ class VoiceService : Service() {
             foregrounds.deliver(this) {
                 ensureChannel()
                 startForeground(
-                    NOTIFICATION_ID,
-                    buildNotification(foregrounds.title),
+                    NotificationId.VOICE,
+                    buildNotification(foregrounds.caller),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
                 )
             }
@@ -197,11 +204,11 @@ class VoiceService : Service() {
     }
 
     /** Retitles the running foreground notification without asking Android to promote the service again. */
-    internal fun post(serverName: String) {
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(serverName))
+    internal fun post(caller: VoiceCaller) {
+        getSystemService(NotificationManager::class.java).notify(NotificationId.VOICE, buildNotification(caller))
     }
 
-    private fun buildNotification(serverName: String): Notification {
+    private fun buildNotification(caller: VoiceCaller): Notification {
         val pendingIntent =
             PendingIntent.getActivity(
                 this,
@@ -211,10 +218,11 @@ class VoiceService : Service() {
             )
         // CallStyle gives the ongoing voice session Telecom's foreground priority
         // and a call surface with a working hang-up control.
-        val caller =
+        val person =
             Person
                 .Builder()
-                .setName(serverName)
+                .setName(caller.name)
+                .setIcon((application as GoModeApplication).serviceIcons.icon(caller.serviceURL))
                 .setImportant(true)
                 .build()
         val hangUpIntent =
@@ -229,13 +237,12 @@ class VoiceService : Service() {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
-            .setStyle(Notification.CallStyle.forOngoingCall(caller, hangUpIntent))
+            .setStyle(Notification.CallStyle.forOngoingCall(person, hangUpIntent))
             .build()
     }
 
     companion object {
         private const val CHANNEL_ID = "gomode_voice_session"
-        private const val NOTIFICATION_ID = 21
 
         /** ACTION_HANG_UP is broadcast when the user ends the call from the call surface. */
         const val ACTION_HANG_UP = "com.fghbuild.gomode.action.VOICE_HANG_UP"

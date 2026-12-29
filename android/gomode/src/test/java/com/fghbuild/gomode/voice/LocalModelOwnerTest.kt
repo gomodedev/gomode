@@ -639,7 +639,7 @@ class LocalModelOwnerTest {
     private fun setup(systemInstruction: String = "Use the selected service") =
         LocalConversationPreparation(
             VoiceSetup(
-                serverName = "Fixture",
+                caller = VoiceCaller("Fixture", "https://service.example"),
                 serverID = null,
                 gatewayEndpointURL = "https://service.example",
                 service = null,

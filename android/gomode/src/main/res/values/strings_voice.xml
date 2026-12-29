@@ -16,12 +16,12 @@
     <string name="voiceui_end_voice">End voice</string>
     <string name="voiceui_glasses">Glasses</string>
     <string name="voiceui_hide_transcript">Hide transcript</string>
-    <string name="voiceui_local_model_load_failed">Local model not loaded. Choose another in Settings.</string>
+    <string name="voiceui_local_model_load_failed">Could not load local model. Choose another in Settings.</string>
     <!-- An error_ cause sentence may follow. -->
     <string name="voiceui_local_model_not_ready">%1$s not ready. Check its download in Settings.</string>
-    <string name="voiceui_local_model_prepare_failed">Local model not prepared.</string>
+    <string name="voiceui_local_model_prepare_failed">Could not prepare local model.</string>
     <string name="voiceui_local_model_runtime_unavailable">Local model runtime missing. Reinstall Go Mode with compatible LiteRT-LM libraries.</string>
-    <string name="voiceui_local_model_unload_failed">Model not unloaded or deleted.</string>
+    <string name="voiceui_local_model_unload_failed">Could not unload or delete model.</string>
     <string name="voiceui_microphone_listening">Listening</string>
     <!-- %1$s is the microphone mode a tap selects. -->
     <string name="voiceui_microphone_mode_next">Microphone mode. Next: %1$s</string>
@@ -41,20 +41,20 @@
     <!-- %1$s is a percentage, such as 42%. -->
     <string name="voiceui_model_checking">Checking download · %1$s</string>
     <!-- voiceui_model_ failures show under a local model in Settings. -->
-    <string name="voiceui_model_delete_failed">Model not deleted.</string>
-    <string name="voiceui_model_discard_failed">Download not discarded. Check storage.</string>
+    <string name="voiceui_model_delete_failed">Could not delete model.</string>
+    <string name="voiceui_model_discard_failed">Could not discard download. Check storage.</string>
     <!-- %1$s is a percentage, such as 42%. -->
     <string name="voiceui_model_downloading">Downloading · %1$s</string>
     <!-- %1$d is an HTTP status code. -->
     <string name="voiceui_model_http_failed">Download failed (HTTP %1$d). Check connection.</string>
     <string name="voiceui_model_incomplete">Download interrupted. Check connection and resume.</string>
-    <string name="voiceui_model_install_failed">Download not completed. Check storage.</string>
+    <string name="voiceui_model_install_failed">Could not complete download. Check storage.</string>
     <string name="voiceui_model_integrity">Downloaded file corrupt.</string>
     <string name="voiceui_model_interrupted">Download interrupted.</string>
     <string name="voiceui_model_not_published">Model not published yet.</string>
     <!-- %1$d is an HTTP status code. -->
     <string name="voiceui_model_release_failed">Model release unavailable (HTTP %1$d).</string>
-    <string name="voiceui_model_schedule_failed">Download not scheduled.</string>
+    <string name="voiceui_model_schedule_failed">Could not schedule download.</string>
     <string name="voiceui_model_starting">Starting download…</string>
     <!-- %1$s and %2$s are sizes, such as 2.1 GB. -->
     <string name="voiceui_model_storage">Not enough storage. %1$s needed; %2$s available.</string>
@@ -72,17 +72,17 @@
     <string name="voiceui_show_transcript">Show transcript</string>
     <string name="voiceui_speech_language_check">Check language</string>
     <!-- %1$d is Android's SpeechRecognizer error code. -->
-    <string name="voiceui_speech_language_check_failed">Language support not checked (error %1$d).</string>
+    <string name="voiceui_speech_language_check_failed">Could not check language support (error %1$d).</string>
     <string name="voiceui_speech_language_check_timed_out">Language check timed out.</string>
     <!-- %1$s is a BCP 47 language tag, such as fr-FR. -->
     <string name="voiceui_speech_language_checking">Checking %1$s speech…</string>
     <string name="voiceui_speech_language_download">Download language</string>
-    <string name="voiceui_speech_language_download_failed">%1$s not downloaded (error %2$d). Check connection or change voice mode.</string>
+    <string name="voiceui_speech_language_download_failed">Could not download %1$s (error %2$d). Check connection or change voice mode.</string>
     <!-- %2$d is the completed percentage. -->
     <string name="voiceui_speech_language_downloading">Downloading %1$s speech: %2$d%%</string>
     <string name="voiceui_speech_language_missing">%1$s speech not installed</string>
     <string name="voiceui_speech_language_pending">%1$s speech download pending</string>
-    <string name="voiceui_speech_language_request_failed">%1$s download not started.</string>
+    <string name="voiceui_speech_language_request_failed">Could not start %1$s download.</string>
     <string name="voiceui_speech_language_requesting">Requesting %1$s speech…</string>
     <!-- An error_ cause sentence may follow. -->
     <string name="voiceui_speech_language_setup_failed">Speech language setup failed.</string>

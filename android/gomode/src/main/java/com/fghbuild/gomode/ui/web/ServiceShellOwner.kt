@@ -17,6 +17,7 @@ import android.content.Context
 import android.net.Network
 import android.os.SystemClock
 import com.fghbuild.gomode.GoModeApplication
+import com.fghbuild.gomode.data.SettingsLoadState
 import com.fghbuild.gomode.data.SettingsRepository
 import com.fghbuild.gomode.data.SettingsState
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
@@ -172,6 +173,13 @@ internal class ServiceShellOwner(
             localNetworkGranted.drop(1).filter { it }.collect {
                 catalog.networkChanged(networkMonitor.network.value != null)
             }
+        }
+        scope.launch {
+            settingsRepository.settings
+                .filter { it.loadState == SettingsLoadState.Ready }
+                .map { settings -> settings.services.map { it.url }.toSet() }
+                .distinctUntilChanged()
+                .collect(application.serviceIcons::retain)
         }
         reconcile(settingsRepository.settings.value)
         val job =

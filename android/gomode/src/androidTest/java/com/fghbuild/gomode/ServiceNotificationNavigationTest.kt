@@ -4,6 +4,7 @@ package com.fghbuild.gomode
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
+import android.graphics.Bitmap
 import android.webkit.WebView
 import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.Lifecycle
@@ -23,10 +24,14 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
 
 class ServiceNotificationNavigationTest {
     @get:Rule
@@ -100,11 +105,13 @@ class ServiceNotificationNavigationTest {
                     }
                     // The other service's unread alert must survive startup and preparation.
                     posted(manager, "Alpha ready")
+                    val icons = (context.applicationContext as GoModeApplication).serviceIcons
+                    val iconDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(GOMODE_LOAD_TIMEOUT_MS)
+                    while (icons.icon(secondURL) == null && System.nanoTime() < iconDeadline) Thread.sleep(20)
                     device.pressHome()
                     val stopped =
                         System.nanoTime() +
-                            java.util.concurrent.TimeUnit.SECONDS
-                                .toNanos(10)
+                            TimeUnit.SECONDS.toNanos(10)
                     while (coldActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
                         System.nanoTime() < stopped
                     ) {
@@ -123,7 +130,8 @@ class ServiceNotificationNavigationTest {
                             expiresAt = null,
                         ),
                     )
-                    posted(manager, "Beta background")
+                    // WebView reports no SVG favicon, so this is the page's touch icon.
+                    assertNotNull(posted(manager, "Beta background").getLargeIcon())
                     firstIntent.send()
                     val warmOpened =
                         device.awaitFreshObject(
@@ -176,8 +184,7 @@ class ServiceNotificationNavigationTest {
     ): Notification {
         val deadline =
             System.nanoTime() +
-                java.util.concurrent.TimeUnit.SECONDS
-                    .toNanos(10)
+                TimeUnit.SECONDS.toNanos(10)
         while (System.nanoTime() < deadline) {
             manager.activeNotifications
                 .firstOrNull {
@@ -199,11 +206,30 @@ class ServiceNotificationNavigationTest {
                         "bridgeVersion":3,"toolGroups":[],"voiceGateway":{"required":false,"authRequired":false}}}""",
                             )
                         }
+                        if (request.path == "/touch.png") {
+                            return MockResponse()
+                                .setHeader(
+                                    "Content-Type",
+                                    "image/png",
+                                ).setBody(Buffer().write(touchIcon))
+                        }
                         return MockResponse().setHeader("Content-Type", "text/html").setBody(
-                            "<html><body><p>$label route ${request.requestUrl?.encodedPath}</p></body></html>",
+                            "<html><head><link rel=icon type=image/svg+xml href=/icon.svg>" +
+                                "<link rel=apple-touch-icon href=/touch.png></head><body><p>$label route ${request.requestUrl?.encodedPath}</p></body></html>",
                         )
                     }
                 }
             start()
         }
+
+    private val touchIcon =
+        ByteArrayOutputStream()
+            .also {
+                Bitmap
+                    .createBitmap(
+                        192,
+                        192,
+                        Bitmap.Config.ARGB_8888,
+                    ).compress(Bitmap.CompressFormat.PNG, 100, it)
+            }.toByteArray()
 }

@@ -266,8 +266,8 @@ internal fun GoModeApp(
     val settingsClient = remember { ServiceSettingsClient() }
     var activeNativeScreen by remember { mutableStateOf<NativeScreen?>(null) }
     LaunchedEffect(voiceCallState.identity, voiceCallState.status) {
-        // A warm shell can still be showing Settings when the native call returns to it.
-        if (voiceCallBusy) activeNativeScreen = null
+        // A warm shell can still be showing Settings when the native call, or its failure, returns to it.
+        if (voiceCallState.status != VoiceCallStatus.IDLE) activeNativeScreen = null
     }
     LaunchedEffect(keyguardLocked) {
         if (keyguardLocked) activeNativeScreen = null
@@ -503,6 +503,7 @@ internal fun GoModeApp(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
         if (granted) {
+            voiceCallOwner.microphoneAllowed()
             microphoneDenied = false
             microphoneNeedsSettings = false
             microphoneHadExplicitDenial = false
@@ -529,6 +530,7 @@ internal fun GoModeApp(
             microphoneNeedsSettings = !granted && microphoneHadExplicitDenial && !rationale
             if (!granted && rationale) microphoneHadExplicitDenial = true
             if (granted) {
+                voiceCallOwner.microphoneAllowed()
                 microphoneHadExplicitDenial = false
                 if (!voiceCallBusy &&
                     (localSelection != null || bearerStore.authReady.value) &&

@@ -45,7 +45,7 @@
     <string name="settings_dial_add_service">Zuerst einen Dienst hinzufügen</string>
     <string name="settings_dial_allow_microphone">Mikrofon erlauben</string>
     <string name="settings_dial_lost">Anrufumleitung verloren</string>
-    <string name="settings_dial_no_chooser">Auswahl der Anrufumleitung nicht geöffnet</string>
+    <string name="settings_dial_no_chooser">Auswahl der Anrufumleitung konnte nicht geöffnet werden</string>
     <string name="settings_dial_not_selected">Go Mode nicht ausgewählt</string>
     <string name="settings_dial_title">Aus dem Auto wählen</string>
     <string name="settings_dial_unavailable">Anrufumleitung nicht verfügbar</string>
@@ -71,9 +71,9 @@
     <string name="settings_exit_unknown">Unbekannt</string>
     <string name="settings_exit_user_requested">Vom Nutzer angefordert</string>
     <string name="settings_exit_user_stopped">Vom Nutzer beendet</string>
-    <string name="settings_failed_play_thinking_music">Musik zum Nachdenken nicht abgespielt.</string>
-    <string name="settings_failed_prepare_contacts">Kontakte nicht vorbereitet.</string>
-    <string name="settings_failed_save">Einstellungen nicht gespeichert.</string>
+    <string name="settings_failed_play_thinking_music">Musik zum Nachdenken konnte nicht abgespielt werden.</string>
+    <string name="settings_failed_prepare_contacts">Kontakte konnten nicht vorbereitet werden.</string>
+    <string name="settings_failed_save">Einstellungen konnten nicht gespeichert werden.</string>
     <string name="settings_glasses">Brille</string>
     <string name="settings_install_contacts_app">Kontakte-App erforderlich</string>
     <string name="settings_invalid_service_url">http://- oder https://-Adresse erforderlich</string>

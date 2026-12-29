@@ -303,7 +303,10 @@ class MainActivity : ComponentActivity() {
             state.status == VoiceCallStatus.FAILED
         ) {
             startingCall = false
-            if (lockedCall && state.status == VoiceCallStatus.FAILED) return
+            // A call refused at the dial has failed before this screen shows; startCall then still removes its
+            // notification, which brings this screen above a screensaver.
+            val shown = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            if (state.identity == identity && state.status == VoiceCallStatus.FAILED && (lockedCall || !shown)) return
             lockedCall = false
             setTurnScreenOn(false)
             callRequest = null

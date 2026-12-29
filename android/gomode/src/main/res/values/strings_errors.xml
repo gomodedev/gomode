@@ -43,14 +43,14 @@
     <string name="error_unexpected">Unexpected error.</string>
     <string name="error_unreachable">Server unreachable.</string>
     <string name="error_webview_outdated">Update Android System WebView.</string>
-    <string name="failed_load_voice_choices">Voice choices not loaded.</string>
+    <string name="failed_load_voice_choices">Could not load voice choices.</string>
     <!-- Each failed_ sentence names what failed; an error_ cause sentence follows it. -->
-    <string name="failed_open_service">Service not opened.</string>
-    <string name="failed_read_settings">Settings not read.</string>
-    <string name="failed_save_language_model">Language model not saved.</string>
-    <string name="failed_save_recognition">Recognition not saved.</string>
-    <string name="failed_save_speaking_speed">Speaking speed not saved.</string>
-    <string name="failed_save_speaking_voice">Speaking voice not saved.</string>
-    <string name="failed_save_speech">Speech output not saved.</string>
-    <string name="failed_save_voice_setup">Voice setup not saved.</string>
+    <string name="failed_open_service">Could not open service.</string>
+    <string name="failed_read_settings">Could not read settings.</string>
+    <string name="failed_save_language_model">Could not save language model.</string>
+    <string name="failed_save_recognition">Could not save recognition.</string>
+    <string name="failed_save_speaking_speed">Could not save speaking speed.</string>
+    <string name="failed_save_speaking_voice">Could not save speaking voice.</string>
+    <string name="failed_save_speech">Could not save speech output.</string>
+    <string name="failed_save_voice_setup">Could not save voice setup.</string>
 </resources>

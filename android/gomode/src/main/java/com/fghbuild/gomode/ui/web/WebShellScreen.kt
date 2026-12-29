@@ -58,9 +58,11 @@ import androidx.core.net.toUri
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.errors.ErrorCause
 import com.fghbuild.gomode.errors.ErrorDescription
+import com.fghbuild.gomode.service.PageIcon
 import com.fghbuild.gomode.service.serviceOrigin
 import com.fghbuild.gomode.ui.ServiceBootstrapState
 import kotlinx.coroutines.Job
@@ -175,6 +177,11 @@ internal class ServiceWebPage(
     private val frontendTools = serviceSession.frontendTools
     private val pageGeneration = serviceSession.openPage()
 
+    // Collects the current document's icon. WebView can report an icon before onPageStarted, so the document-start
+    // message begins the next one.
+    private val icons = (applicationContext as GoModeApplication).serviceIcons
+    private var pageIcon = PageIcon(icons, initialURL)
+
     // Built to replace a discarded page and never attached since. Pausing it would make WebView report it
     // hidden, after which Blink freezes it.
     var unattached = serviceSession.frontendTools.needsPage
@@ -266,6 +273,8 @@ internal class ServiceWebPage(
                         // This document-start message, unlike onPageStarted, cannot
                         // arrive after this document's auth/preparation messages.
                         serviceSession.startDocument()
+                        pageIcon.close()
+                        pageIcon = PageIcon(icons, initialURL)
                         authHandler.onNavigation(view.url)
                         frontendTools.clear(view)
                         reply.postMessage(
@@ -545,6 +554,33 @@ internal class ServiceWebPage(
                         serviceSession.requireAttention()
                         result.cancel()
                         return true
+                    }
+
+                    override fun onReceivedIcon(
+                        view: WebView,
+                        icon: Bitmap,
+                    ) = offerIcon(view) { it.offer(icon) }
+
+                    override fun onReceivedTouchIconUrl(
+                        view: WebView,
+                        url: String,
+                        precomposed: Boolean,
+                    ) {
+                        if (isTrustedPermissionOrigin(url.toUri(), initialURL)) offerIcon(view) { it.offer(url) }
+                    }
+
+                    // A sign-in page on another origin is not the service's.
+                    private fun offerIcon(
+                        view: WebView,
+                        offer: suspend (PageIcon) -> Unit,
+                    ) {
+                        if (!serviceSession.isCurrentPage(pageGeneration) ||
+                            view.url?.let { isTrustedPermissionOrigin(it.toUri(), initialURL) } != true
+                        ) {
+                            return
+                        }
+                        val page = pageIcon
+                        scope.launch { offer(page) }
                     }
 
                     override fun onPermissionRequest(request: PermissionRequest) {

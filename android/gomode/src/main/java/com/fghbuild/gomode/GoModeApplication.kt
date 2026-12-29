@@ -26,6 +26,7 @@ import com.fghbuild.gomode.glasses.showPhoneNotifications
 import com.fghbuild.gomode.notifications.PhoneNotifications
 import com.fghbuild.gomode.sdk.v1.ClientExtensions
 import com.fghbuild.gomode.service.LocalNetworkAccess
+import com.fghbuild.gomode.service.ServiceIcons
 import com.fghbuild.gomode.ui.web.ServiceShellOwner
 import com.fghbuild.gomode.voice.CallAudioRoute
 import com.fghbuild.gomode.voice.GlassesVoiceOwner
@@ -82,6 +83,9 @@ class GoModeApplication :
     internal val modelDownloads by modelDownloadsDelegate
     private val modelLoadDiagnosticsDelegate = lazy { LocalModelLoadDiagnostics(this) }
     internal val modelLoadDiagnostics by modelLoadDiagnosticsDelegate
+
+    // Each saved service's icon, for its notifications.
+    internal val serviceIcons by lazy { ServiceIcons(File(cacheDir, "service-icons")) }
 
     // Whether Android lets the app reach the local network; see LocalNetworkAccess.
     internal val localNetworkAccess by lazy { LocalNetworkAccess(this) }

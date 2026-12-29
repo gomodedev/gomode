@@ -8,6 +8,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `ModelContext.kt`: Joins server-owned model texts within budgets and bounds Unicode text; no envelopes reach the model.
 - `ServiceCatalog.kt`: Owns retained-service discovery, background alerts, conversation-scoped context streams, and tool routing.
 - `ServiceCatalogTools.kt`: Stable shell tools discover and dispatch the active service's tools without changing model declarations.
+- `ServiceIcons.kt`: Keeps each service's icon, as its page declares it, for the notifications that name the service.
 - `ServiceMonitor.kt`: Owns independent advertised model resources or background alerts with cancellable stream lifetimes.
 - `ServiceNotificationPublisher.kt`: Reconciles native service alerts and creates source-specific, same-origin notification destinations.
 - `ServiceResourceRead.kt`: Transports opaque public server context with private response ordering.

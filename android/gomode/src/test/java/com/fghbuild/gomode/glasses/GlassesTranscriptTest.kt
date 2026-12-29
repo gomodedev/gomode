@@ -855,7 +855,8 @@ class GlassesTranscriptTest {
             runCurrent()
             assertEquals(
                 listOf(
-                    "Speech output not saved. Phone storage unavailable.\nRecognition not saved. Phone storage unavailable.",
+                    "Could not save speech output. Phone storage unavailable.\n" +
+                        "Could not save recognition. Phone storage unavailable.",
                 ),
                 shown,
             )

@@ -13,6 +13,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `src/main/java/com/fghbuild/gomode/errors/UserText.kt`: Text for the user that resolves against the current locale where it renders, so state never holds a language.
 - `src/main/java/com/fghbuild/gomode/glasses/AGENTS_INDEX.md`: Smart glasses: Even G2 and Halo displays, gestures, sensors, notifications, voice screen, companion
 - `src/main/java/com/fghbuild/gomode/notifications/NotificationCaptureService.kt`: Notification listener that feeds every unblocked app's notifications to the application's in-memory store.
+- `src/main/java/com/fghbuild/gomode/notifications/NotificationId.kt`: The IDs of Go Mode's own untagged notifications, together so that no two share one: Android replaces or
 - `src/main/java/com/fghbuild/gomode/notifications/PhoneNotifications.kt`: Holds the active notifications of every unblocked app, in memory only, while notification access lasts.
 - `src/main/java/com/fghbuild/gomode/service/AGENTS_INDEX.md`: Service catalog: discovery, network monitor, alerts, model resources, credentials, voice tokens
 - `src/main/java/com/fghbuild/gomode/ui/AGENTS_INDEX.md`: Compose UI: app root, native settings, glasses screens, WebView shell, frontend preparation, theme

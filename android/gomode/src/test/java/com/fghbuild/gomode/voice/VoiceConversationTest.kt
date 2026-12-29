@@ -809,7 +809,7 @@ class VoiceConversationTest {
                 owner.begin(true)
                 assertEquals(preparation.lifetime.sessionID, owner.sessionID)
                 assertEquals(b, setup.serverID)
-                assertEquals("B", setup.serverName)
+                assertEquals("B", setup.caller.name)
                 assertTrue(setup.tools.any { it.name == "dispatch_service_tool" })
                 repository.switchService(a)
                 repository.settings.first { it.activeServiceId == a }

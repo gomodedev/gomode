@@ -41,12 +41,15 @@ internal class VoiceSetupException(
 ) : Exception(text.toString())
 
 // Foreground ownership starts at the user's connect action, before discovery can suspend.
-internal fun initialVoiceCallerName(settings: SettingsState): String =
-    settings.services.firstOrNull { it.id == settings.activeServiceId }?.label ?: "Go Mode"
+internal fun initialVoiceCaller(settings: SettingsState): VoiceCaller =
+    VoiceCaller(
+        settings.services.firstOrNull { it.id == settings.activeServiceId }?.label ?: "Go Mode",
+        settings.activeServiceURL,
+    )
 
 /** VoiceSetup is the resolved service, gateway, and MCP state for one voice session. */
 internal data class VoiceSetup(
-    val serverName: String,
+    val caller: VoiceCaller,
     val serverID: String?,
     val gatewayEndpointURL: String,
     val service: ServiceAuthorization?,
@@ -149,7 +152,7 @@ internal suspend fun prepareVoiceSetup(
         throw VoiceSetupException(userText(R.string.voice_setup_auth_changed))
     }
     return VoiceSetup(
-        serverName = serviceSettings.service,
+        caller = VoiceCaller(serviceSettings.service, settings.activeServiceURL),
         serverID = settings.activeServiceId,
         gatewayEndpointURL = gatewayEndpointURL,
         voice = selection,

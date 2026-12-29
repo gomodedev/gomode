@@ -54,7 +54,7 @@
     <string name="settings_dial_add_service">Add a service first</string>
     <string name="settings_dial_allow_microphone">Allow microphone</string>
     <string name="settings_dial_lost">Call redirection lost</string>
-    <string name="settings_dial_no_chooser">Call redirection choice not opened</string>
+    <string name="settings_dial_no_chooser">Could not open call redirection choice</string>
     <string name="settings_dial_not_selected">Go Mode not selected</string>
     <!-- Dial-to-start: dialing Go Mode's number from the car starts voice. -->
     <string name="settings_dial_title">Dial from your car</string>
@@ -81,9 +81,9 @@
     <string name="settings_exit_unknown">Unknown</string>
     <string name="settings_exit_user_requested">User requested</string>
     <string name="settings_exit_user_stopped">User stopped</string>
-    <string name="settings_failed_play_thinking_music">Thinking music not played.</string>
-    <string name="settings_failed_prepare_contacts">Contacts not prepared.</string>
-    <string name="settings_failed_save">Settings not saved.</string>
+    <string name="settings_failed_play_thinking_music">Could not play thinking music.</string>
+    <string name="settings_failed_prepare_contacts">Could not prepare contacts.</string>
+    <string name="settings_failed_save">Could not save settings.</string>
     <string name="settings_glasses">Glasses</string>
     <string name="settings_install_contacts_app">Contacts app required</string>
     <string name="settings_invalid_service_url">http:// or https:// address required</string>

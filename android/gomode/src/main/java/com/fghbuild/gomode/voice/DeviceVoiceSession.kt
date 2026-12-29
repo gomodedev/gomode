@@ -302,7 +302,7 @@ internal class DeviceVoiceSession(
                     setStatus(userText(R.string.voice_status_connecting))
                     if (engineType != VoiceLanguageModel.LOCAL_LLM) {
                         foreground.start(
-                            initialVoiceCallerName(settingsRepository.settings.value),
+                            initialVoiceCaller(settingsRepository.settings.value),
                             microphoneRefused(attempt),
                         )
                     }
@@ -328,13 +328,13 @@ internal class DeviceVoiceSession(
                         setError(FRONTEND_NOT_READY)
                         return@launch
                     }
-                    foreground.start(setup.serverName, microphoneRefused(attempt))
+                    foreground.start(setup.caller, microphoneRefused(attempt))
                     if (preparedLocalModel == null) gatewaySetup = setup
                     // Before the call registers: Android 17 then briefly reports no default network (VoiceNetwork.kt).
                     if (engineType == VoiceLanguageModel.GATEWAY) startNetworkMonitoring()
                     if (!callController.isStarted &&
                         callController.isSupported() &&
-                        !callController.start(setup.serverName, setup.serverID) { error ->
+                        !callController.start(setup.caller.name, setup.serverID) { error ->
                             if (error == null) disconnect("Telecom hang-up") else setError(error)
                         }
                     ) {

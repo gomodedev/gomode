@@ -37,13 +37,13 @@
     <string name="error_unexpected">Erreur inattendue.</string>
     <string name="error_unreachable">Serveur injoignable.</string>
     <string name="error_webview_outdated">Mettez à jour Android System WebView.</string>
-    <string name="failed_load_voice_choices">Options vocales non chargées.</string>
-    <string name="failed_open_service">Service non ouvert.</string>
-    <string name="failed_read_settings">Paramètres non lus.</string>
-    <string name="failed_save_language_model">Modèle de langage non enregistré.</string>
-    <string name="failed_save_recognition">Reconnaissance non enregistrée.</string>
-    <string name="failed_save_speaking_speed">Vitesse de parole non enregistrée.</string>
-    <string name="failed_save_speaking_voice">Voix de synthèse non enregistrée.</string>
-    <string name="failed_save_speech">Synthèse vocale non enregistrée.</string>
-    <string name="failed_save_voice_setup">Configuration vocale non enregistrée.</string>
+    <string name="failed_load_voice_choices">Impossible de charger les options vocales.</string>
+    <string name="failed_open_service">Impossible d’ouvrir le service.</string>
+    <string name="failed_read_settings">Impossible de lire les paramètres.</string>
+    <string name="failed_save_language_model">Impossible d’enregistrer le modèle de langage.</string>
+    <string name="failed_save_recognition">Impossible d’enregistrer la reconnaissance.</string>
+    <string name="failed_save_speaking_speed">Impossible d’enregistrer la vitesse de parole.</string>
+    <string name="failed_save_speaking_voice">Impossible d’enregistrer la voix de synthèse.</string>
+    <string name="failed_save_speech">Impossible d’enregistrer la synthèse vocale.</string>
+    <string name="failed_save_voice_setup">Impossible d’enregistrer la configuration vocale.</string>
 </resources>

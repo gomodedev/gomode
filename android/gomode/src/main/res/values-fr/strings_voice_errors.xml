@@ -8,9 +8,9 @@
     <string name="voice_activity_thinking">Réfléchit…</string>
     <string name="voice_activity_transcribing">Transcription…</string>
     <string name="voice_audio_device_gone">Appareil audio indisponible. Choisissez-en un autre.</string>
-    <string name="voice_audio_devices_failed">Appareils audio non listés.</string>
-    <string name="voice_audio_switch_failed">Appareil audio non changé.</string>
-    <string name="voice_call_start_failed">Appel vocal non démarré.</string>
+    <string name="voice_audio_devices_failed">Impossible de lister les appareils audio.</string>
+    <string name="voice_audio_switch_failed">Impossible de changer d’appareil audio.</string>
+    <string name="voice_call_start_failed">Impossible de démarrer l’appel vocal.</string>
     <string name="voice_connection_closed">Connexion vocale fermée.</string>
     <string name="voice_connection_failed">Échec de la connexion vocale.</string>
     <string name="voice_connection_lost">Connexion vocale perdue. Tentatives arrêtées.</string>
@@ -24,7 +24,7 @@
     <string name="voice_ended_sign_in">Voix arrêtée : connexion au service modifiée.</string>
     <string name="voice_gateway_reported">Problème de la passerelle vocale.</string>
     <string name="voice_gateway_unreachable">Passerelle vocale injoignable.</string>
-    <string name="voice_message_delivery_failed">Message vocal non envoyé. Reconnectez la voix.</string>
+    <string name="voice_message_delivery_failed">Impossible d’envoyer le message vocal. Reconnectez la voix.</string>
     <string name="voice_microphone_capture_failed">Échec de la capture du microphone.</string>
     <string name="voice_playback_failed">Échec de la lecture vocale.</string>
     <string name="voice_microphone_refused">Microphone refusé : Go Mode n’était pas à l’écran.</string>
@@ -32,7 +32,7 @@
     <string name="voice_recognition_busy">Reconnaissance vocale occupée.</string>
     <string name="voice_recognition_disconnected">Reconnaissance vocale déconnectée.</string>
     <string name="voice_recognition_failed">Échec de la reconnaissance vocale (erreur %1$d).</string>
-    <string name="voice_recognition_start_failed">Reconnaissance vocale non démarrée.</string>
+    <string name="voice_recognition_start_failed">Impossible de démarrer la reconnaissance vocale.</string>
     <string name="voice_server_not_ready">%1$s non prêt. La voix continue sans ses outils.</string>
     <string name="voice_setup_account_changed">Compte modifié. Démarrez une nouvelle conversation.</string>
     <string name="voice_setup_auth_changed">Connexion au service modifiée. Reconnectez.</string>
@@ -73,5 +73,5 @@
     <string name="voice_synthesis_unavailable">Synthèse vocale indisponible.</string>
     <string name="voice_synthesis_voice_failed">Échec de la voix %1$s.</string>
     <string name="voice_too_many_alerts">Trop d’alertes en attente. Reconnectez la voix.</string>
-    <string name="voice_tool_result_delivery_failed">Résultat de l’action non transmis. Peut-être effectuée ; vérifiez avant de répéter. Reconnectez la voix.</string>
+    <string name="voice_tool_result_delivery_failed">Impossible de transmettre le résultat de l’action. Peut-être effectuée ; vérifiez avant de répéter. Reconnectez la voix.</string>
 </resources>
