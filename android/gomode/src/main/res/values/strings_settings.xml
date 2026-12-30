@@ -6,8 +6,6 @@
     <string name="settings_alias_taken">Alias already used</string>
     <string name="settings_all_in_one">All-in-one</string>
     <string name="settings_all_in_one_no_service">All-in-one needs a service</string>
-    <string name="settings_back">Back</string>
-    <string name="settings_cancel">Cancel</string>
     <!-- %1$s is a contact name, %2$s its phone number. -->
     <string name="settings_car_contact">%1$s: %2$s</string>
     <string name="settings_car_contacts">Car contacts</string>
@@ -49,7 +47,6 @@
     <string name="settings_diagnostics_peak_native_heap">Peak sampled native heap: %1$s</string>
     <string name="settings_diagnostics_peak_pss">Peak sampled PSS: %1$s</string>
     <string name="settings_diagnostics_peak_rss">Peak sampled RSS: %1$s</string>
-    <string name="settings_diagnostics_ready">Ready</string>
     <string name="settings_diagnostics_show">Model load diagnostics</string>
     <string name="settings_dial_add_service">Add a service first</string>
     <string name="settings_dial_allow_microphone">Allow microphone</string>
@@ -84,7 +81,6 @@
     <string name="settings_failed_play_thinking_music">Could not play thinking music.</string>
     <string name="settings_failed_prepare_contacts">Could not prepare contacts.</string>
     <string name="settings_failed_save">Could not save settings.</string>
-    <string name="settings_glasses">Glasses</string>
     <string name="settings_install_contacts_app">Contacts app required</string>
     <string name="settings_invalid_service_url">http:// or https:// address required</string>
     <string name="settings_language_model">Language model</string>
@@ -96,7 +92,6 @@
     <string name="settings_lock_screen_warning">During calls, anyone can use your services without unlocking</string>
     <string name="settings_manage_glasses">Manage glasses</string>
     <string name="settings_model">Model</string>
-    <string name="settings_model_cancel">Cancel download</string>
     <string name="settings_model_cancelling">Cancelling download…</string>
     <string name="settings_model_checking">Checking model…</string>
     <string name="settings_model_delete">Delete model</string>
@@ -122,8 +117,6 @@
     <string name="settings_model_retry">Retry download</string>
     <!-- %1$s is the free storage size. -->
     <string name="settings_model_storage">%1$s available</string>
-    <!-- %1$s is a percentage. -->
-    <string name="settings_model_verifying">Checking download · %1$s</string>
     <string name="settings_music_arranger">Piano arrangement: Philipp A. G. Grzywaczyk</string>
     <string name="settings_music_composer">Composer: Hans Zimmer</string>
     <!-- %1$s is the name of the voice the gateway uses by default. -->
@@ -182,7 +175,6 @@
     <string name="settings_speech_off">Off</string>
     <string name="settings_stop_thinking_music">Stop thinking music</string>
     <string name="settings_thinking_music">Thinking music</string>
-    <string name="settings_title">Settings</string>
     <string name="settings_url_taken">URL already used</string>
     <string name="settings_voice_gateway">Voice gateway</string>
     <string name="settings_voice_language">Voice language</string>

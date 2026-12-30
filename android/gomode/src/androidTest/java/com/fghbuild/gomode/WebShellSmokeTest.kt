@@ -126,11 +126,11 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
         device.requireFreshObject(uiAutomation, By.textContains("record audio"), GOMODE_DEFAULT_TIMEOUT_MS)
         device.pressBack()
         waitForAppFocus()
-        composeRule.onNodeWithText(english(R.string.voiceui_enable_microphone)).performClick()
+        composeRule.onNodeWithText(english(R.string.action_allow)).performClick()
         denyPermission()
-        composeRule.onNodeWithText(english(R.string.voiceui_enable_microphone)).performClick()
+        composeRule.onNodeWithText(english(R.string.action_allow)).performClick()
         denyPermission()
-        composeRule.onNodeWithText(english(R.string.voiceui_enable_microphone)).assertDoesNotExist()
+        composeRule.onNodeWithText(english(R.string.action_allow)).assertDoesNotExist()
         composeRule.onNodeWithTag("gomode-microphone-recovery").assertExists()
         if (InstrumentationRegistry.getArguments().getString("captureVoicePanel") == "true") {
             device.executeShellCommand("screencap -p /data/local/tmp/gomode-microphone-denied.png")
@@ -568,7 +568,7 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
         composeRule
             .onNodeWithTag(
                 "gomode-shell-open-settings",
-            ).assertContentDescriptionEquals(english(R.string.shell_settings))
+            ).assertContentDescriptionEquals(english(R.string.label_settings))
         UiDevice
             .getInstance(InstrumentationRegistry.getInstrumentation())
             .executeShellCommand("screencap -p /data/local/tmp/gomode-service-recovery.png")

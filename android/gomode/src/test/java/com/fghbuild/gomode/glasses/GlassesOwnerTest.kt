@@ -749,7 +749,7 @@ class GlassesOwnerTest {
 
             owner.updateAutoConnect(true)
             repository.settings.first { it.glassesAutoConnect }
-            assertEquals(userText(R.string.glasses_error_nearby_devices), owner.state.value.error)
+            assertEquals(userText(R.string.action_allow_nearby_devices), owner.state.value.error)
             assertEquals(GlassesLink.Disconnected, owner.state.value.link)
             assertEquals(0, transport.connects)
         }

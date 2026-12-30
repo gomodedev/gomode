@@ -93,7 +93,7 @@ class ModelDownloadUiTest {
         compose
             .onNodeWithTag(
                 "gomode-model-download-cancel",
-            ).assertContentDescriptionEquals(english(R.string.voiceui_model_cancel))
+            ).assertContentDescriptionEquals(english(R.string.action_cancel_download))
         compose.runOnIdle { enabled = false }
         compose.onNodeWithTag("gomode-model-download-cancel").assertIsNotEnabled()
         compose.runOnIdle { enabled = true }

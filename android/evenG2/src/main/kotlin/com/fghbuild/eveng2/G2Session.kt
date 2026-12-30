@@ -99,9 +99,9 @@
 // waits for each one's reply, and then reads the settings back.
 //
 // Fade (G2Fade): on Faceclaw firmware, when the host asks for one, the first content that is not blank
-// ramps up from dark to the stored brightness, and the host's close ramps down before the leases go. A
-// settings reply without a brightness, or a refused message, leaves the panel to the stock level. A
-// session that ends on its own does not ramp down: its glasses may be gone.
+// ramps up from dark to the stored brightness, and the host's close ramps down before the leases go,
+// unless the page is blank. A settings reply without a brightness, or a refused message, leaves the panel
+// to the stock level. A session that ends on its own does not ramp down: its glasses may be gone.
 
 package com.fghbuild.eveng2
 
@@ -953,9 +953,13 @@ internal class G2Session(
         cfwControl("fade in to $level", G2Fade.ramp(level, visible = true, fadeMs))
     }
 
-    /** Best effort, after the pumps stop: ramp the panel down to black, when it ramped up, and wait for it. */
+    /**
+     * Best effort, after the pumps stop: ramp the panel down to black and wait for it, when it ramped up
+     * and is not blank.
+     */
     private suspend fun fadeOut() {
         val level = fadeLevel ?: return
+        if (buffered == G2Content.Text("")) return
         val left = links[G2Side.LEFT] ?: return
         withContext(NonCancellable) {
             try {

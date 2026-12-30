@@ -581,7 +581,7 @@ class ServerVoiceSwitchTest {
                                         .fetchSemanticsNodes()
                                         .any {
                                             it.config[androidx.compose.ui.semantics.SemanticsProperties.Text]
-                                                .any { text -> text.text == english(R.string.service_readiness_ready) }
+                                                .any { text -> text.text == english(R.string.state_ready) }
                                         }
                                 }
                             }
@@ -682,7 +682,7 @@ class ServerVoiceSwitchTest {
                         composeRule.waitUntil(30_000) {
                             composeRule
                                 .onAllNodesWithContentDescription(
-                                    english(R.string.voiceui_end_voice),
+                                    english(R.string.action_end_voice),
                                 ).fetchSemanticsNodes()
                                 .isEmpty()
                         }
@@ -869,7 +869,7 @@ class ServerVoiceSwitchTest {
         composeRule.waitUntil(30_000) {
             composeRule
                 .onAllNodesWithContentDescription(
-                    english(R.string.voiceui_end_voice),
+                    english(R.string.action_end_voice),
                 ).fetchSemanticsNodes()
                 .isNotEmpty()
         }

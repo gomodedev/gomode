@@ -359,7 +359,7 @@ internal fun LockedCall(
                         when (state.status) {
                             VoiceCallStatus.CONNECTED -> stringResource(R.string.call_screen_connected)
                             VoiceCallStatus.FAILED -> state.failureMessage(LocalContext.current)
-                            else -> stringResource(R.string.call_screen_connecting)
+                            else -> stringResource(R.string.state_connecting_voice)
                         },
                         modifier = Modifier.testTag("call_screen_status"),
                         textAlign = TextAlign.Center,
@@ -377,7 +377,7 @@ internal fun LockedCall(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (voiceState.availableDevices.isNotEmpty()) {
-                                Text(stringResource(R.string.shell_audio), style = MaterialTheme.typography.labelLarge)
+                                Text(stringResource(R.string.label_audio), style = MaterialTheme.typography.labelLarge)
                                 AudioDevicePicker(
                                     devices = voiceState.availableDevices,
                                     selectedDeviceId = voiceState.selectedDeviceId,
@@ -388,7 +388,7 @@ internal fun LockedCall(
                             audioProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                             if (voiceState.transcript.isNotEmpty() || voiceState.transcriptDraft != null) {
                                 Text(
-                                    stringResource(R.string.shell_transcript),
+                                    stringResource(R.string.label_transcript),
                                     style = MaterialTheme.typography.labelLarge,
                                 )
                                 TranscriptLog(
@@ -417,7 +417,7 @@ internal fun LockedCall(
                             contentDescription = null,
                             modifier = Modifier.padding(end = 8.dp),
                         )
-                        Text(stringResource(if (failed) R.string.call_screen_dismiss else R.string.call_screen_end))
+                        Text(stringResource(if (failed) R.string.call_screen_dismiss else R.string.action_end_voice))
                     }
                 }
             }

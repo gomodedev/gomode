@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="action_allow">Autoriser</string>
+    <string name="action_allow_nearby_devices">Autorisez Appareils à proximité</string>
+    <string name="action_back">Retour</string>
+    <string name="action_cancel">Annuler</string>
+    <string name="action_cancel_download">Annuler le téléchargement</string>
+    <string name="action_end_voice">Terminer la session vocale</string>
+    <string name="action_next_server">Serveur suivant</string>
+    <string name="label_audio">Audio</string>
+    <string name="label_glasses">Lunettes</string>
+    <string name="label_settings">Paramètres</string>
+    <string name="label_transcript">Transcription</string>
+    <string name="state_checking_download">Vérification du téléchargement · %1$s</string>
+    <string name="state_connecting">Connexion</string>
+    <string name="state_connecting_voice">Connexion de la voix…</string>
+    <string name="state_muted">Micro coupé</string>
+    <string name="state_ready">Prêt</string>
+    <string name="state_reconnecting">Reconnexion</string>
+    <string name="state_reconnecting_progress">Reconnexion…</string>
+</resources>

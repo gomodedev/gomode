@@ -81,7 +81,7 @@ class GlassesTalkTest {
     @Test
     fun theNotificationsTalkClosesSettingsAndStartsVoice() =
         withGoModeLinked { _, fixture ->
-            tap(By.desc(english(R.string.shell_settings)), "Go Mode shows no Settings button")
+            tap(By.desc(english(R.string.label_settings)), "Go Mode shows no Settings button")
             val settings = By.res("gomode-settings")
             waitFor("Settings opens") { device.hasFreshObject(instrumentation.uiAutomation, settings) }
             check(fixture.sessions.isEmpty()) { "Voice started before Talk" }

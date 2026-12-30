@@ -53,7 +53,7 @@ class ShellRecoveryStripTest {
         composeRule.onAllNodesWithText("Voice", substring = true).assertCountEquals(1)
         composeRule
             .onNodeWithTag("gomode-shell-local-network-hint")
-            .assertTextEquals(english(R.string.local_network_hint, english(R.string.local_network_hint_action)))
+            .assertTextEquals(english(R.string.local_network_hint, english(R.string.action_allow_nearby_devices)))
             .assertHeightIsAtLeast(48.dp)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .performClick()

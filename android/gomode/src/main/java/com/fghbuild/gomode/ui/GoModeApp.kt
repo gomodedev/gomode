@@ -448,7 +448,7 @@ internal fun GoModeApp(
         when {
             voiceCallBusy && voiceCallSession == null -> {
                 controllerState.copy(
-                    connectStatus = VoiceConnectStatus(userText(R.string.voice_status_connecting_voice)),
+                    connectStatus = VoiceConnectStatus(userText(R.string.state_connecting_voice)),
                 )
             }
 
@@ -1260,7 +1260,7 @@ internal fun shellRecoveryState(
 
         state.load is WebShellLoadState.Reconnecting -> {
             ShellRecoveryState(
-                summary = userText(R.string.shell_reconnecting),
+                summary = userText(R.string.state_reconnecting_progress),
                 failure = null,
                 retryTarget = null,
             )
@@ -1328,14 +1328,14 @@ internal fun ShellRecoveryStrip(
                 IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("gomode-shell-open-settings")) {
                     Icon(
                         painterResource(R.drawable.ic_settings),
-                        contentDescription = stringResource(R.string.shell_settings),
+                        contentDescription = stringResource(R.string.label_settings),
                     )
                 }
                 onCycleApp?.let {
                     IconButton(onClick = it, modifier = Modifier.testTag("gomode-shell-next-app")) {
                         Icon(
                             painterResource(R.drawable.ic_swap_horiz),
-                            contentDescription = stringResource(R.string.shell_next_server),
+                            contentDescription = stringResource(R.string.action_next_server),
                         )
                     }
                 }

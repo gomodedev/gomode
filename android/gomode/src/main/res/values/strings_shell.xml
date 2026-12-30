@@ -4,9 +4,7 @@
     <!-- call_screen_ strings show on the locked call screen and its notification; call_screen_failed_ name what stopped the call. -->
     <string name="call_screen_channel_name">Call screen</string>
     <string name="call_screen_connected">Voice connected</string>
-    <string name="call_screen_connecting">Connecting voice…</string>
     <string name="call_screen_dismiss">Dismiss</string>
-    <string name="call_screen_end">End voice</string>
     <string name="call_screen_failed_call">Could not start call</string>
     <string name="call_screen_failed_frontend">Service page not ready</string>
     <string name="call_screen_failed_microphone">Microphone unavailable</string>
@@ -17,8 +15,6 @@
     <string name="call_screen_failed_speech_language">Speech language unavailable</string>
     <string name="call_screen_failed_tools">Service tools unavailable</string>
     <string name="call_screen_failed_voice">Voice connection failed</string>
-    <!-- Asks Android for the permission that glasses_unassociated says is missing. -->
-    <string name="glasses_associate">Allow</string>
     <string name="glasses_auto_connect">Auto-connect</string>
     <!-- glasses_battery_ readings name a battery and its level in percent. -->
     <string name="glasses_battery_case">Case %1$d%%</string>
@@ -35,7 +31,6 @@
     <string name="glasses_devices">Devices</string>
     <string name="glasses_disconnect">Disconnect</string>
     <string name="glasses_error_disconnected">Disconnected</string>
-    <string name="glasses_error_nearby_devices">Allow Nearby devices</string>
     <string name="glasses_error_no_bluetooth">Bluetooth unavailable</string>
     <!-- glasses_failed_ sentences name what failed; an error_ cause sentence may follow. -->
     <string name="glasses_failed_connect">Could not connect to glasses.</string>
@@ -77,9 +72,7 @@
     <string name="glasses_inputs_try_gesture">Try a gesture</string>
     <!-- glasses_link_ names the glasses connection in a word or two; the subject is the glasses (plural in French and Spanish). -->
     <string name="glasses_link_connected">Connected</string>
-    <string name="glasses_link_connecting">Connecting</string>
     <string name="glasses_link_disconnected">Not connected</string>
-    <string name="glasses_link_reconnecting">Reconnecting</string>
     <string name="glasses_link_unreachable">Unreachable. Turn on and keep close. Retrying…</string>
     <string name="glasses_link_unresponsive">Not responding. Retrying…</string>
     <string name="glasses_link_waiting">Waiting for connection</string>
@@ -129,39 +122,26 @@
     <string name="glasses_stop_playback">Stop playback</string>
     <string name="glasses_stop_scan">Stop scan</string>
     <string name="glasses_talk">Talk</string>
-    <!-- Titles the glasses screen, and the glasses notification before the saved model is known. -->
-    <string name="glasses_title">Glasses</string>
     <!-- Starts the user's line of the conversation on the glasses; %1$s is what the user said. -->
     <string name="glasses_transcript_user">You: %1$s</string>
-    <!-- On the glasses screen, above glasses_associate, while Android has no companion association for the connected glasses. -->
+    <!-- On the glasses screen, above action_allow, while Android has no companion association for the connected glasses. -->
     <string name="glasses_unassociated">Android companion permission missing. May not reconnect or start voice while Go Mode is closed</string>
-    <!-- Follows a service, voice, or call failure while Android 17's local network access is missing. %1$s is local_network_hint_action. -->
+    <!-- Follows a service, voice, or call failure while Android 17's local network access is missing. %1$s is action_allow_nearby_devices. -->
     <string name="local_network_hint">%1$s for local services</string>
-    <!-- Names Android's Nearby devices permission as Android's Settings names it. -->
-    <string name="local_network_hint_action">Allow Nearby devices</string>
     <string name="service_alerts_notification_channel">Go Mode alerts</string>
     <!-- service_readiness_ names a service's state in Settings. -->
-    <string name="service_readiness_connecting">Connecting</string>
     <string name="service_readiness_loading_page">Loading page</string>
     <string name="service_readiness_not_loaded">Not loaded</string>
-    <string name="service_readiness_ready">Ready</string>
-    <string name="service_readiness_reconnecting">Reconnecting</string>
     <string name="service_readiness_sign_in">Sign in</string>
     <string name="service_readiness_unavailable">Unavailable</string>
-    <!-- Heads the audio device picker on the locked call screen. -->
-    <string name="shell_audio">Audio</string>
-    <string name="shell_back">Back</string>
     <!-- shell_failed_ sentences name what failed; an error_ cause sentence may follow. -->
     <string name="shell_failed_switch_server">Could not switch server.</string>
-    <string name="shell_next_server">Next server</string>
     <!-- shell_retry_ and shell_reload_page name the retry of a service in Settings: its voice settings, its tools, or its page. -->
     <string name="shell_reload_page">Reload page</string>
     <string name="shell_retry_connection">Retry connection</string>
     <string name="shell_retry_local_model">Retry local model</string>
     <string name="shell_retry_service">Retry service</string>
     <string name="shell_retry_settings">Retry settings</string>
-    <string name="shell_settings">Settings</string>
-    <string name="shell_transcript">Transcript</string>
     <!-- shell_voice_ lines follow a service failure on its recovery card. -->
     <string name="shell_voice_remains_connected">Voice still connected.</string>
     <string name="shell_voice_unavailable">Voice unavailable.</string>

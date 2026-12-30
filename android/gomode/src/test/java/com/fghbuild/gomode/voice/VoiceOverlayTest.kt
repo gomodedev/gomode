@@ -80,7 +80,7 @@ class VoiceOverlayTest {
             english(R.string.voice_activity_speaking),
             voiceStatusText(muted.copy(turnState = TurnState.Thinking, speaking = true), englishResources),
         )
-        assertEquals(english(R.string.voice_activity_muted), voiceStatusText(muted, englishResources))
+        assertEquals(english(R.string.state_muted), voiceStatusText(muted, englishResources))
         assertEquals(
             english(R.string.voice_activity_listening),
             voiceStatusText(

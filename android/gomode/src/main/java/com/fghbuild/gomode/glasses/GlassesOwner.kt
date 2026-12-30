@@ -99,9 +99,9 @@ internal sealed interface GlassesLink {
         get() =
             when (this) {
                 Disconnected -> R.string.glasses_link_disconnected
-                Connecting -> R.string.glasses_link_connecting
+                Connecting -> R.string.state_connecting
                 is Connected -> R.string.glasses_link_connected
-                is Reconnecting -> R.string.glasses_link_reconnecting
+                is Reconnecting -> R.string.state_reconnecting
             }
 
     /** What the user can do about the link, or null when [label] says it all. */
@@ -820,7 +820,7 @@ internal class GlassesOwner(
      */
     fun connect(device: GlassesDevice) {
         if (!hasConnectPermission()) {
-            mutableState.update { it.copy(error = userText(R.string.glasses_error_nearby_devices)) }
+            mutableState.update { it.copy(error = userText(R.string.action_allow_nearby_devices)) }
             return
         }
         val open: suspend (background: Boolean) -> GlassesDisplay =

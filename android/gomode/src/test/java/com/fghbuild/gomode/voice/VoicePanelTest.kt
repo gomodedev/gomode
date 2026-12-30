@@ -644,7 +644,7 @@ class VoicePanelTest {
         }
         val icon =
             composeRule
-                .onNodeWithContentDescription(english(R.string.shell_settings), useUnmergedTree = true)
+                .onNodeWithContentDescription(english(R.string.label_settings), useUnmergedTree = true)
                 .fetchSemanticsNode()
                 .boundsInRoot
         val activity = composeRule.onNodeWithTag("gomode-voice-activity").fetchSemanticsNode().boundsInRoot
@@ -690,7 +690,7 @@ class VoicePanelTest {
                 }
             }
         }
-        composeRule.onNodeWithText(english(R.string.voiceui_enable_microphone)).assertIsDisplayed().performClick()
+        composeRule.onNodeWithText(english(R.string.action_allow)).assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("gomode-web-open-settings").performClick()
         assertEquals(1, requests)
         assertEquals(1, settingsOpened)
@@ -748,7 +748,7 @@ class VoicePanelTest {
         microphone.performClick()
         assertState("Mute once. Until this reply ends")
         microphone.assertContentDescriptionEquals(
-            english(R.string.voiceui_microphone_mode_next, english(R.string.voiceui_microphone_muted)),
+            english(R.string.voiceui_microphone_mode_next, english(R.string.state_muted)),
         )
         composeRule.onNodeWithTag("gomode-microphone-clock", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText(english(R.string.voiceui_microphone_mute_once)).assertDoesNotExist()
@@ -833,7 +833,7 @@ class VoicePanelTest {
                 composeRule.onNodeWithTag("gomode-microphone-mode"),
                 composeRule.onNodeWithTag("gomode-web-open-settings"),
                 composeRule.onNodeWithTag("gomode-next-app"),
-                composeRule.onNodeWithContentDescription(english(R.string.voiceui_end_voice)),
+                composeRule.onNodeWithContentDescription(english(R.string.action_end_voice)),
             )
         val firstControl = controls.first().fetchSemanticsNode().boundsInRoot
         for (control in controls) {
@@ -846,7 +846,7 @@ class VoicePanelTest {
         assertTrue(actions.bottom <= activity.top)
         val settingsBounds =
             composeRule
-                .onNodeWithContentDescription(english(R.string.shell_settings), useUnmergedTree = true)
+                .onNodeWithContentDescription(english(R.string.label_settings), useUnmergedTree = true)
                 .fetchSemanticsNode()
                 .boundsInRoot
         assertEquals(settingsBounds.left, activity.left, 1f)
@@ -1011,7 +1011,7 @@ class VoicePanelTest {
         val actions = composeRule.onNodeWithTag("gomode-voice-actions").fetchSemanticsNode().boundsInRoot
         val settingsBounds =
             composeRule
-                .onNodeWithContentDescription(english(R.string.shell_settings), useUnmergedTree = true)
+                .onNodeWithContentDescription(english(R.string.label_settings), useUnmergedTree = true)
                 .fetchSemanticsNode()
                 .boundsInRoot
         val dismiss = composeRule.onNodeWithTag("gomode-voice-issues-dismiss").fetchSemanticsNode().boundsInRoot
@@ -1343,14 +1343,14 @@ class VoicePanelTest {
             composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertDoesNotExist()
             composeRule.onNodeWithTag("gomode-voice-audio-menu").performClick()
             composeRule.onNodeWithTag("gomode-voice-audio-glasses").assertIsNotSelected()
-            composeRule.onNodeWithText(english(R.string.voiceui_glasses)).performClick()
+            composeRule.onNodeWithText(english(R.string.label_glasses)).performClick()
             assertEquals(stream, input.source.value)
             composeRule
                 .onNodeWithTag("gomode-voice-audio-menu")
                 .assert(
                     SemanticsMatcher.expectValue(
                         SemanticsProperties.StateDescription,
-                        english(R.string.voiceui_glasses),
+                        english(R.string.label_glasses),
                     ),
                 )
         } finally {
@@ -1483,7 +1483,7 @@ class VoicePanelTest {
         val connect =
             composeRule
                 .onNodeWithContentDescription(
-                    english(R.string.voiceui_end_voice),
+                    english(R.string.action_end_voice),
                 ).fetchSemanticsNode()
                 .boundsInRoot
         assertEquals(
@@ -1547,7 +1547,7 @@ class VoicePanelTest {
         }
         log.assertIsDisplayed()
         composeRule.runOnIdle { state.value = state.value.copy(connected = true, connectStatus = null) }
-        composeRule.onNodeWithContentDescription(english(R.string.voiceui_end_voice)).performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.action_end_voice)).performClick()
         log.assertDoesNotExist()
         assertEquals(1, state.value.transcript.size)
         composeRule.onNodeWithTag("gomode-voice-activity").assertDoesNotExist()

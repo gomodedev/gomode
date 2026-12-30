@@ -3,7 +3,7 @@
 ## Features
 
 - Even G2 glasses on the custom firmware fade in as Go Mode's first screen appears, and fade out when you disconnect
-  them, instead of switching on and off at once.
+  them, instead of switching on and off at once. A blank display disconnects without the wait.
 - When voice connects quickly, Even G2 glasses on the custom firmware show "Listening…" around the Go Mode logo at
   once while the logo finishes. Before, "Listening…" cut the logo off.
 - On Halo and on Even G2 glasses with the custom firmware, the Go Mode logo fades out instead of vanishing, and its
@@ -33,6 +33,8 @@
   microphone audio stalled or was lost for a fraction of a second in the middle of it, the model heard the rest.
 - The voice gateway no longer splits what you say into two turns when it falls behind by a third of a second itself.
   It treated microphone audio that had already arrived as silence.
+- When the phone cannot recognize the speech language, the Android app points to **Recognition** in Settings. Before, it
+  named "Cloud voice" and a "voice mode", which Settings no longer has.
 - Even G2 glasses show Go Mode again within about a second of it restarting, such as after an update. Before, their
   first connection failed and took 6 to 10 seconds.
 - A server address being typed in Settings is still there, unsaved, after a call, a notification, the screen lock, or

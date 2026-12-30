@@ -294,7 +294,7 @@ internal data class LinkNotice(
     constructor(state: GlassesState, talk: Boolean) : this(state.saved, state.link, state.batteries, talk)
 
     /** The glasses' model, such as "Even G2", until the owner reads the device it saved. */
-    fun title(resources: Resources): String = saved?.model ?: resources.getString(R.string.glasses_title)
+    fun title(resources: Resources): String = saved?.model ?: resources.getString(R.string.label_glasses)
 
     /**
      * What the user can do about the link, or its state, then each battery, such as

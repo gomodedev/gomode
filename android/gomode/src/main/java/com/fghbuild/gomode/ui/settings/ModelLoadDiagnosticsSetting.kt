@@ -83,7 +83,7 @@ private fun ModelLoadRecord.describe(
             when (outcome) {
                 ModelLoadOutcome.LOADING -> R.string.settings_diagnostics_loading
                 ModelLoadOutcome.INTERRUPTED -> R.string.settings_diagnostics_interrupted
-                ModelLoadOutcome.READY -> R.string.settings_diagnostics_ready
+                ModelLoadOutcome.READY -> R.string.state_ready
                 ModelLoadOutcome.FAILED -> R.string.settings_diagnostics_failed
             }
         val stageLabel =

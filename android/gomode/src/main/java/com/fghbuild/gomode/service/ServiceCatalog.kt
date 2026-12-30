@@ -83,12 +83,12 @@ internal enum class ServiceReadiness(
     @param:StringRes val label: Int,
     val modelText: String,
 ) {
-    CONNECTING(R.string.service_readiness_connecting, "Connecting"),
+    CONNECTING(R.string.state_connecting, "Connecting"),
 
     // Hidden services load their page when selected or when voice starts.
     NOT_LOADED(R.string.service_readiness_not_loaded, "Not loaded yet"),
-    READY(R.string.service_readiness_ready, "Ready"),
-    RECONNECTING(R.string.service_readiness_reconnecting, "Reconnecting"),
+    READY(R.string.state_ready, "Ready"),
+    RECONNECTING(R.string.state_reconnecting, "Reconnecting"),
     UNAVAILABLE(R.string.service_readiness_unavailable, "Unavailable"),
     WAITING_FOR_PAGE(R.string.service_readiness_loading_page, "Loading page"),
     WAITING_FOR_SIGN_IN(R.string.service_readiness_sign_in, "Sign in to connect"),

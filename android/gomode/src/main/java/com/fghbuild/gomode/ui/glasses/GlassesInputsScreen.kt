@@ -83,7 +83,7 @@ internal fun GlassesInputsScreen(
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             painterResource(R.drawable.ic_arrow_back),
-                            contentDescription = stringResource(R.string.shell_back),
+                            contentDescription = stringResource(R.string.action_back),
                         )
                     }
                 },

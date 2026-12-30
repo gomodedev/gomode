@@ -184,7 +184,7 @@ class VoiceSettingsTest {
                             serviceSettings = null,
                             serviceStatus =
                                 mapOf(
-                                    readyID to ServiceStatus(readiness = R.string.service_readiness_ready),
+                                    readyID to ServiceStatus(readiness = R.string.state_ready),
                                     loadingID to
                                         ServiceStatus(
                                             readiness = R.string.service_readiness_loading_page,
@@ -246,7 +246,7 @@ class VoiceSettingsTest {
                         mapOf(
                             id to
                                 ServiceStatus(
-                                    readiness = R.string.service_readiness_reconnecting,
+                                    readiness = R.string.state_reconnecting,
                                     failure = ErrorDescription(ErrorCause.NETWORK, detail),
                                     localNetworkHint = true,
                                     retryLabel = R.string.shell_retry_connection,
@@ -258,7 +258,7 @@ class VoiceSettingsTest {
         composeRule
             .onNodeWithTag("gomode-service-status-$id", useUnmergedTree = true)
             .assertTextEquals(englishFailure(R.string.failed_open_service, ErrorCause.NETWORK))
-        composeRule.onAllNodesWithText(english(R.string.service_readiness_reconnecting)).assertCountEquals(0)
+        composeRule.onAllNodesWithText(english(R.string.state_reconnecting)).assertCountEquals(0)
         composeRule.onNodeWithTag("gomode-service-details-$id-text").assertDoesNotExist()
         composeRule.onNodeWithTag("gomode-service-details-$id").performScrollTo().performClick()
         composeRule.onNodeWithTag("gomode-service-details-$id-text").assertTextEquals(detail)

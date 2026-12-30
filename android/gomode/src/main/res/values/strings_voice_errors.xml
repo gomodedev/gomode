@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="shell_reconnecting">Reconnecting…</string>
     <!-- voice_activity_ lines name what voice does now; %1$s is a tool name. -->
     <string name="voice_activity_calling_tool">Calling tool: %1$s…</string>
     <string name="voice_activity_listening">Listening…</string>
-    <string name="voice_activity_muted">Muted</string>
     <string name="voice_activity_speaking">Speaking…</string>
     <string name="voice_activity_thinking">Thinking…</string>
     <string name="voice_activity_transcribing">Transcribing…</string>
@@ -61,16 +59,14 @@
     <string name="voice_setup_settings_loading">Settings still loading. Retry.</string>
     <string name="voice_setup_sign_in">Sign in to the service.</string>
     <!-- %1$s is a BCP 47 language tag, such as fr-FR. -->
-    <string name="voice_speech_language_missing">%1$s speech not installed. Download it or change voice mode in Settings.</string>
-    <string name="voice_speech_language_unsupported">%1$s not recognized on this device. Change language or voice mode in Settings.</string>
+    <string name="voice_speech_language_missing">%1$s speech not installed. Download it or change recognition in Settings.</string>
+    <string name="voice_speech_language_unsupported">%1$s not recognized on this device. Change language or recognition in Settings.</string>
     <!-- voice_status_ lines name the connection step in progress. -->
     <string name="voice_status_checking_language">Checking language…</string>
     <string name="voice_status_connecting">Connecting…</string>
-    <string name="voice_status_connecting_voice">Connecting voice…</string>
     <!-- %1$s names the local language model. -->
     <string name="voice_status_loading_model">Loading %1$s…</string>
     <string name="voice_status_preparing_model">Preparing local model…</string>
-    <string name="voice_status_reconnecting">Reconnecting…</string>
     <string name="voice_status_setting_up_webrtc">Setting up WebRTC…</string>
     <string name="voice_status_waiting_for_network">Waiting for network…</string>
     <string name="voice_status_waiting_for_server">Waiting for server…</string>

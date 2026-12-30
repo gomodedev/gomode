@@ -347,7 +347,7 @@ internal class VoiceCallOwner(
         val registered = scope.async(Dispatchers.Main) { call.start(server.label, server.id) {} }
         val next = VoiceCallRequest(server, origin, identity, call, registered)
         request = next
-        callScreen.show(next.identity, server, R.string.call_screen_connecting)
+        callScreen.show(next.identity, server, R.string.state_connecting_voice)
         mutableState.value = VoiceCallState(next.identity, server.label, VoiceCallStatus.WAITING)
         lifetime =
             scope.launch {

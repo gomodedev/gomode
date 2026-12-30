@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="shell_reconnecting">Wird neu verbunden…</string>
     <string name="voice_activity_calling_tool">Werkzeugaufruf: %1$s…</string>
     <string name="voice_activity_listening">Hört zu…</string>
-    <string name="voice_activity_muted">Stummgeschaltet</string>
     <string name="voice_activity_speaking">Spricht…</string>
     <string name="voice_activity_thinking">Denkt nach…</string>
     <string name="voice_activity_transcribing">Transkribiert…</string>
@@ -56,14 +54,12 @@
     <string name="voice_setup_settings_changed">Spracheinstellungen geändert. Neu verbinden.</string>
     <string name="voice_setup_settings_loading">Einstellungen werden noch geladen. Wiederholen.</string>
     <string name="voice_setup_sign_in">Beim Dienst anmelden.</string>
-    <string name="voice_speech_language_missing">Sprache %1$s nicht installiert. Herunterladen oder Sprachmodus in den Einstellungen wechseln.</string>
-    <string name="voice_speech_language_unsupported">%1$s wird auf diesem Gerät nicht erkannt. Sprache oder Sprachmodus in den Einstellungen wechseln.</string>
+    <string name="voice_speech_language_missing">Sprache %1$s nicht installiert. Herunterladen oder Spracherkennung in den Einstellungen wechseln.</string>
+    <string name="voice_speech_language_unsupported">%1$s wird auf diesem Gerät nicht erkannt. Sprache oder Spracherkennung in den Einstellungen wechseln.</string>
     <string name="voice_status_checking_language">Sprache wird geprüft…</string>
     <string name="voice_status_connecting">Verbindung wird hergestellt…</string>
-    <string name="voice_status_connecting_voice">Sprachverbindung wird hergestellt…</string>
     <string name="voice_status_loading_model">%1$s wird geladen…</string>
     <string name="voice_status_preparing_model">Lokales Modell wird vorbereitet…</string>
-    <string name="voice_status_reconnecting">Verbindung wird wiederhergestellt…</string>
     <string name="voice_status_setting_up_webrtc">WebRTC wird eingerichtet…</string>
     <string name="voice_status_waiting_for_network">Warten auf Netzwerk…</string>
     <string name="voice_status_waiting_for_server">Warten auf Server…</string>

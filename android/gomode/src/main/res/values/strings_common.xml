@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Words that several screens share: action_ names what a control does, label_ a thing, state_ a status. -->
+    <string name="action_allow">Allow</string>
+    <!-- Names Android's Nearby devices permission as Android's Settings names it. -->
+    <string name="action_allow_nearby_devices">Allow Nearby devices</string>
+    <string name="action_back">Back</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_cancel_download">Cancel download</string>
+    <string name="action_end_voice">End voice</string>
+    <string name="action_next_server">Next server</string>
+    <string name="label_audio">Audio</string>
+    <string name="label_glasses">Glasses</string>
+    <string name="label_settings">Settings</string>
+    <string name="label_transcript">Transcript</string>
+    <!-- %1$s is a percentage. -->
+    <string name="state_checking_download">Checking download · %1$s</string>
+    <string name="state_connecting">Connecting</string>
+    <string name="state_connecting_voice">Connecting voice…</string>
+    <string name="state_muted">Muted</string>
+    <string name="state_ready">Ready</string>
+    <string name="state_reconnecting">Reconnecting</string>
+    <string name="state_reconnecting_progress">Reconnecting…</string>
+</resources>

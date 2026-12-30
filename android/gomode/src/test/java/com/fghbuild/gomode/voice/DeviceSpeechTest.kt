@@ -93,7 +93,7 @@ class DeviceSpeechTest {
                 shadowOf(checkNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())).triggerOnError(code)
                 assertEquals(expected, speech.languageState.value)
                 assertTrue(errors.single().contains("fr-CA"))
-                assertTrue(errors.single().contains(english(R.string.shell_settings)))
+                assertTrue(errors.single().contains(english(R.string.label_settings)))
             } finally {
                 speech.close()
                 shadowOf(Looper.getMainLooper()).idle()

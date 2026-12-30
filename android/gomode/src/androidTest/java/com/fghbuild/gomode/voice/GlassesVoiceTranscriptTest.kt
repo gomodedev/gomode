@@ -148,7 +148,7 @@ class GlassesVoiceTranscriptTest {
                     composeRule.waitUntil(TIMEOUT_MS) {
                         composeRule
                             .onAllNodesWithContentDescription(
-                                english(R.string.voiceui_end_voice),
+                                english(R.string.action_end_voice),
                             ).fetchSemanticsNodes()
                             .isNotEmpty()
                     }
@@ -168,7 +168,7 @@ class GlassesVoiceTranscriptTest {
                         halo.lastSent(haloVoiceScreen("You: What is the code word?\nThe code word is cedar."))
                     }
 
-                    composeRule.onNodeWithContentDescription(english(R.string.voiceui_end_voice)).performClick()
+                    composeRule.onNodeWithContentDescription(english(R.string.action_end_voice)).performClick()
                     composeRule.waitUntil(TIMEOUT_MS) { halo.lastSent(haloTextMessages("")) }
                     assertEquals(
                         GlassesLink.Connected(HALO_DISPLAY, HaloScreenFit, null),
@@ -294,7 +294,7 @@ class GlassesVoiceTranscriptTest {
                     )
                     composeRule.waitUntil(TIMEOUT_MS) { halo.lastSent(haloTextMessages("Build green")) }
 
-                    composeRule.onNodeWithContentDescription(english(R.string.voiceui_end_voice)).performClick()
+                    composeRule.onNodeWithContentDescription(english(R.string.action_end_voice)).performClick()
                     composeRule.waitUntil(TIMEOUT_MS) { halo.lastSent(haloTextMessages("")) }
                 } finally {
                     composeRule.runOnUiThread {
@@ -391,7 +391,7 @@ class GlassesVoiceTranscriptTest {
                         assertEquals("image/png", display.getJSONArray("imageTypes").getString(0))
                     }
 
-                    composeRule.onNodeWithContentDescription(english(R.string.voiceui_end_voice)).performClick()
+                    composeRule.onNodeWithContentDescription(english(R.string.action_end_voice)).performClick()
                     composeRule.waitUntil(TIMEOUT_MS) {
                         firmware.presented.last().let { it.lines.isEmpty() && it.level(260, 210) == 0 }
                     }
@@ -547,7 +547,7 @@ class GlassesVoiceTranscriptTest {
             assertTrue(
                 composeRule
                     .onAllNodesWithContentDescription(
-                        english(R.string.voiceui_end_voice),
+                        english(R.string.action_end_voice),
                     ).fetchSemanticsNodes()
                     .isNotEmpty(),
             )
@@ -596,7 +596,7 @@ class GlassesVoiceTranscriptTest {
             composeRule.waitUntil(TIMEOUT_MS) {
                 composeRule
                     .onAllNodesWithContentDescription(
-                        english(R.string.voiceui_end_voice),
+                        english(R.string.action_end_voice),
                     ).fetchSemanticsNodes()
                     .isNotEmpty() ==
                     on

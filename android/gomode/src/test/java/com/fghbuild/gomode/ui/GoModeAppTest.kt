@@ -214,7 +214,7 @@ class GoModeAppTest {
             shellRecoveryState(ServiceShellState(load = WebShellLoadState.Reconnecting), true, false)
         assertEquals(
             ShellRecoveryState(
-                summary = userText(R.string.shell_reconnecting),
+                summary = userText(R.string.state_reconnecting_progress),
                 failure = null,
                 retryTarget = null,
             ),

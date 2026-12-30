@@ -1910,7 +1910,7 @@ class DeviceVoiceSessionTest {
                     assertNull(session.state.value.failure)
                     if (reconnects) {
                         assertEquals(
-                            VoiceConnectStatus(userText(R.string.voice_status_reconnecting)),
+                            VoiceConnectStatus(userText(R.string.state_reconnecting_progress)),
                             session.state.value.connectStatus,
                         )
                         // The first retry waits one second.
@@ -1952,7 +1952,7 @@ class DeviceVoiceSessionTest {
                 // The conversation stays on its gateway session while the channel resumes it.
                 assertTrue(session.state.value.connected)
                 assertEquals(
-                    VoiceConnectStatus(userText(R.string.voice_status_reconnecting)),
+                    VoiceConnectStatus(userText(R.string.state_reconnecting_progress)),
                     session.state.value.connectStatus,
                 )
                 assertEquals(2, sockets.size)

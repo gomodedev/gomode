@@ -442,7 +442,7 @@ internal class DeviceVoiceSession(
                     if (ownsAttempt(attempt) &&
                         channel === control
                     ) {
-                        setStatus(userText(R.string.voice_status_reconnecting))
+                        setStatus(userText(R.string.state_reconnecting_progress))
                     }
                 }
 
@@ -528,7 +528,7 @@ internal class DeviceVoiceSession(
         Log.i(TAG, "$reason; reconnecting")
         val offline = networkJob != null && networkMonitor.network.value == null
         setStatus(
-            userText(if (offline) R.string.voice_status_waiting_for_network else R.string.voice_status_reconnecting),
+            userText(if (offline) R.string.voice_status_waiting_for_network else R.string.state_reconnecting_progress),
         )
         reconnectJob =
             scope.launch {

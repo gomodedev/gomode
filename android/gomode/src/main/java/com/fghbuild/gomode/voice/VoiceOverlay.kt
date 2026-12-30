@@ -247,7 +247,7 @@ internal fun VoicePanel(
                     )
                     FlowRow {
                         recovery.onRequest?.let { request ->
-                            TextButton(onClick = request) { Text(stringResource(R.string.voiceui_enable_microphone)) }
+                            TextButton(onClick = request) { Text(stringResource(R.string.action_allow)) }
                         }
                         // Keep settings reachable even when denial predates this activity.
                         onOpenAppSettings?.let {
@@ -440,7 +440,7 @@ private fun AppControls(
             ) {
                 Icon(
                     painterResource(R.drawable.ic_swap_horiz),
-                    contentDescription = stringResource(R.string.voiceui_next_server),
+                    contentDescription = stringResource(R.string.action_next_server),
                 )
             }
         }
@@ -456,7 +456,7 @@ private fun SettingsButton(onOpenSettings: () -> Unit) {
         Box(Modifier.fillMaxSize().padding(start = 8.dp), contentAlignment = Alignment.CenterStart) {
             Icon(
                 painterResource(R.drawable.ic_settings),
-                contentDescription = stringResource(R.string.voiceui_settings),
+                contentDescription = stringResource(R.string.label_settings),
                 modifier = Modifier.size(24.dp),
             )
         }
@@ -529,8 +529,8 @@ private fun VoiceToolbar(
                 contentDescription =
                     stringResource(
                         when {
-                            voiceState.connectStatus != null -> R.string.voiceui_cancel
-                            voiceState.connected -> R.string.voiceui_end_voice
+                            voiceState.connectStatus != null -> R.string.action_cancel
+                            voiceState.connected -> R.string.action_end_voice
                             voiceEnabled -> R.string.voiceui_connect
                             else -> R.string.voiceui_voice_unavailable
                         },
@@ -585,7 +585,7 @@ private fun microphoneModeLabel(mode: MicrophoneMode): Int =
     when (mode) {
         MicrophoneMode.LISTENING -> R.string.voiceui_microphone_listening
         MicrophoneMode.MUTE_ONCE -> R.string.voiceui_microphone_mute_once
-        MicrophoneMode.MUTED -> R.string.voiceui_microphone_muted
+        MicrophoneMode.MUTED -> R.string.state_muted
     }
 
 @StringRes
@@ -678,7 +678,7 @@ private fun ConversationPanel(
             voiceState.activeTool == null
     val showTranscript =
         transcriptExpanded && (voiceState.transcript.isNotEmpty() || voiceState.transcriptDraft != null)
-    val transcriptDescription = stringResource(R.string.voiceui_transcript)
+    val transcriptDescription = stringResource(R.string.label_transcript)
     if (!showStatus && voiceState.toolHistory.isEmpty() && !showTranscript && closeControl == null) return
     Column(
         modifier = Modifier.padding(bottom = 12.dp),
@@ -770,7 +770,7 @@ internal fun AudioDevicePicker(
     val input = (LocalContext.current.applicationContext as GoModeApplication).voiceAudioInput
     val glasses = input.offered.collectAsState().value != null
     val hearsGlasses = input.source.collectAsState().value is VoiceAudioSource.Stream
-    val glassesName = stringResource(R.string.voiceui_glasses)
+    val glassesName = stringResource(R.string.label_glasses)
     val routes =
         buildList {
             devices.forEach { device ->
@@ -846,7 +846,7 @@ private fun AudioMenu(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val selected = routes.firstOrNull { it.selected }
-    val menuDescription = stringResource(R.string.voiceui_audio)
+    val menuDescription = stringResource(R.string.label_audio)
     Box {
         // The chevron tells the button apart from the inline route toggles it replaces.
         Surface(
@@ -1312,6 +1312,6 @@ internal fun voiceStatusText(
         VoiceActivity.SPEAKING -> resources.getString(R.string.voice_activity_speaking)
         VoiceActivity.TRANSCRIBING -> resources.getString(R.string.voice_activity_transcribing)
         VoiceActivity.THINKING -> resources.getString(R.string.voice_activity_thinking)
-        VoiceActivity.MUTED -> resources.getString(R.string.voice_activity_muted)
+        VoiceActivity.MUTED -> resources.getString(R.string.state_muted)
         VoiceActivity.LISTENING -> resources.getString(R.string.voice_activity_listening)
     }

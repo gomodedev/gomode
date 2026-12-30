@@ -113,7 +113,7 @@ internal fun ServicesSetting(
                         ) {
                             Icon(
                                 painterResource(R.drawable.ic_close),
-                                contentDescription = stringResource(R.string.settings_cancel),
+                                contentDescription = stringResource(R.string.action_cancel),
                             )
                         }
                     }
@@ -190,7 +190,7 @@ internal fun ServicesSetting(
                 ) { Text(stringResource(R.string.settings_delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text(stringResource(R.string.settings_cancel)) }
+                TextButton(onClick = { pendingDelete = null }) { Text(stringResource(R.string.action_cancel)) }
             },
         )
     }

@@ -191,7 +191,7 @@ Android checks the selected speech language before starting voice transport.
 Missing languages offer icons for Download language, Check language, and Voice settings.
 Downloads leave voice off. Providers that cannot check support allow an explicit
 voice attempt with guidance; unsupported languages point to another language or
-Cloud voice. Android 13 and providers without download events show a pending
+recognition. Android 13 and providers without download events show a pending
 request until the user checks again. Newer providers can report progress and
 completion. The voice fixture installs English (US) through the real provider's
 confirmation dialog on a fresh emulator, requiring network access for that pack.

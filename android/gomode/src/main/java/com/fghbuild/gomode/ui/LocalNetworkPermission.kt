@@ -101,7 +101,7 @@ internal fun LocalNetworkHint(
     onOpenAppSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val action = stringResource(R.string.local_network_hint_action)
+    val action = stringResource(R.string.action_allow_nearby_devices)
     val hint = stringResource(R.string.local_network_hint, action)
     val text =
         buildAnnotatedString {

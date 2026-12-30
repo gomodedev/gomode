@@ -190,7 +190,7 @@ class DialServerSwitchTest {
         cookie.withdrawServiceResources()
         device.requireFreshObject(
             instrumentation.uiAutomation,
-            By.desc(english(R.string.voiceui_end_voice)),
+            By.desc(english(R.string.action_end_voice)),
             15_000,
         )
         device.requireFreshObject(instrumentation.uiAutomation, By.text("Hosted service"), 15_000)

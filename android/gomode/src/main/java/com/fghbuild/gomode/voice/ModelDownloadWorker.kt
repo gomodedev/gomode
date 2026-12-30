@@ -182,7 +182,7 @@ class ModelDownloadWorker(
                 }
 
                 progress.stage == ModelTransferStage.CHECKING -> {
-                    applicationContext.getString(R.string.voiceui_model_checking, percentLabel)
+                    applicationContext.getString(R.string.state_checking_download, percentLabel)
                 }
 
                 else -> {
@@ -217,7 +217,7 @@ class ModelDownloadWorker(
                 Notification.Action
                     .Builder(
                         null,
-                        applicationContext.getString(R.string.voiceui_model_cancel),
+                        applicationContext.getString(R.string.action_cancel_download),
                         cancel,
                     ).build(),
             ).build()

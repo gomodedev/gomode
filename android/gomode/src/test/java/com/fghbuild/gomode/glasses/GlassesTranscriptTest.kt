@@ -159,7 +159,7 @@ class GlassesTranscriptTest {
         for ((state, status) in listOf(
             conversation to LISTENING,
             conversation.copy(microphoneMode = MicrophoneMode.MUTED) to
-                GlassesStatus(english(R.string.voice_activity_muted), R.drawable.ic_mic_off),
+                GlassesStatus(english(R.string.state_muted), R.drawable.ic_mic_off),
             conversation.copy(turnState = TurnState.Transcribing) to
                 GlassesStatus(english(R.string.voice_activity_transcribing), R.drawable.ic_subtitles),
             conversation.copy(turnState = TurnState.Thinking) to
@@ -417,7 +417,7 @@ class GlassesTranscriptTest {
             assertEquals(
                 listOf(
                     VOICE_LISTENING_TEXT,
-                    english(R.string.voice_activity_muted),
+                    english(R.string.state_muted),
                     VOICE_LISTENING_TEXT,
                     "You: Hello\n$VOICE_LISTENING_TEXT",
                     VOICE_LISTENING_TEXT,
@@ -504,7 +504,7 @@ class GlassesTranscriptTest {
             val frames = follow(voice)
             advanceTimeBy(GLASSES_FRAME_INTERVAL_MS)
             runCurrent()
-            assertEquals(listOf(english(R.string.voice_activity_muted)), frames)
+            assertEquals(listOf(english(R.string.state_muted)), frames)
         }
 
     @Test

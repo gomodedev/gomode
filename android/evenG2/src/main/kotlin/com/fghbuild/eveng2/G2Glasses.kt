@@ -158,7 +158,7 @@ class G2Glasses(
      * On [G2Firmware.Faceclaw], a [fadeMs] above 0, at most [MAX_FADE_MS], ramps the panel up to the stored
      * brightness as the session's first content appears, and down to black when the host closes or replaces
      * the session, which then ends that much later. The content then showing fades out, so do not clear it
-     * first. Stock firmware has no such ramp.
+     * first; a blank display closes at once. Stock firmware has no such ramp.
      */
     fun connect(
         pair: G2Pair,

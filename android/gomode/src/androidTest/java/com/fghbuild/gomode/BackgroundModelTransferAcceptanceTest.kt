@@ -62,16 +62,16 @@ class BackgroundModelTransferAcceptanceTest {
                         .getSystemService(NotificationManager::class.java)
                         .activeNotifications
                         .first { it.notification.channelId == "gomode-model-downloads" }
-                assertTrue(posted.notification.actions.any { it.title == english(R.string.voiceui_model_cancel) })
+                assertTrue(posted.notification.actions.any { it.title == english(R.string.action_cancel_download) })
                 assertTrue(device.openNotification())
                 device.requireFreshObject(
                     instrumentation.uiAutomation,
-                    By.text(english(R.string.voiceui_model_cancel)),
+                    By.text(english(R.string.action_cancel_download)),
                     10_000,
                 )
                 capture("notification-progress")
                 posted.notification.actions
-                    .first { it.title == english(R.string.voiceui_model_cancel) }
+                    .first { it.title == english(R.string.action_cancel_download) }
                     .actionIntent
                     .send()
                 compose.waitUntil(30_000) { downloads.states.value[model] is ModelDownloadState.Missing }

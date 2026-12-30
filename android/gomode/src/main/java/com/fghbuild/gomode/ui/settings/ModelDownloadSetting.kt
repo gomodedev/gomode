@@ -94,7 +94,7 @@ internal fun ModelDownloadControls(
                 ) { Text(stringResource(R.string.settings_delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmRemoval = false }) { Text(stringResource(R.string.settings_cancel)) }
+                TextButton(onClick = { confirmRemoval = false }) { Text(stringResource(R.string.action_cancel)) }
             },
         )
     }
@@ -168,7 +168,7 @@ internal fun ModelDownloadControls(
                         } else {
                             val percent = format.percent(state.progress.bytes, size)
                             if (state.progress.stage == ModelTransferStage.CHECKING) {
-                                stringResource(R.string.settings_model_verifying, percent)
+                                stringResource(R.string.state_checking_download, percent)
                             } else {
                                 val received = format.bytes(state.progress.bytes)
                                 stringResource(
@@ -270,7 +270,7 @@ internal fun ModelDownloadControls(
                 ) {
                     Icon(
                         painterResource(R.drawable.ic_cancel),
-                        contentDescription = stringResource(R.string.settings_model_cancel),
+                        contentDescription = stringResource(R.string.action_cancel_download),
                     )
                 }
             }

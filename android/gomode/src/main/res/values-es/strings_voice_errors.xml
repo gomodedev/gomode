@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="shell_reconnecting">Reconectando…</string>
     <string name="voice_activity_calling_tool">Llamando a la herramienta: %1$s…</string>
     <string name="voice_activity_listening">Escuchando…</string>
-    <string name="voice_activity_muted">Silenciado</string>
     <string name="voice_activity_speaking">Hablando…</string>
     <string name="voice_activity_thinking">Pensando…</string>
     <string name="voice_activity_transcribing">Transcribiendo…</string>
@@ -56,14 +54,12 @@
     <string name="voice_setup_settings_changed">Ajustes de voz cambiados. Vuelva a conectar.</string>
     <string name="voice_setup_settings_loading">Ajustes aún cargándose. Reintente.</string>
     <string name="voice_setup_sign_in">Inicie sesión en el servicio.</string>
-    <string name="voice_speech_language_missing">Idioma %1$s no instalado. Descárguelo o cambie el modo de voz en Ajustes.</string>
-    <string name="voice_speech_language_unsupported">%1$s no se reconoce en este dispositivo. Cambie el idioma o el modo de voz en Ajustes.</string>
+    <string name="voice_speech_language_missing">Idioma %1$s no instalado. Descárguelo o cambie el reconocimiento en Ajustes.</string>
+    <string name="voice_speech_language_unsupported">%1$s no se reconoce en este dispositivo. Cambie el idioma o el reconocimiento en Ajustes.</string>
     <string name="voice_status_checking_language">Comprobando el idioma…</string>
     <string name="voice_status_connecting">Conectando…</string>
-    <string name="voice_status_connecting_voice">Conectando la voz…</string>
     <string name="voice_status_loading_model">Cargando %1$s…</string>
     <string name="voice_status_preparing_model">Preparando el modelo local…</string>
-    <string name="voice_status_reconnecting">Reconectando…</string>
     <string name="voice_status_setting_up_webrtc">Configurando WebRTC…</string>
     <string name="voice_status_waiting_for_network">Esperando la red…</string>
     <string name="voice_status_waiting_for_server">Esperando al servidor…</string>

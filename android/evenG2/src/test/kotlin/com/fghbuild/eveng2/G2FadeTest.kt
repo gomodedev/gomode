@@ -67,6 +67,23 @@ class G2FadeTest {
         }
 
     @Test
+    fun closingABlankPageDoesNotWaitForARamp() =
+        runTest {
+            val firmware = FakeG2Firmware().apply { revision = "Faceclaw/45" }
+            val glasses = glasses(firmware)
+            glasses.show("one")
+            val connection = glasses.connect(pair, fadeMs = 600)
+            connection.shows("one")
+            glasses.show("")
+            connection.shows("")
+            val start = currentTime
+            connection.close()
+            assertEquals(0, currentTime - start)
+            assertEquals(listOf("LEFT fade in 50 600 ms"), firmware.fades())
+            assertEquals(emptySet<G2Side>(), firmware.leased)
+        }
+
+    @Test
     fun aBrightnessStoredMeanwhileMovesTheRampedPanel() =
         runTest {
             val firmware = FakeG2Firmware().apply { revision = "Faceclaw/45" }

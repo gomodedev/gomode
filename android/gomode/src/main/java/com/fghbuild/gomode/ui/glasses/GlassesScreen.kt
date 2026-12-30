@@ -135,12 +135,12 @@ internal fun GlassesScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.glasses_title)) },
+                title = { Text(stringResource(R.string.label_glasses)) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             painterResource(R.drawable.ic_arrow_back),
-                            contentDescription = stringResource(R.string.shell_back),
+                            contentDescription = stringResource(R.string.action_back),
                         )
                     }
                 },
@@ -192,7 +192,7 @@ internal fun GlassesScreen(
                     onClick = { owner.associate(saved) },
                     modifier = Modifier.testTag("gomode-glasses-associate"),
                 ) {
-                    Text(stringResource(R.string.glasses_associate))
+                    Text(stringResource(R.string.action_allow))
                 }
             }
 

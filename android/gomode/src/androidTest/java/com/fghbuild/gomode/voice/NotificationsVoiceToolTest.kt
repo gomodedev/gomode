@@ -95,7 +95,7 @@ class NotificationsVoiceToolTest {
                     composeRule.waitUntil(TIMEOUT_MS) {
                         composeRule
                             .onAllNodesWithContentDescription(
-                                english(R.string.voiceui_end_voice),
+                                english(R.string.action_end_voice),
                             ).fetchSemanticsNodes()
                             .isNotEmpty()
                     }

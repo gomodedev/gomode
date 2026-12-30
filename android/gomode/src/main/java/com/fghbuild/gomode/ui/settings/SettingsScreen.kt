@@ -120,7 +120,7 @@ internal fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.settings_title)) },
+                title = { Text(stringResource(R.string.label_settings)) },
                 navigationIcon = {
                     if (canGoBack) {
                         IconButton(
@@ -129,7 +129,7 @@ internal fun SettingsScreen(
                         ) {
                             Icon(
                                 painterResource(R.drawable.ic_arrow_back),
-                                contentDescription = stringResource(R.string.settings_back),
+                                contentDescription = stringResource(R.string.action_back),
                             )
                         }
                     }
@@ -259,7 +259,7 @@ internal fun SettingsScreen(
                 scope.launch { edits.setNotificationAppBlocked(app, blocked) }
             }
             HorizontalDivider()
-            Text(stringResource(R.string.settings_glasses), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.label_glasses), style = MaterialTheme.typography.titleMedium)
             ListItem(
                 supportingContent = {
                     Text(settings.glasses?.label() ?: stringResource(R.string.settings_no_device_selected))

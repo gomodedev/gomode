@@ -90,7 +90,7 @@ class GlassesScreenTest : GoModeE2eTestBase() {
         composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { app.settingsRepository.settings.value.glassesAutoConnect }
         composeRule.onNodeWithTag("gomode-glasses-auto-connect").assertIsOn()
 
-        composeRule.onNodeWithContentDescription(english(R.string.shell_back)).performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.action_back)).performClick()
         waitForTag("gomode-settings")
     }
 

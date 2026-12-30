@@ -321,7 +321,7 @@ class DialInterceptionTest {
             assertUnlockedShell()
             assertSecureKeyguardShowing()
             // Settings/Glasses must not become a route to Android permission dialogs above keyguard.
-            val settings = requireFresh(By.desc(appText("shell_settings")))
+            val settings = requireFresh(By.desc(appText("label_settings")))
             settings.click()
             device.waitForIdle()
             assertFalse(hasFresh(By.res("gomode-settings")))
@@ -333,7 +333,7 @@ class DialInterceptionTest {
             assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "locked-service-ui.png")))
             unlockFixtureKeyguard()
             assertUnlockedShell()
-            requireFresh(By.desc(appText("shell_settings"))).click()
+            requireFresh(By.desc(appText("label_settings"))).click()
             requireFresh(By.res("gomode-settings"))
             sleepUntilLocked()
             device.wakeUp()
@@ -564,7 +564,7 @@ class DialInterceptionTest {
             requireFresh(By.desc(appText("voiceui_microphone_mode_next", appText(nextMode))))
         for (nextMode in listOf(
             "voiceui_microphone_mute_once",
-            "voiceui_microphone_muted",
+            "state_muted",
             "voiceui_microphone_listening",
         )) {
             microphone(nextMode).click()
@@ -572,7 +572,7 @@ class DialInterceptionTest {
         microphone("voiceui_microphone_mute_once")
         inLandscape {
             assertUnlockedShell()
-            requireFresh(By.desc(appText("voiceui_end_voice")))
+            requireFresh(By.desc(appText("action_end_voice")))
             assertEquals(before.getInt("rtcSetups") + 1, fixtureStats().getInt("rtcSetups"))
             endNativeVoice()
             awaitVoiceClosed()
@@ -850,7 +850,7 @@ class DialInterceptionTest {
     // of the connecting phase for 50 s, beside a fresh "Listening…" that only a connected session shows.
     private fun voiceConnected(): Boolean =
         hasFresh(By.res("call_screen_status").text(appText("call_screen_connected"))) ||
-            hasFresh(By.desc(appText("voiceui_end_voice")))
+            hasFresh(By.desc(appText("action_end_voice")))
 
     // Names the stage a voice start stopped at: the app's startup records and session
     // log, the fixture counters, and Telecom's record of the latest call.
@@ -907,8 +907,8 @@ class DialInterceptionTest {
         // The replacement call can register before the call screen or the shell's voice bar draws.
         requireFresh(
             By.res("call_screen_end"),
-            By.desc(appText("voiceui_cancel")),
-            By.desc(appText("voiceui_end_voice")),
+            By.desc(appText("action_cancel")),
+            By.desc(appText("action_end_voice")),
         ).click()
     }
 

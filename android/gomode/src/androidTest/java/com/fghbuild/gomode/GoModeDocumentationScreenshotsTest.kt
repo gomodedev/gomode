@@ -131,7 +131,7 @@ class GoModeDocumentationScreenshotsTest : GoModeE2eTestBase() {
         waitForTag("gomode-settings")
         // Capture the settled service list, not a transient reconnect state.
         composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
-            composeRule.onAllNodesWithText(english(R.string.service_readiness_ready)).fetchSemanticsNodes().size >= 2
+            composeRule.onAllNodesWithText(english(R.string.state_ready)).fetchSemanticsNodes().size >= 2
         }
         capture(device, directory, "connections")
 

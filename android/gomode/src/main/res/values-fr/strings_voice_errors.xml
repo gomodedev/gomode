@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="shell_reconnecting">Reconnexion…</string>
     <string name="voice_activity_calling_tool">Appel de l’outil : %1$s…</string>
     <string name="voice_activity_listening">Écoute…</string>
-    <string name="voice_activity_muted">Micro coupé</string>
     <string name="voice_activity_speaking">Parle…</string>
     <string name="voice_activity_thinking">Réfléchit…</string>
     <string name="voice_activity_transcribing">Transcription…</string>
@@ -56,14 +54,12 @@
     <string name="voice_setup_settings_changed">Paramètres vocaux modifiés. Reconnectez.</string>
     <string name="voice_setup_settings_loading">Paramètres en cours de chargement. Réessayez.</string>
     <string name="voice_setup_sign_in">Connectez-vous au service.</string>
-    <string name="voice_speech_language_missing">Langue %1$s non installée. Téléchargez-la ou changez de mode vocal dans les Paramètres.</string>
-    <string name="voice_speech_language_unsupported">%1$s non reconnu sur cet appareil. Changez de langue ou de mode vocal dans les Paramètres.</string>
+    <string name="voice_speech_language_missing">Langue %1$s non installée. Téléchargez-la ou changez la reconnaissance dans les Paramètres.</string>
+    <string name="voice_speech_language_unsupported">%1$s non reconnu sur cet appareil. Changez la langue ou la reconnaissance dans les Paramètres.</string>
     <string name="voice_status_checking_language">Vérification de la langue…</string>
     <string name="voice_status_connecting">Connexion…</string>
-    <string name="voice_status_connecting_voice">Connexion de la voix…</string>
     <string name="voice_status_loading_model">Chargement de %1$s…</string>
     <string name="voice_status_preparing_model">Préparation du modèle local…</string>
-    <string name="voice_status_reconnecting">Reconnexion…</string>
     <string name="voice_status_setting_up_webrtc">Configuration de WebRTC…</string>
     <string name="voice_status_waiting_for_network">En attente du réseau…</string>
     <string name="voice_status_waiting_for_server">En attente du serveur…</string>

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="action_allow">Erlauben</string>
+    <string name="action_allow_nearby_devices">Geräte in der Nähe erlauben</string>
+    <string name="action_back">Zurück</string>
+    <string name="action_cancel">Abbrechen</string>
+    <string name="action_cancel_download">Download abbrechen</string>
+    <string name="action_end_voice">Sprachsitzung beenden</string>
+    <string name="action_next_server">Nächster Server</string>
+    <string name="label_audio">Audio</string>
+    <string name="label_glasses">Brille</string>
+    <string name="label_settings">Einstellungen</string>
+    <string name="label_transcript">Transkript</string>
+    <string name="state_checking_download">Download wird geprüft · %1$s</string>
+    <string name="state_connecting">Verbindung wird hergestellt</string>
+    <string name="state_connecting_voice">Sprachverbindung wird hergestellt…</string>
+    <string name="state_muted">Stummgeschaltet</string>
+    <string name="state_ready">Bereit</string>
+    <string name="state_reconnecting">Verbindung wird wiederhergestellt</string>
+    <string name="state_reconnecting_progress">Verbindung wird wiederhergestellt…</string>
+</resources>

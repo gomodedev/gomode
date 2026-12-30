@@ -167,7 +167,7 @@ class GlassesPairingTest {
                 assertEquals("shutdown", firmware.requests.last().kind)
                 assertTrue(firmware.links.all { it.closed })
 
-                composeRule.onNodeWithContentDescription(english(R.string.shell_back)).performClick()
+                composeRule.onNodeWithContentDescription(english(R.string.action_back)).performClick()
                 waitForTag("gomode-manage-glasses")
                 composeRule.onNodeWithText("Halo · $HALO_ADDRESS").performScrollTo()
             } finally {

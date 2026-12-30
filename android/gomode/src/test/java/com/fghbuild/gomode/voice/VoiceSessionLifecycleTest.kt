@@ -278,7 +278,7 @@ class VoiceSessionLifecycleTest {
                 runCurrent()
                 assertEquals(
                     "provider=$provider",
-                    if (provider) VoiceConnectStatus(userText(R.string.voice_status_reconnecting)) else null,
+                    if (provider) VoiceConnectStatus(userText(R.string.state_reconnecting_progress)) else null,
                     session.state.value.connectStatus,
                 )
                 session.disconnect("test")
@@ -1114,7 +1114,7 @@ class VoiceSessionLifecycleTest {
                 val session = createCloudSession(settings, beginConversation = true)
                 try {
                     session.connect(preserveTranscript = true)
-                    val reconnecting = VoiceConnectStatus(userText(R.string.voice_status_reconnecting))
+                    val reconnecting = VoiceConnectStatus(userText(R.string.state_reconnecting_progress))
                     val state =
                         awaitMain {
                             session.state.value.takeIf { it.failure != null || it.connectStatus == reconnecting }

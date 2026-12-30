@@ -138,8 +138,8 @@ class VoicePanelSceneTest {
                 .boundsInRoot
         val end = composeRule.onNodeWithTag("gomode-voice-transcript-end").fetchSemanticsNode().boundsInRoot
         assertTrue("Short transcripts must not reserve empty space", log.bottom - end.bottom < 2f)
-        composeRule.onNodeWithContentDescription(english(R.string.voiceui_end_voice)).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(english(R.string.voiceui_next_server)).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.action_end_voice)).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(english(R.string.action_next_server)).assertIsDisplayed()
         val earpiece = composeRule.onNodeWithTag("gomode-voice-audio-2").assertIsDisplayed()
         val speaker = composeRule.onNodeWithTag("gomode-voice-audio-1").assertIsDisplayed()
         speaker.assertIsOn()
@@ -161,7 +161,7 @@ class VoicePanelSceneTest {
         val hangup =
             composeRule
                 .onNodeWithContentDescription(
-                    english(R.string.voiceui_end_voice),
+                    english(R.string.action_end_voice),
                 ).fetchSemanticsNode()
                 .boundsInRoot
         assertTrue(microphone.right <= level.left)
@@ -180,7 +180,7 @@ class VoicePanelSceneTest {
         capture("documentation-hidden")
         composeRule.onNodeWithContentDescription(english(R.string.voiceui_show_transcript)).performClick()
         composeRule.onNodeWithTag("gomode-voice-transcript").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(english(R.string.voiceui_end_voice)).performClick()
+        composeRule.onNodeWithContentDescription(english(R.string.action_end_voice)).performClick()
         composeRule.onNodeWithContentDescription(english(R.string.voiceui_connect)).assertIsDisplayed()
         speaker.assertIsDisplayed().assertIsOn()
         capture("documentation-ended")

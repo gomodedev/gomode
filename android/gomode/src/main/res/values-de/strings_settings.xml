@@ -5,8 +5,6 @@
     <string name="settings_alias_taken">Alias bereits verwendet</string>
     <string name="settings_all_in_one">Alles in einem</string>
     <string name="settings_all_in_one_no_service">„Alles in einem“ braucht einen Dienst</string>
-    <string name="settings_back">Zurück</string>
-    <string name="settings_cancel">Abbrechen</string>
     <string name="settings_car_contact">%1$s: %2$s</string>
     <string name="settings_car_contacts">Autokontakte</string>
     <string name="settings_choices_awaiting_service">Warten auf den Dienst…</string>
@@ -40,7 +38,6 @@
     <string name="settings_diagnostics_peak_native_heap">Höchster gemessener nativer Heap: %1$s</string>
     <string name="settings_diagnostics_peak_pss">Höchster gemessener PSS: %1$s</string>
     <string name="settings_diagnostics_peak_rss">Höchster gemessener RSS: %1$s</string>
-    <string name="settings_diagnostics_ready">Bereit</string>
     <string name="settings_diagnostics_show">Diagnose des Modellladens</string>
     <string name="settings_dial_add_service">Zuerst einen Dienst hinzufügen</string>
     <string name="settings_dial_allow_microphone">Mikrofon erlauben</string>
@@ -74,7 +71,6 @@
     <string name="settings_failed_play_thinking_music">Musik zum Nachdenken konnte nicht abgespielt werden.</string>
     <string name="settings_failed_prepare_contacts">Kontakte konnten nicht vorbereitet werden.</string>
     <string name="settings_failed_save">Einstellungen konnten nicht gespeichert werden.</string>
-    <string name="settings_glasses">Brille</string>
     <string name="settings_install_contacts_app">Kontakte-App erforderlich</string>
     <string name="settings_invalid_service_url">http://- oder https://-Adresse erforderlich</string>
     <string name="settings_language_model">Sprachmodell</string>
@@ -84,7 +80,6 @@
     <string name="settings_lock_screen_warning">Bei Anrufen kann jeder Ihre Dienste ohne Entsperren nutzen</string>
     <string name="settings_manage_glasses">Brille verwalten</string>
     <string name="settings_model">Modell</string>
-    <string name="settings_model_cancel">Download abbrechen</string>
     <string name="settings_model_cancelling">Download wird abgebrochen…</string>
     <string name="settings_model_checking">Modell wird geprüft…</string>
     <string name="settings_model_delete">Modell löschen</string>
@@ -104,7 +99,6 @@
     <string name="settings_model_resuming">Unterbrochen · wird automatisch fortgesetzt</string>
     <string name="settings_model_retry">Download erneut versuchen</string>
     <string name="settings_model_storage">%1$s verfügbar</string>
-    <string name="settings_model_verifying">Download wird geprüft · %1$s</string>
     <string name="settings_music_arranger">Klavierarrangement: Philipp A. G. Grzywaczyk</string>
     <string name="settings_music_composer">Komponist: Hans Zimmer</string>
     <string name="settings_named_default">Standard (%1$s)</string>
@@ -146,7 +140,6 @@
     <string name="settings_speech_off">Aus</string>
     <string name="settings_stop_thinking_music">Musik zum Nachdenken stoppen</string>
     <string name="settings_thinking_music">Musik beim Nachdenken</string>
-    <string name="settings_title">Einstellungen</string>
     <string name="settings_url_taken">URL bereits verwendet</string>
     <string name="settings_voice_gateway">Sprach-Gateway</string>
     <string name="settings_voice_language">Sprache</string>
