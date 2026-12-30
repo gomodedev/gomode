@@ -30,12 +30,20 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestRule
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 
 class ServiceNotificationNavigationTest {
-    @get:Rule
+    @get:Rule(order = 0)
     val permission: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.POST_NOTIFICATIONS)
+
+    @get:Rule(order = 1)
+    val restore = RestoreRule()
+
+    // Inside the restoration, which closes the screen.
+    @get:Rule(order = 2)
+    val failureDiagnosticsRule: TestRule = FailureDiagnosticsRule()
 
     @Test
     fun distinctNotificationsSelectStableDestinationsOnColdAndWarmLaunches() {
@@ -43,138 +51,136 @@ class ServiceNotificationNavigationTest {
         val context = instrumentation.targetContext
         val manager = context.getSystemService(NotificationManager::class.java)
         val device = UiDevice.getInstance(instrumentation)
-        runBlocking { context.goModeSettingsDataStore.edit { it.clear() } }
-        hosted("A").use { first ->
-            hosted("B").use { second ->
-                val repository = SettingsRepository(context.goModeSettingsDataStore)
-                val firstURL = SettingsRepository.normalizeURL(first.url("/").toString())
-                val secondURL = SettingsRepository.normalizeURL(second.url("/").toString())
-                val ids =
-                    runBlocking {
-                        val a = repository.addService("Alpha", firstURL)
-                        val b = repository.addService("Beta", secondURL)
-                        repository.switchService(a)
-                        a to b
-                    }
-                val publisher = ServiceNotificationPublisher(context)
-                manager.cancelAll()
-                publisher.publish(
-                    ServiceShellKey(ids.first, firstURL),
-                    "Alpha",
-                    ServiceNotification(
-                        "first-event",
-                        "Alpha ready",
-                        "Work A",
-                        url = "/work/stable-a",
-                        itemId = null,
-                        expiresAt = null,
-                    ),
-                )
-                val firstIntent = posted(manager, "Alpha ready").contentIntent
-                publisher.publish(
-                    ServiceShellKey(ids.second, secondURL),
-                    "Beta",
-                    ServiceNotification(
-                        "second-event",
-                        "Beta ready",
-                        "Work B",
-                        url = "/work/stable-b",
-                        itemId = null,
-                        expiresAt = null,
-                    ),
-                )
-                val secondIntent = posted(manager, "Beta ready").contentIntent
-                try {
-                    secondIntent.send()
-                    assertTrue(
-                        "Cold launch did not open the second service's stable route",
-                        device.awaitFreshObject(
-                            instrumentation.uiAutomation,
-                            By.text("B route /work/stable-b"),
-                            GOMODE_LOAD_TIMEOUT_MS,
-                        ) != null,
-                    )
-                    lateinit var coldActivity: MainActivity
-                    instrumentation.runOnMainSync {
-                        coldActivity =
-                            ActivityLifecycleMonitorRegistry
-                                .getInstance()
-                                .getActivitiesInStage(Stage.RESUMED)
-                                .filterIsInstance<MainActivity>()
-                                .single()
-                    }
-                    // The other service's unread alert must survive startup and preparation.
-                    posted(manager, "Alpha ready")
-                    val icons = (context.applicationContext as GoModeApplication).serviceIcons
-                    val iconDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(GOMODE_LOAD_TIMEOUT_MS)
-                    while (icons.icon(secondURL) == null && System.nanoTime() < iconDeadline) Thread.sleep(20)
-                    device.pressHome()
-                    val stopped =
-                        System.nanoTime() +
-                            TimeUnit.SECONDS.toNanos(10)
-                    while (coldActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
-                        System.nanoTime() < stopped
-                    ) {
-                        Thread.sleep(20)
-                    }
-                    assertTrue(!coldActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
-                    publisher.publish(
-                        ServiceShellKey(ids.second, secondURL),
-                        "Beta",
-                        ServiceNotification(
-                            "background-event",
-                            "Beta background",
-                            "Work B",
-                            url = "/work/stable-b",
-                            itemId = null,
-                            expiresAt = null,
-                        ),
-                    )
-                    // WebView reports no SVG favicon, so this is the page's touch icon.
-                    assertNotNull(posted(manager, "Beta background").getLargeIcon())
-                    firstIntent.send()
-                    val warmOpened =
-                        device.awaitFreshObject(
-                            instrumentation.uiAutomation,
-                            By.text("A route /work/stable-a"),
-                            GOMODE_LOAD_TIMEOUT_MS,
-                        ) != null
-                    var visibleURL: String? = null
-                    instrumentation.runOnMainSync {
-                        visibleURL = coldActivity.findViewById<WebView>(R.id.web_shell)?.url
-                    }
-                    assertTrue(
-                        "Warm route not opened: selected=${repository.settings.value.activeServiceId}, URL=$visibleURL",
-                        warmOpened,
-                    )
-                    posted(manager, "Beta background")
-                    instrumentation.runOnMainSync {
-                        assertSame(
-                            coldActivity,
-                            ActivityLifecycleMonitorRegistry
-                                .getInstance()
-                                .getActivitiesInStage(Stage.RESUMED)
-                                .filterIsInstance<MainActivity>()
-                                .single(),
-                        )
-                    }
-                } catch (failure: Throwable) {
-                    captureFailureDiagnostics(
-                        "ServiceNotificationNavigationTest_distinctNotificationsSelectStableDestinationsOnColdAndWarmLaunches",
-                    )
-                    throw failure
-                } finally {
-                    instrumentation.runOnMainSync {
-                        ActivityLifecycleMonitorRegistry
-                            .getInstance()
-                            .getActivitiesInStage(Stage.RESUMED)
-                            .filterIsInstance<MainActivity>()
-                            .forEach { it.finish() }
-                    }
-                    manager.cancelAll()
-                    runBlocking { context.goModeSettingsDataStore.edit { it.clear() } }
-                }
+        restore.undoLater { runBlocking { context.goModeSettingsDataStore.edit { it.clear() } } }
+        restore.undoLater { manager.cancelAll() }
+        restore.undoLater {
+            instrumentation.runOnMainSync {
+                ActivityLifecycleMonitorRegistry
+                    .getInstance()
+                    .getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>()
+                    .forEach { it.finish() }
             }
+        }
+        runBlocking { context.goModeSettingsDataStore.edit { it.clear() } }
+        val first = hosted("A")
+        restore.undoLater { first.shutdown() }
+        val second = hosted("B")
+        restore.undoLater { second.shutdown() }
+        val repository = SettingsRepository(context.goModeSettingsDataStore)
+        val firstURL = SettingsRepository.normalizeURL(first.url("/").toString())
+        val secondURL = SettingsRepository.normalizeURL(second.url("/").toString())
+        val ids =
+            runBlocking {
+                val a = repository.addService("Alpha", firstURL)
+                val b = repository.addService("Beta", secondURL)
+                repository.switchService(a)
+                a to b
+            }
+        val publisher = ServiceNotificationPublisher(context)
+        manager.cancelAll()
+        publisher.publish(
+            ServiceShellKey(ids.first, firstURL),
+            "Alpha",
+            ServiceNotification(
+                "first-event",
+                "Alpha ready",
+                "Work A",
+                url = "/work/stable-a",
+                itemId = null,
+                expiresAt = null,
+            ),
+        )
+        val firstIntent = posted(manager, "Alpha ready").contentIntent
+        publisher.publish(
+            ServiceShellKey(ids.second, secondURL),
+            "Beta",
+            ServiceNotification(
+                "second-event",
+                "Beta ready",
+                "Work B",
+                url = "/work/stable-b",
+                itemId = null,
+                expiresAt = null,
+            ),
+        )
+        val secondIntent = posted(manager, "Beta ready").contentIntent
+        secondIntent.send()
+        assertTrue(
+            "Cold launch did not open the second service's stable route",
+            device.awaitFreshObject(
+                instrumentation.uiAutomation,
+                By.text("B route /work/stable-b"),
+                GOMODE_LOAD_TIMEOUT_MS,
+            ) != null,
+        )
+        lateinit var coldActivity: MainActivity
+        instrumentation.runOnMainSync {
+            coldActivity =
+                ActivityLifecycleMonitorRegistry
+                    .getInstance()
+                    .getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>()
+                    .single()
+        }
+        // The other service's unread alert must survive startup and preparation.
+        posted(manager, "Alpha ready")
+        val icons = (context.applicationContext as GoModeApplication).serviceIcons
+        val iconDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(GOMODE_LOAD_TIMEOUT_MS)
+        while (icons.icon(secondURL) == null && System.nanoTime() < iconDeadline) Thread.sleep(20)
+        assertNotNull("The page's icon was not saved", icons.icon(secondURL))
+        device.pressHome()
+        val stopped =
+            System.nanoTime() +
+                TimeUnit.SECONDS.toNanos(10)
+        while (coldActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            System.nanoTime() < stopped
+        ) {
+            Thread.sleep(20)
+        }
+        assertTrue(
+            "Home did not stop the shell: ${coldActivity.lifecycle.currentState}",
+            !coldActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+        )
+        publisher.publish(
+            ServiceShellKey(ids.second, secondURL),
+            "Beta",
+            ServiceNotification(
+                "background-event",
+                "Beta background",
+                "Work B",
+                url = "/work/stable-b",
+                itemId = null,
+                expiresAt = null,
+            ),
+        )
+        // WebView reports no SVG favicon, so this is the page's touch icon.
+        assertNotNull("The alert has no icon", posted(manager, "Beta background").getLargeIcon())
+        firstIntent.send()
+        val warmOpened =
+            device.awaitFreshObject(
+                instrumentation.uiAutomation,
+                By.text("A route /work/stable-a"),
+                GOMODE_LOAD_TIMEOUT_MS,
+            ) != null
+        var visibleURL: String? = null
+        instrumentation.runOnMainSync {
+            visibleURL = coldActivity.findViewById<WebView>(R.id.web_shell)?.url
+        }
+        assertTrue(
+            "Warm route not opened: selected=${repository.settings.value.activeServiceId}, URL=$visibleURL",
+            warmOpened,
+        )
+        posted(manager, "Beta background")
+        instrumentation.runOnMainSync {
+            assertSame(
+                coldActivity,
+                ActivityLifecycleMonitorRegistry
+                    .getInstance()
+                    .getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>()
+                    .single(),
+            )
         }
     }
 

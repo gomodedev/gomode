@@ -64,13 +64,10 @@ class BackgroundModelTransferAcceptanceTest {
                         .first { it.notification.channelId == "gomode-model-downloads" }
                 assertTrue(posted.notification.actions.any { it.title == english(R.string.voiceui_model_cancel) })
                 assertTrue(device.openNotification())
-                assertTrue(
-                    device.awaitFreshObject(
-                        instrumentation.uiAutomation,
-                        By.text(english(R.string.voiceui_model_cancel)),
-                        10_000,
-                    ) !=
-                        null,
+                device.requireFreshObject(
+                    instrumentation.uiAutomation,
+                    By.text(english(R.string.voiceui_model_cancel)),
+                    10_000,
                 )
                 capture("notification-progress")
                 posted.notification.actions

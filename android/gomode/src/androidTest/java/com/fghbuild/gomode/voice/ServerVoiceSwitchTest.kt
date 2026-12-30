@@ -412,7 +412,10 @@ class ServerVoiceSwitchTest {
                         )
                         assertTrue(bearer.callMetadata.isEmpty())
                         conversation.send(catalogCommand("pending-source", cookieID, "mcp", "echo"))
-                        assertTrue(cookie.toolStarted.await(10, TimeUnit.SECONDS))
+                        assertTrue(
+                            "No tool call reached the cookie server",
+                            cookie.toolStarted.await(10, TimeUnit.SECONDS),
+                        )
                         composeRule.onNodeWithTag("gomode-next-app").performClick()
                         repository.settings.first { it.activeServiceId == bearerID }
                         pendingTool.countDown()
@@ -735,7 +738,7 @@ class ServerVoiceSwitchTest {
                     composeRule.onNodeWithTag("gomode-voice-connect").performClick()
                     composeRule.waitUntil(30_000) { fixture.sessions.size == 1 }
                     waitForConnected()
-                    assertTrue(fixture.secondPageRequested.await(5, TimeUnit.SECONDS))
+                    assertTrue("The second page did not load", fixture.secondPageRequested.await(5, TimeUnit.SECONDS))
                     readiness.countDown()
                     composeRule.waitUntil(30_000) { fixture.secondPageReady }
                     assertTrue(
@@ -949,7 +952,9 @@ class ServerVoiceSwitchTest {
             return when (path) {
                 "/.well-known/gomode.json" -> {
                     bootstrapRequested = true
-                    check(bootstrapGate?.await(30, TimeUnit.SECONDS) != false)
+                    check(
+                        bootstrapGate?.await(30, TimeUnit.SECONDS) != false,
+                    ) { "The test did not release the bootstrap" }
                     jsonResponse(
                         """
                         {"service":"fixture","serviceVersion":"1","apiVersion":1,"webShell":{
@@ -979,7 +984,9 @@ class ServerVoiceSwitchTest {
                     if (rpc.getString("method") == "subscriptions/listen") {
                         val session = rpc.optJSONObject("params")?.optJSONObject("_meta")?.optString("openai/session")
                         // Voice setup observes the focus before the test permits its withdrawal.
-                        if (!session.isNullOrEmpty()) check(withdrawItems.await(30, TimeUnit.SECONDS))
+                        if (!session.isNullOrEmpty()) {
+                            check(withdrawItems.await(30, TimeUnit.SECONDS)) { "The test did not withdraw the items" }
+                        }
                         val changed =
                             if (!session.isNullOrEmpty()) {
                                 "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/resources/list_changed\",\"params\":{}}\n\n"
@@ -1064,7 +1071,9 @@ class ServerVoiceSwitchTest {
                             "tools/call" -> {
                                 callMetadata += rpc.getJSONObject("params").getJSONObject("_meta")
                                 toolStarted.countDown()
-                                check(mcpToolGate?.await(30, TimeUnit.SECONDS) != false)
+                                check(
+                                    mcpToolGate?.await(30, TimeUnit.SECONDS) != false,
+                                ) { "The test did not release the tool call" }
                                 """{"resultType":"complete","_meta":$toolMeta,"content":$toolContent,"structuredContent":{"source":"${if (bearer) "bearer" else "cookie"}"}}"""
                             }
 
@@ -1106,7 +1115,9 @@ class ServerVoiceSwitchTest {
 
                 "/second-ready" -> {
                     secondPageRequested.countDown()
-                    check(secondPageGate?.await(30, TimeUnit.SECONDS) != false)
+                    check(
+                        secondPageGate?.await(30, TimeUnit.SECONDS) != false,
+                    ) { "The test did not release the second page" }
                     jsonResponse("{}")
                 }
 
@@ -1117,7 +1128,7 @@ class ServerVoiceSwitchTest {
 
                 "/identity-ready" -> {
                     authenticationRequested = true
-                    check(authGate?.await(30, TimeUnit.SECONDS) != false)
+                    check(authGate?.await(30, TimeUnit.SECONDS) != false) { "The test did not release the sign-in" }
                     jsonResponse("{}")
                 }
 

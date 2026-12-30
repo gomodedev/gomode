@@ -123,9 +123,7 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
             waitForAppFocus()
         }
         composeRule.onNodeWithTag("gomode-voice-connect").performClick()
-        requireNotNull(
-            device.awaitFreshObject(uiAutomation, By.textContains("record audio"), GOMODE_DEFAULT_TIMEOUT_MS),
-        )
+        device.requireFreshObject(uiAutomation, By.textContains("record audio"), GOMODE_DEFAULT_TIMEOUT_MS)
         device.pressBack()
         waitForAppFocus()
         composeRule.onNodeWithText(english(R.string.voiceui_enable_microphone)).performClick()
@@ -138,16 +136,11 @@ class WebShellSmokeTest : GoModeE2eTestBase() {
             device.executeShellCommand("screencap -p /data/local/tmp/gomode-microphone-denied.png")
         }
         composeRule.onNodeWithText(english(R.string.voiceui_open_app_settings)).performClick()
-        requireNotNull(
-            device.awaitFreshObject(
-                uiAutomation,
-                By.pkg("com.android.settings").text("Go Mode"),
-                GOMODE_DEFAULT_TIMEOUT_MS,
-            ),
-        ) {
-            val shown = device.findFreshObjects(uiAutomation, By.text(Pattern.compile(".+"))).mapNotNull { it.text }
-            "System settings did not show Go Mode's app info in ${device.currentPackageName}; visible: $shown"
-        }
+        device.requireFreshObject(
+            uiAutomation,
+            By.pkg("com.android.settings").text("Go Mode"),
+            GOMODE_DEFAULT_TIMEOUT_MS,
+        )
         // Grant while Settings is in front, as the user would there. Settings' App info
         // rows load asynchronously and dropped taps on Permissions on CI; the app only
         // observes the grant when it resumes.

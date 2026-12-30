@@ -55,8 +55,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestRule
-import org.junit.rules.TestWatcher
-import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.junit.runners.model.MultipleFailureException
 import org.junit.runners.model.Statement
@@ -84,7 +82,8 @@ class DialInterceptionTest {
     private var hadMicrophonePermission = false
     private var previousCall = ""
     private var snapshotCaptured = false
-    private var currentTestName = "unknown"
+    private lateinit var diagnosticsLabel: String
+    private var failureCaptured = false
 
     // Device changes that a test still has to undo, oldest first; guarded by itself.
     private val restorations = mutableListOf<() -> Unit>()
@@ -100,19 +99,19 @@ class DialInterceptionTest {
     @get:Rule(order = 1)
     val recognitionPermission: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO)
 
-    // Order 2 wraps order 3 so failure diagnostics capture the live UI before tearDown kills the app.
     @get:Rule(order = 2)
     val fixtureLifecycleRule: TestRule =
         TestRule { base, description ->
             object : Statement() {
                 override fun evaluate() {
-                    currentTestName = description.methodName
+                    diagnosticsLabel = "${description.testClass.simpleName}_${description.methodName}"
                     val failures = mutableListOf<Throwable>()
                     try {
                         setUp()
                         base.evaluate()
                     } catch (failure: Throwable) {
                         failures += failure
+                        captureFirstFailure()
                     } finally {
                         try {
                             tearDown()
@@ -122,17 +121,6 @@ class DialInterceptionTest {
                     }
                     MultipleFailureException.assertEmpty(failures)
                 }
-            }
-        }
-
-    @get:Rule(order = 3)
-    val failureDiagnosticsRule: TestRule =
-        object : TestWatcher() {
-            override fun failed(
-                e: Throwable,
-                description: Description,
-            ) {
-                captureFailureDiagnostics("${description.testClass.simpleName}_${description.methodName}")
             }
         }
 
@@ -189,19 +177,29 @@ class DialInterceptionTest {
 
     private fun tearDown() {
         if (!snapshotCaptured) return
-        val pending = synchronized(restorations) { restorations.reversed() }
-        val failures = pending.mapNotNull { runCatching { restoreOnce(it) }.exceptionOrNull() }
+        val pending = synchronized(restorations) { restorations.reversed() }.map { restore -> { restoreOnce(restore) } }
         MultipleFailureException.assertEmpty(
-            failures + listOfNotNull(runCatching(::restoreFixture).exceptionOrNull()),
+            (pending + ::releaseOwnedCall + ::restoreFixture).mapNotNull { step ->
+                // Before the next step changes the screen.
+                runCatching(step).onFailure { captureFirstFailure() }.exceptionOrNull()
+            },
         )
     }
 
-    private fun restoreFixture() {
+    private fun releaseOwnedCall() {
         shell("cmd role remove-role-holder ${RoleManager.ROLE_CALL_REDIRECTION} $APP")
         // Observe owner cancellation before restoring a previous role/component selection.
         shell("run-as $APP am stopservice --user 0 -n $APP/.voice.VoiceService")
-        val releaseDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (activeTelecomCalls().contains("self_mng") && System.nanoTime() < releaseDeadline) Thread.sleep(100)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        var calls = activeTelecomCalls()
+        while (calls.contains("self_mng") && System.nanoTime() < deadline) {
+            Thread.sleep(100)
+            calls = activeTelecomCalls()
+        }
+        assertFalse("A self-managed call survived the loss of the role:\n$calls", calls.contains("self_mng"))
+    }
+
+    private fun restoreFixture() {
         // Changing the component kills the app. Android restarts a process killed with its Activity on screen,
         // and killApp can then find it gone at first and running at the end.
         wakeAndDismissKeyguard()
@@ -247,7 +245,8 @@ class DialInterceptionTest {
         block: () -> Unit,
     ) {
         synchronized(restorations) { restorations += restore }
-        val scenario = runCatching(block)
+        // Before the restoration changes the screen.
+        val scenario = runCatching(block).onFailure { captureFirstFailure() }
         val restoration = runCatching { restoreOnce(restore) }
         // Report both failures if cleanup fails after the scenario already failed.
         MultipleFailureException.assertEmpty(
@@ -258,6 +257,12 @@ class DialInterceptionTest {
     // Holds the lock while it restores, so that tearDown waits for a restoration that already runs.
     private fun restoreOnce(restore: () -> Unit) =
         synchronized(restorations) { if (restorations.remove(restore)) restore() }
+
+    private fun inLandscape(block: () -> Unit) =
+        restoringAfter({ device.unfreezeRotation() }) {
+            device.setOrientationLeft()
+            block()
+        }
 
     // Keeps the dialer's own call screen, which can turn the display on first, out of the way.
     private fun withoutDefaultDialer(block: () -> Unit) {
@@ -291,13 +296,9 @@ class DialInterceptionTest {
             dial(NUMBER)
             awaitVoice("CLOUD", before)
             assertLockedNativeSurface()
-            assertNotNull(awaitFresh(By.textContains("Your service is ready.")))
+            requireFresh(By.textContains("Your service is ready."))
             assertTrue(hasFresh(By.textContains("How is the service doing?")))
-            assertNotNull(
-                awaitFresh(
-                    By.res(Pattern.compile("gomode-voice-audio-[0-9]+")),
-                ),
-            )
+            requireFresh(By.res(Pattern.compile("gomode-voice-audio-[0-9]+")))
             assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "locked-call-transcript.png")))
             endNativeVoice()
             awaitVoiceClosed()
@@ -320,7 +321,7 @@ class DialInterceptionTest {
             assertUnlockedShell()
             assertSecureKeyguardShowing()
             // Settings/Glasses must not become a route to Android permission dialogs above keyguard.
-            val settings = requireNotNull(awaitFresh(By.desc(appText("shell_settings"))))
+            val settings = requireFresh(By.desc(appText("shell_settings")))
             settings.click()
             device.waitForIdle()
             assertFalse(hasFresh(By.res("gomode-settings")))
@@ -328,12 +329,12 @@ class DialInterceptionTest {
             assertUnlockedShell()
             val shown = browserTool("locked-normal-ui", "fixture_echo")
             assertTrue(shown.getBoolean("visible"))
-            awaitFreshText("Tool count: 1")
+            requireFresh(By.text("Tool count: 1"))
             assertTrue(device.takeScreenshot(File(context.getExternalFilesDir(null), "locked-service-ui.png")))
             unlockFixtureKeyguard()
             assertUnlockedShell()
-            requireNotNull(awaitFresh(By.desc(appText("shell_settings")))).click()
-            assertNotNull(awaitFresh(By.res("gomode-settings")))
+            requireFresh(By.desc(appText("shell_settings"))).click()
+            requireFresh(By.res("gomode-settings"))
             sleepUntilLocked()
             device.wakeUp()
             assertUnlockedShell()
@@ -343,7 +344,7 @@ class DialInterceptionTest {
             assertEquals(shown.getString("document"), relocked.getString("document"))
             endNativeVoice()
             awaitVoiceClosed()
-            assertTrue(awaitFreshGone(By.text("Voice fixture server")))
+            assertTrue("The hosted page stayed visible", awaitFreshGone(By.text("Voice fixture server")))
             assertSecureKeyguardShowing()
         }
     }
@@ -361,7 +362,7 @@ class DialInterceptionTest {
                 untilCallLogs("Call preparation") { dial(NUMBER) }
                 coverCallScreen()
                 awaitVoice("CLOUD", before)
-                assertNotNull(awaitFresh(By.res("call_screen_end")))
+                requireFresh(By.res("call_screen_end"))
                 assertLockedNativeSurface()
                 endNativeVoice()
                 awaitVoiceClosed()
@@ -407,9 +408,8 @@ class DialInterceptionTest {
             assertLockedNativeSurface()
             unlockFixtureKeyguard()
             assertUnlockedShell()
-            awaitFreshText("Tool count: 1")
-            device.setOrientationLeft()
-            try {
+            requireFresh(By.text("Tool count: 1"))
+            inLandscape {
                 assertUnlockedShell()
                 val second = browserTool("unlocked-second", "fixture_echo")
                 assertEquals(first.getString("document"), second.getString("document"))
@@ -418,11 +418,11 @@ class DialInterceptionTest {
                 assertTrue(second.getBoolean("connected"))
                 device.setOrientationNatural()
                 assertUnlockedShell()
-                awaitFreshText("Tool count: 2")
+                requireFresh(By.text("Tool count: 2"))
                 assertEquals(before.getInt("rtcSetups") + 1, fixtureStats().getInt("rtcSetups"))
                 sleepUntilLocked()
                 device.wakeUp()
-                assertTrue(awaitFreshGone(By.text("Voice fixture server")))
+                assertTrue("The hosted page stayed visible", awaitFreshGone(By.text("Voice fixture server")))
                 val hidden = awaitPageVisibility("locked-state", visible = false)
                 assertEquals(first.getString("document"), hidden.getString("document"))
                 unlockFixtureKeyguard()
@@ -435,8 +435,6 @@ class DialInterceptionTest {
                 // Browser logout revokes the native call even while its UI is behind keyguard.
                 sendBrowserTool("locked-logout", "fixture_logout")
                 awaitVoiceClosed()
-            } finally {
-                device.unfreezeRotation()
             }
         }
     }
@@ -481,20 +479,17 @@ class DialInterceptionTest {
         // IRecognitionServiceManager.setTemporaryComponent(ComponentName):
         // main/core/java/android/speech/IRecognitionServiceManager.aidl
         check(Build.VERSION.SDK_INT == 37) { "The temporary speech fixture requires the API 37 test image" }
-        val scenario =
-            runCatching {
-                val provider = "${context.packageName}.FixtureSpeechRecognitionService"
-                val result = shell("service call speech_recognition 2 i32 1 s16 ${context.packageName} s16 $provider")
-                assertTrue(result, result.contains("Parcel(NULL)"))
-                block()
-            }
-        val restoration =
-            runCatching {
-                val result = shell("service call speech_recognition 2 i32 0")
-                assertTrue(result, result.contains("Parcel(NULL)"))
-            }
+        val restore = {
+            val result = shell("service call speech_recognition 2 i32 0")
+            assertTrue(result, result.contains("Parcel(NULL)"))
+        }
         // Android also expires this test override after 60 seconds if instrumentation dies.
-        MultipleFailureException.assertEmpty(listOfNotNull(scenario.exceptionOrNull(), restoration.exceptionOrNull()))
+        restoringAfter(restore) {
+            val provider = "${context.packageName}.FixtureSpeechRecognitionService"
+            val result = shell("service call speech_recognition 2 i32 1 s16 ${context.packageName} s16 $provider")
+            assertTrue(result, result.contains("Parcel(NULL)"))
+            block()
+        }
     }
 
     private fun sendBrowserTool(
@@ -565,12 +560,8 @@ class DialInterceptionTest {
         awaitVoice("CLOUD", before)
         assertUnlockedShell()
 
-        fun microphone(nextMode: String): androidx.test.uiautomator.UiObject2 {
-            awaitFresh(By.desc(appText("voiceui_microphone_mode_next", appText(nextMode))))?.let { return it }
-            device.dumpWindowHierarchy(File(context.getExternalFilesDir(null), "microphone-mode.xml"))
-            device.takeScreenshot(File(context.getExternalFilesDir(null), "microphone-mode.png"))
-            throw AssertionError("Microphone control did not offer $nextMode")
-        }
+        fun microphone(nextMode: String) =
+            requireFresh(By.desc(appText("voiceui_microphone_mode_next", appText(nextMode))))
         for (nextMode in listOf(
             "voiceui_microphone_mute_once",
             "voiceui_microphone_muted",
@@ -579,22 +570,19 @@ class DialInterceptionTest {
             microphone(nextMode).click()
         }
         microphone("voiceui_microphone_mute_once")
-        device.setOrientationLeft()
-        try {
+        inLandscape {
             assertUnlockedShell()
-            assertNotNull(awaitFresh(By.desc(appText("voiceui_end_voice"))))
+            requireFresh(By.desc(appText("voiceui_end_voice")))
             assertEquals(before.getInt("rtcSetups") + 1, fixtureStats().getInt("rtcSetups"))
             endNativeVoice()
             awaitVoiceClosed()
             // Returning to normal controls must start a new manual call rather
             // than reconnecting a disposed call-owned controller.
             val manualBefore = fixtureStats()
-            requireNotNull(awaitFresh(By.desc(appText("voiceui_connect")))).click()
+            requireFresh(By.desc(appText("voiceui_connect"))).click()
             awaitVoice("CLOUD", manualBefore)
             endNativeVoice()
             awaitVoiceClosed()
-        } finally {
-            device.unfreezeRotation()
         }
     }
 
@@ -615,6 +603,14 @@ class DialInterceptionTest {
         } while (System.nanoTime() < deadline)
         return null
     }
+
+    // Like awaitFresh, but fails with what is on screen instead.
+    private fun requireFresh(
+        vararg selectors: BySelector,
+        timeoutMs: Long = 5_000,
+    ): androidx.test.uiautomator.UiObject2 =
+        awaitFresh(*selectors, timeoutMs = timeoutMs)
+            ?: throw AssertionError("Not shown: ${selectors.joinToString(" or ")}; visible: ${visibleText()}")
 
     private fun awaitFreshGone(
         selector: BySelector,
@@ -639,15 +635,20 @@ class DialInterceptionTest {
         return device.findObject(selector)
     }
 
-    private fun captureFailureDiagnostics(label: String) {
+    // The runner reports one capture for each test, so a later failure must not replace the first one's screen.
+    // After a timeout, tearDown's thread waits here for a capture that the test's thread already runs.
+    @Synchronized
+    private fun captureFirstFailure() {
+        if (failureCaptured) return
+        failureCaptured = true
         runCatching {
             val dir = File(context.getExternalFilesDir(null), "failure-diagnostics").apply { mkdirs() }
-            val safe = label.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val safe = diagnosticsLabel.replace(Regex("[^A-Za-z0-9._-]"), "_")
             instrumentation.uiAutomation.clearCache()
             device.dumpWindowHierarchy(File(dir, "$safe.xml"))
             device.takeScreenshot(File(dir, "$safe.png"))
         }.onFailure { error ->
-            Log.w("DialTestDiagnostics", "Could not capture failure diagnostics for $label", error)
+            Log.w("DialTestDiagnostics", "Could not capture failure diagnostics for $diagnosticsLabel", error)
         }
     }
 
@@ -661,10 +662,6 @@ class DialInterceptionTest {
         val id = resources.getIdentifier(name, "string", APP)
         check(id != 0) { "Go Mode has no string $name" }
         return resources.getString(id, *args)
-    }
-
-    private fun awaitFreshText(text: String) {
-        assertNotNull("$text not shown; visible: ${visibleText()}", awaitFresh(By.text(text)))
     }
 
     // SystemUI can verify the PIN and finish its bouncer-to-gone transition yet
@@ -693,9 +690,7 @@ class DialInterceptionTest {
     }
 
     private fun assertUnlockedShell() {
-        if (awaitFresh(By.text("Voice fixture server"), timeoutMs = 15_000) == null) {
-            throw AssertionError("Hosted server not visible; visible: ${visibleText()}")
-        }
+        requireFresh(By.text("Voice fixture server"), timeoutMs = 15_000)
         assertFalse(hasFresh(By.res("call_screen_end")))
         awaitMainActivityResumed()
     }
@@ -910,13 +905,11 @@ class DialInterceptionTest {
         // dialog over the still-live native call surface. Dismiss only its OK button.
         findFresh(By.res("android", "button1").text("OK"))?.click()
         // The replacement call can register before the call screen or the shell's voice bar draws.
-        val end =
-            awaitFresh(
-                By.res("call_screen_end"),
-                By.desc(appText("voiceui_cancel")),
-                By.desc(appText("voiceui_end_voice")),
-            )
-        requireNotNull(end) { "Voice End control unavailable" }.click()
+        requireFresh(
+            By.res("call_screen_end"),
+            By.desc(appText("voiceui_cancel")),
+            By.desc(appText("voiceui_end_voice")),
+        ).click()
     }
 
     private fun awaitVoiceClosed() {
@@ -983,13 +976,8 @@ class DialInterceptionTest {
             wakeAndDismissKeyguard()
         }
         restoringAfter(restore) {
-            try {
-                enterSecureKeyguard()
-                block()
-            } catch (failure: Throwable) {
-                captureFailureDiagnostics("${currentTestName}_locked")
-                throw failure
-            }
+            enterSecureKeyguard()
+            block()
         }
     }
 

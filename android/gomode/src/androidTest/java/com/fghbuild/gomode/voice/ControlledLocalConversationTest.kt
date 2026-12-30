@@ -148,7 +148,7 @@ class ControlledLocalConversationTest {
                         LocalLlmEngine(context, { _, config ->
                             configurations += config
                             started.countDown()
-                            check(release.await(30, TimeUnit.SECONDS))
+                            check(release.await(30, TimeUnit.SECONDS)) { "The test did not release the engine" }
                             ControlledRunner(configurations)
                         })
                     }
@@ -166,7 +166,7 @@ class ControlledLocalConversationTest {
                             }
                         }
                     }
-                    assertTrue(started.await(30, TimeUnit.SECONDS))
+                    assertTrue("The engine did not start", started.await(30, TimeUnit.SECONDS))
                     for (id in listOf(ids.second, ids.first)) {
                         composeRule.onNodeWithTag("gomode-next-app").performClick()
                         composeRule.waitUntil(30_000) { repository.settings.value.activeServiceId == id }
@@ -291,7 +291,7 @@ class ControlledLocalConversationTest {
                 )
                 a.holdTools = true
                 composeRule.runOnIdle { speech.submit("USER_HELD") }
-                assertTrue(a.toolStarted.await(30, TimeUnit.SECONDS))
+                assertTrue("No tool call reached server A", a.toolStarted.await(30, TimeUnit.SECONDS))
                 runBlocking { repository.switchService(ids.second) }
                 composeRule.waitUntil(30_000) { repository.settings.value.activeServiceId == ids.second }
                 a.releaseTool.countDown()
@@ -474,7 +474,7 @@ class ControlledLocalConversationTest {
                         LocalLlmEngine(context, { _, config ->
                             configs += config
                             started.countDown()
-                            check(release.await(30, TimeUnit.SECONDS))
+                            check(release.await(30, TimeUnit.SECONDS)) { "The test did not release the engine" }
                             runner
                         })
                     }
@@ -533,7 +533,7 @@ class ControlledLocalConversationTest {
                         )
                         session.connect()
                     }
-                    assertTrue(started.await(30, TimeUnit.SECONDS))
+                    assertTrue("The engine did not start", started.await(30, TimeUnit.SECONDS))
                     composeRule.runOnIdle {
                         session.disconnect("test")
                         entry.bearerStore.receive(
@@ -834,7 +834,11 @@ class ControlledLocalConversationTest {
                                 "tools/call" -> {
                                     callMetadata += rpc.getJSONObject("params").getJSONObject("_meta")
                                     toolStarted.countDown()
-                                    if (holdTools) check(releaseTool.await(30, TimeUnit.SECONDS))
+                                    if (holdTools) {
+                                        check(
+                                            releaseTool.await(30, TimeUnit.SECONDS),
+                                        ) { "The test did not release the tool" }
+                                    }
                                     JSONObject().put("content", org.json.JSONArray()).put(
                                         "structuredContent",
                                         JSONObject().put("source", "$name-mcp"),

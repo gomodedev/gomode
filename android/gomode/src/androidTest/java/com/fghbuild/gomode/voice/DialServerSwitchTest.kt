@@ -13,15 +13,16 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import com.fghbuild.gomode.FailureDiagnosticsRule
 import com.fghbuild.gomode.GoModeApplication
 import com.fghbuild.gomode.MainActivity
 import com.fghbuild.gomode.R
 import com.fghbuild.gomode.RestoreRule
 import com.fghbuild.gomode.awaitFreshObject
-import com.fghbuild.gomode.captureFailureDiagnostics
 import com.fghbuild.gomode.data.VoiceLanguageModel
 import com.fghbuild.gomode.data.VoiceSetupMode
 import com.fghbuild.gomode.english
+import com.fghbuild.gomode.requireFreshObject
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockWebServer
@@ -82,6 +83,10 @@ class DialServerSwitchTest {
     @get:Rule(order = 2)
     val restore = RestoreRule()
 
+    // Inside the restoration, which closes the screen.
+    @get:Rule(order = 3)
+    val failureDiagnosticsRule: TestRule = FailureDiagnosticsRule()
+
     @Test
     fun callFocusPreservesConversationAndLocaleWithBrowserTools() = runBlocking { exerciseHandoff() }
 
@@ -123,145 +128,130 @@ class DialServerSwitchTest {
             instrumentation.runOnMainSync { application.voiceCallOwner.cancel() }
             instrumentation.waitForIdleSync()
         }
-        try {
-            val cookieID = repository.addService("Cookie service", cookieURL)
-            val bearerID = repository.addService("Prepared bearer", bearerServer.url("/").toString())
-            repository.updateSavedVoiceSetup(null) {
-                it.copy(preference = it.preference.copy(mode = VoiceSetupMode.FOLLOW_GATEWAY))
-            }
-            repository.updateVoiceLanguageTag("fr-CA")
-            repository.updateSavedVoiceSetup(null) {
-                it.copy(preference = it.preference.copy(languageModel = VoiceLanguageModel.GATEWAY))
-            }
-            repository.switchService(bearerID)
-            repository.settings.first {
-                it.activeServiceId == bearerID &&
-                    it.voiceLanguageTag == "fr-CA" &&
-                    it.voiceSetup.languageModel == VoiceLanguageModel.GATEWAY
-            }
-            instrumentation.runOnMainSync {
-                CookieManager.getInstance().setCookie(cookieURL, "session=confirmed; Path=/")
-            }
-            device.executeShellCommand("am start -W -n ${context.packageName}/.MainActivity")
-            assertTrue(
-                "Connect voice assistant did not appear: ${shellDiagnostics()}",
-                device.awaitFreshObject(
-                    instrumentation.uiAutomation,
-                    By.desc(english(R.string.voiceui_connect)),
-                    30_000,
-                ) != null,
-            )
-            assertTrue(
-                "Connect voice assistant stayed disabled: ${shellDiagnostics()}",
-                device.awaitFreshObject(
-                    instrumentation.uiAutomation,
-                    By.desc(english(R.string.voiceui_connect)).enabled(true),
-                    30_000,
-                ) != null,
-            )
-            device.pressHome()
-            awaitCondition { device.currentPackageName != context.packageName }
-            val target =
-                repository.settings.value.services
-                    .single { it.id == cookieID }
-            instrumentation.runOnMainSync {
-                val identity = requireNotNull(application.voiceCallOwner.request(target, VoiceCallOrigin.DIAL))
-                context.startActivity(callScreenIntent(context, identity))
-            }
-            awaitCondition {
-                cookie.sessions.size == 1 &&
-                    application.voiceCallOwner.state.value.status == VoiceCallStatus.CONNECTED
-            }
-            // Context reads are advisory and may complete after the startup item baseline.
-            awaitCondition {
-                (cookie.setupMessages + cookie.messages).any { message ->
-                    val text = message.optJSONObject("context")?.optString("text").orEmpty()
-                    modelSections(text, cookieID).any { section ->
-                        runCatching { org.json.JSONObject(section) }
-                            .getOrNull()
-                            ?.optJSONObject("focus")
-                            ?.optString("id") == "focused-item"
-                    }
-                }
-            }
-            // Withdrawal is not model content; it sends nothing.
-            cookie.withdrawServiceResources()
-            assertTrue(
-                device.awaitFreshObject(
-                    instrumentation.uiAutomation,
-                    By.desc(english(R.string.voiceui_end_voice)),
-                    15_000,
-                ) !=
-                    null,
-            )
-            assertTrue(
-                device.awaitFreshObject(instrumentation.uiAutomation, By.text("Hosted service"), 15_000) !=
-                    null,
-            )
-            probe(cookie, cookieID, cookie)
-            cookie.sessions.single().send(switchCommand(bearerID))
-            awaitCondition { repository.settings.value.activeServiceId == bearerID }
-            awaitCondition {
-                cookie.messages.any {
-                    it.optString("kind") == "context.update" &&
-                        it
-                            .getJSONObject("context")
-                            .getString("text")
-                            .substringBefore('\n')
-                            .contains(bearerID)
-                }
-            }
-            assertEquals(1, cookie.sessions.size)
-            assertEquals(0, bearer.sessions.size)
-            probe(cookie, bearerID, bearer)
-            val conversation = cookie.callMetadata.first().getString("openai/session")
-            cookie.sessions.single().send(
-                """
-                {"kind":"tool.call","id":"frontend","name":"dispatch_service_tool","args":{
-                "server_id":"$bearerID","kind":"frontend","tool":"echo","arguments":{}}}
-                """.trimIndent(),
-            )
-            awaitCondition { cookie.toolResults.any { it.optString("id") == "frontend" } }
-            assertTrue(
-                cookie.toolResults
-                    .single { it.optString("id") == "frontend" }
-                    .getJSONObject("result")
-                    .getJSONObject("result")
-                    .getString("source") == "bearer",
-            )
-            assertEquals(
-                conversation,
-                cookie.toolResults
-                    .single { it.optString("id") == "frontend" }
-                    .getJSONObject("result")
-                    .getJSONObject("result")
-                    .getString("sessionID"),
-            )
-            cookie.sessions.single().send(switchCommand(cookieID))
-            awaitCondition { repository.settings.value.activeServiceId == cookieID }
-            probe(cookie, cookieID, cookie)
-            // Only the active server accepts tools.
-            probe(cookie, bearerID, bearer, expectSuccess = false)
-            assertEquals(
-                listOf(conversation, conversation),
-                cookie.callMetadata.map { it.getString("openai/session") },
-            )
-            assertEquals(
-                listOf(conversation),
-                bearer.callMetadata.map { it.getString("openai/session") },
-            )
-            assertEquals(listOf("fr-CA"), bearer.callMetadata.map { it.getString("openai/locale") })
-            val scopedResources = cookie.resourceMetadata.filter { it.has("openai/session") }
-            assertTrue(scopedResources.isNotEmpty())
-            assertTrue(scopedResources.all { it.getString("openai/session") == conversation })
-            assertEquals(1, cookie.sessions.size)
-            assertEquals(0, bearer.sessions.size)
-        } catch (failure: Throwable) {
-            captureFailureDiagnostics(
-                "DialServerSwitchTest_callFocusPreservesConversationAndLocaleWithBrowserTools",
-            )
-            throw failure
+        val cookieID = repository.addService("Cookie service", cookieURL)
+        val bearerID = repository.addService("Prepared bearer", bearerServer.url("/").toString())
+        repository.updateSavedVoiceSetup(null) {
+            it.copy(preference = it.preference.copy(mode = VoiceSetupMode.FOLLOW_GATEWAY))
         }
+        repository.updateVoiceLanguageTag("fr-CA")
+        repository.updateSavedVoiceSetup(null) {
+            it.copy(preference = it.preference.copy(languageModel = VoiceLanguageModel.GATEWAY))
+        }
+        repository.switchService(bearerID)
+        repository.settings.first {
+            it.activeServiceId == bearerID &&
+                it.voiceLanguageTag == "fr-CA" &&
+                it.voiceSetup.languageModel == VoiceLanguageModel.GATEWAY
+        }
+        instrumentation.runOnMainSync {
+            CookieManager.getInstance().setCookie(cookieURL, "session=confirmed; Path=/")
+        }
+        device.executeShellCommand("am start -W -n ${context.packageName}/.MainActivity")
+        checkNotNull(
+            device.awaitFreshObject(
+                instrumentation.uiAutomation,
+                By.desc(english(R.string.voiceui_connect)),
+                30_000,
+            ),
+        ) { "Connect voice assistant did not appear: ${shellDiagnostics()}" }
+        checkNotNull(
+            device.awaitFreshObject(
+                instrumentation.uiAutomation,
+                By.desc(english(R.string.voiceui_connect)).enabled(true),
+                30_000,
+            ),
+        ) { "Connect voice assistant stayed disabled: ${shellDiagnostics()}" }
+        device.pressHome()
+        awaitCondition("Go Mode left the front") { device.currentPackageName != context.packageName }
+        val target =
+            repository.settings.value.services
+                .single { it.id == cookieID }
+        instrumentation.runOnMainSync {
+            val identity = requireNotNull(application.voiceCallOwner.request(target, VoiceCallOrigin.DIAL))
+            context.startActivity(callScreenIntent(context, identity))
+        }
+        awaitCondition("the call connected") {
+            cookie.sessions.size == 1 &&
+                application.voiceCallOwner.state.value.status == VoiceCallStatus.CONNECTED
+        }
+        // Context reads are advisory and may complete after the startup item baseline.
+        awaitCondition("the model received the focused item") {
+            (cookie.setupMessages + cookie.messages).any { message ->
+                val text = message.optJSONObject("context")?.optString("text").orEmpty()
+                modelSections(text, cookieID).any { section ->
+                    runCatching { org.json.JSONObject(section) }
+                        .getOrNull()
+                        ?.optJSONObject("focus")
+                        ?.optString("id") == "focused-item"
+                }
+            }
+        }
+        // Withdrawal is not model content; it sends nothing.
+        cookie.withdrawServiceResources()
+        device.requireFreshObject(
+            instrumentation.uiAutomation,
+            By.desc(english(R.string.voiceui_end_voice)),
+            15_000,
+        )
+        device.requireFreshObject(instrumentation.uiAutomation, By.text("Hosted service"), 15_000)
+        probe(cookie, cookieID, cookie)
+        cookie.sessions.single().send(switchCommand(bearerID))
+        awaitCondition("the call selected the bearer server") { repository.settings.value.activeServiceId == bearerID }
+        awaitCondition("the model received the bearer server") {
+            cookie.messages.any {
+                it.optString("kind") == "context.update" &&
+                    it
+                        .getJSONObject("context")
+                        .getString("text")
+                        .substringBefore('\n')
+                        .contains(bearerID)
+            }
+        }
+        assertEquals(1, cookie.sessions.size)
+        assertEquals(0, bearer.sessions.size)
+        probe(cookie, bearerID, bearer)
+        val conversation = cookie.callMetadata.first().getString("openai/session")
+        cookie.sessions.single().send(
+            """
+            {"kind":"tool.call","id":"frontend","name":"dispatch_service_tool","args":{
+            "server_id":"$bearerID","kind":"frontend","tool":"echo","arguments":{}}}
+            """.trimIndent(),
+        )
+        awaitCondition("the frontend tool answered") { cookie.toolResults.any { it.optString("id") == "frontend" } }
+        assertTrue(
+            cookie.toolResults
+                .single { it.optString("id") == "frontend" }
+                .getJSONObject("result")
+                .getJSONObject("result")
+                .getString("source") == "bearer",
+        )
+        assertEquals(
+            conversation,
+            cookie.toolResults
+                .single { it.optString("id") == "frontend" }
+                .getJSONObject("result")
+                .getJSONObject("result")
+                .getString("sessionID"),
+        )
+        cookie.sessions.single().send(switchCommand(cookieID))
+        awaitCondition("the call selected the cookie server") { repository.settings.value.activeServiceId == cookieID }
+        probe(cookie, cookieID, cookie)
+        // Only the active server accepts tools.
+        probe(cookie, bearerID, bearer, expectSuccess = false)
+        assertEquals(
+            listOf(conversation, conversation),
+            cookie.callMetadata.map { it.getString("openai/session") },
+        )
+        assertEquals(
+            listOf(conversation),
+            bearer.callMetadata.map { it.getString("openai/session") },
+        )
+        assertEquals(listOf("fr-CA"), bearer.callMetadata.map { it.getString("openai/locale") })
+        val scopedResources = cookie.resourceMetadata.filter { it.has("openai/session") }
+        assertTrue(scopedResources.isNotEmpty())
+        assertTrue(scopedResources.all { it.getString("openai/session") == conversation })
+        assertEquals(1, cookie.sessions.size)
+        assertEquals(0, bearer.sessions.size)
     }
 
     private fun finishMainActivities() =
@@ -286,7 +276,7 @@ class DialServerSwitchTest {
             "server_id":"$serverID","kind":"mcp","tool":"echo","arguments":{}}}
             """.trimIndent(),
         )
-        awaitCondition { transport.toolResults.any { it.optString("id") == id } }
+        awaitCondition("tool call $id answered") { transport.toolResults.any { it.optString("id") == id } }
         assertEquals(
             transport.toolResults.single { it.optString("id") == id }.toString(),
             count + if (expectSuccess) 1 else 0,
@@ -303,11 +293,14 @@ class DialServerSwitchTest {
                 "frontend=${session.frontendPreparation.ready.value}, ready=${session.isFrontendReady})"
         }
 
-    private fun awaitCondition(check: () -> Boolean) {
+    private fun awaitCondition(
+        what: String,
+        check: () -> Boolean,
+    ) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
         while (!check() && System.nanoTime() < deadline) Thread.sleep(50)
         assertTrue(
-            "Call handoff did not reach its expected state: ${application.voiceCallOwner.state.value}",
+            "Timed out waiting until $what: ${application.voiceCallOwner.state.value}",
             check(),
         )
     }

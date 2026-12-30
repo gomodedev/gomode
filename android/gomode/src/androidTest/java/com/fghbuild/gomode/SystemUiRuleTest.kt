@@ -26,13 +26,13 @@ class SystemUiRuleTest {
         val shade = By.res("com.android.systemui", "notification_stack_scroller")
         val failure = AssertionError("simulated test failure")
         assertTrue(device.openNotification())
-        assertTrue(device.awaitFreshObject(uiAutomation, shade, 5_000) != null)
+        device.requireFreshObject(uiAutomation, shade, 5_000)
         val test =
             object : Statement() {
                 override fun evaluate() {
                     assertFalse(device.hasFreshObject(uiAutomation, shade))
                     assertTrue(device.openNotification())
-                    assertTrue(device.awaitFreshObject(uiAutomation, shade, 5_000) != null)
+                    device.requireFreshObject(uiAutomation, shade, 5_000)
                     throw failure
                 }
             }

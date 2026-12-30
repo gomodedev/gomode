@@ -225,13 +225,12 @@ class FrontendToolInvocationBridgeTest {
             waitFor { prepared.isCompleted }
             val instrumentation = InstrumentationRegistry.getInstrumentation()
             val device = UiDevice.getInstance(instrumentation)
-            checkNotNull(
-                device.awaitFreshObject(
+            device
+                .requireFreshObject(
                     instrumentation.uiAutomation,
                     By.text("Select second"),
                     GOMODE_DEFAULT_TIMEOUT_MS,
-                ),
-            ).click()
+                ).click()
             waitFor { evaluate(view, "selected") == "\"second\"" }
             awaitVisibleFrame(view)
             device.waitForIdle()
@@ -355,7 +354,7 @@ class FrontendToolInvocationBridgeTest {
                 },
             )
         }
-        assertTrue(drawn.await(GOMODE_DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS))
+        assertTrue("The page did not draw a frame", drawn.await(GOMODE_DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS))
     }
 
     private fun evaluate(
@@ -370,7 +369,7 @@ class FrontendToolInvocationBridgeTest {
                 done.countDown()
             }
         }
-        assertTrue(done.await(GOMODE_DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS))
+        assertTrue("The page did not answer: $script", done.await(GOMODE_DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS))
         return result
     }
 

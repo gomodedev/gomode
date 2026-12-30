@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.datastore.preferences.core.edit
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
@@ -30,6 +31,7 @@ import org.junit.runners.model.Statement
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.regex.Pattern
 import kotlin.math.roundToInt
 
 internal const val GOMODE_DEFAULT_TIMEOUT_MS = 30_000L
@@ -75,6 +77,21 @@ internal fun UiDevice.awaitFreshObject(
         },
         timeoutMs,
     )
+
+/** Like [awaitFreshObject], but fails with the app in front and its visible text instead. */
+internal fun UiDevice.requireFreshObject(
+    uiAutomation: UiAutomation,
+    selector: BySelector,
+    timeoutMs: Long,
+): UiObject2 {
+    awaitFreshObject(uiAutomation, selector, timeoutMs)?.let { return it }
+    val visible =
+        findFreshObjects(uiAutomation, By.text(Pattern.compile(".+"))).mapNotNull {
+            // A node can leave the screen between the lookup and the read.
+            runCatching { it.text }.getOrNull()
+        }
+    throw AssertionError("Not shown: $selector; in $currentPackageName, visible: $visible")
+}
 
 // UiAutomator can find a node in a new window before input routes touches to that window. Under
 // load, a permission dialog's Deny button was found while `dumpsys input` still gave the dialog's

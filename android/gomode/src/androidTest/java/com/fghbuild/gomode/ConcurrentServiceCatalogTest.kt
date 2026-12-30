@@ -181,7 +181,7 @@ class ConcurrentServiceCatalogTest {
                     composeRule.mainClock.advanceTimeByFrame()
                     Thread.sleep(50)
                 }
-                assertEquals(2, manager.serviceAlerts.size)
+                assertEquals("Alerts posted while stopped", 2, manager.serviceAlerts.size)
                 composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
                 composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) { manager.serviceAlerts.size == 1 }
                 second.notificationTitle.set("Question")
