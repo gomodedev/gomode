@@ -99,22 +99,23 @@ internal class ServiceIcons(
     }
 }
 
-/** Saves the largest icon that one loaded document of the service at [serviceURL] offers. Main thread only. */
+/**
+ * Saves the largest icon that the documents of one WebView offer for the service at [serviceURL]; among equally
+ * large ones, the last to download. Main thread only.
+ *
+ * It does not start over with each document: WebView can report a document's icon before both onPageStarted and
+ * the document-start message, so neither tells which document an icon belongs to. A service that changes to a
+ * smaller icon therefore keeps the larger one until its WebView is rebuilt.
+ */
 internal class PageIcon(
     private val icons: ServiceIcons,
     private val serviceURL: String,
 ) {
     private var pixels = 0
-    private var closed = false
-
-    /** Drops the images that this document still downloads, because another document replaced it. */
-    fun close() {
-        closed = true
-    }
 
     suspend fun offer(image: Bitmap) {
         val offered = minOf(image.width, image.height)
-        if (closed || offered <= pixels) return
+        if (offered < pixels) return
         pixels = offered
         icons.save(serviceURL, image)
     }

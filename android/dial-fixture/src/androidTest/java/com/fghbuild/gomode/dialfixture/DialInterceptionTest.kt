@@ -1227,14 +1227,39 @@ class DialInterceptionTest {
         // HOME retains the previous app in LAST_ACTIVITY, where am kill cannot
         // reclaim it. Use the fixture's own UID: system-UID Settings does not
         // reliably replace Android's previous-app slot.
-        context.startActivity(
-            Intent(context, FixtureActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
-            ),
-        )
-        assertNotNull(awaitFresh(By.res("android", "text1").text("Dial test")))
+        replaceGoModeInFront()
         device.pressHome()
         shell("run-as $APP am stopservice --user 0 -n $APP/.voice.VoiceService")
+    }
+
+    // Shortly after a dial, Go Mode's stopping call screen returns to the front once, above this fixture too.
+    // Android records the screen as stopped only after onStop, which makes that return; one that is recorded so
+    // under the fixture stays there.
+    private fun replaceGoModeInFront() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        var activities: String
+        do {
+            activities = shell("dumpsys activity activities")
+            val shown =
+                activities.lines().any { it.contains("topResumedActivity=") && it.contains("FixtureActivity") }
+            val stopped =
+                activities
+                    .split("* Hist ")
+                    .filter { it.lineSequence().first().contains(" $APP/") }
+                    .all { it.contains("state=STOPPED ") || it.contains("state=DESTROYED ") }
+            if (shown && stopped) return
+            if (!shown) {
+                context.startActivity(
+                    Intent(context, FixtureActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                    ),
+                )
+            }
+            Thread.sleep(100)
+        } while (System.nanoTime() < deadline)
+        throw AssertionError("The fixture did not replace Go Mode in front: $activities")
     }
 
     private fun writeSettings(

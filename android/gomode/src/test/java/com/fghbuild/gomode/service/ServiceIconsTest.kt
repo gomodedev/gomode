@@ -44,18 +44,15 @@ class ServiceIconsTest {
         }
 
     @Test
-    fun aPageLeavesItsLargestIconAndTheNextPageReplacesIt() =
+    fun aPageKeepsItsLargestIconAndTheLatestOfEqualOnes() =
         runTest {
-            val first = PageIcon(icons, WORK)
-            first.offer(image(32))
-            first.offer(image(192))
-            first.offer(image(48))
+            val page = PageIcon(icons, WORK)
+            page.offer(image(32))
+            page.offer(image(192))
+            page.offer(image(48))
             assertEquals(192, shown(icons.icon(WORK))?.width)
 
-            first.close()
-            PageIcon(icons, WORK).offer(image(64, Color.BLUE))
-            // The replaced page's download can finish late.
-            first.offer(image(256))
+            page.offer(image(192, Color.BLUE))
             assertEquals(Color.BLUE, shown(icons.icon(WORK))?.getPixel(0, 0))
         }
 

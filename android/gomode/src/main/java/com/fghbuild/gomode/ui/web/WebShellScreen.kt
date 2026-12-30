@@ -177,10 +177,7 @@ internal class ServiceWebPage(
     private val frontendTools = serviceSession.frontendTools
     private val pageGeneration = serviceSession.openPage()
 
-    // Collects the current document's icon. WebView can report an icon before onPageStarted, so the document-start
-    // message begins the next one.
-    private val icons = (applicationContext as GoModeApplication).serviceIcons
-    private var pageIcon = PageIcon(icons, initialURL)
+    private val pageIcon = PageIcon((applicationContext as GoModeApplication).serviceIcons, initialURL)
 
     // Built to replace a discarded page and never attached since. Pausing it would make WebView report it
     // hidden, after which Blink freezes it.
@@ -273,8 +270,6 @@ internal class ServiceWebPage(
                         // This document-start message, unlike onPageStarted, cannot
                         // arrive after this document's auth/preparation messages.
                         serviceSession.startDocument()
-                        pageIcon.close()
-                        pageIcon = PageIcon(icons, initialURL)
                         authHandler.onNavigation(view.url)
                         frontendTools.clear(view)
                         reply.postMessage(
@@ -559,28 +554,27 @@ internal class ServiceWebPage(
                     override fun onReceivedIcon(
                         view: WebView,
                         icon: Bitmap,
-                    ) = offerIcon(view) { it.offer(icon) }
+                    ) = offerIcon(view) { pageIcon.offer(icon) }
 
                     override fun onReceivedTouchIconUrl(
                         view: WebView,
                         url: String,
                         precomposed: Boolean,
                     ) {
-                        if (isTrustedPermissionOrigin(url.toUri(), initialURL)) offerIcon(view) { it.offer(url) }
+                        if (isTrustedPermissionOrigin(url.toUri(), initialURL)) offerIcon(view) { pageIcon.offer(url) }
                     }
 
                     // A sign-in page on another origin is not the service's.
                     private fun offerIcon(
                         view: WebView,
-                        offer: suspend (PageIcon) -> Unit,
+                        offer: suspend () -> Unit,
                     ) {
                         if (!serviceSession.isCurrentPage(pageGeneration) ||
                             view.url?.let { isTrustedPermissionOrigin(it.toUri(), initialURL) } != true
                         ) {
                             return
                         }
-                        val page = pageIcon
-                        scope.launch { offer(page) }
+                        scope.launch { offer() }
                     }
 
                     override fun onPermissionRequest(request: PermissionRequest) {

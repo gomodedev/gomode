@@ -363,6 +363,8 @@ class RetainedWebViewsTest {
             )
             assertTrue("Native capture request never started", requested.await(5, TimeUnit.SECONDS))
             composeRule.runOnIdle { visible = false }
+            // The page hides only once this composes; a capture granted before that rightly resolves.
+            composeRule.waitForIdle()
             composeRule.runOnUiThread { requireNotNull(pending).grant(requireNotNull(pending).resources) }
             composeRule.waitUntil(GOMODE_DEFAULT_TIMEOUT_MS) {
                 evaluate(view, "window.pendingError === 'NotAllowedError' && window.stoppedTracks.length > 0") == "true"
