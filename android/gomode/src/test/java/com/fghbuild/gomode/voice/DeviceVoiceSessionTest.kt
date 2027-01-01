@@ -2713,6 +2713,29 @@ class DeviceVoiceSessionTest {
         }
 
     @Test
+    fun `an external gateway handshake carries the service identity and its token`() =
+        runTest {
+            val repo = settingsRepository()
+            val gateway =
+                gateway(repo) {
+                    200 to """{"kind":"test","instanceID":"one","baseURL":"https://service.example","token":"t"}"""
+                }
+            var request: Request? = null
+            val session =
+                createSession(FakeSpeech(), settingsRepo = repo, conversation = gateway.conversation) { captured, _ ->
+                    request = captured
+                    FakeWebSocket()
+                }
+            connectGateway(session)
+            val handshake = requireNotNull(request)
+            assertEquals("Bearer t", handshake.header("Authorization"))
+            assertEquals("test", handshake.header("X-Service-Kind"))
+            assertEquals("one", handshake.header("X-Service-Instance"))
+            assertEquals("https://service.example", handshake.header("X-Service-Origin"))
+            session.close()
+        }
+
+    @Test
     fun `sentence segmenter preserves split decimals and bounds unpunctuated speech`() {
         val segmenter = SentenceSegmenter()
         assertTrue(segmenter.push("Value 1.").isEmpty())

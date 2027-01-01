@@ -17,9 +17,6 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `devicelogin/AGENTS_INDEX.md`: Pairs an unauthenticated browser with an explicitly approving signed-in user
 - `discovery.go`: Root package overview: discovery manifest well-known settings path, host and voicegateway import boundaries
 - `display.go`: Defines the display extension through which a Go Mode client declares its connected glasses to MCP servers.
-- `docs/NATIVE_LOGIN.md`: Native Login Handoff
-- `docs/PLAN_ANDROID_VOICE_FIXTURE.md`: Android voice sessions are covered on the production path
-- `docs/PLAN_NATIVE_LOGIN.md`: Go Mode users sign in with any provider through their browser
 - `docs/local-voice-gateway.md`: Local voice gateway: models and the macOS path
 - `dto.go`: Go Mode service discovery DTOs shared with generated SDKs.
 - `dto_test.go`: Tests validation of Go Mode settings, tool groups, voice gateway settings, and skill frontmatter.
