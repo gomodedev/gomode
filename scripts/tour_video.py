@@ -10,14 +10,12 @@ import argparse
 import contextlib
 import os
 import pathlib
+import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Iterator
 
 from android_devices import adb_path, claim_device, print_failure, selected_device_serial, unlock_screen
@@ -34,6 +32,8 @@ STATUS_BAR = (
     "battery -e level 100 -e plugged false",
     "network -e wifi show -e level 4 -e fully true -e mobile hide",
 )
+# The log line that reports the port that the kernel picked, in caic and in mddb.
+LISTENING = re.compile(r"(?:listening cmp=server|Starting server) addr=(127\.0\.0\.1:\d+)\s")
 # Label the color space, which a player would otherwise have to guess.
 COLOR_FILTER = (
     "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
@@ -71,10 +71,7 @@ def encode(frames: pathlib.Path, output: pathlib.Path, frame_rate: int, encoder:
 @contextlib.contextmanager
 def demo_server(checkout: pathlib.Path, log: pathlib.Path, arguments: list[str]) -> Iterator[str]:
     """Run the checkout's fake-data server and yield its URL."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        address = f"127.0.0.1:{probe.getsockname()[1]}"
-    command = ["uv", "run", "--locked", "python", "scripts/run-dev.py", "--fake", "--http", address, *arguments]
+    command = ["uv", "run", "--locked", "python", "scripts/run-dev.py", "--fake", "--http", "127.0.0.1:0", *arguments]
     # caic's documentation mode names realistic models; mddb ignores it.
     environment = {**os.environ, "CAIC_E2E_VISUALS": "1"}
     environment.pop("VIRTUAL_ENV", None)
@@ -84,15 +81,11 @@ def demo_server(checkout: pathlib.Path, log: pathlib.Path, arguments: list[str])
         )
     try:
         deadline = time.monotonic() + 180
-        while True:
-            try:
-                urllib.request.urlopen(f"http://{address}/.well-known/gomode.json", timeout=5).close()
-                break
-            except (urllib.error.URLError, TimeoutError):
-                if process.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError(f"{checkout.name} did not start:\n{log.read_text()[-2000:]}") from None
-                time.sleep(0.2)
-        yield f"http://{address}"
+        while not (match := LISTENING.search(log.read_text())):
+            if process.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError(f"{checkout.name} did not start:\n{log.read_text()[-2000:]}")
+            time.sleep(0.2)
+        yield f"http://{match[1]}"
     finally:
         stop_process_group(process)
 
