@@ -35,6 +35,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `quiet-test-reporter.mjs`: Reports Node test failures and diagnostics, with compact progress only on CI.
 - `run-concurrently.sh`: Runs independent commands concurrently, or sequentially in serial mode.
 - `screenshot_publish.py`: Validate screenshot images, serialize managed operations, and preserve recoverable prior versions.
+- `tour_video.py`: Render the product tour into a directory, in light and dark, from the Go Mode app on a running emulator.
 - `update_agents_file_index.py`: AGENTS_INDEX.md generation, first-line topic validation
 - `upload_lfm_litert.py`: Package and upload a validated LFM3 LiteRT export to a public Hugging Face model repository.
 - `voice_preview.mjs`: Serve the shared task scene with the production browser voice overlay for documentation captures.

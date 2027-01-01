@@ -162,7 +162,7 @@ def render(directory: pathlib.Path, serial: str, adb: str, hidden_icons: str) ->
 def render_glasses(directory: pathlib.Path) -> None:
     """Rerun the glasses capture unit test and copy exactly the expected animations."""
     started = time.monotonic()
-    gradle([":gomode:testDebugUnitTest", "--tests", "*GlassesAnimationCaptureTest", "--rerun"], False, {})
+    gradle([":gomode:testDebugUnitTest", "--tests", "*GlassesAnimationCaptureTest", "--rerun"], False)
     actual = {path.name for path in GLASSES_OUTPUT.iterdir()}
     if actual != GLASSES_FILES:
         raise RuntimeError(f"Incomplete glasses capture: expected {sorted(GLASSES_FILES)}, received {sorted(actual)}")

@@ -1,4 +1,4 @@
-// Linting rules for Go Mode browser TypeScript and Solid components.
+// Linting rules for Go Mode browser TypeScript, Solid components, and the product tour.
 
 import eslint from "@eslint/js";
 import tseslint from "typescript-eslint";
@@ -43,7 +43,19 @@ export default tseslint.config(
     },
   },
   {
-    files: ["e2e/voice-preview/*.tsx", "internal/gatewayfrontend/src/**/*.{ts,tsx}", "web/src/**/*.{ts,tsx}"],
+    files: ["e2e/tour/*.ts"],
+    languageOptions: {
+      globals: { ...globals.node },
+      parserOptions: { project: "./e2e/tour/tsconfig.json" },
+    },
+  },
+  {
+    files: [
+      "e2e/tour/*.ts",
+      "e2e/voice-preview/*.tsx",
+      "internal/gatewayfrontend/src/**/*.{ts,tsx}",
+      "web/src/**/*.{ts,tsx}",
+    ],
     ignores: ["**/*.test.{ts,tsx}"],
     rules: {
       "@typescript-eslint/no-non-null-assertion": "error",

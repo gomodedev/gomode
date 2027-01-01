@@ -116,8 +116,8 @@ fix: custom-gcl node_modules/.modules.yaml
 	@./custom-gcl run --show-stats=false --fix ./...
 	@# gen-sdk copies Go doc comments, which the Go fixers above rewrite.
 	@go run ./internal/cmd/gen-sdk
-	@pnpm exec eslint e2e/voice-preview/*.js e2e/voice-preview/*.tsx internal/gatewayfrontend/src scripts/*.mjs web/src web/tests --fix
-	@pnpm exec prettier --write --log-level warn .github/workflows e2e/voice-preview eslint.config.js internal/gatewayfrontend/index.html internal/gatewayfrontend/src internal/gatewayfrontend/tsconfig.json package.json scripts/*.mjs web/src web/tests
+	@pnpm exec eslint e2e/tour e2e/voice-preview/*.js e2e/voice-preview/*.tsx internal/gatewayfrontend/src scripts/*.mjs web/src web/tests --fix
+	@pnpm exec prettier --write --log-level warn .github/workflows e2e/tour e2e/voice-preview eslint.config.js internal/gatewayfrontend/index.html internal/gatewayfrontend/src internal/gatewayfrontend/tsconfig.json package.json scripts/*.mjs web/src web/tests
 	@uv run --locked ruff check --quiet --fix scripts
 	@uv run --locked ruff format scripts >/dev/null
 	@files=$$(git ls-files '*.sh' 'scripts/hooks/*'); [ -z "$$files" ] || go tool shfmt -w $$files
@@ -136,9 +136,9 @@ verify: custom-gcl node_modules/.modules.yaml
 		'go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12' \
 		'go tool release check' \
 		'go mod tidy -diff && ./custom-gcl config verify && ./custom-gcl run ./...' \
-		'pnpm exec prettier --check --log-level warn .github/workflows e2e/voice-preview eslint.config.js internal/gatewayfrontend/index.html internal/gatewayfrontend/src internal/gatewayfrontend/tsconfig.json package.json scripts/*.mjs web/src web/tests' \
-		'pnpm exec eslint --max-warnings 0 e2e/voice-preview/*.js e2e/voice-preview/*.tsx internal/gatewayfrontend/src scripts/*.mjs web/src web/tests' \
-		'pnpm exec node scripts/css_module_types.mjs --source-path web/src && pnpm exec node scripts/css_module_types.mjs --source-path internal/gatewayfrontend/src && pnpm exec tsc --noEmit -p internal/gatewayfrontend/tsconfig.json' \
+		'pnpm exec prettier --check --log-level warn .github/workflows e2e/tour e2e/voice-preview eslint.config.js internal/gatewayfrontend/index.html internal/gatewayfrontend/src internal/gatewayfrontend/tsconfig.json package.json scripts/*.mjs web/src web/tests' \
+		'pnpm exec eslint --max-warnings 0 e2e/tour e2e/voice-preview/*.js e2e/voice-preview/*.tsx internal/gatewayfrontend/src scripts/*.mjs web/src web/tests' \
+		'pnpm exec node scripts/css_module_types.mjs --source-path web/src && pnpm exec node scripts/css_module_types.mjs --source-path internal/gatewayfrontend/src && pnpm exec tsc --noEmit -p internal/gatewayfrontend/tsconfig.json && pnpm exec tsc --noEmit -p e2e/tour/tsconfig.json' \
 		'pnpm exec node scripts/build_frontend.mjs' \
 		'uv run --locked ruff check --quiet scripts && uv run --locked ruff format --check --quiet scripts && uv run --locked python scripts/generate_thinking_score.py --check' \
 		'files=$$(git ls-files "*.sh" "scripts/hooks/*"); [ -z "$$files" ] || go tool shfmt -d $$files' \

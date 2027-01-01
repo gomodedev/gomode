@@ -20,7 +20,7 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `dto.go`: Go Mode service discovery DTOs shared with generated SDKs.
 - `dto_test.go`: Tests validation of Go Mode settings, tool groups, voice gateway settings, and skill frontmatter.
 - `e2e/AGENTS_INDEX.md`: end to end tests
-- `eslint.config.js`: Linting rules for Go Mode browser TypeScript and Solid components.
+- `eslint.config.js`: Linting rules for Go Mode browser TypeScript, Solid components, and the product tour.
 - `examples/tasks/SKILL.md`: Tasks Skill
 - `handler.go`: Discovery manifest HTTP handler for Go Mode hosts.
 - `handler_test.go`: Tests for the Go Mode settings handler.

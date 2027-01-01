@@ -243,16 +243,16 @@ def shell(adb: str, serial: str, *arguments: str) -> str:
 def require_emulator(adb: str, serial: str) -> None:
     """Refuse unsupported devices before installs, forwarding, or permission changes."""
     if shell(adb, serial, "getprop", "ro.kernel.qemu") != "1":
-        raise RuntimeError("Android tests require an emulator; device settings and APKs were not changed")
+        raise RuntimeError("An emulator is required; device settings and APKs were not changed")
     if shell(adb, serial, "getprop", "ro.build.version.sdk") != "37":
-        raise RuntimeError("Model-free speech fixtures require the stock API 37 emulator; device was not changed")
+        raise RuntimeError("The stock API 37 emulator is required; device was not changed")
     if shell(adb, serial, "am", "get-current-user") != "0":
-        raise RuntimeError("Android fixtures require the emulator's primary user; device was not changed")
+        raise RuntimeError("The emulator's primary user is required; device was not changed")
     settings = shell(adb, serial, "dumpsys", "lock_settings")
     primary = re.search(r"(?ms)^  User 0\n(.*?)(?=^  User |\Z)", settings)
     credentials = re.findall(r"^\s+CredentialType: ([A-Z_]+)$", primary[1], re.MULTILINE) if primary else []
     if credentials != ["NONE"]:
-        raise RuntimeError("Android tests require an emulator without a secure credential; device was not changed")
+        raise RuntimeError("An emulator without a secure credential is required; device was not changed")
 
 
 def require_no_models(adb: str, serial: str) -> None:
@@ -284,14 +284,14 @@ def model_loads(results: pathlib.Path) -> list[str]:
     return loads
 
 
-def gradle(arguments: list[str], verbose: bool, environment: dict[str, str]) -> None:
-    """Run Gradle in android/ with the checked SDK, adding [environment]."""
+def gradle(arguments: list[str], verbose: bool) -> None:
+    """Run Gradle in android/ with the checked SDK."""
     sdk_script = pathlib.Path(__file__).with_name("android_sdk.py")
     subprocess.run([sys.executable, str(sdk_script), "check"], check=True)
     sdk = find_sdkmanager()
     if sdk is None:
         raise RuntimeError("Android SDK was not available after setup")
-    gradle_env = {**os.environ, "ANDROID_HOME": sdk[1], "ANDROID_SDK_ROOT": sdk[1], **environment}
+    gradle_env = {**os.environ, "ANDROID_HOME": sdk[1], "ANDROID_SDK_ROOT": sdk[1]}
     log = "--console=plain" if verbose else "--quiet"
     # android/gradle.properties owns Gradle daemon idle timeout, configuration cache, and in-process Kotlin.
     subprocess.run(["./gradlew", *arguments, log], cwd=ROOT / "android", env=gradle_env, check=True)
@@ -336,7 +336,7 @@ def prepare_apks(adb: str, serial: str, telecom: bool, verbose: bool, skip_build
             raise RuntimeError(f"Missing prebuilt APKs for --skip-build: {', '.join(missing)}")
     else:
         tasks = [f":{module}:{task}" for module in modules for task in ("assembleDebug", "assembleDebugAndroidTest")]
-        gradle(tasks, verbose, {"ANDROID_SERIAL": serial})
+        gradle(tasks, verbose)
     for path in apk_paths:
         subprocess.run([adb, "-s", serial, "install", "-r", "-t", str(path)], check=True)
     # A reinstall keeps grants, but the locked-voice scenario's data clear drops them.
@@ -369,7 +369,8 @@ def hosted_fixture() -> Iterator[int]:
         server.server_close()
 
 
-def stop_fixture(process: subprocess.Popen[bytes]) -> None:
+def stop_process_group(process: subprocess.Popen[bytes]) -> None:
+    """Stop a process that started its own session, with its children."""
     if process.poll() is not None:
         return
     for sig in (signal.SIGTERM, signal.SIGKILL):
@@ -382,7 +383,7 @@ def stop_fixture(process: subprocess.Popen[bytes]) -> None:
             return
         except subprocess.TimeoutExpired:
             continue
-    raise RuntimeError("Gateway fixture did not terminate")
+    raise RuntimeError(f"Process did not terminate: {process.args}")
 
 
 @contextlib.contextmanager
@@ -422,7 +423,7 @@ def gateway_fixture(results: pathlib.Path, prebuilt: pathlib.Path | None) -> Ite
                         time.sleep(0.05)
                 raise RuntimeError(f"Gateway fixture did not announce readiness; see {log_path}")
             finally:
-                stop_fixture(process)
+                stop_process_group(process)
 
 
 @contextlib.contextmanager
