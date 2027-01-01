@@ -17,7 +17,6 @@ Generated from first-line comments by `scripts/update_agents_file_index.py`. Do 
 - `devicelogin/AGENTS_INDEX.md`: Pairs an unauthenticated browser with an explicitly approving signed-in user
 - `discovery.go`: Root package overview: discovery manifest well-known settings path, host and voicegateway import boundaries
 - `display.go`: Defines the display extension through which a Go Mode client declares its connected glasses to MCP servers.
-- `docs/local-voice-gateway.md`: Local voice gateway: models and the macOS path
 - `dto.go`: Go Mode service discovery DTOs shared with generated SDKs.
 - `dto_test.go`: Tests validation of Go Mode settings, tool groups, voice gateway settings, and skill frontmatter.
 - `e2e/AGENTS_INDEX.md`: end to end tests

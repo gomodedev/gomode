@@ -2835,3 +2835,65 @@ func TestLocalStackBackend(t *testing.T) {
 		})
 	})
 }
+
+// placeholderLLM calls the first declared tool once, then answers with text.
+type placeholderLLM struct{}
+
+func (placeholderLLM) newConversation(_ string, tools []voicev3.ToolDeclaration, _ bool) llmConversation {
+	return &placeholderConversation{tools: tools}
+}
+
+type placeholderConversation struct {
+	tools      []voicev3.ToolDeclaration
+	calledTool bool
+}
+
+func (c *placeholderConversation) user(_ context.Context, text string) (llmStep, error) {
+	if len(c.tools) > 0 && !c.calledTool {
+		c.calledTool = true
+		return newLLMStep(nil, llmReply{toolCalls: []llmToolCall{{
+			id:   "local-call-1",
+			name: c.tools[0].Name,
+			args: jsontext.Value(`{}`),
+		}}}, nil), nil
+	}
+	return newLLMStep([]string{"You said: " + text}, llmReply{text: "You said: " + text}, nil), nil
+}
+
+func (c *placeholderConversation) toolResult(context.Context, string, string, jsontext.Value) (llmStep, error) {
+	return newLLMStep([]string{"Done."}, llmReply{text: "Done."}, nil), nil
+}
+
+func (c *placeholderConversation) addContext(_ string) {}
+
+func (c *placeholderConversation) respond(context.Context) (llmStep, error) {
+	return newLLMStep([]string{"Service update received."}, llmReply{text: "Service update received."}, nil), nil
+}
+
+// placeholderTTS emits a quiet tone whose length scales with the text.
+type placeholderTTS struct {
+	anyLanguage
+	noVoiceSelection
+}
+
+func (placeholderTTS) synthesize(_ context.Context, _, _, text string) iter.Seq2[[]byte, error] {
+	return func(yield func([]byte, error) bool) {
+		if text == "" {
+			return
+		}
+		const (
+			msPerChar = 2
+			maxMS     = 4000
+			toneHz    = 220.0
+			amplitude = 3000.0
+		)
+		durationMS := max(min(len(text)*msPerChar, maxMS), vadFrameMS)
+		samples := backendOutputSampleRate * durationMS / 1000
+		pcm := make([]byte, samples*2)
+		for i := range samples {
+			v := int16(amplitude * math.Sin(2*math.Pi*toneHz*float64(i)/float64(backendOutputSampleRate)))
+			binary.LittleEndian.PutUint16(pcm[i*2:], uint16(v)) //nolint:gosec // PCM int16→uint16 reinterpret
+		}
+		yield(pcm, nil)
+	}
+}

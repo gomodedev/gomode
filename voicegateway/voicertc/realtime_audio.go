@@ -25,11 +25,19 @@ type realtimeAudioChunk struct {
 }
 
 // realtimeAudioGate frames PCM into 20ms chunks and retains at most 200ms of
-// preroll plus one partial frame. Native manual turns require 100ms of speech
+// preroll plus one partial frame. Manual turns require 100ms of speech
 // and end after 200ms of quiet. Server VAD receives even brief quiet speech and
 // a 1s tail before pausing, so the provider owns turns and interruptions.
 // Its owner serializes pushes. Yielded audio is borrowed until advancing the
 // iterator; streaming never waits for a complete utterance.
+//
+// TODO: Judge the end of a manual turn with a turn-completion model, such as
+// https://github.com/pipecat-ai/smart-turn, if 200ms of quiet ends turns at the
+// wrong time. Record consented microphone turns with mid-sentence pauses, noise,
+// and short commands, and count the turns cut early or ended late. If either is
+// common, run the model on the last seconds of audio only after a pause, and
+// keep a maximum wait and a manual cancel. energyVAD ends staged audio turns
+// after the same quiet, so change both.
 type realtimeAudioGate struct {
 	frameBytes int
 	mode       realtimeAudioMode
