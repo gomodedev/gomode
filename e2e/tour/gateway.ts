@@ -2,7 +2,6 @@
 import { once } from "node:events";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { Readable } from "node:stream";
 import { json } from "node:stream/consumers";
 import { WebSocket, WebSocketServer } from "ws";
 import type {
@@ -94,17 +93,6 @@ class Call {
   }
 }
 
-/** Events without the resource alarms of the rendering machine, whose load caic's header would otherwise show. */
-async function* withoutAlarms(events: http.IncomingMessage): AsyncGenerator<string> {
-  let partial = "";
-  for await (const chunk of events.setEncoding("utf8")) {
-    partial += String(chunk);
-    const end = partial.lastIndexOf("\n") + 1;
-    yield partial.slice(0, end).replaceAll(/"(cpu|mem)Level":"(?:warning|high)"/g, '"$1Level":"normal"');
-    partial = partial.slice(end);
-  }
-}
-
 export class ScriptedGateway {
   readonly #media: string;
   readonly #servers: http.Server[] = [];
@@ -124,9 +112,8 @@ export class ScriptedGateway {
         response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(CHOICES));
         return;
       }
-      // The manifest and the events are rewritten, so the service must not compress them.
       const headers = { ...request.headers };
-      delete headers["accept-encoding"];
+      if (manifest) delete headers["accept-encoding"];
       const upstream = http.request(
         { hostname, port, path: request.url, method: request.method, headers },
         (answer) => {
@@ -134,10 +121,7 @@ export class ScriptedGateway {
             // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- A received response has a status.
             response.writeHead(answer.statusCode!, answer.headers);
             response.flushHeaders();
-            const events = answer.headers["content-type"]?.startsWith("text/event-stream");
-            (events ? Readable.from(withoutAlarms(answer)).on("error", () => response.destroy()) : answer).pipe(
-              response,
-            );
+            answer.pipe(response);
             return;
           }
           void json(answer).then((body) => {
