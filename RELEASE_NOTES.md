@@ -53,6 +53,8 @@
 - Tapping the Go Mode icon no longer opens a second copy of the app over one that a notification or a call opened, nor
   does tapping the glasses, voice, or model download notification while a file picker is open. With two copies, voice
   started from the glasses placed two calls at once and failed.
+- A voice choice whose `provider` is `dsh` no longer uploads DeepSeek Harness's session log to DeepSeek. The log held the
+  conversation and facts about the gateway's host, and went with each request to DeepSeek's official API.
 
 ## Documentation updates
 
