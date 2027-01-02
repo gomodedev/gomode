@@ -20,6 +20,8 @@
   report an SVG favicon, so a server whose icon is only SVG needs one of the two in PNG.
 - The voice gateway and the Android app now tell voice models, including the on-device one, to write numbers as digits,
   such as "15", and not to end replies with prompts such as "Please let me know if you need anything else".
+  They also tell them to do exactly what you say and, while you brainstorm, to collect the details and act only once you
+  say so.
 
 ## Fixes
 

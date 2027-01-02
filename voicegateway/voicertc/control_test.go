@@ -598,7 +598,7 @@ func TestControlSession(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		t.Cleanup(cancel)
 		conn, client, plan, live := openQwenLiveSession(ctx, t)
-		if got := live.Config; len(got.Tools) != 1 || got.Tools[0].Name != "lookup" || !strings.Contains(got.Instructions, "voice assistant") {
+		if got := live.Config; len(got.Tools) != 1 || got.Tools[0].Name != "lookup" || !strings.Contains(got.Instructions, "Reply in American English.") {
 			t.Fatalf("offered configuration = %+v, want the policy and the lookup tool", got)
 		}
 		expectKind(t, ctx, conn, voicev3.MessageKindSessionReady)
