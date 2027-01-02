@@ -97,13 +97,14 @@ func TestSmokeGPTRealtimeProviderMedia(t *testing.T) {
 	t.Logf("%s: transcript %q", smokeElapsed(start), transcript.String())
 
 	// turn.cancel stops a long reply at OpenAI. Cancel once OpenAI generated
-	// some 20 seconds of speech and the client hears its start, and send the
-	// next message at once: its reply is heard, and nothing mutes the client.
+	// 100 bytes of transcript, which is at most half of the count in words or
+	// digits, and the client hears its start, and send the next message at once:
+	// its reply is heard, and nothing mutes the client.
 	transcript.Reset()
 	writeMessage(t, ctx, conn, voicev3.UserMessage{
 		Kind: voicev3.MessageKindUserMessage, Text: "Count out loud from one to eighty, saying every number.",
 	})
-	for started := false; !started || transcript.Len() < 300; {
+	for started := false; !started || transcript.Len() < 100; {
 		kind := next()
 		started = started || kind == voicev3.MessageKindSpeechStarted
 		if kind == voicev3.MessageKindSpeechEnded {

@@ -302,7 +302,7 @@ class ProviderMediaSessionTest {
         val request =
             JSONObject().put(
                 "text",
-                "This is an audio test: count out loud from one to sixty in words, without stopping.",
+                "This is an audio test: count out loud from one to sixty, without stopping.",
             )
         withProviderSession(TURN_CHOICE) { session ->
             fixtureRequest("/fixture/provider-message", "POST", request.toString())

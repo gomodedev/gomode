@@ -18,6 +18,8 @@
 - Notifications from a server show its icon: its alerts, the voice notification, and the call alert. The icon is the
   largest of the page's favicon and its `apple-touch-icon` from the server's own address. Android's WebView does not
   report an SVG favicon, so a server whose icon is only SVG needs one of the two in PNG.
+- The voice gateway and the Android app now tell voice models, including the on-device one, to write numbers as digits,
+  such as "15", and not to end replies with prompts such as "Please let me know if you need anything else".
 
 ## Fixes
 

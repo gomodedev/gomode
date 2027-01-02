@@ -49,8 +49,12 @@ func TestSmokeMOSSBrowserProviderMedia(t *testing.T) {
 		b.await("the spoken tool result", func(s *mossBrowserState) bool {
 			return s.Calls == 1 && len(s.Ends) == 1 && strings.Contains(strings.ToLower(s.Text), "violet")
 		})
-		b.ask("Count out loud from one to sixty in words, without stopping.")
-		before := b.await("the count", func(s *mossBrowserState) bool { return strings.Contains(strings.ToLower(s.Text), "six") })
+		b.ask("Count out loud from one to sixty, without stopping.")
+		// The transcript spells numbers as words or digits.
+		before := b.await("the count", func(s *mossBrowserState) bool {
+			text := strings.ToLower(s.Text)
+			return strings.Contains(text, "six") || strings.Contains(text, "6")
+		})
 		start := time.Now()
 		b.say()
 		s := b.await("the interruption", func(s *mossBrowserState) bool { return s.Interrupted > before.Interrupted && len(s.Stops) == 1 })
@@ -60,7 +64,8 @@ func TestSmokeMOSSBrowserProviderMedia(t *testing.T) {
 			t.Fatalf("interrupted after %s: %+v", d, s.Stops)
 		}
 		// The model may announce "one to sixty" first.
-		if heard := strings.ToLower(s.Stops[0].Text); !strings.Contains(heard, "one") || strings.Contains(heard, "fifty") {
+		heard := strings.ToLower(s.Stops[0].Text)
+		if !strings.Contains(heard, "one") && !strings.Contains(heard, "1") || strings.Contains(heard, "fifty") || strings.Contains(heard, "50") {
 			t.Fatalf("MOSS confirmed %q", heard)
 		}
 		// The conversation goes on: MOSS answers what interrupted it, from
@@ -170,7 +175,7 @@ func (b *mossBrowser) longReply() *mossBrowserState {
 	var before mossBrowserState
 	b.eval("live.state()", &before)
 	for n := len(before.Ends); n < len(before.Ends)+3; n++ {
-		b.ask("Count out loud from one to sixty in words, without stopping.")
+		b.ask("Count out loud from one to sixty, without stopping.")
 		s := b.await("the end of the reply", func(s *mossBrowserState) bool { return len(s.Ends)+len(s.Stops) > n })
 		if len(s.Stops) != 0 {
 			b.t.Fatalf("playback failure: MOSS stopped the reply after %.1f s: %s", s.Stops[0].Played, s.Stops[0].Reason)
